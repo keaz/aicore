@@ -1,7 +1,7 @@
 {
   "format": "aicore-selfhost-bootstrap-budgets-v1",
   "schema_version": 1,
-  "description": "Production self-host bootstrap performance budgets. Values cover compiler bootstrap only; unrelated runtime/application benchmarks belong in separate manifests.",
+  "description": "Budgets of the self-host bootstrap. Values cover compiler bootstrap only; unrelated runtime/application benchmarks belong in separate manifests.",
   "review_policy": "Update baselines only with a linked self-hosting issue, local and CI evidence for Linux and macOS, and reviewer approval that the change reflects expected compiler behavior rather than a masked regression.",
   "platforms": {
     "linux": {

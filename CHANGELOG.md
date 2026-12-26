@@ -19,6 +19,7 @@ The first release. The version, the date and the list of downloads are added whe
 - The Windows build is not supported.
 - A program that opens TLS connections needs OpenSSL on the computer that builds it.
 - The compiler needs `clang`.
+- The compiler is written in Rust. The [self-host compiler](docs/selfhost/README.md) in the repository is a demonstrator, and not for programs.
 - The [list of limits of the memory model](docs/reference/memory.md#limits-that-stay)
 
 ### Changes that break older programs
@@ -57,6 +58,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | Change | What to do |
 |---|---|
 | `aic web-gen` is gone. | See the attributes above. |
+| `aic build --compiler-mode` with `selfhost`, `supported` or `default` works only for the source in `compiler/aic/`, because the self-host compiler is a [demonstrator](docs/selfhost/README.md). | Leave the option out. |
 | `aic release provenance` and `aic release verify-provenance` are gone. Only a person with the secret could check their signature. | [Check a download](docs/release/verify-download.md) with public information. |
 | An installed `aic` uses its own copy of the standard library, and not a `std` folder of the project. | `aic setup` after each update |
 | `aic build` and `aic test` write their files into `.aic/` and `.aic-cache/`, and not next to the source. | Remove old `build.json` and `test_results.json` files. |

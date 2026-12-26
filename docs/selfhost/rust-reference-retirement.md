@@ -6,7 +6,7 @@ This record covers issue `#419`: deciding whether and when the Rust reference co
 
 ## Decision
 
-Rust reference compiler removal is not approved yet. The controlled default self-host path is available for the AICore compiler source build, but the repository still needs release bake-in evidence, explicit approval, and a complete replacement or retention decision for every Rust-owned path before any deletion is allowed.
+Rust reference compiler removal is not approved yet. The self-host compiler of today is a frozen demonstrator that cannot replace it. The repository also needs release bake-in evidence, explicit approval, and a complete replacement or retention decision for every Rust-owned path before any deletion is allowed.
 
 The machine-readable inventory for this decision is `docs/selfhost/rust-reference-retirement.v1.json`. Validate it with:
 
@@ -20,7 +20,7 @@ The stronger approval gate must continue to fail until every blocker is cleared:
 python3 scripts/selfhost/retirement_audit.py --require-approved
 ```
 
-The self-host compiler is frozen as a bootstrap demonstrator (`#447`, `docs/selfhost/scope-decision.md`), so removal stays deferred until a new scope decision commits to full parity.
+The self-host compiler is frozen as a bootstrap demonstrator (`#447`, `docs/selfhost/scope-decision.md`), so removal stays deferred. The [port of the Rust compiler](port-decision.md) (`#563`) starts after version 1.0, and `#419` is decided after its last milestone, S5.
 
 The current blockers are intentional: approval required before Rust reference removal, release bake-in evidence, replacement or retained-role decisions, and rollback validation evidence.
 

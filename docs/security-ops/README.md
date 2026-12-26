@@ -46,7 +46,7 @@ make release-preflight
 | `make test-e9` | `.github/workflows/ci.yml` (`E9 release and security tests`) | Runs `tests/e9_release_ops_tests.rs` and `tests/release_files_tests.rs` to validate deterministic release/migration outputs, release policy + LTS + security-audit command contracts, tests of the release files with changed downloads, and OPS runbook/workflow gate wiring. |
 | `make security-audit` | `.github/workflows/ci.yml`, `.github/workflows/security.yml` | Enforces the release security audit gate on PR/mainline CI and on the scheduled security workflow. |
 | `make repro-check` | `.github/workflows/ci.yml`, `.github/workflows/security.yml` | Enforces reproducibility manifest checks in CI and in the security workflow. |
-| `make release-preflight` | `.github/workflows/release.yml` (`release-preflight` and `release-selfhost-bootstrap` jobs) | Mirrors release gating locally before tagging, aligned with release workflow checks (`make ci`, supported self-host bootstrap, self-host release provenance, release policy/LTS gates, and security-audit gate). |
+| `make release-preflight` | `.github/workflows/release.yml` (`release-preflight` and `release-selfhost-bootstrap` jobs) | Mirrors release gating locally before tagging, aligned with release workflow checks (`make ci`, bootstrap and provenance of the self-host demonstrator, release policy/LTS gates, and security-audit gate). |
 
 ## Release-Blocking Policy
 

@@ -1,0 +1,7 @@
+module demo.while_loop;
+
+fn main() -> Int {
+    let mut n = 3;
+    while n > 0 { n = n - 1; }
+    n
+}

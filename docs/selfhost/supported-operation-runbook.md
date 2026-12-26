@@ -1,20 +1,23 @@
-# Supported Self-Host Operation Runbook
+# Runbook For The Self-Host Gates
 
-This runbook is the maintainer procedure for operating the AICore self-host compiler as a supported compiler path. It covers only the core compiler, bootstrap artifacts, parity gates, release provenance, and the evidence needed before closing self-hosting work.
+This page is for the maintainers of AICore. It says how to run and to repair the gates of the self-host compiler in `compiler/aic/`.
 
-Runtime libraries, protocol adapters, editor extensions, service integrations, and application packages are separate work streams. They can use self-hosted compiler artifacts after the compiler gate passes, but they are not prerequisites for declaring the core compiler self-host path supported.
+That compiler is a frozen demonstrator. It is not a compiler for user programs ([what it can and cannot do](README.md#what-it-can-and-cannot-do)), and no gate of this page changes that. "Supported" in the name of this file and in the names of modes and reports means "the evidence of the bootstrap is complete" ([why the names stay](port-decision.md#the-names-supported-and-default)).
+
+The page covers only the core compiler, the files of the bootstrap, the comparison with the Rust compiler and the evidence for issues about self-hosting. Libraries, editors, services and packages have their own work.
 
 ## Operating Modes
 
-| Mode | Meaning | Allowed use | Required gate |
+| Mode | Meaning | Use | Gate |
 |---|---|---|---|
-| `experimental` | Stage0 or later self-host compiler artifacts can be built for investigation, but readiness gaps are still allowed. | Local diagnosis, report generation, and issue investigation. | `make selfhost-bootstrap-report` |
-| `supported` | The self-host compiler is a supported compiler path on the current Linux or macOS host. | Maintainer validation, CI release evidence, and release artifact review. | `make selfhost-bootstrap` and `make selfhost-release-provenance` |
-| `default` | The self-host compiler is selected as the normal compiler path for the controlled AICore compiler source build. | Building `compiler/aic/tools/aic_selfhost` after default-mode cutover evidence exists. | Supported gate plus the cutover issue acceptance criteria |
-| `fallback` | Maintainers intentionally use the Rust reference compiler because a self-host gate failed or a platform is outside the supported matrix. | Triage, release blocking, or keeping existing Rust-reference behavior available. | Failing self-host evidence is attached to the issue or release review |
-| `rollback` | A previous self-host promotion is backed out to the last known passing compiler path. | Production incident response or release candidate rejection. | Rollback evidence, failing report links, and a new follow-up issue |
+| `experimental` | The self-host compiler builds an input, also when evidence is missing. `aic build` prints a warning. | Examination of the demonstrator | `make selfhost-bootstrap-report` |
+| `supported` | The evidence is complete on this Linux or macOS computer. | Builds of the source in `compiler/aic/`, evidence for CI and for a release | `make selfhost-bootstrap` and `make selfhost-release-provenance` |
+| `default` | The same, with the approval of the maintainers. | The build of `compiler/aic/tools/aic_selfhost` | The gate above and `--approve-default` |
+| `reference`, `fallback` | The Rust compiler. | Every program, and the self-host source when a gate fails | None |
 
-Self-hosting is the controlled default for `aic build compiler/aic/tools/aic_selfhost -o <artifact>` after the default-mode cutover evidence is present. That implicit default is intentionally limited to the unmodified executable build shape; compiler-source builds with target, artifact, link, debug, release, optimization, offline, verify-hash, or manifest modifiers keep the documented reference behavior unless maintainers pass an explicit compiler mode. Other `.aic` inputs also keep the documented reference behavior unless maintainers pass an explicit compiler mode. A supported Linux/macOS gate means the self-host compiler can be validated and shipped as a supported artifact; the default build gate proves the cutover path separately.
+`aic build compiler/aic/tools/aic_selfhost -o <artifact>` uses the self-host compiler without a mode, when the evidence is there. This is the only such build. With options for the target, the artifact, links, debug information, release, optimization, offline builds, the hash or the manifest, the Rust compiler builds this source too.
+
+Every other input gets the Rust compiler. `aic build` refuses `supported`, `selfhost` and `default` for each input outside of `compiler/aic/`, with exit code 2.
 
 ## Clean Checkout Readiness Path
 
@@ -36,15 +39,15 @@ make release-preflight
 make ci
 ```
 
-For long CI-equivalent local runs, keep the production budget defaults and only extend the process timeout:
+For long local runs like the ones in CI, keep the budgets of the repository and only extend the process timeout:
 
 ```bash
 AIC_SELFHOST_BOOTSTRAP_TIMEOUT=3600 make selfhost-bootstrap
 ```
 
-Do not set resource-budget override variables for release evidence. Supported readiness requires the checked-in production defaults from `docs/selfhost/bootstrap-budgets.v1.json`.
+Do not set resource-budget override variables for release evidence. The gate needs the values from `docs/selfhost/bootstrap-budgets.v1.json`.
 
-Check the active compiler mode policy with:
+Check the evidence for a mode with:
 
 ```bash
 aic release selfhost-mode --mode reference --check --json
@@ -52,18 +55,18 @@ aic release selfhost-mode --mode supported --check
 aic release selfhost-mode --mode default --check --approve-default
 ```
 
-`reference` and `fallback` use the Rust reference compiler path and do not require self-host evidence. `supported` requires the supported bootstrap report, parity report, package/workspace matrix report, performance evidence, and release provenance to pass. `default` requires the same evidence plus explicit default approval. The release and preflight gates use `--approve-default` only after the controlled default cutover is approved.
+`reference` and `fallback` need no evidence, because the Rust compiler does the work. `supported` needs the reports of the bootstrap, the comparison, the packages, the performance and the provenance. `default` also needs the approval, which the gates for a release give with `--approve-default`.
 
-Use the compiler-mode selector only when the build path needs an explicit implementation choice:
+To choose the compiler for the self-host source:
 
 ```bash
-AIC_COMPILER_MODE=fallback aic build examples/e5/hello_int.aic -o target/fallback-hello
+AIC_COMPILER_MODE=fallback aic build compiler/aic/tools/aic_selfhost -o target/aic_selfhost_candidate
 AIC_SELFHOST_COMPILER=target/selfhost-release/aicore-selfhost-compiler-<platform>-<arch> \
-  aic build examples/e5/hello_int.aic -o target/selfhost-hello --compiler-mode supported
+  aic build compiler/aic/tools/aic_selfhost -o target/aic_selfhost_next --compiler-mode supported
 aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost
 ```
 
-The `experimental` mode can route through a local self-host compiler for investigation without claiming supported or default readiness. The absent mode selector intentionally defaults to self-host only for the unmodified `compiler/aic/tools/aic_selfhost` executable build after default evidence exists. Fallback validation must use `reference` or `fallback` mode.
+The first command uses the Rust compiler. The second one uses the named self-host compiler, and the third one the self-host compiler of the last bootstrap.
 
 Use this scanner before closing a self-hosting issue. It intentionally builds the pattern from adjacent shell strings so the runbook does not match itself:
 
@@ -126,7 +129,7 @@ Then approve the terminal application in System Settings > Privacy & Security > 
 
 ## Report Artifacts
 
-Supported bootstrap writes the primary report and companion evidence under `target/selfhost-bootstrap/`:
+`make selfhost-bootstrap` writes the primary report and companion evidence under `target/selfhost-bootstrap/`:
 
 ```text
 target/selfhost-bootstrap/report.json
@@ -181,14 +184,14 @@ Do not replace a failing stage artifact with a Rust-reference artifact, skip a f
 
 ## Fallback And Rollback
 
-Fallback is the expected response when the supported self-host gate fails:
+When the self-host gate fails, nothing changes for users, because the Rust compiler builds their programs:
 
 ```bash
 cargo run --quiet --bin aic -- check <path>
 cargo run --quiet --bin aic -- build <path> -o <artifact>
 ```
 
-Keep the failing self-host issue open, attach the failing report paths or CI artifact links, and state that Rust-reference behavior remains the active production fallback.
+Keep the failing self-host issue open, attach the failing report paths or CI artifact links, and correct the cause.
 
 Rollback is required when a promoted self-host artifact or workflow gate is found to be unsafe after promotion:
 
@@ -196,7 +199,7 @@ Rollback is required when a promoted self-host artifact or workflow gate is foun
 2. Revert the default selection or workflow promotion in a focused change.
 3. Preserve the failing `target/selfhost-bootstrap/**` and `target/selfhost-release/**` artifacts.
 4. Open a follow-up issue with the failing report digest, platform, toolchain versions, and rollback commit.
-5. Rerun `make ci` and the supported bootstrap gate on the fallback path before restoring release promotion.
+5. Rerun `make ci` and the bootstrap gate before restoring release promotion.
 
 Fallback validation command:
 
@@ -214,7 +217,7 @@ aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhos
 
 ## Rust Reference Retirement Audit
 
-Rust-reference retirement is a separate governance step after default-mode operation. The supported/default self-host gates do not approve Rust source deletion by themselves.
+The Rust compiler stays until milestone S5 of the [port](port-decision.md#milestones). No gate of this page approves its removal.
 
 Run the retirement inventory audit before making or reviewing issue `#419` changes:
 
@@ -230,7 +233,7 @@ target/selfhost-retirement/report.json
 
 The audit passes when the manifest, decision record, docs, rollback commands, rollback validation schema, active paths, tracked Rust/Cargo path classifications, and every `retirement_decision` entry are internally consistent. It intentionally reports `removal_allowed=false` until approval, bake-in evidence, rollback validation evidence, and every replacement or retained-role decision is complete.
 
-Passing bake-in evidence must include `make release-preflight`, `make ci`, the source commit, a supported bootstrap report with a matching `sha256:` digest, release provenance with a matching `sha256:` digest, and the controlled default compiler-source build artifact with a matching `sha256:` digest. Failed evidence can be recorded for history, but it does not count toward Linux/macOS bake-in.
+Passing bake-in evidence must include `make release-preflight`, `make ci`, the source commit, a bootstrap report with a matching `sha256:` digest, release provenance with a matching `sha256:` digest, and the controlled default compiler-source build artifact with a matching `sha256:` digest. Failed evidence can be recorded for history, but it does not count toward Linux/macOS bake-in.
 
 After a successful platform `make release-preflight`, run `make selfhost-retirement-bake-in-evidence` to generate `target/selfhost-retirement/bake-in-<platform>.json`, a candidate manifest, and a candidate audit report from the actual local release outputs. The target intentionally fails when those outputs are missing or stale for the current source commit.
 
@@ -256,7 +259,7 @@ That command must fail while the decision is deferred. Do not delete Rust refere
 
 ## Issue Closure Policy
 
-Self-hosting issues remain open when any acceptance criterion is not fully implemented, when a placeholder path remains, when a scaffold-only implementation stands in for real behavior, when a fake success path is present, when a readiness case is skipped, or when production behavior is unsupported on the claimed platform.
+Self-hosting issues remain open when any acceptance criterion is not fully implemented, when a placeholder path remains, when a scaffold-only implementation stands in for real behavior, when a fake success path is present, when a readiness case is skipped, or when the behaviour is missing on a platform that the issue names.
 
 Before closing a self-hosting issue:
 
@@ -297,9 +300,9 @@ Readiness decision:
 - Remaining work: `<none, or linked follow-up issues>`
 ```
 
-Use `default` only for the controlled AICore compiler source cutover and include the default build command evidence. For unrelated self-hosting issues, set `Default compiler status changed` to `no`.
+`Default compiler status changed` is `no` until milestone S5. The compiler for programs is the Rust compiler.
 
-Rust-reference retirement is not part of default-mode operation. Removal requires a separate issue with its own approval, tests, rollback plan, release notes, and verification evidence.
+The removal of the Rust compiler needs a separate issue with its own approval, tests, rollback plan, release notes, and verification evidence.
 
 ## CI And Release Evidence
 
@@ -317,4 +320,4 @@ release-selfhost-bootstrap-ubuntu-latest
 release-selfhost-bootstrap-macos-latest
 ```
 
-Review those artifacts before closing release-readiness issues. The release evidence is complete only when the supported bootstrap report is ready, the parity report passes, the stage matrix passes, performance budgets pass without overrides, reproducibility passes exactly or through the documented strip-normalization path, and release provenance verifies the canonical artifact and all required report checksums.
+Review those artifacts before closing release-readiness issues. The release evidence is complete only when the bootstrap report is ready, the parity report passes, the stage matrix passes, performance budgets pass without overrides, reproducibility passes exactly or through the documented strip-normalization path, and release provenance verifies the canonical artifact and all required report checksums.

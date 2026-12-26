@@ -301,6 +301,68 @@ fn build_compiler_mode_fallback_uses_rust_reference_path() {
     );
 }
 
+/// The self-host compiler is a demonstrator, and no choice for programs (#563).
+#[cfg(unix)]
+#[test]
+fn build_refuses_the_selfhost_compiler_for_programs() {
+    let dir = tempdir().expect("tempdir");
+    let (bootstrap, provenance) = write_selfhost_mode_fixture(dir.path());
+    let fake_compiler = write_fake_selfhost_compiler(dir.path());
+    let output = dir.path().join("hello");
+    let output_arg = output.to_string_lossy().to_string();
+    let bootstrap_arg = bootstrap.to_string_lossy().to_string();
+    let provenance_arg = provenance.to_string_lossy().to_string();
+    let fake_arg = fake_compiler.to_string_lossy().to_string();
+    let build = |input: &str, mode: &str| {
+        run_aic_with_envs(
+            &["build", input, "-o", &output_arg],
+            &[
+                ("AIC_COMPILER_MODE", mode),
+                ("AIC_SELFHOST_COMPILER", &fake_arg),
+                ("AIC_SELFHOST_BOOTSTRAP_REPORT", &bootstrap_arg),
+                ("AIC_SELFHOST_PROVENANCE", &provenance_arg),
+            ],
+        )
+    };
+
+    let hello = "examples/e5/hello_int.aic";
+    for mode in ["selfhost", "supported", "default"] {
+        for input in [hello, "compiler/aic/../../examples/e5/hello_int.aic"] {
+            let result = build(input, mode);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(result.status.code(), Some(2), "{mode} {input}: {stderr}");
+            assert!(
+                stderr.contains("not a compiler for programs"),
+                "{mode} {input}: {stderr}"
+            );
+            assert!(!output.exists(), "{mode} {input}");
+        }
+    }
+
+    let compiler = build("compiler/aic/libs/lexer", "supported");
+    let stderr = String::from_utf8_lossy(&compiler.stderr);
+    assert_eq!(compiler.status.code(), Some(0), "{stderr}");
+    fs::remove_file(&output).expect("remove artifact");
+
+    let experimental = build(hello, "experimental");
+    let stderr = String::from_utf8_lossy(&experimental.stderr);
+    assert_eq!(experimental.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("its programs can give wrong results"),
+        "{stderr}"
+    );
+
+    let help = run_aic(&["build", "--help"]);
+    let help = String::from_utf8_lossy(&help.stdout).to_string();
+    assert!(
+        help.contains("Only for the maintainers of AICore"),
+        "{help}"
+    );
+    let help = run_aic(&["release", "--help"]);
+    let help = String::from_utf8_lossy(&help.stdout).to_string();
+    assert!(help.contains("It is not a compiler for programs"), "{help}");
+}
+
 #[cfg(unix)]
 #[test]
 fn build_compiler_source_defaults_to_selfhost_when_default_evidence_exists() {

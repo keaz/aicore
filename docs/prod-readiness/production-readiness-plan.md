@@ -1,6 +1,6 @@
 # What Is Missing Before AICore Is Production Ready: Study And Plan
 
-Status: proposal of 2026-12-26. The user has made the decisions 1, 3, 4, 8 and 9 and approved the proposed issues 1 to 6 for the first release. These are #557 to #562 now. The proposed issues 7 to 17 for version 1.0 are #564 to #574. They start after the first release. The rest is a proposal, and no issue exists for it yet. The programs ran with a compiler of 2026-12-25. Numbers such as `#476` are issues of this repository.
+Status: proposal of 2026-12-26. The user has made the decisions 1, 3, 4, 6, 8 and 9 and approved the proposed issues 1 to 6 and 18 for the first release. These are #557 to #562 and #563 now. The proposed issues 7 to 17 for version 1.0 are #564 to #574. They start after the first release. The rest is a proposal, and no issue exists for it yet. The programs ran with a compiler of 2026-12-25. Numbers such as `#476` are issues of this repository.
 
 Each statement comes from a program that I ran or a measurement, unless it has the mark *(read)*. That mark means: I saw it in a file or in the CI results, and did not run it. The mark *(estimate)* means: I calculated it from other numbers.
 
@@ -29,9 +29,9 @@ The recommended order:
 
 | Step | What | Issues below |
 |---|---|---|
-| Before the first release | Packages from git, processes without a shell, the last library parts out of the core, license and support documents, a release that users can verify, only the functions that a program needs | 1 to 6 (#557 to #562) |
+| Before the first release | Packages from git, processes without a shell, the last library parts out of the core, license and support documents, a release that users can verify, only the functions that a program needs, true documents about the self-host compiler | 1 to 6 (#557 to #562), 18 (#563) |
 | Before version 1.0 | Speed of collections, build time, stack traces and debugger, small gaps of the language and `std`, documentation of `std`, a policy for language versions | 7 to 17 (#564 to #574) |
-| After version 1.0 | The self-host compiler, WebAssembly in the browser, a registry on the network | 18 to 24 |
+| After version 1.0 | The self-host compiler, WebAssembly in the browser, a registry on the network | 19 to 24 |
 
 Work that is already tracked stays where it is: the open issues for the first release (among them #553 to #562), green CI (#429), the first release (#476), the editor extension (#217), and the seven nightly runs for memory. The defects that this study found are in the defect list of the project, and other work fixes them. This report names them with "defect", and the list of issues does not repeat them.
 
@@ -470,6 +470,8 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 
 #### 18. `[SELF-T0]` Decision about the self-host compiler, and true documents
 
+**Decided on 2026-12-26** (#563). It is done before the first release: the record is [The Way To A Self-Hosted Compiler](../selfhost/port-decision.md).
+
 - **Problem:** The documents describe a "supported" self-host compiler that builds itself. It cannot build a program that prints, and its backend knows its own functions by name. This misleads readers.
 - **Scope:** A decision record that replaces `docs/selfhost/scope-decision.md`: way, milestones, gates. Correct the documents now, before the first release. Decide what happens with the frozen compiler and its gates in CI.
 - **Acceptance criteria:** Each statement of `docs/selfhost/` has a command that proves it. The record names the conditions of "What must be ready first".
@@ -505,7 +507,7 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 | 3 | License | **Decided on 2026-12-26.** "MIT or Apache 2.0", as the two files suggest. Add a sentence that built programs have no conditions from the runtime |
 | 4 | Support | **Decided on 2026-12-26.** For 0.x: only the newest version, corrections as soon as possible, no numbers of days. Decide about long support with 1.0 |
 | 5 | How does the compiled runtime reach the user? | A cache on the computer of the user first, because it works with each version of `clang`. Prepared files in the release later |
-| 6 | What happens with the self-host compiler? | Correct its documents now. Keep it frozen until 1.0. Then port the Rust compiler part by part, and delete the frozen one when milestone S1 passes its gate |
+| 6 | What happens with the self-host compiler? | **Decided on 2026-12-26** (#563, [record](../selfhost/port-decision.md)). Correct its documents now. Keep it frozen until 1.0. Then port the Rust compiler part by part, and delete the frozen one when milestone S1 passes its gate |
 | 7 | Is the browser a goal of version 1.0? | No. The server is |
 | 8 | Performance work was planned after the language features. Is issue 6 an exception? | **Decided on 2026-12-26.** Yes. It is small, and each user of the first release gets the faster builds |
 | 9 | Do `std.args` and the other parts of [the table](#other-library-parts-in-the-core) leave the core too? | **Decided on 2026-12-26.** Yes, before the first release. Only `std.args` is a close call, because each command line program needs it |

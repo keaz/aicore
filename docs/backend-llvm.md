@@ -1,6 +1,8 @@
 # Self-Hosted LLVM Backend
 
-`compiler/aic/libs/backend_llvm` is the self-hosted backend package for the current compiler port. It consumes `compiler.ir.IrProgram` values and emits deterministic LLVM-text artifacts that the driver can materialize into object files, archives, or executables.
+This page describes a part of the self-host compiler. That compiler is a frozen [demonstrator](selfhost/README.md#what-it-can-and-cannot-do) and not for user programs: it cannot build one that prints, and it knows functions of its own source by name. The backend of `aic` is in `src/codegen/`.
+
+`compiler/aic/libs/backend_llvm` is the backend package. It consumes `compiler.ir.IrProgram` values and emits deterministic LLVM-text artifacts that the driver can materialize into object files, archives, or executables.
 
 ## Artifact Contract
 

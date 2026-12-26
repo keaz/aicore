@@ -8,7 +8,7 @@ This document describes the current AICore compiler/runtime architecture as impl
 
 - CLI orchestration: `src/main.rs`, `src/cli_contract.rs`, `src/coverage.rs`, `src/impact.rs`, `src/profile.rs`
 - Frontend pipeline: `src/package_loader.rs`, `src/parser.rs`, `src/ir_builder.rs`, `src/resolver.rs`, `src/typecheck.rs`, `src/effects.rs`, `src/contracts.rs`, `src/driver.rs`
-- Backend/code generation: `src/codegen/` (runtime C in `src/codegen/runtime/`). The frozen self-host compiler in `compiler/aic/` is not used by the CLI ([scope decision](selfhost/scope-decision.md)).
+- Backend/code generation: `src/codegen/` (runtime C in `src/codegen/runtime/`). The frozen self-host compiler in `compiler/aic/` is not used by the CLI ([decision](selfhost/port-decision.md)).
 - Tooling surfaces: `src/lsp.rs`, `src/daemon.rs`, `src/docgen.rs`, `src/diag_fixes.rs`
 - Package/workspace workflows: `src/package_workflow.rs`, `src/package_registry.rs`
 - Verification and test harness support: `src/conformance.rs`, `src/differential.rs`, `src/fuzzing.rs`, `src/execution_matrix.rs`, `src/perf_gate.rs`, `src/test_harness.rs`

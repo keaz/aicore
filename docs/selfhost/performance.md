@@ -1,6 +1,8 @@
 # Self-Host Bootstrap Performance Baselines
 
-This document defines the production performance gate for the AICore self-host bootstrap. It covers only compiler bootstrap readiness: host preflight, stage0, stage1, stage2, Rust-vs-self-host parity, stage compiler matrix validation, stage1/stage2 reproducibility, produced artifact sizes, and child-process peak RSS. Application/runtime benchmarks belong in separate manifests.
+This document defines the limits for time, memory and size of the self-host bootstrap. This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs. 
+
+The limits cover only the bootstrap: host preflight, stage0, stage1, stage2, Rust-vs-self-host parity, stage compiler matrix validation, stage1/stage2 reproducibility, produced artifact sizes, and child-process peak RSS. Application/runtime benchmarks belong in separate manifests.
 
 ## Budget Manifest
 
@@ -10,7 +12,7 @@ The checked-in budget manifest is:
 docs/selfhost/bootstrap-budgets.v1.json
 ```
 
-The manifest format is `aicore-selfhost-bootstrap-budgets-v1` with `schema_version` 1. It has production entries for supported self-host platforms:
+The manifest format is `aicore-selfhost-bootstrap-budgets-v1` with `schema_version` 1. It has an entry for each platform of the gate:
 
 - `linux`: used by Linux hosts, including GitHub `ubuntu-latest`.
 - `macos`: used by Darwin hosts, including GitHub `macos-latest`.
@@ -30,7 +32,7 @@ Each platform entry defines:
 - `budgets.max_reproducibility_ms`: hard upper bound for the reproducibility comparison.
 - `budgets.per_step_ms`: hard upper bound for each required bootstrap step.
 
-The bootstrap gate fails in supported mode when a metric exceeds its budget or when a required metric is missing.
+The bootstrap gate fails in the mode `supported` when a metric exceeds its budget or when a required metric is missing.
 
 ## Reports
 

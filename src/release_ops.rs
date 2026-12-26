@@ -609,7 +609,7 @@ pub fn evaluate_selfhost_compiler_mode(
 
     if normalized_mode.as_deref() == Some("default") && !default_approval {
         problems.push(
-            "default self-host mode requires explicit approval after all production gates pass"
+            "default self-host mode requires explicit approval after all gates of the demonstrator pass"
                 .to_string(),
         );
     }

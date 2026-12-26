@@ -1,6 +1,8 @@
 # Self-Host Conformance Coverage
 
-The Rust-vs-self-host production conformance manifest is `tests/selfhost/rust_vs_selfhost_manifest.json`.
+This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs. 
+
+The manifest for the comparison with the Rust compiler is `tests/selfhost/rust_vs_selfhost_manifest.json`.
 
 The machine-readable coverage map is `tests/selfhost/conformance_coverage.json`. Every manifest case must appear in at least one coverage area, and every required core-language area must have at least one case.
 
@@ -22,15 +24,15 @@ The machine-readable coverage map is `tests/selfhost/conformance_coverage.json`.
 
 Each manifest entry must be a real executable parity comparison against the Rust reference compiler and `aic_selfhost`.
 
-Positive cases use `check` and `ir-json` when the case is intended to prove front-end and IR parity. Build/run cases use `artifact-exists` for build materialization while native binary byte parity remains reserved for the default cutover gate.
+Positive cases use `check` and `ir-json` when the case is intended to prove front-end and IR parity. Build/run cases use `artifact-exists`: they compare that both compilers write a program, and not the bytes of the program.
 
-Negative cases use `diagnostic-code` only when both compilers intentionally fail and agree on the primary diagnostic code. Do not add expected-fail entries for behavior that should pass in production. If a core-language feature is not ready, keep the relevant implementation issue open instead of encoding a fake pass.
+Negative cases use `diagnostic-code` only when both compilers intentionally fail and agree on the primary diagnostic code. Do not add a case that expects a failure for a program that is right. The cases show only what the frozen compiler can do.
 
 Cases normally use the parity harness default timeout. A case may define `timeout` for all of its actions or `timeouts` for action-specific overrides when a real compiler-source execution is intentionally heavier. Keep those overrides bounded, documented by the case name and manifest context, and prefer action-specific values such as the smoke suite's `source_diagnostics_check` `run` timeout.
 
 ## Update Workflow
 
-When adding or changing a core-language feature:
+New features of the language do not get a case, because the compiler is frozen ([rules](port-decision.md#rules-for-each-roadmap-issue)). When a correction changes what the frozen compiler accepts:
 
 1. Add or update at least one positive case when the feature should compile.
 2. Add or update at least one negative case for the stable diagnostic behavior.
@@ -39,4 +41,4 @@ When adding or changing a core-language feature:
 5. Run `make selfhost-parity-candidate`.
 6. Run `cargo test --locked --test selfhost_parity_tests`.
 
-The conformance suite is part of the supported self-hosting gate. Missing coverage-map entries, duplicate case names, unsupported comparison modes, or non-existent source paths must fail locally before issue closure.
+The conformance suite is part of `make test-selfhost`. Missing coverage-map entries, duplicate case names, unsupported comparison modes, or non-existent source paths must fail locally before issue closure.

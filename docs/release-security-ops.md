@@ -206,7 +206,7 @@ make release-preflight
 aic release lts --check
 ```
 
-`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the supported self-host bootstrap gate, self-host release provenance, supported/default self-host compiler mode checks, and the controlled default AICore compiler source build for the current host.
+`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the gates of the self-host [demonstrator](selfhost/README.md) for the current host: the bootstrap, its provenance, the checks of its evidence, and the build of its own source. A release for users does not have the self-host compiler.
 
 ## GitHub Actions
 

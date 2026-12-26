@@ -1,16 +1,18 @@
 # Self-Host Release Provenance
 
-This document defines the release-grade artifact and provenance gate for the AICore self-host compiler. It covers only compiler bootstrap artifacts and reports. Library packages, services, editor tooling, and application packages use their own release processes.
+This document defines the gate that writes down where the files of the self-host bootstrap come from. This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs. A release for users does not have these files. For the files of a release, see [check a download](../release/verify-download.md).
+
+The gate covers only the files and reports of the bootstrap. Library packages, services, editor tooling, and application packages use their own release processes.
 
 ## Canonical Artifact
 
-`make selfhost-release-provenance` reads the supported bootstrap report from:
+`make selfhost-release-provenance` reads the bootstrap report from:
 
 ```bash
 target/selfhost-bootstrap/report.json
 ```
 
-The gate copies the supported stage2 compiler into a platform-specific release artifact under `target/selfhost-release/`:
+The gate copies the stage2 compiler into a file for the platform under `target/selfhost-release/`:
 
 ```text
 target/selfhost-release/aicore-selfhost-compiler-linux-x64
@@ -19,7 +21,7 @@ target/selfhost-release/aicore-selfhost-compiler-macos-x64
 target/selfhost-release/aicore-selfhost-compiler-macos-arm64
 ```
 
-The exact suffix is derived from the bootstrap host platform and machine. Supported release platforms are Linux and macOS. Unsupported platforms fail the gate instead of producing partial provenance.
+The exact suffix is derived from the bootstrap host platform and machine. The gate works on Linux and macOS, and fails on other systems.
 
 ## Generated Files
 

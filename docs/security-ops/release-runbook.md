@@ -37,7 +37,7 @@ The workflow checks the files like a user before it publishes them. The steps, a
 
 There is no key to keep or to change. The attestation uses a certificate that GitHub gives to the running workflow.
 
-The self-host compiler has its own check:
+The self-host compiler is a [demonstrator](../selfhost/README.md) and not in the release. The files of its bootstrap have their own check:
 
 ```bash
 python3 scripts/selfhost/release_provenance.py verify --provenance target/selfhost-release/provenance.json
@@ -61,10 +61,10 @@ python3 scripts/selfhost/release_provenance.py verify --provenance target/selfho
   - compare `target/selfhost-release/selfhost-release-checksums.sha256` with the stage and report paths in `target/selfhost-release/provenance.json`
 - self-host mode failure:
   - run `aic release selfhost-mode --mode supported --check --json`
-  - run `aic release selfhost-mode --mode default --check --approve-default --json` after default cutover approval
+  - run `aic release selfhost-mode --mode default --check --approve-default --json`
   - verify `target/selfhost-bootstrap/report.json` is `supported-ready`
-  - validate the controlled default build with `aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost`
-  - force fallback with `AIC_COMPILER_MODE=fallback aic build <input> -o <artifact>`
+  - build its source with itself: `aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost`
+  - programs of users are not affected, because the Rust compiler builds them
 - policy gate failure:
   - run `aic release policy --check --json` and `aic release lts --check --json`
   - fix missing docs/workflow gates before retry

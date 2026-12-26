@@ -1,0 +1,7 @@
+module demo.print;
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(42);
+    0
+}

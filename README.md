@@ -581,7 +581,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Editor support | Works | LSP server (diagnostics, hover, definition, format). | – |
 | Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. The Windows runtime build is not green yet. | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
 | Release | Not yet | No tagged release or published binaries. The release workflow makes checksums, attestations that everybody can check ([page for users](docs/release/verify-download.md)), an SBOM and a reproducibility manifest. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
-| Self-host compiler (`compiler/aic`) | Frozen | The CLI uses the Rust compiler. The self-host compiler does not get new language features ([scope decision](docs/selfhost/scope-decision.md)). | – |
+| Self-host compiler (`compiler/aic`) | Demonstrator, frozen | Not for programs: it cannot build one that prints ([what it can do](docs/selfhost/README.md#what-it-can-and-cannot-do)). The Rust compiler builds everything. A port of the Rust compiler starts after version 1.0 ([decision](docs/selfhost/port-decision.md)). | – |
 
 ### REST + Async Support Matrix
 

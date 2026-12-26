@@ -2618,6 +2618,13 @@ uses `if` and `exit 1`.
 - Without this check, such programs passed `aic check` and failed `aic build` with `E5019`, which broke the check/build parity gate (`tests/check_build_parity_tests.rs`).
 - Examples: `examples/core/std_type_without_import_invalid.aic` (check-fail) and `examples/core/std_type_with_import.aic` (run, prints `2`).
 
+## The Self-Host Compiler Is A Demonstrator (SELF-T0, #563)
+
+- Decision, milestones and the rules for the frozen compiler: `docs/selfhost/port-decision.md`. `docs/selfhost/scope-decision.md` is a short page that points to it, because issues and code comments name it.
+- What the compiler can and cannot do is a table in `docs/selfhost/README.md`. `scripts/selfhost/check_statements.py` reads the commands and the expected results from that table and runs them. A new statement about the compiler goes into the table, with its command. The programs are in `tests/selfhost/statements/`.
+- `aic build`: `run_selfhost_build` in `src/main.rs` refuses the modes `selfhost`, `supported` and `default` for inputs outside of `compiler/aic/` (exit code 2), and prints a warning for `experimental`.
+- Tests: `selfhost_statements_of_the_documents_are_true`, `no_document_presents_the_selfhost_compiler_as_a_choice_for_programs` and `selfhost_scope_decision_is_recorded_and_enforced` in `tests/selfhost_parity_tests.rs`, and `build_refuses_the_selfhost_compiler_for_programs` in `tests/e9_release_ops_tests.rs`.
+
 ## Safe Extension Checklist
 
 1. Keep lockfile schema deterministic; sort dependencies and outputs.

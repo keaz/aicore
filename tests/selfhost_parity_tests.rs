@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -1576,7 +1577,6 @@ fn selfhost_compiler_support_packages_are_real_sources() {
         "aic release selfhost-mode --mode default --check --approve-default",
         "AIC_COMPILER_MODE=fallback",
         "compiler/aic/tools/aic_selfhost",
-        "--compiler-mode supported",
         "make ci",
         "AIC_MARKER_PATTERN",
         "Linux prerequisites",
@@ -1854,7 +1854,7 @@ fn selfhost_bootstrap_ci_and_release_gates_are_wired() {
         "command -v strip",
         "command -v codesign",
         "codesign: available",
-        "Supported self-host bootstrap gate",
+        "Self-host bootstrap gate",
         "make selfhost-bootstrap",
         "Self-host release provenance gate",
         "make selfhost-release-provenance",
@@ -4060,11 +4060,99 @@ fn selfhost_release_provenance_generation_is_deterministic() {
     assert_eq!(first_doc, second_doc);
 }
 
+/// The self-host compiler, built once for all tests of this file.
+fn selfhost_compiler() -> &'static Path {
+    static COMPILER: OnceLock<PathBuf> = OnceLock::new();
+    COMPILER.get_or_init(|| {
+        let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("statements_aic_selfhost");
+        let build = Command::new(support::aic())
+            .arg("build")
+            .arg("compiler/aic/tools/aic_selfhost")
+            .arg("-o")
+            .arg(&bin)
+            .arg("--release")
+            .current_dir(repo_root())
+            .output()
+            .expect("build aic_selfhost");
+        assert!(
+            build.status.success(),
+            "aic_selfhost build failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+        bin
+    })
+}
+
+/// No page and no text of the tools calls the self-host compiler supported, or a choice for
+/// programs (#563).
+#[test]
+fn no_document_presents_the_selfhost_compiler_as_a_choice_for_programs() {
+    let listed = Command::new("git")
+        .args(["ls-files", "*.md", "Makefile", "src/*.rs", ".github/*"])
+        .current_dir(repo_root())
+        .output()
+        .expect("list files");
+    assert!(listed.status.success());
+    let files = String::from_utf8(listed.stdout).expect("utf-8 paths");
+    assert!(files.lines().any(|file| file == "docs/selfhost/README.md"));
+    let mut wrong = Vec::new();
+    for file in files.lines() {
+        let Ok(text) = fs::read_to_string(repo_root().join(file)) else {
+            continue;
+        };
+        for (index, line) in text.lines().enumerate() {
+            let line = line
+                .to_lowercase()
+                .replace('`', "")
+                .replace("self-hosted", "self-host");
+            for claim in [
+                "supported self-host",
+                "production self-host",
+                "self-host compiler is supported",
+                "self-host compiler as a supported",
+                "self-host path supported",
+                "supported compiler path",
+                "supported/default self-host",
+                "self-hosting parity and supported",
+                "release-grade self-host",
+                "production readiness gate for compiler",
+            ] {
+                if line.replace("unsupported", "").contains(claim) {
+                    wrong.push(format!("{file}:{}: {claim}", index + 1));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Runs the commands in the table of docs/selfhost/README.md (#563).
+#[test]
+fn selfhost_statements_of_the_documents_are_true() {
+    let output = Command::new("python3")
+        .arg("scripts/selfhost/check_statements.py")
+        .arg("--compiler")
+        .arg(selfhost_compiler())
+        .arg("--aic")
+        .arg(support::aic())
+        .current_dir(repo_root())
+        .output()
+        .expect("run check_statements.py");
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("statements are true"));
+}
+
 #[test]
 fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
     let root = repo_root();
     let tmp = tempdir().expect("tempdir");
-    let bin = tmp.path().join("aic_selfhost");
+    let bin = selfhost_compiler();
     let ok_source = tmp.path().join("ok.aic");
     let bad_source = tmp.path().join("bad.aic");
     let package_dir = tmp.path().join("pkg");
@@ -4093,37 +4181,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
     )
     .expect("write package main");
 
-    let build = Command::new(support::aic())
-        .arg("build")
-        .arg("compiler/aic/tools/aic_selfhost")
-        .arg("-o")
-        .arg(&bin)
-        .arg("--release")
-        .current_dir(&root)
-        .output()
-        .expect("build aic_selfhost");
-    assert!(
-        build.status.success(),
-        "aic_selfhost build failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-
-    let self_check = Command::new(&bin)
-        .arg("check")
-        .arg("compiler/aic/tools/aic_selfhost")
-        .current_dir(&root)
-        .output()
-        .expect("selfhost self check");
-    assert!(
-        self_check.status.success(),
-        "selfhost tool did not check its own source graph\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&self_check.stdout),
-        String::from_utf8_lossy(&self_check.stderr)
-    );
-    assert!(String::from_utf8_lossy(&self_check.stdout).contains("check: ok"));
-
-    let check = Command::new(&bin)
+    let check = Command::new(bin)
         .arg("check")
         .arg(&ok_source)
         .current_dir(&root)
@@ -4137,7 +4195,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
     );
     assert!(String::from_utf8_lossy(&check.stdout).contains("check: ok"));
 
-    let ir = Command::new(&bin)
+    let ir = Command::new(bin)
         .arg("ir")
         .arg(&ok_source)
         .arg("--emit")
@@ -4153,7 +4211,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
     );
     assert!(String::from_utf8_lossy(&ir.stdout).contains("\"format\":\"aicore-selfhost-ir-v1\""));
 
-    let ir_alias = Command::new(&bin)
+    let ir_alias = Command::new(bin)
         .arg("ir-json")
         .arg(&ok_source)
         .current_dir(&root)
@@ -4166,7 +4224,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
         String::from_utf8_lossy(&ir_alias.stderr)
     );
 
-    let built = Command::new(&bin)
+    let built = Command::new(bin)
         .arg("build")
         .arg(&ok_source)
         .arg("-o")
@@ -4196,7 +4254,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
         "built artifact did not run successfully"
     );
 
-    let package_check = Command::new(&bin)
+    let package_check = Command::new(bin)
         .arg("check")
         .arg(&package_dir)
         .current_dir(&root)
@@ -4209,7 +4267,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
         String::from_utf8_lossy(&package_check.stderr)
     );
 
-    let bad = Command::new(&bin)
+    let bad = Command::new(bin)
         .arg("check")
         .arg(&bad_source)
         .current_dir(&root)
@@ -4218,7 +4276,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
     assert!(!bad.status.success(), "negative check unexpectedly passed");
     assert!(String::from_utf8_lossy(&bad.stderr).contains("E1208"));
 
-    let run = Command::new(&bin)
+    let run = Command::new(bin)
         .arg("run")
         .arg(&ok_source)
         .current_dir(&root)
@@ -4231,7 +4289,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
         String::from_utf8_lossy(&run.stderr)
     );
 
-    let unsupported = Command::new(&bin)
+    let unsupported = Command::new(bin)
         .arg("fmt")
         .arg(&ok_source)
         .current_dir(&root)
@@ -4885,10 +4943,11 @@ fn selfhost_parity_rejects_invalid_manifest_timeout() {
 #[test]
 fn selfhost_scope_decision_is_recorded_and_enforced() {
     let root = repo_root();
-    let decision = fs::read_to_string(root.join("docs/selfhost/scope-decision.md"))
-        .expect("read scope decision record");
+    let decision = fs::read_to_string(root.join("docs/selfhost/port-decision.md"))
+        .expect("read decision record");
     for needle in [
         "Status: Accepted",
+        "`#563`",
         "`#447`",
         "`#419`",
         "frozen as a bootstrap demonstrator",
@@ -4898,17 +4957,26 @@ fn selfhost_scope_decision_is_recorded_and_enforced() {
         "tests/selfhost/parity_manifest.json",
         "tests/selfhost/rust_vs_selfhost_manifest.json",
         "tests/selfhost/stage_matrix_manifest.json",
-        "## Revisiting The Decision",
+        "## Milestones",
+        "## What Must Be Ready First",
+        "## When The Port Stops",
     ] {
         assert!(
             decision.contains(needle),
-            "scope decision missing {needle:?}"
+            "decision record missing {needle:?}"
         );
     }
 
+    // Issues, code comments and gates name the page of the older decision.
+    let older = fs::read_to_string(root.join("docs/selfhost/scope-decision.md"))
+        .expect("read the page of the older decision");
+    assert!(older.contains("(port-decision.md)"), "{older}");
+    for page in ["README.md", "rust-reference-retirement.md"] {
+        let text = fs::read_to_string(root.join("docs/selfhost").join(page)).expect("read page");
+        assert!(text.contains("port-decision.md"), "{page}");
+    }
+
     for linking_doc in [
-        "docs/selfhost/README.md",
-        "docs/selfhost/rust-reference-retirement.md",
         "docs/prod-readiness/language-production-roadmap.md",
         ".github/ISSUE_TEMPLATE/roadmap-task.md",
     ] {

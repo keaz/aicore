@@ -1,6 +1,6 @@
 # Self-Host Stage Compiler Matrix
 
-The stage compiler matrix validates the latest self-hosted `aic_selfhost` executable through the command surfaces used by packages, examples, and release gates. It is a production readiness gate for compiler/tooling integration only.
+The stage compiler matrix validates the latest self-hosted `aic_selfhost` executable through the command surfaces used by packages, examples, and release gates. It tests the demonstrator only. This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs.
 
 ## Scope
 
@@ -30,7 +30,7 @@ SELFHOST_STAGE_COMPILER=target/aic_selfhost_candidate make selfhost-stage-matrix
 
 The default manifest is `tests/selfhost/stage_matrix_manifest.json`. The report is written to `target/selfhost-stage-matrix/report.json`, with per-action stdout/stderr files and build artifacts isolated under `target/selfhost-stage-matrix/`.
 
-`make selfhost-bootstrap` runs the same matrix as a required `stage-matrix` step after building the latest available stage compiler. Supported self-hosting readiness requires this step to pass.
+`make selfhost-bootstrap` runs the same matrix as a required `stage-matrix` step after building the latest available stage compiler. The gate needs this step to pass.
 
 ## Report Format
 

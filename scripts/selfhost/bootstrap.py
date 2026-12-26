@@ -819,7 +819,7 @@ def run_bootstrap(args: argparse.Namespace) -> int:
         "performance": performance,
         "steps": [step.to_json() for step in steps],
         "policy": {
-            "experimental": "stage0/parity/stage-matrix may run, but stage1/stage2 failures, reproducibility failures, stage matrix regressions, or resource budget violations keep self-hosting unsupported",
+            "experimental": "stage0/parity/stage-matrix may run, but stage1/stage2 failures, reproducibility failures, stage matrix regressions, or resource budget violations are only reported",
             "supported": "stage0, stage1, stage2, parity, stage matrix, reproducibility, and resource budgets must pass",
             "default": "same as supported, plus explicit release approval outside this script",
         },

@@ -388,6 +388,7 @@ enum Command {
         verify_hash: Option<String>,
         #[arg(long)]
         manifest: Option<PathBuf>,
+        /// Only for the maintainers of AICore: the compiler that builds the source of the self-host demonstrator. Every program needs `reference`, which is the default
         #[arg(long, value_enum)]
         compiler_mode: Option<BuildCompilerModeArg>,
     },
@@ -579,11 +580,17 @@ enum BuildArtifact {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum BuildCompilerModeArg {
+    /// The Rust compiler
     Reference,
+    /// The self-host demonstrator, to examine it. Its programs can give wrong results
     Experimental,
+    /// The same as `supported`
     Selfhost,
+    /// The self-host demonstrator, only for the source in `compiler/aic/`, when its gates passed
     Supported,
+    /// The same as `supported`, with the approval of the maintainers
     Default,
+    /// The same as `reference`
     Fallback,
 }
 
@@ -890,6 +897,7 @@ enum ReleaseCommand {
         #[arg(long)]
         check: bool,
     },
+    /// Check the evidence of the gates of the self-host demonstrator. It is not a compiler for programs
     SelfhostMode {
         #[arg(long, default_value = ".")]
         root: PathBuf,
@@ -3531,6 +3539,11 @@ fn run_cli() -> anyhow::Result<i32> {
                         report.default_enabled,
                         report.fallback_available
                     );
+                    if report.active_compiler == "aic-selfhost" {
+                        println!(
+                            "note: this mode is only for the source of the self-host demonstrator in compiler/aic/; the Rust compiler builds every program"
+                        );
+                    }
                 } else {
                     eprintln!("self-host compiler mode check failed:");
                     for problem in &report.problems {
@@ -5592,14 +5605,15 @@ fn build_request_supports_controlled_selfhost_default(
         && !offline
         && verify_hash.is_none()
         && manifest.is_none()
-        && is_controlled_selfhost_default_input(input)
+        && is_input_inside(input, "compiler/aic/tools/aic_selfhost")
 }
 
-fn is_controlled_selfhost_default_input(input: &Path) -> bool {
+/// Whether `input` is `folder` or in it. `folder` starts at the current folder.
+fn is_input_inside(input: &Path, folder: &str) -> bool {
     let Ok(cwd) = std::env::current_dir() else {
         return false;
     };
-    let compiler_source = cwd.join("compiler/aic/tools/aic_selfhost");
+    let compiler_source = cwd.join(folder);
     let input_abs = if input.is_absolute() {
         input.to_path_buf()
     } else {
@@ -5647,8 +5661,18 @@ fn run_selfhost_build(
     verify_hash: Option<String>,
     manifest: Option<PathBuf>,
 ) -> anyhow::Result<i32> {
+    if mode == BuildCompilerModeArg::Experimental {
+        eprintln!(
+            "warning: the self-host compiler is a demonstrator, and its programs can give wrong results; leave out the compiler mode to use the Rust compiler"
+        );
+    } else if !is_input_inside(&input, "compiler/aic") {
+        eprintln!(
+            "the self-host compiler is a demonstrator for its own source in compiler/aic/, not a compiler for programs; leave out the compiler mode to use the Rust compiler"
+        );
+        return Ok(EXIT_USAGE_ERROR);
+    }
     if artifact != BuildArtifact::Exe {
-        eprintln!("self-host compiler build mode currently supports --artifact exe only");
+        eprintln!("self-host compiler build mode supports --artifact exe only");
         return Ok(EXIT_USAGE_ERROR);
     }
     if target.is_some() || static_link || debug_info || level.chosen().is_some() || offline {
@@ -5690,7 +5714,7 @@ fn run_selfhost_build(
                 eprintln!("  - {problem}");
             }
             eprintln!(
-                "run make selfhost-bootstrap && make selfhost-release-provenance, or force the Rust reference with AIC_COMPILER_MODE=fallback"
+                "run make selfhost-bootstrap && make selfhost-release-provenance, or use the Rust compiler with AIC_COMPILER_MODE=fallback"
             );
             return Ok(EXIT_DIAGNOSTIC_ERROR);
         }

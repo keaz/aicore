@@ -90,7 +90,7 @@ jobs:
             echo "codesign: available"
           fi
 
-      - name: Supported self-host bootstrap gate
+      - name: Self-host bootstrap gate
         run: make selfhost-bootstrap
 
       - name: Self-host release provenance gate

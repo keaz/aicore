@@ -264,7 +264,7 @@ Stable `pkg` flags include:
 Stable `build` flags include:
 
 - `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`; `exe` and `lib` need OpenSSL and `pkg-config` when the program opens TLS connections, else `E5040`)
-- `--compiler-mode <mode>` (`reference|experimental|selfhost|supported|default|fallback`)
+- `--compiler-mode <mode>` (`reference|experimental|selfhost|supported|default|fallback`; only for the source of the self-host demonstrator, see below)
 - `--debug-info`
 - `--release` (defaults optimization level to `O2`)
 - `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`)
@@ -274,7 +274,15 @@ Stable `build` flags include:
 
 `aic build` prints the warnings of the program to the standard error, and `built <path>` to the standard output. `aic run` prints no warnings, because the standard error belongs to the program: use `aic check` for them.
 
-`--compiler-mode reference` and `--compiler-mode fallback` use the Rust reference compiler path. `--compiler-mode experimental` routes the build through `AIC_SELFHOST_COMPILER` or the latest local self-host artifact without claiming production readiness. `--compiler-mode selfhost`, `supported`, and `default` require the self-host mode gate to pass before invoking the self-host compiler. When `--compiler-mode` and `AIC_COMPILER_MODE` are both absent, `aic build compiler/aic/tools/aic_selfhost -o <artifact>` is the controlled default self-host compiler source path after default evidence exists. That implicit default applies only to the unmodified executable build shape; builds with target, artifact, link, debug, release, optimization, offline, verify-hash, or manifest modifiers retain the reference path unless a mode is explicit. Other inputs also retain the reference path unless a mode is explicit. Missing default evidence blocks the implicit self-host compiler source build and tells maintainers to run the bootstrap/provenance gates or force fallback.
+`--compiler-mode` is for the maintainers of AICore only. The self-host compiler in `compiler/aic/` is a [demonstrator](selfhost/README.md#what-it-can-and-cannot-do), and the Rust compiler builds every program:
+
+- `reference` and `fallback` use the Rust compiler.
+- `selfhost`, `supported` and `default` use the self-host compiler for its own source, when its gates passed. For each input outside of `compiler/aic/` the exit code is `2`, with `the self-host compiler is a demonstrator for its own source in compiler/aic/, not a compiler for programs`.
+- `experimental` uses the self-host compiler of `AIC_SELFHOST_COMPILER`, or the one that was built last, for each input. It prints `warning: the self-host compiler is a demonstrator, and its programs can give wrong results`.
+
+The environment variable `AIC_COMPILER_MODE` has the same values. Without both, the self-host compiler has one use: `aic build compiler/aic/tools/aic_selfhost -o <artifact>` in the folder of the repository, without options for the target, the artifact, links, debug information, release, optimization, offline builds, the hash or the manifest. When the evidence of the gates is missing, this build stops and names the commands that make it.
+
+`aic release selfhost-mode` checks that evidence. It changes nothing.
 
 Stable `release selfhost-mode` flags include:
 

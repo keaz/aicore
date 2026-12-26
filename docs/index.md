@@ -12,7 +12,7 @@ Start here if you want the shortest path to the right docs.
 - Runnable examples: [examples/README.md](../examples/README.md)
 - Documentation examples and workflows: [docs/examples/README.md](examples/README.md)
 - Test guidance and gates: [tests/README.md](../tests/README.md), [verification quality runbooks](verification-quality/README.md)
-- Self-hosting parity and supported operation: [selfhost/README.md](selfhost/README.md), [selfhost/supported-operation-runbook.md](selfhost/supported-operation-runbook.md), [selfhost/release-provenance.md](selfhost/release-provenance.md)
+- Self-host compiler, a demonstrator and not for user programs: [what it can do](selfhost/README.md), [the way to a complete one](selfhost/port-decision.md), [selfhost/supported-operation-runbook.md](selfhost/supported-operation-runbook.md) for the maintainers of its gates
 - Agent tooling: [agent-tooling/README.md](agent-tooling/README.md), [agent-recipes/README.md](agent-recipes/README.md)
 - Runtime and operations: [IO runtime](io-runtime/README.md), [security ops](security-ops/README.md)
 - Releases: [check and install a download](release/verify-download.md), [change log](../CHANGELOG.md), [support policy](release/lts-policy.md), [report a security problem](../SECURITY.md), [licenses](../COPYRIGHT.md)
