@@ -10113,7 +10113,7 @@ int64_t aic_rt_crypto_secure_eq(
     size_t la = (size_t)a_len;
     size_t lb = (size_t)b_len;
     size_t max = la > lb ? la : lb;
-    unsigned int diff = (unsigned int)(la ^ lb);
+    unsigned int diff = la != lb;
     for (size_t i = 0; i < max; ++i) {
         unsigned char av = i < la ? (unsigned char)a_ptr[i] : 0;
         unsigned char bv = i < lb ? (unsigned char)b_ptr[i] : 0;
