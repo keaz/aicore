@@ -5,6 +5,7 @@ use std::{error::Error, fmt};
 use serde::Serialize;
 
 use crate::ast;
+use crate::cost;
 use crate::machine_paths;
 use crate::ownership::ParameterMode;
 use crate::package_workflow::collect_project_sources;
@@ -1055,7 +1056,8 @@ fn render_function_signature(
         .join(", ");
 
     let mut signature = format!(
-        "fn {}{}({params}) -> {}",
+        "{}fn {}{}({params}) -> {}",
+        cost::contracts::written_before_signature(&function.attrs),
         function.name,
         ast::function_generics_text(
             &function.generics,

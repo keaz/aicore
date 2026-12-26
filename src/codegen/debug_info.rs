@@ -11,10 +11,10 @@
 //! then all its calls have a place, or it has none.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{escape_llvm_string, SourceMap};
+use crate::package_loader::{source_text, Sources};
 
 const MARK: &str = "  ; at ";
 
@@ -37,6 +37,8 @@ struct Scope {
 }
 
 pub(super) struct DebugInfo {
+    /// The text of files that are open in an editor.
+    sources: Sources,
     /// The file of each module, except for the one of the program itself.
     module_files: BTreeMap<String, String>,
     entry_file: String,
@@ -61,6 +63,7 @@ impl DebugInfo {
             "!DISubroutineType(types: !{})".to_string(),
         ];
         Self {
+            sources: Sources::new(),
             module_files,
             entry_file: entry_file.to_string(),
             files: Vec::new(),
@@ -69,6 +72,11 @@ impl DebugInfo {
             locations: HashMap::new(),
             nodes,
         }
+    }
+
+    /// Reads the files with a text in `sources` from there.
+    pub(super) fn use_sources(&mut self, sources: &Sources) {
+        self.sources.clone_from(sources);
     }
 
     fn push(&mut self, node: String) -> usize {
@@ -80,7 +88,7 @@ impl DebugInfo {
         if let Some(known) = self.file_of_path.get(path) {
             return *known;
         }
-        let file = fs::read_to_string(path).ok().map(|source| {
+        let file = source_text(&self.sources, path).map(|source| {
             let node = match path == self.entry_file {
                 true => 1,
                 false => self.push(file_node(path)),
@@ -212,6 +220,8 @@ fn ends_instruction(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

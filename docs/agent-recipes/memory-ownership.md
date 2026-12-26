@@ -654,4 +654,38 @@ fn append(lines: Vec[String], line: String) -> Int {
 fn main() -> Int { append([], "a") }
 ```
 
-Examples to run: [`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic), [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic), [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).
+## Promise That a Function Never Allocates
+
+`#[no_alloc]` before a function is checked together with everything that it calls. Use it for a reader or a step of a loop that runs very often.
+
+```aic error=E1382
+import std.string;
+
+fn label(number: Int) -> String { f"row {number}" }
+
+#[no_alloc]
+fn width(number: Int) -> Int { string.len(label(number)) }
+
+fn main() -> Int { width(1) }
+```
+
+The spans of the error are the calls from the function to the memory. Let the caller make the value, and only read it here:
+
+```aic
+import std.string;
+
+fn label(number: Int) -> String { f"row {number}" }
+
+#[no_alloc]
+fn width(text: String) -> Int { string.len(text) }
+
+fn main() -> Int { width(label(1)) }
+```
+
+- `vec.push` and `text += word` can grow, so they break the promise also when the storage is large enough. `v[i] = value` breaks it too, because it copies the vector first when a second variable has it. A field of a struct behind a `RefMut` can change.
+- An `async fn` cannot have the attribute: each call makes a frame. Write it before the functions that the `async fn` calls.
+- `E1385` means "not proven": the function reaches C code, the system, or a function value that the compiler does not know. Do this work outside of the function.
+- Arithmetic and `v[i]` are fine: the way into a panic does not count.
+- A generic function that nothing uses gets the warning `E1385`. Call it in a `#[test]` function.
+
+Examples to run: [`no_alloc.aic`](../../examples/core/no_alloc.aic), [`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic), [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic), [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic), [`no_alloc_invalid.aic`](../../examples/core/no_alloc_invalid.aic).

@@ -9,6 +9,7 @@ use aicore::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, OptimizationLevel,
 };
+use aicore::cost::Settings;
 use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_without_tests, FrontendOptions};
 use aicore::project_root::find_project_root;
 use aicore::sandbox::{run_with_policy, SandboxPolicy};
@@ -62,7 +63,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
             offline: options.offline,
         },
     )?;
-    let mut diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    let mut diagnostics = front.build_diagnostics(&Settings::of_program(&link));
     let manifest = project_root.join("aic.toml");
     diagnostics.extend(options.policy.errors_for_c_code(&front, &link, &manifest));
     if has_errors(&diagnostics) {

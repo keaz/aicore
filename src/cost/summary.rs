@@ -9,6 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
+use crate::codegen::Instance;
+use crate::ir::SymbolId;
+
 use super::events::{Event, Origin, Trace};
 use super::llvm::{Place, Source};
 use super::model::{Costs, Operation, Unknown};
@@ -85,8 +88,12 @@ pub struct Summaries {
     trace: Trace,
     symbols: Vec<String>,
     functions: HashMap<String, usize>,
+    /// The indexes of the events in the code of each function.
+    own_events: Vec<Vec<usize>>,
     /// For each fact, the first step by the index of the node.
     ways: BTreeMap<Fact, Vec<Option<Next>>>,
+    /// The function of the program for each symbol that has one.
+    instances: BTreeMap<String, Instance>,
 }
 
 impl Summaries {
@@ -99,14 +106,25 @@ impl Summaries {
             .enumerate()
             .map(|(at, symbol)| (symbol.clone(), at))
             .collect();
+        let mut own_events = vec![Vec::new(); symbols.len()];
+        for (at, event) in trace.events.iter().enumerate() {
+            own_events[functions[&event.symbol]].push(at);
+        }
         let mut summaries = Self {
             trace,
             symbols,
             functions,
+            own_events,
             ways: BTreeMap::new(),
+            instances: BTreeMap::new(),
         };
         summaries.find_ways();
         summaries
+    }
+
+    /// Adds the function of the program for each symbol, see [`Summaries::code_of`].
+    pub fn with_instances(self, instances: BTreeMap<String, Instance>) -> Self {
+        Self { instances, ..self }
     }
 
     pub fn trace(&self) -> &Trace {
@@ -122,35 +140,11 @@ impl Summaries {
             let function = self.functions[&event.symbol];
             for is_whole in [false, true] {
                 let node = Node { function, is_whole };
-                for fact in facts(&event.costs) {
+                for fact in self.facts_at(event, is_whole) {
                     own.entry(fact).or_default().push((node, at));
                 }
-                let mut calls = |functions: &BTreeSet<String>, is_whole: bool| {
-                    for callee in functions {
-                        let callee = Node {
-                            function: self.functions[callee],
-                            is_whole,
-                        };
-                        callers[callee.index()].push((node, at));
-                    }
-                };
-                calls(&event.calls, false);
-                calls(&event.by_address, true);
-                if is_whole {
-                    for callback in &event.callbacks {
-                        let part = &self.trace.by_target[&callback.target];
-                        calls(&part.calls, false);
-                        calls(&part.by_address, true);
-                    }
-                }
-            }
-            for callback in &event.callbacks {
-                let node = Node {
-                    function,
-                    is_whole: true,
-                };
-                for fact in facts(&self.trace.by_target[&callback.target].costs) {
-                    own.entry(fact).or_default().push((node, at));
+                for callee in self.callees_at(event, is_whole) {
+                    callers[callee.index()].push((node, at));
                 }
             }
         }
@@ -229,6 +223,79 @@ impl Summaries {
         }
     }
 
+    /// What the place of `event` does itself. The functions in the parameters count for
+    /// the function as a whole.
+    fn facts_at(&self, event: &Event, is_whole: bool) -> Vec<Fact> {
+        let mut found: Vec<Fact> = facts(&event.costs).collect();
+        for callback in event.callbacks.iter().filter(|_| is_whole) {
+            found.extend(facts(&self.trace.by_target[&callback.target].costs));
+        }
+        found
+    }
+
+    /// The functions of the source that can run at the place of `event`.
+    fn callees_at(&self, event: &Event, is_whole: bool) -> Vec<Node> {
+        let mut found = Vec::new();
+        let mut add = |functions: &BTreeSet<String>, is_whole: bool| {
+            found.extend(functions.iter().map(|callee| Node {
+                function: self.functions[callee],
+                is_whole,
+            }));
+        };
+        add(&event.calls, false);
+        add(&event.by_address, true);
+        for callback in event.callbacks.iter().filter(|_| is_whole) {
+            let part = &self.trace.by_target[&callback.target];
+            add(&part.calls, false);
+            add(&part.by_address, true);
+        }
+        found
+    }
+
+    /// The code of a function of the program: one symbol for each instance of a generic
+    /// function, and none when nothing uses it. For an `async fn`, it is the code that runs
+    /// the body: the code that makes the frame belongs to the callers.
+    pub fn code_of(&self, function: SymbolId) -> impl Iterator<Item = (&str, &Instance)> + '_ {
+        let instances = self.instances.iter();
+        instances
+            .filter(move |(_, instance)| instance.function == function)
+            .map(|(symbol, instance)| (symbol.as_str(), instance))
+    }
+
+    /// All reasons for `unknown` in the program.
+    pub fn reasons(&self) -> impl Iterator<Item = &Unknown> + '_ {
+        self.ways.keys().filter_map(|fact| match fact {
+            Fact::Unknown(reason) => Some(reason),
+            Fact::Does(_) => None,
+        })
+    }
+
+    /// The places in the code of `symbol` that have `fact` or lead to it, with a
+    /// shortest way from each one.
+    pub fn places(&self, symbol: &str, fact: &Fact) -> BTreeMap<Option<Place>, Witness> {
+        let mut found: BTreeMap<Option<Place>, Witness> = BTreeMap::new();
+        let Some(ways) = self.ways.get(fact) else {
+            return found;
+        };
+        for at in self.own_events(symbol) {
+            let event = &self.trace.events[at];
+            let does_it = self.facts_at(event, true).contains(fact).then_some(None);
+            let callees = self.callees_at(event, true).into_iter();
+            let callees = callees.filter(|callee| ways[callee.index()].is_some());
+            for node in does_it.into_iter().chain(callees.map(Some)) {
+                let way = self.follow(Next { event: at, node }, ways);
+                let length = |way: &Witness| way.steps.len() + way.left_out;
+                match found.get(&event.place) {
+                    Some(known) if length(known) <= length(&way) => {}
+                    _ => {
+                        found.insert(event.place, way);
+                    }
+                }
+            }
+        }
+        found
+    }
+
     fn node(&self, symbol: &str) -> Option<Node> {
         let function = *self.functions.get(symbol)?;
         Some(Node {
@@ -240,7 +307,11 @@ impl Summaries {
     /// A shortest way from `symbol` to a place with `fact`.
     pub fn witness(&self, symbol: &str, fact: &Fact) -> Option<Witness> {
         let ways = self.ways.get(fact)?;
-        let mut next = ways[self.node(symbol)?.index()]?;
+        let first = ways[self.node(symbol)?.index()]?;
+        Some(self.follow(first, ways))
+    }
+
+    fn follow(&self, mut next: Next, ways: &[Option<Next>]) -> Witness {
         let mut steps = Vec::new();
         let mut left_out = 0;
         loop {
@@ -250,7 +321,7 @@ impl Summaries {
             }
             steps.push(self.step(next));
             let Some(node) = next.node else {
-                return Some(Witness { steps, left_out });
+                return Witness { steps, left_out };
             };
             next = ways[node.index()].expect("the way goes on");
         }
@@ -272,11 +343,17 @@ impl Summaries {
     }
 
     /// The events in the code of `symbol` itself.
-    pub fn events<'a>(&'a self, symbol: &'a str) -> impl Iterator<Item = &'a Event> {
-        self.trace
-            .events
-            .iter()
-            .filter(move |event| event.symbol == symbol)
+    pub fn events<'a>(&'a self, symbol: &str) -> impl Iterator<Item = &'a Event> {
+        let events = self.own_events(symbol);
+        events.map(|at| &self.trace.events[at])
+    }
+
+    fn own_events(&self, symbol: &str) -> impl Iterator<Item = usize> + '_ {
+        let events = self
+            .functions
+            .get(symbol)
+            .map(|&function| &self.own_events[function]);
+        events.into_iter().flatten().copied()
     }
 }
 

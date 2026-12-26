@@ -67,6 +67,7 @@ impl<'a> Generator<'a> {
             source_files: SourceFiles::new(entry_file),
             callers,
             debug,
+            instances: BTreeMap::new(),
             functions: options.functions,
             exported_names: exported_names(program, resolution, &function_modules_by_symbol),
             diagnostics: Vec::new(),
@@ -1302,7 +1303,7 @@ impl<'a> Generator<'a> {
             }
         }
 
-        let debug_scope = self.debug_scope(&func.name, llvm_name, func.span);
+        let debug_scope = self.scope_of_function(func, llvm_name);
         self.out.push(format!(
             "define {llvm_ret} @{llvm_name}({}){} {{",
             param_defs.join(", "),
@@ -1609,7 +1610,7 @@ impl<'a> Generator<'a> {
         let completed_label = self.new_label("async_completed");
         let invalid_label = self.new_label("async_invalid");
         let dispatch_placeholder = format!("  ; __aic_async_dispatch_{poll_name}");
-        let debug_scope = self.debug_scope(&func.name, poll_name, func.span);
+        let debug_scope = self.scope_of_function(func, poll_name);
         let mut fctx = FnCtx {
             lines: vec![entry_label.clone() + ":"],
             vars: vec![BTreeMap::new()],
@@ -2578,6 +2579,23 @@ impl<'a> Generator<'a> {
                 "this is a compiler bug: the checker accepted the binding; report it with this program",
             ),
         );
+    }
+
+    /// Notes the code `llvm_name` for `func`, and its entry in the debug information.
+    fn scope_of_function(&mut self, func: &ir::Function, llvm_name: &str) -> Option<usize> {
+        let instance = Instance {
+            function: func.symbol,
+            type_arguments: self.active_type_bindings.clone().unwrap_or_default(),
+        };
+        self.instances.insert(llvm_name.to_string(), instance);
+        self.debug_scope(&func.name, llvm_name, func.span)
+    }
+
+    /// Reads the files with a text in `sources` from there.
+    pub(super) fn use_sources(&mut self, sources: &Sources) {
+        if let Some(debug) = &mut self.debug {
+            debug.use_sources(sources);
+        }
     }
 
     /// The entry of a function in the debug information.

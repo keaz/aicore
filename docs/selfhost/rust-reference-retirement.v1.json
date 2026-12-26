@@ -104,6 +104,7 @@
         "src/cost.rs",
         "src/cost/c_source.rs",
         "src/cost/calls.rs",
+        "src/cost/contracts.rs",
         "src/cost/events.rs",
         "src/cost/llvm.rs",
         "src/cost/model.rs",

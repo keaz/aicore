@@ -430,6 +430,58 @@ fn append(lines: Vec[String], line: String) -> Int {
 - The check uses the same analysis as `--report-shares`. What the compiler cannot decide counts as a share.
 - On anything else than a function with a body the attribute is `E1373`.
 
+### `#[no_alloc]`
+
+`#[no_alloc]` before a function or method with a body is a promise: a call of it never asks for heap memory. The compiler checks this for the function and for everything that it calls, also in other modules, in `std` and in the C code of the runtime.
+
+```aic
+import std.vec;
+
+struct Reading { sensor: Int, value: Int }
+
+#[no_alloc]
+fn sum_of(readings: Vec[Reading], sensor: Int) -> Int {
+    let mut sum = 0;
+    for reading in readings {
+        if reading.sensor == sensor { sum = sum + reading.value; }
+    };
+    sum
+}
+```
+
+| In a `#[no_alloc]` function | |
+|---|---|
+| Reading, arithmetic, `v[i]`, `match`, loops, moving a value, changing a field of the caller through `RefMut` | allowed |
+| Giving memory back, and counting owners | allowed |
+| A new `Vec`, `String`, `Map` or `Box`, an f-string, a closure that captures something and lives longer than the call that gets it | `E1382` |
+| A value that can grow, such as `vec.push`, also when the storage is large enough | `E1382` |
+| A change of data that can have a second owner, such as `v[i] = 0`: the change copies the vector first then | `E1382` |
+| The end of a value with an unknown depth, such as a tree: the runtime keeps a list of the parts that wait | `E1382` |
+| A call of an `async fn`: it asks for memory for the frame. So an `async fn` itself cannot keep the promise | `E1382` |
+| A C function, or a function of the system that can ask for memory, such as opening a file | `E1385`, not proven |
+| A function value that code outside of the program can make | `E1385`, not proven |
+
+The error stands at the place in the function. The next spans are the calls that lead to the memory:
+
+```text
+error[E1382]: `width` is marked `#[no_alloc]`, and it can allocate memory
+  --> main.aic:7:16
+      = this can run `label`
+  --> main.aic:3:33
+      = this can ask for memory (`aic_rt_string_format`)
+  --> main.aic:5:1
+      = this is the promise
+```
+
+- **A panic does not count.** The promise is about calls that return, normally or with an error value. The message of a panic and the `drop` methods that run while it unwinds can ask for memory. The arguments of `panic(..)` run before the panic, so they count. A `drop` method that runs at the normal end of a block counts too.
+- **Each instance counts.** A generic function has to keep the promise for each type that the program uses it with. The error names the types. When nothing uses the function, `aic check` gives the warning `E1385`: there is no code to check. A call in a `#[test]` function is enough.
+- **Traits.** The promise belongs to one body. Write it before the method in each `impl`, or before a default body in the trait. A method without a body cannot have it (`E1386`). A call through a trait bound or a `dyn` value counts what the methods of the program can do.
+- **The kind of build.** `aic check`, `aic run` and `aic test` judge an executable. In an object file or a library, C code can call the `pub` functions, so each one owns its parameters and gives them back. So `aic build --artifact lib` judges the function again, and it can refuse one that the check accepts. On `wasm32` the host does the work of the runtime, so each call of the runtime is `E1385`.
+- **What it costs.** The compiler makes the code of the whole program for the check. For a small program this is 0.02 s. A program without such an attribute has no extra work.
+- The attribute takes no arguments and stands there once (`E1386`). `aic doc`, `aic symbols` and the editor show it with the signature, and `aic diff --semantic` reports a promise that is gone as a breaking change.
+
+`#[no_share]` looks at the values of one body, and it says nothing about memory. [ADR 0004](../adr/0004-cost-model.md) has the operations that count and the limits of the analysis. Examples: [`no_alloc.aic`](../../examples/core/no_alloc.aic) and [`no_alloc_invalid.aic`](../../examples/core/no_alloc_invalid.aic).
+
 ### How to see the mode of a parameter
 
 The mode says whether a function borrows or takes a parameter. No signature has it, and these tools show it for every parameter that is not plain:
@@ -1130,6 +1182,9 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1328`: a generic function that copies its argument is called with such a value
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value
 - `E1373`: `#[no_share]` on something that is not a function with a body
+- `E1382`: a function marked `#[no_alloc]` can ask for heap memory
+- `E1385`: the compiler cannot prove a promise such as `#[no_alloc]`
+- `E1386`: a promise such as `#[no_alloc]` in a wrong place, with arguments, or there twice
 - `E1374`: a call of the `drop` method of a `Drop` implementation
 - `E1375`: a `Drop` implementation for a type that cannot have one
 - `E1378`: a function changes a `Map` or `Set` of its caller, and its signature does not say so

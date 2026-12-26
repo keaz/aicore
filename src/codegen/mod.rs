@@ -16,6 +16,7 @@ use crate::ast::{
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::ir;
 use crate::ownership::ParamMode;
+use crate::package_loader::Sources;
 use crate::projection;
 use crate::telemetry;
 
@@ -2310,6 +2311,17 @@ impl SourceMap {
 
 pub struct CodegenOutput {
     pub llvm_ir: String,
+    /// The functions of the program with code, by their name in `llvm_ir`. For an
+    /// `async fn`, this is the code that runs the body.
+    pub instances: BTreeMap<String, Instance>,
+}
+
+/// The function that code was made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instance {
+    pub function: ir::SymbolId,
+    /// The types of an instance of a generic function, by the name of the parameter.
+    pub type_arguments: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2513,7 +2525,21 @@ pub fn emit_llvm_with_resolution_and_options(
     file: &str,
     options: CodegenOptions,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_of_edited_source(program, resolution, file, options, None)
+    emit_llvm_with(program, resolution, file, options, |_| {})
+}
+
+/// The debug information has the lines of the text in `sources`, for the files that have
+/// one there.
+pub(crate) fn emit_llvm_of_sources(
+    program: &ir::Program,
+    resolution: Option<&crate::resolver::Resolution>,
+    file: &str,
+    options: CodegenOptions,
+    sources: &Sources,
+) -> Result<CodegenOutput, Vec<Diagnostic>> {
+    emit_llvm_with(program, resolution, file, options, |gen| {
+        gen.use_sources(sources)
+    })
 }
 
 /// When the entry file has the text of `edited`, a panic names a place in the file at the
@@ -2525,12 +2551,24 @@ pub(crate) fn emit_llvm_of_edited_source(
     options: CodegenOptions,
     edited: Option<(&Path, &EditedSource)>,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
+    emit_llvm_with(program, resolution, file, options, |gen| {
+        if let Some((path, edited)) = edited {
+            gen.use_edited_source(path, edited);
+        }
+    })
+}
+
+fn emit_llvm_with(
+    program: &ir::Program,
+    resolution: Option<&crate::resolver::Resolution>,
+    file: &str,
+    options: CodegenOptions,
+    prepare: impl FnOnce(&mut Generator),
+) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
     let template_lowered = crate::template_lowering::lower_template_literals(program);
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
-    if let Some((path, edited)) = edited {
-        gen.use_edited_source(path, edited);
-    }
+    prepare(&mut gen);
     gen.generate();
     let mut attrs = BTreeMap::from([
         ("file".to_string(), json!(file)),
@@ -2557,8 +2595,10 @@ pub(crate) fn emit_llvm_of_edited_source(
         return Err(gen.diagnostics);
     }
     telemetry::emit_phase("codegen", "llvm_emit", "ok", started.elapsed(), attrs);
+    let instances = std::mem::take(&mut gen.instances);
     Ok(CodegenOutput {
         llvm_ir: gen.finish(),
+        instances,
     })
 }
 
@@ -4491,6 +4531,7 @@ struct Generator<'a> {
     source_files: SourceFiles,
     callers: Callers,
     debug: Option<debug_info::DebugInfo>,
+    instances: BTreeMap<String, Instance>,
     functions: FunctionSet,
     diagnostics: Vec<Diagnostic>,
     out: Vec<String>,

@@ -29,7 +29,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions};
+use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, LinkOptions};
+use aicore::cost::Settings;
 use aicore::diagnostic_catalog::{
     parse_catalog, parse_selfhost_meanings, program_of, split_cells, CatalogRow, DESCRIBED_MODES,
     RUNNABLE_MODES,
@@ -200,7 +201,7 @@ fn run_program(source: &str, mode: &str) -> Report {
         }
     };
     let mut diagnostics = match mode {
-        "build" => front.build_diagnostics(ArtifactKind::Exe),
+        "build" => front.build_diagnostics(&Settings::of_program(&LinkOptions::default())),
         _ => front.diagnostics.clone(),
     };
     match mode {

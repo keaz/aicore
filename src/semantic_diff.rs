@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeExpr, TypeKind};
+use crate::cost;
 use crate::loop_clauses::{self, written_condition, written_measure};
 use crate::machine_paths;
 use crate::ownership::{ParameterMode, ShareEntry};
@@ -76,6 +77,8 @@ struct FunctionSemantic {
     signature: FunctionSignature,
     effects: Vec<String>,
     capabilities: Vec<String>,
+    /// The promises about costs, such as `no_alloc`.
+    cost_contracts: Vec<String>,
     requires: Option<String>,
     ensures: Option<String>,
     /// The parameters with a `Map` or `Set` that changes for the caller, although the
@@ -272,6 +275,7 @@ fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSe
         },
         effects: sorted(&function.effects),
         capabilities: sorted(&function.capabilities),
+        cost_contracts: cost::contracts::names(&function.attrs).collect(),
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
         changes: None,
@@ -452,6 +456,23 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                     );
                 }
 
+                let promises = (&old_function.cost_contracts, &new_function.cost_contracts);
+                if promises.0 != promises.1 {
+                    let removed = missing_in(promises.1, promises.0);
+                    push_change(
+                        &mut changes,
+                        "cost_contracts_changed",
+                        &key,
+                        !removed.is_empty(),
+                        Some(json!(promises.0)),
+                        Some(json!(promises.1)),
+                        Some(json!({
+                            "added": missing_in(promises.0, promises.1),
+                            "removed": removed,
+                        })),
+                    );
+                }
+
                 if let (Some(before), Some(after)) = (&old_function.changes, &new_function.changes)
                 {
                     let added = missing_in(before, after);
@@ -554,6 +575,9 @@ fn function_payload(function: &FunctionSemantic) -> Value {
         "requires": &function.requires,
         "ensures": &function.ensures
     });
+    if !function.cost_contracts.is_empty() {
+        payload["cost_contracts"] = json!(&function.cost_contracts);
+    }
     match function.place {
         Place::Own => {
             payload["visibility"] = json!(types::visibility_name(function.visibility));

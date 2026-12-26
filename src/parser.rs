@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use crate::ast::*;
+use crate::cost::contracts::{CONTRACTS, MISPLACED};
 use crate::derive::{self, DERIVE};
 use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::lexer::{
@@ -595,6 +596,7 @@ pub(crate) fn known_attributes() -> impl Iterator<Item = &'static str> {
         .iter()
         .copied()
         .chain([NO_SHARE, MUST_END, DERIVE])
+        .chain(CONTRACTS.iter().map(|contract| contract.attribute))
 }
 
 impl<'a> Parser<'a> {
@@ -949,6 +951,64 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `#[no_alloc]` is a promise about the code of a function and of all that it calls.
+    fn validate_cost_contracts(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let names = CONTRACTS.iter().map(|contract| contract.attribute);
+        for name in names {
+            let mut found = attrs.iter().filter(|attr| attr.name == name);
+            let Some(first) = found.next() else {
+                continue;
+            };
+            if !target.has_body() {
+                let help = match target {
+                    AttributeTarget::ExternFunction | AttributeTarget::IntrinsicFunction => {
+                        "the compiler does not see the code of this function, so it cannot check \
+                         the promise"
+                            .to_string()
+                    }
+                    AttributeTarget::TraitMethod => {
+                        format!("write `#[{name}]` before the method in each `impl`")
+                    }
+                    _ => format!("write `#[{name}]` before a function or method with a body"),
+                };
+                let target = self.attribute_target_label(target);
+                let message = format!("`#[{name}]` is not supported on {target}");
+                self.diagnostics.push(
+                    Diagnostic::error(MISPLACED, message, self.file, first.span).with_help(help),
+                );
+                continue;
+            }
+            let fix = |attr: &Attribute, message: String, text: String| SuggestedFix {
+                message,
+                replacement: Some(text),
+                start: Some(attr.span.start),
+                end: Some(attr.span.end),
+                confidence: Confidence::certain_if(true),
+            };
+            if !first.args.is_empty() {
+                let text = format!("#[{name}]");
+                let message = format!("`{text}` takes no arguments");
+                self.diagnostics.push(
+                    Diagnostic::error(MISPLACED, message, self.file, first.span).with_fix(fix(
+                        first,
+                        format!("write `{text}`"),
+                        text,
+                    )),
+                );
+            }
+            for again in found {
+                let message = format!("`#[{name}]` is there twice");
+                self.diagnostics.push(
+                    Diagnostic::error(MISPLACED, message, self.file, again.span).with_fix(fix(
+                        again,
+                        "remove this one".to_string(),
+                        String::new(),
+                    )),
+                );
+            }
+        }
+    }
+
     fn report_attribute_without_effect(
         &mut self,
         attr: &Attribute,
@@ -1222,6 +1282,7 @@ impl<'a> Parser<'a> {
         // `parse_trait` checks this when it knows whether the method has a body.
         if target != AttributeTarget::TraitMethod {
             self.validate_no_share(attrs, target);
+            self.validate_cost_contracts(attrs, target);
         }
         self.validate_test_attributes(attrs, target);
         self.validate_derives(attrs, target);
@@ -2291,6 +2352,7 @@ impl<'a> Parser<'a> {
                     AttributeTarget::TraitMethod
                 };
                 self.validate_no_share(&method.attrs, target);
+                self.validate_cost_contracts(&method.attrs, target);
                 methods.push(method);
             } else {
                 self.recover_member(member_index);
@@ -9213,7 +9275,7 @@ async fn show_user(
             assert_eq!(found.code, "E1376", "{src}");
             assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
             let known = "the known attributes are `test`, `should_panic`, `property`, \
-                         `no_share`, `must_end`, `derive`";
+                         `no_share`, `must_end`, `derive`, `no_alloc`";
             assert_eq!(found.help, [known], "{src}");
         }
     }

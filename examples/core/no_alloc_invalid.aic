@@ -1,0 +1,58 @@
+// `#[no_alloc]` functions that the compiler refuses: E1382 where one can ask for heap
+// memory, and E1385 where the compiler does not know. `no_alloc.aic` has functions that
+// keep the promise.
+
+import std.box;
+import std.string;
+import std.vec;
+
+extern "C" fn checksum(value: Int) -> Int effects { };
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], Box[Tree]),
+}
+
+fn label(number: Int) -> String {
+    f"row {number}"
+}
+
+// Two calls away from the text.
+#[no_alloc]
+fn width(number: Int) -> Int {
+    string.len(label(number))
+}
+
+// The vector can grow.
+#[no_alloc]
+fn append(lines: Vec[Int], line: Int) -> Vec[Int] {
+    vec.push(lines, line)
+}
+
+// Two variables can have the same vector, so the change copies it first then.
+#[no_alloc]
+fn clear_first(lines: RefMut[Vec[Int]]) -> () {
+    (*lines)[0] = 0;
+}
+
+// The old tree goes away here, and nobody knows how deep it is.
+#[no_alloc]
+fn replace(place: RefMut[Tree]) -> () {
+    *place = Tree::Leaf;
+}
+
+// The compiler does not see the code of a C function.
+#[no_alloc]
+fn check(value: Int) -> Int {
+    unsafe {
+        checksum(value)
+    }
+}
+
+fn main() -> Int {
+    let mut tree = Tree::Node(box.new_box(Tree::Leaf), box.new_box(Tree::Leaf));
+    replace(&mut tree);
+    let mut lines = append([], 1);
+    clear_first(&mut lines);
+    width(1) + lines[0] + check(1)
+}

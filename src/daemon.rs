@@ -14,6 +14,7 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
+use crate::cost::Settings;
 use crate::diagnostics::{dedup_diagnostics, Diagnostic, DiagnosticError};
 use crate::driver::{
     has_errors, run_frontend_with_options, run_frontend_without_tests, sort_diagnostics,
@@ -443,7 +444,12 @@ impl DaemonState {
                 "duration_ms": started.elapsed().as_millis(),
             })
         };
-        let diagnostics = front.build_diagnostics(artifact.to_codegen());
+        // The errors of the program come before one in the table `[native]`.
+        let no_link = LinkOptions::default();
+        let diagnostics = front.build_diagnostics(&Settings {
+            artifact: artifact.to_codegen(),
+            ..Settings::of_program(link.as_ref().unwrap_or(&no_link))
+        });
         if has_errors(&diagnostics) {
             return Ok(failed(&diagnostics));
         }

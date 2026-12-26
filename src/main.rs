@@ -26,6 +26,7 @@ use aicore::codegen::{
     FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
+use aicore::cost::Settings;
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};
@@ -2583,11 +2584,19 @@ fn run_cli() -> anyhow::Result<i32> {
                             let link = resolve_native_link_options(&member.root)?;
                             let front =
                                 run_frontend_without_tests(&entry, FrontendOptions { offline })?;
-                            if has_errors(&front.diagnostics) {
-                                print!("{}", diagnostics_pretty(&front.diagnostics));
+                            let mut diagnostics = front.diagnostics.clone();
+                            if !has_errors(&diagnostics) {
+                                diagnostics.extend(front.broken_cost_contracts(&Settings {
+                                    artifact: workspace_artifact.to_codegen(),
+                                    link: &link,
+                                    is_wasm: false,
+                                }));
+                            }
+                            if has_errors(&diagnostics) {
+                                print!("{}", diagnostics_pretty(&diagnostics));
                                 return Ok(EXIT_DIAGNOSTIC_ERROR);
                             }
-                            print_build_warnings(&front, &front.diagnostics);
+                            print_build_warnings(&front, &diagnostics);
                             let lowered = front.lowered_for(workspace_artifact.to_codegen(), &link);
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
@@ -2654,7 +2663,12 @@ fn run_cli() -> anyhow::Result<i32> {
                         let link = resolve_native_link_options(&project_root)?;
                         let front =
                             run_frontend_without_tests(&input, FrontendOptions { offline })?;
-                        let diagnostics = front.build_diagnostics(artifact.to_codegen());
+                        let build = Settings {
+                            artifact: artifact.to_codegen(),
+                            link: &link,
+                            is_wasm: wasm_target,
+                        };
+                        let diagnostics = front.build_diagnostics(&build);
                         if has_errors(&diagnostics) {
                             print!("{}", diagnostics_pretty(&diagnostics));
                             EXIT_DIAGNOSTIC_ERROR
@@ -2730,7 +2744,12 @@ fn run_cli() -> anyhow::Result<i32> {
                 let project_root = find_project_root(&input);
                 let link = resolve_native_link_options(&project_root)?;
                 let front = run_frontend_without_tests(&input, FrontendOptions { offline })?;
-                let diagnostics = front.build_diagnostics(artifact.to_codegen());
+                let build = Settings {
+                    artifact: artifact.to_codegen(),
+                    link: &link,
+                    is_wasm: wasm_target,
+                };
+                let diagnostics = front.build_diagnostics(&build);
                 if has_errors(&diagnostics) {
                     print!("{}", diagnostics_pretty(&diagnostics));
                     EXIT_DIAGNOSTIC_ERROR
@@ -5084,7 +5103,7 @@ fn build_file(
     let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend_without_tests(input, FrontendOptions { offline })?;
-    let mut diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    let mut diagnostics = front.build_diagnostics(&Settings::of_program(&link));
     diagnostics.extend(policy.errors_for_c_code(&front, &link, &project_root.join("aic.toml")));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));

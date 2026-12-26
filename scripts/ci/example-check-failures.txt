@@ -44,6 +44,7 @@ examples/core/let_pattern_left_out_invalid.aic E1242,E1245 # shows a `let` patte
 examples/core/let_typed_by_later_use_invalid.aic E1204 # shows `let` bindings whose type no later use fixes
 examples/core/match_missing_witness_invalid.aic E1247 # shows the non-exhaustive match witness
 examples/core/moved_by_call_invalid.aic E1277 # shows the place in the called function that keeps the value
+examples/core/no_alloc_invalid.aic E1382,E1385 # shows places that ask for memory in functions marked `#[no_alloc]`
 examples/core/no_share_invalid.aic E1372 # shows second owners in functions marked `#[no_share]`
 examples/core/non_generic_type_arguments_invalid.aic E1250 # shows type arguments on primitives, non-generic structs and generic parameters
 examples/core/number_literal_out_of_range_invalid.aic E1204 # shows a literal that takes the type of the value beside it and does not fit

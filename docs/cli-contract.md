@@ -1092,7 +1092,7 @@ aic diff --semantic <old-file> <new-file> --fail-on-breaking
 Output shape:
 
 - `changes[]`
-  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `parameter_mode_changed`, `share_added`, `effects_changed`, `capabilities_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
+  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `parameter_mode_changed`, `share_added`, `effects_changed`, `capabilities_changed`, `cost_contracts_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
   - `module`
   - `function`, for a function or a method: `area`, `Circle::area`, `Shape::area` for the method of the trait and `Shape[Circle]::area` for the one of an `impl`
   - `effect` instead, for a declared effect

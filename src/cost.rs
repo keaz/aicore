@@ -5,6 +5,7 @@
 //! to LLVM, before LLVM changes it, so its answers do not depend on the optimizer.
 
 pub mod calls;
+pub mod contracts;
 pub mod events;
 pub mod llvm;
 pub mod model;
@@ -16,10 +17,11 @@ pub mod values;
 use std::sync::OnceLock;
 
 use crate::codegen::{
-    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, LinkOptions,
+    emit_llvm_of_sources, ArtifactKind, CodegenOptions, CodegenOutput, LinkOptions,
 };
 use crate::diagnostics::Diagnostic;
 use crate::driver::FrontendOutput;
+use crate::package_loader::{Sources, ON_DISK};
 
 use events::Trace;
 use llvm::Module;
@@ -61,6 +63,17 @@ pub struct Settings<'a> {
     pub is_wasm: bool,
 }
 
+impl<'a> Settings<'a> {
+    /// An executable for this computer, which `aic check` judges.
+    pub fn of_program(link: &'a LinkOptions) -> Self {
+        Self {
+            artifact: ArtifactKind::Exe,
+            link,
+            is_wasm: false,
+        }
+    }
+}
+
 /// What the functions of the runtime cost. The build script has read their source.
 pub fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -71,6 +84,16 @@ pub fn runtime() -> &'static Runtime {
 /// The costs of each function of the program, and of those of its package that nothing
 /// calls. The program must have no errors.
 pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries, Vec<Diagnostic>> {
+    analyze_with_sources(front, settings, &ON_DISK)
+}
+
+/// Like [`analyze`], with the text of `sources` for the files that have one there. The
+/// places in the answers are places in these texts.
+pub fn analyze_with_sources(
+    front: &FrontendOutput,
+    settings: &Settings,
+    sources: &Sources,
+) -> Result<Summaries, Vec<Diagnostic>> {
     let with_code = front.package_functions();
     let lowered = front.lowered_with_code(settings.artifact, settings.link, with_code);
     let options = CodegenOptions {
@@ -78,8 +101,10 @@ pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries,
         ..CodegenOptions::default()
     };
     let resolution = Some(&front.resolution);
-    let text =
-        emit_llvm_with_resolution_and_options(&lowered, resolution, &front.file, options)?.llvm_ir;
+    let CodegenOutput {
+        llvm_ir: text,
+        instances,
+    } = emit_llvm_of_sources(&lowered, resolution, &front.file, options, sources)?;
     let module = Module::read(&text);
     // Without `main`, other code calls the functions of the package. C code in an
     // executable calls those that count as exported.
@@ -88,7 +113,6 @@ pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries,
         && lowered.ownership.exported.is_empty();
     let of_host = settings.is_wasm.then(|| runtime().of_host());
     let runtime = of_host.as_ref().unwrap_or_else(|| runtime());
-    Ok(Summaries::new(Trace::read(
-        &module, &text, runtime, is_whole,
-    )))
+    let trace = Trace::read(&module, &text, runtime, is_whole);
+    Ok(Summaries::new(trace).with_instances(instances))
 }

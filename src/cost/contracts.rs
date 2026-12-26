@@ -1,0 +1,467 @@
+//! The attributes that promise what a function never does, together with everything
+//! that it calls: `#[no_alloc]` (`E1382`).
+//!
+//! A place that can do the work breaks the promise. A place whose work the compiler
+//! does not know breaks it too, as "not proven" (`E1385`). The rules are in
+//! `docs/adr/0004-cost-model.md`.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use crate::ast::Attribute;
+use crate::codegen::{ArtifactKind, Instance};
+use crate::diagnostics::{Diagnostic, DiagnosticSpan};
+use crate::driver::FrontendOutput;
+use crate::ir;
+use crate::package_loader::{source_text, Sources};
+use crate::span::Span;
+use crate::type_names::{shown, written};
+
+use super::llvm::{Place, Source};
+use super::model::{Operation, Unknown};
+use super::summary::{Fact, Step, Summaries, Witness};
+use super::Settings;
+
+/// A place for which the promise is not proven, and a generic function without code.
+const NOT_PROVEN: &str = "E1385";
+/// What a place does whose value can grow.
+const GROWS: &str = "this asks for memory when the value grows or has a second owner";
+/// The names of the functions of the runtime start like this.
+const RUNTIME: &str = "aic_rt_";
+/// The attribute is in a wrong place, has arguments, or is there twice.
+pub const MISPLACED: &str = "E1386";
+
+/// A promise about a function and everything that it calls.
+#[derive(Debug)]
+pub struct Contract {
+    /// The attribute, without `#[` and `]`.
+    pub attribute: &'static str,
+    code: &'static str,
+    forbidden: &'static [Operation],
+    /// What the function never does, after "can".
+    work: &'static str,
+    repair: &'static str,
+}
+
+pub const CONTRACTS: &[Contract] = &[Contract {
+    attribute: "no_alloc",
+    code: "E1382",
+    forbidden: &[Operation::Allocate, Operation::Reallocate],
+    work: "allocate memory",
+    repair: "let the caller make the value and hand it over, or take the attribute away",
+}];
+
+/// The contracts of a function, with their attributes.
+fn contracts_of(attrs: &[Attribute]) -> impl Iterator<Item = (&'static Contract, &Attribute)> + '_ {
+    CONTRACTS.iter().filter_map(|contract| {
+        let attr = attrs.iter().find(|attr| attr.name == contract.attribute)?;
+        Some((contract, attr))
+    })
+}
+
+/// The names of the contracts of a function, such as `no_alloc`.
+pub fn names(attrs: &[Attribute]) -> impl Iterator<Item = String> + '_ {
+    contracts_of(attrs).map(|(contract, _)| contract.attribute.to_string())
+}
+
+/// The contracts as they are written before a signature: `#[no_alloc] `. Empty without
+/// one.
+pub fn written_before_signature(attrs: &[Attribute]) -> String {
+    names(attrs).map(|name| format!("#[{name}] ")).collect()
+}
+
+/// The functions with code that can have a contract. The methods that a trait declares
+/// are not among them: a default body is a function of its own.
+fn functions(item: &ir::Item) -> &[ir::Function] {
+    match item {
+        ir::Item::Function(_) | ir::Item::Impl(_) => item.functions(),
+        _ => &[],
+    }
+}
+
+/// Whether the program has a function with a contract. Without one, nothing has to be
+/// analyzed.
+pub fn is_used(program: &ir::Program) -> bool {
+    let mut functions = program.items.iter().flat_map(functions);
+    functions.any(|function| contracts_of(&function.attrs).next().is_some())
+}
+
+/// The errors of the functions with a contract, for one kind of build, and a warning for
+/// each generic function of the package that nothing uses: it has no code, so nothing
+/// checked its promise. The program must have no errors. The files in `sources` have the
+/// text there.
+pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> Vec<Diagnostic> {
+    if !is_used(&front.ir) {
+        return Vec::new();
+    }
+    let summaries = match super::analyze_with_sources(front, settings, sources) {
+        Ok(summaries) => summaries,
+        // The code generator refuses the program, so a build fails with these errors.
+        Err(diagnostics) => return diagnostics,
+    };
+    let modules = front.module_files.iter();
+    let mut report = Report {
+        summaries: &summaries,
+        is_library: settings.artifact != ArtifactKind::Exe,
+        modules: modules
+            .map(|(module, file)| (file.as_str(), module.as_str()))
+            .collect(),
+        sources,
+        texts: HashMap::new(),
+        diagnostics: Vec::new(),
+    };
+    let items = front.package_items();
+    let own = items.flat_map(|(at, _)| front.ir.items[at].functions());
+    let own = own.chain(front.package_functions_of_traits());
+    let own: BTreeSet<ir::SymbolId> = own.map(|function| function.symbol).collect();
+    for (at, item) in front.ir.items.iter().enumerate() {
+        for function in functions(item) {
+            for (contract, attr) in contracts_of(&function.attrs) {
+                let marked = Marked {
+                    contract,
+                    attr: attr.span,
+                    name: written(&function.name).into_owned(),
+                    file: front.file_of_item(at),
+                };
+                let has_frame =
+                    function.is_async && contract.forbidden.contains(&Operation::Allocate);
+                if has_frame {
+                    report.diagnostics.push(marked.frame(function.span));
+                }
+                if summaries.code_of(function.symbol).next().is_some() {
+                    report.judge(&marked, function.symbol);
+                } else if own.contains(&function.symbol) && !has_frame {
+                    report.diagnostics.push(marked.without_code());
+                }
+            }
+        }
+    }
+    report.diagnostics
+}
+
+/// A function with a contract.
+struct Marked<'a> {
+    contract: &'static Contract,
+    attr: Span,
+    name: String,
+    file: &'a str,
+}
+
+impl Marked<'_> {
+    /// The code that makes the frame is a part of each call, and not of the function.
+    fn frame(&self, function: Span) -> Diagnostic {
+        let message = self.broken("");
+        let head = Span::new(function.start, function.start);
+        Diagnostic::error(self.contract.code, message, self.file, head)
+            .with_label("each call of an `async fn` asks for memory for its frame")
+            .with_help(
+                "write the attribute before the functions that the `async fn` calls, and not \
+                 before the `async fn`",
+            )
+    }
+
+    fn broken(&self, when: &str) -> String {
+        let Contract {
+            attribute, work, ..
+        } = self.contract;
+        let name = &self.name;
+        format!("`{name}` is marked `#[{attribute}]`, and it can {work}{when}")
+    }
+
+    fn without_code(&self) -> Diagnostic {
+        let message = format!(
+            "`{}` is marked `#[{}]`, and nothing checked this: the program does not use the \
+             function, so there is no code for it",
+            self.name, self.contract.attribute
+        );
+        Diagnostic::warning(NOT_PROVEN, message, self.file, self.attr)
+            .with_help("call the function, for example in a `#[test]` function")
+    }
+}
+
+struct Report<'a> {
+    summaries: &'a Summaries,
+    is_library: bool,
+    /// The module of each file, without the file of the program.
+    modules: BTreeMap<&'a str, &'a str>,
+    sources: &'a Sources,
+    texts: HashMap<String, Option<String>>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl Report<'_> {
+    /// Reports each place in the function that can do the work, and each one whose work
+    /// is not known. A place counts once, also when several instances have it.
+    fn judge(&mut self, marked: &Marked, function: ir::SymbolId) {
+        let summaries = self.summaries;
+        let does = marked.contract.forbidden.iter().copied().map(Fact::Does);
+        let does: Vec<Fact> = does.collect();
+        let unknown = summaries.reasons().cloned().map(Fact::Unknown);
+        let unknown: Vec<Fact> = unknown.collect();
+        for facts in [does, unknown] {
+            let mut found: BTreeMap<Option<Place>, (Fact, Witness, &Instance)> = BTreeMap::new();
+            for (symbol, instance) in summaries.code_of(function) {
+                for fact in &facts {
+                    for (place, witness) in summaries.places(symbol, fact) {
+                        let first = || (fact.clone(), witness, instance);
+                        found.entry(place).or_insert_with(first);
+                    }
+                }
+            }
+            for (fact, witness, instance) in found.into_values() {
+                let diagnostic = self.diagnostic(marked, &fact, &witness, instance);
+                self.diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    fn diagnostic(
+        &mut self,
+        marked: &Marked,
+        fact: &Fact,
+        witness: &Witness,
+        instance: &Instance,
+    ) -> Diagnostic {
+        let Marked { contract, name, .. } = marked;
+        let when = when(instance);
+        let (code, message) = match fact {
+            Fact::Does(_) => (contract.code, marked.broken(&when)),
+            Fact::Unknown(_) => (
+                NOT_PROVEN,
+                format!(
+                    "not proven: `{name}` is marked `#[{}]`, and the compiler does not know \
+                     whether it can {}{when}",
+                    contract.attribute, contract.work
+                ),
+            ),
+        };
+        let mut spans = witness.steps.iter().enumerate().map(|(at, step)| {
+            let label = match witness.steps.get(at + 1) {
+                Some(next) => self.label_of_call(step, next, at, witness),
+                None => self.label_of_work(step, fact),
+            };
+            self.span(step, label)
+        });
+        let first = spans.next().expect("a way has a step");
+        let mut diagnostic = Diagnostic::error(code, message, &first.file, Span::new(0, 0));
+        diagnostic.spans = std::iter::once(first).chain(spans).collect();
+        diagnostic.spans.push(DiagnosticSpan {
+            file: marked.file.to_string(),
+            start: marked.attr.start,
+            end: marked.attr.end,
+            label: Some("this is the promise".to_string()),
+            ..DiagnosticSpan::default()
+        });
+        diagnostic = diagnostic.with_help(match fact {
+            Fact::Does(_) => contract.repair,
+            Fact::Unknown(reason) => repair(reason),
+        });
+        if self.is_library {
+            diagnostic = diagnostic.with_help(
+                "this is the answer for an object file or a library: C code can call each `pub` \
+                 function, so it owns its parameters. `aic check` judges an executable",
+            );
+        }
+        diagnostic
+    }
+
+    /// The label of a step that leads to the next one.
+    fn label_of_call(&mut self, step: &Step, next: &Step, at: usize, witness: &Witness) -> String {
+        let callee = match next.source.function.as_str() {
+            "closure" => "a closure".to_string(),
+            _ => format!("`{}`", self.name(&next.source, &step.source)),
+        };
+        let what = match self.is_end_of_block(step) {
+            true => format!("a value goes away here, and that runs {callee}"),
+            false => format!("this can run {callee}"),
+        };
+        let is_gap = witness.left_out > 0 && at + 2 == witness.steps.len();
+        match (is_gap, step.in_loop) {
+            (true, _) => format!("{what}, after {} more calls", witness.left_out),
+            (false, true) => format!("{what}, on each turn of a loop"),
+            (false, false) => what,
+        }
+    }
+
+    /// The label of the place that does the work, or that nobody knows.
+    fn label_of_work(&mut self, step: &Step, fact: &Fact) -> String {
+        let what = match fact {
+            Fact::Does(operation) => {
+                let events = self.summaries.events(&step.symbol);
+                let events =
+                    events.filter(|event| event.place == step.place && event.callee == step.callee);
+                let all = events.flat_map(|event| event.costs.operations.keys());
+                let is_release = !step.callee.starts_with(RUNTIME);
+                text_of(*operation, &all.copied().collect(), is_release)
+            }
+            Fact::Unknown(reason) => text_of_unknown(reason),
+        };
+        match (step.in_loop, step.callee.starts_with(RUNTIME)) {
+            (true, true) => format!("{what}, on each turn of a loop (`{}`)", step.callee),
+            (true, false) => format!("{what}, on each turn of a loop"),
+            (false, true) => format!("{what} (`{}`)", step.callee),
+            (false, false) => what,
+        }
+    }
+
+    /// The name of a function, with its module when it is in another file than `from`.
+    fn name(&self, function: &Source, from: &Source) -> String {
+        match self.modules.get(function.file.as_str()) {
+            Some(module) if function.file != from.file => {
+                let module = module.rsplit('.').next().unwrap_or(module);
+                format!("{module}.{}", function.function)
+            }
+            _ => function.function.clone(),
+        }
+    }
+
+    fn text(&mut self, file: &str) -> Option<&str> {
+        if !self.texts.contains_key(file) {
+            let text = source_text(self.sources, file);
+            self.texts.insert(file.to_string(), text);
+        }
+        self.texts[file].as_deref()
+    }
+
+    /// The offset of the place of a step, and the text that starts there.
+    fn at(&mut self, step: &Step) -> Option<(usize, &str)> {
+        // Code without a place belongs to the line of the function.
+        let (line, column) = step.place.unwrap_or((step.source.line, 1));
+        let text = self.text(&step.source.file)?;
+        let lines = text.split_inclusive('\n').take(line - 1);
+        let offset = lines.map(str::len).sum::<usize>() + column - 1;
+        Some((offset, text.get(offset..)?))
+    }
+
+    fn is_end_of_block(&mut self, step: &Step) -> bool {
+        self.at(step).is_some_and(|(_, text)| text.starts_with('}'))
+    }
+
+    fn span(&mut self, step: &Step, label: String) -> DiagnosticSpan {
+        let (start, end) = match self.at(step) {
+            Some((start, text)) => (start, start + length_of_name(text)),
+            None => (0, 0),
+        };
+        DiagnosticSpan {
+            file: step.source.file.clone(),
+            start,
+            end,
+            label: Some(label),
+            ..DiagnosticSpan::default()
+        }
+    }
+}
+
+/// ` when `T` is `String``, for an instance of a generic function.
+fn when(instance: &Instance) -> String {
+    let types = instance.type_arguments.iter();
+    let types: Vec<String> = types
+        .map(|(name, ty)| format!("`{name}` is `{}`", shown(ty)))
+        .collect();
+    match types.is_empty() {
+        true => String::new(),
+        false => format!(" when {}", types.join(" and ")),
+    }
+}
+
+/// What a place does that does `operation`, together with `all` of its operations.
+fn text_of(operation: Operation, all: &BTreeSet<Operation>, is_release: bool) -> String {
+    let text = match operation {
+        _ if all.contains(&Operation::Bookkeeping) && !is_release => {
+            "the runtime can ask for memory for a list of its own here"
+        }
+        _ if all.contains(&Operation::Bookkeeping) => {
+            "a value goes away here, and nobody knows how many values are inside of each other: \
+             the list of those that wait can ask for memory"
+        }
+        Operation::Allocate if all.contains(&Operation::Reallocate) => GROWS,
+        Operation::Allocate if all.contains(&Operation::Detach) => {
+            "this asks for memory when the value has a second owner: it copies the value then"
+        }
+        Operation::Reallocate => GROWS,
+        _ => "this can ask for memory",
+    };
+    text.to_string()
+}
+
+fn text_of_unknown(reason: &Unknown) -> String {
+    match reason {
+        Unknown::FunctionValue => {
+            "this runs a function value, and code that the compiler does not see can make one"
+                .to_string()
+        }
+        Unknown::Contents => {
+            "what is inside of this value can come from code that the compiler does not see"
+                .to_string()
+        }
+        Unknown::Extern(function) => format!("this calls the C function `{function}`"),
+        Unknown::Library(function) => {
+            format!("this calls `{function}` of the system or of a C library")
+        }
+        Unknown::Runtime(function) => {
+            format!("the compiler cannot follow the C code of the runtime: `{function}`")
+        }
+        Unknown::Host => "the host does this on `wasm32`".to_string(),
+        Unknown::NoInstance => "there is no code for this function".to_string(),
+    }
+}
+
+fn repair(reason: &Unknown) -> &'static str {
+    match reason {
+        Unknown::FunctionValue | Unknown::Contents => {
+            "in a program without `main`, in a library and with C code that calls the package, \
+             such a value can come from outside: call a function by its name, or take the \
+             attribute away"
+        }
+        Unknown::Extern(_) | Unknown::Library(_) | Unknown::Runtime(_) => {
+            "the compiler does not look into C code: do this work outside of the function, or \
+             take the attribute away"
+        }
+        Unknown::Host => "judge the function in a build for another target",
+        Unknown::NoInstance => "call the function",
+    }
+}
+
+/// The length of the path at the start of `text`, such as `lines` or `vec.push`, or of
+/// one character.
+fn length_of_name(text: &str) -> usize {
+    let name = |text: &str| {
+        let end = text.find(|c: char| !c.is_alphanumeric() && c != '_');
+        end.unwrap_or(text.len())
+    };
+    let mut length = name(text);
+    if length == 0 {
+        return text.chars().next().map_or(0, char::len_utf8);
+    }
+    loop {
+        let rest = &text[length..];
+        let separator = ["::", "."].into_iter().find(|it| rest.starts_with(it));
+        let Some(separator) = separator else {
+            return length;
+        };
+        match name(&rest[separator.len()..]) {
+            0 => return length,
+            more => length += separator.len() + more,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::length_of_name;
+
+    #[test]
+    fn a_span_covers_the_path_at_a_place() {
+        for (text, length) in [
+            ("vec.push(lines, 1)", 8),
+            ("Order::new(1)", 10),
+            ("lines[0]", 5),
+            ("0..9", 1),
+            ("é + 1", 2),
+            ("\"é\"", 1),
+            ("}", 1),
+            ("", 0),
+        ] {
+            assert_eq!(length_of_name(text), length, "{text}");
+        }
+    }
+}

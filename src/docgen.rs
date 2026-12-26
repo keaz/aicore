@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::ast::{self, BinOp};
 use crate::contracts::{self, old::old_value};
+use crate::cost;
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
 use crate::fn_effects::{in_source_form, result_in_source_form};
@@ -942,9 +943,10 @@ fn render_signature(
         format!(" capabilities {{ {} }}", func.capabilities.join(", "))
     };
 
+    let promises = cost::contracts::written_before_signature(&func.attrs);
     let async_prefix = if func.is_async { "async " } else { "" };
     format!(
-        "{}fn {}{}({}) -> {}{}{}{}",
+        "{promises}{}fn {}{}({}) -> {}{}{}{}",
         async_prefix, func.name, generics, params, ret, where_clause, effects, capabilities
     )
 }

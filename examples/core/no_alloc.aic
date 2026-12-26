@@ -1,0 +1,85 @@
+// `#[no_alloc]` (ADR 0004): the compiler refuses a function that can ask for heap
+// memory, also in a function that it calls. Use it for a reader that runs often. The
+// way into a panic does not count, so arithmetic and `v[i]` are fine.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Reading {
+    sensor: Int,
+    value: Int,
+}
+
+struct Totals {
+    count: Int,
+    sum: Int,
+}
+
+trait Weight[T] {
+    // The promise holds for each type that takes this body.
+    #[no_alloc]
+    fn weight(self: T) -> Int {
+        1
+    }
+}
+
+impl Weight[Reading] {
+    #[no_alloc]
+    fn weight(self: Reading) -> Int {
+        self.value * 2
+    }
+}
+
+impl Weight[Bool];
+
+// Only reads the values, so the caller keeps them.
+#[no_alloc]
+fn sum_of(readings: Vec[Reading], sensor: Int) -> Int {
+    let mut sum = 0;
+    for reading in readings {
+        if reading.sensor == sensor {
+            sum = sum + weight_of(reading);
+        };
+    };
+    sum
+}
+
+// Each instance has to keep the promise.
+#[no_alloc]
+fn weight_of[T: Weight](item: T) -> Int {
+    item.weight()
+}
+
+// The value moves to the caller, and nothing is copied.
+#[no_alloc]
+fn longer(left: String, right: String) -> String {
+    if left.len() >= right.len() {
+        left
+    } else {
+        right
+    }
+}
+
+// Changes a value of the caller in its place.
+#[no_alloc]
+fn record(totals: RefMut[Totals], value: Int) -> () {
+    totals.count += 1;
+    totals.sum += value;
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let readings = [
+        Reading {sensor: 1, value: 4},
+        Reading {sensor: 2, value: 100},
+        Reading {sensor: 1, value: 6},
+    ];
+    let mut totals = Totals {count: 0, sum: 0};
+    record(&mut totals, 2);
+    record(&mut totals, 5);
+    let name = longer("left", "right!");
+    print_int(
+        sum_of(readings, 1) + weight_of(true) + totals.count + totals.sum + string.len(name) + 6,
+    );
+    0
+}

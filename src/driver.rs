@@ -14,6 +14,7 @@ use crate::codegen::{
     CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
+use crate::cost;
 use crate::diagnostics::{
     attach_line_columns, attach_positions, Diagnostic, DiagnosticError, Severity, SuggestedFix,
 };
@@ -64,6 +65,13 @@ impl FrontendOutput {
                 .is_none_or(is_own)
                 .then_some((index, module))
         })
+    }
+
+    /// The path of the file with the item at `index` of the IR.
+    pub(crate) fn file_of_item(&self, index: usize) -> &str {
+        let module = self.item_modules.get(index).and_then(Option::as_ref);
+        let file = module.and_then(|module| self.module_files.get(&module.join(".")));
+        file.unwrap_or(&self.file)
     }
 
     /// The functions and methods of the entry package that are not generic.
@@ -128,12 +136,16 @@ impl FrontendOutput {
         ownership::share_report(&self.ir)
     }
 
-    /// The diagnostics of a build: those of the check, and `E5039` when an
-    /// executable has no `main` to start with. The one of an imported module is
-    /// a function like the others.
-    pub fn build_diagnostics(&self, artifact: ArtifactKind) -> Vec<Diagnostic> {
+    /// The diagnostics of a build: those of the check, the promises about costs that do
+    /// not hold in this build, and `E5039` when an executable has no `main` to start
+    /// with. The one of an imported module is a function like the others.
+    pub fn build_diagnostics(&self, build: &cost::Settings) -> Vec<Diagnostic> {
         let mut diagnostics = self.diagnostics.clone();
-        if artifact != ArtifactKind::Exe || has_errors(&diagnostics) {
+        if has_errors(&diagnostics) {
+            return diagnostics;
+        }
+        diagnostics.extend(self.broken_cost_contracts(build));
+        if build.artifact != ArtifactKind::Exe {
             return diagnostics;
         }
         if self.resolution.entry_main().is_none() {
@@ -151,6 +163,19 @@ impl FrontendOutput {
             diagnostics.extend(missing);
         }
         diagnostics
+    }
+
+    /// The errors of attributes such as `#[no_alloc]` that a build has and the check does
+    /// not have: the check judges an executable for this computer.
+    pub fn broken_cost_contracts(&self, build: &cost::Settings) -> Vec<Diagnostic> {
+        if build.artifact == ArtifactKind::Exe && !build.is_wasm {
+            return Vec::new();
+        }
+        let mut found = cost::contracts::check(self, build, &ON_DISK);
+        found.retain(Diagnostic::is_error);
+        attach_line_columns(&mut found);
+        sort_diagnostics(&mut found);
+        found
     }
 
     /// The program for the code generator: contracts are assertions, and the
@@ -318,6 +343,17 @@ fn run_frontend_with_tests(
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
     let mut front = run_frontend_passes(path, options, sources, tests)?;
+    if !has_errors(&front.diagnostics) && cost::contracts::is_used(&front.ir) {
+        let started = Instant::now();
+        let link = resolve_native_link_options(&find_project_root(path))?;
+        let build = cost::Settings::of_program(&link);
+        let mut found = cost::contracts::check(&front, &build, sources);
+        // Without its tests, a program can have no code for a function that only they use.
+        found.retain(|found| tests == Tests::Checked || found.is_error());
+        front.diagnostics.extend(found);
+        sort_diagnostics(&mut front.diagnostics);
+        front.timings.verify_ms += elapsed_ms(started);
+    }
     let spans = front.diagnostics.iter_mut().flat_map(|it| &mut it.spans);
     attach_positions(spans, sources);
     Ok(front)
@@ -1966,7 +2002,11 @@ pub fn build_with_artifact_options(
     let project_root = find_project_root(path);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend_without_tests(path, FrontendOptions::default())?;
-    if has_errors(&front.build_diagnostics(artifact.to_codegen())) {
+    let build = cost::Settings {
+        artifact: artifact.to_codegen(),
+        ..cost::Settings::of_program(&link)
+    };
+    if has_errors(&front.build_diagnostics(&build)) {
         anyhow::bail!("build failed due to diagnostics")
     }
 

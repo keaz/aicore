@@ -221,6 +221,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Reports `E1372` for each value in the body that gets a second owner. Calls are not followed. Use `#[no_share]` before a function or method with a body.",
     },
     AttributeCompletion {
+        name: "no_alloc",
+        snippet: "no_alloc]",
+        detail: "promise that a function never asks for heap memory",
+        documentation: "Reports `E1382` for each place in the function that can ask for heap memory, also in the functions that it calls, and `E1385` for each place that the compiler does not know. The way into a panic does not count. Use `#[no_alloc]` before a function or method with a body.",
+    },
+    AttributeCompletion {
         name: "must_end",
         snippet: "must_end(${1:close})]",
         detail: "attribute that names the methods that end a value of a struct or enum",

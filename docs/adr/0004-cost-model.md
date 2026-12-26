@@ -208,7 +208,11 @@ runs it only when a report or an attribute asks for it.
 | `#[no_copy]` | `copy`, `detach` |
 | `#[no_rc]` | `retain`, `release`, `cross_thread` |
 
-`possible` breaks the rule, with the place. `unknown` breaks it too, as "not proven", with the reason.
+`possible` breaks the rule, with the place. `unknown` breaks it too, as "not proven" (`E1385`), with the reason.
+
+- `#[no_alloc]` is there since [#579], with `E1382`. The [reference](../reference/memory.md#no_alloc) has the rules for users.
+- `no_instance` is only a warning, and only in `aic check`: no program can break the promise of code that does not exist,
+  and a build without the tests must not fail when the check passes.
 
 - `cross_thread` makes the count of a block atomic and visits all parts of the value, so `#[no_rc]` forbids it.
 - `check_unique` only reads a count. It is allowed everywhere, and so is `free`.
