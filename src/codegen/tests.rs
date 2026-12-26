@@ -2051,15 +2051,6 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare void @aic_rt_log_emit(i64, i8*, i64, i64)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare void @aic_rt_log_set_level(i64)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare void @aic_rt_log_set_json(i64)"));
-    assert!(output
-        .llvm_ir
         .contains("declare i64 @aic_rt_fs_read_text(i8*, i64, i64, i8**, i64*)"));
     assert!(output
         .llvm_ir
@@ -2513,9 +2504,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("memory_leak_detected"));
     assert!(runtime_c_source().contains("#ifdef AIC_RT_CHECK_LEAKS"));
     assert!(runtime_c_source().contains("stack backtrace:"));
-    assert!(runtime_c_source().contains("void aic_rt_log_emit("));
-    assert!(runtime_c_source().contains("void aic_rt_log_set_level(int64_t level)"));
-    assert!(runtime_c_source().contains("void aic_rt_log_set_json(int64_t enabled)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_fs_read_text("));
     assert!(runtime_c_source().contains("int64_t aic_rt_string_contains("));
     assert!(runtime_c_source().contains("aic_rt_string_slice_valid_cap"));

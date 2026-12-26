@@ -34,9 +34,6 @@ impl<'a> Generator<'a> {
             "aic_io_mock_reader_install_intrinsic" => "io_mock_reader_install",
             "aic_io_mock_writer_take_stdout_intrinsic" => "io_mock_writer_take_stdout",
             "aic_io_mock_writer_take_stderr_intrinsic" => "io_mock_writer_take_stderr",
-            "aic_log_emit_intrinsic" => "log_emit",
-            "aic_log_set_level_intrinsic" => "log_set_level",
-            "aic_log_set_json_output_intrinsic" => "log_set_json",
             _ => return None,
         };
 
@@ -199,79 +196,8 @@ impl<'a> Generator<'a> {
                     fctx,
                 ))
             }
-            "log_emit" if self.sig_matches_shape(name, &["Int", "String"], "()") => {
-                Some(self.gen_log_emit_call(args, span, fctx))
-            }
-            "log_set_level" if self.sig_matches_shape(name, &["Int"], "()") => {
-                Some(self.gen_io_int_void_call(
-                    "aic_rt_log_set_level",
-                    args,
-                    "aic_log_set_level_intrinsic",
-                    span,
-                    fctx,
-                ))
-            }
-            "log_set_json" if self.sig_matches_shape(name, &["Bool"], "()") => {
-                Some(self.gen_io_bool_void_call(
-                    "aic_rt_log_set_json",
-                    args,
-                    "aic_log_set_json_output_intrinsic",
-                    span,
-                    fctx,
-                ))
-            }
             _ => None,
         }
-    }
-
-    pub(super) fn gen_log_emit_call(
-        &mut self,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "aic_log_emit_intrinsic expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-
-        let level = self.gen_expr(&args[0], fctx)?;
-        if level.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "aic_log_emit_intrinsic expects (Int, String)",
-                self.file,
-                args[0].span,
-            ));
-            return None;
-        }
-
-        let message = self.gen_expr(&args[1], fctx)?;
-        if message.ty != LType::String {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "aic_log_emit_intrinsic expects (Int, String)",
-                self.file,
-                args[1].span,
-            ));
-            return None;
-        }
-
-        let (ptr, len, cap) = self.string_parts(&message, args[1].span, fctx)?;
-        let level_repr = coerce_repr(&level, &LType::Int);
-        fctx.lines.push(format!(
-            "  call void @aic_rt_log_emit(i64 {}, i8* {}, i64 {}, i64 {})",
-            level_repr, ptr, len, cap
-        ));
-        Some(Value {
-            ty: LType::Unit,
-            repr: None,
-        })
     }
 
     pub(super) fn gen_io_string_result_noarg_call(

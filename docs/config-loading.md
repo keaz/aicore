@@ -1,87 +1,38 @@
-# Config Loading API (`std.config`) (Issue #165)
+# Configuration
 
-This document defines the contract for loading application configuration from JSON files and environment variables.
+## Settings of a program
 
-## Overview
+Two ways do this.
 
-`std.config` is a composition layer over:
+**The package [`config`](https://github.com/keaz/aicore-config)** reads a JSON object of texts from a file, and the variables of the environment with a prefix, into a `Map[String, String]`. The module was `std.config` before ([#556](https://github.com/keaz/aicore/issues/556)). An `import std.config;` is `E2100` now, and its help names the package. What a program has to change is in [Migration](io-migration.md#16-configurations-and-logs-are-packages).
 
-- `std.fs` for file reads
-- `std.json` for JSON parsing/decoding
-- `std.env` for environment-variable discovery
-- `std.map` for deterministic key/value storage
-
-It targets a common workflow: load base config from file, then apply env overrides.
-It does not use the network.
-
-## Types
+**With `std` alone**, a struct has the settings with their types, and `#[derive(Deserialize)]` reads them ([JSON Forms of Types](reference/json.md)):
 
 ```aic
-enum ConfigError {
-    FileNotFound,
-    PermissionDenied,
-    InvalidInput,
-    Io,
-    InvalidJson,
-    InvalidValue,
-    MissingKey,
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.string;
+
+#[derive(Serialize, Deserialize)]
+struct Settings { host: String, port: Int }
+
+fn load(path: String) -> Option[Settings] effects { env, fs } capabilities { env, fs } {
+    let text = read_text(path).ok()?;
+    let mut settings = Settings::from_json(parse(text).ok()?).ok()?;
+    if let Ok(port) = env.get("APP_PORT") {
+        settings.port = string.parse_int(port).ok()?;
+    };
+    Some(settings)
+}
+
+fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
+    let Some(settings) = load("settings.json") else { return 1 };
+    println_str(f"{settings.host}:{settings.port}");
+    0
 }
 ```
-
-## API Surface
-
-```aic fragment
-fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } capabilities { fs }
-fn load_env_prefix(prefix: String) -> Map[String, String] effects { env } capabilities { env }
-fn get_or_default(config: Map[String, String], key: String, fallback: String) -> String
-fn require(config: Map[String, String], key: String) -> Result[String, ConfigError]
-```
-
-## Behavior
-
-- `load_json`:
-  - reads the file via `std.fs.read_text`
-  - parses JSON via `std.json.parse`
-  - reads each entry of the object via `std.json.object_keys` and `std.json.object_values`; each value must be a string
-  - maps filesystem/JSON failures into `ConfigError`
-- `load_env_prefix`:
-  - iterates `std.env.all_vars()`
-  - includes keys that start with `prefix`
-  - strips the matched prefix from each resulting key
-- `get_or_default`:
-  - returns the value when key exists
-  - otherwise returns caller-provided fallback
-- `require`:
-  - returns `Ok(value)` when key exists
-  - returns `Err(MissingKey)` when key is absent
-
-## Env prefix semantics
-
-Prefix stripping is direct and case-sensitive.
-
-- Input env key: `APP_PORT`
-- Prefix: `APP_`
-- Output map key: `PORT`
-
-## Example workflow
-
-Reference example: `examples/io/config_loading.aic`
-
-The example demonstrates:
-
-- JSON file config load
-- required/missing key handling
-- deterministic fallback behavior for optional keys
-
-For `load_env_prefix` composition patterns, see the `std.config` API notes above and the config-loading pattern in `docs/io-cookbook.md`.
-
-`load_json` returned an error for each ordinary file before #482: it decoded the file as the handle of a `Map`.
-
-## Current limitations
-
-- `load_json` expects a JSON object whose values are all strings. Another value or another kind of document is `Err(InvalidValue)`, and a key that is there twice is `Err(InvalidInput)`.
-- Nested JSON objects/arrays are not flattened automatically.
-- No built-in precedence policy beyond what callers implement (example uses file then env merge).
 
 ## CLI manifest thresholds (`aic.toml`)
 

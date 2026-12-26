@@ -305,13 +305,29 @@ Behavior that is different: the server gives each connection a task, it answers 
 
 The names, the types and the rules of the two packages are those of the modules. The file `CHANGELOG.md` of each package lists the differences.
 
+### 16. Configurations and logs are packages
+
+`std.config` and `std.log` are gone for the same reason ([#556](https://github.com/keaz/aicore/issues/556)), together with the C code for logs in the runtime. An import of one of them is `E2100`, and its help names the package.
+
+| Before | Now |
+|---|---|
+| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import config;`. The functions and the errors are the same. |
+| `import std.log;` | `log = { git = "https://github.com/keaz/aicore-log", tag = "v0.1.0" }` and `import log;` |
+| `info("text")`, and the same for `debug`, `warn` and `error` | `info(logger, "text")`. The logger is an argument of the function, or a part of a struct that the function has. |
+| `log(Info(), "text")` | `log(logger, Info, "text")` |
+| `set_level(Warn()); set_json_output(true);` | `let logger = stderr_logger(Warn, Json);` |
+| the variables `AIC_LOG_LEVEL`, `AIC_LOG_JSON` and `AIC_TRACE_ID` | `let logger = env_logger();`. The other loggers do not read them. |
+| a function that writes a log has `effects { io } capabilities { io }` | `effects { io, time }` without a capability. The function that makes the logger has `capabilities { io, time }`. |
+
+The form of a line is the same, and lines of several tasks still do not mix.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |
 |---|---|---|
 | `E2001` | direct undeclared effect use | declare missing effects on function |
 | `E2005` | transitive undeclared effect path | declare effect at call-chain root |
-| `E2100` | an import of a module that `std` does not have any more | the help says what to do; see [section 14](#14-http-and-routing-are-packages) and [section 15](#15-pools-and-retries-are-packages) |
+| `E2100` | an import of a module that `std` does not have any more | the help says what to do; see [section 14](#14-http-and-routing-are-packages), [section 15](#15-pools-and-retries-are-packages) and [section 16](#16-configurations-and-logs-are-packages) |
 | `E2102` | a literal of a handle type, or a use of a field that belongs to `std` | see [Only `std` makes handles](#11-only-std-makes-handles) |
 | `E6001` | deprecated std API usage | move to the replacement API that the help names (`std.time.now_ms`, `std.concurrent.try_spawn`) |
 | `E6002` | std API compatibility check failure | update baseline only for intentional additive API changes |

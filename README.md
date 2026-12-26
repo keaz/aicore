@@ -25,7 +25,7 @@ Project note: AICore was written mainly using **ChatGPT Codex**, with human revi
 - [IO runtime guide](docs/io-runtime/README.md)
 - [IO cookbook](docs/io-cookbook.md)
 - [Data/Text stack guide](docs/data-text/README.md)
-- [Config loading guide](docs/config-loading.md)
+- [Configuration](docs/config-loading.md)
 - [Examples index](examples/README.md)
 - [Tests index](tests/README.md)
 
@@ -476,11 +476,11 @@ AICore's standard library is organized into focused modules for IO/filesystem, n
 - IO and filesystem: `std.io`, `std.fs`, `std.path`, `std.bytes`, `std.buffer`
 - Networking: `std.net`, `std.tls`. HTTP and routing are packages: [aicore-http](https://github.com/keaz/aicore-http) and [aicore-routing](https://github.com/keaz/aicore-routing)
 - Collections and text: `std.string`, `std.regex`, `std.json`, `std.vec`, `std.map`, `std.set`, `std.deque`, `std.box` (recursive types)
-- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.args` (command-line flags and help), `std.proc`, `std.log`, `std.config`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.char`, `std.error_context`
+- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.args` (command-line flags and help), `std.proc`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.char`, `std.error_context`
 - Testing: `std.testing` (`assert`, `assert_eq`, `assert_ne` with structured failure reports)
 - Security and integrity: `std.crypto`
 
-Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)) and retries ([`retry`](https://github.com/keaz/aicore-retry)) are packages.
+Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([`retry`](https://github.com/keaz/aicore-retry)), configurations ([`config`](https://github.com/keaz/aicore-config)) and logs ([`log`](https://github.com/keaz/aicore-log)) are packages.
 
 ---
 

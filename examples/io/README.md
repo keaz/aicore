@@ -1,7 +1,7 @@
 # IO Examples
 
 This directory contains runnable examples for the current IO runtime surface.
-Use these as the canonical entrypoint when checking `std.io`, `std.fs`, `std.env`, `std.proc`, `std.net`, `std.tls`, and `std.config` behavior.
+Use these as the canonical entrypoint when checking `std.io`, `std.fs`, `std.env`, `std.proc`, `std.net`, and `std.tls` behavior.
 
 ## Index
 

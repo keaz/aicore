@@ -170,7 +170,6 @@ const BORROWING: &[&str] = &[
     "aic_json_serde_encode_intrinsic",
     "aic_json_serde_schema_intrinsic",
     "aic_json_stringify_intrinsic",
-    "aic_log_emit_intrinsic",
     "aic_map_contains_key_intrinsic",
     "aic_map_entries_intrinsic",
     "aic_map_get_intrinsic",

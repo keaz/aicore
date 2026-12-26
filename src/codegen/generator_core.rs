@@ -163,9 +163,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_mock_io_set_stdin(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_mock_io_take_stdout(i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_mock_io_take_stderr(i8**, i64*)\n");
-        text.push_str("declare void @aic_rt_log_emit(i64, i8*, i64, i64)\n");
-        text.push_str("declare void @aic_rt_log_set_level(i64)\n");
-        text.push_str("declare void @aic_rt_log_set_json(i64)\n");
         text.push_str("declare i64 @aic_rt_strlen(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_contains(i8*, i64, i64, i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_starts_with(i8*, i64, i64, i8*, i64, i64)\n");

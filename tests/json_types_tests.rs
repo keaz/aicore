@@ -1,7 +1,6 @@
 //! The JSON form of each type, in both directions, and what `std.json` makes from a
 //! text: no handles (`E1319`), no struct whose `invariant` is false, and no object with
 //! a key that is there twice.
-//! `std.config.load_json` reads its files this way.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -973,65 +972,6 @@ fn main() -> Int effects { io } capabilities { io } {
             "InvalidInput",
             "{\"x\":1,\"y\":2}",
             "{\"a\":2,\"b\":3}",
-        ],
-    );
-}
-
-#[test]
-fn load_json_reads_a_file_with_several_entries() {
-    let source = r#"
-import std.config;
-import std.fs;
-import std.io;
-import std.map;
-
-fn load(text: String) -> () effects { io, fs } capabilities { io, fs } {
-    match fs.write_text("settings.json", text) {
-        Ok(_) => (),
-        Err(_) => println_str("no file"),
-    };
-    match config.load_json("settings.json") {
-        Ok(settings) => {
-            let host = config.get_or_default(settings, "host", "-");
-            let port = config.get_or_default(settings, "port", "-");
-            println_str(f"{map.size(settings)} {host} {port}");
-        },
-        Err(error) => println_str(match error {
-            InvalidInput => "InvalidInput",
-            InvalidValue => "InvalidValue",
-            InvalidJson => "InvalidJson",
-            _ => "other",
-        }),
-    }
-}
-
-fn main() -> Int effects { io, fs } capabilities { io, fs } {
-    load("{\"host\": \"localhost\", \"port\": \"80\", \"name\": \"\"}");
-    load("{}");
-    // The text of a `Map` before: the number of one that is open.
-    load("{\"handle\": 1}");
-    load("{\"handle\": \"1\"}");
-    load("[]");
-    load("{\"host\": \"a\", \"host\": \"b\"}");
-    load("{\"host\": ");
-    match config.load_json("missing.json") {
-        Err(FileNotFound) => println_str("FileNotFound"),
-        _ => println_str("other"),
-    };
-    0
-}
-"#;
-    assert_lines(
-        source,
-        &[
-            "3 localhost 80",
-            "0 - -",
-            "InvalidValue",
-            "1 - -",
-            "InvalidValue",
-            "InvalidInput",
-            "InvalidJson",
-            "FileNotFound",
         ],
     );
 }

@@ -3029,7 +3029,44 @@ static int aic_rt_sandbox_allow_time(void) {
     return aic_rt_sandbox()->allow_time;
 }
 
-static void aic_rt_log_write_json_escaped(FILE* out, const char* ptr, size_t len);
+static void aic_rt_write_json_escaped(FILE* out, const char* ptr, size_t len) {
+    if (out == NULL || ptr == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char ch = (unsigned char)ptr[i];
+        switch (ch) {
+            case '\"':
+                fputs("\\\"", out);
+                break;
+            case '\\':
+                fputs("\\\\", out);
+                break;
+            case '\b':
+                fputs("\\b", out);
+                break;
+            case '\f':
+                fputs("\\f", out);
+                break;
+            case '\n':
+                fputs("\\n", out);
+                break;
+            case '\r':
+                fputs("\\r", out);
+                break;
+            case '\t':
+                fputs("\\t", out);
+                break;
+            default:
+                if (ch < 0x20) {
+                    fprintf(out, "\\u%04x", (unsigned int)ch);
+                } else {
+                    fputc((int)ch, out);
+                }
+                break;
+        }
+    }
+}
 
 static int64_t aic_rt_sandbox_violation(const char* domain, const char* operation, int64_t error_code) {
     if (aic_rt_sandbox()->shows_json) {
@@ -3037,9 +3074,9 @@ static int64_t aic_rt_sandbox_violation(const char* domain, const char* operatio
         char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
         /* The two names come from the environment, so they can contain any character. */
         fputs("{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"", stderr);
-        aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
+        aic_rt_write_json_escaped(stderr, trace_id, strlen(trace_id));
         fputs("\",\"profile\":\"", stderr);
-        aic_rt_log_write_json_escaped(stderr, profile, strlen(profile));
+        aic_rt_write_json_escaped(stderr, profile, strlen(profile));
         fprintf(
             stderr,
             "\",\"domain\":\"%s\",\"operation\":\"%s\"}\n",
@@ -3993,184 +4030,6 @@ void aic_rt_flush_stderr(void) {
     if (!aic_rt_mock_no_real_io()) {
         fflush(stderr);
     }
-}
-
-static _Atomic int64_t aic_rt_log_level = 1;
-static atomic_int aic_rt_log_json = 0;
-static pthread_once_t aic_rt_log_once = PTHREAD_ONCE_INIT;
-
-static int64_t aic_rt_log_level_from_env(const char* value) {
-    if (value == NULL || value[0] == '\0') {
-        return 1;
-    }
-    if (strcmp(value, "0") == 0 || strcmp(value, "debug") == 0 || strcmp(value, "DEBUG") == 0) {
-        return 0;
-    }
-    if (strcmp(value, "1") == 0 || strcmp(value, "info") == 0 || strcmp(value, "INFO") == 0) {
-        return 1;
-    }
-    if (strcmp(value, "2") == 0 || strcmp(value, "warn") == 0 || strcmp(value, "WARN") == 0) {
-        return 2;
-    }
-    if (strcmp(value, "3") == 0 || strcmp(value, "error") == 0 || strcmp(value, "ERROR") == 0) {
-        return 3;
-    }
-    return 1;
-}
-
-static const char* aic_rt_log_level_name_lower(int64_t level) {
-    switch (level) {
-        case 0: return "debug";
-        case 1: return "info";
-        case 2: return "warn";
-        case 3: return "error";
-        default: return "info";
-    }
-}
-
-static const char* aic_rt_log_level_name_upper(int64_t level) {
-    switch (level) {
-        case 0: return "DEBUG";
-        case 1: return "INFO";
-        case 2: return "WARN";
-        case 3: return "ERROR";
-        default: return "INFO";
-    }
-}
-
-static void aic_rt_log_timestamp_iso8601(char* out, size_t out_len) {
-    if (out == NULL || out_len == 0) {
-        return;
-    }
-    out[0] = '\0';
-    time_t now = time(NULL);
-    if (now == (time_t)-1) {
-        snprintf(out, out_len, "1970-01-01T00:00:00Z");
-        return;
-    }
-    struct tm utc_time;
-#ifdef _WIN32
-    if (gmtime_s(&utc_time, &now) != 0) {
-        snprintf(out, out_len, "1970-01-01T00:00:00Z");
-        return;
-    }
-#else
-    if (gmtime_r(&now, &utc_time) == NULL) {
-        snprintf(out, out_len, "1970-01-01T00:00:00Z");
-        return;
-    }
-#endif
-    if (strftime(out, out_len, "%Y-%m-%dT%H:%M:%SZ", &utc_time) == 0) {
-        snprintf(out, out_len, "1970-01-01T00:00:00Z");
-    }
-}
-
-static void aic_rt_log_write_json_escaped(FILE* out, const char* ptr, size_t len) {
-    if (out == NULL || ptr == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < len; ++i) {
-        unsigned char ch = (unsigned char)ptr[i];
-        switch (ch) {
-            case '\"':
-                fputs("\\\"", out);
-                break;
-            case '\\':
-                fputs("\\\\", out);
-                break;
-            case '\b':
-                fputs("\\b", out);
-                break;
-            case '\f':
-                fputs("\\f", out);
-                break;
-            case '\n':
-                fputs("\\n", out);
-                break;
-            case '\r':
-                fputs("\\r", out);
-                break;
-            case '\t':
-                fputs("\\t", out);
-                break;
-            default:
-                if (ch < 0x20) {
-                    fprintf(out, "\\u%04x", (unsigned int)ch);
-                } else {
-                    fputc((int)ch, out);
-                }
-                break;
-        }
-    }
-}
-
-static void aic_rt_log_init_once(void) {
-    char level[16];
-    (void)aic_rt_env_read("AIC_LOG_LEVEL", level, sizeof(level));
-    aic_rt_log_level = aic_rt_log_level_from_env(level);
-    aic_rt_log_json = aic_rt_sandbox_flag_enabled("AIC_LOG_JSON", 0);
-}
-
-static void aic_rt_log_init(void) {
-    (void)pthread_once(&aic_rt_log_once, aic_rt_log_init_once);
-}
-
-void aic_rt_log_set_level(int64_t level) {
-    aic_rt_log_init();
-    if (level < 0) {
-        level = 0;
-    } else if (level > 3) {
-        level = 3;
-    }
-    aic_rt_log_level = level;
-}
-
-void aic_rt_log_set_json(int64_t enabled) {
-    aic_rt_log_init();
-    aic_rt_log_json = enabled != 0 ? 1 : 0;
-}
-
-void aic_rt_log_emit(int64_t level, const char* ptr, int64_t len, int64_t cap) {
-    (void)cap;
-    aic_rt_log_init();
-
-    if (level < aic_rt_log_level) {
-        return;
-    }
-    if (ptr == NULL || len < 0) {
-        return;
-    }
-    size_t message_len = (size_t)len;
-    if ((int64_t)message_len != len) {
-        return;
-    }
-
-    char timestamp[32];
-    aic_rt_log_timestamp_iso8601(timestamp, sizeof(timestamp));
-    const char* level_lower = aic_rt_log_level_name_lower(level);
-    const char* level_upper = aic_rt_log_level_name_upper(level);
-
-    if (aic_rt_log_json) {
-        char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
-        aic_rt_file_lock(stderr);
-        fputs("{\"level\":\"", stderr);
-        fputs(level_lower, stderr);
-        fputs("\",\"msg\":\"", stderr);
-        aic_rt_log_write_json_escaped(stderr, ptr, message_len);
-        fputs("\",\"ts\":\"", stderr);
-        fputs(timestamp, stderr);
-        fputs("\",\"trace_id\":\"", stderr);
-        aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
-        fputs("\"}\n", stderr);
-        aic_rt_sys_free(trace_id);
-    } else {
-        aic_rt_file_lock(stderr);
-        fprintf(stderr, "[%s] %s ", timestamp, level_upper);
-        fwrite(ptr, 1, message_len, stderr);
-        fputc('\n', stderr);
-    }
-    fflush(stderr);
-    aic_rt_file_unlock(stderr);
 }
 
 int64_t aic_rt_strlen(const char* ptr, int64_t len, int64_t cap) {

@@ -2,7 +2,7 @@
 
 This file is the agent-facing reference for the current IO runtime surface.
 Source of truth is the current repository state in `std/*.aic` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
-It includes the direct IO primitives plus `std.config`, which loads the configuration of a program. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing).
+It includes the direct IO primitives. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing).
 
 The signatures show both clauses. A function with `capabilities { .. }` asks its caller for the same capability. A function that works on a value, such as `file_read_line(file)`, has only the effect ([Capabilities](reference/effects.md#capabilities)).
 
@@ -22,10 +22,8 @@ Covered modules:
 - `std.signal`
 - `std.rand`
 - `std.set`
-- `std.log`
 - `std.buffer`
 - `std.crypto`
-- `std.config`
 
 ## Wave 5A Numeric Adoption Artifacts
 
@@ -256,18 +254,12 @@ Notes:
 - `args` and `all_vars` return snapshots of process state at call time.
 - `home_dir`, `temp_dir`, `os_name`, and `arch` are the stable metadata helpers used by config/bootstrap code.
 
-## `std.config`
 
 ```aic fragment
-fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } capabilities { fs }
-fn load_env_prefix(prefix: String) -> Map[String, String] effects { env } capabilities { env }
-fn get_or_default(config: Map[String, String], key: String, fallback: String) -> String
-fn require(config: Map[String, String], key: String) -> Result[String, ConfigError]
 ```
 
 Notes:
 
-- `std.config` composes `std.fs`, `std.json`, and `std.env`.
 - `std.map` takes every key type with `Hash` and `Eq` and every value type that is data. See [Maps and Sets](reference/maps-and-sets.md).
 
 ## `std.set`
@@ -293,31 +285,6 @@ Notes:
 - `add`/`has`/`discard` are the supported mutator/query APIs.
 - `to_vec` is deterministic: ascending members when the type has `Ord`, the order in which they came otherwise. See [Maps and Sets](reference/maps-and-sets.md#order).
 - A member type needs `Hash` and `Eq`, like the key of a `Map`; other types fail `aic check` with `E1361`.
-
-## `std.log`
-
-```aic fragment
-enum LogLevel {
-    Debug,
-    Info,
-    Warn,
-    Error,
-}
-
-fn log(level: LogLevel, message: String) -> () effects { io } capabilities { io }
-fn debug(message: String) -> () effects { io } capabilities { io }
-fn info(message: String) -> () effects { io } capabilities { io }
-fn warn(message: String) -> () effects { io } capabilities { io }
-fn error(message: String) -> () effects { io } capabilities { io }
-fn set_level(level: LogLevel) -> () effects { io } capabilities { io }
-fn set_json_output(enabled: Bool) -> () effects { io } capabilities { io }
-```
-
-Notes:
-
-- Default runtime level is `Info`; `Debug` is filtered until level is lowered.
-- `set_json_output(true)` switches stderr output to JSON lines with `level`, `msg`, `ts`, and `trace_id`.
-- `AIC_LOG_LEVEL` and `AIC_LOG_JSON` environment variables are read at runtime startup and can be overridden by API calls.
 
 ## `std.path`
 
@@ -926,9 +893,9 @@ Notes:
   seeded, and return `RandError` (`InvalidInput`, `Unavailable`, `Internal`)
   instead of falling back. See `docs/io-runtime/net-time-rand.md`.
 
-## Pools and retries
+## Pools, retries, configurations and logs
 
-They are packages: [Connection Pools](io-runtime/connection-pool.md) and [Retry Workflow](examples/retry-workflow.md).
+They are packages: [Connection Pools](io-runtime/connection-pool.md), [Retry Workflow](examples/retry-workflow.md), [Configuration](config-loading.md) and [`log`](https://github.com/keaz/aicore-log). A program without a package writes a line for people or for a log collector with `eprint_str`: one call writes its text in one piece, also when several tasks write.
 
 ## `std.buffer`
 

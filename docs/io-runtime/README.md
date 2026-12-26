@@ -17,7 +17,6 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 | `std.signal` | `proc` | register SIGINT/SIGTERM/SIGHUP handlers, block for shutdown signal | `SignalError` |
 | `std.rand` | `rand` | deterministic seeding, random int/range/bool | deterministic when seeded |
 | `std.concurrent` | `concurrency` | tasks, structured group/select/timeout helpers, generic `Sender[T]/Receiver[T]` channels, legacy int channel compatibility, int mutex | `ConcurrencyError`, `ChannelError` |
-| `std.config` | `fs`, `env` | file/env config composition for startup loading | `ConfigError` |
 
 ## Effect Boundaries
 

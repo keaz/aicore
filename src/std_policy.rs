@@ -306,6 +306,13 @@ pub enum Successor {
 /// this table and nowhere else.
 pub static REMOVED_MODULES: &[(&str, Successor)] = &[
     (
+        "std.config",
+        Successor::Package {
+            address: "https://github.com/keaz/aicore-config",
+            module: "config",
+        },
+    ),
+    (
         "std.http",
         Successor::Package {
             address: "https://github.com/keaz/aicore-http",
@@ -317,6 +324,13 @@ pub static REMOVED_MODULES: &[(&str, Successor)] = &[
         Successor::Package {
             address: "https://github.com/keaz/aicore-http",
             module: "http.server",
+        },
+    ),
+    (
+        "std.log",
+        Successor::Package {
+            address: "https://github.com/keaz/aicore-log",
+            module: "log",
         },
     ),
     (

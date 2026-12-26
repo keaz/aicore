@@ -124,10 +124,6 @@ std.concurrent [concurrency]
   try_spawn
   try_spawn_named
   try_thread_local
-std.config [env]
-  load_env_prefix
-std.config [fs]
-  load_json
 std.crypto [rand]
   random_bytes
 std.env [env]
@@ -265,14 +261,6 @@ std.io [io]
 std.io [net]
   tcp_connect_reader
   tcp_connect_writer
-std.log [io]
-  debug
-  error
-  info
-  log
-  set_json_output
-  set_level
-  warn
 std.net [-]
   async_accept
   async_accept_submit

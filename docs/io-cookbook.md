@@ -200,7 +200,7 @@ Current runtime caveats to account for:
 
 ## 10. A Server That Goes On After a Panic
 
-Give each connection to a task, and run the work for a request in `panic.catch`. Then a slow client does not stop the others, and a request that panics does not end the server. For HTTP, use the package [`http`](https://github.com/keaz/aicore-http), which does both.
+Give each connection to a task, and run the work for a request in `panic.catch`. Then a slow client does not stop the others, and a request that panics does not end the server. For HTTP, use the package [`http`](https://github.com/keaz/aicore-http), which does both. Read the settings of the program before it takes requests ([Configuration](config-loading.md)).
 
 ```aic
 import std.bytes;

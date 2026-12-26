@@ -24,7 +24,7 @@ Some parts are older than the rule. These issues remove them:
 | `std.router`, `std.http_server`, `std.http` and their C code (removed; packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing)) | [#554](https://github.com/keaz/aicore/issues/554) |
 | `std.url` and its C code (removed; the package [`http`](https://github.com/keaz/aicore-http) reads URLs) | [#559](https://github.com/keaz/aicore/issues/559) |
 | `std.pool`, `std.retry`, `std.secure_errors` (removed; the packages are [`pool`](https://github.com/keaz/aicore-pool) and [`retry`](https://github.com/keaz/aicore-retry)) | [#555](https://github.com/keaz/aicore/issues/555) |
-| `std.config`, `std.log` | [#556](https://github.com/keaz/aicore/issues/556) |
+| `std.config`, `std.log` and their C code (removed; the packages are [`config`](https://github.com/keaz/aicore-config) and [`log`](https://github.com/keaz/aicore-log)) | [#556](https://github.com/keaz/aicore/issues/556) |
 
 ## Summary
 

@@ -283,14 +283,14 @@ In `src/codegen/`:
 
 Current std set under `std/`:
 
-- `io`, `fs`, `env`, `args`, `config`, `path`, `proc`, `net`, `time`, `rand`, `crypto`, `json`, `url`, `regex`, `concurrent`, `string`, `vec`, `option`, `result`, `testing`
+- `io`, `fs`, `env`, `args`, `path`, `proc`, `net`, `time`, `rand`, `crypto`, `json`, `url`, `regex`, `concurrent`, `string`, `vec`, `option`, `result`, `testing`
 
 Notes:
 
 - Effects are declared on side-effecting std APIs.
 - `std.time.now` is compatibility API and intentionally deprecated in policy metadata.
 - `std.fs` public APIs delegate to runtime intrinsic wrappers (`aic_fs_*_intrinsic`) and should not be replaced with constant placeholders.
-- `std.config` composes file + JSON + env capabilities for app config loading (`load_json`, `load_env_prefix`, `get_or_default`, `require`).
+- A module that left `std` has a row in `REMOVED_MODULES` (`src/std_policy.rs`), which gives the help of `E2100`. The compiler names a package there and nowhere else. `an_import_of_a_module_that_left_std_names_its_successor` in `tests/installed_std_tests.rs` tests each row.
 - Types without a JSON form (`E1319`): see [Derive](#derive-trait-t6-482). A new type of `std` with a number goes into one of the lists of `tests/json_types_tests.rs`: it stands for a handle, or its number is only a number. A handle type has a field with the name `handle`, which the rule looks for.
 - `json.decode_with` checks the `invariant` of each struct through `__aic_invariant_holds_<Struct>` (`src/contracts.rs`, `Generator::json_invariant_fn`). New code that builds a value from outside data has to do the same.
 - The runtime functions for strings hand over a text with its length (`aic_rt_write_text_out`). `aic_rt_write_string_out` measures a C string, which ends at the first NUL byte, so it is only for texts that cannot have one.
@@ -316,9 +316,6 @@ Notes:
 - Process/env/path API contract and examples:
   - `docs/io-process-env-path.md`
   - `examples/io/process_pipeline.aic`
-- Config loading contract and example:
-  - `docs/config-loading.md`
-  - `examples/io/config_loading.aic`
 - Concurrency runtime contract and examples:
   - `docs/io-concurrency-runtime.md`
   - `examples/io/worker_pool.aic`
@@ -1255,7 +1252,7 @@ Pick one of two protocols for a new table:
 | `aic_rt_leak_report_disabled` | Atomic. |
 | `aic_rt_shared_owners`, `last_number` in `aic_rt_drop_flag_share` | Lock `aic_rt_shared_owner_lock`. `aic_rt_shared_owner_count` is atomic. |
 | `aic_rt_mock_*` | Lock `aic_rt_mock_lock`. |
-| `aic_rt_log_level`, `aic_rt_log_json`, `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. The first two get their start value once. |
+| `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. |
 | `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
 | `aic_rt_conc_scopes` | A slot table of ids. The list of tasks, `closed` and `error` of a scope have the lock of the scope; `cancelled` is atomic. |
 | `aic_rt_conc_task_count`, `aic_rt_conc_thread_count`, `aic_rt_fs_async_count` | Atomic. |

@@ -22,7 +22,6 @@ Declare effects before writing body logic.
 - `std.env` => `effects { env }` (and `fs` for cwd/home/temp_dir)
 - `std.proc` => `effects { proc, env }` for `run/spawn/pipe/...`
 - `std.net` => `effects { net }`
-- `std.config` => `effects { fs }` / `effects { env }` depending on helper
 - `std.tls` => `effects { net }`
 - `std.time` => `effects { time }`
 - `std.rand` => `effects { rand }`
@@ -62,7 +61,7 @@ Treat error enums as control-flow boundaries, not exceptions.
   - deterministic and CI-safe (no external network dependency).
   - its error type `FlowError` with `code`, `category` and `retryable` belongs to the example.
 - Pools of connections and retries are packages: see `docs/io-runtime/connection-pool.md` and `docs/examples/retry-workflow.md`.
-- `std.config` is the deterministic file/env composition layer for app bootstrap; use it when request handling needs startup config before serving traffic.
+- Configurations and logs are packages too: see `docs/config-loading.md`. A function that writes a log gets the logger as an argument, because there is no global one.
 
 ## 5. Resource Lifecycle Rules
 
@@ -99,7 +98,6 @@ cargo run --quiet --bin aic -- check examples/io/subprocess_pipeline.aic
 cargo run --quiet --bin aic -- check examples/io/tls_connect.aic
 cargo run --quiet --bin aic -- check examples/io/tls_policy_defaults.aic
 cargo run --quiet --bin aic -- check examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- check examples/io/config_loading.aic
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- bad-cert
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- auth-failure

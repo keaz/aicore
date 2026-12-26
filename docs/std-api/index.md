@@ -92,7 +92,6 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.bytes` |
 | `std.char` |
 | `std.concurrent` |
-| `std.config` |
 | `std.crypto` |
 | `std.deque` |
 | `std.env` |

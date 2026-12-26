@@ -7621,41 +7621,6 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
-fn exec_structured_logging_json_mode_filters_by_level() {
-    let src = r#"
-import std.log;
-
-fn main() -> Int effects { io } capabilities { io  } {
-    set_json_output(true);
-    set_level(Info());
-    debug("hidden debug");
-    info("server started");
-    warn("high latency");
-    error("boom");
-    0
-}
-"#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "");
-    assert!(stderr.contains("\"level\":\"info\""), "stderr={stderr}");
-    assert!(
-        stderr.contains("\"msg\":\"server started\""),
-        "stderr={stderr}"
-    );
-    assert!(stderr.contains("\"level\":\"warn\""), "stderr={stderr}");
-    assert!(
-        stderr.contains("\"msg\":\"high latency\""),
-        "stderr={stderr}"
-    );
-    assert!(stderr.contains("\"level\":\"error\""), "stderr={stderr}");
-    assert!(stderr.contains("\"msg\":\"boom\""), "stderr={stderr}");
-    assert!(stderr.contains("\"ts\":\""), "stderr={stderr}");
-    assert!(stderr.contains("\"trace_id\":\""), "stderr={stderr}");
-    assert!(!stderr.contains("hidden debug"), "stderr={stderr}");
-}
-
-#[test]
 fn exec_vec_algorithms_are_stable_and_deterministic() {
     let src = r#"
 import std.io;

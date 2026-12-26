@@ -35,7 +35,7 @@ aic verify-intrinsics std --json
 
 The report counts `verified_bindings` (runtime bindings) and `builtin_lowerings`; for `std` their sum equals `intrinsic_declarations` and `issue_count` is 0. The command exits non-zero when any issue is found, and `make verify-intrinsics` (part of `make ci`) runs it on `std`.
 
-The verification set covers runtime-bound IO-adjacent modules such as `std.io`, `std.fs`, `std.env`, `std.proc`, `std.net`, and `std.tls`. Higher-level composition modules like `std.config` remain wrapper logic over those bindings.
+The verification set covers runtime-bound IO-adjacent modules such as `std.io`, `std.fs`, `std.env`, `std.proc`, `std.net`, and `std.tls`. Modules without an intrinsic, such as `std.option`, are not a part of it.
 
 ## PROD-T1 Acceptance Coverage
 

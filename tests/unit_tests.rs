@@ -7199,61 +7199,6 @@ fn unit_json_runtime_hardening_limits_and_typed_error_paths_are_wired() {
 }
 
 #[test]
-fn unit_std_config_load_json_has_success_and_error_paths() {
-    let source = fs::read_to_string("std/config.aic").expect("read std/config.aic");
-
-    assert!(source.contains(
-        "fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs }"
-    ));
-    assert!(source.contains("match read_text(path)"));
-    assert!(source.contains("match parse(text)"));
-    assert!(source.contains("object_keys(parsed).map_err(map_json_error)?"));
-    assert!(source.contains("object_values(parsed).map_err(map_json_error)?"));
-    assert!(source.contains("decode_string(value).map_err(map_json_error)?"));
-    assert!(source.contains("Err(err) => Err(map_fs_error(err))"));
-    assert!(source.contains("Err(err) => Err(map_json_error(err))"));
-}
-
-#[test]
-fn unit_std_config_env_prefix_and_missing_key_paths_present() {
-    let source = fs::read_to_string("std/config.aic").expect("read std/config.aic");
-
-    assert!(source
-        .contains("fn load_env_prefix(prefix: String) -> Map[String, String] effects { env }"));
-    assert!(source.contains("let vars = all_vars();"));
-    assert!(source.contains("while index < vec.vec_len(vars) {"));
-    assert!(source.contains("match vec.get(vars, index) {"));
-    assert!(source.contains("string.starts_with(entry.key, prefix)"));
-    assert!(source.contains("substring(entry.key, prefix_len, key_len)"));
-    assert!(source.contains("config = map.insert(config, key, entry.value);"));
-
-    assert!(source.contains(
-        "fn get_or_default(config: Map[String, String], key: String, fallback: String) -> String"
-    ));
-    assert!(source.contains("match map.get(config, key) {"));
-    assert!(source.contains("Some(value) => value"));
-    assert!(source.contains("None => fallback"));
-
-    assert!(source.contains(
-        "fn require(config: Map[String, String], key: String) -> Result[String, ConfigError]"
-    ));
-    assert!(source.contains("Some(value) => Ok(value)"));
-    assert!(source.contains("None => Err(MissingKey())"));
-}
-
-#[test]
-fn unit_config_loading_example_uses_std_config_surface() {
-    let source = fs::read_to_string("examples/io/config_loading.aic")
-        .expect("read examples/io/config_loading.aic");
-
-    assert!(source.contains("fn main() -> Int effects { io, fs } capabilities { io, fs }"));
-    assert!(source.contains("match config.load_json(path) {"));
-    assert!(source.contains("config.get_or_default(file_config, \"HOST\", \"\")"));
-    assert!(source.contains("config.require(file_config, \"PORT\")"));
-    assert!(source.contains("config.require(file_config, \"MISSING_REQUIRED\")"));
-}
-
-#[test]
 fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     let source = fs::read_to_string("std/concurrent.aic").expect("read std/concurrent.aic");
 
@@ -7905,7 +7850,6 @@ import std.path;
 import std.map;
 import std.set;
 import std.proc;
-import std.log;
 import std.string;
 import std.bytes;
 import std.vec;
@@ -7999,10 +7943,6 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _bool_set1 = set.add(_bool_set0, true);
     let _bool_set2 = set.discard(_bool_set1, false);
     let _bool_set_has = set.has(_bool_set2, true);
-    let _log_level = Info();
-    log.set_level(_log_level);
-    log.set_json_output(true);
-    log.info("unit-smoke");
     let _base = basename(_path_join);
     let _dir = dirname(_path_join);
     let _ext = extension(_path_join);
