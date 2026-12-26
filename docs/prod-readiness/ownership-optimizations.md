@@ -175,7 +175,7 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 **No.** The check is one load and one compare that the processor predicts. An analysis that proves one owner for a whole loop would find a part of these cases and save a part of these numbers.
 
-**Asked again.** [The comparison with Rust](rust-speed-plan.md#the-steps) found a cheaper way without an analysis: the local remembers the answer. `updates` needed 20 % fewer cycles with it and `bodies` 22 %. The user decides.
+**Asked again.** [The comparison with Rust](rust-speed-plan.md#the-steps) found a cheaper way without an analysis: the local remembers the answer. `updates` needed 20 % fewer cycles with it and `bodies` 22 %. The user accepted it on 2026-12-26: [#622](https://github.com/keaz/aicore/issues/622).
 
 ### 11. A cache of free blocks
 
@@ -183,7 +183,7 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 **No.** Trees built by insertion (842 to 521), small lists (2,712 to 1,783) and `sort` (2,478 to 1,967) got better, but `trees` of [#564] got worse (3,004 to 3,941), and so did the list with new cells (1,158 to 1,493). The allocator of the system is good at this already. The cache would also hide errors from AddressSanitizer.
 
-**Asked again.** An allocator that never calls the one of the system for small blocks made `trees` twice as fast, see [the comparison with Rust](rust-speed-plan.md#the-steps). The user decides.
+**Asked again.** An allocator that never calls the one of the system for small blocks made `trees` twice as fast, see [the comparison with Rust](rust-speed-plan.md#the-steps). The user accepted it on 2026-12-26: [#618](https://github.com/keaz/aicore/issues/618).
 
 ### 12. Views of a part
 

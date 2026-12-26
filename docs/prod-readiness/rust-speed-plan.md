@@ -1,6 +1,6 @@
 # How AICore Gets the Speed of Rust
 
-Status: measurements and proposal of 2026-12-26, item 2.40 of [the execution plan](execution-plan.md). Nothing here is implemented. The user decides about the steps, and no issue exists yet for the ones that are marked as new.
+Status: accepted by the user on 2026-12-26 with all recommendations. Item 2.40 of [the execution plan](execution-plan.md), whose Wave 6 has the steps. The numbers are measurements and trials of that day; nothing here was implemented then.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -114,15 +114,15 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | # | Step | Size | Needs | Gain | Single programs, times Rust | Issue |
 |---|---|---|---|---|---|---|
 | 1 | Texts, numbers and JSON in the runtime | M | – | −20 %, measured | `orders` 7.0 to 2.0, `json` 3.3 to 1.1, `words` 3.9 to 1.8, `strings` 2.4 to 1.2 | [#571], first part |
-| 2 | Writes to a file go through a buffer | S | [a decision](#before-the-first-release) | −5 %, measured | `files` 18.0 to 6.6 | new |
+| 2 | Writes to a file go through a buffer | S | [a decision](#before-the-first-release) | −5 %, measured | `files` 18.0 to 6.6 | [#617] |
 | 3 | Prepared runtime and optimization across it | M | – | −7 %, measured | release build 2.1 s to 0.4 s; `calc` 1.75 to 1.6, `trees` 1.4 to 1.3 | [#566] |
 | 4 | Debug builds optimize a little | S | 3 | debug programs 4.8 times faster, measured | all | [#566] |
-| 5 | An allocator for small blocks | M–L | – | −17 %, measured; −12 % of the time on Linux | `trees` 1.15 to 0.5, `strings` 1.1 to 0.5, `calc` 1.3 to 0.7 | new |
-| 6 | Channels wake only who waits; a read from a socket waits in the read, without a `poll` before it | S–M | – | −3.5 %, measured | `tasks` 3.7 to about 2, `server` 1.27 to 1.13 | new |
+| 5 | An allocator for small blocks | M–L | – | −17 %, measured; −12 % of the time on Linux | `trees` 1.15 to 0.5, `strings` 1.1 to 0.5, `calc` 1.3 to 0.7 | [#618] |
+| 6 | Channels wake only who waits; a read from a socket waits in the read, without a `poll` before it | S–M | – | −3.5 %, measured | `tasks` 3.7 to about 2, `server` 1.27 to 1.13 | [#619] |
 | 7 | `sort` merges between two lists | S | – | −3.5 %, measured | `sort` 9.9 to 4.8 | [#571], second part |
-| 8 | A `Box` with one owner ends the short way | S | – | −1.5 %, measured | `trees` 1.4 to 1.15, `calc` 1.7 to 1.5 | new, small |
-| 9 | A callback borrows what its result cannot hold | M | – | −3 %, measured | `closures` 5.2 to 2.8 | new, decided in [#585] |
-| 10 | A local remembers that it is the only owner | M | – | −2.5 %, measured | `updates` 1.7 to 1.4, `bodies` 1.9 to 1.5 | new |
+| 8 | A `Box` with one owner ends the short way | S | – | −1.5 %, measured | `trees` 1.4 to 1.15, `calc` 1.7 to 1.5 | [#620] |
+| 9 | A callback borrows what its result cannot hold | M | – | −3 %, measured | `closures` 5.2 to 2.8 | [#621], decided in [#585] |
+| 10 | A local remembers that it is the only owner | M | – | −2.5 %, measured | `updates` 1.7 to 1.4, `bodies` 1.9 to 1.5 | [#622] |
 | 11 | `sqrt`, `min` and `max` are instructions | S | – | −0.3 %, measured | `grid` 1.15 to 1.05 | [#566] |
 | 12 | JSON is read in one pass | M | 1 | −2 %, *estimate* | `orders` 1.9 to about 1.2 | [#571], third part |
 | 13 | A proved range needs no check | L | [#610] | at most −5.5 %, measured without any overflow check | `collatz` 1.4 to 1.0, `updates` 1.4 to 1.0, `sieve` 1.5 to 1.2 | [#610] |
@@ -158,7 +158,7 @@ The numbers are for `make program-speed` on the machine above. The other gates o
 - **A: a buffer, written out by `file_close`, a new `file_flush` and the end of the program.** `files` gets 2.8 times faster without a change of the program.
 - **B: stay as it is, and add a way to ask for a buffer.** Nobody is surprised, but few programs will ask.
 
-I recommend A, and to write the promise into the documentation of `std.fs` before the release. The code can follow with step 2.
+**Decided: A.** The recommendation was to take A, and to write the promise into the documentation of `std.fs` before the release. The code can follow with step 2.
 
 If there is a free week before the release, step 1 is the one to take: it has the largest gain, the smallest risk and no change of the language.
 
@@ -201,7 +201,7 @@ I looked for facts that AICore knows and Rust does not. Two ideas worked, and th
 - [#596]: note that it saves memory and no time.
 - [#610]: note the numbers of step 13, and the sums above.
 
-**New, when the user agrees:** buffered writes (step 2), an allocator for small blocks (step 5), wake-ups (step 6), the end of a `Box` (step 8), callbacks that borrow (step 9) and one owner in a local (step 10). Step 5 and step 10 reverse a "no" of [the earlier study](ownership-optimizations.md#decisions):
+**New:** buffered writes ([#617]), an allocator for small blocks ([#618]), wake-ups ([#619]), the end of a `Box` ([#620]), callbacks that borrow ([#621]) and one owner in a local ([#622]). Step 5 and step 10 reverse a "no" of [the earlier study](ownership-optimizations.md#decisions):
 
 - *Candidate 11* kept a few free blocks and made `trees` slower. The allocator of step 5 does not call the one of the system for small blocks at all.
 - *Candidate 10* expected only a small gain. After [#565] the check is still one load and one compare, but the slow path behind it stays in the loop, so LLVM has to load everything again after each write. With a mark in the local that path leaves the loop.
@@ -225,3 +225,9 @@ I looked for facts that AICore knows and Rust does not. Two ideas worked, and th
 [#595]: https://github.com/keaz/aicore/issues/595
 [#596]: https://github.com/keaz/aicore/issues/596
 [#610]: https://github.com/keaz/aicore/issues/610
+[#617]: https://github.com/keaz/aicore/issues/617
+[#618]: https://github.com/keaz/aicore/issues/618
+[#619]: https://github.com/keaz/aicore/issues/619
+[#620]: https://github.com/keaz/aicore/issues/620
+[#621]: https://github.com/keaz/aicore/issues/621
+[#622]: https://github.com/keaz/aicore/issues/622

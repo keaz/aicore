@@ -283,7 +283,7 @@ Notes:
 - **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6. [The decisions](ownership-optimizations.md): three small changes went in at once, callbacks that borrow and loops that take their items out in place are recommended, and the rest of MEM-T12 is not built.
 - **2.35 to 2.39** Added on 2026-12-26 by a decision of the user, after a check of what stops a person from outside. [#602] to [#606] follow after the first release.
 - **2.40** Added on 2026-12-26 by a request of the user: the goal is the speed of Rust. It starts when the other performance items are on `main`, because their effect belongs in the numbers.
-  - *Result:* [How AICore gets the speed of Rust](rust-speed-plan.md). 21 programs need 2.3 times the cycles of Rust on average, and 1.2 times with all trials. The largest cause is the C runtime. The user decides about its 14 steps. None is needed for the first release, only the decision when a write to a file reaches the system.
+  - *Result:* [How AICore gets the speed of Rust](rust-speed-plan.md). 21 programs need 2.3 times the cycles of Rust on average, and 1.2 times with all trials. The largest cause is the C runtime. The user accepted its 14 steps on 2026-12-26. None is needed for the first release, only the promise in `std.fs` about writes to a file.
   - *Measure:* the pairs of `make program-speed`, and larger programs where the time goes to texts, maps, JSON, tasks and sockets. Time, instructions, the largest amount of memory, allocations, size of the program and time of the build. Both sides use the release profile and the same algorithm and data structures, on macOS and Linux, on a computer without other work.
   - *Explain:* for each program that is slower than Rust, the functions and instructions that cost the difference, found with a profiler and proven with an experiment. A guess is not a cause.
   - *Plan:* the causes in the order of their gain, each with the expected factor, the size of the work and the issue that covers it ([#566], [#568], [#571]) or a proposal for a new one. It says where a difference stays by design, such as checks for overflow and for the end of a list, and what it costs.
@@ -808,6 +808,18 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 | 6.12 | `aic check` runs functions without effects and tries their contracts | [#586] | M | – |
 | 6.13 | `aic diff --behavior` compares the results of two versions | [#587] | M | 6.12 |
 | 6.14 | `#[allocation_limit(N)]` (was 2.31) | [#583] | L | 2.27, 2.29 |
+| 6.15 | Reserve the size of a list before a loop, and explain when not | [#596] | M-L | 6.1 |
+| 6.16 | Less memory at the moment when a list grows | [#595] | L | 6.1 |
+| 6.17 | Writes to a file go through a buffer | [#617] | S | – |
+| 6.18 | An allocator for small blocks in the runtime | [#618] | M-L | 6.3 |
+| 6.19 | Channels wake only who waits, sockets read without a `poll` before | [#619] | S-M | – |
+| 6.20 | A `Box` with one owner ends the short way | [#620] | S | – |
+| 6.21 | A callback borrows what its result cannot hold | [#621] | M | – |
+| 6.22 | A local remembers that it is the only owner | [#622] | M | – |
+
+- **6.3, 6.5, 6.8 and 6.17 to 6.22** are the steps of [the plan for the speed of Rust](rust-speed-plan.md), which the user accepted on 2026-12-26. Its order is: the first part of 6.8, 6.3, sort in 6.8, 6.20, 6.19, 6.21, 6.22, 6.17, 6.18, the last part of 6.8, and 6.5.
+- **6.17** The user chose a buffer. The documentation of `std.fs` says this before the first release.
+- **6.10** The user accepted the policy for language versions on 2026-12-26.
 
 ## Wave 7: Programs that cannot stop
 
@@ -1024,6 +1036,8 @@ The roadmap's exit criteria and the waves that meet them:
 [#601]: https://github.com/keaz/aicore/issues/601
 [#602]: https://github.com/keaz/aicore/issues/602
 [#606]: https://github.com/keaz/aicore/issues/606
+[#595]: https://github.com/keaz/aicore/issues/595
+[#596]: https://github.com/keaz/aicore/issues/596
 [#607]: https://github.com/keaz/aicore/issues/607
 [#608]: https://github.com/keaz/aicore/issues/608
 [#609]: https://github.com/keaz/aicore/issues/609
@@ -1033,3 +1047,9 @@ The roadmap's exit criteria and the waves that meet them:
 [#613]: https://github.com/keaz/aicore/issues/613
 [#614]: https://github.com/keaz/aicore/issues/614
 [#615]: https://github.com/keaz/aicore/issues/615
+[#617]: https://github.com/keaz/aicore/issues/617
+[#618]: https://github.com/keaz/aicore/issues/618
+[#619]: https://github.com/keaz/aicore/issues/619
+[#620]: https://github.com/keaz/aicore/issues/620
+[#621]: https://github.com/keaz/aicore/issues/621
+[#622]: https://github.com/keaz/aicore/issues/622
