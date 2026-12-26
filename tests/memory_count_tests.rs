@@ -298,7 +298,7 @@ fn threads_count_together_and_atomic_operations_apart() {
     assert_eq!(workers.number("release.owner"), 4, "one for each `Task`");
     assert!(workers.is_balanced());
 
-    // An `Arc` marks its value for all threads: from then on its count is atomic.
+    // An `Arc` marks its value for all threads, so its count needs atomic operations.
     let marked = "fn main() -> Int {
         let Ok(shared) = try_arc_new(vec.vec_of(1)) else { return 1; };
         let Ok(one) = arc_get(shared) else { return 1; };

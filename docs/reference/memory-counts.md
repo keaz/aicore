@@ -43,7 +43,7 @@ A *block* is one piece of heap memory: the buffer of a `Vec`, the bytes of a `St
 | `release` | An owner ended, with the same three kinds. `last` is how many of the `local` and `atomic` ones ended their block. |
 | `free` | A block went back to the allocator, after its last `release` or because of a `reallocate`. Memory of the runtime for itself is not in this number. |
 | `check_unique` | A write asked whether its block has one owner (`count`), and how often the answer was yes (`unique`). |
-| `cross_thread` | A value went to another thread: `marked` blocks that count with atomic operations from then on, and `copied` blocks. |
+| `cross_thread` | A value went to another thread: `marked` blocks that several threads can use after that, so their counts need atomic operations, and `copied` blocks. |
 | `bookkeeping` | How much of `allocate` is memory of the runtime for itself: for example its tables of tasks and channels, or the list that it needs to release a very deep value. |
 | `static_data` | A `retain` or `release` of a value in the program file, like the text `"abc"`. It changes no count. |
 
