@@ -1,0 +1,5 @@
+module newer_language.main;
+
+fn main() -> Int {
+    0
+}

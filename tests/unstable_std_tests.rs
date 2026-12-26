@@ -273,3 +273,220 @@ fn the_editor_shows_the_mark_at_a_use() {
         "{answer}"
     );
 }
+
+/// Each way to name an unstable part, and names that only look like one.
+const USES: &str = r#"module app.main;
+
+import std.trial;
+
+struct Own { steps: Int }
+
+impl Own {
+    fn turns(self) -> Int { 1 }
+}
+
+impl trial.Named[Own] {
+    fn id(self) -> Int { 1 }
+    fn alias(self) -> Int { 5 }
+}
+
+fn mood() -> Int {
+    let good = Good;
+    match good { Good => 1, Mood::Bad => trial.MOST }
+}
+
+fn limit() -> Steps {
+    let guess = 3;
+    let own = Own { steps: guess };
+    own.turns() + own.id()
+}
+
+fn main() -> Int {
+    let way = trial.Way { steps: trial.start() };
+    let _ = f"{trial.guess(1)}";
+    let plan = trial.Plan { steps: 0 };
+    way.turns() + way.length() + plan.length() + LEAST - LEAST + rank(1)
+}
+
+fn rank(n: Int) -> Int {
+    match n { MOST => 1, 0..trial.MOST => 2, _ => 3 }
+}
+"#;
+
+const ALL: &str = r#""std.trial.guess", "std.trial.Plan", "std.trial.Way.turns", "std.trial.Mood",
+    "std.trial.Named.alias", "std.trial.MOST", "std.trial.Steps""#;
+
+/// The code, the file, the line and the message of each error and warning of `aic check`,
+/// without the warning that this `std` is not the one of the compiler.
+fn check(project: &Project, input: &str) -> Vec<String> {
+    let output = project.run(&["check", input, "--json"]);
+    let found: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {output:#?}"));
+    let found = found.as_array().expect("a list");
+    let has_error = found.iter().any(|it| it["severity"] == "error");
+    assert_eq!(output.status.success(), !has_error, "{found:?}");
+    let found = found.iter().filter(|it| it["code"] != "E2127");
+    found
+        .map(|it| {
+            let span = &it["spans"][0];
+            let file = Path::new(span["file"].as_str().expect("file"));
+            let file = file.file_name().expect("name").to_string_lossy();
+            let text = |key: &str| it[key].as_str().expect("text").to_string();
+            let line = &span["start_line"];
+            format!("{} {file}:{line} {}", text("code"), text("message"))
+        })
+        .collect()
+}
+
+fn uses_of(found: &[String]) -> Vec<(&str, &str)> {
+    let part = |it: &'_ String| -> Option<(usize, usize, usize, usize)> {
+        let line = it.find(':')? + 1;
+        let name = it.find('`')? + 1;
+        Some((
+            line,
+            line + it[line..].find(' ')?,
+            name,
+            name + it[name..].find('`')?,
+        ))
+    };
+    let found = found.iter().filter(|it| it.starts_with("E6010"));
+    found
+        .map(|it| {
+            let (line, line_end, name, name_end) = part(it).expect("an error with a name");
+            (&it[line..line_end], &it[name..name_end])
+        })
+        .collect()
+}
+
+#[test]
+fn a_package_names_the_unstable_parts_that_it_uses() {
+    let project = Project::new();
+    project.write("src/main.aic", USES);
+    let manifest = |lines: &str| {
+        let text = format!("[package]\nname = \"app\"\n{lines}");
+        project.write("aic.toml", &text);
+    };
+
+    // Before version 1.0 of `aic`, the rule holds for a package with the key `language`.
+    manifest("");
+    assert_eq!(check(&project, "."), [""; 0]);
+    manifest("language = 1\n");
+    let found = check(&project, ".");
+    assert_eq!(
+        uses_of(&found),
+        [
+            ("13", "std.trial.Named.alias"),
+            ("17", "std.trial.Mood"),
+            ("18", "std.trial.Mood"),
+            ("18", "std.trial.Mood"),
+            ("18", "std.trial.Mood"),
+            ("18", "std.trial.MOST"),
+            ("21", "std.trial.Steps"),
+            ("29", "std.trial.guess"),
+            ("30", "std.trial.Plan"),
+            ("31", "std.trial.Way.turns"),
+            ("31", "std.trial.Plan"),
+            ("35", "std.trial.MOST"),
+            ("35", "std.trial.MOST"),
+        ],
+        "{found:#?}"
+    );
+    assert_eq!(
+        found[0],
+        "E6010 main.aic:13 `std.trial.Named.alias` is unstable: it can change or go away in \
+         each version"
+    );
+
+    // The help has the whole line, with the names that are there.
+    manifest("language = 1\nunstable = [\"std.trial.Mood\"]\n");
+    let output = project.run(&["check", "."]);
+    let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    let line = "`unstable = [\"std.trial.Mood\", \"std.trial.guess\"]` in `[package]`";
+    assert!(text.contains(line), "{text}");
+    // `aic build` and `aic run` refuse the program too.
+    assert_eq!(project.run(&["run", "."]).status.code(), Some(1));
+
+    manifest(&format!("language = 1\nunstable = [\n    {ALL},\n]\n"));
+    assert_eq!(check(&project, "."), [""; 0]);
+    manifest("language = 1\nunstable = [\"std.trial\"]\n");
+    assert_eq!(check(&project, "."), [""; 0]);
+}
+
+#[test]
+fn a_name_that_is_not_unstable_does_nothing() {
+    let project = Project::new();
+    let main = "module app.main;\n\nfn main() -> Int { 0 }\n";
+    project.write("src/main.aic", main);
+    let lines = "language = 1\nunstable = [\n  \"std.trial.guess\",\n  \"std.trial.start\",\n  \
+                 \"std.trial.gues\",\n  \"std.old\",\n  \"app.main\",\n  \"std.trial\",\n]\n";
+    project.write("aic.toml", &format!("[package]\nname = \"app\"\n{lines}"));
+    let expected = |import: &str| {
+        project.write(
+            "src/main.aic",
+            &main.replace("\nfn", &format!("{import}\nfn")),
+        );
+        check(&project, ".")
+    };
+    let names = [
+        "6 `std.trial.start`",
+        "7 `std.trial.gues`",
+        "8 `std.old`",
+        "9 `app.main`",
+    ];
+    let names = names.map(|name| {
+        format!("E2137 aic.toml:{name} is no unstable part of `std`: this name does nothing")
+    });
+    // It does not matter whether the program loads the module.
+    assert_eq!(expected(""), names);
+    assert_eq!(expected("import std.trial;\n"), names);
+}
+
+#[test]
+fn each_package_has_a_list_of_its_own() {
+    let project = Project::new();
+    let manifest = |package: &str, lines: &str| {
+        let file = format!("{package}/aic.toml");
+        project.write(&file, &format!("[package]\nname = \"{package}\"\n{lines}"));
+    };
+    let source = |package: &str, file: &str, import: &str, function: &str| {
+        let module = format!("module {package}.{file};\nimport std.trial;\n{import}");
+        let file = format!("{package}/src/{file}.aic");
+        project.write(&file, &format!("{module}{function}"));
+    };
+    source(
+        "tools",
+        "twice",
+        "",
+        "pub fn twice(n: Int) -> Int { trial.guess(n) * 2 }\n",
+    );
+    source(
+        "app",
+        "main",
+        "import tools.twice;\n",
+        "fn main() -> Int { twice.twice(1) - trial.guess(3) }\n",
+    );
+    let uses_tools = "\n[dependencies]\ntools = \"../tools\"\n";
+    let allows = "language = 1\nunstable = [\"std.trial.guess\"]\n";
+
+    manifest("tools", allows);
+    manifest("app", &format!("{allows}{uses_tools}"));
+    assert_eq!(check(&project, "app"), [""; 0]);
+    // The list of the package does not count for its user, and not the other way.
+    manifest("app", &format!("language = 1\n{uses_tools}"));
+    let found = check(&project, "app");
+    assert_eq!((found.len(), &found[0][..16]), (1, "E6010 main.aic:4"));
+    manifest("app", &format!("{allows}{uses_tools}"));
+    manifest("tools", "language = 1\n");
+    let found = check(&project, "app");
+    assert_eq!((found.len(), &found[0][..17]), (1, "E6010 twice.aic:3"));
+
+    // A package in the language of a newer `aic` is one clear error.
+    manifest("tools", "language = 2\n");
+    let found = check(&project, "app");
+    let version = env!("CARGO_PKG_VERSION");
+    let expected = format!(
+        "E2135 aic.toml:3 the package `tools` is written in language 2, and this `aic` {version} \
+         knows only the languages up to 1"
+    );
+    assert_eq!(found, [expected]);
+}

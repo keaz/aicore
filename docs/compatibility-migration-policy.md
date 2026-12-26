@@ -18,7 +18,7 @@ This policy defines what AICore treats as compatibility guarantees and how migra
 - A function of `std` that goes away gives the warning `E6001`, with its replacement, in at least one minor version before.
 - The same source never gets another meaning without a message. When a meaning has to change, the old form is an error for one minor version.
 
-The rules from version 1.0, and the reasons, are in the [decision record](adr/0005-language-versions.md).
+A package can write [`language = 1`](package-workflow.md#the-version-of-the-language) already. The rules from version 1.0, and the reasons, are in the [decision record](adr/0005-language-versions.md).
 
 ### How the promise is tested
 
@@ -63,6 +63,9 @@ A new part of `std` can have the mark `#[unstable]`. The guarantees of this docu
 
 - The mark comes before a function, a method, a struct, an enum, a trait, a type or a constant of `std`. A method of an unstable type or trait is unstable too.
 - `aic doc` and the editor show the mark.
+- Each use is the error `E6010` until the package names the part in its `aic.toml`: `unstable = ["std.concurrent.select_any"]` in `[package]`. The error has the whole line. The name of a type or a trait is enough for its methods and variants, and the name of a module for all of its parts.
+- The error is for packages with [`language = 1`](package-workflow.md#the-version-of-the-language), and from version 1.0 of `aic` for all programs. Each package has its own list: a package that uses an unstable part does not need a line in the packages of its users.
+- A name in the list that is no unstable part of `std` is the warning `E2137`. So you see when a part gets stable.
 - `docs/std-api-baseline.json` has `"unstable": true` for such a part. `aic std-compat --check` accepts each change of it.
 - A part that loses the mark is stable from then on. A stable part cannot get the mark: this is a breaking change.
 - No other package can use the mark. A package says with its version what can change.

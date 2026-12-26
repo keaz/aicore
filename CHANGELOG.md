@@ -7,6 +7,7 @@ This file has a section for each release. The newest is at the top. Each section
 ### What is new
 
 - A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.
+- A package can say in which version of the language it is written: `language = 1` in `aic.toml`. It does not need the line before version 1.0 ([key](docs/package-workflow.md#the-version-of-the-language)). A package with the line names the unstable parts of `std` that it uses.
 
 ## 0.1.0 (not released yet)
 

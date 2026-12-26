@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::language;
 use crate::lexer::{self, TokenKind};
 
 const MANIFEST: &str = "aic.toml";
@@ -78,7 +79,7 @@ pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
     let package = package_name(&directory);
     fs::write(
         path.join(MANIFEST),
-        format!("[package]\nname = \"{package}\"\nmain = \"{MAIN}\"\n"),
+        language::new_manifest(&package, MAIN, language::AIC),
     )?;
     fs::write(
         path.join(MAIN),

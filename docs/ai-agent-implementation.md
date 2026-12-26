@@ -418,6 +418,7 @@ Diagnostics:
 - `E2132`-`E2134`: two versions of a package, a tag that moved, a repository that gives no package.
 - `E2106`: lockfile drift (`aic.toml` vs `aic.lock`).
 - `E2128`: a line of `aic.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `aic = "..."` in `[package]` does not have this version of `aic`.
+- `E2135`-`E2137`: `language = 1` and `unstable = [..]` in `[package]`. `src/language.rs` has the newest number, and `is_promised` says if the rules of version 1.0 hold. It takes the version of `aic`, so tests check both sides (`parse_manifest_for`). No part of the compiler asks for the number: add this with the second one ([ADR 0005](adr/0005-language-versions.md)).
 - `E2107`: a dependency without its folder. `Walk` in `src/package_workflow/walk.rs` collects these errors in `LockedPackages::problems`; `aic lock` stops at the first one, and the other commands go on with the packages that are there.
 - `E2131`: the input of a command is not there. `load` in `src/package_loader.rs` reports it for a program; `input_of` in `src/main.rs` names the commands that check their path with `check_input` first. The daemon has `file_not_found` for it.
 
@@ -638,6 +639,7 @@ Diagnostics:
 - Constants and type aliases have the kinds `const` and `type` since schema version 3. `StdApiSymbol::declaration` reads the internal names of older baselines.
 - `visibility`, `crate_fields` and the methods are in the baseline since schema version 4. `resolver::effective_visibility` decides for `std`, where no modifier means public; `aic diff --semantic` uses it too. `visibility_changes` compares two snapshots, and `CompatReport` has breaking and compatible ones.
 - `unstable` is in the baseline since schema version 6. `compare_snapshots` leaves out the symbols that the baseline has as unstable, and `new_marks` finds the stable ones that get the mark.
+- `src/unstable.rs` reports the uses of unstable parts (`E6010`) after the other checks, only for a program without errors. It asks the search of the editor (`lsp_names::Names::uses`) for each part, so a new way to name a declaration has to be known there. A program that loads no part with the mark pays nothing.
 - `tests/internal_names_tests.rs` runs the tools on a project that imports all of `std` and looks for internal names in their output.
 
 Diagnostics:

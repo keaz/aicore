@@ -173,6 +173,7 @@
         "src/ir_builder/method_names.rs",
         "src/ir_builder/try_new.rs",
         "src/json_text.rs",
+        "src/language.rs",
         "src/last_use.rs",
         "src/lexer.rs",
         "src/lexer/foreign_text.rs",

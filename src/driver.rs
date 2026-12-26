@@ -31,6 +31,7 @@ use crate::resolver::{self, Resolution};
 use crate::telemetry;
 use crate::type_names;
 use crate::typecheck::{self, TypecheckOutput};
+use crate::unstable;
 use crate::work_dir::WorkDir;
 
 pub struct FrontendOutput {
@@ -353,6 +354,12 @@ fn run_frontend_with_tests(
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
     let mut front = run_frontend_passes(path, options, sources, tests)?;
+    if !has_errors(&front.diagnostics) {
+        let started = Instant::now();
+        front = unstable::check(front, sources);
+        sort_diagnostics(&mut front.diagnostics);
+        front.timings.typecheck_ms += elapsed_ms(started);
+    }
     if !has_errors(&front.diagnostics) && cost::contracts::is_used(&front.ir) {
         let started = Instant::now();
         let link = resolve_native_link_options(&find_project_root(path))?;

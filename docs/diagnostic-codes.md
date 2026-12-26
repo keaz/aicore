@@ -253,6 +253,9 @@ Recent core-language additions:
 - `E2132`: the program needs two versions of one package. The error names both, and the way to each.
 - `E2133`: a tag of a git repository points to another commit than `aic.lock`. The error names both commits.
 - `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `aic.toml`, or a submodule.
+- `E2135`: the package is written in a language that this `aic` does not know (`language = 2` in `[package]`).
+- `E2136`: warning, from version 1.0 of `aic`: `aic.toml` has no `language`. The fix adds the line.
+- `E2137`: warning: a name in `unstable = [..]` of `[package]` is no unstable part of `std`; it does nothing.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.
@@ -289,6 +292,7 @@ Recent core-language additions:
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
 - `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`). Also for an `Ok(..)` or `Err(..)` that nothing uses, as in a branch of a `match` statement.
+- `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `aic.toml`. For packages with `language`, and from version 1.0 of `aic` for all programs.
 
 ## Check/build parity
 
@@ -448,6 +452,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E6007` | Historical compatibility code for the retired Windows net/TLS build guard. Current builds should not emit it after Windows parity landed. | If it appears, you are likely using stale tooling or stale generated artifacts; rebuild with the current compiler/runtime. |
 | `E6008` | The result of a call that does nothing else is not used. | Keep the new value (`v = vec.push(v, x);`), or write `let _ = f(x);`. |
 | `E6009` | A statement ignores a `Result`. | Return the error with `?`, handle it with `match`, or write `let _ = f(x);` to ignore it on purpose. |
+| `E6010` | A part of `std` that can change in each version. | Use another function, or add the name to `unstable = [..]` in `[package]`. The help has the line. |
 
 ## Change policy
 

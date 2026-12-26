@@ -447,15 +447,19 @@ pub(crate) fn files_of_items(front: &FrontendOutput) -> Vec<PathBuf> {
 impl Program {
     fn load(entry: &Path, sources: &Sources) -> Option<Self> {
         let front = run_frontend_with_sources(entry, FrontendOptions::default(), sources).ok()?;
+        Some(Self::of(front))
+    }
+
+    fn of(front: FrontendOutput) -> Self {
         let entry_file = canonical_machine_path_buf(Path::new(&front.file));
         let files = files_of_modules(&front);
         let files_of_items = files_of_items(&front);
-        Some(Self {
+        Self {
             front,
             files_of_items,
             files,
             entry_file,
-        })
+        }
     }
 
     fn has_file(&self, file: &Path) -> bool {
@@ -2133,9 +2137,33 @@ impl Names {
 
     fn load(&mut self, entry: &Path) {
         if let Some(program) = Program::load(entry, &self.texts.open) {
-            let checked = Checked::collect(&program.front, &program.files_of_items);
-            self.programs.push((program, checked));
+            self.add_program(program);
         }
+    }
+
+    fn add_program(&mut self, program: Program) {
+        let checked = Checked::collect(&program.front, &program.files_of_items);
+        self.programs.push((program, checked));
+    }
+
+    /// The names of one program that is compiled already. `open` is as in [`Names::new`].
+    pub(crate) fn of_program(front: FrontendOutput, open: Sources) -> Self {
+        let mut names = Self::new("", open);
+        names.add_program(Program::of(front));
+        names
+    }
+
+    /// Gives the program of [`Names::of_program`] back.
+    pub(crate) fn into_program(self) -> Option<FrontendOutput> {
+        self.programs.into_iter().next().map(|(it, _)| it.front)
+    }
+
+    /// Where the item `index`, or its member `name`, has its name.
+    pub(crate) fn declaration(&mut self, index: usize, name: &str, within: Span) -> Option<Place> {
+        let file = self.programs.first()?.0.files_of_items.get(index)?.clone();
+        let source = self.texts.source(&file, name)?;
+        let start = source.find(within.start, within.end)?;
+        Some(Place { file, start })
     }
 
     /// The edits that give the declaration behind the word at `start` in `file`

@@ -51,7 +51,12 @@ pub struct Manifest {
     pub dependencies: Vec<ManifestDependency>,
     pub native: NativeLinkConfig,
     pub metrics: MetricsThresholds,
-    /// The keys and sections that `aic` does not know.
+    /// `language = 1`
+    pub language: Option<u32>,
+    /// `unstable = ["std.concurrent.select_any"]`: what the package uses although it can
+    /// change, each with its place in the file.
+    pub unstable: Vec<(String, Span)>,
+    /// The keys and sections that `aic` does not know, and a missing `language`.
     pub warnings: Vec<Diagnostic>,
 }
 

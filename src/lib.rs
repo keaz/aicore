@@ -43,6 +43,7 @@ pub mod intrinsic_verifier;
 pub mod ir;
 pub mod ir_builder;
 pub mod json_text;
+pub mod language;
 pub mod last_use;
 pub mod lexer;
 mod loop_clauses;
