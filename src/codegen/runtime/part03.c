@@ -2139,6 +2139,9 @@ static int64_t aic_rt_proc_validate_env_items(const AicString* items, int64_t co
         if (eq == NULL || eq == item_ptr) {
             return 3;
         }
+        if (aic_rt_sandbox_keeps(item_ptr, (size_t)(eq - item_ptr))) {
+            return aic_rt_sandbox_violation("env", "child", 2);
+        }
     }
     return 0;
 }

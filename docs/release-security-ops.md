@@ -170,6 +170,8 @@ Disallowed runtime operations emit machine-readable diagnostics on stderr:
 {"code":"sandbox_policy_violation","trace_id":"ops-trace-001","profile":"ops-test","domain":"fs","operation":"read_text"}
 ```
 
+The program cannot change its own policy. C functions and other programs go around it: see [sandbox operations](security-ops/sandbox-operations.md).
+
 ## Observability Telemetry
 
 Enable structured telemetry events for compiler/runtime phases:

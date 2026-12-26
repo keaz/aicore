@@ -1098,6 +1098,9 @@ Verifier-focused examples:
   - `aic run ... --sandbox none|ci|strict`
 - Linux implementation:
   - `prlimit` wrapper in `run_with_limits(...)`
+- Permissions in the runtime (`part01.c`):
+  - `aic_rt_sandbox()` has the settings. `aic_rt_env_set_args` calls it before the program starts, and it reads the environment only then. Do not read `AIC_SANDBOX_*` or `AIC_TEST_NO_REAL_IO` in another place, because the program can change its environment.
+  - `aic_rt_sandbox_keeps(name)` says which variables nobody may change. Each function that changes the environment, or takes variables for a child, asks it.
 
 ### Compatibility and migration policy (E9-T6)
 

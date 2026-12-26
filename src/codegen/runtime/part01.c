@@ -2963,27 +2963,77 @@ static int aic_rt_sandbox_flag_enabled(const char* name, int default_value) {
     return 1;
 }
 
+/* What `aic run` or `aic test` allows this program. */
+typedef struct {
+    int allow_fs;
+    int allow_net;
+    int allow_proc;
+    int allow_time;
+    int no_real_io;
+    int shows_json;
+    char* profile;
+} AicRtSandbox;
+
+static AicRtSandbox aic_rt_sandbox_settings;
+static pthread_once_t aic_rt_sandbox_once = PTHREAD_ONCE_INIT;
+
+static int aic_rt_mock_truthy(const char* name);
+
+static void aic_rt_sandbox_read(void) {
+    AicRtSandbox* out = &aic_rt_sandbox_settings;
+    out->allow_fs = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_FS", 1);
+    out->allow_net = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_NET", 1);
+    out->allow_proc = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_PROC", 1);
+    out->allow_time = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_TIME", 1);
+    out->no_real_io = aic_rt_mock_truthy("AIC_TEST_NO_REAL_IO");
+    out->shows_json = aic_rt_sandbox_flag_enabled("AIC_SANDBOX_DIAGNOSTIC_JSON", 0);
+    out->profile = aic_rt_env_copy_or("AIC_SANDBOX_PROFILE", "unknown");
+}
+
+/* The first call reads the variables. `aic_rt_env_set_args` makes it before the program
+ * starts, so a program that changes its environment does not change its own limits. */
+static const AicRtSandbox* aic_rt_sandbox(void) {
+    (void)pthread_once(&aic_rt_sandbox_once, aic_rt_sandbox_read);
+    return &aic_rt_sandbox_settings;
+}
+
+/* Whether the variable belongs to a limit of this program. It then stays as it is, because
+ * the programs that this one starts get their limits from it. */
+static int aic_rt_sandbox_keeps(const char* name, size_t len) {
+    static const char prefix[] = "AIC_SANDBOX_";
+    static const char no_real_io[] = "AIC_TEST_NO_REAL_IO";
+    const AicRtSandbox* limits = aic_rt_sandbox();
+    if (limits->no_real_io && len == sizeof(no_real_io) - 1 &&
+        memcmp(name, no_real_io, len) == 0) {
+        return 1;
+    }
+    int allows_all =
+        limits->allow_fs && limits->allow_net && limits->allow_proc && limits->allow_time;
+    return !allows_all && len >= sizeof(prefix) - 1 &&
+        memcmp(name, prefix, sizeof(prefix) - 1) == 0;
+}
+
 static int aic_rt_sandbox_allow_fs(void) {
-    return aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_FS", 1);
+    return aic_rt_sandbox()->allow_fs;
 }
 
 static int aic_rt_sandbox_allow_net(void) {
-    return aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_NET", 1);
+    return aic_rt_sandbox()->allow_net;
 }
 
 static int aic_rt_sandbox_allow_proc(void) {
-    return aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_PROC", 1);
+    return aic_rt_sandbox()->allow_proc;
 }
 
 static int aic_rt_sandbox_allow_time(void) {
-    return aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_TIME", 1);
+    return aic_rt_sandbox()->allow_time;
 }
 
 static void aic_rt_log_write_json_escaped(FILE* out, const char* ptr, size_t len);
 
 static int64_t aic_rt_sandbox_violation(const char* domain, const char* operation, int64_t error_code) {
-    if (aic_rt_sandbox_flag_enabled("AIC_SANDBOX_DIAGNOSTIC_JSON", 0)) {
-        char* profile = aic_rt_env_copy_or("AIC_SANDBOX_PROFILE", "unknown");
+    if (aic_rt_sandbox()->shows_json) {
+        const char* profile = aic_rt_sandbox()->profile;
         char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
         /* The two names come from the environment, so they can contain any character. */
         fputs("{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"", stderr);
@@ -2997,7 +3047,6 @@ static int64_t aic_rt_sandbox_violation(const char* domain, const char* operatio
             operation == NULL ? "" : operation
         );
         fflush(stderr);
-        aic_rt_sys_free(profile);
         aic_rt_sys_free(trace_id);
     }
     return error_code;
@@ -3098,7 +3147,7 @@ static int aic_rt_mock_capture_enabled(void) {
 }
 
 static int aic_rt_mock_no_real_io(void) {
-    return aic_rt_mock_truthy("AIC_TEST_NO_REAL_IO");
+    return aic_rt_sandbox()->no_real_io;
 }
 
 /* The most bytes that a program may have in one captured output. A loop that prints

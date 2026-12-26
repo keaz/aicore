@@ -997,6 +997,7 @@ void aic_rt_env_set_args(int argc, char** argv) {
     }
     aic_rt_argc = argc;
     aic_rt_argv = argv;
+    (void)aic_rt_sandbox();
 #ifdef _WIN32
     // Keep program output byte-identical across platforms: without this the CRT
     // translates "\n" to "\r\n" on stdout/stderr.
@@ -1481,6 +1482,11 @@ int64_t aic_rt_env_set(
         free(value);
         return 3;
     }
+    if (aic_rt_sandbox_keeps(key, strlen(key))) {
+        free(key);
+        free(value);
+        return aic_rt_sandbox_violation("env", "set", 2);
+    }
     (void)pthread_mutex_lock(&aic_rt_env_lock);
 #ifdef _WIN32
     int failed = _putenv_s(key, value) != 0;
@@ -1500,6 +1506,10 @@ int64_t aic_rt_env_remove(const char* key_ptr, int64_t key_len, int64_t key_cap)
     if (aic_rt_env_invalid_name(key)) {
         free(key);
         return 3;
+    }
+    if (aic_rt_sandbox_keeps(key, strlen(key))) {
+        free(key);
+        return aic_rt_sandbox_violation("env", "remove", 2);
     }
     (void)pthread_mutex_lock(&aic_rt_env_lock);
 #ifdef _WIN32

@@ -5407,6 +5407,120 @@ fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurre
     );
 }
 
+/// The runtime read its limits from the environment at each call, so `env.set` was enough to
+/// switch them off. The program starts itself with each way of `std.proc`.
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn a_program_cannot_change_the_limits_of_its_sandbox() {
+    let src = r#"
+import std.env;
+import std.io;
+import std.net;
+import std.option;
+import std.proc;
+import std.result;
+import std.string;
+import std.vec;
+
+const NET: String = "AIC_SANDBOX_ALLOW_NET";
+
+fn listens() -> String effects { net } capabilities { net } {
+    match net.tcp_listen("127.0.0.1:0") {
+        Ok(_) => "open",
+        Err(PermissionDenied) => "denied",
+        Err(_) => "another error",
+    }
+}
+
+fn changed(result: Result[Bool, EnvError]) -> String {
+    match result {
+        Ok(_) => "changed",
+        Err(PermissionDenied) => "refused",
+        Err(_) => "another error",
+    }
+}
+
+fn told(result: Result[ProcResult, ProcError]) -> String {
+    match result {
+        Ok(got) => string.trim(got.stdout),
+        Err(PermissionDenied) => "refused",
+        Err(_) => "another error",
+    }
+}
+
+fn with(variables: Vec[String]) -> RunOptions {
+    RunOptions {stdin: "", cwd: "", env: variables, timeout_ms: 20000}
+}
+
+fn limited(child: String) -> () effects { env, io, net, proc } capabilities { env, io, net, proc } {
+    println_str(f"start: {listens()}");
+    println_str(f"set: {changed(env.set(NET, "1"))}, {listens()}");
+    println_str(f"remove: {changed(env.remove(NET))}, {listens()}");
+    println_str(f"another variable: {changed(env.set("TEA", "green"))}");
+    println_str(f"run: {told(proc.run(child))}");
+    println_str(f"run_timeout: {told(proc.run_timeout(child, 20000))}");
+    println_str(f"run_with: {told(proc.run_with(child, with(["TEA=black"])))}");
+    println_str(f"run_with the variable: {told(proc.run_with(child, with([f"{NET}=1"])))}");
+    println_str(f"pipe: {told(proc.pipe("echo", child))}");
+    let status = match proc.spawn(f"test \"$({child})\" = denied") {
+        Ok(handle) => proc.wait(handle).unwrap_or(99),
+        Err(_) => 98,
+    };
+    println_str(f"spawn: {status}");
+}
+
+fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, proc } {
+    let program = env.arg_at(0).unwrap_or("");
+    match env.arg_at(1).unwrap_or("") {
+        "child" => println_str(listens()),
+        "limited" => limited(f"{program} child"),
+        "test" => {
+            // As in `aic test`, where a program prints nothing.
+            let start = listens();
+            let result = changed(env.set("AIC_TEST_NO_REAL_IO", "0"));
+            return if f"{start} {result} {listens()}" == "denied refused denied" { 10 } else { 11 };
+        },
+        _ => {
+            // Without a sandbox, a program can make one for its children.
+            println_str(f"free: {changed(env.set(NET, "0"))}, {listens()}");
+            println_str(f"child: {told(proc.run(f"{program} child"))}");
+            println_str(f"free again: {changed(env.remove(NET))}, {listens()}");
+            println_str(told(proc.run_with(f"{program} limited", with([f"{NET}=0"]))));
+            let options = with(["AIC_TEST_NO_REAL_IO=1"]);
+            println_str(match proc.run_with(f"{program} test", options) {
+                Ok(got) => f"test: {got.status}",
+                Err(_) => "test: not started",
+            });
+        },
+    };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "free: changed, open",
+        "child: denied",
+        "free again: changed, open",
+        "start: denied",
+        "set: refused, denied",
+        "remove: refused, denied",
+        "another variable: changed",
+        "run: denied",
+        "run_timeout: denied",
+        "run_with: denied",
+        "run_with the variable: refused",
+        "pipe: denied",
+        "spawn: 0",
+        "test: 10",
+    ];
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
 /// The names in the message come from the environment and went into the JSON as they were.
 #[test]
 fn a_sandbox_message_is_json_with_any_name() {

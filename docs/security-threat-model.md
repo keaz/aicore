@@ -56,6 +56,7 @@ Primary assets:
 - The check of an attestation trusts GitHub and Sigstore.
 - The macOS program has no signature of Apple, so users take the quarantine mark away by hand.
 - Linux-only enforcement for hard runtime limits (`prlimit`) leaves non-Linux profiles non-enforcing.
+- The permissions of a sandbox policy (`fs`, `net`, `proc`, `time`) are checks of the runtime. C functions and other programs go around them, see [sandbox operations](security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop).
 - Manual release operations can still bypass policy checks if workflows are not used.
 
 Residual risks are accepted for the current stage. Look at them again before version 1.0. [SECURITY.md](../SECURITY.md) says how to report a security problem in private.
