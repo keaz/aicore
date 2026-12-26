@@ -8949,6 +8949,30 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 
 #[cfg(not(target_os = "windows"))]
 #[test]
+fn exec_a_thread_local_works_with_the_name_of_its_module() {
+    let src = r#"
+import std.concurrent;
+import std.io;
+
+fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurrency } {
+    let Ok(number) = concurrent.try_thread_local(|| -> Int { 7 }) else { panic("no room") };
+    concurrent.tl_set(number, 8);
+    println_int(concurrent.tl_get(number));
+    println_int(concurrent.tl_get::[Int](number));
+
+    let word = concurrent.thread_local(|| -> String { "none" });
+    println_str(concurrent.tl_get(word));
+    concurrent.tl_set(word, "Ada");
+    println_str(concurrent.tl_get(word));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "8\n8\nnone\nAda\n");
+}
+
+#[test]
 fn exec_concurrency_thread_local_init_is_lazy_per_thread() {
     let src = r#"
 import std.concurrent;

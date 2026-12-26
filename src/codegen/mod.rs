@@ -5071,6 +5071,11 @@ fn collect_closure_captures_expr(
     }
 }
 
+/// The intrinsic that has the work of a function of `std`, for a call with the name of its module.
+///
+/// A function that is not generic is compared with the intrinsic, so an entry with other
+/// parameters does no harm. For a generic function nothing is compared: leave it out when it
+/// converts an argument or the result, as `concurrent.tl_get` does.
 fn qualified_builtin_intrinsic(call_path: &[String]) -> Option<&'static str> {
     if call_path.len() < 2 {
         return None;
@@ -5140,9 +5145,6 @@ fn qualified_builtin_intrinsic(call_path: &[String]) -> Option<&'static str> {
         ("conc", "atomic_load_bool") => Some("aic_conc_atomic_load_bool_intrinsic"),
         ("conc", "atomic_store_bool") => Some("aic_conc_atomic_store_bool_intrinsic"),
         ("conc", "atomic_swap_bool") => Some("aic_conc_atomic_swap_bool_intrinsic"),
-        ("conc", "thread_local") => Some("aic_conc_tl_new_intrinsic"),
-        ("conc", "tl_get") => Some("aic_conc_tl_get_intrinsic"),
-        ("conc", "tl_set") => Some("aic_conc_tl_set_intrinsic"),
         ("fs", "exists") => Some("aic_fs_exists_intrinsic"),
         ("fs", "read_text") => Some("aic_fs_read_text_intrinsic"),
         ("fs", "write_text") => Some("aic_fs_write_text_intrinsic"),
