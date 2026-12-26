@@ -734,6 +734,18 @@ static void aic_rt_string_change_case(
         aic_rt_string_runtime_panic(name, "OVERFLOW", "output-buffer-overflow");
         return;
     }
+    if (aic_rt_string_ascii_prefix(s_ptr, len) == len) {
+        char* ascii = (char*)malloc(len + 1);
+        unsigned char first = is_upper ? 'a' : 'A';
+        for (size_t i = 0; i < len; ++i) {
+            unsigned char byte = (unsigned char)s_ptr[i];
+            ascii[i] = (char)((unsigned char)(byte - first) < 26 ? byte ^ 0x20 : byte);
+        }
+        ascii[len] = '\0';
+        aic_rt_count_copy(len);
+        aic_rt_write_text_out(out_ptr, out_len, ascii, len);
+        return;
+    }
     int is_utf8 = aic_rt_string_utf8_is_valid(s_ptr, len);
     /* The block has the size of the text, because it can live long. */
     size_t new_len = aic_rt_string_write_case(s_ptr, len, is_utf8, is_upper, NULL);
