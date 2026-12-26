@@ -779,3 +779,36 @@ fn the_program_allocates_only_where_the_answer_says_so() {
         assert!(more > allocations(&["12345", "with"]), "{level}");
     }
 }
+
+/// The code that the compiler writes gives the box a new cell, and no function of the
+/// runtime says so.
+#[test]
+fn a_write_to_a_box_with_a_second_owner_is_a_detach() {
+    let summaries = costs(
+        r#"import std.box;
+fn writes(value: Box[Int]) -> (Box[Int], Box[Int]) {
+    let kept = value;
+    let mut changed = value;
+    *changed = 7;
+    (kept, changed)
+}
+fn through(slot: RefMut[Box[Int]]) -> () { **slot = 1; }
+fn reads(value: Box[Int]) -> Int { *value }
+fn main() -> Int {
+    let (kept, changed) = writes(box.new_box(1));
+    let mut other = changed;
+    through(&mut other);
+    reads(kept) + reads(other)
+}
+"#,
+    );
+    for function in ["writes", "through"] {
+        possible(&summaries, function, Operation::Detach);
+        possible(&summaries, function, Operation::Allocate);
+        assert!(
+            is_absent(&summaries, function, Operation::Copy),
+            "{function}"
+        );
+    }
+    assert!(is_absent(&summaries, "reads", Operation::Detach));
+}

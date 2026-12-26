@@ -262,6 +262,12 @@ impl Summaries {
             .map(|(symbol, instance)| (symbol.as_str(), instance))
     }
 
+    /// The function of the program that `symbol` is the code of, and its types. None for
+    /// code that the compiler adds.
+    pub fn instance_of(&self, symbol: &str) -> Option<&Instance> {
+        self.instances.get(symbol)
+    }
+
     /// All reasons for `unknown` in the program.
     pub fn reasons(&self) -> impl Iterator<Item = &Unknown> + '_ {
         self.ways.keys().filter_map(|fact| match fact {

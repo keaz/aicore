@@ -242,6 +242,10 @@ fn a_copy_breaks_no_copy_and_a_new_value_does_not() {
             "fn f(v: RefMut[Vec[Int]]) -> () { (*v)[0] = 1; }",
             vec![format!("E1383 13:35 {changes}")],
         ),
+        (
+            "fn f(b: RefMut[Box[Int]]) -> () { **b = 1; }",
+            vec![format!("E1383 13:35 {changes}")],
+        ),
         // The compiler does not prove that the new vector has one owner.
         (
             "fn f(n: Int) -> Vec[Int] { vec.push([n], n) }",

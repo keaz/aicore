@@ -31,6 +31,10 @@ pub(super) fn is_box_type(ty: &LType) -> bool {
         if matches!(layout.fields.as_slice(), [field] if field.name == BOX_CELL_FIELD))
 }
 
+/// The start of the names of the functions that give a box a cell of its own before a
+/// change. The cost model counts a `detach` for them (`src/cost/events.rs`).
+pub(crate) const BOX_OWN: &str = "aic_mem_box_own_";
+
 impl<'a> Generator<'a> {
     /// The type of the value in a box of type `ty`. `None` for other types.
     pub(super) fn box_contents(&mut self, ty: &LType) -> Option<LType> {
@@ -303,7 +307,7 @@ impl<'a> Generator<'a> {
         if let Some(name) = self.memory_ops_globals.get(&key) {
             return name.clone();
         }
-        let name = format!("aic_mem_box_own_{}", self.memory_ops_globals.len());
+        let name = format!("{BOX_OWN}{}", self.memory_ops_globals.len());
         self.memory_ops_globals.insert(key, name.clone());
         self.extern_decls
             .insert("declare i8* @aic_rt_box_alloc(i64, i8*)".to_string());

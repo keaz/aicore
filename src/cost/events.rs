@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::codegen::BOX_OWN;
+
 use super::calls::{Callback, Calls, Reached, Target};
 use super::llvm::{Call, Callee, Function, Module, Place, Source};
-use super::model::Costs;
+use super::model::{Costs, Operation};
 use super::runtime::Runtime;
 
 /// Why the code at a place exists.
@@ -87,6 +89,16 @@ impl Part {
         self.costs.join(&other.costs, always);
         self.calls.extend(other.calls.iter().cloned());
         self.by_address.extend(other.by_address.iter().cloned());
+    }
+
+    /// What a helper does without a call that says so. A change of a box with a second
+    /// owner moves to a new cell, which generated code fills.
+    fn without_call(helper: &str) -> Self {
+        let mut part = Self::default();
+        if helper.starts_with(BOX_OWN) {
+            part.costs.add(Operation::Detach, false);
+        }
+        part
     }
 
     fn is_empty(&self) -> bool {
@@ -215,7 +227,7 @@ impl<'a> Reader<'a> {
         loop {
             let mut changed = false;
             for (name, known) in &open {
-                let mut next = Part::default();
+                let mut next = Part::without_call(name);
                 for (always, reached) in known {
                     next.join(&reader.part(reached), *always);
                 }

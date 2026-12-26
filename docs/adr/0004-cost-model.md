@@ -53,7 +53,8 @@ An **operation** is work that generated code or the runtime does.
 | `bookkeeping` | Says why there is an `allocate`: the runtime needs memory for itself, such as a list for the release of a very deep value, a table of handles, its settings, or the output that a test captures. |
 
 A `detach` is never alone: its place also has `allocate`, `copy`, `retain` (the parts of the elements) and `release`
-(the old block). `bookkeeping` is never alone either: its place also has `allocate`. So a tool that asks for `allocate`
+(the old block). The detach of a `Box` has no `copy`, because its type says how large its contents are.
+`bookkeeping` is never alone either: its place also has `allocate`. So a tool that asks for `allocate`
 finds each request for memory without a special rule, and the other name says why.
 
 A release needs such a list only when more than 128 releases run inside each other. The analysis counts how many can: that
@@ -219,8 +220,8 @@ runs it only when a report or an attribute asks for it.
 - `check_unique` only reads a count. It is allowed everywhere, and so is `free`.
 - `bookkeeping` breaks `#[no_alloc]`, because its place also has `allocate`.
 - In the study for [#575], 143 of the 144 functions without a request for memory also had no share and no release. The
-  analysis finds more: of the 1,857 functions of the examples, 880 can have `#[no_alloc]`, 910 `#[no_copy]` and 877
-  `#[no_rc]`. 41 functions keep the first one and not the last one: they give data a second owner, or end a value. All three
+  analysis finds more: of the 1,865 functions of the examples, 885 can have `#[no_alloc]`, 916 `#[no_copy]` and 882
+  `#[no_rc]`. 42 functions keep the first one and not the last one: they give data a second owner, or end a value. All three
   are rows of one table (`CONTRACTS` in `src/cost/contracts.rs`), so the third one costs no code of its own.
 - A change of a `Vec` or a text counts as `copy`, because the analysis does not know that the value has one owner. This
   includes a literal with more than one element, which is built with one call for each further element.

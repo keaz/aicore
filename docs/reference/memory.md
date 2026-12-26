@@ -492,6 +492,7 @@ error[E1382]: `width` is marked `#[no_alloc]`, and it can allocate memory
 | A struct, a tuple or a `Box` with values in it, a field that gets another value | allowed |
 | `substring`, `+` on texts, an f-string, a slice such as `v[0..2]` | `E1383` |
 | `v[i] = 0`, `vec.push` and `vec.pop`: they copy the `Vec` first when it has a second owner | `E1383` |
+| `*b = value` for a `Box`: it makes a new box with the same contents first when the box has a second owner | `E1383` |
 | A vector literal with more than one element: it is built like `vec.push` | `E1383` |
 | Code that the compiler does not see | `E1385`, not proven |
 
