@@ -248,6 +248,65 @@ void aic_rt_string_concat(
     }
 }
 
+/* The least capacity of a text that grows. */
+#define AIC_RT_STRING_MIN_CAP 15
+
+/* Room for `need` bytes and a zero byte, of which the first `left` ones are those
+ * of `text`. This is the storage of `text` when nobody else has it and it has the
+ * room. Otherwise it is new storage, and the caller releases the old one once it
+ * has read everything that can point into it. With `leaves_room`, new storage is
+ * at least twice as large as the old one, so that a text that grows in many steps
+ * is copied once for each of its bytes on average. */
+static char* aic_rt_string_room(AicString* text, size_t left, size_t need, int64_t leaves_room) {
+    size_t cap = need;
+    if (text->ptr != NULL && aic_rt_is_unique(text->ptr)) {
+        size_t old_cap = (size_t)text->cap;
+        if (need <= old_cap) {
+            return (char*)(uintptr_t)text->ptr;
+        }
+        /* Text that grew before has more room than bytes. */
+        if ((leaves_room != 0 || old_cap > left) && old_cap <= (size_t)INT64_MAX / 2) {
+            cap = old_cap * 2 > need ? old_cap * 2 : need;
+            cap = cap < AIC_RT_STRING_MIN_CAP ? AIC_RT_STRING_MIN_CAP : cap;
+        }
+    }
+    char* room = (char*)malloc(cap + 1);
+    if (left > 0) {
+        memcpy(room, text->ptr, left);
+    }
+    text->cap = (int64_t)cap;
+    return room;
+}
+
+/* `text` gets its new bytes, which are in `room`. */
+static void aic_rt_string_put(AicString* text, char* room, size_t len) {
+    const char* before = text->ptr;
+    room[len] = '\0';
+    text->ptr = room;
+    text->len = (int64_t)len;
+    if (before != room) {
+        aic_rt_release((void*)(uintptr_t)before, NULL);
+    }
+}
+
+/* `*text = *text + rhs`. Takes over the reference in `text` and leaves the only
+ * reference to the joined text there. `rhs` can be the same text. */
+void aic_rt_string_append(
+    AicString* text,
+    const char* rhs_ptr,
+    int64_t rhs_len,
+    int64_t leaves_room
+) {
+    size_t left = aic_rt_string_slice_valid(text->ptr, text->len) ? (size_t)text->len : 0;
+    size_t right = aic_rt_string_slice_valid(rhs_ptr, rhs_len) ? (size_t)rhs_len : 0;
+    if (right == 0) {
+        return;
+    }
+    char* room = aic_rt_string_room(text, left, left + right, leaves_room);
+    memcpy(room + left, rhs_ptr, right);
+    aic_rt_string_put(text, room, left + right);
+}
+
 void aic_rt_string_i128_to_string(__int128 value, int64_t is_unsigned, char** out_ptr, int64_t* out_len) {
     char buffer[48];
     size_t pos = sizeof(buffer);
@@ -1637,6 +1696,64 @@ void aic_rt_string_join(
     aic_rt_write_text_out(out_ptr, out_len, out, total);
 }
 
+/* Writes the text of a template to `out`, unless that is NULL. `{1}` stands for the
+ * argument with this index, and stays as it is when there is none. Returns the
+ * length, or SIZE_MAX when no text can be so long. */
+static size_t aic_rt_string_format_into(
+    const char* template_ptr,
+    size_t template_n,
+    const AicString* args,
+    size_t arg_count,
+    char* out
+) {
+    size_t total = 0;
+    size_t in_pos = 0;
+    while (in_pos < template_n) {
+        size_t next = in_pos + 1;
+        if (template_ptr[in_pos] == '{') {
+            size_t index = 0;
+            int has_digits = 0;
+            int overflow = 0;
+            size_t cursor = next;
+            while (cursor < template_n && template_ptr[cursor] >= '0' && template_ptr[cursor] <= '9') {
+                size_t digit = (size_t)(template_ptr[cursor] - '0');
+                has_digits = 1;
+                if (index > (SIZE_MAX - digit) / 10) {
+                    overflow = 1;
+                    break;
+                }
+                index = index * 10 + digit;
+                cursor += 1;
+            }
+            if (!overflow && has_digits && cursor < template_n && template_ptr[cursor] == '}') {
+                next = cursor + 1;
+                if (index < arg_count) {
+                    size_t arg_len = (size_t)args[index].len;
+                    if (total > (size_t)INT64_MAX || arg_len > (size_t)INT64_MAX - total) {
+                        return SIZE_MAX;
+                    }
+                    if (out != NULL && arg_len > 0) {
+                        memcpy(out + total, args[index].ptr, arg_len);
+                    }
+                    total += arg_len;
+                    in_pos = next;
+                    continue;
+                }
+            }
+        }
+        /* These bytes stay as they are. The template is in memory, so its bytes
+         * cannot make `total` wrap around. */
+        while (in_pos < next) {
+            if (out != NULL) {
+                out[total] = template_ptr[in_pos];
+            }
+            total += 1;
+            in_pos += 1;
+        }
+    }
+    return total;
+}
+
 void aic_rt_string_format(
     const char* template_ptr,
     int64_t template_len,
@@ -1679,98 +1796,40 @@ void aic_rt_string_format(
         }
     }
 
-    size_t total = 0;
-    size_t in_pos = 0;
-    while (in_pos < template_n) {
-        if (template_ptr[in_pos] == '{') {
-            size_t cursor = in_pos + 1;
-            size_t index = 0;
-            int has_digits = 0;
-            int overflow = 0;
-            while (cursor < template_n && template_ptr[cursor] >= '0' && template_ptr[cursor] <= '9') {
-                size_t digit = (size_t)(template_ptr[cursor] - '0');
-                has_digits = 1;
-                if (index > (SIZE_MAX - digit) / 10) {
-                    overflow = 1;
-                    break;
-                }
-                index = index * 10 + digit;
-                cursor += 1;
-            }
-            if (!overflow && has_digits && cursor < template_n && template_ptr[cursor] == '}') {
-                if (index < arg_count) {
-                    size_t arg_len = (size_t)args[index].len;
-                    if (total > SIZE_MAX - arg_len) {
-                        aic_rt_string_runtime_panic("format", "OVERFLOW", "output-size-overflow");
-                        return;
-                    }
-                    total += arg_len;
-                } else {
-                    size_t placeholder_len = cursor - in_pos + 1;
-                    if (total > SIZE_MAX - placeholder_len) {
-                        aic_rt_string_runtime_panic("format", "OVERFLOW", "output-size-overflow");
-                        return;
-                    }
-                    total += placeholder_len;
-                }
-                in_pos = cursor + 1;
-                continue;
-            }
-        }
-        if (total == SIZE_MAX) {
-            aic_rt_string_runtime_panic("format", "OVERFLOW", "output-size-overflow");
-            return;
-        }
-        total += 1;
-        in_pos += 1;
-    }
-
+    size_t total = aic_rt_string_format_into(template_ptr, template_n, args, arg_count, NULL);
     if (total > (size_t)INT64_MAX) {
         aic_rt_string_runtime_panic("format", "OVERFLOW", "output-size-overflow");
         return;
     }
-
     char* out = (char*)malloc(total + 1);
+    (void)aic_rt_string_format_into(template_ptr, template_n, args, arg_count, out);
+    out[total] = '\0';
+    aic_rt_write_text_out(out_ptr, out_len, out, total);
+}
 
-    size_t out_pos = 0;
-    in_pos = 0;
-    while (in_pos < template_n) {
-        if (template_ptr[in_pos] == '{') {
-            size_t cursor = in_pos + 1;
-            size_t index = 0;
-            int has_digits = 0;
-            int overflow = 0;
-            while (cursor < template_n && template_ptr[cursor] >= '0' && template_ptr[cursor] <= '9') {
-                size_t digit = (size_t)(template_ptr[cursor] - '0');
-                has_digits = 1;
-                if (index > (SIZE_MAX - digit) / 10) {
-                    overflow = 1;
-                    break;
-                }
-                index = index * 10 + digit;
-                cursor += 1;
-            }
-            if (!overflow && has_digits && cursor < template_n && template_ptr[cursor] == '}') {
-                if (index < arg_count) {
-                    size_t arg_len = (size_t)args[index].len;
-                    if (arg_len > 0) {
-                        memcpy(out + out_pos, args[index].ptr, arg_len);
-                        out_pos += arg_len;
-                    }
-                } else {
-                    size_t placeholder_len = cursor - in_pos + 1;
-                    memcpy(out + out_pos, template_ptr + in_pos, placeholder_len);
-                    out_pos += placeholder_len;
-                }
-                in_pos = cursor + 1;
-                continue;
-            }
-        }
-        out[out_pos++] = template_ptr[in_pos];
-        in_pos += 1;
+/* Like aic_rt_string_append, for the text that a template with its arguments makes.
+ * An argument can be the same text. The compiler wrote the template. */
+void aic_rt_string_append_format(
+    AicString* text,
+    const char* template_ptr,
+    int64_t template_len,
+    const AicString* args,
+    int64_t args_len,
+    int64_t leaves_room
+) {
+    size_t left = aic_rt_string_slice_valid(text->ptr, text->len) ? (size_t)text->len : 0;
+    size_t template_n = (size_t)template_len;
+    size_t arg_count = (size_t)args_len;
+    size_t right = aic_rt_string_format_into(template_ptr, template_n, args, arg_count, NULL);
+    if (right == 0) {
+        return;
     }
-    out[out_pos] = '\0';
-    aic_rt_write_text_out(out_ptr, out_len, out, out_pos);
+    if (right > (size_t)INT64_MAX - left) {
+        aic_rt_out_of_memory(1, right);
+    }
+    char* room = aic_rt_string_room(text, left, left + right, leaves_room);
+    (void)aic_rt_string_format_into(template_ptr, template_n, args, arg_count, room + left);
+    aic_rt_string_put(text, room, left + right);
 }
 
 /* The functions of `std.path` only work on text, so they keep a zero byte. The functions that

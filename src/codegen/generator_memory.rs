@@ -2330,6 +2330,23 @@ impl<'a> Generator<'a> {
         self.own_value_at(value, true, fctx)
     }
 
+    /// The owned value of an operand when nothing needs `value` later: a value
+    /// without a name, or the last use of a place. The operands are evaluated.
+    /// `None` when something else keeps it, which this does not change.
+    pub(super) fn take_if_last(&mut self, value: &Value, fctx: &mut FnCtx) -> Option<Value> {
+        let repr = value.repr.as_ref()?;
+        if fctx.terminated || fctx.mem.literals.contains(repr) {
+            return None;
+        }
+        let is_last = fctx.mem.refilled.contains_key(repr)
+            || innermost_temp(fctx, value).is_some()
+            || match fctx.mem.places.get(repr).and_then(|place| place.last_use) {
+                Some(last_use) => self.type_is_transferable(&value.ty, last_use.of_for_loop),
+                None => false,
+            };
+        is_last.then(|| self.own_operand(value.clone(), fctx))
+    }
+
     fn own_value_at(
         &mut self,
         value: Value,
@@ -2416,7 +2433,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Loads the value in a slot that owns it and leaves zero there.
-    fn take_slot(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) -> Value {
+    pub(super) fn take_slot(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) -> Value {
         let llvm_ty = llvm_type(ty);
         let taken = self.new_temp();
         fctx.lines

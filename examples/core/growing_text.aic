@@ -1,0 +1,73 @@
+// A text that grows in a loop. `t = t + x`, `t += x` and `t = f"{t}{x}"` put the
+// new bytes behind the old ones when nothing else has the old text, so n steps
+// cost O(n). A second owner keeps its text.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Report {
+    text: String,
+    lines: Int,
+}
+
+impl Report {
+    // A field grows like a variable.
+    fn add(&mut self, line: String) -> () {
+        self.text = self.text + line + "\n";
+        self.lines += 1;
+    }
+}
+
+// The text of the caller grows, behind the reference.
+fn add_number(out: RefMut[String], n: Int) -> () {
+    *out = f"{*out}{n};";
+}
+
+fn half(n: Int) -> Result[String, String] {
+    if n % 2 == 0 {
+        Ok(f"{n / 2},")
+    } else {
+        Err(f"{n} is odd")
+    }
+}
+
+// `?` leaves before `text` changes.
+fn halves(numbers: Vec[Int]) -> Result[String, String] {
+    let mut text = "";
+    for n in numbers {
+        text = text + half(n)?;
+    };
+    Ok(text)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut dots = "";
+    for _ in 0..200000 {
+        dots += ".";
+    };
+    println_int(string.len(dots));
+
+    let mut report = Report {text: "", lines: 0};
+    for i in 0..3 {
+        report.add(f"line {i}");
+    };
+    // The copy stays as it was. The first step after it copies the text.
+    let before = report;
+    report.add("the end");
+    print_str(before.text);
+    println_int(string.len(report.text) - string.len(before.text));
+
+    let mut numbers = "";
+    for i in 0..5 {
+        add_number(&mut numbers, i * i);
+    };
+    println_str(numbers);
+    println_str(halves([2, 4, 6]).unwrap_or("no"));
+    println_str(match halves([2, 3]) {
+        Ok(text) => text,
+        Err(error) => error,
+    });
+    print_int(report.lines);
+    0
+}

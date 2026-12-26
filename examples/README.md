@@ -35,6 +35,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/contracts_with_references.aic` - contracts that read a value behind a `RefMut` without changing it
 - `core/change_behind_reference.aic` - statements that make the new value of a place behind a `RefMut` from the old one, for maps, options, vectors and types with a `drop` method
 - `core/update_element.aic` - `v[i] = change(v[i])` in `#[no_share]` functions: the old element moves into the new one, for elements, their parts and generic code
+- `core/growing_text.aic` - texts that grow in a loop with `+`, `+=` and an f-string, in a variable, a field and behind a `RefMut`, and a copy that stays as it was
 - `core/element_references.aic` - references to elements of a `Vec` that changes in a loop, is in a shared box, or has maps and values with a `drop` method as elements
 - `core/explicit_drop_invalid.aic` - calls of a `drop` method, which only the owner of a value may run
 - `core/moved_by_call_invalid.aic` - a value that is used after a call took it over, with the line in the called function that keeps it

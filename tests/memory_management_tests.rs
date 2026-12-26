@@ -5,7 +5,7 @@
 //! a use of a released block and a write to a released block. A test
 //! therefore fails on a leak as well as on a value that is freed too early.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -5661,4 +5661,245 @@ fn main() -> Int effects { io } capabilities { io } {
     let expected = "1,drop 1,2,drop 2,0,3,0,100,drop 1,1002,drop 2,1,1003,1000,\
         1001,drop 1,200,drop 2,1,1003,1000,2,drop 5,5";
     assert_clean_output(&owned, &expected.split(',').collect::<Vec<_>>());
+}
+
+/// Each way in which a step of a loop can make a text longer, with the number of
+/// bytes that it adds.
+const GROWING_STEPS: [(&str, u64); 18] = [
+    ("t = t + \"x\";", 1),
+    ("t = t + \"ab\" + \"c\";", 3),
+    ("t += \"ab\";", 2),
+    ("t = f\"{t}x\";", 1),
+    ("let u = t + \"x\"; t = u;", 1),
+    ("t = (if i > 3 { t } else { t + \"\" }) + \"x\";", 1),
+    ("p.text = p.text + \"x\";", 1),
+    ("p.text += \"x\";", 1),
+    ("p.add(\"x\");", 1),
+    ("p = Page { text: p.text + \"x\", n: p.n + 1 };", 1),
+    ("v[1] = v[1] + \"x\";", 1),
+    ("v[1] += \"x\";", 1),
+    ("v[1] = f\"{v[1]}x\";", 1),
+    ("*b = *b + \"x\";", 1),
+    ("*b += \"x\";", 1),
+    ("add_to(&mut t, \"x\");", 1),
+    ("write_to(&mut t, \"x\");", 1),
+    ("if i == 0 { t = repeat(\"\", n); }", 1),
+];
+
+/// The program gets the number of a step and how often it runs. One build is enough
+/// for all of them.
+fn growing_text_program(dir: &Path) -> PathBuf {
+    let steps: String = GROWING_STEPS
+        .iter()
+        .enumerate()
+        .map(|(number, (step, _))| format!("        if k == {number} {{ {step} }}\n"))
+        .collect();
+    let source = r#"
+import std.box;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Page { text: String, n: Int }
+impl Page { fn add(&mut self, s: String) -> () { self.text = self.text + s; } }
+
+fn add_to(out: RefMut[String], s: String) -> () { *out = *out + s; }
+fn write_to(out: RefMut[String], s: String) -> () { *out = f"{*out}{s}"; }
+fn repeat(text: String, n: Int) -> String { if n == 0 { text } else { repeat(text + "x", n - 1) } }
+fn number(at: Int) -> Int effects { env } capabilities { env } {
+    match env.arg_at(at) {
+        Some(text) => match string.parse_int(text) { Ok(n) => n, Err(_) => -1 },
+        None => -1,
+    }
+}
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let k = number(1);
+    let n = number(2);
+    let mut t = "";
+    let mut p = Page { text: "", n: 0 };
+    let mut v = ["", ""];
+    let mut b = new_box("");
+    for i in 0..n {
+STEPS    }
+    println_int(len(t) + len(p.text) + len(v[1]) + len(*b));
+    0
+}
+"#
+    .replace("STEPS", &steps);
+    let file = dir.join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    let binary = dir.join("growing");
+    let output = Command::new(support::aic())
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&binary)
+        .env("AIC_CHECK_LEAKS", "1")
+        .output()
+        .expect("run aic build");
+    assert!(output.status.success(), "{output:?}");
+    binary
+}
+
+/// Length of the text, allocations and the most bytes in use at a time.
+fn growing_text_usage(binary: &Path, step: usize, turns: u64) -> (u64, u64, u64) {
+    let output = Command::new(binary)
+        .args([step.to_string(), turns.to_string()])
+        .env("AIC_LEAK_STATS", "1")
+        .output()
+        .expect("run the program");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let usage: serde_json::Value = serde_json::from_str(stderr.trim()).expect("only the usage");
+    let count = |name: &str| usage[name].as_u64().expect("a number");
+    let length = String::from_utf8_lossy(&output.stdout).trim().parse();
+    (
+        length.expect("the length"),
+        count("allocations"),
+        count("peak_bytes"),
+    )
+}
+
+#[test]
+fn a_text_that_grows_in_a_loop_doubles_its_storage() {
+    let dir = tempdir().expect("tempdir");
+    let binary = growing_text_program(dir.path());
+    for (number, (step, bytes)) in GROWING_STEPS.into_iter().enumerate() {
+        let (_, few, _) = growing_text_usage(&binary, number, 0);
+        let (length, allocations, peak) = growing_text_usage(&binary, number, 4000);
+        assert_eq!(length, 4000 * bytes, "{step}");
+        // 15, 30, 60 .. 15,360 bytes. The first `+` of two can need one of its own.
+        let grown = allocations - few;
+        assert!(grown <= 14, "{step}: {grown} allocations");
+        // The old storage and the new one, which has twice the room.
+        assert!(peak <= length * 3 + 1024, "{step}: {peak} bytes");
+    }
+    // Four times the steps need two allocations more. A copy for each step of the
+    // longer run would have 80 GB.
+    let (_, fewer, _) = growing_text_usage(&binary, 0, 100_000);
+    let (length, more, _) = growing_text_usage(&binary, 0, 400_000);
+    assert_eq!((length, more - fewer), (400_000, 2));
+}
+
+#[test]
+fn a_text_with_a_second_owner_keeps_its_bytes() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct Page { text: String, n: Int }
+
+fn check(n: Int) -> Result[String, String] { if n > 1 { Err("stop") } else { Ok("k") } }
+fn all(n: Int) -> Result[String, String] {
+    let mut t = "s" + "t";
+    for i in 0..n { t = t + check(i)?; }
+    Ok(t)
+}
+fn until_error() -> String {
+    let mut t = "u" + "v";
+    for i in 0..5 { t = t + match check(i) { Ok(s) => s, Err(_) => { break } }; }
+    t
+}
+fn end(t: String) -> String { t + "." }
+fn longer(t: String) -> String { let mut u = t; u += u; u = u + u + u; f"{u}{u}" }
+fn write(out: RefMut[String], s: String) -> () { *out = *out + s; *out += "|"; }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut t = "a";
+    t = t + "b";
+    let first = t;
+    t = t + "c";
+    let second = t;
+    t += first;
+    t = t + "d" + second;
+    println_str(f"{first} {second} {t}");
+    // The call only reads the text of its caller.
+    println_str(f"{end(first)} {end(first)} {longer(first)} {first}");
+
+    let mut p = Page { text: "p" + first, n: 1 };
+    let q = p;
+    p.text = p.text + "1";
+    p.text += "2";
+    let mut pages = [p, q, p];
+    let before = pages;
+    pages[0].text = pages[0].text + pages[1].text;
+    pages[2].text += pages[2].text;
+    pages[1].text = f"{pages[1].text}{pages[0].text}{{0}}";
+    println_str(f"{p.text} {q.text} {before[0].text} {before[1].text} {before[2].text}");
+    println_str(f"{pages[0].text} {pages[1].text} {pages[2].text}");
+
+    let mut out = "o" + "0";
+    let old = out;
+    write(&mut out, "1"); write(&mut out, out); write(&mut out, old);
+    println_str(f"{out} {old}");
+    let show = |s: String| -> String { out + s };
+    println_str(f"{show("x")} {show("y")} {out}");
+
+    println_str(match all(2) { Ok(s) => s, Err(e) => e });
+    println_str(match all(3) { Ok(s) => s, Err(e) => e });
+    println_str(until_error());
+    // Nothing to put behind the text, and nothing before it.
+    let mut e = "e" + "f"; let same = e;
+    e = e + ""; e += ""; e = f"{e}"; e = "" + e; let mut none = ""; none += ""; none = none + "";
+    println_str(f"{e} {same} {none.is_empty()}");
+    0
+}
+"#,
+        &[
+            "ab abc abcabdabc",
+            "ab. ab. abababababababababababab ab",
+            "pab12 pab pab12 pab pab12",
+            "pab12pab pabpab12pab{0} pab12pab12",
+            "o01|o01||o0| o0",
+            "o01|o01||o0|x o01|o01||o0|y o01|o01||o0|",
+            "stkk",
+            "stop",
+            "uvkk",
+            "ef ef true",
+        ],
+    );
+}
+
+#[test]
+fn a_growing_text_leaves_the_text_of_other_threads_as_it_is() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+fn grown(text: String, id: Int) -> Int {
+    let mut t = text;
+    for i in 0..500 { t = t + "x"; t += f"{id}"; }
+    len(t)
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut text = "a" + "b";
+    text = text + "c";
+    let kept = text;
+    let Ok(shared) = try_arc_new(text) else { return 1; };
+    let mut tasks: Vec[Task[Int]] = [];
+    for id in 0..8 {
+        let Ok(own) = try_arc_clone(shared) else { return 1; };
+        let Ok(task) = try_spawn(|| -> Int {
+            match arc_get(own) { Ok(got) => grown(got, id), Err(_) => -1 }
+        }) else { return 1; };
+        tasks = vec.push(tasks, task);
+    }
+    let mut mine = kept;
+    for _ in 0..500 { mine += "m"; }
+    let mut n = 0;
+    for task in tasks { n = n + (match join_value(task) { Ok(v) => v, Err(_) => -1 }); }
+    println_str(f"{n} {len(mine)} {kept} {match arc_get(shared) { Ok(got) => got, Err(_) => "gone" }}");
+    0
+}
+"#,
+        &["8024 503 abc abc"],
+    );
 }

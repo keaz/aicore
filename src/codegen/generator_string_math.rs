@@ -2553,6 +2553,9 @@ impl<'a> Generator<'a> {
             ));
             args_ptr
         };
+        if let Some(text) = self.gen_template_append(template_expr, &values, &args_ptr, fctx) {
+            return Some(text);
+        }
         let out_ptr_slot = self.alloc_entry_slot_llvm("i8*", fctx);
         let out_len_slot = self.alloc_entry_slot_llvm("i64", fctx);
         fctx.lines.push(format!(

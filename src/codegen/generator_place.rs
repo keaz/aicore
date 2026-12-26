@@ -75,6 +75,14 @@ const ASSIGN_OUT_OF_BOUNDS: &str =
 pub(super) const INDEX_OUT_OF_BOUNDS: &str =
     "index_out_of_bounds{op:index}: index is out of bounds";
 
+/// What an assignment does with the value in its place.
+enum PlaceChange<'v> {
+    /// The owned value takes the place of the old one.
+    Replace(&'v Value),
+    /// The bytes of this text go behind those of the text in the place.
+    Append(&'v Value),
+}
+
 impl<'a> Generator<'a> {
     /// Address of a place expression rooted in a local (`x`, `x.a.b`, `v[i].x`),
     /// with its type. For a change, the boxes and the vectors around the place
@@ -525,6 +533,13 @@ impl<'a> Generator<'a> {
                 let Some(current) = self.read_place(&local, path, fctx) else {
                     return;
                 };
+                if current.ty == LType::String && value.ty == LType::String {
+                    // `+=` is the only one for texts. The text grows where it is.
+                    let ptr = self.local_ptr(&local, fctx);
+                    let change = PlaceChange::Append(&value);
+                    self.change_at(&ptr, &local.ty, path, &change, span, fctx);
+                    return;
+                }
                 let divisor = if matches!(op, BinOp::Div | BinOp::Mod) {
                     self.divisor_fact(expr, fctx)
                 } else {
@@ -573,7 +588,8 @@ impl<'a> Generator<'a> {
             // An index can be out of bounds.
             self.note_owned_value(&value.ty, repr, fctx);
         }
-        self.assign_at(&ptr, &local.ty, path, &value, span, fctx);
+        let change = PlaceChange::Replace(&value);
+        self.change_at(&ptr, &local.ty, path, &change, span, fctx);
         fctx.mem.empty_slots.remove(&local.ptr);
     }
 
@@ -737,22 +753,28 @@ impl<'a> Generator<'a> {
         Some((index, field.ty.clone()))
     }
 
-    /// Replaces the value at `path` inside the value of type `ty` at `ptr`
-    /// with the owned `value`. Returns `None` after reporting an error.
-    fn assign_at(
+    /// Changes the value at `path` inside the value of type `ty` at `ptr`.
+    /// Returns `None` after reporting an error.
+    fn change_at(
         &mut self,
         ptr: &str,
         ty: &LType,
         path: &[ir::PlaceProjection],
-        value: &Value,
+        change: &PlaceChange,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<()> {
         let Some((first, rest)) = path.split_first() else {
-            self.note_disowned_value(value, fctx);
-            self.emit_replace(ptr, value, ty, fctx);
+            match change {
+                PlaceChange::Replace(value) => {
+                    self.note_disowned_value(value, fctx);
+                    self.emit_replace(ptr, value, ty, fctx);
+                }
+                PlaceChange::Append(text) => self.append_to_slot(ptr, text, fctx),
+            }
             return Some(());
         };
+        let (PlaceChange::Replace(value) | PlaceChange::Append(value)) = change;
         let llvm_ty = llvm_type(ty);
         match first {
             ir::PlaceProjection::Field {
@@ -763,7 +785,7 @@ impl<'a> Generator<'a> {
                 if index == BOX_STEP {
                     self.emit_hold(value, fctx);
                     let cell = self.own_cell(ptr, ty, &field_ty, *field_span, fctx);
-                    return self.assign_at(&cell, &field_ty, rest, value, span, fctx);
+                    return self.change_at(&cell, &field_ty, rest, change, span, fctx);
                 }
                 if rest.is_empty() && handle_index(ty) == Some(index) {
                     // The same as `x = X { handle: id }`: the old value goes, and
@@ -785,7 +807,7 @@ impl<'a> Generator<'a> {
                 fctx.lines.push(format!(
                     "  {field_ptr} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {index}"
                 ));
-                self.assign_at(&field_ptr, &field_ty, rest, value, span, fctx)?;
+                self.change_at(&field_ptr, &field_ty, rest, change, span, fctx)?;
                 if rest.is_empty() && name == "value" {
                     self.note_guard_filled(ptr, ty, fctx);
                 }
@@ -808,7 +830,7 @@ impl<'a> Generator<'a> {
                     *index_span,
                     fctx,
                 );
-                self.assign_at(&elem_ptr, &elem_ty, rest, value, span, fctx)
+                self.change_at(&elem_ptr, &elem_ty, rest, change, span, fctx)
             }
         }
     }

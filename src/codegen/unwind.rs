@@ -259,6 +259,8 @@ const RUNS_OPERANDS: &[&str] = &[
     "map_items",
     "map_remove",
     "release",
+    "string_append",
+    "string_append_format",
     "vec_append",
     "vec_clear",
     "vec_clone",

@@ -505,6 +505,7 @@ class Generator:
             inner = lambda: self.string(env, deeper)
             options += [
                 (1, lambda: Node("S", "both(", inner(), ", ", inner(), ")")),
+                (0.6, lambda: Node("S", "cut(", inner(), " + ", inner(), ")")),
                 (0.6, lambda: Node("S", "keep(", inner(), ")")),
                 (0.4, lambda: Node("S", "vec.vec_of(", inner(), ")[0]")),
                 (0.5, lambda: Node("S", "so(", self.option(env, deeper), ")")),
@@ -710,6 +711,8 @@ class Generator:
         options: list[tuple[float, Make]] = [
             (1, lambda: Node("stmt", f"{name} = ", self.expr(kind, env, deep), ";"))
         ]
+        if kind == "S":
+            options.append((2, lambda: self.grow_text(name, env, deep)))
         if kind == "U":
             options += self.user_changes(name, env, deep)
         if kind == "V":
@@ -724,6 +727,17 @@ class Generator:
         if kind in "VW":
             options.append((2.5, lambda: self.renew_element(name, env, deep)))
         return self.choose(options)
+
+    def grow_text(self, place: str, env: Env, depth: int) -> Node:
+        """Puts text behind the one in `place`, which can use the same storage."""
+        more = self.string(env, depth)
+        grown = self.random.choice((
+            Node("code", f"{place} += ", more, ";"),
+            Node("code", f"{place} = {place} + ", more, ";"),
+            Node("code", f"{place} = {place} + ", more, f" + {place};"),
+            Node("code", "{ let t = ", more, f'; {place} = f"{{{place}}}{{t}}"; }};'),
+        ))
+        return Node("stmt", grown, f" {place} = cut({place});")
 
     def renew_element(self, name: str, env: Env, depth: int) -> Node:
         """An assignment to an element, or to a part of one, that uses the old value
@@ -745,6 +759,7 @@ class Generator:
             "S": [
                 lambda: Node("S", "both(", old, ", ", string(), ")"),
                 lambda: Node("S", "{ let t = ", string(), "; both(", old, ", t) }"),
+                lambda: Node("S", "cut(", old, " + ", string(), ")"),
             ],
             "U": [
                 lambda: Node("U", "swap(", old, ", ", string(), ")"),
@@ -766,6 +781,7 @@ class Generator:
     def user_changes(self, name: str, env: Env, depth: int) -> list[tuple[float, Make]]:
         return [
             (1, lambda: Node("stmt", f"{name}.name = ", self.string(env, depth), ";")),
+            (1, lambda: self.grow_text(f"{name}.name", env, depth)),
             (1, lambda: Node("stmt", f"{name}.tags = ", self.vector(env, depth), ";")),
             (1, lambda: Node("stmt", f"{name}.best = ", self.option(env, depth), ";")),
             (1, lambda: Node("stmt", f"{name}.rename(", self.string(env, depth), ");")),

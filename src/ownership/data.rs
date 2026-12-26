@@ -815,6 +815,8 @@ struct Keep {
     /// The value moves out of its place, and the statement puts another one
     /// there.
     is_refilled: bool,
+    /// See [`Operand::Grow`]. No reason for a second owner.
+    grows: bool,
 }
 
 /// What the code around an expression does with its value.
@@ -832,6 +834,9 @@ enum Operand {
     Catch(Option<String>),
     /// The receiver of a `&mut self` method.
     Change,
+    /// The left operand of `+` on texts. The result can use its storage, but does
+    /// not need it: a text that something else keeps is only read.
+    Grow,
 }
 
 struct Lowering<'l> {
@@ -976,7 +981,7 @@ impl<'l> Lowering<'l> {
 
     fn finish(self, shares: Vec<Option<Share>>) -> Analyzed {
         let mut takes = self.takes.clone();
-        let taken = |keep: &&Keep| keep.refused.is_none() && !keep.is_refilled;
+        let taken = |keep: &&Keep| keep.refused.is_none() && !keep.is_refilled && !keep.grows;
         for keep in self.keeps.iter().filter(taken) {
             for place in &keep.places {
                 for base in self.bases(place) {
@@ -992,6 +997,7 @@ impl<'l> Lowering<'l> {
             .keeps
             .iter()
             .zip(shares)
+            .filter(|(keep, _)| !keep.grows)
             .map(|(keep, share)| KeptValue {
                 file: self.info.file.clone(),
                 module: self.info.module.clone(),
@@ -1029,6 +1035,10 @@ impl<'l> Lowering<'l> {
 
     fn category(&self, ty: &str) -> ValueCategory {
         self.data.category(ty, &self.generics)
+    }
+
+    fn is_text(&self, expr: &ir::Expr) -> bool {
+        self.data.analysis.expand(&self.expr_type(expr)) == "String"
     }
 
     /// Empty for an expression that nothing gives a type.
@@ -1319,6 +1329,25 @@ impl<'l> Lowering<'l> {
             branches,
             refilled: value.refilled,
             is_refilled: false,
+            grows: false,
+        });
+    }
+
+    /// The text `value` from the place that the statement fills can move into a
+    /// longer one, see [`Operand::Grow`].
+    fn grow(&mut self, value: &Value, span: Span, out: &mut Vec<Step>) {
+        out.push(Step::Keep(self.keeps.len()));
+        self.keeps.push(Keep {
+            places: value.places.clone(),
+            span: value.span.unwrap_or(span),
+            ty: value.ty.clone(),
+            keeper: Keeper::Operand,
+            in_loop: !self.loops.is_empty(),
+            refused: None,
+            branches: BTreeSet::new(),
+            refilled: value.refilled,
+            is_refilled: false,
+            grows: true,
         });
     }
 
@@ -1803,9 +1832,14 @@ impl<'l> Lowering<'l> {
                 let value = self.settle(value, &self.expr_type(base), out);
                 self.part(&value, field, &self.expr_type(expr), expr.span)
             }
-            ir::ExprKind::TemplateLiteral { args, .. } => {
-                let args = args.iter().map(|arg| (arg, Operand::Borrow)).collect();
-                self.eval_operands(args, expr.span, out);
+            ir::ExprKind::TemplateLiteral { template, args } => {
+                let mut operands: Vec<_> = args.iter().map(|arg| (arg, Operand::Borrow)).collect();
+                if let Some((first, operand)) = operands.first_mut() {
+                    if template.starts_with("{0}") && self.is_text(first) {
+                        *operand = Operand::Grow;
+                    }
+                }
+                self.eval_operands(operands, expr.span, out);
                 Value::owned()
             }
             ir::ExprKind::Call {
@@ -1895,8 +1929,12 @@ impl<'l> Lowering<'l> {
                     self.eval(rhs, need, &mut steps);
                     out.push(Step::Choice(vec![steps, Vec::new()]));
                 } else {
-                    let operands = [lhs, rhs].map(|operand| (&**operand, Operand::Borrow));
-                    self.eval_operands(operands.into(), expr.span, out);
+                    let left = match op {
+                        BinOp::Add if self.is_text(lhs) => Operand::Grow,
+                        _ => Operand::Borrow,
+                    };
+                    let operands = vec![(&**lhs, left), (&**rhs, Operand::Borrow)];
+                    self.eval_operands(operands, expr.span, out);
                 }
                 self.owned_unless_plain(&self.expr_type(expr))
             }
@@ -2760,7 +2798,8 @@ impl<'l> Lowering<'l> {
         for (value, mode) in values.iter().zip(&modes) {
             match mode {
                 Operand::Keep(_) => {}
-                Operand::Borrow | Operand::Catch(_) => {
+                Operand::Grow if value.refilled.is_some() => self.grow(value, span, out),
+                Operand::Borrow | Operand::Catch(_) | Operand::Grow => {
                     let changes = self.is_mutable_reference(&value.ty);
                     for place in &value.places {
                         self.read(place, value.span.unwrap_or(span), out);
@@ -3039,7 +3078,7 @@ impl Liveness<'_, '_> {
 
     fn keep(&mut self, index: usize, live: &mut Live) {
         let keep = &self.lowering.keeps[index];
-        if keep.is_refilled {
+        if keep.is_refilled || keep.grows {
             // Whoever borrows the place owns its value because of the change at
             // the end of the statement.
             for place in &keep.places {

@@ -362,13 +362,14 @@ A name that borrows costs nothing: no count changes when it gets the value or wh
   - `return`, `?`, `break` or `continue` can leave the statement before the place has its new value
   - the two indexes are not written the same way, or the statement changes one of them. Numbers, names, fields, `v.len()` and arithmetic with these are compared, so `v[i + 1] = change(v[i + 1]);` works in place, and `v[f(i)] = change(v[f(i)]);` does not
   - a value around the place has a `drop` method, which needs all of its parts
+- **A longer text from the old one.** `t = t + x;` and `t += x;` write behind the old bytes, see [Value semantics of collections](#value-semantics-of-collections).
 - **A `match`** takes the payload out of a value that nothing reads later.
 - **A `for` loop over a `Vec`** reads the items where they are. When the body keeps an item, the loop hands it over if the vector ends with the loop, and shares it otherwise. A body that changes the vector it goes through still sees the items that were there at the start.
 - **A closure** borrows what it captures when it is only called, or passed to a function that only calls it. A closure that is stored, returned or passed on owns its captures.
 
 None of this changes what a program computes. It can show in one place: a closure or `dyn` value can hold something with a `drop` method. When a name only borrows such a value, the `drop` runs when the owner goes away. With `let d = holder.item; ... holder = other;` that is at the assignment if `d` is not used after it, and at the end of the scope of `d` otherwise.
 
-[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds, and [`examples/core/update_element.aic`](../../examples/core/update_element.aic) has elements that change in place.
+[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds, [`examples/core/update_element.aic`](../../examples/core/update_element.aic) has elements that change in place, and [`examples/core/growing_text.aic`](../../examples/core/growing_text.aic) has texts that grow.
 
 A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
 
@@ -537,7 +538,10 @@ fn value_semantics() -> Bool {
 - A removal (`pop`, `remove_at`, `take_at`, `swap_remove`) that leaves less than a quarter of a large buffer in use gives the rest back: the elements move to a buffer with room for twice as many. A buffer is large from 1,024 bytes on. The elements move again only after as many pushes as there are elements, or after half of them left, so each removal still costs O(1) on average, and a queue of steady length never moves for this reason. While another value shares the buffer, the vector keeps it. Room that `reserve` or `new_vec_with_capacity` made can go too, so reserve again after a removal. `clear` keeps the buffer.
 - An element that `pop`, `clear` or `remove_at` removes stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`. An element that holds a channel or a lock does not stay: when another `Vec` shares the buffer, the removal copies the vector first, O(n), so the last copy of a `Sender` still closes its channel.
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
-- `String` and `Bytes` operations always produce new values.
+- `String` and `Bytes` operations always produce new values. A text that gets longer keeps its storage when no other value has it:
+  - `t = t + x`, `t += x` and an f-string that begins with the variable (`t = f"{t}{x}"`) write the new bytes behind the old ones when nothing else has the text and nothing reads the old one later. The same holds for a field, an element, the contents of a `Box` and the text behind a `RefMut`. When there is no room left, the storage gets twice the size, so n steps cost O(n) and not O(n²), and a text that grew can have up to twice the storage that it needs.
+  - A second owner keeps the text that it has. The first step after `let before = t;` copies the text once, and the next ones do not.
+  - `+` never takes a text from its caller. A function such as `fn add(text: String, line: String) -> String { text + line }` only reads `text`, so `t = add(t, line);` copies the text in each step. Use `t += line;`, or a function with a parameter `text: RefMut[String]`.
 - `Map` and `Set` own their keys and values: `insert` keeps them, and `get`, `keys`, `values` and `entries` return copies that share the heap blocks. A replaced or removed entry is released at once, unless another value shares its blocks. See [Maps and Sets](./maps-and-sets.md#memory).
 - A `Map`, `Set`, `ByteBuffer`, file or socket is no value but an object with one owner, so there is no copy that could stay as it was: `map.insert(m, k, v)` changes `m`. A function that does it with the map of its caller [says so](#changes-of-a-map-or-set-of-the-caller). `Map` and `Set` functions that return a map return the same one. A channel or lock is one object for all its copies.
 

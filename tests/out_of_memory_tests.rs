@@ -164,6 +164,10 @@ fn main() -> Int effects { io } capabilities { io } {
     for i in 0..10 { jobs = map.insert(jobs, (i, f"job {i}"), |x: Int| -> Int { x + vec.vec_len(names) + i }); };
     match map.get(jobs, (7, "job 7")) { Some(job) => print_int(job(100)), None => print_int(0) };
 
+    let mut text = names[0];
+    for name in names { text = text + name + "-"; text += name; text = f"{text}/{name}"; };
+    println_str(f"{names[0]} {text}");
+
     let speaker: dyn Speak = Dog { name: f"rex {vec.vec_len(names)}" };
     println_str(speaker.speak());
     let big = tree(4);

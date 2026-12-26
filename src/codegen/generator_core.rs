@@ -4891,6 +4891,9 @@ impl<'a> Generator<'a> {
                     None
                 };
                 let rv = self.gen_expr_with_expected(rhs, rhs_expected, fctx)?;
+                if *op == BinOp::Add && lv.ty == LType::String && rv.ty == LType::String {
+                    return self.gen_text_add(lhs, lv, rv, fctx);
+                }
                 let divisor = if matches!(op, BinOp::Div | BinOp::Mod) {
                     self.divisor_fact(rhs, fctx)
                 } else {
@@ -5314,7 +5317,12 @@ impl<'a> Generator<'a> {
     }
 
     /// `a + b` on strings: a new string with both byte sequences.
-    fn gen_string_concat(&mut self, lhs: Value, rhs: Value, fctx: &mut FnCtx) -> Option<Value> {
+    pub(super) fn gen_string_concat(
+        &mut self,
+        lhs: Value,
+        rhs: Value,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
         let mut parts = Vec::new();
         for value in [&lhs, &rhs] {
             let repr = value
@@ -5355,9 +5363,6 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
     ) -> Option<Value> {
         match op {
-            BinOp::Add if lhs.ty == LType::String && rhs.ty == LType::String => {
-                self.gen_string_concat(lhs, rhs, fctx)
-            }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                 let mut lhs = lhs;
                 let mut rhs = rhs;

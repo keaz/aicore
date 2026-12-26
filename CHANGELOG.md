@@ -10,6 +10,7 @@ The first release. The version, the date and the list of downloads are added whe
 
 - The compiler `aic` for Linux and macOS, with `check`, `build`, `run`, `test`, `fmt`, `doc` and `migrate`, a language server, and commands for AI agents
 - A language with types without `null`, traits, pattern matching, contracts, effects and capabilities, and memory that is freed without a garbage collector. The [status matrix](README.md#status) says what works and what is missing.
+- Values that change without a copy when they have one owner: elements of a `Vec`, fields, and a text that grows in a loop with `text += line` ([costs](docs/reference/memory.md#value-semantics-of-collections))
 - A standard library that `aic` writes to a folder of the user: `aic setup`
 - Packages in folders and in git repositories, with a lock file
 - Downloads that everybody can check with public information: [check and install a download](docs/release/verify-download.md)

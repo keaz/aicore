@@ -70,6 +70,7 @@ mod generator_refill;
 mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
+mod generator_text;
 mod generator_traits;
 mod panic_place;
 mod reach;
