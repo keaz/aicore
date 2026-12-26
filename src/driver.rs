@@ -66,6 +66,18 @@ impl FrontendOutput {
         })
     }
 
+    /// The functions and methods of the entry package that are not generic.
+    pub fn package_functions(&self) -> BTreeSet<ir::SymbolId> {
+        let items = self.package_items();
+        let functions = items.flat_map(|(index, _)| self.ir.items[index].functions());
+        functions
+            .filter(|function| {
+                !function.is_extern && !function.is_intrinsic && function.generics.is_empty()
+            })
+            .map(|function| function.symbol)
+            .collect()
+    }
+
     /// The error in the manifest, in the lockfile or in the path because of which the
     /// compiler read no file of the program.
     pub fn package_error(&self) -> Option<DiagnosticError> {
@@ -152,6 +164,17 @@ impl FrontendOutput {
     /// hands its arguments over: all of them in an object file or a library, and those
     /// that the C code in `link` names in an executable.
     pub fn lowered_for(&self, artifact: ArtifactKind, link: &LinkOptions) -> ir::Program {
+        self.lowered_with_code(artifact, link, BTreeSet::new())
+    }
+
+    /// Like `lowered_for`. The functions in `with_code` get code also when nothing calls
+    /// them.
+    pub fn lowered_with_code(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+        with_code: BTreeSet<ir::SymbolId>,
+    ) -> ir::Program {
         let c_code = (artifact == ArtifactKind::Exe).then(|| CCode::of(link));
         let mut exported = BTreeSet::new();
         for (index, _) in self.package_items() {
@@ -170,8 +193,9 @@ impl FrontendOutput {
         }
         let mut lowered = lower_runtime_asserts(&self.ir);
         (lowered.ownership.calls, lowered.ownership.borrows) =
-            ownership::call_plan(&self.ir, &self.typecheck, &exported);
+            ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code);
         lowered.ownership.exported = exported;
+        lowered.ownership.with_code = with_code;
         lowered
     }
 }

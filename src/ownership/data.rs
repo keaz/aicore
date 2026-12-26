@@ -337,11 +337,11 @@ impl<'a> DataAnalysis<'a> {
         analysis: &'a Analysis<'a>,
         program: &'a ir::Program,
         checked: &TypecheckOutput,
-        owning: Option<&'a BTreeSet<ir::SymbolId>>,
+        roots: Option<calls::Roots<'a>>,
     ) -> Self {
         let order = analysis.call_order();
         DataAnalysis {
-            reached: owning.map(|owning| calls::reached_functions(analysis, &order, owning)),
+            reached: roots.map(|roots| calls::reached_functions(analysis, &order, roots)),
             order,
             plain_types: checked.plain_expr_types.iter().copied().collect(),
             analysis,
@@ -350,7 +350,7 @@ impl<'a> DataAnalysis<'a> {
             params: BTreeMap::new(),
             caught_params: BTreeMap::new(),
             borrows: BTreeMap::new(),
-            owning,
+            owning: roots.map(|roots| roots.exported),
             params_read: RefCell::default(),
             known_categories: RefCell::default(),
         }

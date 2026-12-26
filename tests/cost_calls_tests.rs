@@ -1,0 +1,585 @@
+//! What a function costs together with the functions that it calls, see
+//! `docs/adr/0004-cost-model.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use aicore::codegen::{ArtifactKind, LinkOptions};
+use aicore::cost::events::Trace;
+use aicore::cost::model::{Costs, Operation, Unknown};
+use aicore::cost::summary::{Answer, Fact, Summaries, Witness, MOST_STEPS};
+use aicore::cost::{analyze, Settings};
+use aicore::driver::{has_errors, run_frontend};
+use tempfile::TempDir;
+
+mod support;
+
+use Operation::{Allocate, Copy, CrossThread, Free, Release, Retain};
+
+/// A package with the text of its files, by their paths below `src`.
+struct Package {
+    folder: TempDir,
+}
+
+impl Package {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let package = Self {
+            folder: tempfile::tempdir().expect("a folder"),
+        };
+        let manifest =
+            "[package]\nname = \"costs\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+        fs::write(package.folder.path().join("aic.toml"), manifest).expect("write the manifest");
+        for (path, text) in files {
+            package.write(path, text);
+        }
+        package
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let file = self.folder.path().join("src").join(path);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("make the folder");
+        fs::write(file, text).expect("write the file");
+    }
+
+    fn main(&self) -> PathBuf {
+        self.folder.path().join("src/main.aic")
+    }
+
+    fn costs(&self) -> Summaries {
+        self.costs_for(ArtifactKind::Exe, false)
+    }
+
+    fn costs_for(&self, artifact: ArtifactKind, is_wasm: bool) -> Summaries {
+        costs_of(&self.main(), artifact, is_wasm)
+    }
+}
+
+fn costs_of(file: &Path, artifact: ArtifactKind, is_wasm: bool) -> Summaries {
+    let front = run_frontend(file).expect("read the program");
+    assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
+    let settings = Settings {
+        artifact,
+        link: &LinkOptions::default(),
+        is_wasm,
+    };
+    let summaries = analyze(&front, &settings).expect("generate the code");
+    assert_eq!(summaries.trace().problems, Vec::<String>::new());
+    summaries
+}
+
+fn costs(source: &str) -> Summaries {
+    Package::new(&[("main.aic", source)]).costs()
+}
+
+/// The one instance of `function`.
+fn symbol<'a>(summaries: &'a Summaries, function: &'a str) -> &'a str {
+    let mut found = summaries.instances(move |source| source.function == function);
+    let symbol = found
+        .next()
+        .unwrap_or_else(|| panic!("no code for `{function}`"));
+    assert_eq!(
+        found.next(),
+        None,
+        "`{function}` has more than one instance"
+    );
+    symbol
+}
+
+fn answer(summaries: &Summaries, function: &str, operation: Operation) -> Answer {
+    summaries.answer(symbol(summaries, function), operation)
+}
+
+fn is_absent(summaries: &Summaries, function: &str, operation: Operation) -> bool {
+    answer(summaries, function, operation) == Answer::Absent
+}
+
+fn possible(summaries: &Summaries, function: &str, operation: Operation) -> Witness {
+    match answer(summaries, function, operation) {
+        Answer::Possible(witness) => witness,
+        other => panic!("{} of `{function}`: {other:?}", operation.name()),
+    }
+}
+
+fn unknown(summaries: &Summaries, function: &str, operation: Operation) -> BTreeSet<Unknown> {
+    match answer(summaries, function, operation) {
+        Answer::Unknown(reasons) => reasons.into_keys().collect(),
+        other => panic!("{} of `{function}`: {other:?}", operation.name()),
+    }
+}
+
+/// `main.aic:4 wrap` for each step.
+fn places(witness: &Witness) -> Vec<String> {
+    let steps = witness.steps.iter();
+    steps
+        .map(|step| {
+            let file = Path::new(&step.source.file).file_name();
+            let file = file.expect("a file").to_string_lossy().into_owned();
+            let (line, _) = step.place.expect("a place");
+            format!("{file}:{line} {}", step.source.function)
+        })
+        .collect()
+}
+
+const LABEL_THAT_ALLOCATES: &str = r#"module text.label;
+
+import std.string;
+
+pub fn of(number: Int) -> Int {
+    inner(number)
+}
+
+fn inner(number: Int) -> Int {
+    f"label {number}".len()
+}
+"#;
+
+const LABEL_WITHOUT: &str = r#"module text.label;
+
+pub fn of(number: Int) -> Int {
+    inner(number)
+}
+
+fn inner(number: Int) -> Int {
+    number + 6
+}
+"#;
+
+const USE_OF_LABEL: &str = r#"import text.label;
+
+fn wrap(number: Int) -> Int {
+    label.of(number)
+}
+
+fn other(number: Int) -> Int {
+    number * 2
+}
+
+fn main() -> Int {
+    wrap(1) + other(1)
+}
+"#;
+
+#[test]
+fn a_wrapper_has_the_costs_of_a_function_in_another_module() {
+    let package = Package::new(&[
+        ("main.aic", USE_OF_LABEL),
+        ("text/label.aic", LABEL_THAT_ALLOCATES),
+    ]);
+    let summaries = package.costs();
+    let expected = ["main.aic:4 wrap", "label.aic:6 of", "label.aic:10 inner"];
+    assert_eq!(places(&possible(&summaries, "wrap", Allocate)), expected);
+    assert_eq!(places(&possible(&summaries, "main", Allocate)).len(), 4);
+    assert!(is_absent(&summaries, "other", Allocate));
+    // The same program has the same answers.
+    let again = package.costs();
+    for operation in [Allocate, Copy, Free] {
+        let answers = [&summaries, &again].map(|costs| answer(costs, "main", operation));
+        assert_eq!(answers[0], answers[1]);
+    }
+
+    package.write("text/label.aic", LABEL_WITHOUT);
+    let after = package.costs();
+    for function in ["main", "wrap", "of", "inner"] {
+        assert!(is_absent(&after, function, Allocate), "{function}");
+    }
+}
+
+#[test]
+fn functions_that_call_each_other_have_the_same_costs() {
+    let summaries = costs(
+        r#"import std.string;
+
+fn is_even(n: Int) -> Bool { if n == 0 { true } else { is_odd(n - 1) } }
+fn is_odd(n: Int) -> Bool { if n == 0 { false } else { is_even(n - 1) } }
+
+fn first(n: Int) -> Int { if n <= 0 { 0 } else { second(n - 1) } }
+fn second(n: Int) -> Int { if n <= 0 { 0 } else { third(n - 1) } }
+fn third(n: Int) -> Int { if n <= 0 { f"{n}".len() } else { first(n - 1) } }
+
+fn main() -> Int {
+    if is_even(4) { first(5) } else { 1 }
+}
+"#,
+    );
+    for function in ["is_even", "is_odd"] {
+        assert_eq!(
+            summaries.costs(symbol(&summaries, function)),
+            Some(Costs::default())
+        );
+    }
+    let steps = ["first", "second", "third"].map(|function| {
+        let witness = possible(&summaries, function, Allocate);
+        assert_eq!(witness.left_out, 0);
+        witness.steps.len()
+    });
+    assert_eq!(steps, [3, 2, 1]);
+}
+
+const FUNCTION_VALUES: &str = r#"import std.string;
+
+fn twice(f: Fn(Int) -> Int, x: Int) -> Int { f(f(x)) }
+fn hand_on(f: Fn(Int) -> Int) -> Int { twice(f, 1) }
+fn plain(x: Int) -> Int { x + 1 }
+fn text(x: Int) -> Int { f"{x}".len() }
+
+fn with_plain() -> Int { twice(plain, 1) + hand_on(|x: Int| -> Int { x * 2 }) }
+fn with_text() -> Int { hand_on(text) }
+fn with_both(is_text: Bool) -> Int {
+    let f: Fn(Int) -> Int = if is_text { text } else { plain };
+    twice(f, 1)
+}
+
+fn main() -> Int { with_plain() + with_text() + with_both(false) }
+"#;
+
+/// The caller knows which function it hands over. The function that gets it can have
+/// any of them.
+#[test]
+fn a_function_value_costs_what_its_function_does() {
+    let summaries = costs(FUNCTION_VALUES);
+    for operation in [Allocate, Copy] {
+        assert!(is_absent(&summaries, "with_plain", operation));
+    }
+    for function in ["with_text", "with_both", "twice", "hand_on", "main"] {
+        let witness = possible(&summaries, function, Copy);
+        let last = witness.steps.last().expect("a step");
+        assert_eq!(last.source.function, "text", "{function}");
+    }
+}
+
+#[test]
+fn a_function_value_in_a_library_is_unknown() {
+    let library =
+        |source: &str| Package::new(&[("main.aic", source)]).costs_for(ArtifactKind::Lib, false);
+    let hidden = library(FUNCTION_VALUES);
+    assert_eq!(
+        unknown(&hidden, "twice", CrossThread),
+        BTreeSet::from([Unknown::FunctionValue])
+    );
+    assert!(is_absent(&hidden, "with_plain", Allocate));
+
+    // C code hands the function value over, so `twice` also releases what it keeps.
+    let open = library(&FUNCTION_VALUES.replace("fn twice", "pub fn twice"));
+    for function in ["twice", "with_plain"] {
+        let reasons = unknown(&open, function, CrossThread);
+        assert!(reasons.contains(&Unknown::Contents), "{function}");
+    }
+}
+
+/// Without `main`, nobody knows who calls the functions of the package.
+#[test]
+fn a_function_value_in_a_module_without_main_is_unknown() {
+    let summaries = costs("pub fn twice(f: Fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n");
+    assert_eq!(
+        unknown(&summaries, "twice", Allocate),
+        BTreeSet::from([Unknown::FunctionValue])
+    );
+}
+
+const FOREIGN: &str = r#"extern "C" fn labs(x: Int) -> Int effects { };
+
+fn distance(x: Int) -> Int { unsafe { labs(x) } }
+fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }
+fn plain(x: Int) -> Int { x + 1 }
+
+fn with_foreign(is_foreign: Bool) -> Int {
+    let f: Fn(Int) -> Int = if is_foreign { distance } else { plain };
+    apply(f, 1)
+}
+fn with_plain() -> Int { apply(plain, 1) }
+
+fn main() -> Int { with_foreign(true) + with_plain() }
+"#;
+
+#[test]
+fn a_function_of_c_is_unknown_through_every_call() {
+    let summaries = costs(FOREIGN);
+    for function in ["distance", "with_foreign", "apply", "main"] {
+        for operation in [Copy, Retain, CrossThread] {
+            let reasons = unknown(&summaries, function, operation);
+            assert_eq!(
+                reasons,
+                BTreeSet::from([Unknown::Extern("labs".to_string())]),
+                "{function}"
+            );
+        }
+    }
+    assert!(is_absent(&summaries, "with_plain", Allocate));
+    let node = symbol(&summaries, "with_foreign");
+    let witness = summaries.witness(node, &Fact::Unknown(Unknown::Extern("labs".to_string())));
+    let last = witness.expect("a way").steps.pop().expect("a step");
+    assert_eq!(last.source.function, "distance");
+}
+
+#[test]
+fn a_method_of_a_dyn_value_costs_what_its_types_do() {
+    let summaries = costs(
+        r#"import std.string;
+
+trait Shape { fn name(self: Self) -> Int; }
+struct Square { side: Int }
+struct Round { side: Int }
+impl Shape[Square] { fn name(self: Square) -> Int { self.side } }
+impl Shape[Round] { fn name(self: Round) -> Int { f"{self.side}".len() } }
+
+fn describe(shape: dyn Shape) -> Int { shape.name() }
+fn both() -> Int { describe(Square { side: 1 }) + describe(Round { side: 1 }) }
+
+fn main() -> Int { both() }
+"#,
+    );
+    let witness = possible(&summaries, "describe", Allocate);
+    let last = witness.steps.last().expect("a step");
+    assert_eq!(last.source.function, "Round::name");
+}
+
+/// The unit is one instance of a generic function.
+#[test]
+fn each_instance_has_its_own_costs() {
+    let summaries = costs(
+        r#"fn both[T](value: T) -> (T, T) { (value, value) }
+fn unused[T](value: T) -> T { value }
+
+fn main() -> Int {
+    let numbers = both(1);
+    let texts = both(f"{1}");
+    numbers.0
+}
+"#,
+    );
+    let instances: Vec<&str> = summaries
+        .instances(|source| source.function == "both")
+        .collect();
+    let retains = instances
+        .iter()
+        .filter(|symbol| summaries.answer(symbol, Retain) != Answer::Absent);
+    assert_eq!((instances.len(), retains.count()), (2, 1));
+    assert_eq!(
+        summaries.answer("aic_unused", Allocate),
+        Answer::Unknown(BTreeMap::from([(Unknown::NoInstance, None)]))
+    );
+}
+
+/// `aic check` looks at functions that `main` does not use.
+#[test]
+fn a_function_that_nothing_calls_has_costs() {
+    let summaries = costs(
+        r#"import std.string;
+
+fn label(n: Int) -> String { f"label {n}" }
+fn size(text: String) -> Int { text.len() }
+
+fn main() -> Int { 0 }
+"#,
+    );
+    possible(&summaries, "label", Allocate);
+    assert_eq!(
+        summaries.costs(symbol(&summaries, "size")),
+        Some(Costs::default())
+    );
+}
+
+/// C code hands its arguments over, so an exported function releases them.
+#[test]
+fn an_exported_function_of_a_library_releases_its_parameter() {
+    let source = "import std.string;\n\npub fn size(text: String) -> Int { text.len() }\n\n\
+                  fn main() -> Int { size(\"a\") }\n";
+    let package = Package::new(&[("main.aic", source)]);
+    assert!(is_absent(&package.costs(), "size", Release));
+    possible(
+        &package.costs_for(ArtifactKind::Lib, false),
+        "size",
+        Release,
+    );
+}
+
+#[test]
+fn the_runtime_of_a_wasm_host_is_unknown() {
+    let source = r#"import std.string;
+
+fn sum(a: Int, b: Int) -> Int { a + b }
+fn label(n: Int) -> Int { f"{n}".len() }
+
+fn main() -> Int { sum(1, label(2)) }
+"#;
+    let summaries = Package::new(&[("main.aic", source)]).costs_for(ArtifactKind::Exe, true);
+    assert!(is_absent(&summaries, "sum", Allocate));
+    assert_eq!(
+        unknown(&summaries, "label", Allocate),
+        BTreeSet::from([Unknown::Host])
+    );
+}
+
+#[test]
+fn a_long_way_shows_its_start_and_its_end() {
+    let count = MOST_STEPS + 10;
+    let mut source = String::from("import std.string;\n\n");
+    for n in 0..count {
+        source.push_str(&format!("fn f{n}(x: Int) -> Int {{ f{}(x) }}\n", n + 1));
+    }
+    source.push_str(&format!(
+        "fn f{count}(x: Int) -> Int {{ f\"{{x}}\".len() }}\n"
+    ));
+    source.push_str("fn main() -> Int { f0(1) }\n");
+    let summaries = costs(&source);
+    let witness = possible(&summaries, "f0", Allocate);
+    assert_eq!(witness.steps.len(), MOST_STEPS);
+    assert_eq!(witness.left_out, count + 1 - MOST_STEPS);
+    assert_eq!(witness.steps[0].source.function, "f0");
+    let last = witness.steps.last().expect("a step");
+    assert_eq!(last.source.function, format!("f{count}"));
+}
+
+/// Everything that a call can do, by joining the calls again and again until nothing
+/// changes. The second name stands for a function with every value that its parameters
+/// can have.
+fn joined_until_stable(trace: &Trace) -> BTreeMap<(String, bool), Costs> {
+    let mut all: BTreeMap<(String, bool), Costs> = BTreeMap::new();
+    for symbol in trace.functions.keys() {
+        for is_whole in [false, true] {
+            all.insert((symbol.clone(), is_whole), Costs::default());
+        }
+    }
+    loop {
+        let mut changed = false;
+        for event in &trace.events {
+            for is_whole in [false, true] {
+                let mut next = Costs::default();
+                next.join(&event.costs, false);
+                let mut parts = vec![(&event.calls, &event.by_address)];
+                let of_parameters = event.callbacks.iter().filter(|_| is_whole);
+                for callback in of_parameters {
+                    let part = &trace.by_type[&callback.ty];
+                    next.join(&part.costs, false);
+                    parts.push((&part.calls, &part.by_address));
+                }
+                for (calls, by_address) in parts {
+                    for (functions, is_whole) in [(calls, false), (by_address, true)] {
+                        for function in functions {
+                            next.join(&all[&(function.clone(), is_whole)], false);
+                        }
+                    }
+                }
+                let known = all.entry((event.symbol.clone(), is_whole)).or_default();
+                let before = known.clone();
+                known.join(&next, false);
+                changed |= *known != before;
+            }
+        }
+        if !changed {
+            return all;
+        }
+    }
+}
+
+#[test]
+fn the_search_finds_what_joining_until_stable_finds() {
+    let mut files: Vec<PathBuf> = fs::read_dir("tests/cost_model/cases")
+        .expect("read the cases")
+        .map(|entry| entry.expect("a case").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "aic"))
+        .collect();
+    files.extend(
+        [
+            "closure_fn_values",
+            "dyn_trait_objects",
+            "generic_iterators",
+        ]
+        .map(|name| PathBuf::from(format!("examples/core/{name}.aic"))),
+    );
+    for file in files {
+        for artifact in [ArtifactKind::Exe, ArtifactKind::Lib] {
+            let summaries = costs_of(&file, artifact, false);
+            let joined = joined_until_stable(summaries.trace());
+            for symbol in summaries.trace().functions.keys() {
+                let found = summaries.costs(symbol).expect("a function");
+                let expected = &joined[&(symbol.clone(), true)];
+                assert_eq!(&found, expected, "{symbol} of {}", file.display());
+            }
+        }
+    }
+}
+
+const WORK: &str = r#"import std.env;
+import std.io;
+import std.option;
+import std.string;
+import std.vec;
+
+struct Point { x: Int, y: Int }
+
+fn twice(f: Fn(Int) -> Int, x: Int) -> Int { f(f(x)) }
+fn length(text: String) -> Int { text.len() }
+fn total(numbers: Vec[Int]) -> Int {
+    let mut sum = 0;
+    let mut at = 0;
+    while at < numbers.len() {
+        sum = sum + numbers[at];
+        at = at + 1;
+    }
+    sum
+}
+fn moved(point: Point) -> Point { Point { x: point.y, y: point.x } }
+
+fn without(n: Int, text: String, numbers: Vec[Int]) -> Int {
+    let point = moved(Point { x: n, y: 1 });
+    twice(|x: Int| -> Int { x % 7 + n % 3 }, n) + length(text) + total(numbers) + point.y % 5
+}
+
+fn with(n: Int) -> Int { twice(|x: Int| -> Int { f"{x}".len() + n }, n) }
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = f"text {1}";
+    let numbers = [1, 2, 3];
+    let count = env.arg_at(1).unwrap_or("").len();
+    let is_with = env.arg_at(2).is_some();
+    let mut sum = 0;
+    let mut n = 0;
+    while n < count {
+        sum = sum + if is_with { with(n) } else { without(n, text, numbers) };
+        n = n + 1;
+    }
+    print_int(sum % 1000);
+    0
+}
+"#;
+
+/// A function without `allocate` in the answer asks for no memory when it runs, with
+/// and without the optimizer. One with `allocate` does.
+#[test]
+fn the_program_allocates_only_where_the_answer_says_so() {
+    let package = Package::new(&[("main.aic", WORK)]);
+    let summaries = package.costs();
+    assert!(is_absent(&summaries, "without", Allocate));
+    possible(&summaries, "with", Allocate);
+    for level in ["-O0", "-O2"] {
+        // The program counts the letters of its first argument. It looks whether there is
+        // a second one.
+        let allocations = |arguments: &[&str]| -> u64 {
+            let output = Command::new(support::aic())
+                .args(["run", "--check-leaks", level])
+                .arg(package.main())
+                .arg("--")
+                .args(arguments)
+                .env("AIC_LEAK_STATS", "1")
+                .output()
+                .expect("run the program");
+            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+            let line = errors
+                .lines()
+                .find(|line| line.contains("\"memory_usage\""));
+            let line = line.unwrap_or_else(|| panic!("no numbers in {errors}"));
+            let usage: serde_json::Value = serde_json::from_str(line).expect("the numbers");
+            usage["allocations"].as_u64().expect("a number")
+        };
+        assert_eq!(
+            allocations(&["123456789"]),
+            allocations(&["12345"]),
+            "{level}"
+        );
+        let more = allocations(&["123456789", "with"]);
+        assert!(more > allocations(&["12345", "with"]), "{level}");
+    }
+}

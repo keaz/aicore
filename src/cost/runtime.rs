@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::model::{Costs, Operation, Unknown};
 
 const SOURCES: &[&str] = &[
-    include_str!("../../src/codegen/runtime/part01.c"),
-    include_str!("../../src/codegen/runtime/part02.c"),
-    include_str!("../../src/codegen/runtime/part03.c"),
-    include_str!("../../src/codegen/runtime/part04.c"),
-    include_str!("../../src/codegen/runtime/part05.c"),
+    include_str!("../codegen/runtime/part01.c"),
+    include_str!("../codegen/runtime/part02.c"),
+    include_str!("../codegen/runtime/part03.c"),
+    include_str!("../codegen/runtime/part04.c"),
+    include_str!("../codegen/runtime/part05.c"),
 ];
 
 /// The functions where the operations happen. All others only call them.
@@ -252,10 +252,12 @@ const WITHOUT_MEMORY: &[&str] = &[
 /// Atomic operations, and functions that are a part of the C compiler.
 const WITHOUT_MEMORY_PREFIXES: &[&str] = &["atomic_", "__atomic_", "__builtin_"];
 
-/// The pointers that `Trace` follows: the routines for a type, and the function that
-/// the generated code gives to the runtime. Any other pointer is unknown.
+/// The pointers that `calls.rs` follows: the routines for a type, the function that the
+/// generated code gives to the runtime, and functions that the runtime gives to itself.
+/// Any other pointer is unknown.
 const FOLLOWED: &[&str] = &[
     "body",
+    "change",
     "close_fn",
     "cmp",
     "drop_fn",
@@ -269,6 +271,7 @@ const FOLLOWED: &[&str] = &[
     "release",
     "retain",
     "run",
+    "run_block",
     "share",
 ];
 
@@ -325,6 +328,9 @@ const OTHER_NUMBERS: &[&str] = &[
 /// Functions that move what they copy. The element comes from the stack.
 const MOVES_ONLY: &[&str] = &["aic_rt_vec_of"];
 
+/// The types of the tables with the routines for a type.
+const TABLES: &[&str] = &["AicRtElemOps*", "AicRtBoxOps*", "AicRtMapType*"];
+
 /// Stands for the routines that a block names for what is in it.
 pub const CONTENTS: &str = "contents";
 
@@ -341,10 +347,16 @@ pub struct RuntimeFunction {
     /// The names of the function pointers that it calls: a parameter, or the
     /// field of a table with the routines for a type.
     pub calls_back: BTreeSet<String>,
+    /// The parameters that are the address of a function: the position and the name.
+    pub addresses: Vec<(usize, String)>,
+    /// The positions of the parameters that are a table with the routines for a type.
+    pub tables: Vec<usize>,
 }
 
 pub struct Runtime {
     functions: BTreeMap<String, RuntimeFunction>,
+    /// The tables that the runtime has itself, with the names in them.
+    tables: BTreeMap<String, Vec<String>>,
 }
 
 struct Body {
@@ -383,6 +395,19 @@ impl Runtime {
                     scan_body(body, &bodies, &mut function, &mut called);
                 }
             }
+            for body in versions {
+                let parameters = parameters(&body.parameters);
+                let addresses = function_parameters(&parameters);
+                if addresses.len() > function.addresses.len() {
+                    function.addresses = addresses;
+                }
+                let is_table =
+                    |part: &&(usize, String)| TABLES.iter().any(|ty| part.1.contains(ty));
+                if function.tables.is_empty() {
+                    let tables = parameters.iter().filter(is_table);
+                    function.tables = tables.map(|(at, _)| *at).collect();
+                }
+            }
             functions.insert(name.clone(), function);
             calls.insert(name, called);
         }
@@ -416,9 +441,23 @@ impl Runtime {
                 }
             }
             if !changed {
-                return Self { functions };
+                return Self {
+                    functions,
+                    tables: tables(&source),
+                };
             }
         }
+    }
+
+    /// The runtime of a host. Nobody knows what its functions do, but the addresses
+    /// that they get are the same.
+    pub fn of_host() -> Self {
+        let mut runtime = Self::read();
+        for function in runtime.functions.values_mut() {
+            function.costs = Costs::default();
+            function.costs.unknown.insert(Unknown::Host);
+        }
+        runtime
     }
 
     pub fn get(&self, name: &str) -> Option<&RuntimeFunction> {
@@ -433,6 +472,21 @@ impl Runtime {
             costs.add(Operation::Free, false);
             costs
         })
+    }
+
+    /// The names in the table `name` of the runtime.
+    pub fn table(&self, name: &str) -> Option<&[String]> {
+        self.tables.get(name).map(Vec::as_slice)
+    }
+
+    pub fn tables(&self) -> impl Iterator<Item = &[String]> {
+        self.tables.values().map(Vec::as_slice)
+    }
+
+    pub fn functions(&self) -> impl Iterator<Item = (&str, &RuntimeFunction)> {
+        self.functions
+            .iter()
+            .map(|(name, function)| (name.as_str(), function))
     }
 
     pub fn starts_panic(name: &str) -> bool {
@@ -847,6 +901,71 @@ fn is_function_pointer(name: &str, body: &Body) -> bool {
         .any(|(at, _)| is_word(&body.parameters, at))
         || body.text.contains(&format!("(*{name})("))
         || body.text.contains(&format!(" {name} = "))
+}
+
+/// The types of the runtime for the address of a function end like this.
+fn is_function_type(name: &str) -> bool {
+    name.starts_with("Aic") && ["Fn", "Function"].iter().any(|end| name.ends_with(end))
+}
+
+/// The parameters with their positions.
+fn parameters(parameters: &str) -> Vec<(usize, String)> {
+    let mut depth = 0;
+    let mut parts = vec![String::new()];
+    for c in parameters.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        parts.last_mut().expect("a part").push(c);
+    }
+    parts.into_iter().enumerate().collect()
+}
+
+/// The parameters that are the address of a function: `void (*run)(void*)`,
+/// `AicRtCloseFn close_fn`, `int64_t entry_fn` or `void* poll_fn_raw`.
+fn function_parameters(parameters: &[(usize, String)]) -> Vec<(usize, String)> {
+    let name = |part: &str| match part.split_once("(*") {
+        Some((_, rest)) => rest.split(')').next().unwrap_or("").to_string(),
+        None => {
+            let name = part.trim().rsplit(|c| !is_name_char(c)).next();
+            name.unwrap_or("").to_string()
+        }
+    };
+    parameters
+        .iter()
+        .filter(|(_, part)| {
+            part.contains("(*")
+                || part.split_whitespace().any(is_function_type)
+                || name(part).trim_end_matches("_raw").ends_with("_fn")
+        })
+        .map(|(at, part)| (*at, name(part)))
+        .collect()
+}
+
+/// `static const AicRtElemOps aic_rt_map_text_ops = {..};` and others like it.
+fn tables(source: &str) -> BTreeMap<String, Vec<String>> {
+    let mut found = BTreeMap::new();
+    for ty in TABLES {
+        let start = format!("{} ", ty.trim_end_matches('*'));
+        for (at, _) in source.match_indices(&start) {
+            let rest = &source[at + start.len()..];
+            let name: String = rest.chars().take_while(|c| is_name_char(*c)).collect();
+            let Some(values) = rest[name.len()..].strip_prefix(" = {") else {
+                continue;
+            };
+            let values = &values[..values.find("};").unwrap_or(values.len())];
+            let names = values.split(|c| !is_name_char(c));
+            let names = names.filter(|name| name.starts_with("aic_rt_"));
+            found.insert(name, names.map(str::to_string).collect());
+        }
+    }
+    found
 }
 
 /// Whether the place at `at` runs in every call: outside of a block and of a

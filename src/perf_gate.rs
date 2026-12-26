@@ -298,7 +298,7 @@ pub fn benchmark_dataset(dataset_root: &Path, iterations: usize) -> anyhow::Resu
             }
             let mut lowered = lower_runtime_asserts(&ir);
             (lowered.ownership.calls, lowered.ownership.borrows) =
-                ownership::call_plan(&ir, &typecheck_out, &BTreeSet::new());
+                ownership::call_plan(&ir, &typecheck_out, &BTreeSet::new(), &BTreeSet::new());
             let _ = emit_llvm_with_resolution_and_options(
                 &lowered,
                 Some(&resolution),

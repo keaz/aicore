@@ -125,7 +125,7 @@ impl<'a> Generator<'a> {
         let mut others: HashMap<String, Vec<Definition<'a>>> = HashMap::new();
         for (name, definition) in definitions {
             match definition {
-                Definition::Function(function) if self.is_exported(function) => {
+                Definition::Function(function) if self.has_code(function) => {
                     pending.push_back(definition);
                 }
                 _ => others.entry(name).or_default().push(definition),
@@ -145,6 +145,12 @@ impl<'a> Generator<'a> {
             };
             self.define(next);
         }
+    }
+
+    /// Whether `function` gets code also when nothing calls it.
+    fn has_code(&self, function: &ir::Function) -> bool {
+        let ownership = &self.program.ownership;
+        self.is_exported(function) || ownership.with_code.contains(&function.symbol)
     }
 
     /// Whether C code can call `function`, in an object file or a library.

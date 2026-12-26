@@ -7,7 +7,7 @@ greeter (aic_greeter)
 closure (__aic_closure_)
   in all: nothing
 main (aic_main)
-  in all: allocate, copy, retain, release, free, bookkeeping, unknown (function_value), unknown (contents)
+  in all: allocate, copy, retain, release, free, bookkeeping
   11:25 share of 'name' (read_again): retain? at 11:17
   10:5 source
     release?, free?
@@ -19,8 +19,8 @@ main (aic_main)
     retain?
     calls greeter: allocate?
   12:5 source
-    unknown (function_value)
+    can run closure: nothing
   13:1 scope_end
-    allocate?, release?, free?, bookkeeping?, unknown (contents)
+    allocate?, release?, free?, bookkeeping?
     release?, free?
 wrapper: main: allocate?, bookkeeping?

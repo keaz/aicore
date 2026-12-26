@@ -193,6 +193,8 @@ pub struct Ownership {
     pub borrows: Borrows,
     /// The functions that C code can call. An executable has none.
     pub exported: BTreeSet<ir::SymbolId>,
+    /// The functions that get code also when nothing calls them.
+    pub with_code: BTreeSet<ir::SymbolId>,
     /// Set by [`Ownership::count_every_copy`].
     pub counts_every_copy: bool,
     /// A closure captured a reference, see [`check_captured_references`].
@@ -409,6 +411,7 @@ pub fn check(
         counts_every_copy: false,
         captures_references,
         exported: BTreeSet::new(),
+        with_code: BTreeSet::new(),
     };
     diagnostics
 }

@@ -1,0 +1,84 @@
+//! What a program costs: the memory that it asks for, the copies and the owners.
+//!
+//! The model is in `docs/adr/0004-cost-model.md`. [`analyze`] is the one analysis for
+//! the checker, the builds and the reports. It reads the code that the compiler gives
+//! to LLVM, before LLVM changes it, so its answers do not depend on the optimizer.
+
+pub mod calls;
+pub mod events;
+pub mod llvm;
+pub mod model;
+pub mod runtime;
+pub mod summary;
+pub mod values;
+
+use crate::codegen::{
+    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, LinkOptions,
+};
+use crate::diagnostics::Diagnostic;
+use crate::driver::FrontendOutput;
+
+use events::Trace;
+use llvm::Module;
+use runtime::Runtime;
+use summary::Summaries;
+
+/// The build that an answer is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Profile {
+    /// An executable, and `aic check`.
+    Program,
+    /// An object file or a library for C code.
+    Library,
+}
+
+impl Profile {
+    pub fn of(artifact: ArtifactKind) -> Self {
+        match artifact {
+            ArtifactKind::Exe => Profile::Program,
+            ArtifactKind::Obj | ArtifactKind::Lib => Profile::Library,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Program => "program",
+            Profile::Library => "library",
+        }
+    }
+}
+
+/// What the analysis has to know about the build.
+#[derive(Debug, Clone)]
+pub struct Settings<'a> {
+    pub artifact: ArtifactKind,
+    /// C code in the program can call its functions.
+    pub link: &'a LinkOptions,
+    /// On `wasm32` the host has the runtime, so nobody knows what its functions do.
+    pub is_wasm: bool,
+}
+
+/// The costs of each function of the program, and of those of its package that nothing
+/// calls. The program must have no errors.
+pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries, Vec<Diagnostic>> {
+    let with_code = front.package_functions();
+    let lowered = front.lowered_with_code(settings.artifact, settings.link, with_code);
+    let options = CodegenOptions {
+        debug_info: true,
+        ..CodegenOptions::default()
+    };
+    let resolution = Some(&front.resolution);
+    let text =
+        emit_llvm_with_resolution_and_options(&lowered, resolution, &front.file, options)?.llvm_ir;
+    let module = Module::read(&text);
+    // Without `main`, other code calls the functions of the package.
+    let is_whole =
+        settings.artifact == ArtifactKind::Exe && front.resolution.entry_main().is_some();
+    let runtime = match settings.is_wasm {
+        true => Runtime::of_host(),
+        false => Runtime::read(),
+    };
+    Ok(Summaries::new(Trace::read(
+        &module, &text, &runtime, is_whole,
+    )))
+}

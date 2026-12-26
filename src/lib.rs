@@ -15,6 +15,7 @@ pub mod const_eval;
 pub mod context_query;
 pub mod contracts;
 pub mod core_traits;
+pub mod cost;
 pub mod daemon;
 mod default_values;
 pub mod derive;

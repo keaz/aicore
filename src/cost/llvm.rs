@@ -2,6 +2,7 @@
 //! calls, and the place of each call in the source.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 /// A line and a column.
 pub type Place = (usize, usize);
@@ -18,8 +19,9 @@ pub struct Call {
     pub callee: Callee,
     /// The functions and constants that the arguments name.
     pub arguments: Vec<String>,
-    pub has_null: bool,
     pub place: Option<Place>,
+    /// Where the instruction is in the text.
+    pub at: Range<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -32,7 +34,10 @@ pub struct Block {
 /// The function of the source that the code was written for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Source {
+    /// The name as the source writes it: `total`, `Order::is_large` or `closure`. It is
+    /// the same for each instance of a generic function.
     pub function: String,
+    /// The path that the compiler read the file from.
     pub file: String,
     /// The line where the function starts.
     pub line: usize,
@@ -45,6 +50,14 @@ pub struct Function {
     pub blocks: Vec<Block>,
     /// All functions and constants that the text names.
     pub mentions: BTreeSet<String>,
+    /// Those that it names in another place than as the function that it calls.
+    pub addresses: BTreeSet<String>,
+    /// The type, like `i64 (i8*, i64)`.
+    pub ty: String,
+    /// The names of the parameters, like `%arg0`.
+    pub parameters: Vec<String>,
+    /// Where the lines between the braces are in the text.
+    pub body: Range<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -52,6 +65,11 @@ pub struct Module {
     pub functions: BTreeMap<String, Function>,
     /// The names in the value of each constant.
     pub constants: BTreeMap<String, Vec<String>>,
+    /// The constants that are an array of addresses, each with one name: the methods
+    /// of a `dyn` value.
+    pub tables: BTreeSet<String>,
+    /// The types of the functions that are not in the module.
+    pub declared: BTreeMap<String, String>,
 }
 
 impl Module {
@@ -63,29 +81,43 @@ impl Module {
             if line.starts_with('@') {
                 let mut names = names(line).into_iter();
                 if let Some(name) = names.next() {
-                    module.constants.insert(name, names.collect());
+                    let names: Vec<String> = names.collect();
+                    if line.contains(&format!(" constant [{} x i8*] [", names.len())) {
+                        module.tables.insert(name.clone());
+                    }
+                    module.constants.insert(name, names);
+                }
+            } else if let Some(rest) = line.strip_prefix("declare ") {
+                if let Some((ty, _)) = head(rest) {
+                    module.declared.insert(names(rest).swap_remove(0), ty);
                 }
             } else if line.starts_with("define ") {
                 let name = names(line).swap_remove(0);
+                let start = position(text, line) + line.len();
                 let body: Vec<&str> = lines.by_ref().take_while(|line| *line != "}").collect();
+                let end = body
+                    .last()
+                    .map_or(start, |line| position(text, line) + line.len());
                 let source = debug_node(line).and_then(|node| nodes.sources.get(&node).cloned());
-                module
-                    .functions
-                    .insert(name, Function::read(source, &body, &nodes));
+                let mut function = Function::read(source, &body, &nodes, text);
+                function.body = start..end;
+                if let Some((ty, parameters)) = head(&line["define ".len()..]) {
+                    function.ty = ty;
+                    function.parameters = parameters;
+                }
+                module.functions.insert(name, function);
             }
         }
         module
     }
 
-    /// The functions that the program can reach from `entry`.
-    pub fn reachable(&self, entry: &str) -> BTreeSet<&str> {
+    /// The functions that `entries` can run.
+    pub fn reachable<'a>(
+        &'a self,
+        entries: impl IntoIterator<Item = &'a str>,
+    ) -> BTreeSet<&'a str> {
         let mut seen = BTreeSet::new();
-        let mut open: Vec<&str> = self
-            .functions
-            .get_key_value(entry)
-            .map(|(name, _)| name.as_str())
-            .into_iter()
-            .collect();
+        let mut open: Vec<&str> = entries.into_iter().collect();
         while let Some(name) = open.pop() {
             if !seen.insert(name) {
                 continue;
@@ -103,7 +135,7 @@ impl Module {
 }
 
 impl Function {
-    fn read(source: Option<Source>, body: &[&str], nodes: &Nodes) -> Self {
+    fn read(source: Option<Source>, body: &[&str], nodes: &Nodes, text: &str) -> Self {
         let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
         let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
         for line in body {
@@ -126,10 +158,15 @@ impl Function {
         for lines in blocks {
             let mut block = Block::default();
             for line in lines {
-                function.mentions.extend(names(line));
-                if let Some(call) = Call::read(line, nodes) {
-                    block.calls.push(call);
+                let names = names(line);
+                match Call::read(line, nodes, text) {
+                    Some(call) => {
+                        function.addresses.extend(call.arguments.iter().cloned());
+                        block.calls.push(call);
+                    }
+                    None => function.addresses.extend(names.iter().cloned()),
                 }
+                function.mentions.extend(names);
                 if line.starts_with("ret ") {
                     block.returns = true;
                 } else if line.starts_with("br ") || line.contains("label %") {
@@ -181,46 +218,174 @@ impl Function {
 }
 
 impl Call {
-    fn read(line: &str, nodes: &Nodes) -> Option<Self> {
+    fn read(line: &str, nodes: &Nodes, text: &str) -> Option<Self> {
         let instruction = match line.split_once(" = ") {
             Some((result, rest)) if result.starts_with('%') => rest,
             _ => line,
         };
-        let words = ["call ", "tail call ", "musttail call ", "notail call "];
-        let rest = words
-            .iter()
-            .find_map(|word| instruction.strip_prefix(word))?;
-        // The callee is the last name before the list of arguments.
-        let mut depth = 0;
-        let mut open = None;
-        for (at, c) in rest.char_indices() {
-            match c {
-                '(' if depth == 0 => {
-                    let before = rest[..at].trim_end();
-                    let word = before.rsplit([' ', '*']).next().unwrap_or("");
-                    if word.starts_with(['@', '%']) {
-                        open = Some((word, at));
-                        break;
-                    }
-                    depth += 1;
-                }
-                '(' | '{' | '[' | '<' => depth += 1,
-                ')' | '}' | ']' | '>' => depth -= 1,
-                _ => {}
-            }
-        }
-        let (word, at) = open?;
-        let arguments = &rest[at..rest.find(", !dbg").unwrap_or(rest.len())];
+        let (callee, arguments) = callee_and_arguments(instruction)?;
+        let start = position(text, instruction);
         Some(Call {
-            callee: match word.strip_prefix('@') {
+            callee: match callee.strip_prefix('@') {
                 Some(name) => Callee::Name(name.trim_matches('"').to_string()),
                 None => Callee::Pointer,
             },
             arguments: names(arguments),
-            has_null: arguments.contains("* null"),
             place: debug_node(line).and_then(|node| nodes.places.get(&node).copied()),
+            at: start..start + instruction.len(),
         })
     }
+}
+
+/// `@f` and `i8* %a, i64 1` of `call void @f(i8* %a, i64 1), !dbg !5`.
+pub(super) fn callee_and_arguments(instruction: &str) -> Option<(&str, &str)> {
+    let rest = after_call(instruction)?;
+    // The callee is the last name before the list of arguments.
+    let mut depth = 0;
+    for (at, c) in rest.char_indices() {
+        match c {
+            '(' if depth == 0 => {
+                let before = rest[..at].trim_end();
+                let word = before.rsplit([' ', '*']).next().unwrap_or("");
+                if word.starts_with(['@', '%']) {
+                    return Some((word, &rest[at + 1..at + closing(&rest[at..])?]));
+                }
+                depth += 1;
+            }
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' | '>' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn after_call(instruction: &str) -> Option<&str> {
+    let words = ["call ", "tail call ", "musttail call ", "notail call "];
+    words.iter().find_map(|word| instruction.strip_prefix(word))
+}
+
+/// The type of the function that `instruction` calls, like `i64 (i8*, i64)`.
+pub(super) fn called_type(instruction: &str) -> Option<String> {
+    let (callee, arguments) = callee_and_arguments(instruction)?;
+    let rest = after_call(instruction)?;
+    let result = &rest[..position(rest, callee)];
+    Some(function_type(result, arguments))
+}
+
+fn function_type(result: &str, parameters: &str) -> String {
+    let types: Vec<&str> = operands(parameters)
+        .into_iter()
+        .map(|parameter| split_type(parameter).0)
+        .collect();
+    format!(
+        "{} ({})",
+        split_type(without_words(result)).0,
+        types.join(", ")
+    )
+}
+
+/// The type and the names of the parameters of `internal i64 @f(i8* %a) {`.
+fn head(rest: &str) -> Option<(String, Vec<String>)> {
+    let name = rest.find('@')?;
+    let open = name + rest[name..].find('(')?;
+    let parameters = &rest[open + 1..open + closing(&rest[open..])?];
+    let names = operands(parameters)
+        .into_iter()
+        .map(|parameter| parameter.rsplit(' ').next().unwrap_or("").to_string())
+        .collect();
+    Some((function_type(&rest[..name], parameters), names))
+}
+
+/// The text without `internal`, `fastcc` and other words before a type.
+fn without_words(text: &str) -> &str {
+    let mut rest = text.trim();
+    while let Some((word, after)) = rest.split_once(' ') {
+        let is_type = ["void", "float", "double", "half", "ptr"].contains(&word);
+        if is_type || !word.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            break;
+        }
+        rest = after.trim_start();
+    }
+    rest
+}
+
+/// Where `part` starts in `text`, which it is a part of.
+fn position(text: &str, part: &str) -> usize {
+    part.as_ptr() as usize - text.as_ptr() as usize
+}
+
+/// The place of the bracket that closes the one at the start of `text`.
+fn closing(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut in_text = false;
+    for (at, c) in text.bytes().enumerate() {
+        match c {
+            b'"' => in_text = !in_text,
+            _ if in_text => {}
+            b'(' | b'{' | b'[' | b'<' => depth += 1,
+            b')' | b'}' | b']' | b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The parts of a list between its commas.
+pub(super) fn operands(list: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0;
+    let mut in_text = false;
+    for (at, c) in list.bytes().enumerate() {
+        match c {
+            b'"' => in_text = !in_text,
+            _ if in_text => {}
+            b'(' | b'{' | b'[' | b'<' => depth += 1,
+            b')' | b'}' | b']' | b'>' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(list[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = list[start..].trim();
+    if !(last.is_empty() && parts.is_empty()) {
+        parts.push(last);
+    }
+    parts
+}
+
+/// `i64 (i8*)*` and `%f` of `i64 (i8*)* %f`.
+pub(super) fn split_type(operand: &str) -> (&str, &str) {
+    let operand = operand.trim();
+    let mut end = if operand.starts_with(['{', '[', '<']) {
+        closing(operand).map_or(operand.len(), |at| at + 1)
+    } else {
+        operand.find([' ', '*', ',']).unwrap_or(operand.len())
+    };
+    loop {
+        let rest = &operand[end..];
+        let next = rest.trim_start();
+        if rest.starts_with('*') {
+            end += 1;
+        } else if next.starts_with('(') {
+            let open = operand.len() - next.len();
+            match closing(next) {
+                Some(close) => end = open + close + 1,
+                None => break,
+            }
+        } else {
+            break;
+        }
+    }
+    (&operand[..end], operand[end..].trim_start())
 }
 
 /// The debug information.
@@ -295,7 +460,7 @@ fn debug_node(line: &str) -> Option<usize> {
 }
 
 /// The names after an `@`, without those in a text.
-fn names(line: &str) -> Vec<String> {
+pub(super) fn names(line: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut in_text = false;
     for (at, c) in line.char_indices() {

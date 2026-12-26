@@ -48,6 +48,10 @@ pub enum Unknown {
     /// Code of the runtime that the reader cannot follow: a call through a pointer,
     /// or a function that it does not find.
     Runtime(String),
+    /// On `wasm32` the host has the runtime.
+    Host,
+    /// The program has no code for the function: a generic function that nothing uses.
+    NoInstance,
 }
 
 impl Unknown {
@@ -58,6 +62,8 @@ impl Unknown {
             Unknown::Extern(_) => "extern",
             Unknown::Library(_) => "library",
             Unknown::Runtime(_) => "runtime",
+            Unknown::Host => "host",
+            Unknown::NoInstance => "no_instance",
         }
     }
 }
@@ -65,10 +71,10 @@ impl Unknown {
 impl std::fmt::Display for Unknown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unknown::FunctionValue | Unknown::Contents => f.write_str(self.name()),
             Unknown::Extern(function) | Unknown::Library(function) | Unknown::Runtime(function) => {
                 write!(f, "{}: {function}", self.name())
             }
+            _ => f.write_str(self.name()),
         }
     }
 }

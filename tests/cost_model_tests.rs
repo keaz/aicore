@@ -11,11 +11,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aicore::codegen::ArtifactKind;
+use aicore::cost::calls::unknown_callbacks;
 use aicore::ownership::{KeptValue, Mode};
+use cost_model::events::{Event, Origin, Trace};
 use cost_model::llvm::{Module, Place};
 use cost_model::model::{Costs, Operation, Unknown};
 use cost_model::runtime::Runtime;
-use cost_model::trace::{compile, same_file, Compiled, Event, FileSites, Origin, Sites, Trace};
+use cost_model::summary::Summaries;
+use cost_model::trace::{compile, same_file, Compiled, FileSites, Sites};
 
 const CASES: &str = "tests/cost_model/cases";
 
@@ -45,8 +48,8 @@ fn trace_of(file: &Path, artifact: ArtifactKind, runtime: &Runtime) -> Traced {
 
 fn trace_of_compiled(compiled: Compiled, artifact: ArtifactKind, runtime: &Runtime) -> Traced {
     let module = Module::read(&compiled.llvm);
-    let entry = (artifact == ArtifactKind::Exe).then_some("main");
-    let trace = Trace::read(&module, runtime, entry);
+    let is_whole = artifact == ArtifactKind::Exe;
+    let trace = Trace::read(&module, &compiled.llvm, runtime, is_whole);
     assert_eq!(
         trace.problems,
         Vec::<String>::new(),
@@ -78,8 +81,14 @@ impl Traced {
             .map(|(symbol, _)| symbol.as_str())
             .collect();
         assert_eq!(symbols.len(), 1, "functions with the name {function}");
-        self.trace.total(symbols.first().expect("a function"))
+        let summaries = Summaries::new(self.trace.clone());
+        total(&summaries, symbols.first().expect("a function"))
     }
+}
+
+/// Everything that a call of a function can do, over all calls.
+fn total(summaries: &Summaries, symbol: &str) -> Costs {
+    summaries.costs(symbol).expect("code of the function")
 }
 
 /// `allocate, copy?`: the `?` means that something at run time decides.
@@ -134,10 +143,11 @@ fn render(compiled: &Compiled, module: &Module, trace: &Trace) -> String {
             .expect("a function of the file")
             .push(event);
     }
+    let summaries = Summaries::new(trace.clone());
     let mut out = String::new();
     for ((_, symbol), events) in &by_symbol {
         let source = module.functions[*symbol].source.as_ref().expect("a source");
-        let total = trace.total(symbol);
+        let total = total(&summaries, symbol);
         let names: Vec<&str> = total
             .operations
             .keys()
@@ -166,7 +176,7 @@ fn render(compiled: &Compiled, module: &Module, trace: &Trace) -> String {
                 render_decision(kept, site, events, &mut out);
             }
         }
-        render_places(events, trace, module, &mut out);
+        render_places(events, &summaries, module, &mut out);
     }
     let without_place = trace.events.iter().filter(|event| event.place.is_none());
     let mut lines: Vec<String> = without_place
@@ -233,7 +243,7 @@ fn render_decision(kept: &KeptValue, site: &FileSites, events: &[&Event], out: &
     }
 }
 
-fn render_places(events: &[&Event], trace: &Trace, module: &Module, out: &mut String) {
+fn render_places(events: &[&Event], summaries: &Summaries, module: &Module, out: &mut String) {
     let mut places: BTreeMap<_, Vec<&Event>> = BTreeMap::new();
     for event in events {
         places.entry(event.place).or_default().push(event);
@@ -256,13 +266,18 @@ fn render_places(events: &[&Event], trace: &Trace, module: &Module, out: &mut St
             if !event.costs.is_empty() {
                 parts.push(operations(&event.costs));
             }
-            for symbol in &event.calls {
+            let calls = event.calls.iter().map(|symbol| ("calls", symbol));
+            let by_address = event.by_address.iter().map(|symbol| ("can run", symbol));
+            for (word, symbol) in calls.chain(by_address) {
                 let source = module.functions[symbol].source.as_ref().expect("a source");
                 parts.push(format!(
-                    "calls {}: {}",
+                    "{word} {}: {}",
                     source.function,
-                    operations(&trace.total(symbol))
+                    operations(&total(summaries, symbol))
                 ));
+            }
+            for callback in &event.callbacks {
+                parts.push(format!("calls parameter {}", callback.parameter.index + 1));
             }
             let text = parts.join("; ");
             match lines.iter_mut().find(|(line, _)| *line == text) {
@@ -425,6 +440,7 @@ fn a_function_of_the_runtime_that_calls_the_system_is_unknown() {
 #[test]
 fn the_tables_for_the_runtime_are_up_to_date() {
     assert_eq!(Runtime::out_of_date(), Vec::<String>::new());
+    assert_eq!(unknown_callbacks(&Runtime::read()), Vec::<String>::new());
 }
 
 /// Set `AIC_BLESS=1` to write the expected files.
@@ -492,7 +508,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
                     .split('@')
                     .nth(1)
                     .and_then(|rest| rest.split('(').next());
-                let reachable = traced.module.reachable("main");
+                let reachable = traced.module.reachable(["main"]);
                 is_counted =
                     line.contains("!dbg") && name.is_some_and(|name| reachable.contains(name));
             } else if is_counted && line.contains(" call ")
@@ -605,6 +621,8 @@ fn the_decision_record_has_each_name() {
         Unknown::Extern(String::new()),
         Unknown::Library(String::new()),
         Unknown::Runtime(String::new()),
+        Unknown::Host,
+        Unknown::NoInstance,
     ];
     let names = operations
         .iter()
@@ -671,7 +689,7 @@ impl Comparison {
                 let owners = second_owners(kept, site, &of_function);
                 with_share.extend(owners.iter().filter_map(|event| event.place));
                 let has_code = traced.module.functions.iter().any(|(symbol, code)| {
-                    traced.trace.reachable.contains(symbol.as_str())
+                    traced.trace.functions.contains_key(symbol)
                         && code
                             .source
                             .as_ref()

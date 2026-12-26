@@ -4,7 +4,7 @@ Lease::drop (aic_Lease__drop)
   14:9 source
     allocate?, copy?, bookkeeping?, unknown (library: fputc), unknown (library: fwrite)
 hold (aic_hold)
-  in all: allocate, copy, release, free, bookkeeping, unknown (contents), unknown (library: fputc), unknown (library: fwrite)
+  in all: allocate, copy, release, free, bookkeeping, unknown (library: fputc), unknown (library: fwrite)
   19:5 source
     release?, free?
   19:30 source
@@ -12,9 +12,9 @@ hold (aic_hold)
   19:39 source
     allocate, copy?, free?
   21:1 scope_end
-    allocate?, release?, free?, bookkeeping?, unknown (contents); calls Lease::drop: allocate?, copy?, bookkeeping?, unknown (library: fputc), unknown (library: fwrite)
+    allocate?, release?, free?, bookkeeping?; calls Lease::drop: allocate?, copy?, bookkeeping?, unknown (library: fputc), unknown (library: fwrite)
 main (aic_main)
-  in all: allocate, copy, release, free, bookkeeping, unknown (contents), unknown (library: fputc), unknown (library: fwrite)
+  in all: allocate, copy, release, free, bookkeeping, unknown (library: fputc), unknown (library: fwrite)
   24:5 source
-    calls hold: allocate?, copy?, release?, free?, bookkeeping?, unknown (contents), unknown (library: fputc), unknown (library: fwrite)
+    calls hold: allocate?, copy?, release?, free?, bookkeeping?, unknown (library: fputc), unknown (library: fwrite)
 wrapper: main: allocate?, bookkeeping?

@@ -14,7 +14,8 @@
 //! - In a guaranteed tail call, only a parameter that belongs to the caller
 //!   certainly outlives the frame.
 //!
-//! Only functions that the program can call are analyzed.
+//! Only functions that the program can call are analyzed, and those that get code
+//! without a call.
 //!
 //! A call through a function value hands all arguments over, and a call of a
 //! `dyn` method those that any implementation takes. The code generator adds a
@@ -32,14 +33,27 @@ pub type CallModes = BTreeMap<ir::SymbolId, Vec<ParamMode>>;
 
 /// Finds the modes of the functions in `program`, which must have passed
 /// [`check`], and the places where they borrow. The functions in `exported` can
-/// be called from C, so they own their parameters.
+/// be called from C, so they own their parameters. Those in `with_code` get code also
+/// when nothing calls them.
 pub fn call_plan(
     program: &ir::Program,
     checked: &TypecheckOutput,
     exported: &BTreeSet<ir::SymbolId>,
+    with_code: &BTreeSet<ir::SymbolId>,
 ) -> (CallModes, Borrows) {
     let analysis = Analysis::new(program, checked, "", None, None);
-    DataAnalysis::new(&analysis, program, checked, Some(exported)).call_plan()
+    let roots = Roots {
+        exported,
+        with_code,
+    };
+    DataAnalysis::new(&analysis, program, checked, Some(roots)).call_plan()
+}
+
+/// The functions that generated code has without a call in the program.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Roots<'a> {
+    pub(super) exported: &'a BTreeSet<ir::SymbolId>,
+    with_code: &'a BTreeSet<ir::SymbolId>,
 }
 
 /// The functions that the program can call, as far as names tell. A function
@@ -47,9 +61,9 @@ pub fn call_plan(
 pub(super) fn reached_functions(
     analysis: &Analysis,
     order: &CallOrder,
-    exported: &BTreeSet<ir::SymbolId>,
+    roots: Roots,
 ) -> BTreeSet<ir::SymbolId> {
-    let mut pending: Vec<_> = exported.iter().copied().collect();
+    let mut pending: Vec<_> = roots.exported.union(roots.with_code).copied().collect();
     pending.extend(analysis.function_named("main"));
     pending.extend(analysis.trait_methods.values().flatten());
     pending.extend(

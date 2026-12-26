@@ -114,9 +114,8 @@ The reasons for `unknown`:
 | `extern` | A C function of the program. The reason names it. |
 | `library` | A function of the system or of OpenSSL that can ask for memory without the allocator of the runtime, such as `fopen`, `pthread_create` or `getaddrinfo`. The reason names it. |
 | `runtime` | C code of the runtime that the reader cannot follow: a call through a pointer, or a function that it does not find. The reason names it. |
-
-[#577] needs three more, for cases that a trace of one built program does not have: the host has the runtime (`wasm32`),
-the analysis stopped at a limit, and the program has no instance of a generic function.
+| `host` | On `wasm32` the host has the runtime. |
+| `no_instance` | The program has no code for the function: a generic function that nothing uses. |
 
 ### 4. Work after the start of a panic is not counted
 
