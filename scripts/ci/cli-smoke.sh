@@ -29,7 +29,6 @@ DBG_BIN="$PROJECT_DIR/app-debug"
 DOC_DIR="$PROJECT_DIR/docs/api"
 REPRO_MANIFEST="$TMP_DIR/repro-manifest.json"
 SBOM_JSON="$TMP_DIR/sbom.json"
-PROVENANCE_JSON="$TMP_DIR/provenance.json"
 
 "${AIC[@]}" init "$PROJECT_DIR" >/dev/null
 
@@ -52,8 +51,6 @@ fi
 "${AIC[@]}" release manifest --root "$ROOT_DIR" --output "$REPRO_MANIFEST" --source-date-epoch 1700000000 >/dev/null
 "${AIC[@]}" release verify-manifest --root "$ROOT_DIR" --manifest "$REPRO_MANIFEST" >/dev/null
 "${AIC[@]}" release sbom --root "$ROOT_DIR" --output "$SBOM_JSON" --source-date-epoch 1700000000 >/dev/null
-AIC_SIGNING_KEY="cli-smoke-signing-key" "${AIC[@]}" release provenance --artifact "$APP_BIN" --sbom "$SBOM_JSON" --manifest "$REPRO_MANIFEST" --output "$PROVENANCE_JSON" --key-env AIC_SIGNING_KEY --key-id cli-smoke >/dev/null
-AIC_SIGNING_KEY="cli-smoke-signing-key" "${AIC[@]}" release verify-provenance --provenance "$PROVENANCE_JSON" --key-env AIC_SIGNING_KEY >/dev/null
 "${AIC[@]}" release policy --check >/dev/null
 "${AIC[@]}" release security-audit --json >/dev/null
 "${AIC[@]}" explain E2001 >/dev/null

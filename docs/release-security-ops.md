@@ -8,7 +8,7 @@ E9 covers:
 
 1. Reproducible release inputs and deterministic manifests
 2. CI/CD release automation and artifact publishing
-3. SBOM generation plus signed provenance
+3. SBOM generation, checksums and attestations that everybody can check
 4. Security audit checks and threat-model enforcement
 5. Sandboxed runtime execution profiles
 6. Compatibility and migration policy checks
@@ -48,28 +48,15 @@ Generate SBOM from `Cargo.toml` + `Cargo.lock`:
 aic release sbom --root . --output target/release/sbom.json --source-date-epoch 1700000000
 ```
 
-### Provenance signing and verification
+### Checksums and attestations
 
-Create signed provenance statement (HMAC-SHA256):
+A release has one `SHA256SUMS` for all files, and an attestation of GitHub for the files of each system. A user needs no secret for the check: [Check And Install A Download](release/verify-download.md). How the workflow makes the files is in [Release Files And Systems](release/matrix.md).
 
-```bash
-export AIC_SIGNING_KEY="replace-with-ci-secret"
-aic release provenance \
-  --artifact target/release/aic \
-  --sbom target/release/sbom.json \
-  --manifest target/release/repro-manifest.json \
-  --output target/release/provenance.json \
-  --key-env AIC_SIGNING_KEY \
-  --key-id release-ci
-```
+`aic` had the commands `release provenance` and `release verify-provenance` for a signature with a shared secret. They are gone, because only a person with the secret could check that signature.
 
-Verify the provenance file:
+The self-host compiler has its own provenance file:
 
 ```bash
-aic release verify-provenance \
-  --provenance target/release/provenance.json \
-  --key-env AIC_SIGNING_KEY
-
 python3 scripts/selfhost/release_provenance.py verify \
   --provenance target/selfhost-release/provenance.json
 ```

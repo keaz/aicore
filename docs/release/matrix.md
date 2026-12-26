@@ -1,83 +1,53 @@
-# Cross-Platform Release Matrix
+# Release Files And Systems
 
-This guide defines the production release matrix for AICore (`OPS-T1`).
+This page is for the people who make a release of AICore. The page for users is [Check And Install A Download](verify-download.md).
 
-## Supported Targets
+## Systems
 
-- `linux-x64` (`ubuntu-latest`)
-- `macos-x64` (`macos-latest`)
-- `windows-x64` (`windows-latest`)
+| Name | Runner of GitHub | Supported |
+|---|---|---|
+| `linux-x64` | `ubuntu-latest` | Yes |
+| `macos-arm64` | `macos-latest` | Yes |
+| `windows-x64` | `windows-latest` | No, see the [support policy](lts-policy.md#supported-systems) |
 
-Each release target builds `aic` in release mode, packages a platform archive, and emits checksum + provenance metadata artifacts.
+The workflow takes the name from the runner. There is no file for a Mac with an Intel processor.
 
-## Artifact Set Per Target
+## Files
 
-- Binary archive:
-  - `aicore-<tag>-<os>-<arch>.tar.gz` (Linux/macOS)
-  - `aicore-<tag>-<os>-<arch>.zip` (Windows)
-- Checksum file:
-  - `<archive>.sha256`
-- Reproducibility manifest:
-  - `repro-manifest-<os>-<arch>.json`
-- SBOM:
-  - `sbom-<os>-<arch>.json`
-- Provenance (when signing key is configured):
-  - `provenance-<os>-<arch>.json`
+| File | Content |
+|---|---|
+| `aicore-<tag>-<system>.tar.gz`, or `.zip` for Windows | One folder with `aic`, the two licenses and `COPYRIGHT.md` |
+| `repro-manifest-<system>.json` | The checksums of the source files |
+| `sbom-<system>.json` | The packages of `Cargo.lock` |
+| `SHA256SUMS` | The checksums of all files above, for all systems |
+| `attestations.jsonl` | One attestation for each system, made by GitHub |
 
-## CI Workflow
+The attestation is the only signature. It needs no secret of this repository, and everybody can check it.
 
-Implementation: `.github/workflows/release.yml`
+## Workflow
 
-Release build jobs run these verification gates per target:
+`.github/workflows/release.yml` runs for a tag that begins with `v`:
 
-1. Smoke test release binary:
-   - `aic --help`
-   - `aic check examples/option_match.aic`
-2. Checksum integrity validation:
-   - `aic release verify-checksum --artifact <archive> --checksum <archive>.sha256`
-3. Provenance signature validation (when signing enabled):
-   - `aic release verify-provenance --provenance <provenance.json> --key-env AIC_SIGNING_KEY`
+1. `release-preflight` and `release-selfhost-bootstrap` run the gates.
+2. `release-build` builds the program on each system, packs it and asks GitHub for the attestation in the same job. Only this job can get one (`id-token: write`, `attestations: write`).
+3. `release-files` puts the files of all systems together and writes `SHA256SUMS`, `attestations.jsonl` and the text of the release.
+4. `release-check` takes exactly these files and does on each system what the page for users says: checksum, attestation, installation, first program. It has no token and no secret.
+5. `release-publish` publishes the same files, and only when all checks passed.
 
-## Local Verification Workflow
+The tag has to be the version of `Cargo.toml` with a `v` before it, or `release-check` fails.
 
-Use the same commands locally before publishing.
+A run that somebody starts by hand (`workflow_dispatch`) does the steps 1 to 4 with the version `vtest-<number>`. It makes no attestation and publishes nothing.
+
+## Local Check
+
+This makes and checks the files of the system that you use, without the attestation:
 
 ```bash
-# Build release binary
 cargo build --release --locked --bin aic
-
-# Create and verify checksums
-shasum -a 256 aicore-vX.Y.Z-linux-x64.tar.gz > aicore-vX.Y.Z-linux-x64.tar.gz.sha256
-./target/release/aic release verify-checksum \
-  --artifact aicore-vX.Y.Z-linux-x64.tar.gz \
-  --checksum aicore-vX.Y.Z-linux-x64.tar.gz.sha256
-
-# Generate reproducibility metadata
-cargo run --quiet --bin aic -- release manifest --root . --output repro-manifest-linux-x64.json --source-date-epoch 1700000000
-cargo run --quiet --bin aic -- release sbom --root . --output sbom-linux-x64.json --source-date-epoch 1700000000
-
-# Sign and verify provenance
-export AIC_SIGNING_KEY="replace-with-ci-secret"
-cargo run --quiet --bin aic -- release provenance \
-  --artifact target/release/aic \
-  --sbom sbom-linux-x64.json \
-  --manifest repro-manifest-linux-x64.json \
-  --output provenance-linux-x64.json \
-  --key-env AIC_SIGNING_KEY \
-  --key-id local-release
-
-cargo run --quiet --bin aic -- release verify-provenance \
-  --provenance provenance-linux-x64.json \
-  --key-env AIC_SIGNING_KEY
+python3 scripts/release/release_files.py pack --program target/release/aic \
+  --version vtest-1 --target macos-arm64 --output dist/release
+python3 scripts/release/release_files.py sums dist/release
+scripts/release/check_download.sh --no-attestation dist/release vtest-1 macos-arm64
 ```
 
-## Release Notes Metadata
-
-`release-publish` composes `release-metadata.md` with:
-
-- archive SHA-256 checksum
-- manifest digest
-- SBOM digest
-- provenance signature
-
-This metadata is attached to GitHub release notes (`body_path`) together with generated notes.
+`make test-e9` tests the same scripts, also with files that somebody changed.

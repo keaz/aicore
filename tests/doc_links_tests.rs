@@ -22,6 +22,7 @@ const PAGES: &[&str] = &[
     "docs/index.md",
     "docs/local-machine-setup.md",
     "docs/release/lts-policy.md",
+    "docs/release/verify-download.md",
 ];
 
 /// A smaller count in `README.md` means that the search for links broke.

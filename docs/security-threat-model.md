@@ -7,7 +7,7 @@ In scope:
 - Compiler CLI execution (`aic`)
 - Frontend parsing/type/effect/contract analysis
 - LLVM codegen and local native artifact creation
-- Release metadata generation (manifest, SBOM, provenance)
+- Release metadata generation (manifest, SBOM, checksums, attestations)
 - CI/CD automation workflows
 
 Out of scope:
@@ -21,16 +21,15 @@ Primary assets:
 
 - Source integrity (`src/`, `std/`, `docs/`, workflows)
 - Release binaries and checksums
-- SBOM and provenance artifacts
+- SBOM and attestations of releases
 - Diagnostic outputs consumed by automation agents
-- Signing keys used for provenance generation
 
 ## Trust Boundaries
 
 1. Developer workstation to repository boundary
 2. CI runner to GitHub release boundary
 3. Local untrusted program execution boundary (`aic run` sandbox profiles)
-4. Secret storage boundary for signing keys in CI
+4. Identity of the release workflow at GitHub, which signs the attestations
 
 ## Threat Scenarios
 
@@ -44,7 +43,8 @@ Primary assets:
 
 - Deterministic reproducibility manifest and verification (`aic release manifest` / `verify-manifest`)
 - `--locked` builds in CI/release workflows
-- SBOM generation from lockfile and signed provenance statements
+- SBOM generation from lockfile
+- An attestation of GitHub for each release file, which names the repository, the workflow and the tag. Only the job that builds the files can get one, and the workflow checks the files like a user before it publishes them
 - Workflow pinning checks and mandatory release hardening checks
 - Sandbox profiles for runtime execution (`--sandbox ci|strict` on Linux)
 - Compatibility policy checks for docs/workflows/migration command surfaces
@@ -52,7 +52,9 @@ Primary assets:
 
 ## Residual Risk
 
-- HMAC key compromise invalidates trust in generated provenance signatures.
+- An attestation proves which workflow and tag built a file. It does not prove that the source is good: a person who can push a tag can make a release.
+- The check of an attestation trusts GitHub and Sigstore.
+- The macOS program has no signature of Apple, so users take the quarantine mark away by hand.
 - Linux-only enforcement for hard runtime limits (`prlimit`) leaves non-Linux profiles non-enforcing.
 - Manual release operations can still bypass policy checks if workflows are not used.
 

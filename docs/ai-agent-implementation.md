@@ -1068,14 +1068,12 @@ Verifier-focused examples:
 - Local preflight:
   - `make release-preflight`
 
-### SBOM and provenance (E9-T3)
+### SBOM, checksums and attestations (E9-T3)
 
-- Commands:
-  - `aic release sbom`
-  - `aic release provenance`
-  - `aic release verify-provenance`
-- Data model:
-  - `SbomDocument` and `ProvenanceStatement` in `src/release_ops.rs`
+- Command: `aic release sbom`, with `SbomDocument` in `src/release_ops.rs`
+- Files of a release: `scripts/release/release_files.py` (`pack`, `sums`, `notes`)
+- Check like a user: `scripts/release/check_download.sh`. The release workflow runs it before it publishes, and `tests/release_files_tests.rs` runs it with changed files.
+- The commands of `docs/release/verify-download.md` and of the script are the same. A test compares them, so change both.
 
 ### Security audit and threat model (E9-T4)
 

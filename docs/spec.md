@@ -415,6 +415,6 @@ Registry and ownership: `docs/diagnostic-codes.md`.
 
 - `aic release manifest` / `aic release verify-manifest`: deterministic source-input lock.
 - `aic release sbom`: lockfile-derived SBOM generation.
-- `aic release provenance` / `aic release verify-provenance`: signed artifact provenance checks.
+- Releases have checksums and attestations that everybody can check (`docs/release/verify-download.md`).
 - `aic release security-audit`: threat-model and workflow hardening checks.
 - `aic run --sandbox none|ci|strict`: runtime profile-based resource limits (Linux via `prlimit`).

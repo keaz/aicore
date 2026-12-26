@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Make the files of a release from the programs that the release workflow built.
+
+    pack   write one archive with `aic` and the licenses
+    sums   write SHA256SUMS for all files of a release
+    notes  write the text that shows a user how to check a download
+
+The files depend only on the input: the same program gives the same archive.
+`docs/release/verify-download.md` is the page for the user, and
+`scripts/release/check_download.sh` does what that page says.
+"""
+
+import argparse
+import gzip
+import hashlib
+import io
+import re
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SUMS = "SHA256SUMS"
+ATTESTATIONS = "attestations.jsonl"
+# The licenses belong to each copy of the compiler.
+TEXTS = ["LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT.md"]
+# 2020-01-01, because a zip file cannot have a date before 1980.
+EPOCH = 1577836800
+VERSION = re.compile(r"v[0-9A-Za-z][0-9A-Za-z.+-]*")
+TARGET = re.compile(r"(linux|macos|windows)-(x64|arm64)")
+
+
+def fail(message: str) -> None:
+    sys.exit(f"release_files.py: {message}")
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def pack(program: Path, version: str, target: str, output: Path) -> Path:
+    if not VERSION.fullmatch(version):
+        fail(f"`{version}` is no version such as `v0.1.0`")
+    if not TARGET.fullmatch(target):
+        fail(f"`{target}` is no target such as `linux-x64`")
+    if not program.is_file():
+        fail(f"there is no program at {program}")
+    folder = f"aicore-{version}-{target}"
+    windows = target.startswith("windows")
+    entries = [("aic.exe" if windows else "aic", program.read_bytes(), 0o755)]
+    entries += [(name, (ROOT / name).read_bytes(), 0o644) for name in TEXTS]
+
+    output.mkdir(parents=True, exist_ok=True)
+    if windows:
+        archive = output / f"{folder}.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as file:
+            for name, data, _ in entries:
+                info = zipfile.ZipInfo(f"{folder}/{name}", (2020, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                file.writestr(info, data)
+        return archive
+
+    archive = output / f"{folder}.tar.gz"
+    with archive.open("wb") as raw:
+        with gzip.GzipFile("", "wb", fileobj=raw, mtime=EPOCH) as packed:
+            with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as file:
+                for name, data, mode in entries:
+                    info = tarfile.TarInfo(f"{folder}/{name}")
+                    info.size, info.mode, info.mtime = len(data), mode, EPOCH
+                    file.addfile(info, io.BytesIO(data))
+    return archive
+
+
+def release_files(folder: Path) -> list[Path]:
+    """The files that the list of checksums covers."""
+    files = sorted(path for path in folder.iterdir() if path.is_file())
+    return [path for path in files if path.name not in (SUMS, ATTESTATIONS)]
+
+
+def sums(folder: Path) -> Path:
+    files = release_files(folder)
+    if not files:
+        fail(f"there are no files in {folder}")
+    for path in files:
+        if re.search(r"\s", path.name):
+            fail(f"the name `{path.name}` has a space")
+    # `\n` also on Windows, because `shasum` reads a `\r` as a part of the name.
+    text = "".join(f"{sha256(path)}  {path.name}\n" for path in files)
+    (folder / SUMS).write_bytes(text.encode())
+    return folder / SUMS
+
+
+def notes(folder: Path, version: str, repository: str) -> str:
+    lines = [
+        "## Check your download",
+        "",
+        f"Each file is built by the workflow `release.yml` of this repository from the tag `{version}`."
+        " You can check that with public information:"
+        f" [the commands](https://github.com/{repository}/blob/{version}/docs/release/verify-download.md).",
+        "",
+        "| File | SHA-256 |",
+        "|---|---|",
+    ]
+    lines += [f"| `{path.name}` | `{sha256(path)}` |" for path in release_files(folder)]
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("pack")
+    command.add_argument("--program", type=Path, required=True)
+    command.add_argument("--version", required=True)
+    command.add_argument("--target", required=True)
+    command.add_argument("--output", type=Path, required=True)
+    command = commands.add_parser("sums")
+    command.add_argument("folder", type=Path)
+    command = commands.add_parser("notes")
+    command.add_argument("folder", type=Path)
+    command.add_argument("--version", required=True)
+    command.add_argument("--repository", required=True)
+    args = parser.parse_args()
+    if args.command == "pack":
+        print(pack(args.program, args.version, args.target, args.output))
+    elif args.command == "sums":
+        print(sums(args.folder))
+    else:
+        sys.stdout.write(notes(args.folder, args.version, args.repository))
+
+
+if __name__ == "__main__":
+    main()

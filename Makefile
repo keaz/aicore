@@ -245,7 +245,7 @@ test-tsan:
 	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests --test generic_map_tests --test panic_cleanup_tests --test panic_catch_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e9:
-	$(CARGO) test --locked --test e9_release_ops_tests
+	$(CARGO) test --locked --test e9_release_ops_tests --test release_files_tests
 
 test-selfhost:
 	$(CARGO) test --locked --test selfhost_parity_tests
@@ -546,6 +546,7 @@ docs-check:
 	@test -f docs/security-ops/telemetry.schema.json
 	@test -f docs/security-ops/tls-policy.v1.json
 	@test -f docs/release/lts-policy.md
+	@test -f docs/release/verify-download.md
 	@test -f docs/release/compatibility-matrix.json
 	@test -f docs/security-ops/migration.md
 	@test -f docs/security-ops/incident-response.md

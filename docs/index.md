@@ -15,7 +15,7 @@ Start here if you want the shortest path to the right docs.
 - Self-hosting parity and supported operation: [selfhost/README.md](selfhost/README.md), [selfhost/supported-operation-runbook.md](selfhost/supported-operation-runbook.md), [selfhost/release-provenance.md](selfhost/release-provenance.md)
 - Agent tooling: [agent-tooling/README.md](agent-tooling/README.md), [agent-recipes/README.md](agent-recipes/README.md)
 - Runtime and operations: [IO runtime](io-runtime/README.md), [security ops](security-ops/README.md)
-- Releases: [change log](../CHANGELOG.md), [support policy](release/lts-policy.md), [report a security problem](../SECURITY.md), [licenses](../COPYRIGHT.md)
+- Releases: [check and install a download](release/verify-download.md), [change log](../CHANGELOG.md), [support policy](release/lts-policy.md), [report a security problem](../SECURITY.md), [licenses](../COPYRIGHT.md)
 - Architecture decision records: [ADR 0001: Memory model (hybrid reference counting)](adr/0001-memory-model.md), [ADR 0002: Ownership with inferred borrowing](adr/0002-ownership-memory-model.md), [ADR 0003: The `capabilities` clause and values that need none](adr/0003-capabilities.md)
 
 ## What this tree contains

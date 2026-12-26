@@ -26,7 +26,7 @@ aic release lts --check
 
 ## Incident Classes
 
-- release integrity incident (checksum/provenance mismatch)
+- release integrity incident (checksum or attestation mismatch)
 - policy drift incident (missing documents for compatibility or support)
 - sandbox escape or policy bypass incident
 - migration regression incident

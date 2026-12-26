@@ -580,7 +580,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Packages | Works | Lockfile, checksums, offline cache, workspaces. | – |
 | Editor support | Works | LSP server (diagnostics, hover, definition, format). | – |
 | Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. The Windows runtime build is not green yet. | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
-| Release | Not yet | No tagged release or published binaries. SBOM, provenance, sandboxed run profiles and a reproducibility manifest exist. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
+| Release | Not yet | No tagged release or published binaries. The release workflow makes checksums, attestations that everybody can check ([page for users](docs/release/verify-download.md)), an SBOM and a reproducibility manifest. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
 | Self-host compiler (`compiler/aic`) | Frozen | The CLI uses the Rust compiler. The self-host compiler does not get new language features ([scope decision](docs/selfhost/scope-decision.md)). | – |
 
 ### REST + Async Support Matrix
@@ -888,6 +888,7 @@ Each diagnostic includes a stable code, severity, message, exact source spans, h
 ## Security, Support and Changes
 
 - [SECURITY.md](SECURITY.md): how to report a security problem in private
+- [Check and install a download](docs/release/verify-download.md): how you prove that a file of a release comes from this repository
 - [Support policy](docs/release/lts-policy.md): which version gets corrections, and on which systems
 - [CHANGELOG.md](CHANGELOG.md): what is in a release, and which changes break older programs
 

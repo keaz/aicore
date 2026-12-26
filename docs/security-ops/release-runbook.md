@@ -1,22 +1,16 @@
 # Release Runbook
 
-This runbook describes production release flow with reproducibility, signing, and verification.
+This runbook describes how a release is made and checked.
 
 ## Cross-Platform Pipeline
 
 Release matrix is defined in `.github/workflows/release.yml` and `docs/release/matrix.md`:
 
 - `linux-x64`
-- `macos-x64`
-- `windows-x64`
+- `macos-arm64`
+- `windows-x64` (not supported)
 
-Each target produces:
-
-- archive
-- SHA-256 checksum
-- reproducibility manifest
-- SBOM
-- provenance statement
+Each target produces an archive, a reproducibility manifest and an SBOM, with an attestation of GitHub for all three. One `SHA256SUMS` covers all targets.
 
 Self-host compiler bootstrap artifacts are checked separately from the source reproducibility manifest. Linux bootstrap normalization uses `strip --strip-all`; macOS bootstrap normalization uses `strip -S -x` and requires ad-hoc signed Mach-O outputs from the self-host materializer. The bootstrap report must also pass its resource budgets (`performance.ok == true`) for duration, artifact size, and child peak RSS. Release review additionally requires `target/selfhost-release/provenance.json`, which ties the canonical `aicore-selfhost-compiler-<platform>-<arch>` artifact to the source commit, stage0/stage1/stage2 checksums, parity report, stage-matrix report, performance reports, and reproducibility result.
 
@@ -37,36 +31,29 @@ aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhos
 
 Reproducibility manifests include source inputs and intentionally exclude local/generated paths such as `target`, `target-linux`, `.aic`, `.aic-cache`, `.aic-replay`, `.ci-local-bin`, `.vscode-test`, `dist`, `node_modules`, and local agent tooling (`.claude`, `.codex`, `graphify-out`).
 
-## Signing and Verification
+## Checks Before Publishing
 
-Create signed provenance:
+The workflow checks the files like a user before it publishes them. The steps, and a local run of them, are in `docs/release/matrix.md`. The commands for users are in `docs/release/verify-download.md`.
 
-```bash
-export AIC_SIGNING_KEY="replace-with-ci-secret"
-aic release provenance \
-  --artifact target/release/aic \
-  --sbom target/release/sbom.json \
-  --manifest target/release/repro-manifest.json \
-  --output target/release/provenance.json \
-  --key-env AIC_SIGNING_KEY \
-  --key-id release-ci
-```
+There is no key to keep or to change. The attestation uses a certificate that GitHub gives to the running workflow.
 
-Verify:
+The self-host compiler has its own check:
 
 ```bash
-aic release verify-provenance --provenance target/release/provenance.json --key-env AIC_SIGNING_KEY
 python3 scripts/selfhost/release_provenance.py verify --provenance target/selfhost-release/provenance.json
 ```
 
 ## Failure Response
 
-- checksum mismatch:
-  - rerun packaging and regenerate checksum file
-  - verify archive path and SHA file pair
-- provenance verification failure:
-  - validate `AIC_SIGNING_KEY` and `key_id`
-  - regenerate provenance from current artifact + manifest + sbom
+- checksum mismatch in `release-check`:
+  - do not publish the files; run the workflow again for the same tag
+- attestation failure in `release-check`:
+  - do not publish the files, and do not leave options of the command out
+  - compare the repository, the workflow and the tag in the message with the release
+  - when they are right, the file changed after the build: treat it as an [incident](incident-response.md)
+- a user reports that a check of a download fails:
+  - repeat the commands of `docs/release/verify-download.md` with a new download
+  - when they fail for you too, treat it as an [incident](incident-response.md)
 - self-host provenance failure:
   - rerun `make selfhost-bootstrap`
   - verify `performance.ok == true` and budget overrides are empty

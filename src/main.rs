@@ -62,10 +62,9 @@ use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, r
 use aicore::property_test_runner::run_property_tests_with_settings;
 use aicore::release_ops::{
     check_compatibility_policy, check_lts_policy, compatibility_policy,
-    effective_source_date_epoch, evaluate_selfhost_compiler_mode, generate_provenance,
-    generate_repro_manifest, generate_sbom, lts_policy, normalize_selfhost_mode, read_provenance,
-    read_repro_manifest, run_security_audit, verify_checksum_file, verify_provenance,
-    verify_repro_manifest, write_provenance, write_repro_manifest, write_sbom,
+    effective_source_date_epoch, evaluate_selfhost_compiler_mode, generate_repro_manifest,
+    generate_sbom, lts_policy, normalize_selfhost_mode, read_repro_manifest, run_security_audit,
+    verify_checksum_file, verify_repro_manifest, write_repro_manifest, write_sbom,
 };
 use aicore::sandbox::{load_policy as load_sandbox_policy, run_with_policy, SandboxProfile};
 use aicore::sarif::diagnostics_to_sarif;
@@ -860,28 +859,6 @@ enum ReleaseCommand {
         output: PathBuf,
         #[arg(long)]
         source_date_epoch: Option<u64>,
-    },
-    Provenance {
-        #[arg(long)]
-        artifact: PathBuf,
-        #[arg(long)]
-        sbom: PathBuf,
-        #[arg(long)]
-        manifest: Option<PathBuf>,
-        #[arg(short, long, default_value = "target/release/provenance.json")]
-        output: PathBuf,
-        #[arg(long, default_value = "AIC_SIGNING_KEY")]
-        key_env: String,
-        #[arg(long)]
-        key_id: Option<String>,
-    },
-    VerifyProvenance {
-        #[arg(long)]
-        provenance: PathBuf,
-        #[arg(long, default_value = "AIC_SIGNING_KEY")]
-        key_env: String,
-        #[arg(long)]
-        json: bool,
     },
     VerifyChecksum {
         #[arg(long)]
@@ -3421,49 +3398,6 @@ fn run_cli() -> anyhow::Result<i32> {
                 );
                 EXIT_OK
             }
-            ReleaseCommand::Provenance {
-                artifact,
-                sbom,
-                manifest,
-                output,
-                key_env,
-                key_id,
-            } => {
-                let key = read_signing_key(&key_env)?;
-                let provenance =
-                    generate_provenance(&artifact, &sbom, manifest.as_deref(), &key, key_id)?;
-                write_provenance(&output, &provenance)?;
-                println!(
-                    "generated provenance {} (artifact_sha256={})",
-                    output.display(),
-                    provenance.artifact_sha256
-                );
-                EXIT_OK
-            }
-            ReleaseCommand::VerifyProvenance {
-                provenance,
-                key_env,
-                json,
-            } => {
-                let statement = read_provenance(&provenance)?;
-                let key = read_signing_key(&key_env)?;
-                let errors = verify_provenance(&statement, &key)?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&errors)?);
-                } else if errors.is_empty() {
-                    println!("provenance verification: ok");
-                } else {
-                    eprintln!("provenance verification failed:");
-                    for error in &errors {
-                        eprintln!("  - {}", error);
-                    }
-                }
-                if errors.is_empty() {
-                    EXIT_OK
-                } else {
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-            }
             ReleaseCommand::VerifyChecksum {
                 artifact,
                 checksum,
@@ -5899,17 +5833,4 @@ fn host_build_target() -> Option<BuildTarget> {
 /// The project directory a `--project` or path argument selects.
 fn resolve_project_root(path: &Path) -> PathBuf {
     project_dir(&find_project_root(path)).to_path_buf()
-}
-
-fn read_signing_key(env_name: &str) -> anyhow::Result<String> {
-    let key = std::env::var(env_name).map_err(|_| {
-        anyhow::anyhow!(
-            "missing signing key in environment variable `{}`; set it before invoking release provenance commands",
-            env_name
-        )
-    })?;
-    if key.trim().is_empty() {
-        anyhow::bail!("environment variable `{}` is empty", env_name);
-    }
-    Ok(key)
 }

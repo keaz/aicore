@@ -11,7 +11,6 @@ use crate::ir::CURRENT_IR_SCHEMA_VERSION;
 
 pub const REPRO_MANIFEST_VERSION: u32 = 1;
 pub const SBOM_FORMAT: &str = "aicore-sbom-v1";
-pub const PROVENANCE_FORMAT: &str = "aicore-provenance-v1";
 pub const COMPATIBILITY_POLICY_VERSION: &str = "1.0";
 pub const LTS_POLICY_VERSION: &str = "2.0";
 pub const SELFHOST_MODE_FORMAT: &str = "aicore-selfhost-compiler-mode-v1";
@@ -49,22 +48,6 @@ pub struct SbomPackage {
     pub version: String,
     pub source: Option<String>,
     pub checksum: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProvenanceStatement {
-    pub format: String,
-    pub artifact_path: String,
-    pub artifact_sha256: String,
-    pub artifact_bytes: u64,
-    pub sbom_path: String,
-    pub sbom_sha256: String,
-    pub sbom_bytes: u64,
-    pub manifest_path: Option<String>,
-    pub manifest_sha256: Option<String>,
-    pub key_id: Option<String>,
-    pub algorithm: String,
-    pub signature: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,132 +303,6 @@ pub fn write_sbom(path: &Path, sbom: &SbomDocument) -> anyhow::Result<()> {
 pub fn read_sbom(path: &Path) -> anyhow::Result<SbomDocument> {
     let raw = fs::read_to_string(path)?;
     Ok(serde_json::from_str::<SbomDocument>(&raw)?)
-}
-
-pub fn generate_provenance(
-    artifact: &Path,
-    sbom: &Path,
-    manifest: Option<&Path>,
-    key: &str,
-    key_id: Option<String>,
-) -> anyhow::Result<ProvenanceStatement> {
-    let artifact_bytes = fs::read(artifact)?;
-    let sbom_bytes = fs::read(sbom)?;
-
-    let manifest_bytes = match manifest {
-        Some(path) => Some(fs::read(path)?),
-        None => None,
-    };
-
-    let artifact_sha256 = sha256_hex(&artifact_bytes);
-    let sbom_sha256 = sha256_hex(&sbom_bytes);
-    let manifest_sha256 = manifest_bytes.as_ref().map(|b| sha256_hex(b));
-
-    let artifact_path = io_path_string(artifact);
-    let sbom_path = io_path_string(sbom);
-    let manifest_path = manifest.map(io_path_string);
-
-    let payload = provenance_signing_payload(
-        &artifact_path,
-        &artifact_sha256,
-        artifact_bytes.len() as u64,
-        &sbom_path,
-        &sbom_sha256,
-        sbom_bytes.len() as u64,
-        manifest_path.as_deref(),
-        manifest_sha256.as_deref(),
-        key_id.as_deref(),
-    );
-
-    let signature = hmac_sha256_hex(key.as_bytes(), payload.as_bytes());
-
-    Ok(ProvenanceStatement {
-        format: PROVENANCE_FORMAT.to_string(),
-        artifact_path,
-        artifact_sha256,
-        artifact_bytes: artifact_bytes.len() as u64,
-        sbom_path,
-        sbom_sha256,
-        sbom_bytes: sbom_bytes.len() as u64,
-        manifest_path,
-        manifest_sha256,
-        key_id,
-        algorithm: "hmac-sha256".to_string(),
-        signature,
-    })
-}
-
-pub fn write_provenance(path: &Path, provenance: &ProvenanceStatement) -> anyhow::Result<()> {
-    write_json(path, provenance)
-}
-
-pub fn read_provenance(path: &Path) -> anyhow::Result<ProvenanceStatement> {
-    let raw = fs::read_to_string(path)?;
-    Ok(serde_json::from_str::<ProvenanceStatement>(&raw)?)
-}
-
-pub fn verify_provenance(
-    provenance: &ProvenanceStatement,
-    key: &str,
-) -> anyhow::Result<Vec<String>> {
-    let mut errors = Vec::new();
-
-    if provenance.algorithm != "hmac-sha256" {
-        errors.push(format!(
-            "unsupported signature algorithm: {}",
-            provenance.algorithm
-        ));
-        return Ok(errors);
-    }
-
-    let artifact_bytes = fs::read(&provenance.artifact_path)?;
-    let sbom_bytes = fs::read(&provenance.sbom_path)?;
-
-    let artifact_sha = sha256_hex(&artifact_bytes);
-    if artifact_sha != provenance.artifact_sha256 {
-        errors.push(format!(
-            "artifact hash mismatch: expected {} got {}",
-            provenance.artifact_sha256, artifact_sha
-        ));
-    }
-
-    let sbom_sha = sha256_hex(&sbom_bytes);
-    if sbom_sha != provenance.sbom_sha256 {
-        errors.push(format!(
-            "sbom hash mismatch: expected {} got {}",
-            provenance.sbom_sha256, sbom_sha
-        ));
-    }
-
-    let manifest_sha_actual = match &provenance.manifest_path {
-        Some(path) => Some(sha256_hex(&fs::read(path)?)),
-        None => None,
-    };
-
-    if manifest_sha_actual != provenance.manifest_sha256 {
-        errors.push(format!(
-            "manifest hash mismatch: expected {:?} got {:?}",
-            provenance.manifest_sha256, manifest_sha_actual
-        ));
-    }
-
-    let payload = provenance_signing_payload(
-        &provenance.artifact_path,
-        &provenance.artifact_sha256,
-        provenance.artifact_bytes,
-        &provenance.sbom_path,
-        &provenance.sbom_sha256,
-        provenance.sbom_bytes,
-        provenance.manifest_path.as_deref(),
-        provenance.manifest_sha256.as_deref(),
-        provenance.key_id.as_deref(),
-    );
-    let expected_sig = hmac_sha256_hex(key.as_bytes(), payload.as_bytes());
-    if expected_sig != provenance.signature {
-        errors.push("signature mismatch".to_string());
-    }
-
-    Ok(errors)
 }
 
 pub fn verify_checksum_file(artifact: &Path, checksum_file: &Path) -> anyhow::Result<Vec<String>> {
@@ -1158,32 +1015,6 @@ fn audit_workflows(root: &Path) -> anyhow::Result<SecurityAuditCheck> {
     }
 }
 
-fn provenance_signing_payload(
-    artifact_path: &str,
-    artifact_sha256: &str,
-    artifact_bytes: u64,
-    sbom_path: &str,
-    sbom_sha256: &str,
-    sbom_bytes: u64,
-    manifest_path: Option<&str>,
-    manifest_sha256: Option<&str>,
-    key_id: Option<&str>,
-) -> String {
-    format!(
-        "format={format}\nartifact_path={artifact_path}\nartifact_sha256={artifact_sha256}\nartifact_bytes={artifact_bytes}\nsbom_path={sbom_path}\nsbom_sha256={sbom_sha256}\nsbom_bytes={sbom_bytes}\nmanifest_path={manifest_path}\nmanifest_sha256={manifest_sha256}\nkey_id={key_id}\n",
-        format = PROVENANCE_FORMAT,
-        artifact_path = artifact_path,
-        artifact_sha256 = artifact_sha256,
-        artifact_bytes = artifact_bytes,
-        sbom_path = sbom_path,
-        sbom_sha256 = sbom_sha256,
-        sbom_bytes = sbom_bytes,
-        manifest_path = manifest_path.unwrap_or(""),
-        manifest_sha256 = manifest_sha256.unwrap_or(""),
-        key_id = key_id.unwrap_or(""),
-    )
-}
-
 fn collect_files(root: &Path) -> anyhow::Result<Vec<ReproFileEntry>> {
     let mut out = Vec::new();
 
@@ -1389,10 +1220,6 @@ fn stable_path_key(path: &Path) -> String {
         key.push_str(&part);
     }
     key
-}
-
-fn io_path_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
 }
 
 fn scan_for_unsafe_keyword(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
@@ -1632,36 +1459,6 @@ fn collect_rs_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
-    // RFC 2104 HMAC-SHA256 with block size 64.
-    let mut normalized_key = [0u8; 64];
-    if key.len() > 64 {
-        let mut hashed = Sha256::new();
-        hashed.update(key);
-        let digest = hashed.finalize();
-        normalized_key[..digest.len()].copy_from_slice(&digest);
-    } else {
-        normalized_key[..key.len()].copy_from_slice(key);
-    }
-
-    let mut o_key_pad = vec![0u8; 64];
-    let mut i_key_pad = vec![0u8; 64];
-    for (idx, key_byte) in normalized_key.iter().copied().enumerate() {
-        o_key_pad[idx] = key_byte ^ 0x5c;
-        i_key_pad[idx] = key_byte ^ 0x36;
-    }
-
-    let mut inner = Sha256::new();
-    inner.update(&i_key_pad);
-    inner.update(data);
-    let inner_digest = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(&o_key_pad);
-    outer.update(inner_digest);
-    format!("{:x}", outer.finalize())
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1691,9 +1488,9 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        check_compatibility_policy, check_lts_policy, compatibility_policy, generate_provenance,
+        check_compatibility_policy, check_lts_policy, compatibility_policy,
         generate_repro_manifest, has_unsafe_keyword, lts_policy, read_lockfile_packages,
-        verify_checksum_file, verify_provenance, write_provenance,
+        verify_checksum_file,
     };
 
     #[test]
@@ -1754,29 +1551,6 @@ version = "1.0.0"
         assert_eq!(pkgs.len(), 2);
         assert_eq!(pkgs[0].name, "anyhow");
         assert_eq!(pkgs[1].name, "serde");
-    }
-
-    #[test]
-    fn provenance_sign_and_verify_roundtrip() {
-        let dir = tempdir().expect("tempdir");
-        let root = dir.path();
-
-        let artifact = root.join("artifact.bin");
-        let sbom = root.join("sbom.json");
-        fs::write(&artifact, b"artifact-bytes").expect("artifact");
-        fs::write(&sbom, b"{\"format\":\"x\"}").expect("sbom");
-
-        let statement = generate_provenance(&artifact, &sbom, None, "secret", Some("k1".into()))
-            .expect("provenance");
-        let path = root.join("provenance.json");
-        write_provenance(&path, &statement).expect("write provenance");
-
-        let errors = verify_provenance(&statement, "secret").expect("verify");
-        assert!(errors.is_empty(), "errors={errors:#?}");
-
-        fs::write(&artifact, b"tampered").expect("tamper artifact");
-        let errors = verify_provenance(&statement, "secret").expect("verify");
-        assert!(!errors.is_empty());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Local Machine Setup
 
-This guide shows how to set up `aic` on a local development machine.
+This guide shows how to build `aic` from the source on a local development machine. For the finished program of a release, see [Check And Install A Download](release/verify-download.md).
 
 ## 1. Prerequisites
 

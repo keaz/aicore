@@ -376,20 +376,14 @@ fn build_compiler_source_default_blocks_missing_evidence_without_fallback() {
 }
 
 #[test]
-fn release_sbom_and_provenance_verification_flow() {
+fn release_sbom_command_writes_the_list_of_packages() {
     let dir = tempdir().expect("tempdir");
     let root = repo_root();
 
     let sbom = dir.path().join("sbom.json");
-    let artifact = dir.path().join("artifact.bin");
-    let provenance = dir.path().join("provenance.json");
-
-    fs::write(&artifact, b"artifact-payload").expect("write artifact");
 
     let root_str = root.to_string_lossy().to_string();
     let sbom_str = sbom.to_string_lossy().to_string();
-    let artifact_str = artifact.to_string_lossy().to_string();
-    let provenance_str = provenance.to_string_lossy().to_string();
 
     let sbom_cmd = run_aic(&[
         "release",
@@ -403,60 +397,18 @@ fn release_sbom_and_provenance_verification_flow() {
     ]);
     assert_eq!(sbom_cmd.status.code(), Some(0));
 
-    let provenance_cmd = run_aic_with_env(
-        &[
-            "release",
-            "provenance",
-            "--artifact",
-            &artifact_str,
-            "--sbom",
-            &sbom_str,
-            "--output",
-            &provenance_str,
-            "--key-env",
-            "AIC_SIGNING_KEY",
-            "--key-id",
-            "ci-test",
-        ],
-        "AIC_SIGNING_KEY",
-        "integration-test-key",
-    );
-    assert_eq!(provenance_cmd.status.code(), Some(0));
+    let document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&sbom).expect("read sbom")).expect("sbom json");
+    assert_eq!(document["format"], "aicore-sbom-v1");
+}
 
-    let verify_ok = run_aic_with_env(
-        &[
-            "release",
-            "verify-provenance",
-            "--provenance",
-            &provenance_str,
-            "--key-env",
-            "AIC_SIGNING_KEY",
-        ],
-        "AIC_SIGNING_KEY",
-        "integration-test-key",
-    );
-    assert_eq!(verify_ok.status.code(), Some(0));
-
-    fs::write(&artifact, b"tampered-payload").expect("tamper artifact");
-
-    let verify_fail = run_aic_with_env(
-        &[
-            "release",
-            "verify-provenance",
-            "--provenance",
-            &provenance_str,
-            "--key-env",
-            "AIC_SIGNING_KEY",
-            "--json",
-        ],
-        "AIC_SIGNING_KEY",
-        "integration-test-key",
-    );
-    assert_eq!(verify_fail.status.code(), Some(1));
-    let failures: serde_json::Value =
-        serde_json::from_slice(&verify_fail.stdout).expect("parse verification json");
-    assert!(failures.is_array());
-    assert!(!failures.as_array().expect("array").is_empty());
+/// A signature with a shared secret proves nothing to a user (#561).
+#[test]
+fn release_has_no_command_for_a_signature_with_a_shared_secret() {
+    for command in ["provenance", "verify-provenance"] {
+        let out = run_aic(&["release", command, "--help"]);
+        assert_eq!(out.status.code(), Some(2), "{command}");
+    }
 }
 
 #[test]
@@ -538,11 +490,9 @@ fn release_workflow_declares_cross_platform_matrix_and_verification_steps() {
         "ubuntu-latest",
         "macos-latest",
         "windows-latest",
-        "Smoke test binary (Unix)",
-        "Smoke test binary (Windows)",
-        "Verify archive checksum (Unix)",
-        "Verify archive checksum (Windows)",
-        "Verify provenance signature",
+        "scripts/release/release_files.py pack",
+        "actions/attest@",
+        "scripts/release/check_download.sh release",
         "Release Self-Host Bootstrap",
         "make selfhost-bootstrap",
         "make selfhost-release-provenance",
@@ -550,7 +500,6 @@ fn release_workflow_declares_cross_platform_matrix_and_verification_steps() {
         "make selfhost-default-mode-check",
         "make selfhost-default-build-check",
         "release lts --check",
-        "release-metadata.md",
     ] {
         assert!(
             workflow.contains(token),

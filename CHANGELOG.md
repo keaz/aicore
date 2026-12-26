@@ -12,6 +12,7 @@ The first release. The version, the date and the list of downloads are added whe
 - A language with types without `null`, traits, pattern matching, contracts, effects and capabilities, and memory that is freed without a garbage collector. The [status matrix](README.md#status) says what works and what is missing.
 - A standard library that `aic` writes to a folder of the user: `aic setup`
 - Packages in folders, with a lock file
+- Downloads that everybody can check with public information: [check and install a download](docs/release/verify-download.md)
 
 ### Known limits
 
@@ -22,7 +23,7 @@ The first release. The version, the date and the list of downloads are added whe
 
 ### Changes that break older programs
 
-There is no release before this one. "Older" means a program for a compiler that somebody built from `main` before October 2026. `aic check` reports each change of the language with the code in the table. `aic diag apply-fixes` and `aic migrate` correct a part of them.
+There is no release before this one. "Older" means a program for a compiler that somebody built from `main` earlier. `aic check` reports each change of the language with the code in the table. `aic diag apply-fixes` and `aic migrate` correct a part of them.
 
 **Language**
 
@@ -56,6 +57,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | Change | What to do |
 |---|---|
 | `aic web-gen` is gone. | See the attributes above. |
+| `aic release provenance` and `aic release verify-provenance` are gone. Only a person with the secret could check their signature. | [Check a download](docs/release/verify-download.md) with public information. |
 | An installed `aic` uses its own copy of the standard library, and not a `std` folder of the project. | `aic setup` after each update |
 | `aic build` and `aic test` write their files into `.aic/` and `.aic-cache/`, and not next to the source. | Remove old `build.json` and `test_results.json` files. |
 | A line of `aic.toml` that `aic` cannot use is an error (`E2128`), and a name that `aic` does not know is a warning (`E2129`). | The message names the line. |
