@@ -57,11 +57,20 @@ impl Package {
 }
 
 fn costs_of(file: &Path, artifact: ArtifactKind, is_wasm: bool) -> Summaries {
+    costs_with_link(file, artifact, is_wasm, &LinkOptions::default())
+}
+
+fn costs_with_link(
+    file: &Path,
+    artifact: ArtifactKind,
+    is_wasm: bool,
+    link: &LinkOptions,
+) -> Summaries {
     let front = run_frontend(file).expect("read the program");
     assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
     let settings = Settings {
         artifact,
-        link: &LinkOptions::default(),
+        link,
         is_wasm,
     };
     let summaries = analyze(&front, &settings).expect("generate the code");
@@ -278,6 +287,61 @@ fn a_function_value_in_a_module_without_main_is_unknown() {
     );
 }
 
+/// The C code can hand any function over, although the program has a `main`.
+#[test]
+fn a_function_value_from_c_code_in_a_program_is_unknown() {
+    let source = FUNCTION_VALUES.replace("fn twice", "pub fn twice");
+    let package = Package::new(&[("main.aic", &source)]);
+    // The compiler looks for the names of its functions in the object files.
+    let costs = |name: &str, content: &str| {
+        let object = package.folder.path().join(name);
+        fs::write(&object, content).expect("write the object file");
+        let link = LinkOptions {
+            objects: vec![object],
+            ..LinkOptions::default()
+        };
+        costs_with_link(&package.main(), ArtifactKind::Exe, false, &link)
+    };
+    let called = costs("caller.o", "\0_aic_twice\0");
+    assert!(unknown(&called, "twice", CrossThread).contains(&Unknown::FunctionValue));
+    let not_called = costs("other.o", "\0_other\0");
+    assert!(is_absent(&not_called, "twice", CrossThread));
+}
+
+/// A search that stops takes all functions with the type.
+#[test]
+fn a_limit_of_the_search_never_hides_a_cost() {
+    let count = 100;
+    let mut source = String::from(
+        "import std.string;\n\nfn text(x: Int) -> Int { f\"{x}\".len() }\nfn plain(x: Int) -> Int { x }\n\
+         fn apply(f: Fn(Int) -> Int) -> Int { f(1) }\n",
+    );
+    for (name, last) in [("t", "text"), ("p", "plain")] {
+        for n in 0..count {
+            source.push_str(&format!(
+                "fn {name}{n}() -> Fn(Int) -> Int {{ {name}{}() }}\n",
+                n + 1
+            ));
+        }
+        source.push_str(&format!(
+            "fn {name}{count}() -> Fn(Int) -> Int {{ {last} }}\n"
+        ));
+    }
+    source.push_str(&format!(
+        "fn near() -> Int {{ apply(p{0}()) }}\nfn far() -> Int {{ apply(t0()) }}\n\
+         fn far_and_plain() -> Int {{ apply(p0()) }}\n\
+         fn main() -> Int {{ near() + far() + far_and_plain() }}\n",
+        count - 1
+    ));
+    let summaries = costs(&source);
+    assert!(is_absent(&summaries, "near", Copy));
+    for function in ["far", "far_and_plain"] {
+        let witness = possible(&summaries, function, Copy);
+        let last = witness.steps.last().expect("a step");
+        assert_eq!(last.source.function, "text", "{function}");
+    }
+}
+
 const FOREIGN: &str = r#"extern "C" fn labs(x: Int) -> Int effects { };
 
 fn distance(x: Int) -> Int { unsafe { labs(x) } }
@@ -333,6 +397,63 @@ fn main() -> Int { both() }
     let witness = possible(&summaries, "describe", Allocate);
     let last = witness.steps.last().expect("a step");
     assert_eq!(last.source.function, "Round::name");
+}
+
+/// The frame of an `async fn` keeps the function that it waits for.
+#[test]
+fn an_await_costs_what_the_awaited_function_does() {
+    let summaries = costs(
+        r#"import std.string;
+
+async fn count(n: Int) -> Int { n + 1 }
+async fn label(n: Int) -> Int { f"{n}".len() }
+
+async fn counts(n: Int) -> Int {
+    let first = count(n);
+    let second = await count(n);
+    await first + second
+}
+async fn labels(n: Int) -> Int { await count(n) + await label(n) }
+
+async fn main() -> Int { await counts(1) + await labels(2) }
+"#,
+    );
+    assert!(is_absent(&summaries, "counts", Copy));
+    for function in ["labels", "main"] {
+        let witness = possible(&summaries, function, Copy);
+        let last = witness.steps.last().expect("a step");
+        assert_eq!(last.source.function, "label", "{function}");
+    }
+}
+
+#[test]
+fn the_example_says_which_functions_ask_for_memory() {
+    let folder = Path::new("examples/core/costs_of_calls/src");
+    let summaries = costs_of(&folder.join("main.aic"), ArtifactKind::Exe, false);
+    let mut count = 0;
+    for file in ["main.aic", "text/label.aic"] {
+        let text = fs::read_to_string(folder.join(file)).expect("read the example");
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            let Some(expected) = line.strip_prefix("// Asks for memory: ") else {
+                continue;
+            };
+            let head = lines.next().expect("a function");
+            let head = head.trim_start_matches("pub ").trim_start_matches("fn ");
+            let function = head.split('(').next().expect("a name");
+            let found = match answer(&summaries, function, Allocate) {
+                Answer::Absent => "no.".to_string(),
+                Answer::Possible(witness) => {
+                    let last = witness.steps.last().expect("a step");
+                    format!("yes, in `{}`.", last.source.function)
+                }
+                Answer::Unknown(reasons) => format!("{reasons:?}"),
+            };
+            assert_eq!(found, expected, "`{function}` in {file}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 9);
 }
 
 /// The unit is one instance of a generic function.

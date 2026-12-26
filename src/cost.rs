@@ -12,6 +12,8 @@ pub mod runtime;
 pub mod summary;
 pub mod values;
 
+use std::sync::OnceLock;
+
 use crate::codegen::{
     emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, LinkOptions,
 };
@@ -58,6 +60,9 @@ pub struct Settings<'a> {
     pub is_wasm: bool,
 }
 
+/// The source of the runtime is a part of the compiler, so it stays the same.
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+
 /// The costs of each function of the program, and of those of its package that nothing
 /// calls. The program must have no errors.
 pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries, Vec<Diagnostic>> {
@@ -71,14 +76,20 @@ pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries,
     let text =
         emit_llvm_with_resolution_and_options(&lowered, resolution, &front.file, options)?.llvm_ir;
     let module = Module::read(&text);
-    // Without `main`, other code calls the functions of the package.
-    let is_whole =
-        settings.artifact == ArtifactKind::Exe && front.resolution.entry_main().is_some();
+    // Without `main`, other code calls the functions of the package. C code in an
+    // executable calls those that count as exported.
+    let is_whole = settings.artifact == ArtifactKind::Exe
+        && front.resolution.entry_main().is_some()
+        && lowered.ownership.exported.is_empty();
+    let of_host;
     let runtime = match settings.is_wasm {
-        true => Runtime::of_host(),
-        false => Runtime::read(),
+        true => {
+            of_host = Runtime::of_host();
+            &of_host
+        }
+        false => RUNTIME.get_or_init(Runtime::read),
     };
     Ok(Summaries::new(Trace::read(
-        &module, &text, &runtime, is_whole,
+        &module, &text, runtime, is_whole,
     )))
 }

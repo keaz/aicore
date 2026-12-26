@@ -1453,14 +1453,19 @@ User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules 
 
 Verification: the tests from `a_parameter_is_borrowed_unless_the_body_keeps_it` on in `tests/ownership_tests.rs` (one for each rule), `check_report_shares_*` in `tests/e7_cli_tests.rs`, and `examples/core/ownership_shares.aic`, whose report `make examples-check` compares with `examples/core/ownership_shares.report.txt`.
 
-## Cost Model (COST-T1)
+## Cost Model (COST-T1, COST-T2)
 
-The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](adr/0004-cost-model.md). Only tests use the trace so far; the compiler has no part of it.
+The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](adr/0004-cost-model.md). `aicore::cost::analyze` (`src/cost.rs`) gives the answers for each function, together with everything that it calls. No command shows them yet.
 
-- **`tests/cost_model/llvm.rs`** reads the text for LLVM: the functions, their blocks with calls, and the debug information. A place is the line and the byte column of `!dbg`.
-- **`tests/cost_model/runtime.rs`** reads the C source of the runtime. `PRIMITIVES` names the functions in which an operation happens; all others get what they call. When you add a function that changes the count of a block or of a handle, `the_tables_for_the_runtime_are_up_to_date` fails until a table has it. A function that allocates for the runtime itself goes into `BOOKKEEPING`, and counts as `allocate` too. A new function of the C library is `unknown` until `WITHOUT_MEMORY` has it: add it there only when it never asks for heap memory on macOS and on Linux. A call through a pointer is `unknown`, except for the names in `FOLLOWED`, for which the trace finds the function in the generated code.
-- **`tests/cost_model/trace.rs`** joins both. `Trace::read` gives an event for each call in the code of a source function, with the costs of the helpers that the compiler wrote (`aic_mem_*`, `aic_json_*`, ...). A new kind of generated function without a place needs an origin in `synthetic_origin`, or `Trace::problems` lists it.
-- **`Sites`** has the expressions, statements and blocks of the program. An operation at a place without one of them is an error.
+- **`src/cost/llvm.rs`** reads the text for LLVM: the functions, their blocks with calls, and the debug information. A place is the line and the byte column of `!dbg`.
+- **`src/cost/runtime.rs`** reads the C source of the runtime. `PRIMITIVES` names the functions in which an operation happens; all others get what they call. When you add a function that changes the count of a block or of a handle, `the_tables_for_the_runtime_are_up_to_date` fails until a table has it. A function that allocates for the runtime itself goes into `BOOKKEEPING`, and counts as `allocate` too. A new function of the C library is `unknown` until `WITHOUT_MEMORY` has it: add it there only when it never asks for heap memory on macOS and on Linux. A call through a pointer is `unknown`, except for the names in `FOLLOWED`; a new name there also needs an entry in the tables of `calls.rs`.
+- **`src/cost/values.rs`** follows the address of a function back to the code that made it: through structs, local variables, the frame of an `async fn` and the results of functions. What it cannot follow is open, and then all functions with this type count. That is right, but it says too much, so look here when generated code hands a function over in a new way.
+- **`src/cost/calls.rs`** says what each call can run, and which functions in its parameters a function calls (`Callback`).
+- **`src/cost/events.rs`** joins them. `Trace::read` gives an event for each call in the code of a source function, with the costs of the helpers that the compiler wrote (`aic_mem_*`, `aic_json_*`, ...). A new kind of generated function without a place needs an origin in `synthetic_origin`, or `Trace::problems` lists it.
+- **`src/cost/summary.rs`** has the costs over all calls: `Summaries::answer` with the witness, and `costs` with all operations and reasons. A function has two parts there: what a caller with known arguments runs, and the function with each value that its parameters can have.
+- **`Sites`** (`tests/cost_model/trace.rs`) has the expressions, statements and blocks of the program. An operation at a place without one of them is an error.
+
+`tests/cost_calls_tests.rs` tests the costs over calls. It also checks the comments "Asks for memory" in `examples/core/costs_of_calls/`.
 
 When a change of the generated code is on purpose, write the expected files again with `AIC_BLESS=1 cargo test --test cost_model_tests` and read the difference: a new `allocate`, `copy` or `retain` is a cost for each program. The numbers of the ADR come from `cargo test --test cost_model_tests -- --ignored --nocapture`.
 

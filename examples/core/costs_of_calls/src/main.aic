@@ -1,0 +1,60 @@
+module costs_of_calls.main;
+
+import std.io;
+import std.string;
+import text.label;
+
+// A function costs what its own code does, and what all functions do that it can
+// call. The lines about memory here are checked: see `tests/cost_calls_tests.rs` and
+// ADR 0004.
+
+// This function hides its cost: the text is made in another module, two calls away.
+//
+// Asks for memory: yes, in `of`.
+fn padding(number: Int) -> Int {
+    10 - label.width(number)
+}
+
+// The caller has the text already, and this function only reads it.
+//
+// Asks for memory: no.
+fn padding_of(text: String) -> Int {
+    10 - label.width_of(text)
+}
+
+fn twice(change: Fn(Int) -> Int, number: Int) -> Int {
+    change(change(number))
+}
+
+// `twice` costs what the function does that it gets.
+//
+// Asks for memory: no.
+fn plus_two(number: Int) -> Int {
+    twice(|n: Int| -> Int { n + 1 }, number)
+}
+
+// Asks for memory: yes, in `of`.
+fn widths(number: Int) -> Int {
+    twice(label.width, number)
+}
+
+// Functions that call each other have the costs of all of them.
+//
+// Asks for memory: no.
+fn is_even(number: Int) -> Bool {
+    if number == 0 { true } else { is_odd(number - 1) }
+}
+
+// Asks for memory: no.
+fn is_odd(number: Int) -> Bool {
+    if number == 0 { false } else { is_even(number - 1) }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let text = label.of(7);
+    println_bool(padding(7) == padding_of(text));
+    println_bool(is_even(padding(7)));
+    println_int(plus_two(40));
+    println_int(widths(12345));
+    0
+}

@@ -1,0 +1,18 @@
+module text.label;
+
+import std.string;
+
+// Asks for memory: yes, in `of`.
+pub fn of(number: Int) -> String {
+    f"no. {number}"
+}
+
+// Asks for memory: yes, in `of`.
+pub fn width(number: Int) -> Int {
+    of(number).len()
+}
+
+// Asks for memory: no.
+pub fn width_of(label: String) -> Int {
+    label.len()
+}

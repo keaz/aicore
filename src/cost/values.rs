@@ -185,7 +185,7 @@ impl<'a> Search<'_, 'a> {
             return Origins::default();
         }
         if !value.starts_with('%') {
-            return self.constant(value, parts);
+            return self.constant(value, parts, depth);
         }
         if !self.seen.insert((value.to_string(), parts.to_vec())) {
             // On another way to the same value, that way has the result.
@@ -206,7 +206,16 @@ impl<'a> Search<'_, 'a> {
         self.definition(definition, parts, depth + 1)
     }
 
-    fn constant(&self, value: &str, parts: &[Part]) -> Origins {
+    fn constant(&mut self, value: &str, parts: &[Part], depth: usize) -> Origins {
+        let fields = value
+            .strip_prefix('{')
+            .and_then(|value| value.strip_suffix('}'));
+        if let (Some(fields), [Part::Field(at), parts @ ..]) = (fields, parts) {
+            return match operands(fields).get(*at) {
+                Some(field) => self.value(split_type(field).1, parts, depth + 1),
+                None => Origins::open(),
+            };
+        }
         // `@f`, or `bitcast (.. @f to i8*)` for a function or for a table.
         let names = super::llvm::names(value);
         let [name] = names.as_slice() else {
@@ -335,8 +344,14 @@ impl<'a> Search<'_, 'a> {
         let Some(definition) = self.code.definitions.get(address).copied() else {
             return Origins::open();
         };
-        if definition.starts_with("alloca ") {
+        if definition.starts_with("alloca ") || self.is_in_frame(address) {
             return self.variable(address, parts, depth);
+        }
+        if let Some((slot, ty)) = pointer_cast(definition) {
+            return match self.is_in_frame(slot) {
+                true => self.slot(slot, ty, parts, depth),
+                false => Origins::open(),
+            };
         }
         let Some((base, index)) = field_address(definition) else {
             return Origins::open();
@@ -390,6 +405,55 @@ impl<'a> Search<'_, 'a> {
         origins
     }
 
+    /// Everything that an `async fn` writes with the type `ty` to a slot of its frame,
+    /// which it uses for one value after the other. The slot is open when its address goes
+    /// somewhere else, or when it also gets a value of another type.
+    fn slot(&mut self, slot: &str, ty: &str, parts: &[Part], depth: usize) -> Origins {
+        let mut origins = Origins::default();
+        for line in self.code.uses.get(slot).cloned().unwrap_or_default() {
+            let cast = line.split_once(" = ").and_then(|(result, instruction)| {
+                let (_, other) = pointer_cast(instruction)?;
+                Some((result, other))
+            });
+            match cast {
+                Some((result, other)) if other == ty => {
+                    origins.add(self.variable(result, parts, depth + 1));
+                }
+                _ => return Origins::open(),
+            }
+        }
+        origins
+    }
+
+    /// Whether `address` is a part of the frame of this `async fn`. Between two calls of
+    /// the function its values stay there, and no other code writes to it. So such a part
+    /// is like a local variable, when only one instruction makes its address.
+    fn is_in_frame(&self, address: &str) -> bool {
+        let field = |name: &str| field_address(self.code.definitions.get(name)?);
+        let mut address = address;
+        while let Some((base, part @ Part::Field(_))) = field(address) {
+            let uses = self.code.uses.get(base).into_iter().flatten();
+            let mut fields = uses.map(|line| {
+                let (_, instruction) = line.split_once(" = ")?;
+                Some(field_address(instruction)?.1)
+            });
+            if !fields.clone().all(|field| field.is_some())
+                || fields.by_ref().filter(|field| *field == Some(part)).count() != 1
+            {
+                return false;
+            }
+            address = base;
+        }
+        let of_frame = self.code.definitions.get(address);
+        let is_frame = of_frame.is_some_and(|definition| {
+            let raw = self.function.parameters.first();
+            let cast = definition.strip_prefix("bitcast i8* ");
+            let from = cast.and_then(|rest| rest.split(" to ").next());
+            from.is_some() && from == raw.map(String::as_str)
+        });
+        is_frame && self.name.starts_with("__aic_async_poll_")
+    }
+
     /// Whether the function only loads from `address` and stores to it.
     fn is_only_a_place(&self, address: &str) -> bool {
         let uses = self.code.uses.get(address);
@@ -422,6 +486,13 @@ fn field_address(definition: &str) -> Option<(&str, Part)> {
         ["i8*", base, at] => Some((split_type(base).1, Part::Entry(index(at)?))),
         _ => None,
     }
+}
+
+/// `bitcast T* %slot to U*`: the address, and the type `U*`.
+fn pointer_cast(definition: &str) -> Option<(&str, &str)> {
+    let (from, to) = definition.strip_prefix("bitcast ")?.rsplit_once(" to ")?;
+    let (ty, address) = split_type(from);
+    (ty.ends_with('*') && to.ends_with('*')).then_some((address, to))
 }
 
 /// The values that an instruction names.

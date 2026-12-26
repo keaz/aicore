@@ -1,6 +1,6 @@
 # ADR 0004: The cost model: operations, places and three answers
 
-- Status: accepted (2026-12-26). Implemented: the trace in the tests. [#577] and the issues after it bring the answers into the tools.
+- Status: accepted (2026-12-26). Implemented: the model, the trace of a program, and the costs of a function together with its calls (`src/cost.rs`). No command shows them yet: [#578] and [#579] bring the answers into the tools.
 - Date: 2026-12-26
 - Applies to: the Rust reference compiler (`src/`), its runtime (`src/codegen/runtime/`) and `std/`. The self-host compiler is frozen and out of scope.
 - Builds on: [ADR 0002](0002-ownership-memory-model.md) (borrow, take, share)
@@ -156,8 +156,40 @@ The model reads the code that the compiler gives to LLVM. LLVM can remove an ope
 | Whether a `reallocate` keeps its address, and how large a block really is | the allocator. The model does not say it. |
 | What a function of the C library, of the system or of OpenSSL does inside | nobody reads it. A short list names those that never ask for heap memory, such as `strlen`, `memcpy`, `read`, `write` and `clock_gettime`. Each other function is `unknown` (`library`), also `fwrite`, which makes the buffer of its stream. |
 
-The C source is read when the compiler is built or in a test, and never on the computer of the user. So the answers stay
-the same with a runtime that is compiled in advance ([#566]).
+The C source is a part of the compiler, and the analysis reads it there. It never looks for a C compiler or a file on the
+computer of the user. So the answers stay the same with a runtime that is compiled in advance ([#566]).
+
+### 7. The costs of a function are those of everything that it can run
+
+`aicore::cost::analyze` is the one analysis for the checker, the builds and the reports ([#577]). It reads the code that
+the compiler gives to LLVM, so it has the drops, the glue and the frames that no source line shows, and it needs no
+second list of operations. It gives an answer for each function of the package, also for one that nothing calls.
+
+What a call can run:
+
+| Call | Functions that count |
+|---|---|
+| A function by its name | This function. |
+| A function in a parameter, such as `f` in `apply(f, x)` | For a caller of `apply`: the functions that the caller hands over. For `apply` alone: each function with this type whose address the program has. |
+| Another function value, or a method of a `dyn` value | The functions that the value can have, when the code that makes it is in reach: the same function, a function that returns it, or a caller. Otherwise each one with this type. |
+| The routine of a block, when a value goes away or gets another owner | The routine that the code names. When only the block knows it, each routine of this kind in the program. |
+
+- A library, a program without `main`, and an executable whose C code calls functions of the package can get function
+  values and blocks from code that the compiler does not see. There `function_value` and `contents` stay as reasons for
+  `unknown`, together with the functions that are known.
+- The search for a function value stops after 60 levels or 2,000 steps. Then each function with this type counts. So the
+  limit can add an operation, and it never takes one away.
+- `possible` for `apply` alone can come from a function in another part of the program that has the same type. The witness
+  names it.
+- Functions that call each other have the costs of all of them. The search visits each function once for each operation,
+  so it always ends.
+
+The **witness** is a shortest list of calls from the function to a place that does the operation. The same program always
+gives the same list. A list longer than 32 calls shows the first 31 and the last one, and says how many are left out.
+
+Nothing is kept from one run to the next. Each run reads the whole program again, so a change in one function reaches all
+of its callers, also those in other modules. [What the analysis takes](#what-the-analysis-takes) has the times. `aic check`
+runs it only when a report or an attribute asks for it.
 
 ## What this means for the next tasks
 
@@ -180,14 +212,18 @@ the same with a runtime that is compiled in advance ([#566]).
 
 ## How the model is tested
 
-`tests/cost_model_tests.rs` reads the code that the compiler gives to LLVM and the C source of the runtime. Nothing in
-the compiler changes for it, and no build has a trace in it.
+`tests/cost_model_tests.rs` reads the code that the compiler gives to LLVM and the C source of the runtime. No build has a
+trace in it.
 
 - `tests/cost_model/cases/` has eleven programs, each with the expected decisions and operations at each place.
 - A call that does work and has no place and no origin of the table above is an error of the test. So is an expected file
   that stays the same without one of the calls, and a function of the runtime that changes a count and is in no table.
 - `an_allocation_that_c_code_hides_is_never_absent` hides requests for memory in C code: behind helpers, macros, tables and
   pointers, in a function of the library, and in one that is missing.
+- `tests/cost_calls_tests.rs` has the calls: other modules, recursion, function values, `dyn` values, C functions,
+  libraries and `wasm32`. It compares the search with a second way to the same result, which joins the calls again and
+  again until nothing changes. It also runs a program with `-O0` and `-O2` and counts its requests for memory: a function
+  whose answer is `absent` adds none.
 - `cargo test --test cost_model_tests -- --ignored --nocapture` compares the shares with the code of all examples.
 
 ## What the comparison shows
@@ -230,6 +266,24 @@ Two differences of the plan (3.9) have an explanation now. The three results of 
 were copied out of a temporary got a `retain` that no share explained. Commit `d9e15e4b` removed it, and the case
 `json_temporaries` keeps it that way. In `std`, 111 shares stood against 81 in the code: the instances of generic
 functions with a plain type share nothing, as the case `generic_values` shows with `Int` and `String`.
+
+## What the analysis takes
+
+Measured with a release build of `aic` on macOS and arm64, in milliseconds. "Check" is the front end, which `aic check`
+runs in any case. The other columns are what the analysis adds.
+
+| Program | Check | Code for LLVM | Reading it | Runtime | Calls and answers | Added |
+|---|---:|---:|---:|---:|---:|---:|
+| `examples/core/costs_of_calls` (40 KB of code) | 57 | 12 | 0 | 38 | 0 | 50 |
+| `examples/io/postgres_tls_scram_reference.aic` (235 KB) | 80 | 20 | 1 | 37 | 1 | 59 |
+| The self-host compiler (81 MB) | 540 | 2,570 | 164 | 38 | 80 | 2,850 |
+
+- A normal `aic check` does not run the analysis, so its time stays the same: 0.54 s for the self-host compiler. With the
+  analysis it needs 3.4 s and 580 MB of memory instead of 190 MB.
+- Nine tenths of the added time are the code generator. An analysis of the source would be faster, and it would need a
+  second list of all operations that the code generator adds, which can differ from the code.
+- After a change the analysis takes the same time as at first: it keeps nothing. A process reads the C source of the
+  runtime once.
 
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568

@@ -1,0 +1,4 @@
+[package]
+name = "costs_of_calls"
+version = "0.1.0"
+main = "src/main.aic"
