@@ -794,13 +794,16 @@ Diagnostics:
   - `initialize`, `shutdown`
   - `textDocument/didOpen`, `textDocument/didChange`, `textDocument/didSave`
   - `textDocument/hover`, `textDocument/definition`, `textDocument/formatting`
+  - `textDocument/references`, `textDocument/signatureHelp`
   - `textDocument/completion`, `textDocument/rename`
   - `textDocument/codeAction`, `textDocument/semanticTokens/full`
 - What a name means (`src/lsp_names.rs`):
   - `Names::meaning` finds the declaration behind one word for hover and definition, and `Names::rename` finds all uses of a declaration. Both walk the syntax tree of the compiled program with its scopes. `src/type_names.rs` gives types, traits, functions and constants by the rule of the compiler, the checker gives the method behind a call and the struct of a field.
   - A name without a clear meaning is `Meaning::Unclear`. A rename has edits only when no such name can stand for the renamed declaration. Keep it like that when you add syntax: visit the new names in `Walk`, or they stop every rename that they could belong to.
   - A project has programs for several entry files (tests, examples). `rename` compiles as many of them as it needs to cover the files that contain the word.
+  - `Names::uses` (`src/lsp/references.rs`) finds the uses with the same search as a rename, `meanings_in`. It leaves unclear names out, because an answer with most uses helps more than none. It has no limit for the number of programs: it drops the loaded ones after `MAX_PROGRAMS`. `other_name` knows the second names of `std` (`v.len()` is `vec_len`), by the rule of `check_std_method_call`.
   - The text of open files comes from the editor (`run_frontend_with_sources`).
+- Help for arguments (`src/lsp/arguments.rs`): `call_at` finds the call around the cursor in the tokens, because the program of an unfinished call does not parse. `completed` writes the same text with an empty call, `f()`, and an end for the statement. Then `Names::meaning` tells which function it is. The checker records the function of a call before it compares the number of the arguments, and this has to stay so.
 - Diagnostics (`publish_diagnostics`): one notification for the file, and one for each manifest or lockfile with diagnostics. `LspServer::manifests` remembers these files, so that a corrected one gets an empty list. Quick fixes and contract hints use the same program (`program_of`).
 - Doc comment pipeline (`[DOC-T2]`):
   - symbol indexing extracts contiguous `///` blocks above declarations

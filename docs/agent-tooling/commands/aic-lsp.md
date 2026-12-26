@@ -63,6 +63,8 @@ From the server `initialize` response:
 - `textDocumentSync` (`openClose`, incremental `change`, `save`)
 - `hoverProvider`
 - `definitionProvider`
+- `referencesProvider`
+- `signatureHelpProvider` (trigger characters: `(` and `,`)
 - `documentSymbolProvider`
 - `workspaceSymbolProvider`
 - `documentFormattingProvider`
@@ -81,6 +83,11 @@ Attribute-specific support:
 - Hover help for each attribute that the compiler knows. For another name, the help says that it is `E1376`.
 - Snippet completions for the same attributes: `test`, `should_panic`, `property`, `no_share`, `no_alloc`, `no_copy`, `no_rc`, `must_end` and `derive`.
 - Selection and folding ranges include attribute spans where they are present in source.
+
+References and arguments:
+
+- `textDocument/references` gives the uses of one declaration in all files of the project, with the text of the open files. It leaves out a name that the compiler cannot resolve. So an empty or short answer in a project with errors is no proof that nothing uses the declaration. See `docs/ide-integration.md`, "Find all references".
+- `textDocument/signatureHelp` gives the signature of the function that a call names, also while the call is not complete. A client with `labelOffsetSupport` gets the places of the parameters, and another one their texts.
 
 Rename:
 

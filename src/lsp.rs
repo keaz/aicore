@@ -1,6 +1,8 @@
+mod arguments;
 mod effects;
 mod modules;
 mod ownership;
+mod references;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -39,6 +41,9 @@ struct LspServer {
     inlay_contract_hints: bool,
     /// The hover of a function says what a call costs.
     hover_ownership: bool,
+    /// The client finds a parameter in the text of a function by its place. Without that,
+    /// it looks for the text of the parameter.
+    has_label_offsets: bool,
 }
 
 impl Default for LspServer {
@@ -52,6 +57,7 @@ impl Default for LspServer {
             inlay_effect_hints: true,
             inlay_contract_hints: false,
             hover_ownership: false,
+            has_label_offsets: false,
         }
     }
 }
@@ -310,6 +316,7 @@ impl LspServer {
                     .and_then(|params| params.get("initializationOptions"));
                 let hover_ownership = ownership::is_asked_for(options);
                 self.hover_ownership = hover_ownership.unwrap_or(false);
+                self.has_label_offsets = arguments::has_label_offsets(message);
 
                 if let Some(id) = id {
                     let mut response = json!({
@@ -324,6 +331,10 @@ impl LspServer {
                                 },
                                 "hoverProvider": true,
                                 "definitionProvider": true,
+                                "referencesProvider": true,
+                                "signatureHelpProvider": {
+                                    "triggerCharacters": ["(", ","]
+                                },
                                 "documentSymbolProvider": true,
                                 "workspaceSymbolProvider": true,
                                 "documentFormattingProvider": true,
@@ -445,6 +456,26 @@ impl LspServer {
             "textDocument/definition" => {
                 if let Some(id) = id {
                     let result = self.definition_response(message)?;
+                    outbound.push(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result
+                    }));
+                }
+            }
+            "textDocument/references" => {
+                if let Some(id) = id {
+                    let result = self.references_response(message)?;
+                    outbound.push(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result
+                    }));
+                }
+            }
+            "textDocument/signatureHelp" => {
+                if let Some(id) = id {
+                    let result = self.signature_help_response(message)?;
                     outbound.push(json!({
                         "jsonrpc": "2.0",
                         "id": id,

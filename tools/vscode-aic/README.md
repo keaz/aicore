@@ -27,6 +27,8 @@ aic lsp
 - Automated extension integration tests (activation, LSP lifecycle, diagnostics, completion, restart command, grammar contract)
 - Hover
 - Go-to-definition, also into the source of `std` and on the names of modules (see [The source of `std`](#the-source-of-std))
+- Find all references in the files of the project, also in files that are not saved
+- Help for arguments: the names, the types and the current one
 - Formatting
 - Debugger integration (`type: "aic"`) backed by `aic debug dap` and LLDB DAP backends
 

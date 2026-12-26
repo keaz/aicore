@@ -1585,6 +1585,8 @@ fn lsp_workflow_fixture_covers_required_methods_and_error_case() {
     for required in [
         "completion",
         "goto-definition",
+        "references",
+        "signature-help",
         "rename",
         "code-action",
         "semantic-tokens",

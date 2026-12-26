@@ -1,5 +1,5 @@
-//! What a name in a source file stands for, for hover, "go to definition" and
-//! rename in the language server.
+//! What a name in a source file stands for, for hover, "go to definition", "find all
+//! references", the help for arguments and rename in the language server.
 //!
 //! Two modules can each declare a type, a function or a method with the same
 //! name, and a variable can have the name of a field. So the text of a name does
@@ -1959,6 +1959,14 @@ pub struct Edit {
     pub text: String,
 }
 
+/// A place that names a declaration, or the declaration itself.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Use {
+    pub place: Place,
+    pub end: usize,
+    pub is_declaration: bool,
+}
+
 /// The meanings of one word in the files of a project.
 pub struct Names {
     word: String,
@@ -1985,6 +1993,14 @@ impl Names {
             files: BTreeMap::new(),
             taken: BTreeSet::new(),
         }
+    }
+
+    /// Looks for another word from now on, in the same programs.
+    pub fn look_for(&mut self, word: &str) {
+        self.word = word.to_string();
+        self.texts.read.clear();
+        self.files.clear();
+        self.taken.clear();
     }
 
     /// What the word at `start` in `file` stands for.
@@ -2144,24 +2160,13 @@ impl Names {
         };
         let mut edits: BTreeMap<PathBuf, Vec<Edit>> = BTreeMap::new();
         for path in searched {
-            let Some(source) = self.texts.source(path, &word) else {
+            let Some(meanings) = self.meanings_in(path, &target.file) else {
                 continue;
             };
-            if source.words.is_empty() {
-                continue;
-            }
-            self.look_at(path);
-            let Some((program, meanings)) = self.files.get(path) else {
-                continue;
-            };
-            let is_loaded = program.map(|index| self.programs[index].0.has_file(&target.file));
-            if is_loaded == Some(false) {
-                continue;
-            }
-            if has_syntax_error(&source.text) {
+            if has_syntax_error(&self.texts.text(path).unwrap_or_default()) {
                 return refused(format!("{} has a syntax error", path.display()));
             }
-            for (start, meaning) in meanings {
+            for (start, meaning) in &meanings {
                 let edit = |text: String| Edit {
                     start: *start,
                     end: start + word.len(),
@@ -2190,6 +2195,127 @@ impl Names {
             Some(reason) => refused(reason),
             None => Ok(edits),
         }
+    }
+
+    /// The meanings of the word in `path`, or `None` when it cannot name anything that
+    /// the file `declaring` declares.
+    fn meanings_in(&mut self, path: &Path, declaring: &Path) -> Option<BTreeMap<usize, Meaning>> {
+        let word = self.word.clone();
+        if self.texts.source(path, &word)?.words.is_empty() {
+            return None;
+        }
+        self.look_at(path);
+        let (program, meanings) = self.files.get(path)?;
+        let is_loaded = program.map(|index| self.programs[index].0.has_file(declaring));
+        (is_loaded != Some(false)).then(|| meanings.clone())
+    }
+
+    /// All places in `files` that name the declaration behind the word at `start` in
+    /// `file`, and the declaration itself, which can be outside of `files`. A name that
+    /// the compiler cannot tell is not there.
+    pub fn uses(&mut self, file: &Path, start: usize, files: &[PathBuf]) -> Vec<Use> {
+        let file = canonical_machine_path_buf(file);
+        let target = match self.meaning(&file, start) {
+            Some(Meaning::Declared { place, kind, .. }) => Meaning::new(place, kind),
+            // The same choice as hover and "go to definition".
+            Some(Meaning::FieldAndLocal { field, .. }) => Meaning::new(field, Kind::Field),
+            Some(module @ Meaning::Module(Some(_))) => module,
+            _ => return Vec::new(),
+        };
+        let (declaring, is_local) = match &target {
+            Meaning::Declared { place, kind, .. } => (place.file.clone(), *kind == Kind::Local),
+            Meaning::Module(Some(file)) => (file.clone(), false),
+            _ => return Vec::new(),
+        };
+        let mut searched = BTreeSet::from([declaring.clone()]);
+        if !is_local {
+            searched.extend(files.iter().map(|it| canonical_machine_path_buf(it)));
+        }
+        let mut found = BTreeSet::new();
+        self.add_uses(&target, &declaring, &searched, &mut found);
+        if let Some(other) = self.other_name(&target) {
+            self.look_for(&other);
+            self.add_uses(&target, &declaring, &searched, &mut found);
+        }
+        found.into_iter().collect()
+    }
+
+    fn add_uses(
+        &mut self,
+        target: &Meaning,
+        declaring: &Path,
+        files: &BTreeSet<PathBuf>,
+        found: &mut BTreeSet<Use>,
+    ) {
+        for path in files {
+            // Tests and examples are programs of their own. Not all of them have to fit
+            // into the memory at once.
+            if self.programs.len() >= MAX_PROGRAMS {
+                self.programs.clear();
+                self.files.clear();
+            }
+            for (start, meaning) in self.meanings_in(path, declaring).unwrap_or_default() {
+                let here = Place {
+                    file: path.clone(),
+                    start,
+                };
+                let is_declaration =
+                    match (&meaning, target) {
+                        (
+                            Meaning::Declared { place, shown, .. },
+                            Meaning::Declared { place: of, .. },
+                        ) if place == of => *shown == here,
+                        (
+                            Meaning::FieldAndLocal { field, .. },
+                            Meaning::Declared { place: of, .. },
+                        ) if field == of => false,
+                        (
+                            Meaning::FieldAndLocal { local, .. },
+                            Meaning::Declared { place: of, .. },
+                        ) if local == of => true,
+                        (Meaning::Module(Some(_)), Meaning::Module(_)) if meaning == *target => {
+                            path == declaring && self.is_in_module_line(path, start)
+                        }
+                        _ => continue,
+                    };
+                found.insert(Use {
+                    place: here,
+                    end: start + self.word.len(),
+                    is_declaration,
+                });
+            }
+        }
+    }
+
+    /// Whether `start` is in the line `module a.b;` and not in an import.
+    fn is_in_module_line(&mut self, file: &Path, start: usize) -> bool {
+        let word = self.word.clone();
+        let source = self.texts.source(file, &word);
+        source.is_some_and(|source| {
+            let mut lines = source.modules.iter().map(|(line, _)| line);
+            let line = lines.find(|line| (line.start..line.end).contains(&start));
+            line.is_some_and(|line| has_word_at(&source.text, line.start, "module"))
+        })
+    }
+
+    /// The second name of a function of `std`: `v.len()` calls `vec_len` of `std.vec`.
+    fn other_name(&self, target: &Meaning) -> Option<String> {
+        let Meaning::Declared { place, .. } = target else {
+            return None;
+        };
+        let text = self.texts.text(&place.file)?;
+        let declared = text.get(place.start..)?;
+        let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let declared = &declared[..declared.find(|c| !is_part(c)).unwrap_or(declared.len())];
+        if declared != self.word {
+            return Some(declared.to_string());
+        }
+        let module = place.file.file_stem()?.to_str()?;
+        let path = format!("std.{module}");
+        let mut programs = self.programs.iter();
+        let is_std = programs.any(|(it, _)| it.files.get(&path) == Some(&place.file));
+        let short = declared.strip_prefix(module)?.strip_prefix('_')?;
+        is_std.then(|| short.to_string())
     }
 
     fn shown(&self, file: &Path, start: usize) -> String {
