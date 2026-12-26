@@ -755,6 +755,24 @@ After the memory steps, Waves 4 and 5 run in three lanes (decided on 2026-12-24)
 - Lane 2: [#489], [#496], [#490], [#491], [#494].
 - Lane 3: [#485], [#482], [#493], [#492], [#497] (design document first, then a decision).
 
+## Wave 6: Before version 1.0
+
+Goal: programs are fast, faults are easy to find, and a new version does not break a program without a warning. It starts after the first release (2.8). The reasons and the measurements are in [the readiness plan](production-readiness-plan.md).
+
+| # | Item | Issue | Size | Needs |
+|---|---|---|---|---|
+| 6.1 | Speed test against the last version | [#564] | S-M | – |
+| 6.2 | Inline access to `Vec`, `Bytes` and `String` | [#565] | M | 6.1 |
+| 6.3 | Prepared runtime, optimization across the runtime | [#566] | M | 2.22, 6.1 |
+| 6.4 | Lines in stack traces, variables in the debugger | [#567] | L | – |
+| 6.5 | An enum is as large as its largest variant | [#568] | L | 6.1 |
+| 6.6 | A constant as a pattern | [#569] | S | – |
+| 6.7 | JSON errors name the field, other names for fields | [#570] | M | – |
+| 6.8 | Faster sort, JSON and strings | [#571] | M | 6.1 to 6.3 |
+| 6.9 | Real documentation for `std`, two functions for editors | [#572] | L | 2.14 to 2.16, 2.19 |
+| 6.10 | A policy for language versions | [#573] | M | – |
+| 6.11 | Reuse the results of the last build | [#574] | L | 2.17, 2.22 |
+
 ## Diagnostic code blocks
 
 Codes collided when parallel branches each took "the next free code". Each open item below owns a block. Take codes from your block in order and register only the ones you emit; unused codes stay unregistered. An item without a block, or one that runs out, takes the lowest unassigned code in the right range and adds a row to this table in its branch. A conflict on this table means two branches claimed the same codes.
@@ -913,3 +931,14 @@ The roadmap's exit criteria and the waves that meet them:
 [#561]: https://github.com/keaz/aicore/issues/561
 [#562]: https://github.com/keaz/aicore/issues/562
 [#563]: https://github.com/keaz/aicore/issues/563
+[#564]: https://github.com/keaz/aicore/issues/564
+[#565]: https://github.com/keaz/aicore/issues/565
+[#566]: https://github.com/keaz/aicore/issues/566
+[#567]: https://github.com/keaz/aicore/issues/567
+[#568]: https://github.com/keaz/aicore/issues/568
+[#569]: https://github.com/keaz/aicore/issues/569
+[#570]: https://github.com/keaz/aicore/issues/570
+[#571]: https://github.com/keaz/aicore/issues/571
+[#572]: https://github.com/keaz/aicore/issues/572
+[#573]: https://github.com/keaz/aicore/issues/573
+[#574]: https://github.com/keaz/aicore/issues/574
