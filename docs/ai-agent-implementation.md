@@ -267,7 +267,7 @@ In `src/codegen/`:
 ### Artifact modes
 
 - `aic build --artifact exe|obj|lib`
-- `FrontendOutput::lowered_for` decides which functions a library exports: the `pub` functions of the entry package. They keep their plain name (`exported_names` in `src/codegen/generator_functions.rs`).
+- `FrontendOutput::lowered_for` decides which functions C code can call: the `pub` functions of the entry package in a library, and in an executable those that the C code of its `[native]` table names (`CCode` in `src/codegen/c_callers.rs`). The linker for macOS does not see the calls of a shared library, so `flags_for_shared_libraries` tells it. They keep their plain name (`exported_names` in `src/codegen/generator_functions.rs`).
 
 ### Only the code that a program needs (`[SPEED-T1]`)
 

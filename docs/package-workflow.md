@@ -228,6 +228,12 @@ Link semantics:
 - `search_paths`: emitted as `-L<path>`; relative paths are resolved from the project root.
 - `objects`: extra object files passed directly to the linker; relative paths are resolved from the project root.
 
+C code of the program can call the `pub` functions of the package, without a type parameter, by [the names that a library exports](llvm-backend.md#names-that-a-library-exports): `aic_twice` for `pub fn twice`. `aic build` finds these calls: it looks for the names in the `objects` and in the libraries `lib<name>.a`, `.so` and `.dylib` in the `search_paths`. The linker reports a call of a function that is not `pub` as an undefined symbol. What C code can call is not left out:
+
+```c
+long aic_twice(long x);   /* pub fn twice(x: Int) -> Int { x * 2 } */
+```
+
 Example source files: `examples/pkg/ffi_zlib.aic`, `examples/io/ffi_string_view_demo/`
 
 ## Registry Provenance And Trust Policy (PKG-T4)

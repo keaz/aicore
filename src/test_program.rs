@@ -148,11 +148,11 @@ impl TestProgram {
         name: &str,
         settings: &RunSettings,
     ) -> anyhow::Result<Self> {
-        let mut lowered = front.lowered();
         let mut link = LinkOptions {
             objects: parts,
             ..LinkOptions::default()
         };
+        let mut lowered = front.lowered_for(ArtifactKind::Exe, &link);
         let calls = match &settings.recorder {
             Some(recorder) => {
                 let file = work.join("calls.txt");

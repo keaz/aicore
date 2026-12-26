@@ -445,7 +445,9 @@ impl DaemonState {
             return Ok(failed(&diagnostics));
         }
 
-        let lowered = front.lowered_for(artifact.to_codegen());
+        let project_root = find_project_root(&input);
+        let link = resolve_native_link_options(&project_root)?;
+        let lowered = front.lowered_for(artifact.to_codegen(), &link);
         let llvm = match emit_llvm_with_resolution_and_options(
             &lowered,
             Some(&front.resolution),
@@ -468,8 +470,6 @@ impl DaemonState {
             })?;
         }
 
-        let project_root = find_project_root(&input);
-        let link = resolve_native_link_options(&project_root)?;
         let work = WorkDir::new("daemon-build")?;
         let compiled = compile_with_clang_artifact_with_options(
             &llvm.llvm_ir,

@@ -192,12 +192,12 @@ Artifact behavior:
 
 A built program contains the functions that it uses, the functions that these use, and so on. This is the same for the code of the program, for `std`, for packages, for the C runtime and for static C libraries. So an `import` without a use adds nothing, and a generic function is there only for the types that the program reaches.
 
-- The code generator starts with `main`, or with the exported functions of a library. It writes a function when the text so far names it: in a call, in a closure, in the table of a `dyn` or `Box` value, or in the routine that calls a `drop` method. LLVM never sees the other functions.
+- The code generator starts with `main`, or with the exported functions of a library. In a program with [C code of its own](package-workflow.md#manifest-linkage), it also starts with the `pub` functions that this C code calls. It writes a function when the text so far names it: in a call, in a closure, in the table of a `dyn` or `Box` value, or in the routine that calls a `drop` method. LLVM never sees the other functions.
 - All functions except `main` and the exported ones have the linkage `internal`. So LLVM can put a function into its only caller and leave it out.
 - The linker leaves out the functions and data of the C runtime and of static C libraries that nothing uses (`-dead_strip` on macOS, `--gc-sections` on Linux). A program that prints a number is smaller than 100 KB. `wasm-ld` does the same for WebAssembly. A C function that a program finds by its name at run time (`dlsym`) has no use that the linker sees: mark it with `__attribute__((used, retain))`.
 - `aic check` and `aic build` report the errors of the checker for all functions, also for those that nothing calls. The [errors of the code generator](diagnostic-codes.md) (`E5xxx`) are only for functions that the program reaches. `aic build --all-functions` translates all functions and reports them all. Use it to test a compiler or a package, not for a program that you ship.
 
-In a debug build, a stack trace has the same names as before. In a release build LLVM puts more functions into their callers, and those have no line of their own in a trace.
+A [stack trace](debugging.md) of a build without optimization has a line for each call. From `-O1` on, LLVM puts functions into their callers, and those have no line of their own in a trace.
 
 ### Names that a library exports
 

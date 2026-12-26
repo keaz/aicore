@@ -83,7 +83,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     ];
 
     let lower_started = Instant::now();
-    let lowered = front.lowered();
+    let lowered = front.lowered_for(ArtifactKind::Exe, &link);
     samples.push(phase_timing(
         "contracts.lower_runtime_asserts",
         duration_ms(lower_started.elapsed()),

@@ -64,6 +64,13 @@ impl<'ir> Uses<'ir> {
     }
 }
 
+/// The functions that C code can call.
+pub(super) fn exported(llvm_ir: &str) -> Vec<&str> {
+    let mut roots = Uses::in_lines(llvm_ir.lines()).roots;
+    roots.retain(|name| *name != "main");
+    roots
+}
+
 /// The first function or global that names one of `wanted`.
 pub(super) fn first_user_of<'ir>(llvm_ir: &'ir str, wanted: &[&str]) -> Option<&'ir str> {
     let uses = Uses::in_lines(llvm_ir.lines());

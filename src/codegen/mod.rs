@@ -25,11 +25,13 @@ use self::runtime::runtime_c_source;
 pub(crate) mod divisor_facts;
 use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
+pub(crate) use self::c_callers::CCode;
 pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
 use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
 
 mod async_keep;
+mod c_callers;
 mod debug_info;
 mod edited_source;
 mod generator_arbitrary;
@@ -2655,7 +2657,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         Some(user) => openssl_flags(user)?,
         None => RuntimeTlsCompileFlags::without_openssl(),
     };
-    fs::write(&ll_path, llvm_to_compile)?;
+    fs::write(&ll_path, &llvm_to_compile)?;
     if !wasm_target {
         fs::write(&runtime_path, runtime_c_source())?;
     }
@@ -2712,7 +2714,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                     command.arg("-lws2_32").arg("-lbcrypt");
                 }
                 if target_is_macos(options.target_triple.as_deref()) {
-                    command.arg("-Wl,-stack_size,0x4000000");
+                    command.arg("-Wl,-stack_size,0x4000000").args(
+                        c_callers::flags_for_shared_libraries(&llvm_to_compile, &options.link),
+                    );
                 }
                 if target_is_linux(options.target_triple.as_deref()) {
                     command.arg("-Wl,-z,stack-size=67108864");

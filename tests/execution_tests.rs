@@ -434,7 +434,7 @@ fn compile_to_llvm(path: &std::path::Path, source: &str) -> String {
         "diagnostics: {:#?}",
         front.diagnostics
     );
-    let lowered = front.lowered_for(ArtifactKind::Lib);
+    let lowered = front.lowered_for(ArtifactKind::Lib, &LinkOptions::default());
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

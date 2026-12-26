@@ -11,7 +11,7 @@ use crate::associated_types;
 use crate::ast;
 use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
+    CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
 use crate::diagnostics::{
@@ -145,26 +145,27 @@ impl FrontendOutput {
     /// functions have their calling convention. The program must have no
     /// errors.
     pub fn lowered(&self) -> ir::Program {
-        self.lowered_for(ArtifactKind::Exe)
+        self.lowered_for(ArtifactKind::Exe, &LinkOptions::default())
     }
 
-    /// Like `lowered`. C code can call the `pub` functions of the entry package in
-    /// an object file or a library, and hands its arguments over.
-    pub fn lowered_for(&self, artifact: ArtifactKind) -> ir::Program {
+    /// Like `lowered`. C code can call the `pub` functions of the entry package, and
+    /// hands its arguments over: all of them in an object file or a library, and those
+    /// that the C code in `link` names in an executable.
+    pub fn lowered_for(&self, artifact: ArtifactKind, link: &LinkOptions) -> ir::Program {
+        let c_code = (artifact == ArtifactKind::Exe).then(|| CCode::of(link));
         let mut exported = BTreeSet::new();
-        if artifact != ArtifactKind::Exe {
-            for (index, _) in self.package_items() {
-                match &self.ir.items[index] {
-                    ir::Item::Function(func)
-                        if func.visibility == ast::Visibility::Public
-                            && !func.is_extern
-                            && !func.is_intrinsic
-                            && func.generics.is_empty() =>
-                    {
-                        exported.insert(func.symbol);
-                    }
-                    _ => {}
+        for (index, _) in self.package_items() {
+            match &self.ir.items[index] {
+                ir::Item::Function(func)
+                    if func.visibility == ast::Visibility::Public
+                        && !func.is_extern
+                        && !func.is_intrinsic
+                        && func.generics.is_empty()
+                        && c_code.as_ref().is_none_or(|code| code.calls(&func.name)) =>
+                {
+                    exported.insert(func.symbol);
                 }
+                _ => {}
             }
         }
         let mut lowered = lower_runtime_asserts(&self.ir);
@@ -1919,7 +1920,7 @@ pub fn build_with_artifact_options(
         anyhow::bail!("build failed due to diagnostics")
     }
 
-    let lowered = front.lowered_for(artifact.to_codegen());
+    let lowered = front.lowered_for(artifact.to_codegen(), &link);
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

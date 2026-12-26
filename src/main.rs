@@ -2516,7 +2516,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 return Ok(EXIT_DIAGNOSTIC_ERROR);
                             }
                             print_build_warnings(&front, &front.diagnostics);
-                            let lowered = front.lowered_for(workspace_artifact.to_codegen());
+                            let lowered = front.lowered_for(workspace_artifact.to_codegen(), &link);
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
                                 Some(&front.resolution),
@@ -2588,7 +2588,7 @@ fn run_cli() -> anyhow::Result<i32> {
                             EXIT_DIAGNOSTIC_ERROR
                         } else {
                             print_build_warnings(&front, &diagnostics);
-                            let lowered = front.lowered_for(artifact.to_codegen());
+                            let lowered = front.lowered_for(artifact.to_codegen(), &link);
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
                                 Some(&front.resolution),
@@ -2650,7 +2650,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
                     print_build_warnings(&front, &diagnostics);
-                    let lowered = front.lowered_for(artifact.to_codegen());
+                    let lowered = front.lowered_for(artifact.to_codegen(), &link);
                     let llvm = match emit_llvm_with_resolution_and_options(
                         &lowered,
                         Some(&front.resolution),
@@ -4978,7 +4978,7 @@ fn build_file(
         return Ok(EXIT_DIAGNOSTIC_ERROR);
     }
 
-    let mut lowered = front.lowered();
+    let mut lowered = front.lowered_for(ArtifactKind::Exe, &link);
     if options.count_every_copy {
         lowered.ownership.count_every_copy();
     }

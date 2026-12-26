@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Output};
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions};
+use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
 use aicore::driver::{has_errors, run_frontend};
 use tempfile::{tempdir, TempDir};
 
@@ -49,7 +49,7 @@ impl Project {
         let front = run_frontend(&path).expect("read the program");
         assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
         let llvm = emit_llvm_with_resolution_and_options(
-            &front.lowered_for(ArtifactKind::Exe),
+            &front.lowered(),
             Some(&front.resolution),
             &path.to_string_lossy(),
             CodegenOptions::default(),
@@ -311,6 +311,95 @@ int main(void) { printf(\"%ld %ld\\n\", aic_answer(20), aic_trim(1234)); return 
     assert!(built.status.success(), "{built:#?}");
     let run = Command::new(project.root.path().join("caller")).output();
     assert_eq!(run.expect("run the caller").stdout, b"42 4\n");
+}
+
+/// The linker sees no caller of `twice` before it reads the C code.
+#[test]
+fn the_c_code_of_a_program_can_call_its_pub_functions() {
+    let main = "module app.main;
+
+import std.io;
+
+extern \"C\" fn sum_of_twice(n: Int) -> Int effects { };
+
+pub fn twice(x: Int) -> Int { x * 2 }
+pub fn thrice(x: Int) -> Int { x * 3 }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(unsafe { sum_of_twice(4) });
+    0
+}
+";
+    let used = "long aic_twice(long);
+long sum_of_twice(long n) { long sum = 0; while (n) sum += aic_twice(n--); return sum; }
+";
+    let unused = "long unused_table[4096] = {1};
+long unused_in_c(long n) { return unused_table[n]; }
+";
+    let manifest = |native: &str| {
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\n{native}\n")
+    };
+    let project = Project::new(&[
+        ("aic.toml", ""),
+        ("src/main.aic", main),
+        ("used.c", used),
+        ("both.c", &format!("{used}{unused}")),
+        ("lib/readme.txt", ""),
+    ]);
+    let runs = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        let output = command.args(args).current_dir(project.root.path()).output();
+        let output = output.expect(program);
+        assert!(output.status.success(), "{program} {args:?}: {output:#?}");
+    };
+    let folder = project.root.path().join("lib");
+    let shared = match cfg!(target_os = "macos") {
+        true => folder.join("libshared.dylib"),
+        false => folder.join("libshared.so"),
+    };
+    let shared = shared.to_str().expect("path");
+    // On Linux the C code itself decides whether each function can go alone.
+    let sections = ["-ffunction-sections", "-fdata-sections"];
+    runs(
+        "clang",
+        &[&["-c", "both.c", "-o", "both.o"], &sections[..]].concat(),
+    );
+    runs("ar", &["rcs", "lib/libboth.a", "both.o"]);
+    match cfg!(target_os = "macos") {
+        true => runs(
+            "clang",
+            &[
+                "-shared",
+                "used.c",
+                "-undefined",
+                "dynamic_lookup",
+                "-install_name",
+                shared,
+                "-o",
+                shared,
+            ],
+        ),
+        false => runs("clang", &["-shared", "-fPIC", "used.c", "-o", shared]),
+    }
+    for native in [
+        "objects = [\"both.o\"]",
+        "libs = [\"both\"]\nsearch_paths = [\"lib\"]",
+        "libs = [\"shared\"]\nsearch_paths = [\"lib\"]",
+    ] {
+        fs::write(project.root.path().join("aic.toml"), manifest(native)).expect("write manifest");
+        for level in ["-O0", "-O2"] {
+            project.succeeds(&["build", ".", level, "-o", "app"]);
+            let mut app = Command::new(project.root.path().join("app"));
+            let run = app.env("LD_LIBRARY_PATH", &folder).output();
+            let run = run.expect("run the program");
+            assert_eq!(run.stdout, b"20\n", "{native} {level}: {run:#?}");
+            let symbols = project.symbols("app");
+            assert!(symbols.contains("aic_twice"), "{native} {level}: {symbols}");
+            for name in ["thrice", "unused_in_c", "unused_table"] {
+                assert!(!symbols.contains(name), "{native} {level}: {symbols}");
+            }
+        }
+    }
 }
 
 /// The object file has a panic function of its own for a program without the runtime.
