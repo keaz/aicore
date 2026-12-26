@@ -57,6 +57,33 @@ int64_t aic_rt_string_last_index_of(
     return 1;
 }
 
+/* Moves `cursor` over up to `count` characters and returns how many there were. A byte
+ * that starts no character ends the walk with -1. */
+static int64_t aic_rt_string_walk(const char* s_ptr, size_t n, size_t* cursor, int64_t count) {
+    size_t at = *cursor;
+    int64_t passed = 0;
+    while (passed < count && at < n) {
+        uint64_t eight = 0;
+        if (n - at >= sizeof(eight) && count - passed >= (int64_t)sizeof(eight)) {
+            memcpy(&eight, s_ptr + at, sizeof(eight));
+            if ((eight & UINT64_C(0x8080808080808080)) == 0) {
+                at += sizeof(eight);
+                passed += (int64_t)sizeof(eight);
+                continue;
+            }
+        }
+        size_t width = aic_rt_string_utf8_valid_prefix((const unsigned char*)(s_ptr + at), n - at);
+        if (width == 0) {
+            return -1;
+        }
+        at += width;
+        passed += 1;
+    }
+    *cursor = at;
+    return passed;
+}
+
+/* Reads the text only up to `end`: a part near the start of a long text is cheap. */
 void aic_rt_string_substring(
     const char* s_ptr,
     int64_t s_len,
@@ -72,53 +99,27 @@ void aic_rt_string_substring(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (!aic_rt_string_slice_valid_cap(s_ptr, s_len, s_cap) ||
-        !aic_rt_string_utf8_is_valid(s_ptr, (size_t)s_len)) {
+    int64_t from = start < 0 ? 0 : start;
+    int64_t count = end > from ? end - from : 0;
+    size_t n = (size_t)s_len;
+    size_t start_byte = 0;
+    int is_text = aic_rt_string_slice_valid_cap(s_ptr, s_len, s_cap);
+    if (is_text && count > 0) {
+        is_text = aic_rt_string_walk(s_ptr, n, &start_byte, from) >= 0;
+    }
+    size_t end_byte = start_byte;
+    if (is_text && count > 0) {
+        is_text = aic_rt_string_walk(s_ptr, n, &end_byte, count) >= 0;
+    }
+    if (!is_text) {
         aic_rt_string_runtime_panic("substring", "INVALID_INPUT", "invalid-utf8-input");
         return;
     }
-    int64_t clamped_start = start < 0 ? 0 : start;
-    int64_t clamped_end = end < 0 ? 0 : end;
-    if (clamped_end <= clamped_start) {
-        aic_rt_write_empty_string_out(out_ptr, out_len);
-        return;
-    }
-
-    size_t n = (size_t)s_len;
-    size_t cursor = 0;
-    int64_t scalar_index = 0;
-    size_t start_byte = n;
-    size_t end_byte = n;
-
-    while (cursor < n) {
-        if (scalar_index == clamped_start && start_byte == n) {
-            start_byte = cursor;
-        }
-        if (scalar_index == clamped_end) {
-            end_byte = cursor;
-            break;
-        }
-        size_t width =
-            aic_rt_string_utf8_valid_prefix((const unsigned char*)(s_ptr + cursor), n - cursor);
-        if (width == 0) {
-            width = 1;
-        }
-        cursor += width;
-        scalar_index += 1;
-    }
-
-    if (start_byte == n) {
-        start_byte = clamped_start <= scalar_index ? cursor : n;
-    }
-    if (end_byte == n) {
-        end_byte = clamped_end <= scalar_index ? cursor : n;
-    }
-    if (end_byte <= start_byte) {
-        aic_rt_write_empty_string_out(out_ptr, out_len);
-        return;
-    }
-
     size_t part_len = end_byte - start_byte;
+    if (part_len == 0) {
+        aic_rt_write_empty_string_out(out_ptr, out_len);
+        return;
+    }
     char* out = aic_rt_copy_bytes(s_ptr + start_byte, part_len);
     aic_rt_write_text_out(out_ptr, out_len, out, part_len);
 }
@@ -174,29 +175,22 @@ int64_t aic_rt_string_char_at(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (!aic_rt_string_slice_valid(s_ptr, s_len) ||
-        !aic_rt_string_utf8_is_valid(s_ptr, (size_t)s_len) || index < 0) {
+    if (!aic_rt_string_slice_valid(s_ptr, s_len) || index < 0) {
         return 0;
     }
 
     size_t n = (size_t)s_len;
-    size_t cursor = 0;
-    int64_t scalar_index = 0;
-    while (cursor < n) {
-        size_t width =
-            aic_rt_string_utf8_valid_prefix((const unsigned char*)(s_ptr + cursor), n - cursor);
-        if (width == 0) {
-            return 0;
-        }
-        if (scalar_index == index) {
-            char* out = aic_rt_copy_bytes(s_ptr + cursor, width);
-            aic_rt_write_text_out(out_ptr, out_len, out, width);
-            return 1;
-        }
-        cursor += width;
-        scalar_index += 1;
+    size_t start = 0;
+    if (aic_rt_string_walk(s_ptr, n, &start, index) != index) {
+        return 0;
     }
-    return 0;
+    size_t end = start;
+    if (aic_rt_string_walk(s_ptr, n, &end, 1) != 1) {
+        return 0;
+    }
+    char* out = aic_rt_copy_bytes(s_ptr + start, end - start);
+    aic_rt_write_text_out(out_ptr, out_len, out, end - start);
+    return 1;
 }
 
 int64_t aic_rt_string_compare(

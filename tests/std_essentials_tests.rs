@@ -476,3 +476,66 @@ fn main() -> Int effects { io } capabilities { io } {
         ]
     );
 }
+
+/// `substring` and `char_at` read a text eight bytes at a time where they can, and only
+/// as far as they have to.
+#[test]
+fn parts_of_a_text_count_characters_of_every_width() {
+    let source = r#"
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+
+fn joined(all: Vec[String], start: Int, end: Int) -> String {
+    let mut out = "";
+    for i in 0..all.len {
+        if i >= start && i < end { out = out + all[i]; };
+    };
+    out
+}
+
+fn wrong_parts(all: Vec[String]) -> Int {
+    let text = string.join(all, "");
+    let mut wrong = 0;
+    for start in -2..all.len + 3 {
+        for end in -2..all.len + 3 {
+            if string.substring(text, start, end) != joined(all, start, end) { wrong += 1; };
+        };
+        let one = string.char_at(text, start).unwrap_or("none");
+        let expected = if start >= 0 && start < all.len { all[start] } else { "none" };
+        if one != expected { wrong += 1; };
+    };
+    wrong
+}
+
+fn letters(n: Int) -> Vec[String] {
+    let mut out: Vec[String] = [];
+    for i in 0..n { out = out.push(string.substring("abcdefghijklmnopqrstuvwxyz", i, i + 1)); };
+    out
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(wrong_parts([]));
+    print_int(wrong_parts(letters(8)));
+    print_int(wrong_parts(letters(26)));
+    for at in 0..18 {
+        let mut mixed = letters(18);
+        mixed[at] = "é";
+        mixed[(at + 5) % 18] = "€";
+        mixed[(at + 11) % 18] = "😀";
+        print_int(wrong_parts(mixed));
+    };
+    // Only `bytes` can cut a character in two. The text in front of it is still a text.
+    let cut = bytes.byte_substring("abcdefghijé", 0, 11);
+    println_str(f"{string.substring(cut, 1, 10)} {string.char_at(cut, 10).is_none()}");
+    println_str(string.substring(cut, 0, 11));
+    0
+}
+"#;
+    let (ok, stdout, stderr) = run(source, &[], &[]);
+    let expected = "0".repeat(21) + "bcdefghij true";
+    let printed: String = stdout.lines().collect();
+    assert_eq!(printed, expected, "stderr={stderr}");
+    assert!(!ok && stderr.contains("invalid-utf8-input"), "{stderr}");
+}

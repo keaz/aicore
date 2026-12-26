@@ -84,6 +84,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | `TlsConfig` holds the text of the certificates and of the key, and not their paths. | [`TlsConfig` holds certificates and not paths](docs/io-migration.md#12-tlsconfig-holds-certificates-and-not-paths) |
 | A TLS client accepts only a certificate for the host that it wants. | [Check of the server name](docs/io-migration.md#13-a-tls-client-checks-the-name-of-the-server) |
 | `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
+| `string.substring` and `string.char_at` give the part of a text in front of a character that `bytes.byte_substring` cut in two. Before, `substring` stopped the program and `char_at` gave `None` for every part of such a text. | Nothing. A part with the broken character still stops the program, or gives `None`. |
 | A float prints as the shortest text that reads back. | Update files that a test compares. |
 | Parts of `std` that a package can do are gone, such as `std.args`, `std.error_context`, `IntChannel` and the framed reads of `std.net`. | `aic check` names what replaces each of them. |
 | A process that `std.proc` starts gets no open file and no connection of its parent. | Give it the data as input, or the name of the file. For text from outside, use [`run_program`](docs/io-process-env-path.md#programs-and-the-shell), which needs no shell. |
