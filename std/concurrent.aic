@@ -1868,12 +1868,6 @@ fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { conc
 /// ## Errors
 /// Returns `InvalidInput` or `Io` as described above.
 fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    own_buffered_channel(capacity)
-}
-
-/// Like `try_buffered_channel`, for the parts of `std` that answer through a channel of
-/// their own. The caller does not see it, so these functions need no `capabilities`.
-pub(crate) fn own_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
     match aic_conc_channel_int_buffered_intrinsic(capacity) {
         Ok(ch) => {
             let id = aic_conc_detach_intrinsic(ch);
@@ -2546,16 +2540,6 @@ fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { conc
 /// Returns module-defined error variants when the operation fails.
 fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_spawn_intrinsic(value, delay_ms)
-}
-
-/// A wait of `delay_ms`, for the parts of `std` that try something again.
-pub(crate) fn own_delay(delay_ms: Int) -> () effects { concurrency } {
-    match aic_conc_spawn_intrinsic(0, delay_ms) {
-        Ok(task) => {
-            let _joined = join_task(task);
-        },
-        Err(_) => (),
-    }
 }
 
 /// `join_task` in `std.concurrent`.

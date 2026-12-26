@@ -19,8 +19,8 @@ The C runtime allocates concurrency channels from a fixed table,
 `src/codegen/runtime/part03.c`, with 128 slots (`AIC_RT_LIMIT_CONC_CHANNELS` can
 only lower that number). No code set a slot back to inactive: closing a channel
 only set `closed = 1`. A program that created a `buffered_channel(1)` and closed
-it in a loop got a zero handle on call 129, and `std.pool` stopped working after
-about 125 `acquire(...)`/`pool_stats(...)` calls in one process.
+it in a loop got a zero handle on call 129. A pool of connections, which opens a
+channel for each answer, stopped working after about 125 calls in one process.
 
 ## Design
 
@@ -64,9 +64,7 @@ return `Closed` (6) and `close_channel` returns success, so `close_sender` and
 `close_receiver` on the same channel stay safe in either order.
 
 Generations wrap at `2^23` (`AIC_RT_CONC_CHANNEL_GEN_LIMIT`), so every handle is
-at most `2^30`. That keeps handles inside the `*_u32` helpers and inside the
-`std.pool` handle encoding (`id_base()` is now `2^31` and `timeout_field_base()`
-`2^39`). A stale handle could only alias a new channel if the same slot were
+at most `2^30`. That keeps handles inside the `*_u32` helpers. A stale handle could only alias a new channel if the same slot were
 reused 8,388,608 times while the stale copy was still in use.
 
 ### Buffered payloads
@@ -84,8 +82,7 @@ closed that way and never drained keeps its slot.
 When all slots are open, channel creation returns `Io` (7). `channel_int(...)`
 and the new `try_buffered_channel(...)` surface it as `Err(Io)`.
 `channel()`/`buffered_channel(...)` keep their tuple signature and return handle
-`0`; they are deprecated. `std.pool` `acquire(...)` returns `Closed` in that case
-without sending a request the manager could not answer.
+`0`; they are deprecated.
 
 ### Windows
 
@@ -111,8 +108,5 @@ Execution tests in `tests/execution_tests.rs`:
   again after one channel is closed.
 - `exec_channel_blocked_receiver_releases_slot_after_close`: 150 rounds of a task
   blocked in `recv_timeout` woken by `close_sender`.
-- `exec_pool_many_acquire_release_and_stats_calls_do_not_leak`: 250
-  acquire/release cycles and 250 `pool_stats(...)` calls in one process, ending
-  with `in_use == 0` and `total <= max_size`.
 
 Example: `examples/io/channel_slot_reuse.aic` (prints `42`).

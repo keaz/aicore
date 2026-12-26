@@ -451,7 +451,6 @@ fn the_helpers_of_std_without_a_clause_are_internal() {
     assert_codes(
         "E2102: fn f() -> Int effects { time } { time.own_deadline(0) }
         E2102: fn f() -> Int effects { time } { own_deadline(0) }
-        E2102: fn f() -> () effects { concurrency } { concurrent.own_delay(1) }
         E2102: fn f() -> Int effects { time } { time.aic_time_monotonic_ms_intrinsic() }",
     );
 }

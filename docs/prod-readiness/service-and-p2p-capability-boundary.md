@@ -23,7 +23,7 @@ Some parts are older than the rule. These issues remove them:
 | The annotations of a web framework in the compiler, `aic web-gen` (removed) | [#553](https://github.com/keaz/aicore/issues/553) |
 | `std.router`, `std.http_server`, `std.http` and their C code (removed; packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing)) | [#554](https://github.com/keaz/aicore/issues/554) |
 | `std.url` and its C code (removed; the package [`http`](https://github.com/keaz/aicore-http) reads URLs) | [#559](https://github.com/keaz/aicore/issues/559) |
-| `std.pool`, `std.retry`, `std.secure_errors` | [#555](https://github.com/keaz/aicore/issues/555) |
+| `std.pool`, `std.retry`, `std.secure_errors` (removed; the packages are [`pool`](https://github.com/keaz/aicore-pool) and [`retry`](https://github.com/keaz/aicore-retry)) | [#555](https://github.com/keaz/aicore/issues/555) |
 | `std.config`, `std.log` | [#556](https://github.com/keaz/aicore/issues/556) |
 
 ## Summary
@@ -34,8 +34,8 @@ Current repository evidence indicates that AICore already has enough low-level r
 - DNS lookup and reverse lookup
 - TLS transport upgrade and async TLS I/O
 - async submit/wait/cancel/poll/wait-many lifecycle
-- filesystem, process, environment, time, retry, and randomness APIs
-- generic concurrency primitives and generic connection pools
+- filesystem, process, environment, time, and randomness APIs
+- generic concurrency primitives, from which the package `pool` builds connection pools
 - byte-oriented parsing/building and cryptographic helpers
 - explicit `extern "C"` FFI for native interop
 
@@ -134,10 +134,10 @@ These are important for real-world software, but they should not become built-in
 
 Repository evidence shows the language/runtime already has the low-level pieces required for external libraries to be built on top:
 
-- `std.net`, `std.tls`, `std.concurrent`, `std.pool`, `std.buffer`, `std.crypto`, `std.retry`, `std.proc`, and `std.fs`
+- `std.net`, `std.tls`, `std.concurrent`, `std.buffer`, `std.crypto`, `std.time`, `std.proc`, and `std.fs`
 - runtime-backed async TCP/TLS/fs submit-wait lifecycle
 - byte-stream and framed-read APIs suitable for protocol implementations
-- generic connection pooling suitable for DB/session/channel reuse
+- tasks and channels from which a package builds connection pools for DB/session/channel reuse
 - explicit FFI path for native interop when pure-AICore libraries are not enough
 
 ### Important distinction: in-tree examples are not the same as shipping libraries

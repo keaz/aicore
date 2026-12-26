@@ -108,13 +108,10 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.option` |
 | `std.panic` |
 | `std.path` |
-| `std.pool` |
 | `std.proc` |
 | `std.rand` |
 | `std.regex` |
 | `std.result` |
-| `std.retry` |
-| `std.secure_errors` |
 | `std.string` |
 | `std.set` |
 | `std.signal` |

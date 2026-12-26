@@ -17,12 +17,10 @@ Covered modules:
 - `std.path`
 - `std.proc`
 - `std.net`
-- `std.pool`
 - `std.tls`
 - `std.time`
 - `std.signal`
 - `std.rand`
-- `std.retry`
 - `std.set`
 - `std.log`
 - `std.buffer`
@@ -863,36 +861,6 @@ Notes:
 - Scalar taxonomy artifact for prior wave baseline: `docs/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/numeric-api-adoption-wave5.md` and `docs/numeric-api-adoption-wave5.json`.
 
-## `std.secure_errors`
-
-```aic fragment
-struct SecureErrorInfo {
-    module_name: String,
-    code: String,
-    category: String,
-    retryable: Bool,
-}
-
-enum PoolErrorContract {
-    MaxSizeReached,
-    Timeout,
-    ConnectionFailed,
-    Closed,
-    HealthCheckFailed,
-}
-
-fn buffer_error_info(err: BufferError) -> SecureErrorInfo
-fn crypto_error_info(err: CryptoError) -> SecureErrorInfo
-fn tls_error_info(err: TlsError) -> SecureErrorInfo
-fn pool_error_info(err: PoolErrorContract) -> SecureErrorInfo
-```
-
-Notes:
-
-- Canonical machine-readable contract: `docs/errors/secure-networking-error-contract.v1.json`.
-- Existing error `code` values, `category`, and `retryable` flags are compatibility-stable.
-- Contract is additive-only for future changes.
-
 ## `std.time`
 
 ```aic fragment
@@ -958,98 +926,9 @@ Notes:
   seeded, and return `RandError` (`InvalidInput`, `Unavailable`, `Internal`)
   instead of falling back. See `docs/io-runtime/net-time-rand.md`.
 
-## `std.retry`
+## Pools and retries
 
-```aic fragment
-struct RetryConfig {
-    max_attempts: Int,
-    initial_backoff_ms: Int,
-    backoff_multiplier: Int,
-    max_backoff_ms: Int,
-    jitter_enabled: Bool,
-    jitter_ms: Int,
-}
-
-struct RetryResult[T] {
-    result: Result[T, String],
-    attempts: Int,
-    elapsed_ms: Int,
-}
-
-fn default_retry_config() -> RetryConfig
-fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } capabilities { rand, time }
-fn with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }) -> Result[T, String] effects { time, E }
-```
-
-Notes:
-
-- `retry` uses exponential backoff (`initial_backoff_ms`, `backoff_multiplier`) capped by `max_backoff_ms`.
-- Jitter is optional and controlled by `jitter_enabled` + `jitter_ms`.
-- `RetryResult` always reports `attempts` and total `elapsed_ms`.
-- `with_timeout` enforces deadline checks before and after operation execution; the wrapped operation is not force-cancelled mid-call.
-- Secure pooled retry reference (including timeout/capacity negatives): `examples/io/postgres_tls_scram_reference.aic`.
-
-## `std.pool`
-
-```aic fragment
-enum PoolError {
-    MaxSizeReached,
-    Timeout,
-    ConnectionFailed,
-    Closed,
-    HealthCheckFailed,
-}
-
-struct PoolConfig {
-    min_size: Int,
-    max_size: Int,
-    acquire_timeout_ms: Int,
-    idle_timeout_ms: Int,
-    max_lifetime_ms: Int,
-    health_check_ms: Int,
-}
-
-struct Pool[T] {
-    handle: Int,
-}
-
-struct PooledConn[T] {
-    handle: Int,
-    value: T,
-}
-
-struct PoolStats {
-    total: Int,
-    idle: Int,
-    in_use: Int,
-    created: Int,
-    destroyed: Int,
-}
-
-fn new_pool[T, effect E](
-    config: PoolConfig,
-    create: Fn() -> Result[T, PoolError] effects { E },
-    health_check: Fn(T) -> Bool effects { E },
-    destroy: Fn(T) -> () effects { E },
-) -> Result[Pool[T], PoolError] effects { concurrency, E } capabilities { concurrency }
-
-fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concurrency }
-fn release[T](conn: PooledConn[T]) -> () effects { concurrency }
-fn discard[T](conn: PooledConn[T]) -> () effects { concurrency }
-fn pool_stats[T](pool: Pool[T]) -> PoolStats effects { concurrency }
-fn close_pool[T](pool: Pool[T]) -> () effects { concurrency }
-```
-
-Notes:
-
-- The pool calls the three functions in a thread of its own, so their effects count for the caller of `new_pool` and not for `acquire`.
-- Use typed callback bindings (`Fn() -> Result[Conn, PoolError] effects { net }`, etc.) and a typed `pool_result: Result[Pool[Conn], PoolError]` binding for stable inference.
-- `discard(...)` is for broken resources; it destroys and rotates capacity.
-- `pool_stats(...)` is safe for runtime observability and CI assertions. It returns all-zero stats when the manager does not answer within 20 ms; retry when that matters.
-- Every `acquire(...)` round and `pool_stats(...)` call opens a reply channel and closes it before returning, which frees its runtime slot, so a process can make any number of these calls. See `docs/io-runtime/connection-pool.md#channel-usage`.
-- A timed-out `acquire(...)` never leaks a lease: a connection granted after the caller gave up returns to the idle list.
-- Idle, lifetime and health-check intervals count manager loop iterations (at least 1 ms each), so expiry can happen later than the configured time under load, never earlier.
-- Runnable reference: `examples/io/connection_pool.aic`.
+They are packages: [Connection Pools](io-runtime/connection-pool.md) and [Retry Workflow](examples/retry-workflow.md).
 
 ## `std.buffer`
 

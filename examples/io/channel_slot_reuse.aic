@@ -1,10 +1,5 @@
 import std.concurrent;
 import std.io;
-import std.pool;
-
-struct FakeConn {
-    id: Int,
-}
 
 // Opens and closes `rounds` channels one after another. A closed channel gives
 // its slot in the runtime back.
@@ -57,61 +52,37 @@ fn stale_handle_is_closed() -> Bool effects { concurrency } capabilities { concu
     stale_send_closed && fresh_empty
 }
 
-// Every acquire and pool_stats call opens a reply channel.
-fn pool_cycles(cycles: Int) -> Bool effects { concurrency } capabilities { concurrency } {
-    let Ok(created) = try_atomic_int(0) else { return false; };
-    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
-        let prior = atomic_add(created, 1);
-        Ok(FakeConn { id: prior + 1 })
-    };
-    let check_cb: Fn(FakeConn) -> Bool = |conn: FakeConn| -> Bool { conn.id > 0 };
-    let destroy_cb: Fn(FakeConn) -> () = |_conn: FakeConn| -> () { () };
-    let pool: Pool[FakeConn] = match new_pool(
-        PoolConfig {
-            min_size: 0,
-            max_size: 2,
-            acquire_timeout_ms: 2000,
-            idle_timeout_ms: 0,
-            max_lifetime_ms: 0,
-            health_check_ms: 0,
-        },
-        create_cb,
-        check_cb,
-        destroy_cb,
-    ) {
-        Ok(p) => p,
-        Err(_) => return false,
-    };
-    let mut acquired = 0;
-    let mut i = 0;
-    while i < cycles {
-        match acquire(pool) {
-            Ok(conn) => if true {
-                release(conn);
-                acquired = acquired + 1;
-                ()
-            } else {
-                ()
-            },
-            Err(_) => (),
-        };
-        i = i + 1;
-    };
-    let mut stats = pool_stats(pool);
-    let mut polls = 0;
-    while stats.in_use != 0 && polls < 100 {
-        stats = pool_stats(pool);
-        polls = polls + 1;
-    };
-    close_pool(pool);
-    acquired == cycles && stats.in_use == 0 && stats.total <= 2
+// Each question to the task has a channel for its answer.
+fn asks_a_task(count: Int) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let (questions, incoming) = try_buffered_channel::[(Int, Sender[Int])](4)?;
+    let task = try_spawn(|| -> Int {
+        let mut answered = 0;
+        loop {
+            match recv(incoming) {
+                Ok((n, reply)) => {
+                    if send(reply, n * 2).is_ok() { answered = answered + 1; }
+                },
+                Err(_) => break,
+            }
+        }
+        answered
+    })?;
+    let mut good = 0;
+    for i in 0..count {
+        let (reply, answer) = try_buffered_channel::[Int](1)?;
+        let _ = send(questions, (i, reply));
+        if recv(answer).unwrap_or(-1) == i * 2 { good = good + 1; }
+    }
+    let _ = close_sender(questions);
+    let answered = join_value(task)?;
+    Ok(if answered == count { good } else { 0 })
 }
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let churned = churn_channels(1000);
     let stale_ok = stale_handle_is_closed();
-    let pool_ok = pool_cycles(200);
-    if churned == 1000 && stale_ok && pool_ok {
+    let asked = asks_a_task(1000).unwrap_or(0);
+    if churned == 1000 && stale_ok && asked == 1000 {
         print_int(42);
     } else {
         print_int(0);

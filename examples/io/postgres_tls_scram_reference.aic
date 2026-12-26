@@ -6,11 +6,43 @@ import std.crypto;
 import std.env;
 import std.io;
 import std.rand;
-import std.retry;
-import std.secure_errors;
 import std.string;
 import std.time;
 import std.tls;
+
+// An error of any step. The program chooses the codes, which are a part of its own protocol.
+struct FlowError {
+    code: String,
+    category: String,
+    retryable: Bool,
+}
+
+fn flow_error(code: String, category: String, retryable: Bool) -> FlowError {
+    FlowError { code: code, category: category, retryable: retryable }
+}
+
+fn buffer_flow_error(err: BufferError) -> FlowError {
+    match err {
+        Overflow => flow_error("BUF_OVERFLOW", "capacity", false),
+        _ => flow_error("BUF_INVALID", "protocol", false),
+    }
+}
+
+fn crypto_flow_error(err: CryptoError) -> FlowError {
+    match err {
+        Internal => flow_error("CRYPTO_INTERNAL", "internal", true),
+        _ => flow_error("CRYPTO_INVALID_INPUT", "input", false),
+    }
+}
+
+fn tls_flow_error(err: TlsError) -> FlowError {
+    match err {
+        CertificateInvalid | CertificateExpired => flow_error("TLS_CERT_INVALID", "security", false),
+        HostnameMismatch => flow_error("TLS_HOSTNAME_MISMATCH", "security", false),
+        Timeout => flow_error("TLS_TIMEOUT", "timeout", true),
+        _ => flow_error("TLS_IO", "transport", true),
+    }
+}
 
 fn string_eq(left: String, right: String) -> Bool {
     string.len(left) == string.len(right) && string.contains(left, right)
@@ -58,7 +90,7 @@ fn expected_score_for_scenario(scenario_id: Int) -> Int {
     }
 }
 
-fn startup_frame_score() -> Result[Int, SecureErrorInfo] {
+fn startup_frame_score() -> Result[Int, FlowError] {
     let startup_len: Int32 = 33;
     let min_startup_len: Int32 = 16;
     let startup_header: Int32 = 0;
@@ -83,24 +115,24 @@ fn startup_frame_score() -> Result[Int, SecureErrorInfo] {
         Ok(total_len) => if frame_len == 33 && total_len == startup_len && total_len > min_startup_len {
             Ok(1)
         } else {
-            Err(secure_error_info("postgres", "PG_STARTUP_FRAME_INVALID", "protocol", false))
+            Err(flow_error("PG_STARTUP_FRAME_INVALID", "protocol", false))
         },
-        Err(err) => Err(buffer_error_info(err)),
+        Err(err) => Err(buffer_flow_error(err)),
     }
 }
 
-fn challenge_score_from_kind(parser: ByteBuffer, kind: Int32) -> Result[Int, SecureErrorInfo] {
+fn challenge_score_from_kind(parser: ByteBuffer, kind: Int32) -> Result[Int, FlowError] {
     match buf_read_cstring(parser) {
         Ok(challenge) => if kind == 11i32 && string.contains(challenge, "i=4096") {
             Ok(1)
         } else {
-            Err(secure_error_info("postgres", "PG_AUTH_CHALLENGE_INVALID", "protocol", false))
+            Err(flow_error("PG_AUTH_CHALLENGE_INVALID", "protocol", false))
         },
-        Err(err) => Err(buffer_error_info(err)),
+        Err(err) => Err(buffer_flow_error(err)),
     }
 }
 
-fn challenge_score() -> Result[Int, SecureErrorInfo] {
+fn challenge_score() -> Result[Int, FlowError] {
     let auth_kind: Int32 = 11;
     let wire_buf = new_buffer(96);
     let _auth_kind = buf_write_i32_be(wire_buf, auth_kind);
@@ -109,11 +141,11 @@ fn challenge_score() -> Result[Int, SecureErrorInfo] {
     let parser = buffer_from_bytes(buffer_to_bytes(wire_buf));
     match buf_read_i32_be(parser) {
         Ok(kind) => challenge_score_from_kind(parser, kind),
-        Err(err) => Err(buffer_error_info(err)),
+        Err(err) => Err(buffer_flow_error(err)),
     }
 }
 
-fn derive_scram_from_salted(salted: Bytes) -> Result[Bytes, SecureErrorInfo] {
+fn derive_scram_from_salted(salted: Bytes) -> Result[Bytes, FlowError] {
     let client_key = hmac_sha256_raw(salted, bytes.from_string("Client Key"));
     let auth_message = bytes.from_string(
         "n,,n=demo,r=clientnonce,r=clientnonceServer,s=c2FsdHlzYWx0,i=4096,c=biws,r=clientnonceServer"
@@ -124,20 +156,20 @@ fn derive_scram_from_salted(salted: Bytes) -> Result[Bytes, SecureErrorInfo] {
     if bytes.byte_len(proof) == 32 && string.len(nonce_digest) == 64 {
         Ok(proof)
     } else {
-        Err(secure_error_info("postgres", "PG_SCRAM_DERIVE_FAILED", "crypto", false))
+        Err(flow_error("PG_SCRAM_DERIVE_FAILED", "crypto", false))
     }
 }
 
-fn derive_scram_proof() -> Result[Bytes, SecureErrorInfo] {
+fn derive_scram_proof() -> Result[Bytes, FlowError] {
     match pbkdf2_sha256("pencil", bytes.from_string("saltysalt"), 4096, 32) {
         Ok(salted) => derive_scram_from_salted(salted),
-        Err(err) => Err(crypto_error_info(err)),
+        Err(err) => Err(crypto_flow_error(err)),
     }
 }
 
-fn pool_checkout_stage(scenario_id: Int) -> Result[Int, SecureErrorInfo] {
+fn pool_checkout_stage(scenario_id: Int) -> Result[Int, FlowError] {
     if scenario_id == 5 {
-        Err(pool_error_info(MaxSizeReached()))
+        Err(flow_error("POOL_MAX_SIZE_REACHED", "capacity", true))
     } else {
         Ok(1)
     }
@@ -152,99 +184,85 @@ fn tls_retry_probe() -> Result[Int, String] effects { rand } capabilities { rand
     }
 }
 
-fn run_retry_tls(config: RetryConfig, operation: Fn() -> Result[Int, String] effects { rand }) -> RetryResult[Int] effects { time, rand } capabilities { time, rand } {
-    retry(config, operation)
-}
-
-fn map_retry_code(code: String) -> SecureErrorInfo {
-    if string_eq(code, "TLS_CERT_INVALID") {
-        tls_error_info(CertificateInvalid())
-    } else if string_eq(code, "PG_TIMEOUT") {
-        secure_error_info("postgres", "PG_TIMEOUT", "timeout", true)
-    } else if string_eq(code, "TLS_IO") {
-        secure_error_info("tls", "TLS_IO", "transport", true)
-    } else {
-        secure_error_info("postgres", "PG_TLS_RETRY_FAILED", "transport", true)
+// Tries again only after an error that can go away. The result is the number of the try that
+// worked.
+fn tls_connect_stage(tries: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
+    let mut code = "PG_TLS_RETRY_FAILED";
+    for attempt in 1..tries + 1 {
+        match tls_retry_probe() {
+            Ok(_) => return Ok(attempt),
+            Err(found) => { code = found; },
+        }
+        if attempt < tries { sleep_ms(attempt); }
     }
+    Err(flow_error(code, "transport", true))
 }
 
-fn tls_retry_stage(scenario_id: Int) -> Result[Int, SecureErrorInfo] effects { time, rand } capabilities { time, rand } {
+fn tls_retry_stage(scenario_id: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
     if scenario_id == 2 {
-        Err(tls_error_info(CertificateInvalid()))
+        Err(tls_flow_error(CertificateInvalid()))
     } else if scenario_id == 4 {
-        let timed = with_timeout(1, | | -> Int {
-            sleep_ms(2);
-            1
-        });
-        match timed {
-            Ok(_) => Ok(1),
-            Err(_) => Err(secure_error_info("postgres", "PG_TIMEOUT", "timeout", true)),
+        // The connection takes 2 ms, and the flow has 1 ms for it.
+        let deadline = deadline_after_ms(1);
+        sleep_ms(2);
+        if remaining_ms(deadline) == 0 {
+            Err(flow_error("PG_TIMEOUT", "timeout", true))
+        } else {
+            Ok(1)
         }
     } else {
         seed(20260227 + scenario_id);
-        let cfg = RetryConfig {
-            max_attempts: 3,
-            initial_backoff_ms: 1,
-            backoff_multiplier: 2,
-            max_backoff_ms: 2,
-            jitter_enabled: false,
-            jitter_ms: 0,
-        };
-        let retried = run_retry_tls(cfg, | | -> Result[Int, String] { tls_retry_probe() });
-        match retried.result {
-            Ok(value) => Ok(value + retried.attempts - retried.attempts),
-            Err(code) => Err(map_retry_code(code)),
-        }
+        tls_connect_stage(3)
     }
 }
 
-fn auth_stage(scenario_id: Int, proof: Bytes) -> Result[Int, SecureErrorInfo] {
+fn auth_stage(scenario_id: Int, proof: Bytes) -> Result[Int, FlowError] {
     if bytes.byte_len(proof) != 32 {
-        Err(secure_error_info("postgres", "PG_AUTH_INPUT_INVALID", "auth", false))
+        Err(flow_error("PG_AUTH_INPUT_INVALID", "auth", false))
     } else if scenario_id == 3 {
-        Err(secure_error_info("postgres", "PG_AUTH_FAILED", "auth", false))
+        Err(flow_error("PG_AUTH_FAILED", "auth", false))
     } else {
         Ok(1)
     }
 }
 
-fn finish_flow(pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int, tls_attempts: Int, auth_ok: Int) -> Result[Int, SecureErrorInfo] {
+fn finish_flow(pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int, tls_attempts: Int, auth_ok: Int) -> Result[Int, FlowError] {
     if pool_ok + tls_policy_ok + frame_ok + challenge_ok + auth_ok == 5 && tls_attempts >= 1 {
         Ok(42)
     } else {
-        Err(secure_error_info("postgres", "PG_FLOW_INCOMPLETE", "protocol", false))
+        Err(flow_error("PG_FLOW_INCOMPLETE", "protocol", false))
     }
 }
 
-fn run_flow_after_proof(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int, tls_attempts: Int, proof: Bytes) -> Result[Int, SecureErrorInfo] {
+fn run_flow_after_proof(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int, tls_attempts: Int, proof: Bytes) -> Result[Int, FlowError] {
     match auth_stage(scenario_id, proof) {
         Ok(auth_ok) => finish_flow(pool_ok, tls_policy_ok, frame_ok, challenge_ok, tls_attempts, auth_ok),
         Err(err) => Err(err),
     }
 }
 
-fn run_flow_after_tls(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int, tls_attempts: Int) -> Result[Int, SecureErrorInfo] effects { time, rand } capabilities { time, rand } {
+fn run_flow_after_tls(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int, tls_attempts: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
     match derive_scram_proof() {
         Ok(proof) => run_flow_after_proof(scenario_id, pool_ok, tls_policy_ok, frame_ok, challenge_ok, tls_attempts, proof),
         Err(err) => Err(err),
     }
 }
 
-fn run_flow_after_challenge(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int) -> Result[Int, SecureErrorInfo] effects { time, rand } capabilities { time, rand } {
+fn run_flow_after_challenge(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int, challenge_ok: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
     match tls_retry_stage(scenario_id) {
         Ok(tls_attempts) => run_flow_after_tls(scenario_id, pool_ok, tls_policy_ok, frame_ok, challenge_ok, tls_attempts),
         Err(err) => Err(err),
     }
 }
 
-fn run_flow_after_frame(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int) -> Result[Int, SecureErrorInfo] effects { time, rand } capabilities { time, rand } {
+fn run_flow_after_frame(scenario_id: Int, pool_ok: Int, tls_policy_ok: Int, frame_ok: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
     match challenge_score() {
         Ok(challenge_ok) => run_flow_after_challenge(scenario_id, pool_ok, tls_policy_ok, frame_ok, challenge_ok),
         Err(err) => Err(err),
     }
 }
 
-fn run_flow_after_pool(scenario_id: Int, pool_ok: Int) -> Result[Int, SecureErrorInfo] effects { time, rand } capabilities { time, rand } {
+fn run_flow_after_pool(scenario_id: Int, pool_ok: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
     let secure_cfg = default_tls_config();
     let insecure_cfg = unsafe_insecure_tls_config(Some("db.internal"));
     let tls_policy_ok = if secure_cfg.verify_server && !insecure_cfg.verify_server {
@@ -259,7 +277,7 @@ fn run_flow_after_pool(scenario_id: Int, pool_ok: Int) -> Result[Int, SecureErro
     }
 }
 
-fn run_secure_flow(scenario_id: Int) -> Result[Int, SecureErrorInfo] effects { time, rand } capabilities { time, rand } {
+fn run_secure_flow(scenario_id: Int) -> Result[Int, FlowError] effects { time, rand } capabilities { time, rand } {
     match pool_checkout_stage(scenario_id) {
         Ok(pool_ok) => run_flow_after_pool(scenario_id, pool_ok),
         Err(err) => Err(err),
@@ -270,7 +288,7 @@ fn scenario_score(scenario_id: Int) -> Int effects { time, rand } capabilities {
     let expected_code = expected_code_for_scenario(scenario_id);
     let expected_score = expected_score_for_scenario(scenario_id);
     let info = match run_secure_flow(scenario_id) {
-        Ok(_) => secure_error_info("postgres", "PG_OK", "success", false),
+        Ok(_) => flow_error("PG_OK", "success", false),
         Err(err) => err,
     };
     if string_eq(info.code, expected_code) {

@@ -1,10 +1,9 @@
 import std.concurrent;
 import std.io;
-import std.pool;
 
-// Nothing in this program joins a task or closes a pool. A task whose `Task` goes
-// away runs to its end, and then its result is dropped. Atomics, thread-locals and
-// pools end with their last copy.
+// Nothing in this program joins a task or closes a channel. A task whose `Task` goes
+// away runs to its end, and then its result is dropped. Channels, atomics and
+// thread-locals end with their last copy.
 
 // Every task has a copy of `out`. The channel closes with the last one, so the
 // receiver knows when all tasks are done.
@@ -56,41 +55,47 @@ fn in_a_scope() -> Result[Int, ConcurrencyError] effects { concurrency } capabil
     Ok(atomic_load(done))
 }
 
-// The pool goes away at the end of this function, and its manager destroys the
-// connections. `destroyed` is in the closure of the pool, so its channel closes when
-// the manager is done.
-fn use_a_pool(destroyed: Sender[Int]) -> Int effects { concurrency } capabilities { concurrency } {
-    let config = PoolConfig {
-        min_size: 3,
-        max_size: 3,
-        acquire_timeout_ms: 10000,
-        idle_timeout_ms: 0,
-        max_lifetime_ms: 0,
-        health_check_ms: 0,
-    };
-    let opened: Result[Pool[Int], PoolError] = new_pool(
-        config,
-        || -> Result[Int, PoolError] { Ok(7) },
-        |_conn: Int| -> Bool { true },
-        // The pool destroys the connection, also when nobody counts it any more.
-        |_conn: Int| -> () { let _ = send(destroyed, 1); },
-    );
-    let Ok(pool) = opened else {
-        return 0;
-    };
-    match acquire(pool) {
-        Ok(conn) => {
-            release(conn);
-            1
-        },
-        Err(_) => 0,
-    }
+// A service that answers questions. Its task ends when the last copy of
+// `questions` is gone, and tells `ended` how many answers it gave.
+struct Service {
+    questions: Sender[(Int, Sender[Int])],
 }
 
-fn pool_connections() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    let (destroyed, results) = try_buffered_channel::[Int](8)?;
-    let used = use_a_pool(destroyed);
-    Ok(if used == 1 { sum(results) } else { 0 })
+fn start_service(ended: Sender[Int]) -> Result[Service, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let (questions, incoming) = try_buffered_channel::[(Int, Sender[Int])](4)?;
+    try_spawn(|| -> () {
+        let mut answers = 0;
+        loop {
+            match recv(incoming) {
+                Ok((n, reply)) => {
+                    let _ = send(reply, n + 1);
+                    answers = answers + 1;
+                },
+                Err(_) => break,
+            }
+        }
+        let _ = send(ended, answers);
+    })?;
+    Ok(Service { questions: questions })
+}
+
+// The service goes away at the end of this function.
+fn use_a_service(ended: Sender[Int]) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let service = start_service(ended)?;
+    let second = service;
+    let mut last = 0;
+    for _ in 0..3 {
+        let (reply, answer) = try_buffered_channel::[Int](1)?;
+        let _ = send(second.questions, (last, reply));
+        last = recv(answer).unwrap_or(0);
+    }
+    Ok(last)
+}
+
+fn answers_of_a_service() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let (ended, results) = try_buffered_channel::[Int](1)?;
+    let last = use_a_service(ended)?;
+    Ok(if last == 3 { sum(results) } else { 0 })
 }
 
 fn or_zero(result: Result[Int, ConcurrencyError]) -> Int {
@@ -101,6 +106,6 @@ fn or_zero(result: Result[Int, ConcurrencyError]) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
-    println_str(f"{or_zero(background_work())} {or_zero(in_a_scope())} {or_zero(pool_connections())}");
+    println_str(f"{or_zero(background_work())} {or_zero(in_a_scope())} {or_zero(answers_of_a_service())}");
     0
 }

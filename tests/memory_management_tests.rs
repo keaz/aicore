@@ -1877,56 +1877,6 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 
 #[test]
-fn a_pool_gives_its_mutex_back() {
-    // It closes with the pool, and when the pool cannot start.
-    let source = r#"
-import std.concurrent;
-import std.io;
-import std.pool;
-
-fn numbers() -> Result[Pool[Int], PoolError] effects { concurrency } capabilities { concurrency } {
-    let config = PoolConfig {
-        min_size: 1, max_size: 2, acquire_timeout_ms: 500,
-        idle_timeout_ms: 1000, max_lifetime_ms: 1000, health_check_ms: 1000,
-    };
-    new_pool(config, || -> Result[Int, PoolError] { Ok(5) }, |n: Int| -> Bool { true }, |n: Int| -> () { () })
-}
-
-fn the_mutex_is_free() -> Bool effects { concurrency } capabilities { concurrency } {
-    match try_new_mutex(1) { Ok(m) => match close_lock(m) { Ok(closed) => closed, Err(_) => false }, Err(_) => false }
-}
-
-fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
-    println_str(match numbers() { Ok(pool) => { close_pool(pool); "closed" }, Err(_) => "no pool" });
-    println_str(f"{the_mutex_is_free()}");
-
-    let Ok(ends) = try_buffered_channel::[Int](1) else { return 1; };
-    let rx = ends.1;
-    let Ok(waiting) = try_spawn(|| -> Int { match recv(rx) { Ok(n) => n, Err(_) => 0 } }) else { return 1; };
-    println_str(match numbers() { Ok(_) => "a second task", Err(_) => "no pool" });
-    println_str(f"{the_mutex_is_free()}");
-    let _ = send(ends.0, 7);
-    print_int(match join_value(waiting) { Ok(n) => n, Err(_) => 0 });
-    let _closed = close_receiver(rx);
-    0
-}
-"#;
-    let limits = [
-        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
-        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
-    ];
-    let output = run_with_leak_check(source, &[], &limits);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(
-        stdout.lines().collect::<Vec<_>>(),
-        ["closed", "true", "no pool", "true", "7"],
-        "{stderr}"
-    );
-}
-
-#[test]
 fn results_of_closure_and_trait_object_calls_are_discarded() {
     // What a closure or `dyn` value returns belongs to the caller, as with
     // `let x = open();`.

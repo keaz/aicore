@@ -107,7 +107,6 @@ pub const COUNTED_TYPES: &[&str] = &[
     "AtomicBool",
     "AtomicInt",
     "Mutex",
-    "Pool",
     "Receiver",
     "RwLock",
     "Sender",

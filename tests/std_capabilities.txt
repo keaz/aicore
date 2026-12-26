@@ -37,8 +37,6 @@ std.concurrent [-]
   lock_int
   lock_timeout
   mutex_decode_error
-  own_buffered_channel
-  own_delay
   poll_value_task
   read_lock
   recv
@@ -404,18 +402,6 @@ std.net [net]
   udp_bind
   udp_bind_host_port
   udp_send_to
-std.pool [-]
-  acquire
-  close_pool
-  discard
-  pool_handle_request
-  pool_link
-  pool_stats
-  release
-  wait_backoff_tick
-std.pool [concurrency]
-  new_pool
-  pool_manager_loop
 std.proc [-]
   is_running
   kill
@@ -437,12 +423,6 @@ std.rand [rand]
   secure_int
   secure_range
   seed
-std.retry [-]
-  with_timeout
-std.retry [rand]
-  delay_with_optional_jitter
-std.retry [rand, time]
-  retry
 std.signal [proc]
   register
   register_shutdown_handlers

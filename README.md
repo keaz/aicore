@@ -476,9 +476,11 @@ AICore's standard library is organized into focused modules for IO/filesystem, n
 - IO and filesystem: `std.io`, `std.fs`, `std.path`, `std.bytes`, `std.buffer`
 - Networking: `std.net`, `std.tls`. HTTP and routing are packages: [aicore-http](https://github.com/keaz/aicore-http) and [aicore-routing](https://github.com/keaz/aicore-routing)
 - Collections and text: `std.string`, `std.regex`, `std.json`, `std.vec`, `std.map`, `std.set`, `std.deque`, `std.box` (recursive types)
-- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.args` (command-line flags and help), `std.proc`, `std.log`, `std.config`, `std.signal`, `std.retry`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.pool`, `std.char`, `std.error_context`
+- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.args` (command-line flags and help), `std.proc`, `std.log`, `std.config`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.char`, `std.error_context`
 - Testing: `std.testing` (`assert`, `assert_eq`, `assert_ne` with structured failure reports)
-- Security and integrity: `std.crypto`, `std.secure_errors`
+- Security and integrity: `std.crypto`
+
+Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)) and retries ([`retry`](https://github.com/keaz/aicore-retry)) are packages.
 
 ---
 

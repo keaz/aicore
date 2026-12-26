@@ -20,7 +20,7 @@ COPY_AIC = export AIC_STD_ROOT="$(CURDIR)/std"; \
 # Names of the tests in `execution_tests` whose programs start threads.
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
 	exec_fs_task exec_let_underscore exec_net exec_place_assignment_in_async \
-	exec_pool exec_prod_t1 exec_runtime exec_stale exec_tasks exec_tls
+	exec_prod_t1 exec_runtime exec_stale exec_tasks exec_tls
 
 .DEFAULT_GOAL := help
 
@@ -565,7 +565,6 @@ docs-check:
 	@test -f scripts/selfhost/retirement_evidence.py
 	@test -f scripts/selfhost/retirement_reference_scan.py
 	@test -f docs/compatibility-migration-policy.md
-	@test -f docs/errors/secure-networking-error-contract.v1.json
 	@test -f docs/std-api-baseline.json
 	@python3 -m json.tool tests/selfhost/parity_manifest.json >/dev/null
 	@python3 -m json.tool tests/selfhost/stage_matrix_manifest.json >/dev/null
@@ -579,7 +578,6 @@ docs-check:
 	@python3 -m json.tool docs/agent-tooling/schemas/testgen-response.schema.json >/dev/null
 	@python3 -m json.tool docs/release/compatibility-matrix.json >/dev/null
 	@python3 -m json.tool docs/security-ops/tls-policy.v1.json >/dev/null
-	@python3 -m json.tool docs/errors/secure-networking-error-contract.v1.json >/dev/null
 	@grep -Fq "supported-operation-runbook.md" docs/index.md
 	@grep -Fq "supported-operation-runbook.md" docs/selfhost/README.md
 	@grep -Fq "## Operating Modes" docs/selfhost/supported-operation-runbook.md

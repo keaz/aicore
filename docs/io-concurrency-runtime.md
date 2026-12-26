@@ -210,7 +210,7 @@ or closure that the function got is dropped then.
   use `let Ok(task) = try_spawn(work) else { return 1; };`.
 - The same functions without `try_` are deprecated (`E6001`). After a failure
   they return an object with handle `0`, and every operation on it fails later,
-  far from the cause. `std.pool` and the examples use the `try_` functions.
+  far from the cause. The examples use the `try_` functions.
 
 ## Channels and Locks Close Themselves
 
@@ -257,7 +257,7 @@ shows this.
 
 ## Tasks, Atomics and Thread-Locals End by Themselves
 
-`Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` count their copies
+`Task[T]`, `AtomicInt`, `AtomicBool` and `ThreadLocal[T]` count their copies
 in the same way. No program has to join a task only to free something.
 [`examples/io/tasks_end_by_themselves.aic`](../examples/io/tasks_end_by_themselves.aic)
 shows this.
@@ -268,7 +268,6 @@ shows this.
 | A `Scope` | It has no owner. `scoped` and `try_scoped` wait for all tasks of the scope before they return, also for those without a `Task`. When such a task was cancelled or failed, the next `scope_join_all` returns the error. |
 | The last `AtomicInt` or `AtomicBool` | The number is gone. |
 | The last `ThreadLocal[T]` | The value of this thread is dropped. Another thread drops its own value when it ends, or when a new thread-local takes the place. |
-| The last `Pool[T]` | The manager of the pool destroys all connections, and ends. |
 
 - The result of a task goes to one `join`. Every later one, and a `cancel_value_task`,
   gets `NotFound`.

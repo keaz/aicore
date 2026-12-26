@@ -11,8 +11,7 @@ Before changing IO code:
 2. Confirm effect requirements for all edited functions.
 3. Confirm platform caveats for `std.proc`, `std.net`, `std.signal`, and `std.tls`.
 4. Confirm TLS policy contract in `docs/security-ops/tls-policy.v1.json`.
-5. Confirm unified secure error contract in `docs/errors/secure-networking-error-contract.v1.json`.
-6. Confirm Postgres TLS/SCRAM deterministic replay contract in `docs/security-ops/postgres-tls-scram-replay.v1.json`.
+5. Confirm Postgres TLS/SCRAM deterministic replay contract in `docs/security-ops/postgres-tls-scram-replay.v1.json`.
 
 ## 2. Effect-First Authoring
 
@@ -41,7 +40,7 @@ Treat error enums as control-flow boundaries, not exceptions.
 - For filesystem: do not retry `InvalidInput`; retries are only for explicit transient policy.
 - For process/network: evaluate `status` and typed errors independently.
 - For time parsing: branch by `TimeError` to separate format defects from data defects.
-- For secure networking (`std.buffer`, `std.crypto`, `std.tls`, pooled flows): normalize to `std.secure_errors` and branch on stable `code/category/retryable` fields.
+- For secure networking (`std.buffer`, `std.crypto`, `std.tls`): match on the error enum of each module. A program that needs one error type for all steps defines it, as `FlowError` in `examples/io/postgres_tls_scram_reference.aic`.
 
 ## 4. Platform Matrix (Current Runtime)
 
@@ -61,9 +60,8 @@ Treat error enums as control-flow boundaries, not exceptions.
   - `std.signal` remains unsupported and returns `SignalError::UnsupportedPlatform`.
 - Postgres TLS/SCRAM replay reference (`examples/io/postgres_tls_scram_reference.aic`):
   - deterministic and CI-safe (no external network dependency).
-  - secure-flow error compatibility still maps via `PoolErrorContract` when normalizing into `std.secure_errors`.
-- Runtime connection pooling is available via `std.pool` (`new_pool/acquire/release/discard/pool_stats/close_pool`).
-- See `docs/io-runtime/connection-pool.md` and `examples/io/connection_pool.aic` for agent-safe callback typing and lifecycle patterns.
+  - its error type `FlowError` with `code`, `category` and `retryable` belongs to the example.
+- Pools of connections and retries are packages: see `docs/io-runtime/connection-pool.md` and `docs/examples/retry-workflow.md`.
 - `std.config` is the deterministic file/env composition layer for app bootstrap; use it when request handling needs startup config before serving traffic.
 
 ## 5. Resource Lifecycle Rules
@@ -100,12 +98,9 @@ cargo run --quiet --bin aic -- check examples/io/env_config.aic
 cargo run --quiet --bin aic -- check examples/io/subprocess_pipeline.aic
 cargo run --quiet --bin aic -- check examples/io/tls_connect.aic
 cargo run --quiet --bin aic -- check examples/io/tls_policy_defaults.aic
-cargo run --quiet --bin aic -- check examples/io/secure_error_contract.aic
 cargo run --quiet --bin aic -- check examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- check examples/io/connection_pool.aic
 cargo run --quiet --bin aic -- check examples/io/config_loading.aic
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- run examples/io/connection_pool.aic
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- bad-cert
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- auth-failure
 cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic -- timeout

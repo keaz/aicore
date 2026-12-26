@@ -2269,7 +2269,7 @@ fn signal() -> (Sender[Int], Receiver[Int]) effects { concurrency } capabilities
 
 fn assert_task_output(source: &str, expected: &str) {
     let dir = tempdir().expect("tempdir");
-    let imports = "import std.fs;\nimport std.pool;\nimport std.probe;\nimport std.time;";
+    let imports = "import std.fs;\nimport std.probe;\nimport std.time;";
     let source = format!("{imports}{PRELUDE}{TASK_PRELUDE}{source}");
     assert_program(dir.path(), &source, expected);
 }
@@ -2620,56 +2620,6 @@ fn main() -> Int effects { io, fs, concurrency, time, proc, env } capabilities {
         dir.path(),
         source,
         "1000; data; error; error; invalid input; goes on; written; 0",
-    );
-}
-
-#[test]
-fn a_pool_closes_with_its_last_owner() {
-    assert_task_output(
-        r#"
-fn numbers(made: AtomicInt, ended: AtomicInt) -> Result[Pool[Int], PoolError] effects { concurrency } capabilities { concurrency } {
-    let config = PoolConfig {
-        min_size: 2, max_size: 4, acquire_timeout_ms: 10000,
-        idle_timeout_ms: 0, max_lifetime_ms: 0, health_check_ms: 0,
-    };
-    new_pool(config, || -> Result[Int, PoolError] { Ok(atomic_add(made, 1)) }, |n: Int| -> Bool { true }, |n: Int| -> () { atomic_add(ended, 1); })
-}
-fn uses(made: AtomicInt, ended: AtomicInt) -> Int effects { concurrency } capabilities { concurrency } {
-    let Ok(pool) = numbers(made, ended) else { return 0; };
-    let second = pool;
-    match acquire(second) { Ok(conn) => { release(conn); 1 }, Err(_) => 0 }
-}
-fn lease(made: AtomicInt, ended: AtomicInt) -> Result[PooledConn[Int], PoolError] effects { concurrency } capabilities { concurrency } {
-    acquire(numbers(made, ended)?)
-}
-fn reaches(ended: AtomicInt, count: Int) -> String effects { concurrency, time } capabilities { concurrency, time } {
-    let mut tries = 0;
-    while atomic_load(ended) < count && tries < 10000 { sleep_ms(1); tries = tries + 1; };
-    f"ended {atomic_load(ended)}"
-}
-fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
-    let made = atomic_int(0);
-    let ended = atomic_int(0);
-    println_str(f"used {uses(made, ended)}");
-    println_str(reaches(ended, 2));
-    let open = lease(made, ended);
-    println_str(reaches(ended, 4));
-    match open { Ok(conn) => release(conn), Err(_) => println_str("no lease") };
-    let mut good = 0;
-    for i in 0..200 { good = good + uses(made, ended); };
-    println_str(f"used {good}");
-    println_str(reaches(ended, 404));
-
-    let Ok(pool) = numbers(made, ended) else { return 1; };
-    close_pool(pool);
-    println_str(f"ended {atomic_load(ended)}");
-    close_pool(pool);
-    println_str(match acquire(pool) { Ok(_) => "open", Err(e) => match e { Closed => "closed", _ => "error" } });
-    println_str(f"total {pool_stats(pool).total}");
-    0
-}
-"#,
-        "used 1; ended 2; ended 4; used 200; ended 404; ended 406; closed; total 0",
     );
 }
 

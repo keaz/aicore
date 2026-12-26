@@ -16,9 +16,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 | `std.time` | `time` | wall/monotonic clocks, sleep/deadline helpers | deterministic primitives |
 | `std.signal` | `proc` | register SIGINT/SIGTERM/SIGHUP handlers, block for shutdown signal | `SignalError` |
 | `std.rand` | `rand` | deterministic seeding, random int/range/bool | deterministic when seeded |
-| `std.retry` | `time`, `rand` | retry/backoff policy and timeout wrappers | `RetryResult[T]` and timeout `Result[T, String]` |
 | `std.concurrent` | `concurrency` | tasks, structured group/select/timeout helpers, generic `Sender[T]/Receiver[T]` channels, legacy int channel compatibility, int mutex | `ConcurrencyError`, `ChannelError` |
-| `std.pool` | `concurrency` | generic resource pooling with health checks, idle/lifetime recycling, lifecycle stats | `PoolError` |
 | `std.config` | `fs`, `env` | file/env config composition for startup loading | `ConfigError` |
 
 ## Effect Boundaries
@@ -37,13 +35,13 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 - Compiler-managed resources (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `ByteBuffer`, `IntChannel`, `IntMutex`, `IntRwLock`, `Arc[T]`) have one owner, which closes them once: a local, or the value that contains them (a field, `Option`, `Result`, `Vec`, closure, async frame, ...). Locals are cleaned up in reverse lexical order.
 - Cleanup also runs on early-exit control flow (`return`, `break`, `continue`, and `?` error propagation).
 - A value that holds such a resource moves to its new owner through `let`, assignment, calls that take it over, fields, containers, captures and `return`. The old owner no longer closes it, and using it is `E1277`. See [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles).
-- `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` can have many copies, and the last one closes the object. A task without a `Task` runs to its end.
+- `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, `Task[T]`, `AtomicInt`, `AtomicBool` and `ThreadLocal[T]` can have many copies, and the last one closes the object. A task without a `Task` runs to its end.
 - The end of a `ProcHandle` does not stop the process. Call `kill(process)` for that.
 - Concrete `Drop` trait implementations (`trait Drop[T] { fn drop(self: T) -> (); }`) run once, for the owner of the value; such a value moves like one with a resource. The resources in its fields are closed after `drop` returns.
 
 ## Platform Caveats
 
-- Linux/macOS: full runtime support for fs/env/path/proc/net/time/rand/retry/concurrency.
+- Linux/macOS: full runtime support for fs/env/path/proc/net/time/rand/concurrency.
 - Linux/macOS: `std.signal` supports SIGINT/SIGTERM/SIGHUP registration + blocking waits.
 - Windows: `std.proc`, `std.net`, and `std.concurrent` use the shared runtime backend and are validated by Windows CI smoke coverage for proc lifecycle, TCP loopback, async wait failure paths, deterministic worker-pool behavior, and Windows-target `net` lowering smoke.
 - Windows `std.net` supported substrate: TCP loopback (`tcp_listen`/`tcp_local_addr`/`tcp_connect`/`tcp_accept`/`tcp_send`/`tcp_recv`/`tcp_close`) plus async accept/recv wait/cancel/shutdown client-transport flows.
@@ -111,10 +109,9 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 - Networking TCP loopback: `examples/io/tcp_echo.aic`
 - Async worker-pool loopback: `examples/io/async_net_worker_pool.aic`
 - Async submit+await bridge (reactor polling): `examples/io/async_await_submit_bridge.aic`
-- Retry/backoff + timeout pattern: `examples/io/retry_with_jitter.aic`
 - Graceful shutdown via OS signal: `examples/io/signal_shutdown.aic` (manual signal required)
 - Concurrency worker pool: `examples/io/worker_pool.aic`
-- Connection pool lifecycle + health/recycle checks: `examples/io/connection_pool.aic`
+- A task that answers requests, and ends with the last copy of its channel: `examples/io/tasks_end_by_themselves.aic`
 - Legacy-to-generic channel migration compatibility: `examples/io/channel_migration_compat.aic`
 - Generic channel payloads (`String`/`Vec[Int]`/struct): `examples/io/generic_channel_types.aic`
 - Generic channel protocol-valid lifecycle: `examples/verify/generic_channel_protocol_ok.aic`
@@ -130,9 +127,7 @@ cargo run --quiet --bin aic -- run examples/io/cli_file_pipeline.aic
 cargo run --quiet --bin aic -- run examples/io/process_pipeline.aic
 cargo run --quiet --bin aic -- run examples/io/tcp_echo.aic
 cargo run --quiet --bin aic -- run examples/io/async_await_submit_bridge.aic
-cargo run --quiet --bin aic -- run examples/io/retry_with_jitter.aic
 cargo run --quiet --bin aic -- run examples/io/worker_pool.aic
-cargo run --quiet --bin aic -- run examples/io/connection_pool.aic
 cargo run --quiet --bin aic -- run examples/io/channel_migration_compat.aic
 cargo run --quiet --bin aic -- run examples/io/generic_channel_types.aic
 cargo run --quiet --bin aic -- run examples/io/structured_concurrency.aic
@@ -143,10 +138,11 @@ Expected final line for each: `42`.
 
 ## Deep-Dive Docs
 
-- Network/time/rand/retry API contract: `docs/io-runtime/net-time-rand.md`
+- Network/time/rand API contract: `docs/io-runtime/net-time-rand.md`
 - Error model + remediation playbook: `docs/io-runtime/error-model.md`
 - Resource lifecycle + long-running service guidance: `docs/io-runtime/lifecycle-playbook.md`
-- Connection pool contract + agent-safe usage: `docs/io-runtime/connection-pool.md`
+- Pools of connections (a package): `docs/io-runtime/connection-pool.md`
+- Retries (a loop or a package): `docs/examples/retry-workflow.md`
 - Channel slot reclamation (design and evidence, #500): `docs/io-runtime/channel-slot-reclamation.md`; example `examples/io/channel_slot_reuse.aic`
 - External protocol integration harness contract: `docs/io-runtime/integration-harness.md`
 - FS API contract: `docs/io-filesystem.md`

@@ -115,22 +115,9 @@ fn pipeline_demo() -> Result[ProcResult, ProcError] effects { proc, env } capabi
 
 Reference: `examples/io/subprocess_pipeline.aic`.
 
-## 6. Retry + Timeout Utilities
+## 6. Retry + Timeout
 
-Use `std.retry` for exponential backoff with optional jitter, and `with_timeout` for deadline checks around operations.
-
-```aic
-import std.retry;
-
-fn default_policy() -> RetryConfig {
-    default_retry_config()
-}
-```
-
-References:
-
-- `examples/io/retry_with_jitter.aic`
-- `docs/examples/retry-workflow.md`
+A retry is a loop with a waiting time that grows. `docs/examples/retry-workflow.md` shows it, and names the package that has backoff, a random part and time limits.
 
 ## 7. Binary Framing With `std.buffer`
 
@@ -287,44 +274,43 @@ fn tls_probe(addr: String, host: String) -> Int effects { net } capabilities { n
 Reference: `examples/io/tls_connect.aic`.
 Policy: `docs/security-ops/tls-policy.v1.json`.
 
-## 12. Unified Secure Error Contract
+## 12. One Error Type for Several Modules
 
-Normalize module-specific errors to machine-readable secure error metadata for deterministic branching.
+Each module of `std` has its own error enum. When a flow uses several of them, give the program an error type of its own and convert to it in one place:
 
 ```aic
-import std.secure_errors;
 import std.buffer;
 
-fn protocol_category_or_unknown(v: Result[Int, BufferError]) -> String {
-    match v {
-        Ok(_) => "ok",
-        Err(err) => secure_errors.buffer_error_info(err).category,
+struct FlowError {
+    code: String,
+    retryable: Bool,
+}
+
+fn from_buffer(err: BufferError) -> FlowError {
+    match err {
+        InvalidUtf8 => FlowError { code: "BAD_TEXT", retryable: false },
+        _ => FlowError { code: "BAD_FRAME", retryable: false },
     }
+}
+
+fn first_byte(frame: ByteBuffer) -> Result[UInt8, FlowError] {
+    buf_read_u8(frame).map_err(from_buffer)
 }
 ```
 
-Reference: `examples/io/secure_error_contract.aic`.
-Contract: `docs/errors/secure-networking-error-contract.v1.json`.
+Reference: `examples/io/postgres_tls_scram_reference.aic`.
 
 ## 13. Postgres TLS/SCRAM Canonical Replay
 
 Use the canonical replay example when implementing production-style secure protocol clients with deterministic failure semantics.
-
-```aic
-import std.secure_errors;
-
-fn classify(info: SecureErrorInfo) -> String {
-    info.code
-}
-```
 
 What this flow covers:
 
 - startup/binary framing (`std.buffer`)
 - SCRAM proof derivation (`std.crypto`)
 - TLS secure-default + unsafe audit path (`std.tls`)
-- retry and timeout behavior (`std.retry`)
-- pool-capacity contract semantics (`PoolErrorContract`)
+- a second try after an error that can go away, and a time limit (`std.time`)
+- one error type for all steps, also for a pool without a free connection
 
 Reference example: `examples/io/postgres_tls_scram_reference.aic`.
 Replay artifact: `docs/security-ops/postgres-tls-scram-replay.v1.json`.

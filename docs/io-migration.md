@@ -140,7 +140,7 @@ A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the
 - **Only a copy keeps the object open.** A program that kept the number of a channel has to keep the `Sender` itself, see [section 11](#11-only-std-makes-handles).
 - **A guard that goes out of scope gives its lock back.** Before, the lock stayed taken.
 
-`std.pool` no longer has the internal functions `encode_pool_handle`, `pool_request_handle`, `pool_manager_handle`, `pool_acquire_timeout_ms` and `timeout_field_base`, and `std.concurrent` no longer has `channel_handle_or_zero`. No program needs them.
+`std.concurrent` no longer has the internal function `channel_handle_or_zero`. No program needs it.
 
 ### 9. Sockets and processes have one owner
 
@@ -171,13 +171,12 @@ Behavior that changes without an error:
 - **`async_accept`, `async_tcp_send`, `async_tcp_recv`, `tls_async_send` and `tls_async_recv` that time out** cancel their operation. Before, the operation stayed, 512 of them stopped all later ones, and data that came later was lost. After a send that timed out, the peer can have a part of the data, as with `tcp_send_timeout`. To wait again, use the `_submit` functions.
 - **Files, sockets, TLS streams and processes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one.
 
-### 10. Tasks, atomics, thread-locals, pools and async operations end by themselves
+### 10. Tasks, atomics, thread-locals and async operations end by themselves
 
-`Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` count their copies as channels and locks do, and the last copy ends the object. See [Tasks, Atomics and Thread-Locals End by Themselves](io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). Every program still compiles, and joins and `close_pool` by hand are still correct. These things behave differently:
+`Task[T]`, `AtomicInt`, `AtomicBool` and `ThreadLocal[T]` count their copies as channels and locks do, and the last copy ends the object. See [Tasks, Atomics and Thread-Locals End by Themselves](io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). Every program still compiles, and joins by hand are still correct. These things behave differently:
 
 - **A task that nobody joins drops its result at its end.** Before, the result and the thread stayed until the program ended. A `spawn(...)` whose result nobody uses is fine now, also in a loop.
-- **Only a copy keeps the object.** A program that kept the number of a task, a counter or a pool has to keep the value itself, see [section 11](#11-only-std-makes-handles).
-- **A pool closes when its last `Pool` goes away.** Before, it stayed open, and its manager ran until the program ended. A function that opens a pool for others has to return the `Pool`.
+- **Only a copy keeps the object.** A program that kept the number of a task or a counter has to keep the value itself, see [section 11](#11-only-std-makes-handles).
 - **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `AIC_RT_LIMIT_CONC_TASKS=128`.
 - **`tl_get` of a thread-local that does not exist** ends the program with a panic. Before, it called itself for ever.
 - **`scope_join_all` returns an error once.** A second call returns `Ok(true)` when no other task failed since then.
@@ -198,7 +197,7 @@ Behavior that changes without an error:
 
 A program can no longer make a handle out of a number, and it can no longer read or change the number of one (#495). Before, `TcpStream { handle: 3 }` named whatever had the number 3: a program could write to a connection of another part, or use a socket after its close. Now a literal and every use of the field are `E2102`, and the message names the functions that make such a value. This is an error at once, without a time of warnings.
 
-The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `ByteBuffer`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, the async operations, `Pool` and `PooledConn`. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
+The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `ByteBuffer`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, and the async operations. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
 
 `aic diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
 
@@ -291,13 +290,28 @@ Behavior that is different: the server gives each connection a task, it answers 
 | `url.net_addr(..)` for a listener, such as `tcp://127.0.0.1:0` | the address itself: `net.tcp_listen("127.0.0.1:0")`. `net.net_format_host_port(host, port)` joins the two |
 | `url.normalize(..)` | nothing. A program that compares addresses decides which ones are the same |
 
+### 15. Pools and retries are packages
+
+`std` has only what the language needs, what a package cannot do, and types that programs of every kind use ([The Rule](prod-readiness/service-and-p2p-capability-boundary.md#the-rule)). So `std.pool`, `std.retry` and `std.secure_errors` are gone ([#555](https://github.com/keaz/aicore/issues/555)). An import of one of them is `E2100`, and its help says what to do.
+
+| Before | Now |
+|---|---|
+| `import std.pool;` | `pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import pool;` |
+| `import std.retry;` | `retry = { git = "https://github.com/keaz/aicore-retry", tag = "v0.1.0" }` and `import retry;` |
+| a function with `new_pool` | the same with `time` in `effects` and `capabilities`, because the package measures its limits with a clock |
+| a function with `acquire`, `pool_stats` or `close_pool` | the same with `capabilities { concurrency }`, because these functions open a channel |
+| a function with `with_timeout` | the same with `capabilities { time }` |
+| `secure_errors.tls_error_info(err).code` and the like | a `match` on the `TlsError`, `CryptoError` or `BufferError`. A program that needs one type for all of them has it as `FlowError` in `examples/io/postgres_tls_scram_reference.aic`. The file `secure-networking-error-contract.v1.json` is gone too. |
+
+The names, the types and the rules of the two packages are those of the modules. The file `CHANGELOG.md` of each package lists the differences.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |
 |---|---|---|
 | `E2001` | direct undeclared effect use | declare missing effects on function |
 | `E2005` | transitive undeclared effect path | declare effect at call-chain root |
-| `E2100` | an `import` of a module that left `std` | the help names the package; see [HTTP and routing are packages](#14-http-and-routing-are-packages) |
+| `E2100` | an import of a module that `std` does not have any more | the help says what to do; see [section 14](#14-http-and-routing-are-packages) and [section 15](#15-pools-and-retries-are-packages) |
 | `E2102` | a literal of a handle type, or a use of a field that belongs to `std` | see [Only `std` makes handles](#11-only-std-makes-handles) |
 | `E6001` | deprecated std API usage | move to the replacement API that the help names (`std.time.now_ms`, `std.concurrent.try_spawn`) |
 | `E6002` | std API compatibility check failure | update baseline only for intentional additive API changes |

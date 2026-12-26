@@ -1,6 +1,6 @@
 //! The types of `std.concurrent` whose values share one object: channels, locks,
-//! tasks, atomics and thread-locals. The `Pool` of `std.pool` and the async
-//! operations of `std.fs`, `std.net` and `std.tls` belong to them too.
+//! tasks, atomics and thread-locals. The async operations of `std.fs`, `std.net`
+//! and `std.tls` belong to them too.
 //!
 //! A value of such a type is only the handle of an object in the runtime, which
 //! counts the values that own it. Each copy adds one, and the last value to go
@@ -59,8 +59,7 @@ pub(super) fn counted_handle(ty: &LType) -> Option<CountedHandle> {
         "Sender" => ("aic_rt_conc_sender_retain", "aic_rt_conc_sender_end"),
         "Receiver" => ("aic_rt_conc_receiver_retain", "aic_rt_conc_receiver_end"),
         "Mutex" => ("aic_rt_conc_mutex_retain", "aic_rt_conc_mutex_end"),
-        // The handle of a pool is that of the lock around its link.
-        "RwLock" | "Pool" => ("aic_rt_conc_rwlock_retain", "aic_rt_conc_rwlock_end"),
+        "RwLock" => ("aic_rt_conc_rwlock_retain", "aic_rt_conc_rwlock_end"),
         // An operation of `std.fs` is a task.
         "Task" | "AsyncFsBoolOp" | "AsyncFsBytesOp" | "AsyncFsTextOp" => {
             ("aic_rt_conc_task_retain", "aic_rt_conc_task_end")

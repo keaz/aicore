@@ -7,7 +7,7 @@ It maps implementation steps directly to deterministic checks and CI evidence.
 
 - Canonical example: `examples/io/postgres_tls_scram_reference.aic`
 - Deterministic replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`
-- Unified typed errors: `std.secure_errors` (`TLS_CERT_INVALID`, `PG_AUTH_FAILED`, `PG_TIMEOUT`, `POOL_MAX_SIZE_REACHED`)
+- One error type for all steps: `FlowError` in the example (`TLS_CERT_INVALID`, `PG_AUTH_FAILED`, `PG_TIMEOUT`, `POOL_MAX_SIZE_REACHED`)
 
 Implementation-to-check mapping:
 
@@ -29,14 +29,14 @@ Command check: `aic run examples/io/postgres_tls_scram_reference.aic`
 If runtime environment cannot complete a live handshake, keep this replay contract as the source of truth:
 
 - Use deterministic scenario args from `docs/security-ops/postgres-tls-scram-replay.v1.json`.
-- Branch on typed causes (`code`, `category`, `retryable`) from `std.secure_errors`.
+- Branch on typed causes (`code`, `category`, `retryable`) of `FlowError`.
 - Do not replace typed failures with generic `Io`/string-only errors.
 
 ## Platform Caveats
 
 - Windows TLS backend limitations still apply (`TlsError::ProtocolError` paths).
 - Replay scenarios are deterministic and do not depend on external network services.
-- Pool semantics in this recipe are contract-level (`PoolErrorContract`) until full pool runtime APIs are widened.
+- The scenario `pool-exhausted` stands for a pool without a free connection. A real pool is a package: [Connection Pools](../io-runtime/connection-pool.md).
 
 ## Docs Test Commands
 

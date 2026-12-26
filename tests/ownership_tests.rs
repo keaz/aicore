@@ -1897,18 +1897,6 @@ fn keep_more(task: Task[Holder], n: AtomicInt, b: AtomicBool, tl: ThreadLocal[Ho
 fn main() -> Int { 0 }
 "#;
     assert_eq!(errors(shared), Vec::<String>::new());
-    let pools = r#"
-module app.main;
-import std.pool;
-import std.vec;
-fn keep(pool: Pool[Int]) -> Int {
-    let all = vec.vec_of(pool);
-    let again = vec.push(all, pool);
-    again.len + all.len
-}
-fn main() -> Int { 0 }
-"#;
-    assert_eq!(program_errors(pools), Vec::<String>::new());
     let source = r#"
 module app.main;
 import std.map;

@@ -148,32 +148,19 @@ fn a_std_of_another_compiler_gives_a_warning() {
 #[test]
 fn an_import_of_a_module_that_left_std_names_its_successor() {
     let installed = Installed::new();
-    // Without a home folder there is only this `std`. A row of the table can come before
-    // the module goes, so its file goes here.
-    let std = installed.folder.path().join("copy");
-    let setup = installed.run(&["setup", "--std-root", &std.to_string_lossy()]);
-    assert_eq!(setup.status.code(), Some(0), "{setup:?}");
-    for (module, _) in REMOVED_MODULES {
-        let file = module.replacen("std.", "", 1).replace('.', "/") + ".aic";
-        let _ = fs::remove_file(std.join(file));
-    }
     let check = |module: &str| -> Vec<Value> {
         let name = module.rsplit('.').next().expect("name");
         let text = format!(
             "import std.io;\nimport {module};\nfn main() -> Int {{ let _ = {name}.start(); 0 }}\n"
         );
         installed.write("main.aic", &text);
-        let output = Command::new(&installed.aic)
-            .args(["check", "main.aic", "--json"])
-            .current_dir(installed.folder.path())
-            .env("AIC_STD_ROOT", &std)
-            .env_remove("AIC_HOME")
-            .env_remove("HOME")
-            .output()
-            .expect("run aic");
+        let output = installed.run(&["check", "main.aic", "--json"]);
         serde_json::from_slice(&output.stdout).expect("diagnostics")
     };
     for (module, successor) in REMOVED_MODULES {
+        let file = module.replace('.', "/") + ".aic";
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        assert!(!source.exists(), "{module} is in `std`");
         let found = check(module);
         let [error] = &found[..] else {
             panic!("{module}: {found:#?}");
@@ -197,11 +184,7 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
     // A project can have a module with the old name.
     let own = "module std.pool;\npub fn start() -> Int { 42 }\n";
     installed.write("std/pool.aic", own);
-    let found = check("std.pool");
-    assert!(
-        found.iter().all(|it| it["severity"] != "error"),
-        "{found:#?}"
-    );
+    assert_eq!(check("std.pool"), [] as [Value; 0]);
 }
 
 /// A compiler that runs from its build folder does not depend on the home folder.

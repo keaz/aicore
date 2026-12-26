@@ -5551,66 +5551,6 @@ fn unit_tls_policy_manifest_matches_runtime_defaults() {
 }
 
 #[test]
-fn unit_secure_error_contract_module_and_manifest_are_in_sync() {
-    let source = fs::read_to_string("std/secure_errors.aic").expect("read std/secure_errors.aic");
-    assert!(
-        source.contains("struct SecureErrorInfo"),
-        "std/secure_errors.aic must expose unified secure error info struct"
-    );
-    assert!(
-        source.contains("fn buffer_error_info(err: BufferError) -> SecureErrorInfo"),
-        "std/secure_errors.aic must map buffer errors"
-    );
-    assert!(
-        source.contains("fn crypto_error_info(err: CryptoError) -> SecureErrorInfo"),
-        "std/secure_errors.aic must map crypto errors"
-    );
-    assert!(
-        source.contains("fn tls_error_info(err: TlsError) -> SecureErrorInfo"),
-        "std/secure_errors.aic must map tls errors"
-    );
-    assert!(
-        source.contains("fn pool_error_info(err: PoolErrorContract) -> SecureErrorInfo"),
-        "std/secure_errors.aic must map pool contract errors"
-    );
-    assert!(
-        source
-            .contains("Timeout => secure_error_info(\"tls\", \"TLS_TIMEOUT\", \"timeout\", true)"),
-        "std/secure_errors.aic must map TLS timeout to TLS_TIMEOUT contract code"
-    );
-
-    let manifest_text = fs::read_to_string("docs/errors/secure-networking-error-contract.v1.json")
-        .expect("read docs/errors/secure-networking-error-contract.v1.json");
-    let manifest: serde_json::Value =
-        serde_json::from_str(&manifest_text).expect("parse secure networking error contract json");
-    assert_eq!(
-        manifest.get("schema_version").and_then(|v| v.as_i64()),
-        Some(1),
-        "secure networking error contract schema_version must be pinned to 1"
-    );
-    assert_eq!(
-        manifest
-            .get("modules")
-            .and_then(|v| v.get("tls"))
-            .and_then(|v| v.get("TLS_PROTOCOL_ERROR"))
-            .and_then(|v| v.get("category"))
-            .and_then(|v| v.as_str()),
-        Some("protocol"),
-        "TLS_PROTOCOL_ERROR category must stay protocol"
-    );
-    assert_eq!(
-        manifest
-            .get("modules")
-            .and_then(|v| v.get("tls"))
-            .and_then(|v| v.get("TLS_TIMEOUT"))
-            .and_then(|v| v.get("category"))
-            .and_then(|v| v.as_str()),
-        Some("timeout"),
-        "TLS_TIMEOUT category must stay timeout"
-    );
-}
-
-#[test]
 fn unit_tls_timeout_is_typed_across_std_runtime_and_docs() {
     let tls_source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
     assert!(
@@ -8563,96 +8503,6 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 }
 
 #[test]
-fn unit_std_pool_public_apis_are_present() {
-    let source = fs::read_to_string("std/pool.aic").expect("read std/pool.aic");
-    assert!(source.contains("enum PoolError {"));
-    assert!(source.contains("struct PoolConfig {"));
-    assert!(source.contains("struct Pool[T] {"));
-    assert!(source.contains("struct PooledConn[T] {"));
-    assert!(source.contains("struct PoolStats {"));
-    assert!(source.contains("fn new_pool[T, effect E]("));
-    assert!(source.contains(
-        "fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concurrency }"
-    ));
-    assert!(source.contains("fn release[T](conn: PooledConn[T]) -> () effects { concurrency }"));
-    assert!(source.contains("fn discard[T](conn: PooledConn[T]) -> () effects { concurrency }"));
-    assert!(source.contains("fn pool_stats[T](pool: Pool[T]) -> PoolStats effects { concurrency }"));
-    assert!(source.contains("fn close_pool[T](pool: Pool[T]) -> () effects { concurrency }"));
-}
-
-#[test]
-fn unit_std_pool_module_typechecks_for_basic_usage() {
-    let dir = tempdir().expect("tempdir");
-    let root = dir.path();
-    fs::create_dir_all(root.join("src")).expect("mkdir src");
-
-    fs::write(
-        root.join("src/main.aic"),
-        r#"module app.main;
-import std.pool;
-
-struct Conn {
-    id: Int,
-    healthy: Bool,
-}
-
-fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let create_cb: Fn() -> Result[Conn, PoolError] =
-        || -> Result[Conn, PoolError] { Ok(Conn { id: 1, healthy: true }) };
-    let check_cb: Fn(Conn) -> Bool = |conn: Conn| -> Bool { conn.healthy };
-    let destroy_cb: Fn(Conn) -> () = |conn: Conn| -> () { () };
-
-    let pool_result: Result[Pool[Conn], PoolError] = new_pool(
-        PoolConfig {
-            min_size: 1,
-            max_size: 2,
-            acquire_timeout_ms: 10,
-            idle_timeout_ms: 5,
-            max_lifetime_ms: 20,
-            health_check_ms: 5,
-        },
-        create_cb,
-        check_cb,
-        destroy_cb,
-    );
-    let pool: Pool[Conn] = match pool_result {
-        Ok(p) => p,
-        Err(_) => return 1,
-    };
-
-    let stats0 = pool_stats(pool);
-    let maybe_id = match acquire(pool) {
-        Ok(conn) => if true {
-            let id = conn.value.id;
-            release(conn);
-            id
-        } else {
-            0
-        },
-        Err(_) => 0,
-    };
-
-    let stats1 = pool_stats(pool);
-    close_pool(pool);
-    if stats0.total >= 0 && stats1.idle >= 0 && maybe_id >= 0 {
-        0
-    } else {
-        1
-    }
-}
-"#,
-    )
-    .expect("write main");
-
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
-    assert!(
-        !has_errors(&out.diagnostics),
-        "unexpected diagnostics={:#?}",
-        out.diagnostics
-    );
-}
-
-#[test]
 fn unit_std_env_cwd_requires_fs_effect() {
     let dir = tempdir().expect("tempdir");
     let root = dir.path();
@@ -8782,7 +8632,6 @@ fn unit_fallible_concurrency_constructors_check_send_and_are_not_deprecated() {
         &main,
         r#"module app.main;
 import std.concurrent;
-import std.pool;
 
 fn work() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     let (tx, rx) = try_channel::[Int]()?;
@@ -11832,7 +11681,6 @@ fn unit_client_runtime_sustained_load_suite_is_wired_and_documented() {
         "fn exec_runtime_net_async_lifecycle_sustained_churn_is_leak_free()",
         "fn exec_runtime_net_async_multi_worker_service_load_is_stable()",
         "fn exec_runtime_tls_async_lifecycle_sustained_churn_is_leak_free()",
-        "fn exec_runtime_pool_churn_sustained_cycles_are_leak_free()",
     ] {
         assert!(
             exec_tests.contains(test_name),
@@ -11857,13 +11705,6 @@ fn unit_client_runtime_sustained_load_suite_is_wired_and_documented() {
     assert!(
         net_doc.contains("exec_runtime_tls_async_lifecycle_sustained_churn_is_leak_free"),
         "net runtime docs must reference tls sustained-load test"
-    );
-
-    let pool_doc = fs::read_to_string("docs/io-runtime/connection-pool.md")
-        .expect("read docs/io-runtime/connection-pool.md");
-    assert!(
-        pool_doc.contains("exec_runtime_pool_churn_sustained_cycles_are_leak_free"),
-        "pool runtime docs must reference sustained churn regression test"
     );
 }
 

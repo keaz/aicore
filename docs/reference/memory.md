@@ -51,7 +51,7 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **Channels and locks count their owners.** `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are shared values: copies are allowed, also in other threads, and every copy counts. The last `Sender` closes the channel for sending, the last `Receiver` also drops the values that are still in it, and the last `Mutex[T]` or `RwLock[T]` drops the value inside. A `MutexGuard[T]` has one owner and gives the lock back when it goes away. [Channels and Locks Close Themselves](../io-concurrency-runtime.md#channels-and-locks-close-themselves) has the details.
 
-**So do tasks, atomics, thread-locals and pools.** `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` are shared values too. A task whose last `Task[T]` goes away runs to its end, and then drops its result. The last `Pool[T]` closes the pool. [Tasks, Atomics and Thread-Locals End by Themselves](../io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves) has the details.
+**So do tasks, atomics and thread-locals.** `Task[T]`, `AtomicInt`, `AtomicBool` and `ThreadLocal[T]` are shared values too. A task whose last `Task[T]` goes away runs to its end, and then drops its result. [Tasks, Atomics and Thread-Locals End by Themselves](../io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves) has the details.
 
 **The end of a shared value.** `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get, because no other call with it makes sense afterwards. Using it again is `E1277`, as for a value that moved:
 
@@ -123,7 +123,7 @@ A copy on another thread is as independent as any other copy. What it costs depe
 
 | Way | What happens | Cost |
 |---|---|---|
-| A channel (`send`), a `Mutex` or `RwLock` (`try_new_mutex`, `unlock_guard`), a task closure (`try_spawn`), a message to `std.pool` | One thread gets the value. Storage that only this value uses goes with it. Storage that another value uses too is copied, so each thread keeps its own. | One walk through the value. Nothing is allocated when it has one owner. |
+| A channel (`send`), a `Mutex` or `RwLock` (`try_new_mutex`, `unlock_guard`), a task closure (`try_spawn`) | One thread gets the value. Storage that only this value uses goes with it. Storage that another value uses too is copied, so each thread keeps its own. | One walk through the value. Nothing is allocated when it has one owner. |
 | `try_arc_new`, and the closure of `try_thread_local` | Several threads read the value. Its storage is marked as shared between threads, also when other values use it. | One walk through the value. Nothing is copied. |
 | `arc_get`, `read_lock` | The result shares the storage of the stored value. A change of it makes a copy first, so nobody else sees the change. | The same for every size. The first `read_lock` after a write marks the value. |
 | `lock`, `write_lock` | The guard gets the value itself. | The same for every size. |
