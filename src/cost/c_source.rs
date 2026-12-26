@@ -35,6 +35,7 @@ const PRIMITIVES: &[(&str, &[Operation])] = &[
     ("aic_rt_shared_owner_drop", &[Operation::Release]),
     ("aic_rt_is_unique", &[Operation::CheckUnique]),
     ("aic_rt_block_hand_over", &[Operation::CrossThread]),
+    ("aic_rt_contents_arrive", &[Operation::CheckUnique]),
     // The owners of a handle: `Mutex`, `Task`, `Sender` and others.
     ("aic_rt_owner_added", &[Operation::Retain]),
     ("aic_rt_owner_is_last", &[Operation::Release]),
@@ -59,6 +60,10 @@ const BOOKKEEPING: &[&str] = &[
     "aic_rt_mock_buffer_reserve",
 ];
 
+/// The functions whose costs are only those in `PRIMITIVES`. A value that arrives goes
+/// through the same functions as one that leaves, and they do less for it.
+const NOT_FOLLOWED: &[&str] = &["aic_rt_contents_arrive"];
+
 /// The functions that free a block without a list when they get no routine for what
 /// is in it: the block of a `String` or of a `Vec[Int]`.
 const RELEASES: &[&str] = &["aic_rt_release", "aic_rt_vec_release"];
@@ -69,7 +74,7 @@ const PUTS_OFF: &str = "aic_rt_release_defer";
 /// The two functions that call `PUTS_OFF`.
 const RELEASE_STEPS: &[&str] = &["aic_rt_block_drop_reference", "aic_rt_release_perform"];
 
-/// The text that `RELEASES` and `PUTS_OFF` rely on.
+/// The text that `RELEASES`, `PUTS_OFF` and `NOT_FOLLOWED` rely on.
 const RELIES_ON: &[(&str, &str)] = &[
     // Without a routine, this ends before it can use the list. The third argument of
     // `aic_rt_release` is that there is a routine.
@@ -99,6 +104,21 @@ const RELIES_ON: &[(&str, &str)] = &[
         "aic_rt_release_suspend",
         "aic_rt_releases.depth = 0; aic_rt_releases.base = aic_rt_releases.len; \
          aic_rt_releases.mark = aic_rt_releases.len;",
+    ),
+    // No block of a value that arrives gets a copy, and the walk ends at a `Vec`.
+    (
+        "aic_rt_contents_arrive",
+        "aic_rt_contents_hand_over(contents, ops, AIC_RT_OWN);",
+    ),
+    (
+        "aic_rt_block_hand_over",
+        "if (*mode == AIC_RT_OWN) { \
+         return aic_rt_walks.depth < AIC_RT_LOCK_DEPTH && aic_rt_own(ptr) \
+         ? AIC_RT_BLOCK_KEPT : AIC_RT_BLOCK_DONE; }",
+    ),
+    (
+        "aic_rt_vec_hand_over",
+        "if (step == AIC_RT_BLOCK_DONE || mode == AIC_RT_OWN) { return; }",
     ),
 ];
 
@@ -328,8 +348,9 @@ const OWN: &[(&str, &[Operation])] = &[
 ];
 
 /// The functions that write the count of a block: those above, a new block, the steps
-/// of a release that `aic_rt_block_drop_reference` starts, and the end of a reference
-/// when a walk gave the value a copy (see `OWN`).
+/// of a release that `aic_rt_block_drop_reference` starts, the end of a reference when a
+/// walk gave the value a copy (see `OWN`), and `aic_rt_own`, which gives a block with
+/// one owner a count of one thread again.
 const COUNT_WRITERS: &[&str] = &[
     "aic_rt_block_try_alloc",
     "aic_rt_block_calloc",
@@ -337,6 +358,7 @@ const COUNT_WRITERS: &[&str] = &[
     "aic_rt_retain",
     "aic_rt_block_hand_over",
     "aic_rt_block_leave",
+    "aic_rt_own",
 ];
 
 /// The numbers that threads change together and that do not count owners.
@@ -396,7 +418,7 @@ pub fn read_source(source: &str) -> Runtime {
             let always = name.starts_with("aic_rt_sys_");
             function.costs.add(Operation::Allocate, always);
             function.costs.add(Operation::Bookkeeping, always);
-        } else {
+        } else if !NOT_FOLLOWED.contains(&name.as_str()) {
             for body in versions {
                 scan_body(body, &bodies, &mut function, &mut called);
             }
@@ -479,7 +501,8 @@ pub fn out_of_date() -> Vec<String> {
         .chain(MOVES_ONLY.iter().copied())
         .chain(PANICS.iter().copied())
         .chain(COUNT_WRITERS.iter().copied())
-        .chain(RELEASES.iter().copied());
+        .chain(RELEASES.iter().copied())
+        .chain(NOT_FOLLOWED.iter().copied());
     let mut problems: Vec<String> = known
         .filter(|name| !bodies.contains_key(*name) && !source.contains(&format!("{name}(")))
         .map(|name| format!("the runtime has no `{name}`"))

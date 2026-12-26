@@ -31,7 +31,7 @@ main (__aic_async_poll_)
 async_frame: __aic_async_drop_: allocate?, release?, free, bookkeeping?
 async_frame: __aic_async_drop_: allocate?, release?, free, bookkeeping?
 async_frame: __aic_async_drop_: release?, free
-async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release, cross_thread?
-async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release, free?, cross_thread?, bookkeeping?
-async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release?, free?, cross_thread?, bookkeeping?
+async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release, check_unique?, cross_thread?
+async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release, free?, check_unique?, cross_thread?, bookkeeping?
+async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release?, free?, check_unique?, cross_thread?, bookkeeping?
 wrapper: main: allocate, copy?, release?, free?, bookkeeping?, unknown (library: fprintf), unknown (library: fputc), unknown (library: fputs)

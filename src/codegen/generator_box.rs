@@ -307,7 +307,7 @@ impl<'a> Generator<'a> {
         self.memory_ops_globals.insert(key, name.clone());
         self.extern_decls
             .insert("declare i8* @aic_rt_box_alloc(i64, i8*)".to_string());
-        self.define_is_unshared();
+        self.define_own();
         let ops = self.box_ops_operand(contents);
         let llvm_ty = llvm_slot_type(contents);
         let mut lines = vec![
@@ -316,7 +316,7 @@ impl<'a> Generator<'a> {
             "  %address = load i64, i64* %slot".to_string(),
             "  %cell = inttoptr i64 %address to i8*".to_string(),
             format!("  %typed = bitcast i8* %cell to {llvm_ty}*"),
-            "  %is_own = call i1 @aic_mem_is_unshared(i8* %cell)".to_string(),
+            "  %is_own = call i1 @aic_mem_own(i8* %cell)".to_string(),
             "  br i1 %is_own, label %own, label %shared".to_string(),
             "own:".to_string(),
             format!("  ret {llvm_ty}* %typed"),
@@ -416,17 +416,27 @@ impl<'a> Generator<'a> {
     }
 
     /// `define i1 @aic_mem_is_unshared(i8* %ptr)`: whether the block has one
-    /// reference.
+    /// reference. It asks the runtime when several threads could see the block.
     fn define_is_unshared(&mut self) {
-        if !self.null_checked_fns.insert("aic_mem_is_unshared") {
+        self.define_owner_check("aic_mem_is_unshared", "aic_rt_is_unique");
+    }
+
+    /// `define i1 @aic_mem_own(i8* %ptr)`: the same, before a change of the block.
+    /// Nobody else may have a block around it.
+    fn define_own(&mut self) {
+        self.define_owner_check("aic_mem_own", "aic_rt_own");
+    }
+
+    fn define_owner_check(&mut self, name: &'static str, runtime: &str) {
+        if !self.null_checked_fns.insert(name) {
             return;
         }
         self.define_inline_counts();
         self.extern_decls
-            .insert("declare i64 @aic_rt_is_unique(i8*)".to_string());
+            .insert(format!("declare i64 @{runtime}(i8*)"));
         self.deferred_fn_defs.push(
             [
-                "define internal i1 @aic_mem_is_unshared(i8* %ptr) {",
+                &format!("define internal i1 @{name}(i8* %ptr) {{"),
                 "entry:",
                 "  %inline = load i1, i1* @aic_mem_inline_counts",
                 "  br i1 %inline, label %read, label %call",
@@ -436,9 +446,16 @@ impl<'a> Generator<'a> {
                 // Another thread can change the count of a shared block.
                 "  %count = load atomic i64, i64* %slot unordered, align 8",
                 "  %is_one = icmp eq i64 %count, 1",
-                "  ret i1 %is_one",
+                "  br i1 %is_one, label %own, label %other",
+                "own:",
+                "  ret i1 true",
+                "other:",
+                &format!("  %is_last = icmp eq i64 %count, {}", i64::MIN + 1),
+                "  br i1 %is_last, label %call, label %shared",
+                "shared:",
+                "  ret i1 false",
                 "call:",
-                "  %unique = call i64 @aic_rt_is_unique(i8* %ptr)",
+                &format!("  %unique = call i64 @{runtime}(i8* %ptr)"),
                 "  %is_unique = icmp ne i64 %unique, 0",
                 "  ret i1 %is_unique",
                 "}",

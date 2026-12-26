@@ -2014,12 +2014,14 @@ static void aic_rt_file_unlock(FILE* file) {
  *   - below -1: a block that several threads can see (see "Values that leave
  *     their thread"). It has `count - AIC_RT_COUNT_SHARED` references, and the
  *     count changes with atomic operations only.
- * A block changes from the first to the third kind while one thread has it, and
- * never back. Another thread can change a shared count at any time, so every
- * read of a count is atomic (relaxed), here and in generated code.
+ * A block changes from the first to the third kind while one thread has it. It
+ * changes back when its last owner wants to write (see aic_rt_own). Another
+ * thread can change a shared count at any time, so every read of a count is atomic
+ * (relaxed), here and in generated code.
  *
  * The second word depends on what the block holds:
- *   - a Vec buffer keeps `committed`, the number of initialized element slots;
+ *   - a Vec buffer keeps `committed`, the number of initialized element slots, with
+ *     some marks (see "Vec value semantics");
  *   - a type-erased block (closure environment, `dyn` data, boxed frame) keeps
  *     `ops`, the routines for its contents;
  *   - strings and byte buffers do not use it.
@@ -2547,12 +2549,95 @@ struct AicRtElemOps {
  * buffer, because it keeps a channel or a lock open. */
 #define AIC_RT_ELEM_LEAVES 2
 
-/* A bit of `committed`: a heap block may refer to the Vec buffer, see "Vec
- * value semantics". */
+/* Marks in the upper bits of `committed`, see "Vec value semantics". HELD: a heap
+ * block may refer to the buffer. GIVEN: 0, or one more than the number of the last
+ * slots that no walk has seen. */
 #define AIC_RT_VEC_HELD ((int64_t)1 << 62)
+#define AIC_RT_VEC_GIVEN_ONE ((int64_t)1 << 41)
+#define AIC_RT_VEC_GIVEN_MAX ((int64_t)0xFFFFF)
+#define AIC_RT_VEC_GIVEN (AIC_RT_VEC_GIVEN_MAX * AIC_RT_VEC_GIVEN_ONE)
 
 static int64_t aic_rt_vec_committed(const AicRtBlock* block) {
-    return block->meta.committed & ~AIC_RT_VEC_HELD;
+    return block->meta.committed & ~(AIC_RT_VEC_HELD | AIC_RT_VEC_GIVEN);
+}
+
+/* The slots that changed in the buffers with a GIVEN mark that this thread has. */
+#define AIC_RT_VEC_CHANGES 16
+static _Thread_local struct {
+    size_t len;
+    struct {
+        const AicRtBlock* block;
+        int64_t slot;
+    } items[AIC_RT_VEC_CHANGES];
+} aic_rt_vec_changes;
+
+/* Takes the changed slots of the buffer out of the list, and writes them to
+ * `slots` unless that is NULL. Returns how many there are. */
+static size_t aic_rt_vec_take_changes(const AicRtBlock* block, int64_t* slots) {
+    size_t found = 0;
+    for (size_t i = 0; i < aic_rt_vec_changes.len; ++i) {
+        if (aic_rt_vec_changes.items[i].block != block) {
+            aic_rt_vec_changes.items[i - found] = aic_rt_vec_changes.items[i];
+            continue;
+        }
+        if (slots != NULL) {
+            slots[found] = aic_rt_vec_changes.items[i].slot;
+        }
+        found += 1;
+    }
+    aic_rt_vec_changes.len -= found;
+    return found;
+}
+
+/* The next walk goes through all elements again. */
+static void aic_rt_vec_forget_given(AicRtBlock* block) {
+    if ((block->meta.committed & AIC_RT_VEC_GIVEN) != 0) {
+        block->meta.committed &= ~AIC_RT_VEC_GIVEN;
+        (void)aic_rt_vec_take_changes(block, NULL);
+    }
+}
+
+/* The first of the last slots that no walk has seen. */
+static int64_t aic_rt_vec_first_new(const AicRtBlock* block) {
+    int64_t given = (block->meta.committed & AIC_RT_VEC_GIVEN) / AIC_RT_VEC_GIVEN_ONE;
+    int64_t committed = aic_rt_vec_committed(block);
+    return given == 0 || given - 1 > committed ? 0 : committed - (given - 1);
+}
+
+/* The only owner of the buffer is about to change this slot. */
+static void aic_rt_vec_slot_changes(AicRtBlock* block, int64_t slot) {
+    if ((block->meta.committed & AIC_RT_VEC_GIVEN) == 0 || slot >= aic_rt_vec_first_new(block)) {
+        return;
+    }
+    for (size_t i = 0; i < aic_rt_vec_changes.len; ++i) {
+        if (aic_rt_vec_changes.items[i].block == block &&
+            aic_rt_vec_changes.items[i].slot == slot) {
+            return;
+        }
+    }
+    if (aic_rt_vec_changes.len == AIC_RT_VEC_CHANGES) {
+        aic_rt_vec_forget_given(block);
+        return;
+    }
+    aic_rt_vec_changes.items[aic_rt_vec_changes.len].block = block;
+    aic_rt_vec_changes.items[aic_rt_vec_changes.len].slot = slot;
+    aic_rt_vec_changes.len += 1;
+}
+
+/* `end` slots are initialized now: some at the end are new, or have gone. This
+ * removes the mark HELD. */
+static void aic_rt_vec_set_committed(AicRtBlock* block, int64_t end) {
+    int64_t given = (block->meta.committed & AIC_RT_VEC_GIVEN) / AIC_RT_VEC_GIVEN_ONE;
+    if (given != 0) {
+        given += end - aic_rt_vec_committed(block);
+        if (given > AIC_RT_VEC_GIVEN_MAX) {
+            aic_rt_vec_forget_given(block);
+            given = 0;
+        } else if (given < 1) {
+            given = 1;
+        }
+    }
+    block->meta.committed = end | given * AIC_RT_VEC_GIVEN_ONE;
 }
 
 typedef void (*AicRtReleaseFn)(void);
@@ -2790,6 +2875,9 @@ static void aic_rt_block_drop_reference(
     if (!aic_rt_block_count_down(block, count)) {
         return;
     }
+    if (elem_ops != NULL) {
+        aic_rt_vec_forget_given(block);
+    }
     if (fn == NULL && (elem_ops == NULL || aic_rt_vec_committed(block) == 0)) {
         free(ptr);
         return;
@@ -2830,14 +2918,33 @@ void aic_rt_release(void* ptr, void (*release_fn)(void*)) {
     }
 }
 
-/* Whether the caller holds the only reference to the block and may change it.
- * This is never so for a block that several threads can see. */
+/* Whether the block has one reference. For blocks inside of each other, ask from the
+ * outside in: when the outer one has one reference, the caller has seen what others
+ * did with the inner one before. */
 int64_t aic_rt_is_unique(const void* ptr) {
-    int is_unique =
-        ptr != NULL && aic_rt_block_count(aic_rt_block_checked(ptr, "is_unique")) == 1;
-    aic_rt_count(AIC_RT_OP_CHECK_UNIQUE, ptr != NULL);
+    if (ptr == NULL) {
+        return 0;
+    }
+    AicRtBlock* block = aic_rt_block_checked(ptr, "is_unique");
+    int64_t count = __atomic_load_n(&block->count, __ATOMIC_ACQUIRE);
+    int is_unique = count == 1 || count == AIC_RT_COUNT_SHARED + 1;
+    aic_rt_count(AIC_RT_OP_CHECK_UNIQUE, 1);
     aic_rt_count(AIC_RT_OP_CHECK_UNIQUE_YES, is_unique);
     return is_unique;
+}
+
+/* The same, before the caller changes the block. It must be the owner of the block,
+ * and nobody else may have a block around it. A block that several threads could see
+ * gets a plain count, because its new contents belong to this thread. */
+int64_t aic_rt_own(const void* ptr) {
+    if (!aic_rt_is_unique(ptr)) {
+        return 0;
+    }
+    AicRtBlock* block = aic_rt_block_of(ptr);
+    if (aic_rt_block_count(block) != 1) {
+        block->count = 1;
+    }
+    return 1;
 }
 
 void aic_rt_panic(
@@ -3138,13 +3245,24 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
  *
  * A plain count belongs to one thread. So before another thread can see a
  * value, one walk goes through all of its blocks and changes the value in its
- * place, in one of two ways:
+ * place, in one of these ways:
  *   - AIC_RT_SEND: the value goes to one other thread. A block with one owner
  *     goes with it as it is. A block with several owners stays with the others,
  *     and the value gets a copy.
  *   - AIC_RT_SHARE: several threads will read the value. Its blocks get a
  *     shared count.
+ *   - AIC_RT_LOCK: the value goes back into a lock, so it goes to one thread
+ *     after the other. A block with one owner stays as it is, and a change under
+ *     the lock does not copy it. The elements of a Vec, the blocks with several
+ *     owners and those deep in the value get a shared count.
+ *   - AIC_RT_OWN: the value has arrived. A block with a shared count and no other
+ *     owner gets a plain one again. This does not go through the elements of a Vec.
  * Static and shared blocks stay as they are, and so does all they hold.
+ *
+ * A Vec buffer remembers that a walk gave its elements shared counts (the mark
+ * AIC_RT_VEC_GIVEN). The next walk only goes through those that are new or changed
+ * since then. So an unlock costs as much as the change under the lock, and not as
+ * much as the value.
  *
  * As for a release, only AIC_RT_RELEASE_DEPTH steps run inside each other. The
  * contents of a block beyond that wait in a list, and the outermost walk goes
@@ -3158,6 +3276,13 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
  */
 #define AIC_RT_SEND 0
 #define AIC_RT_SHARE 1
+#define AIC_RT_LOCK 2
+#define AIC_RT_OWN 3
+#define AIC_RT_EXPECT_SHARED 4 /* changes nothing, only with AIC_RT_CHECK_LEAKS */
+
+/* From this depth on, AIC_RT_LOCK gives all blocks a shared count, and AIC_RT_OWN
+ * leaves it to them. Otherwise each lock would go through a long list of boxes. */
+#define AIC_RT_LOCK_DEPTH 8
 
 /* The `count` elements at `ptr`, or one value in a box (`count` is 1). */
 typedef struct {
@@ -3311,17 +3436,36 @@ typedef enum {
     AIC_RT_BLOCK_COPIED /* the value needs a copy, and its reference ends */
 } AicRtBlockStep;
 
-/* The step for one block of the value. */
-static AicRtBlockStep aic_rt_block_hand_over(const void* ptr, int64_t mode) {
+/* The step for one block of the value. `mode` becomes the mode for its contents. */
+static AicRtBlockStep aic_rt_block_hand_over(const void* ptr, int64_t* mode) {
     if (ptr == NULL) {
         return AIC_RT_BLOCK_DONE;
     }
+    if (*mode == AIC_RT_OWN) {
+        return aic_rt_walks.depth < AIC_RT_LOCK_DEPTH && aic_rt_own(ptr)
+            ? AIC_RT_BLOCK_KEPT
+            : AIC_RT_BLOCK_DONE;
+    }
     AicRtBlock* block = aic_rt_block_checked(ptr, "hand over");
     int64_t count = aic_rt_block_count(block);
+#ifdef AIC_RT_CHECK_LEAKS
+    if (*mode == AIC_RT_EXPECT_SHARED) {
+        if (count > 0) {
+            aic_rt_track_fail("not_shared", "hand over", aic_rt_track_of(ptr));
+        }
+        return count == AIC_RT_COUNT_STATIC ? AIC_RT_BLOCK_DONE : AIC_RT_BLOCK_KEPT;
+    }
+#endif
     if (count < 0) {
         return AIC_RT_BLOCK_DONE;
     }
-    if (mode == AIC_RT_SHARE) {
+    if (*mode == AIC_RT_LOCK) {
+        if (count == 1 && aic_rt_walks.depth < AIC_RT_LOCK_DEPTH) {
+            return AIC_RT_BLOCK_KEPT;
+        }
+        *mode = AIC_RT_SHARE;
+    }
+    if (*mode == AIC_RT_SHARE) {
         block->count = AIC_RT_COUNT_SHARED + count;
         aic_rt_count(AIC_RT_OP_CROSS_THREAD_MARK, 1);
         return AIC_RT_BLOCK_KEPT;
@@ -3333,7 +3477,7 @@ static AicRtBlockStep aic_rt_block_hand_over(const void* ptr, int64_t mode) {
 /* `slot` holds a String. */
 void aic_rt_string_hand_over(void* slot, int64_t mode) {
     AicString* value = (AicString*)slot;
-    if (aic_rt_block_hand_over(value->ptr, mode) == AIC_RT_BLOCK_COPIED) {
+    if (aic_rt_block_hand_over(value->ptr, &mode) == AIC_RT_BLOCK_COPIED) {
         AicRtBlock* block = aic_rt_block_of(value->ptr);
         value->ptr = aic_rt_string_clone(value->ptr, value->len);
         value->cap = value->len;
@@ -3350,6 +3494,12 @@ static void aic_rt_contents_hand_over(void* contents, const AicRtBoxOps* ops, in
     }
 }
 
+/* The value at `contents` has arrived in this thread. This copies nothing and asks for
+ * no memory: each block has one owner or a shared count, and the walk is not deep. */
+static void aic_rt_contents_arrive(void* contents, const AicRtBoxOps* ops) {
+    aic_rt_contents_hand_over(contents, ops, AIC_RT_OWN);
+}
+
 void aic_rt_box_contents_hand_over(void* ptr, int64_t mode) {
     if (ptr != NULL) {
         aic_rt_contents_hand_over(ptr, aic_rt_block_of(ptr)->meta.ops, mode);
@@ -3360,7 +3510,7 @@ void aic_rt_box_contents_hand_over(void* ptr, int64_t mode) {
 void aic_rt_box_hand_over(void* slot, int64_t mode) {
     void** value = (void**)slot;
     void* ptr = *value;
-    AicRtBlockStep step = aic_rt_block_hand_over(ptr, mode);
+    AicRtBlockStep step = aic_rt_block_hand_over(ptr, &mode);
     if (step == AIC_RT_BLOCK_COPIED) {
         void* copy = aic_rt_walk_find_copy(ptr, -1);
         if (copy != NULL) {
@@ -4582,6 +4732,12 @@ static void aic_rt_vec_set_empty(unsigned char** out_ptr, int64_t* out_len, int6
  * referred to by locals, so no element can lead to it. The mark goes away when
  * a value with the only reference changes its length.
  *
+ * The mark AIC_RT_VEC_GIVEN says that a walk has given the elements shared counts
+ * (see "Values that leave their thread"), and counts the slots at the end that are
+ * newer. Other changed slots are in the list `aic_rt_vec_changes` of the thread that
+ * has the buffer. Whoever moves elements to other slots removes the mark first with
+ * aic_rt_vec_forget_given, and the next walk goes through all of them.
+ *
  * The buffer owns its initialized elements: they are released with it. An
  * element that a value dropped from a shared buffer (`pop`, `remove_at`) stays
  * in the buffer until the buffer is freed or the slot is reused.
@@ -4747,7 +4903,7 @@ static void aic_rt_vec_trim_tail(const AicVecParts* value, const AicRtElemOps* o
     AicRtBlock* block = aic_rt_block_of(value->base);
     int64_t end = (int64_t)(value->offset + value->len);
     int64_t committed = aic_rt_vec_committed(block);
-    block->meta.committed = end;
+    aic_rt_vec_set_committed(block, end);
     if (committed > end) {
         aic_rt_vec_elems_release(
             ops,
@@ -4846,11 +5002,12 @@ static void aic_rt_vec_move_into(
     const AicRtElemOps* ops
 ) {
     unsigned char* before = value->base;
-    int unique = before != NULL && aic_rt_is_unique(before);
+    int unique = before != NULL && aic_rt_own(before);
     aic_rt_vec_fill_buffer(out, value->ptr, value->len, value->elem, unique ? NULL : ops);
     if (unique) {
         aic_rt_count_as_reallocate(cap * value->elem, 1);
         AicRtBlock* block = aic_rt_block_of(before);
+        aic_rt_vec_forget_given(block);
         if (aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
             /* The elements moved; only skipped ones are left in the old buffer. */
             block->meta.committed = (int64_t)value->offset;
@@ -4881,7 +5038,7 @@ static AIC_RT_INLINE void aic_rt_vec_take(
     size_t min_cap,
     const AicRtElemOps* ops
 ) {
-    if (min_cap <= value->cap && value->base != NULL && aic_rt_is_unique(value->base)) {
+    if (min_cap <= value->cap && value->base != NULL && aic_rt_own(value->base)) {
         aic_rt_vec_trim_tail(value, ops);
         return;
     }
@@ -4897,7 +5054,7 @@ static AIC_RT_INLINE void aic_rt_vec_take(
  * of its own first. In the common one, the element would stay for as long as the
  * value that no longer has it. */
 static int aic_rt_vec_start_removal(AicVecParts* value, const AicRtElemOps* ops) {
-    if (aic_rt_is_unique(value->base)) {
+    if (aic_rt_own(value->base)) {
         return 1;
     }
     if (ops == NULL || ops->ordered != AIC_RT_ELEM_LEAVES) {
@@ -4915,7 +5072,7 @@ static void aic_rt_vec_end_removal(AicVecParts* value, const AicRtElemOps* ops) 
     size_t slots = value->offset + value->cap;
     size_t cap = value->len < 2 ? 4 : value->len * 2;
     if (value->len < slots / 4 && cap <= slots / 2 &&
-        slots * value->elem >= AIC_RT_VEC_LARGE_BYTES && aic_rt_is_unique(value->base)) {
+        slots * value->elem >= AIC_RT_VEC_LARGE_BYTES && aic_rt_own(value->base)) {
         aic_rt_vec_move_to(value, cap, ops);
     }
 }
@@ -4943,9 +5100,9 @@ static void aic_rt_vec_extend(
         if (counted && aic_rt_vec_committed(block) != end && count == 1) {
             aic_rt_vec_trim_tail(value, ops);
         }
-        /* A marked buffer is not equal to `end`. */
-        if (!is_shared && block->meta.committed == end) {
-            block->meta.committed = (int64_t)(value->offset + need);
+        /* A buffer with the mark HELD is not equal to `end`. */
+        if (!is_shared && (block->meta.committed & ~AIC_RT_VEC_GIVEN) == end) {
+            aic_rt_vec_set_committed(block, (int64_t)(value->offset + need));
             aic_rt_retain(value->base);
             return;
         }
@@ -4964,14 +5121,14 @@ static void aic_rt_vec_extend(
 /* Extends a buffer that nobody else reads, if it has the room and holds nothing
  * after the value. */
 static AIC_RT_INLINE int aic_rt_vec_extend_in_place(const AicVecParts* value, size_t need) {
-    if (value->base == NULL || need > value->cap || !aic_rt_is_unique(value->base)) {
+    if (value->base == NULL || need > value->cap || !aic_rt_own(value->base)) {
         return 0;
     }
     AicRtBlock* block = aic_rt_block_of(value->base);
     if (aic_rt_vec_committed(block) != (int64_t)(value->offset + value->len)) {
         return 0;
     }
-    block->meta.committed = (int64_t)(value->offset + need);
+    aic_rt_vec_set_committed(block, (int64_t)(value->offset + need));
     return 1;
 }
 
@@ -4983,11 +5140,11 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
     if (aic_rt_vec_extend_in_place(value, need)) {
         return;
     }
-    if (base != NULL && aic_rt_is_unique(base)) {
+    if (base != NULL && aic_rt_own(base)) {
         size_t min_cap =
             need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
         aic_rt_vec_take(value, min_cap, ops);
-        aic_rt_block_of(value->base)->meta.committed = (int64_t)(value->offset + need);
+        aic_rt_vec_set_committed(aic_rt_block_of(value->base), (int64_t)(value->offset + need));
         return;
     }
     aic_rt_vec_extend(value, need, ops, 1);
@@ -5009,7 +5166,7 @@ void aic_rt_vec_retain(const unsigned char* ptr, int64_t cap, int64_t elem_size)
 /* Marks the buffer of a Vec that a heap block is about to refer to. */
 void aic_rt_vec_hold(const unsigned char* ptr, int64_t cap, int64_t elem_size) {
     unsigned char* base = elem_size > 0 ? aic_rt_vec_base(ptr, cap, (size_t)elem_size) : NULL;
-    /* No append changes a buffer that several threads can see. */
+    /* A buffer that several threads can see got the mark from the walk. */
     if (base != NULL && aic_rt_block_count(aic_rt_block_of(base)) > 0) {
         aic_rt_block_of(base)->meta.committed |= AIC_RT_VEC_HELD;
     }
@@ -5081,6 +5238,71 @@ void aic_rt_vec_clone(
     *out_cap = len;
 }
 
+/* Hands over the elements of a buffer that only the caller has, also those that the
+ * value skips or dropped. */
+static void aic_rt_vec_elems_hand_over(
+    unsigned char* base,
+    size_t elem_size,
+    const AicRtElemOps* ops,
+    int64_t mode
+) {
+    AicRtBlock* block = aic_rt_block_of(base);
+#ifdef AIC_RT_CHECK_LEAKS
+    /* Others can read the buffer. */
+    if (mode == AIC_RT_EXPECT_SHARED) {
+        AicRtWalkWork all = {base, aic_rt_vec_committed(block), elem_size, ops->hand_over, mode};
+        aic_rt_walk(&all);
+        return;
+    }
+#endif
+    int64_t first_new = aic_rt_vec_first_new(block);
+    int64_t committed = aic_rt_vec_committed(block);
+    int64_t changed[AIC_RT_VEC_CHANGES];
+    size_t changed_len = 0;
+    if ((block->meta.committed & AIC_RT_VEC_GIVEN) != 0) {
+        changed_len = aic_rt_vec_take_changes(block, changed);
+    }
+    if (mode != AIC_RT_SEND) {
+        /* Nobody reads the value before the walk is complete. */
+        block->meta.committed = committed | (block->meta.committed & AIC_RT_VEC_HELD);
+        if (ops->hand_over != NULL) {
+            block->meta.committed |= AIC_RT_VEC_GIVEN_ONE;
+        }
+        if (mode == AIC_RT_SHARE && ops->hold != NULL) {
+            /* aic_rt_vec_hold does not mark a buffer with a shared count. */
+            block->meta.committed |= AIC_RT_VEC_HELD;
+        }
+        mode = AIC_RT_SHARE;
+    } else if (changed_len > 0) {
+        /* The other thread does not have the list. */
+        block->meta.committed &= ~AIC_RT_VEC_GIVEN;
+    }
+    AicRtWalkWork work = {
+        base + (size_t)first_new * elem_size,
+        committed - first_new,
+        elem_size,
+        ops->hand_over,
+        mode
+    };
+    aic_rt_walk(&work);
+    for (size_t i = 0; i < changed_len; ++i) {
+        if (changed[i] < first_new) {
+            work.ptr = base + (size_t)changed[i] * elem_size;
+            work.count = 1;
+            aic_rt_walk(&work);
+        }
+    }
+#ifdef AIC_RT_CHECK_LEAKS
+    /* The elements that the walk left out must not have a plain count. A changed one
+     * still has it when the value goes to one thread. */
+    if (aic_rt_walks.depth < AIC_RT_RELEASE_DEPTH &&
+        (mode == AIC_RT_SHARE || changed_len == 0)) {
+        AicRtWalkWork check = {base, first_new, elem_size, ops->hand_over, AIC_RT_EXPECT_SHARED};
+        aic_rt_walk(&check);
+    }
+#endif
+}
+
 /* `slot` holds a Vec, see aic_rt_string_hand_over. */
 void aic_rt_vec_hand_over(
     void* slot,
@@ -5094,8 +5316,8 @@ void aic_rt_vec_hand_over(
         value.base == NULL) {
         return;
     }
-    AicRtBlockStep step = aic_rt_block_hand_over(value.base, mode);
-    if (step == AIC_RT_BLOCK_DONE) {
+    AicRtBlockStep step = aic_rt_block_hand_over(value.base, &mode);
+    if (step == AIC_RT_BLOCK_DONE || mode == AIC_RT_OWN) {
         return;
     }
     if (step == AIC_RT_BLOCK_COPIED) {
@@ -5135,15 +5357,7 @@ void aic_rt_vec_hand_over(
         }
     }
     if (ops != NULL) {
-        /* Also the elements that the value skips or dropped. */
-        AicRtWalkWork work = {
-            value.base,
-            aic_rt_vec_committed(aic_rt_block_of(value.base)),
-            value.elem,
-            ops->hand_over,
-            mode
-        };
-        aic_rt_walk(&work);
+        aic_rt_vec_elems_hand_over(value.base, value.elem, ops, mode);
     }
 }
 
@@ -5320,16 +5534,19 @@ unsigned char* aic_rt_vec_element_mut(
         (size_t)index >= value.len) {
         return NULL;
     }
-    int64_t committed = aic_rt_block_of(value.base)->meta.committed;
-    /* The Vec itself can be a part of an element of another one. */
-    int64_t held = committed & AIC_RT_VEC_HELD;
-    if (aic_rt_is_unique(value.base) &&
-        (committed ^ held) == (int64_t)(value.offset + value.len)) {
+    AicRtBlock* block = aic_rt_block_of(value.base);
+    if (aic_rt_own(value.base) &&
+        aic_rt_vec_committed(block) == (int64_t)(value.offset + value.len)) {
+        aic_rt_vec_slot_changes(block, (int64_t)value.offset + index);
         return value.ptr + (size_t)index * value.elem;
     }
+    /* The Vec itself can be a part of an element of another one. */
+    int64_t held = block->meta.committed & AIC_RT_VEC_HELD;
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
-    aic_rt_block_of(value.base)->meta.committed |= held;
+    block = aic_rt_block_of(value.base);
+    block->meta.committed |= held;
+    aic_rt_vec_slot_changes(block, (int64_t)value.offset + index);
     return value.ptr + (size_t)index * value.elem;
 }
 
@@ -5354,6 +5571,7 @@ int64_t aic_rt_vec_set(
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
     aic_rt_vec_elem_hold(ops, value_ptr);
+    aic_rt_vec_slot_changes(aic_rt_block_of(value.base), (int64_t)value.offset + index);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     if (ops == NULL) {
         aic_rt_copy_value(slot, value_ptr, value.elem);
@@ -5397,6 +5615,7 @@ void aic_rt_vec_insert(
     memmove(slot + value.elem, slot, (value.len - idx) * value.elem);
     aic_rt_copy_value(slot, value_ptr, value.elem);
     value.len = need;
+    aic_rt_vec_forget_given(aic_rt_block_of(value.base));
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + need);
     added.ops = NULL;
 }
@@ -5425,6 +5644,7 @@ static void aic_rt_vec_gap_close(const AicVecGap* gap) {
     unsigned char* slot = value->ptr + gap->index * value->elem;
     value->len -= 1;
     memmove(slot, slot + value->elem, (value->len - gap->index) * value->elem);
+    aic_rt_vec_forget_given(aic_rt_block_of(value->base));
     aic_rt_block_of(value->base)->meta.committed = (int64_t)(value->offset + value->len);
 }
 
@@ -5545,7 +5765,9 @@ int64_t aic_rt_vec_swap_remove(
     value.len -= 1;
     aic_rt_copy_value(out_value, slot, value.elem);
     aic_rt_copy_value(slot, value.ptr + (value.len * value.elem), value.elem);
-    aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + value.len);
+    AicRtBlock* block = aic_rt_block_of(value.base);
+    aic_rt_vec_slot_changes(block, (int64_t)value.offset + index);
+    aic_rt_vec_set_committed(block, (int64_t)(value.offset + value.len));
     aic_rt_vec_end_removal(&value, ops);
     taken.ops = NULL;
     return 1;
@@ -5643,6 +5865,7 @@ void aic_rt_vec_reverse(
     }
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
+    aic_rt_vec_forget_given(aic_rt_block_of(value.base));
     for (size_t lo = 0, hi = value.len - 1; lo < hi; ++lo, --hi) {
         aic_rt_swap(value.ptr + lo * value.elem, value.ptr + hi * value.elem, value.elem);
     }
@@ -5723,7 +5946,7 @@ void aic_rt_vec_append(
         aic_rt_vec_extend_owned(&value, need, ops);
         unsigned char* tail = value.ptr + (value.len * value.elem);
         memmove(tail, other_ptr, other_len_n * value.elem);
-        if (aic_rt_is_unique(other_base)) {
+        if (aic_rt_own(other_base)) {
             /* The elements move; a zeroed slot holds nothing. */
             memset((unsigned char*)(uintptr_t)other_ptr, 0, other_len_n * value.elem);
         } else {

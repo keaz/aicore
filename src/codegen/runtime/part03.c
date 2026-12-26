@@ -259,7 +259,7 @@ void aic_rt_string_concat(
  * is copied once for each of its bytes on average. */
 static char* aic_rt_string_room(AicString* text, size_t left, size_t need, int64_t leaves_room) {
     size_t cap = need;
-    if (text->ptr != NULL && aic_rt_is_unique(text->ptr)) {
+    if (text->ptr != NULL && aic_rt_own(text->ptr)) {
         size_t old_cap = (size_t)text->cap;
         if (need <= old_cap) {
             return (char*)(uintptr_t)text->ptr;
@@ -4708,6 +4708,7 @@ static int64_t aic_rt_conc_value_move(AicConcValue* value, void* out, int64_t si
     }
     if (size > 0) {
         aic_rt_copy_value(out, aic_rt_conc_value_ptr(value), (size_t)size);
+        aic_rt_contents_arrive(out, value->ops);
     }
     if (value->box != NULL) {
         aic_rt_heap_free(value->box);
@@ -4732,10 +4733,11 @@ static int64_t aic_rt_conc_payload_put(AicConcValue* value, int64_t* out_payload
 }
 
 /* Takes over the value at `value`, whatever the result is. */
-int64_t aic_rt_conc_payload_store_value(
+static int64_t aic_rt_conc_payload_store_as(
     void* value,
     int64_t size,
     const AicRtBoxOps* ops,
+    int64_t mode,
     int64_t* out_payload_id
 ) {
     if (out_payload_id != NULL) {
@@ -4745,8 +4747,17 @@ int64_t aic_rt_conc_payload_store_value(
         return 4;
     }
     AicConcValue stored;
-    aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SEND);
+    aic_rt_conc_value_take(&stored, value, size, ops, mode);
     return aic_rt_conc_payload_put(&stored, out_payload_id);
+}
+
+int64_t aic_rt_conc_payload_store_value(
+    void* value,
+    int64_t size,
+    const AicRtBoxOps* ops,
+    int64_t* out_payload_id
+) {
+    return aic_rt_conc_payload_store_as(value, size, ops, AIC_RT_SEND, out_payload_id);
 }
 
 /* A second owner of a stored value, under an id of its own. */

@@ -68,7 +68,7 @@ void aic_rt_conc_guard_end(
         return;
     }
     int64_t payload_id = 0;
-    if (aic_rt_conc_payload_store_value(value, size, ops, &payload_id) != 0) {
+    if (aic_rt_conc_payload_store_as(value, size, ops, AIC_RT_LOCK, &payload_id) != 0) {
         (void)aic_rt_conc_lock_close(table, handle);
     } else if (aic_rt_conc_lock_give_back(table, handle, payload_id) != 0) {
         /* The lock is gone or closed. */

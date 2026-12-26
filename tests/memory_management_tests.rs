@@ -1154,6 +1154,688 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     assert_eq!(many, few);
 }
 
+/// Nine kinds of changes behind a lock, each with a lock of its own. The program gets
+/// the number of the kind and how often it runs.
+const CHANGES_BEHIND_A_LOCK: &str = r#"
+import std.box;
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+struct State {
+    names: Vec[String],
+    total: Int,
+}
+
+struct Node {
+    name: String,
+    next: Option[Box[Node]],
+}
+
+fn line(i: Int) -> String {
+    f"line {i}"
+}
+
+fn lines(count: Int) -> Vec[String] {
+    let mut all: Vec[String] = [];
+    for i in 0..count {
+        all = vec.push(all, line(i));
+    };
+    all
+}
+
+fn pushes(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let start: Vec[String] = [];
+    let Ok(shared) = try_new_mutex(start) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value = vec.push(guard.value, line(i));
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value.len
+}
+
+fn fields(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(shared) = try_new_mutex(State { names: [], total: 0 }) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value.names = vec.push(guard.value.names, line(i));
+        guard.value.total += 1;
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value.names.len + guard.value.total
+}
+
+fn boxed(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(shared) = try_new_mutex(new_box(State { names: [], total: 0 })) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        (*guard.value).names = vec.push((*guard.value).names, line(i));
+        (*guard.value).total += 1;
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    (*guard.value).names.len + (*guard.value).total
+}
+
+fn sets(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(shared) = try_new_mutex(lines(count)) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value[i] = "x";
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value.len
+}
+
+fn texts(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(shared) = try_new_mutex(lines(count)) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value[i] += "x";
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value[count - 1].len()
+}
+
+fn rows(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut start: Vec[Vec[Int]] = [];
+    for i in 0..count {
+        start = vec.push(start, [i]);
+    };
+    let Ok(shared) = try_new_mutex(start) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value[0] = vec.push(guard.value[0], i);
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value[0].len
+}
+
+fn list(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(shared) = try_new_mutex(Node { name: "end", next: None }) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value = Node { name: line(i), next: Some(new_box(guard.value)) };
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value.name.len()
+}
+
+fn queue(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(shared) = try_new_mutex(lines(count)) else { return 0 - 1; };
+    for i in 0..count {
+        let Ok(taken) = lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value = vec.push(guard.value, line(i));
+        guard.value = vec.remove_at(guard.value, 0);
+    };
+    let Ok(guard) = lock(shared) else { return 0 - 1; };
+    guard.value.len
+}
+
+fn readers(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let start: Vec[String] = [];
+    let Ok(shared) = try_new_rwlock(start) else { return 0 - 1; };
+    let mut seen = 0;
+    for i in 0..count {
+        let Ok(taken) = write_lock(shared) else { return 0 - 1; };
+        let mut guard = taken;
+        guard.value = vec.push(guard.value, line(i));
+        unlock_guard(guard);
+        let Ok(now) = read_lock(shared) else { return 0 - 1; };
+        seen = now.len;
+    };
+    seen
+}
+
+fn number_at(words: Vec[String], at: Int) -> Int {
+    match words.get(at) {
+        Some(word) => match string.parse_int(word) { Ok(n) => n, Err(_) => 0 },
+        None => 0,
+    }
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let words = args();
+    let count = number_at(words, 2);
+    let result = match number_at(words, 1) {
+        1 => pushes(count),
+        2 => fields(count),
+        3 => boxed(count),
+        4 => sets(count),
+        5 => texts(count),
+        6 => rows(count),
+        7 => list(count),
+        8 => queue(count),
+        _ => readers(count),
+    };
+    print_int(result);
+    0
+}
+"#;
+
+#[test]
+fn an_unlock_costs_as_much_as_the_change() {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, CHANGES_BEHIND_A_LOCK).expect("write source");
+    let binary = dir.path().join("changes");
+    let output = Command::new(support::aic())
+        .args(["build", "--release"])
+        .arg(&file)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("run aic build");
+    assert!(output.status.success(), "{output:?}");
+    for kind in 1..=9 {
+        // This needs less than a tenth of a second. With a walk through the whole value
+        // or a copy of it for each step, it needs a minute and more.
+        let mut child = Command::new(&binary)
+            .args([kind.to_string(), "300000".to_string()])
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("run the program");
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("wait for the program") {
+                break status;
+            }
+            if start.elapsed() > Duration::from_secs(30) {
+                child.kill().expect("stop the program");
+                child.wait().expect("wait for the program");
+                panic!("change {kind} takes longer for a longer value");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(status.success(), "change {kind}: {status}");
+    }
+}
+
+#[test]
+fn threads_change_a_locked_value_in_turn() {
+    // One thread makes the same changes without a lock. The runtime that looks for
+    // leaks also stops when a walk leaves out a block that is not shared.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.char;
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Row {
+    name: String,
+    words: Vec[String],
+}
+
+struct Node {
+    name: String,
+    next: Option[Box[Node]],
+}
+
+struct State {
+    turn: Int,
+    texts: Vec[String],
+    rows: Vec[Row],
+    grid: Vec[Vec[String]],
+    list: Node,
+    boxed: Box[Row],
+    deep: Box[Box[String]],
+    makers: Vec[Fn() -> String],
+}
+
+fn start() -> State {
+    State {
+        turn: 0,
+        texts: ["a", "b"],
+        rows: [Row { name: "r", words: ["w"] }],
+        grid: [["g"], []],
+        list: Node { name: "end", next: None },
+        boxed: new_box(Row { name: "b", words: [] }),
+        deep: new_box(new_box("d")),
+        makers: [],
+    }
+}
+
+fn mark(node: Node, depth: Int) -> Node {
+    match node.next {
+        Some(next) => if depth == 0 {
+            Node { name: node.name + "!", next: Some(next) }
+        } else {
+            Node { name: node.name, next: Some(new_box(mark(*next, depth - 1))) }
+        },
+        None => node,
+    }
+}
+
+fn change_once(state: RefMut[State]) -> () {
+    let turn = (*state).turn;
+    let mixed = (turn * 7919 + 13) * 104729 % 1000003;
+    let word = f"w{turn}";
+    let text_at = mixed / 32 % (*state).texts.len;
+    let row_at = mixed / 32 % (*state).rows.len;
+    let kind = mixed % 24;
+    if kind < 3 {
+        (*state).texts = vec.push((*state).texts, word);
+    } else if kind == 3 {
+        (*state).rows = vec.push((*state).rows, Row { name: word, words: (*state).texts });
+    } else if kind == 4 {
+        (*state).rows[row_at].name += "x";
+    } else if kind == 5 {
+        (*state).rows[row_at].words = vec.push((*state).rows[row_at].words, word);
+    } else if kind == 6 {
+        (*state).texts[text_at] = word;
+    } else if kind == 7 && (*state).rows.len > 1 {
+        (*state).rows = vec.pop((*state).rows);
+    } else if kind == 8 {
+        (*state).texts = vec.insert((*state).texts, text_at, word);
+    } else if kind == 9 && (*state).texts.len > 2 {
+        (*state).texts = vec.remove_at((*state).texts, 0);
+    } else if kind == 10 && (*state).texts.len > 2 {
+        (*state).texts = vec.remove_at(vec.push((*state).texts, word), text_at);
+    } else if kind == 11 && (*state).texts.len > 2 {
+        let (_, rest) = vec.swap_remove((*state).texts, text_at);
+        (*state).texts = rest;
+    } else if kind == 12 {
+        (*state).texts = vec.reverse(vec.push((*state).texts, word));
+    } else if kind == 13 && (*state).rows.len < 60 {
+        (*state).rows = vec.append((*state).rows, vec.slice((*state).rows, 0, 2));
+    } else if kind == 14 {
+        (*state).grid[turn % 2] = vec.push((*state).grid[turn % 2], word);
+    } else if kind == 15 {
+        (*state).list = Node { name: word, next: Some(new_box((*state).list)) };
+    } else if kind == 16 {
+        (*state).list = mark((*state).list, turn % 24);
+    } else if kind == 17 {
+        (*state).rows[row_at] = (*state).rows[0];
+    } else if kind == 18 {
+        for at in 0..(*state).texts.len {
+            (*state).texts[at] += ".";
+        };
+    } else if kind == 19 {
+        (*(*state).boxed).words = vec.push((*(*state).boxed).words, word);
+    } else if kind == 20 {
+        (*(*state).boxed).name += "y";
+        **(*state).deep += "z";
+    } else if kind == 21 {
+        let text = **(*state).deep;
+        (*state).texts = vec.push((*state).texts, text);
+    } else if kind == 22 {
+        (*state).rows = vec.push((*state).rows, *(*state).boxed);
+        (*state).boxed = new_box((*state).rows[row_at]);
+    } else {
+        (*state).makers = vec.push((*state).makers, || -> String { word });
+    };
+    (*state).turn = turn + 1;
+}
+
+fn change(state: RefMut[State]) -> () {
+    for _i in 0..3 {
+        change_once(&mut *state);
+    };
+}
+
+fn mix(sum: Int, text: String) -> Int {
+    let mut result = sum;
+    for letter in char.chars(text) {
+        result = (result * 31 + char.char_to_int(letter)) % 1000000007;
+    };
+    result * 31 % 1000000007
+}
+
+fn digest(state: State) -> Int {
+    let mut sum = state.turn;
+    for text in state.texts {
+        sum = mix(sum, text);
+    };
+    for row in state.rows {
+        sum = mix(sum, row.name);
+        for word in row.words {
+            sum = mix(sum, word);
+        };
+    };
+    for words in state.grid {
+        for word in words {
+            sum = mix(sum, word);
+        };
+    };
+    let mut node = state.list;
+    let mut left = true;
+    while left {
+        sum = mix(sum, node.name);
+        match node.next {
+            Some(next) => { node = *next; },
+            None => { left = false; },
+        };
+    };
+    sum = mix(mix(sum, (*state.boxed).name), **state.deep);
+    for word in (*state.boxed).words {
+        sum = mix(sum, word);
+    };
+    for maker in state.makers {
+        sum = mix(sum, maker());
+    };
+    sum
+}
+
+fn changed_digest(state: State) -> Int {
+    let mut mine = state;
+    for _i in 0..10 {
+        change(&mut mine);
+    };
+    digest(mine)
+}
+
+fn is_kept(turn: Int) -> Bool {
+    turn % 11 == 5
+}
+
+// Changes the value when it is the turn of this thread, and keeps some states.
+fn take_turn(state: RefMut[State], me: Int, count: Int, kept: RefMut[Vec[State]]) -> Bool {
+    if (*state).turn >= count {
+        return false;
+    };
+    if (*state).turn / 3 % 3 == me {
+        change(&mut *state);
+        if is_kept((*state).turn) {
+            *kept = vec.push(*kept, *state);
+        };
+    };
+    true
+}
+
+fn sum_of(kept: Vec[State]) -> Int {
+    let mut sum = 0;
+    for state in kept {
+        sum = (sum + digest(state)) % 1000000007;
+    };
+    sum
+}
+
+fn on_mutex(shared: Mutex[State], me: Int, count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut kept: Vec[State] = [];
+    let mut goes_on = true;
+    while goes_on {
+        goes_on = match lock(shared) {
+            Ok(guard) => {
+                let mut mine = guard;
+                take_turn(&mut mine.value, me, count, &mut kept)
+            },
+            Err(_) => false,
+        };
+    };
+    sum_of(kept)
+}
+
+fn on_rwlock(shared: RwLock[State], me: Int, count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut kept: Vec[State] = [];
+    let mut goes_on = true;
+    while goes_on {
+        goes_on = match write_lock(shared) {
+            Ok(guard) => {
+                let mut mine = guard;
+                take_turn(&mut mine.value, me, count, &mut kept)
+            },
+            Err(_) => false,
+        };
+    };
+    sum_of(kept)
+}
+
+// Reads states while others change the value: a state never changes.
+fn reads(shared: RwLock[State], count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut wrong = 0;
+    let mut goes_on = true;
+    while goes_on {
+        match read_lock(shared) {
+            Ok(state) => {
+                if digest(state) != digest(state) {
+                    wrong += 1;
+                };
+                goes_on = state.turn < count;
+            },
+            Err(_) => { goes_on = false; },
+        };
+    };
+    wrong
+}
+
+fn taken(shared: RwLock[State], text: String) -> State effects { panic, concurrency } capabilities { concurrency } {
+    match write_lock(shared) {
+        Ok(guard) => {
+            let mut mine = guard;
+            let mut last = mine.value;
+            mine.value = start();
+            last.texts[0] = text;
+            last
+        },
+        Err(_) => { panic("no lock") },
+    }
+}
+
+fn digest_of(shared: Mutex[State]) -> Int effects { concurrency } capabilities { concurrency } {
+    match lock(shared) {
+        Ok(guard) => digest(guard.value),
+        Err(_) => 0 - 1,
+    }
+}
+
+fn started(name: String, work: Fn() -> Int effects { panic, concurrency }) -> Task[Int] effects { panic, concurrency } capabilities { concurrency } {
+    match try_spawn_named(name, work) {
+        Ok(task) => task,
+        Err(_) => { panic("no thread") },
+    }
+}
+
+fn joined(task: Task[Int]) -> Int effects { concurrency } capabilities { concurrency } {
+    match join_value(task) {
+        Ok(n) => n,
+        Err(_) => 0 - 1000000,
+    }
+}
+
+fn main() -> Int effects { io, panic, concurrency } capabilities { io, concurrency } {
+    let count = 300;
+    let mut model = start();
+    let mut kept = 0;
+    while model.turn < count {
+        change(&mut model);
+        if is_kept(model.turn) {
+            kept = (kept + digest(model)) % 1000000007;
+        };
+    };
+    println_str(f"{model.texts.len} {model.rows.len} {model.makers.len}");
+
+    let Ok(mutex) = try_new_mutex(start()) else { return 1; };
+    let mut first: Vec[Task[Int]] = [];
+    for me in 0..3 {
+        first = vec.push(first, started(f"writer{me}", || -> Int { on_mutex(mutex, me, count) }));
+    };
+    let mut sum = 0;
+    for task in first {
+        sum = (sum + joined(task)) % 1000000007;
+    };
+    println_str(f"mutex {sum == kept}");
+
+    let Ok(rwlock) = try_new_rwlock(start()) else { return 2; };
+    let reader = started("reader", || -> Int { reads(rwlock, count) });
+    let mut second: Vec[Task[Int]] = [];
+    for me in 0..3 {
+        second = vec.push(second, started(f"writer{me}", || -> Int { on_rwlock(rwlock, me, count) }));
+    };
+    sum = 0;
+    for task in second {
+        sum = (sum + joined(task)) % 1000000007;
+    };
+    println_str(f"rwlock {sum == kept} {joined(reader)}");
+
+    // The value leaves the lock, and goes to other threads. All of them change it.
+    let Ok(guard) = lock(mutex) else { return 3; };
+    let mut state = guard.value;
+    println_str(f"last {digest(state) == digest(model)}");
+    let mut expected_state = state;
+    expected_state.texts[0] = f"changed {count}";
+    let expected_last = digest(expected_state);
+    let mut checks: Vec[Task[Int]] = [];
+    let mut expected: Vec[Int] = [];
+    for _i in 0..20 {
+        change(&mut state);
+        let now = state;
+        expected = vec.push(expected, changed_digest(now));
+        checks = vec.push(checks, started("check", || -> Int { changed_digest(now) }));
+    };
+    let mut same = 0;
+    for at in 0..20 {
+        if joined(checks[at]) == expected[at] {
+            same += 1;
+        };
+    };
+    println_str(f"sent {same}");
+
+    // The value leaves the lock for good, and goes into another one after a change of
+    // one element.
+    let Ok(next) = try_new_mutex(taken(rwlock, f"changed {count}")) else { return 4; };
+    let task = started("last", || -> Int { digest_of(next) });
+    println_str(f"alone {joined(task) == expected_last}");
+    0
+}
+"#,
+        &[
+            "52 37 16",
+            "mutex true",
+            "rwlock true 0",
+            "last true",
+            "sent 20",
+            "alone true",
+        ],
+    );
+}
+
+#[test]
+fn threads_take_values_out_of_boxes_that_they_share() {
+    // A check of the inner box must not change it while the outer one has another owner.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+fn take(shared: Arc[Box[Box[String]]], count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut bytes = 0;
+    for i in 0..count {
+        let Ok(nested) = arc_get(shared) else { return 0 - 1; };
+        if i % 2 == 0 {
+            let mut text = **nested;
+            text += "x";
+            bytes += len(text);
+        } else {
+            let inner = *nested;
+            let mut kept = [inner, inner];
+            kept = vec.push(kept, inner);
+            bytes += len(*kept[2]);
+        };
+    };
+    bytes
+}
+
+// Counts the inner box after the unlock, while others do the same.
+fn keep(shared: Mutex[Box[Box[String]]], count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut bytes = 0;
+    for i in 0..count {
+        let nested = match lock(shared) {
+            Ok(guard) => {
+                let mut mine = guard;
+                if i % 3 == 0 {
+                    mine.value = new_box(new_box(f"text {i % 9}"));
+                };
+                mine.value
+            },
+            Err(_) => { return 0 - 1; },
+        };
+        let inner = *nested;
+        let mut kept = [inner, inner];
+        kept = vec.push(kept, inner);
+        bytes += len(*kept[2]);
+    };
+    bytes
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(shared) = try_arc_new(new_box(new_box(f"text {1}"))) else { return 1; };
+    let mut tasks: Vec[Task[Int]] = [];
+    for i in 0..3 {
+        let Ok(mine) = try_arc_clone(shared) else { return 3; };
+        let Ok(task) = try_spawn_named(f"taker{i}", || -> Int { take(mine, 2000) }) else { return 2; };
+        tasks = vec.push(tasks, task);
+    };
+    let Ok(locked) = try_new_mutex(new_box(new_box(f"text {1}"))) else { return 4; };
+    for i in 0..3 {
+        let Ok(task) = try_spawn_named(f"keeper{i}", || -> Int { keep(locked, 2000) }) else { return 5; };
+        tasks = vec.push(tasks, task);
+    };
+    for task in tasks {
+        println_int(match join_value(task) { Ok(n) => n, Err(_) => 0 });
+    };
+    0
+}
+"#,
+        &["13000", "13000", "13000", "12000", "12000", "12000"],
+    );
+}
+
+#[test]
+fn a_value_that_left_a_lock_goes_into_another_one_after_a_change() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn taken(rwlock: RwLock[Vec[String]], text: String) -> Vec[String] effects { concurrency } capabilities { concurrency } {
+    match write_lock(rwlock) {
+        Ok(guard) => {
+            let mut mine = guard;
+            let mut last = mine.value;
+            mine.value = [];
+            last[0] = text;
+            last
+        },
+        Err(_) => [],
+    }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let count = 7;
+    let Ok(rwlock) = try_new_rwlock([f"a{count}", f"b{count}", f"c{count}"]) else { return 1; };
+    for _i in 0..2 {
+        let Ok(guard) = write_lock(rwlock) else { return 2; };
+        let mut mine = guard;
+        mine.value = vec.push(mine.value, f"d{count}");
+    };
+    let Ok(next) = try_new_mutex(taken(rwlock, f"new {count}")) else { return 3; };
+    let Ok(guard) = lock(next) else { return 4; };
+    println_str(guard.value[0]);
+    println_int(guard.value.len);
+    0
+}
+"#,
+        &["new 7", "5"],
+    );
+}
+
 #[test]
 fn closing_a_mutex_drops_its_value_once() {
     let source = format!(

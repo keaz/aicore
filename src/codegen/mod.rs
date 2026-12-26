@@ -3182,7 +3182,7 @@ finish:
 /// before the data, with the reference count first (negative for static data)
 /// and the routines of a type-erased block second. No block has a count for
 /// several threads here, because only the runtime starts threads.
-const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 17] = [
+const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 18] = [
     (
         "void @aic_rt_retain(",
         r#"define weak void @aic_rt_retain(i8* %ptr) {
@@ -3454,6 +3454,24 @@ entry:
     (
         "i64 @aic_rt_is_unique(",
         r#"define weak i64 @aic_rt_is_unique(i8* %ptr) {
+entry:
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %shared, label %block
+block:
+  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
+  %slot = bitcast i8* %header to i64*
+  %count = load i64, i64* %slot
+  %is_one = icmp eq i64 %count, 1
+  %result = zext i1 %is_one to i64
+  ret i64 %result
+shared:
+  ret i64 0
+}
+"#,
+    ),
+    (
+        "i64 @aic_rt_own(",
+        r#"define weak i64 @aic_rt_own(i8* %ptr) {
 entry:
   %none = icmp eq i8* %ptr, null
   br i1 %none, label %shared, label %block

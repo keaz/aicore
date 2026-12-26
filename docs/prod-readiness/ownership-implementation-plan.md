@@ -322,7 +322,7 @@ Windows and WebAssembly (`wasm32`) have no unwinding: a panic ends the program t
 The issue stays as it is, with these decisions and additions:
 
 - Sending takes. A routine for each type hands over blocks with one owner and copies blocks with several. It walks the value once and allocates only for the copies.
-- `arc_new` takes its value and marks its blocks, and the blocks they contain, as shared between threads. A marked block has a count in a range of its own (negative, apart from the value for static data), and only marked blocks use atomic operations. `aic_rt_retain` and `aic_rt_release` keep one test on the fast path. `aic_rt_is_unique` is false for a marked block, so a change copies it.
+- `arc_new` takes its value and marks its blocks, and the blocks they contain, as shared between threads. A marked block has a count in a range of its own (negative, apart from the value for static data), and only marked blocks use atomic operations. `aic_rt_retain` and `aic_rt_release` keep one test on the fast path. `aic_rt_is_unique` is false for a marked block with several references, so a change copies it.
 - `arc_get` returns a share of the marked value: O(1) and without a copy.
 - `Mutex[T]` owns its value. A guard is an exclusive borrow, and `guard_set` takes.
 - The tables of maps, buffers and files get their locks in 3.12, before this step.

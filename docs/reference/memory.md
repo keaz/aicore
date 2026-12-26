@@ -122,16 +122,17 @@ A copy on another thread is as independent as any other copy. What it costs depe
 
 | Way | What happens | Cost |
 |---|---|---|
-| A channel (`send`), a `Mutex` or `RwLock` (`try_new_mutex`, `unlock_guard`), a task closure (`try_spawn`) | One thread gets the value. Storage that only this value uses goes with it. Storage that another value uses too is copied, so each thread keeps its own. | One walk through the value. Nothing is allocated when it has one owner. |
+| A channel (`send`), a new `Mutex` or `RwLock` (`try_new_mutex`), a task closure (`try_spawn`) | One thread gets the value. Storage that only this value uses goes with it. Storage that another value uses too is copied, so each thread keeps its own. | One walk through the value. Nothing is allocated when it has one owner. |
 | `try_arc_new`, and the closure of `try_thread_local` | Several threads read the value. Its storage is marked as shared between threads, also when other values use it. | One walk through the value. Nothing is copied. |
 | `arc_get`, `read_lock` | The result shares the storage of the stored value. A change of it makes a copy first, so nobody else sees the change. | The same for every size. The first `read_lock` after a write marks the value. |
 | `lock`, `write_lock` | The guard gets the value itself. | The same for every size. |
+| The end of a guard (`unlock_guard`, or the end of its scope) | The lock gets the value itself. Elements of a `Vec` that are new or that changed are marked. So is storage that another value uses too, and nothing is copied. | One walk through what changed. The first one goes through the whole value, and so does the next one after an element in the middle came or went, or after the `Vec` got a larger buffer. |
 
 - To send a value without a copy, give the last use of it to `send`: `send(tx, words)` copies nothing when `words` is not read again, and copies its storage when the sender keeps it.
-- Change a value of a mutex in its guard, `guard.value = vec.push(guard.value, line);`. The guard is the only owner, so the change is made in place. The walk of `unlock_guard` still visits every element, so keep a value that changes often small, or give each thread its own and combine them at the end.
+- Change a value of a mutex in its guard, `guard.value = vec.push(guard.value, line);`. The guard is the only owner, so the change is made in place, also when a part of the value is marked. A `push` with one lock for each costs the same for a short and for a long `Vec`. The threads still wait for each other, so for much work give each thread a value of its own and combine them at the end.
 - A `Map` or `Set` has one owner, and the storage of its entries is marked as soon as the map takes one of these ways. Entries that come later are marked too. So `insert` and `get` copy nothing, also when several threads use the map.
 - A guard has one owner, also when its value is plain data: `unlock_guard(guard)` takes it, and every later use of the guard is `E1277`. `guard_set(guard, value)` moves the lock into the guard that it returns. A guard that goes away without `unlock_guard`, for example at a `?`, gives the lock back too. When its value moved out before, the lock closes.
-- The reference count of marked storage changes with an atomic operation, and storage keeps its mark until it is freed. All other counts are plain numbers of one thread. A program without threads has no atomic operation.
+- The reference count of marked storage changes with an atomic operation, and storage keeps its mark until it has one owner again and that owner changes it. All other counts are plain numbers of one thread. A program without threads has no atomic operation.
 - The rule for data races: two threads never use the same storage, unless it is marked, and nobody changes marked storage. `aic run --tsan` checks that.
 
 [`examples/io/shared_values.aic`](../../examples/io/shared_values.aic) sends a list 1,000 times without a copy, reads one list from eight threads, and lets four threads append to one list.
@@ -875,7 +876,7 @@ fn main() -> Int effects { io } capabilities { io } {
 {"code":"open_handle_detected","count":2,"handles":{"Arc":1,"Map":1}}
 ```
 
-- A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free` or `unknown_pointer`.
+- A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free`, `unknown_pointer` or `not_shared` (a lock got a value with storage that only its thread may count).
 - The values of thread-locals in the main thread are released before the check and are not reported as leaks.
 - More output, on stderr, for `--check-leaks` runs:
   - `AIC_LEAK_TRACE=1` lists every live block with its allocation site and size.

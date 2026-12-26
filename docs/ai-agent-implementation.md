@@ -1268,7 +1268,7 @@ Pick one of two protocols for a new table:
 | Variables | Why they are safe |
 |---|---|
 | `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_channels`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops` | Slot tables, atomics only. The slots follow a protocol above; the value of an atomic is atomic, and those of a thread-local belong to one thread each. |
-| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
+| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_vec_changes`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
 | `aic_rt_argc`, `aic_rt_argv` | Written once by `main`, before any thread starts. |
 | `aic_rt_signal_mask*`, `aic_rt_signal_registered` | Lock `aic_rt_signal_lock`. The only signal handler of the runtime does nothing: a program reads signals with `sigwait`. |
 | The environment of the process (`getenv`, `setenv`, `environ`) | Lock `aic_rt_env_lock`. Use `aic_rt_env_read` or `aic_rt_env_copy`, not `getenv`. The lock is held for each `fork`. |
@@ -1302,13 +1302,24 @@ User-facing rules: [Values that cross threads](reference/memory.md#values-that-c
 | `INT64_MIN + references` (`AIC_RT_COUNT_SHARED`) | A block that several threads can see | Atomic, in the runtime |
 
 - `push_inline_count` tests `count > 0` and changes it. All other cases take the slow path. The load and store are `unordered` atomics: they cost nothing, LLVM still removes pairs of them, and ThreadSanitizer knows that another thread can change the count of a marked block.
-- `aic_rt_is_unique` is false for a marked block, so every change copies it. A marked block never gets a plain count again.
+- A marked block with one reference has one owner again, and that owner has seen what all others did (`ACQUIRE`). `aic_rt_is_unique` and `aic_mem_is_unshared` only ask this. `aic_rt_own` and `aic_mem_own` ask it before a change, and give the block a plain count, because a marked block must not hold a plain one. Call these two only for a block that you own and that is in no block of somebody else. `take_from_cells` asks all boxes on the way to a value, so it uses the first two, from the outside in.
 - The decrement of a marked count is `ACQ_REL`, not a release with a fence, because ThreadSanitizer does not know fences.
 
-**One walk, two modes.** Every hand-over function takes the mode as its last argument (`HandOver` in the generator):
+**One walk, several modes.** Every hand-over function takes the mode as its last argument (`HandOver` in the generator has the first two, and the locks of the runtime use the others):
 
 - `AIC_RT_SEND` (0): one thread gets the value. A block with one owner goes as it is. A block with several owners gets a copy with references to the same parts, and the walk then goes on in the copy.
 - `AIC_RT_SHARE` (1): several threads get the value. The walk marks each block. It stops at a block that is marked already, because everything in it is marked too.
+- `AIC_RT_LOCK` (2): a guard ends (`aic_rt_conc_guard_end`). A block with one owner keeps its plain count, because the next guard changes it: `push(guard.value, x)` has two references for a moment, and with a shared count this would copy the buffer. Below a `Vec`, below a block with several owners, and from `AIC_RT_LOCK_DEPTH` on, the walk goes on as `AIC_RT_SHARE`.
+- `AIC_RT_OWN` (3): a value came out of the table of payloads (`aic_rt_conc_value_move`). Its marked blocks without another owner get a plain count again, for example after a `read_lock`. It does not go into a `Vec`.
+
+**An unlock looks only at what changed.** The elements of a `Vec` in a lock are marked, and the mark `AIC_RT_VEC_GIVEN` in `committed` says so. Its number counts the slots at the end that came later, and `aic_rt_vec_changes`, a list of 16 for each thread, has the other slots that changed. The next walk takes only these. Rules for code that changes a `Vec` buffer in place:
+
+- New or removed elements at the end: `aic_rt_vec_set_committed`, never a plain write of `committed`.
+- Another value in a slot, or an address in a slot for a later write: `aic_rt_vec_slot_changes`.
+- Elements that move to other slots: `aic_rt_vec_forget_given` before it. The next walk then goes through all of them.
+- A buffer that goes to another thread with `AIC_RT_SEND` loses the mark when the list has slots of it, because the list stays.
+
+With `--check-leaks`, each walk also goes through the elements that it left out, with all they hold (`AIC_RT_EXPECT_SHARED`), and stops the program with `not_shared` when a block has a plain count. `threads_change_a_locked_value_in_turn` makes random changes of all kinds with it.
 
 The walk ends early at static data. Below `AIC_RT_RELEASE_DEPTH` levels it uses a list instead of the C stack, so a long chain of values does not overflow it.
 
@@ -1331,7 +1342,7 @@ A block that the value holds more than once gets one copy (`aic_rt_walk_find_cop
 
 **A new type with storage** needs a case in `type_has_blocks`, `push_hand_over` and `push_share`.
 
-Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `a_change_of_a_shared_value_stays_in_its_thread`, `every_kind_of_value_can_cross_threads`, `a_waiting_future_can_share_storage_with_another_thread` and `a_constructor_that_fails_returns_an_error_and_drops_its_value` in `tests/memory_management_tests.rs`; `a_lock_guard_gives_its_lock_back_once` in `tests/ownership_tests.rs`; `make test-tsan`; `make examples-tsan-check`. Examples: `examples/io/shared_values.aic`, `examples/io/lock_guard_invalid.aic`.
+Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `a_change_of_a_shared_value_stays_in_its_thread`, `every_kind_of_value_can_cross_threads`, `threads_change_a_locked_value_in_turn`, `threads_take_values_out_of_boxes_that_they_share`, `a_value_that_left_a_lock_goes_into_another_one_after_a_change`, `an_unlock_costs_as_much_as_the_change`, `a_waiting_future_can_share_storage_with_another_thread` and `a_constructor_that_fails_returns_an_error_and_drops_its_value` in `tests/memory_management_tests.rs`; `a_lock_guard_gives_its_lock_back_once` in `tests/ownership_tests.rs`; `make test-tsan`; `make examples-tsan-check`. Examples: `examples/io/shared_values.aic`, `examples/io/lock_guard_invalid.aic`.
 
 ## Channels and Locks (MEM-T16)
 

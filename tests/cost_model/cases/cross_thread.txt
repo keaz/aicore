@@ -1,5 +1,5 @@
 sum_elsewhere (aic_sum_elsewhere)
-  in all: allocate, copy, retain, release, free, cross_thread, bookkeeping, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+  in all: allocate, copy, retain, release, free, check_unique, cross_thread, bookkeeping, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
   parameter numbers: take
   8:20 share of a temporary value (scope_end): nothing
   8:20 share of '__tuple_let_0.1' (scope_end): nothing
@@ -18,25 +18,25 @@ sum_elsewhere (aic_sum_elsewhere)
   9:5 source
     allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
   9:16 source
-    calls try_spawn: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+    calls try_spawn: allocate?, copy?, retain?, release?, free?, check_unique?, cross_thread?, bookkeeping?, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
     allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
     allocate?, release?, free?, bookkeeping?
     release?, free?
   9:26 source
     allocate
   15:11 source
-    calls send: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?
+    calls send: allocate?, copy?, retain?, release?, free?, check_unique?, cross_thread?, bookkeeping?
   19:5 source
     calls join: allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
   20:1 scope_end
     allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
     allocate?, release?, free?, bookkeeping?
 closure (__aic_closure_)
-  in all: allocate, release, free, bookkeeping
+  in all: allocate, release, free, check_unique, bookkeeping
   10:9 source
     release?, free?
   10:15 source
-    calls recv: allocate?, release?, free?, bookkeeping?
+    calls recv: allocate?, release?, free?, check_unique?, bookkeeping?
   11:27 source
     calls vec_len: nothing
   14:5 scope_end
@@ -49,7 +49,7 @@ main (aic_main)
     2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?
   24:23 source
     retain?
-    calls sum_elsewhere: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+    calls sum_elsewhere: allocate?, copy?, retain?, release?, free?, check_unique?, cross_thread?, bookkeeping?, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
   28:13 source
     calls vec_len: nothing
   29:1 scope_end
