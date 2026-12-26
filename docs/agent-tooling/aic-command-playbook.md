@@ -17,7 +17,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 9. Need structured symbol-aware edits: use `aic patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `aic fmt` and `aic ir --emit json`.
 11. Need executable artifact: use `aic build` (or `aic run` for compile+execute).
-12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`.
+12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`. Need to know whether a change makes a function copy or allocate more: save two reports, and use `aic diff --ownership` (see [the guide](commands/aic-diff.md#compare-two-ownership-reports)).
 13. Need interactive editor integration: use `aic lsp`.
 
 ## Decision matrix for autonomous loops
@@ -69,6 +69,7 @@ These are the command outputs automation should parse directly:
 | `aic suggest-contracts --json` | Contract suggestion JSON |
 | `aic metrics` / `aic coverage` / `aic bench` | Structured report JSON with optional threshold gating |
 | `aic diff --semantic` | Semantic change JSON (`changes[]`, `summary.breaking`, `summary.non_breaking`) |
+| `aic diff --ownership --before <report> --after <report> --json` | What each function costs now and did not before (`functions[]` with `verdict`, `begins_in` and `changes[]`, `summary.worse`); exit `2` and `ok: false` when the reports do not fit |
 | `aic contract --json` | CLI compatibility contract JSON |
 | `aic lsp` / `aic daemon` | JSON-RPC 2.0 over stdio |
 
@@ -121,6 +122,7 @@ Reasoning metadata notes:
 | `aic doc [input] --output <dir>` | API doc generation | Generated docs path |
 | `aic std-compat --check` | Std API compatibility gate | Text/JSON compatibility report |
 | `aic diff --semantic <old> <new>` | Semantic API delta between versions | Deterministic JSON report |
+| `aic diff --ownership --before <report> --after <report>` | New copies, allocations and second owners between two saved reports | Text, or a JSON report with `--json` |
 | `aic lsp` | Language-server mode for editors/agents | JSON-RPC over stdio |
 | `aic debug dap [--adapter <path>]` | Debug adapter bridge | DAP process bridge |
 | `aic daemon` | Incremental check/build JSON-RPC server | JSON-RPC over stdio with stable `error.data.kind` taxonomy |
@@ -180,5 +182,6 @@ aic fmt src/main.aic --check
 - [`aic init`](commands/aic-init.md)
 - [`aic lsp`](commands/aic-lsp.md)
 - [`aic diff --semantic`](commands/aic-diff.md)
+- [`aic diff --ownership`](commands/aic-diff.md#compare-two-ownership-reports)
 - [`aic fmt`](commands/aic-fmt.md)
 - [`aic check --report-ownership`](ownership-report.md)

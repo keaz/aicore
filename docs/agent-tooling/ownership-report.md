@@ -56,7 +56,7 @@ A number in the report counts places in the source. It never says how often a pl
 
 `--function` takes a name (`label`, `Order::is_large`) of the package, or a key of any function in the program, also of `std` (`std.string::join`). The key without the types stands for all instances of a generic function. The report then has the full form:
 
-- `sites`: the places of the function where something costs or where another function runs, with `operations` (`always` or `sometimes` when the place runs), `calls`, `span` and `origin`.
+- `sites`: the places of the function where something costs or where another function runs, with `operations` (`always` or `sometimes` when the place runs), `calls`, `span` and `origin`. `reaches` has the operations that the functions in `calls` can do.
 - `shares`: the values that get a second owner, with `kept_by`, `reason`, `later_use`, the `site` with the code for it, and `hints`. They belong to the source of the function, so each instance of a generic function has them. Without `site`, the code is in a closure, or the instance has none: a second owner of an `Int` costs nothing.
 - `witnesses`: for each possible operation, the calls that lead to one place that does it.
 - `reasons`: the same for each reason in `unknown`.
@@ -77,10 +77,32 @@ A name that the program does not have gives `ok: false` and `error` with `code: 
 
 Two reports of the same source are equal, also from two folders: files have names from the folder of the check, functions are in the order of their keys, and there are no times. `digest` is the hash of all files of the program, with `std` and the other packages.
 
-Compare two reports only when these fields are equal:
+`aic diff --ownership` compares two saved reports, and says for each function what got worse and why:
+
+```bash
+aic check --report-ownership=full --json > before.json
+# ... change the program ...
+aic check --report-ownership=full --json > after.json
+aic diff --ownership --before before.json --after after.json
+```
+
+```text
+src/main.aic:19: shop.main::total: worse
+  new second owner: 'now', because 'raise' keeps it, and it is read again at 24:23, on every turn of a loop: call:raise#1 src/main.aic:23:29
+src/main.aic:31: shop.main::title: worse
+  more: copy, allocate: template#1 src/main.aic:32:17
+src/main.aic:35: shop.main::receipt: worse
+  because of shop.main::title
+  new: copy, allocate: call:title#1 src/main.aic:36:5 > template#1 src/main.aic:32:17
+ownership: 3 worse, 4 equal
+```
+
+[The guide of the command](commands/aic-diff.md#compare-two-ownership-reports) has the kinds of changes, the exit codes and the limits. Use the full form for both reports: the short one has the answers of each function, but no places and no ways.
+
+A tool that compares reports itself can only do it when these fields are equal in both:
 
 - the first number of `schema_version`
-- `model_version`, `target`, `profile` and `form`
+- `model_version`, `target`, `profile`, `form` and `function`
 
 ## Versions of the form
 

@@ -581,12 +581,28 @@
           },
           "description": "The keys of the functions that run here."
         },
+        "reaches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true,
+          "description": "What the functions in `calls` can do. It is there when `calls` is."
+        },
         "unknown": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/reason"
           }
         }
+      },
+      "dependencies": {
+        "calls": [
+          "reaches"
+        ],
+        "reaches": [
+          "calls"
+        ]
       }
     },
     "share": {

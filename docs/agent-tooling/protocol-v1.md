@@ -31,6 +31,7 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - AST response: `docs/agent-tooling/schemas/ast-response.schema.json`
 - Check response: `docs/agent-tooling/schemas/check-response.schema.json` (also `aic check --report-shares --json`, with `shares`)
 - Ownership report: `docs/agent-tooling/schemas/ownership-report.schema.json`, see [The Ownership Report](ownership-report.md)
+- Comparison of two ownership reports: `docs/agent-tooling/schemas/ownership-diff.schema.json`, see [the guide](commands/aic-diff.md#compare-two-ownership-reports)
 - Build response: `docs/agent-tooling/schemas/build-response.schema.json`
 - Fix response: `docs/agent-tooling/schemas/fix-response.schema.json`
 - Testgen response: `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -58,6 +59,8 @@ An answer has the negotiated version only when the call asks for it with `--prot
   - daemon JSON-RPC `build` method `result`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
   - `aic check --report-ownership --json`
+- `docs/agent-tooling/schemas/ownership-diff.schema.json`
+  - `aic diff --ownership --json`
 - `docs/agent-tooling/schemas/ast-response.schema.json`
   - `aic ast --json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
@@ -92,6 +95,7 @@ Positive fixtures:
 - `examples/agent/protocol_ast.md`
 - `examples/agent/protocol_check.json`
 - `examples/agent/protocol_ownership.json`
+- `examples/agent/protocol_ownership_diff.json`
 - `examples/agent/protocol_build.json`
 - `examples/agent/protocol_fix.json`
 - `examples/agent/protocol_testgen.json`

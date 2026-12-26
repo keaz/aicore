@@ -13,27 +13,7 @@ use crate::ast;
 use crate::diagnostics::DiagnosticSpan;
 use crate::driver::has_errors;
 use crate::machine_paths;
-use crate::ownership::{Mode, ParameterMode, ShareEntry, ValueKind};
-
-/// How sure it is that the caller loses the value of its argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Loss {
-    Never,
-    IfResultKept,
-    Always,
-}
-
-impl Loss {
-    fn of(param: &ParameterMode) -> Self {
-        match (param.mode, param.value) {
-            _ if param.uses_up => Loss::Always,
-            // The caller can use the value, which then has a second owner.
-            (Mode::Borrows, _) | (Mode::Takes, ValueKind::Data) => Loss::Never,
-            _ if param.only_if_result_kept => Loss::IfResultKept,
-            _ => Loss::Always,
-        }
-    }
-}
+use crate::ownership::{pair_shares, ParameterMode, ShareEntry, ShareFacts};
 
 /// A parameter that costs the caller more than before.
 pub(super) struct ModeChange<'f> {
@@ -42,10 +22,8 @@ pub(super) struct ModeChange<'f> {
 }
 
 impl ModeChange<'_> {
-    /// A caller that uses its argument afterwards does not compile any more. For data it
-    /// does: there, only the cost is new.
     pub(super) fn is_breaking(&self) -> bool {
-        Loss::of(self.after) > Loss::of(self.before)
+        self.after.loses_more_than(self.before)
     }
 
     /// The old and the new mode, in the form of `aic symbols --json`.
@@ -74,10 +52,7 @@ pub(super) fn mode_changes<'f>(
             let before = before.iter().find(|param| param.name == after.name)?;
             Some(ModeChange { before, after })
         })
-        .filter(|change| {
-            let modes = (change.before.mode, change.after.mode);
-            change.is_breaking() || modes == (Mode::Borrows, Mode::Takes)
-        })
+        .filter(|change| change.after.costs_more_than(change.before))
         .collect()
 }
 
@@ -89,31 +64,9 @@ pub(super) fn new_shares<'f>(
     let (Some(before), Some(after)) = (&old.shares, &new.shares) else {
         return Vec::new();
     };
-    let mut before: Vec<_> = before.iter().collect();
-    let mut found: Vec<_> = after.iter().collect();
-    for is_equal in [is_same_share, is_renamed_share] {
-        found.retain(|share| {
-            let known = before.iter().position(|old| is_equal(old, share));
-            known.map(|index| before.remove(index)).is_none()
-        });
-    }
-    found
-}
-
-fn is_same_share(old: &ShareEntry, new: &ShareEntry) -> bool {
-    let facts = |share: &ShareEntry| (share.value.clone(), share.in_loop);
-    facts(old) == facts(new) && is_renamed_share(old, new)
-}
-
-/// The value or the variable that keeps it can have another name now, and the share can
-/// have left a loop.
-fn is_renamed_share(old: &ShareEntry, new: &ShareEntry) -> bool {
-    let is_local = matches!(new.kept_by.kind, "variable" | "element");
-    old.ty == new.ty
-        && old.reason == new.reason
-        && old.kept_by.kind == new.kept_by.kind
-        && (is_local || old.kept_by.name == new.kept_by.name)
-        && (old.in_loop || !new.in_loop)
+    let facts = |shares: &'f [ShareEntry]| shares.iter().map(ShareFacts::of).collect::<Vec<_>>();
+    let new = pair_shares(&facts(before), &facts(after)).new;
+    new.into_iter().map(|index| &after[index]).collect()
 }
 
 /// The share in the form of `aic check --report-shares --json`, with the position in the

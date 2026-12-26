@@ -1,4 +1,9 @@
-# `aic diff --semantic` Agent Guide
+# `aic diff` Agent Guide
+
+`aic diff` compares two versions of a program in one of two ways:
+
+- `--semantic` compares two source files: what do they declare, and what breaks a caller? This is the first part of this guide.
+- `--ownership` compares two saved reports: what does each function cost now, and did not before? See [Compare two ownership reports](#compare-two-ownership-reports).
 
 Related docs:
 - [Agent-First aic Command Playbook](../aic-command-playbook.md)
@@ -192,3 +197,120 @@ If that happens:
 1. Run `aic check <file> --json` on each side first.
 2. Fix parse/type/import errors.
 3. Re-run semantic diff.
+
+## Compare two ownership reports
+
+`aic diff --ownership` compares two reports of [`aic check --report-ownership --json`](../ownership-report.md). It says which function costs more now, why, and where. It reads only the two files: it runs no program and compiles nothing.
+
+```bash
+aic check --report-ownership=full --json > before.json
+# ... change the program ...
+aic check --report-ownership=full --json > after.json
+aic diff --ownership --before before.json --after after.json
+aic diff --ownership --before before.json --after after.json --json
+aic diff --ownership --before before.json --after after.json --fail-on-regression
+```
+
+Implementation source: [`src/cost/compare.rs`](../../../src/cost/compare.rs). The schema is [`ownership-diff.schema.json`](../schemas/ownership-diff.schema.json).
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The comparison is complete, also when a function is worse. |
+| `1` | With `--fail-on-regression`: `summary.worse` is not `0`. |
+| `2` | The two reports cannot be compared, or an option is wrong. Nothing was compared. |
+
+### Which functions belong together
+
+The comparison goes by the `key` of a function. The folder, the lines, the layout and the names of variables change nothing. `match` says how sure it is:
+
+| `match` | Meaning |
+|---|---|
+| `key` | The module, the name and the types are equal. |
+| `moved` | The name and the parameters are equal, and the module is another one. |
+| `renamed` | The function has another name, but the same costs at its places as one function that is gone, in the same module. |
+| `maybe_renamed` | Several functions fit, or only the parameters are equal and the costs are not. A person has to look, so the verdict is never `worse`. The new costs count for the functions that call it, and those are `worse`. |
+
+A function with another name has the old one in `before_key`. A closure belongs to the function around it. When another closure comes before it, its number is another one, and that is no change. An instance with other types is another function: `first[Int]` is removed, and `first[String]` is added.
+
+### Read the answer
+
+`functions` has the functions with a difference or another name, the worst first. `summary` counts all functions.
+
+| `verdict` | Meaning |
+|---|---|
+| `worse` | The function can do something that it did not do before, does it at one more place, or nobody knows the answer any more. |
+| `review` | The reports cannot say it: the match is not sure, or one more part of the code is not known. |
+| `better` | It does less. |
+| `added`, `removed` | Only one report has the function. `answers` has its costs. This alone is neither better nor worse, but the functions that call it have its costs. |
+| `equal` | Only the name is another one. |
+
+`changes` has the most important one first, so the first one is the reason. `begins_in` is the function whose code explains it: the function itself, or one that it calls. The callers of a changed function come after it.
+
+| `kind` | Meaning |
+|---|---|
+| `share_added` | A value gets a second owner: `kept_by`, the later read in `later_use`, and `in_loop`. With `old`, the same second owner was there before, and a loop makes it on every turn now. |
+| `share_removed`, `share_left_loop` | The second owner is gone, or no turn of a loop makes one any more. |
+| `parameter_mode_changed` | The function takes a parameter now and borrowed it before, or the other way round. |
+| `operation_added`, `operation_removed` | The answer for a whole call: `old` and `new` are `absent`, `possible` or `unknown`. |
+| `answer_lost`, `answer_gained` | An answer was `absent` and is `unknown` now, or the other way round. `reasons` says which code the compiler does not know. |
+| `reason_added` | There is one more reason, and the answers were not known before either. |
+| `place_added`, `place_removed`, `place_changed` | A place in the function itself does more or less than before: a copy, new memory, a count of owners or work for another thread. |
+| `share_count_changed` | Only in the short form: the number of places with a second owner. |
+
+- `operations` has what is new or gone. `free`, `check_unique` and `bookkeeping` alone are never a change: they come with the others.
+- `way` has the calls to the place, in the report that has it.
+- `in` is there when the place is in a function that only one report has. So it is no change to move code into a new function, and new costs in the new function count for its caller.
+- `old` and `new` have the forms of the ownership report. `new.in_loop` is `true` for each new second owner in a loop.
+
+```json
+{
+  "kind": "share_added",
+  "verdict": "worse",
+  "new": {
+    "value": "'now'",
+    "type": "Vec[Int]",
+    "kept_by": { "kind": "call", "name": "raise" },
+    "reason": "read_again",
+    "in_loop": true,
+    "at": { "line": 19, "column": 26 },
+    "later_use": { "line": 20, "column": 16 },
+    "site": "call:raise#1",
+    "hints": ["move_later_use", "build_new"]
+  },
+  "way": {
+    "steps": [
+      {
+        "function": "shop.main::total",
+        "site": "call:raise#1",
+        "at": { "file": "src/main.aic", "line": 19, "column": 26 },
+        "in_loop": true
+      }
+    ]
+  }
+}
+```
+
+`same_source` is `true` when all files are equal, with `std`. Then the compiler makes the difference; `before.compiler_version` and `after.compiler_version` have the two versions.
+
+### Reports that do not fit
+
+With `ok: false` nothing was compared. `error.code` says why, and `summary` and `functions` are `null`, so that nobody reads the answer as "no change":
+
+| `error.code` | What to do |
+|---|---|
+| `unreadable`, `not_a_report` | Make the report again. The second one is also for a file that has only a part of a report. |
+| `failed_check` | The program had errors, so its report has no answers. `diagnostics` in the report has them. |
+| `version_not_supported` | The report has another first number in `schema_version`. |
+| `model_differs` | The two compilers count the costs in different ways. Make both reports with the same compiler. |
+| `target_differs`, `profile_differs`, `form_differs`, `function_differs` | Use the same options for both reports. |
+| `scope_differs` | The reports have no function in common, so they are about different programs. |
+
+### Limits
+
+- The reports say what is possible, and not how often it happens. A place that is new in a loop of 3 turns counts as much as one in a loop of 3 million.
+- Two places that replace one with the same costs together are one place more, so the function is worse. A person decides whether this matters.
+- A change of the code in a function does not say anything about its callers, as long as their answers are equal.
+- When the last use of a generic function is gone, nobody knows its costs any more: `answer_lost` with the reason `no_instance`.
+- The short form has no places, no ways and no `begins_in`. It finds a new operation and a new number of second owners, but not one more place with the same operation.
+
+[`examples/e7/ownership_diff_v1.aic`](../../../examples/e7/ownership_diff_v1.aic) and [`ownership_diff_v2.aic`](../../../examples/e7/ownership_diff_v2.aic) are two versions of a program with the same result, and [`ownership_diff.txt`](../../../examples/e7/ownership_diff.txt) is the comparison.

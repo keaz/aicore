@@ -21,6 +21,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/parse-response.schema.json`
 - `docs/agent-tooling/schemas/check-response.schema.json`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
+- `docs/agent-tooling/schemas/ownership-diff.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -47,6 +48,7 @@ Published patch authoring schema:
 - `aic check --json` and `aic diag --json` emit raw diagnostics arrays conforming to `docs/diagnostics.schema.json`.
 - `aic check --report-shares --json` emits an object conforming to `docs/agent-tooling/schemas/check-response.schema.json`, with `shares`.
 - `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
+- `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
   - `parse` -> `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -1121,6 +1123,26 @@ Semantic comparisons include:
 Check mode behavior:
 
 - `--fail-on-breaking` returns non-zero when `summary.breaking > 0`
+
+## `aic diff --ownership` output modes
+
+```bash
+aic diff --ownership --before <report> --after <report>
+aic diff --ownership --before <report> --after <report> --json
+aic diff --ownership --before <report> --after <report> --fail-on-regression
+```
+
+It compares two saved reports of `aic check --report-ownership --json` and compiles nothing. [The guide](agent-tooling/commands/aic-diff.md#compare-two-ownership-reports) has the kinds of changes and how the functions of the two reports are matched.
+
+- Text: for each function with a difference its place, its name, the verdict and the reason, and a last line with the numbers.
+- `--json`: one object.
+  - always: `schema_version`, `phase` (`ownership_diff`), `ok`, `error` (`code`, `message`, or `null`), `summary` and `functions`
+  - with `ok: true`: `model_version`, `target`, `profile`, `form` and `function` of both reports, `before` and `after` (`compiler_version`, `complete`), and `same_source`
+  - `summary`: `worse`, `review`, `better`, `added`, `removed`, `equal`, and `renamed`, which are in the other numbers too
+  - `functions[]`: `key`, `before_key`, `match` (`key`, `moved`, `renamed`, `maybe_renamed`), `verdict`, `file`, `line`, `begins_in` and `changes[]` (`kind`, `verdict`, `in`, `operations`, `old`, `new`, `reasons`, `way`), or `answers` for a function that only one report has
+- `schema_version` has the rules of the ownership report: a new field or kind raises the second number, and a change that breaks a reader the first one.
+- Exit code `0`: the comparison is complete, also when a function is worse. `1`: with `--fail-on-regression`, when `summary.worse > 0`. `2`: the reports cannot be compared (`ok` is `false`, `summary` and `functions` are `null`, and stderr has the message), or an option is wrong.
+- `--semantic` and its options do not mix with this mode: a usage error (exit code `2`).
 
 ## Diagnostics output modes
 

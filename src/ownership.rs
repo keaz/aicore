@@ -75,7 +75,10 @@ pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
 pub use must_end::{ending_methods, MUST_END};
 pub(crate) use must_end::{names_with, with_article};
 pub use no_share::{check_no_share, NO_SHARE};
-pub use report::{all_shares, render_share_report, share_report, KeptBy, ShareEntry};
+pub use report::{
+    all_shares, keeper_words, owner_words, pair_shares, render_share_report, share_report, KeptBy,
+    ShareEntry, ShareFacts,
+};
 
 /// The std types that the compiler closes when their owner goes away.
 pub const HANDLE_TYPES: &[&str] = &[

@@ -1,0 +1,54 @@
+// The first version of a program. The second one is `ownership_diff_v2.aic`, and
+// `ownership_diff.txt` has what `aic diff --ownership` says about the two.
+module examples.e7.ownership_diff;
+
+import std.io;
+import std.string;
+import std.vec;
+
+fn sell(stock: Vec[Int], article: Int) -> Vec[Int] {
+    vec.set(stock, article, stock[article] - 1)
+}
+
+fn audit(before: Int, after: Int) -> Int {
+    before - after
+}
+
+// Reads the old number before the change. So `sell` gets the only owner of the list, and
+// changes it in place.
+fn sell_all(stock: Vec[Int], orders: Vec[Int]) -> Int {
+    let mut now = stock;
+    let mut sold = 0;
+    for article in orders {
+        let before = now[article];
+        now = sell(now, article);
+        sold += audit(before, now[article]);
+    };
+    sold
+}
+
+fn title(name: String) -> String {
+    name
+}
+
+fn receipt(name: String) -> String {
+    title(name)
+}
+
+// Makes a text for each name, only to count its letters.
+fn letters(names: Vec[String]) -> Int {
+    let mut count = 0;
+    for name in names {
+        let line = f"{name}!";
+        count += line.len() - 1;
+    };
+    count
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let name = receipt("tea");
+    let sold = sell_all([5, 5, 5], [0, 2, 2]);
+    let count = letters(["tea", "milk"]);
+    println_str(f"{name}: {sold} sold, {count} letters");
+    0
+}

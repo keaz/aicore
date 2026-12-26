@@ -1,0 +1,54 @@
+// The second version of `ownership_diff_v1.aic`. It has the same result, and other costs.
+module examples.e7.ownership_diff;
+
+import std.io;
+import std.string;
+import std.vec;
+
+// Equal: only the name is another one.
+fn sell_one(stock: Vec[Int], article: Int) -> Vec[Int] {
+    vec.set(stock, article, stock[article] - 1)
+}
+
+fn audit(before: Int, after: Int) -> Int {
+    before - after
+}
+
+// Worse: reads the old number after the change. So `now` needs the list too, and `sell_one`
+// copies the whole list in each turn of the loop.
+fn sell_all(stock: Vec[Int], orders: Vec[Int]) -> Int {
+    let mut now = stock;
+    let mut sold = 0;
+    for article in orders {
+        let next = sell_one(now, article);
+        sold += audit(now[article], next[article]);
+        now = next;
+    };
+    sold
+}
+
+// Worse: makes a new text now, and so does each caller.
+fn title(name: String) -> String {
+    string.trim(f" {name} ")
+}
+
+fn receipt(name: String) -> String {
+    title(name)
+}
+
+// Better: makes no text any more.
+fn letters(names: Vec[String]) -> Int {
+    let mut count = 0;
+    for name in names {
+        count += name.len();
+    };
+    count
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let name = receipt("tea");
+    let sold = sell_all([5, 5, 5], [0, 2, 2]);
+    let count = letters(["tea", "milk"]);
+    println_str(f"{name}: {sold} sold, {count} letters");
+    0
+}

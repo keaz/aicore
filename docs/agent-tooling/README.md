@@ -22,6 +22,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [symbols-response.schema.json](schemas/symbols-response.schema.json)
 - Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)
 - Report of `aic check --report-ownership`: [ownership-report.schema.json](schemas/ownership-report.schema.json), see [The Ownership Report](ownership-report.md)
+- Comparison of `aic diff --ownership`: [ownership-diff.schema.json](schemas/ownership-diff.schema.json), see [Compare two ownership reports](commands/aic-diff.md#compare-two-ownership-reports)
 - Report of `aic run --count-memory`: [memory-counts.schema.json](schemas/memory-counts.schema.json), see [Counts of Memory Operations](../reference/memory-counts.md)
 - [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `aic check --json` / `aic diag --json` diagnostics array)
 

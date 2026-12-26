@@ -35,6 +35,38 @@ pub struct ParameterMode {
     pub implementations: Option<usize>,
 }
 
+/// How sure it is that the caller loses the value of its argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Loss {
+    Never,
+    IfResultKept,
+    Always,
+}
+
+impl ParameterMode {
+    fn loss(&self) -> Loss {
+        match (self.mode, self.value) {
+            _ if self.uses_up => Loss::Always,
+            // The caller can use the value, which then has a second owner.
+            (Mode::Borrows, _) | (Mode::Takes, ValueKind::Data) => Loss::Never,
+            _ if self.only_if_result_kept => Loss::IfResultKept,
+            _ => Loss::Always,
+        }
+    }
+
+    /// Whether the caller loses the value now and kept it `before`. A caller that uses
+    /// its argument afterwards does not compile any more.
+    pub fn loses_more_than(&self, before: &Self) -> bool {
+        self.loss() > before.loss()
+    }
+
+    /// Whether the parameter costs the caller more than `before`. For data that the
+    /// function takes now, each caller compiles, and only the cost is new.
+    pub fn costs_more_than(&self, before: &Self) -> bool {
+        self.loses_more_than(before) || (before.mode, self.mode) == (Mode::Borrows, Mode::Takes)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {

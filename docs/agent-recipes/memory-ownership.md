@@ -629,6 +629,17 @@ A second owner of data is not an error, but the next change of the value then co
 - `aic check --report-ownership --function <name> --json` lists what a call of one function can cost, also in the functions that it calls: `possible` has the operations, `witnesses` the calls that lead to them, and `sites` the places in the function itself. `unknown` has the reasons for code that the compiler does not know; do not read it as "costs nothing". See [The Ownership Report](../agent-tooling/ownership-report.md).
 - `#[no_share]` before a function makes such a place in its body an error, `E1372`. It does not look into the functions that are called. Use it where a copy would be too slow.
 
+After a change, compare the costs instead of reading all of them again. Save the full report before and after, and `aic diff --ownership` has each function that is worse, with the reason and the place:
+
+```bash
+aic check --report-ownership=full --json > before.json
+# ... change the program ...
+aic check --report-ownership=full --json > after.json
+aic diff --ownership --before before.json --after after.json --json
+```
+
+Go through `functions` in their order, and start with the function in `begins_in`: when it is as before, its callers are too. A change of `kind` `share_added` has `later_use` and `hints`. An answer that changed from `absent` to `unknown` is worse, and not the same. Exit code `2` means that nothing was compared. See [the guide](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports).
+
 ```aic error=E1372
 import std.vec;
 

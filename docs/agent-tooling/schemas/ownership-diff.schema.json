@@ -1,0 +1,1060 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/ownership-diff-1.0.schema.json",
+  "title": "AIC Ownership Diff v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "ok",
+    "error",
+    "summary",
+    "functions"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "Another first number is another form."
+    },
+    "phase": {
+      "const": "ownership_diff"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "Both reports have answers, and the answers can be compared."
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target": {
+      "const": "native"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "program",
+        "library"
+      ]
+    },
+    "form": {
+      "type": "string",
+      "enum": [
+        "short",
+        "full"
+      ]
+    },
+    "model_version": {
+      "type": "string",
+      "description": "The version of the cost model of both reports."
+    },
+    "function": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The text of `--function` of both reports."
+    },
+    "before": {
+      "$ref": "#/$defs/input"
+    },
+    "after": {
+      "$ref": "#/$defs/input"
+    },
+    "same_source": {
+      "type": "boolean",
+      "description": "All files of the programs are equal, with `std`. Then the compiler makes the difference."
+    },
+    "summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/summary"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "functions": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/entry"
+      },
+      "description": "The functions with a difference or another name: worse, review, better, added, removed, equal. `null` when nothing was compared."
+    }
+  },
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "model_version",
+      "target",
+      "profile",
+      "form",
+      "function",
+      "before",
+      "after",
+      "same_source"
+    ],
+    "properties": {
+      "error": {
+        "type": "null"
+      },
+      "summary": {
+        "type": "object"
+      },
+      "functions": {
+        "type": "array"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "error": {
+        "type": "object"
+      },
+      "summary": {
+        "type": "null"
+      },
+      "functions": {
+        "type": "null"
+      }
+    }
+  },
+  "$defs": {
+    "parameter_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mode",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "borrows",
+            "takes"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "unique",
+            "data",
+            "generic"
+          ],
+          "description": "unique: the caller loses a value that is taken. data: a value that is taken gets a second owner when the caller uses it again. generic: the type argument decides."
+        },
+        "only_if_result_kept": {
+          "type": "boolean",
+          "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
+        },
+        "uses_up": {
+          "type": "boolean",
+          "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
+        },
+        "changes": {
+          "type": "boolean",
+          "description": "The function changes a Map or Set in the parameter, and the caller sees the change."
+        },
+        "implementations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The method is called through a trait; the mode covers this number of implementations in the program."
+        }
+      }
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "allocate",
+        "reallocate",
+        "copy",
+        "detach",
+        "retain",
+        "release",
+        "free",
+        "check_unique",
+        "cross_thread",
+        "bookkeeping"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "function_value",
+        "contents",
+        "extern",
+        "library",
+        "runtime",
+        "host",
+        "no_instance"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line",
+        "column"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "in_loop"
+      ],
+      "properties": {
+        "function": {
+          "type": "string",
+          "description": "The key of the function with the place, or the origin of code that the compiler adds."
+        },
+        "site": {
+          "type": "string",
+          "description": "The key of the site in that function."
+        },
+        "at": {
+          "$ref": "#/$defs/position"
+        },
+        "in_loop": {
+          "type": "boolean"
+        }
+      }
+    },
+    "way": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "minItems": 1
+        },
+        "left_out": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many steps before the last one are not in `steps`."
+        }
+      }
+    },
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "type",
+        "kept_by",
+        "reason",
+        "in_loop",
+        "at",
+        "later_use",
+        "hints"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "The value as the text report names it."
+        },
+        "type": {
+          "type": "string"
+        },
+        "kept_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "call",
+                "list",
+                "field",
+                "element",
+                "payload",
+                "variable",
+                "closure",
+                "result",
+                "dyn",
+                "branch",
+                "for_loop",
+                "operand"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "read_again",
+            "element",
+            "closure",
+            "caller",
+            "drop",
+            "scope_end"
+          ],
+          "description": "Why the value cannot be handed over."
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "Whether the share is made on every turn of a loop."
+        },
+        "at": {
+          "$ref": "#/$defs/point"
+        },
+        "later_use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The next read of the value; only for `read_again`."
+        },
+        "site": {
+          "type": "string",
+          "description": "The key of the site with the code for the second owner. Missing when that code is in a closure of the function, or when this instance has no such code: a second owner of an `Int` costs nothing."
+        },
+        "hints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "move_later_use",
+              "only_read",
+              "build_new"
+            ]
+          },
+          "description": "What can make the second owner unnecessary."
+        }
+      }
+    },
+    "answer": {
+      "type": "string",
+      "enum": [
+        "absent",
+        "possible",
+        "unknown"
+      ]
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "in_loop",
+        "operations"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The key of the site in its report."
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "The place, or the call that leads to it from this function, is in a loop."
+        },
+        "operations": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/operation"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "always",
+              "sometimes"
+            ]
+          },
+          "description": "What the place does itself."
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The functions that run here, with their keys in the report after the change."
+        },
+        "reaches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true,
+          "description": "What these functions can do."
+        }
+      },
+      "dependencies": {
+        "calls": [
+          "reaches"
+        ],
+        "reaches": [
+          "calls"
+        ]
+      }
+    },
+    "reason_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "name": {
+          "type": "string",
+          "description": "The function that the compiler does not know."
+        },
+        "witness": {
+          "$ref": "#/$defs/way"
+        }
+      }
+    },
+    "answers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "possible",
+        "unknown"
+      ],
+      "properties": {
+        "possible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "verdict"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "share_added",
+            "share_removed",
+            "share_left_loop",
+            "parameter_mode_changed",
+            "operation_added",
+            "operation_removed",
+            "answer_gained",
+            "answer_lost",
+            "reason_added",
+            "place_added",
+            "place_removed",
+            "place_changed",
+            "share_count_changed"
+          ],
+          "description": "A reader ignores a kind that it does not know, and goes by `verdict`."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "worse",
+            "review",
+            "better"
+          ]
+        },
+        "in": {
+          "type": "string",
+          "description": "The function with the place, when it is another one: only one report has it, and this function calls it."
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "The operations that are new, gone, or not known any more."
+        },
+        "old": {
+          "description": "The fact in the report before."
+        },
+        "new": {
+          "description": "The fact in the report after."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason_entry"
+          },
+          "minItems": 1,
+          "description": "Why the compiler does not know the answer now."
+        },
+        "way": {
+          "$ref": "#/$defs/way",
+          "description": "The calls to the place, in the report that has it. Missing in the short form."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "share_added"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/share"
+              },
+              "new": {
+                "$ref": "#/$defs/share"
+              }
+            },
+            "required": [
+              "new",
+              "way"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "share_removed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/share"
+              },
+              "new": false
+            },
+            "required": [
+              "old",
+              "way"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "share_left_loop"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/share"
+              },
+              "new": {
+                "$ref": "#/$defs/share"
+              }
+            },
+            "required": [
+              "old",
+              "new",
+              "way"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "parameter_mode_changed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/parameter_mode"
+              },
+              "new": {
+                "$ref": "#/$defs/parameter_mode"
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "operation_added",
+                  "operation_removed",
+                  "answer_gained"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/answer"
+              },
+              "new": {
+                "$ref": "#/$defs/answer"
+              }
+            },
+            "required": [
+              "old",
+              "new",
+              "operations"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "answer_lost"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "const": "absent"
+              },
+              "new": {
+                "const": "unknown"
+              }
+            },
+            "required": [
+              "old",
+              "new",
+              "operations",
+              "reasons"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "reason_added"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": false,
+              "new": false
+            },
+            "required": [
+              "reasons"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "place_added"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": false,
+              "new": {
+                "$ref": "#/$defs/place"
+              }
+            },
+            "required": [
+              "new",
+              "operations",
+              "way"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "place_removed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/place"
+              },
+              "new": false
+            },
+            "required": [
+              "old",
+              "operations",
+              "way"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "place_changed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/place"
+              },
+              "new": {
+                "$ref": "#/$defs/place"
+              }
+            },
+            "required": [
+              "old",
+              "new",
+              "operations",
+              "way"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "share_count_changed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "old": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "new": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ]
+          }
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "verdict",
+        "file",
+        "line"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The key in the report after, or before when the function is gone."
+        },
+        "before_key": {
+          "type": "string",
+          "description": "The key in the report before, when it is another one."
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "key",
+            "moved",
+            "renamed",
+            "maybe_renamed"
+          ],
+          "description": "How the two functions belong together. moved: the same name in another module. renamed: the same places in the same module, and no other function has them. maybe_renamed: several functions fit, or only the parameters do."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "worse",
+            "review",
+            "better",
+            "added",
+            "removed",
+            "equal"
+          ],
+          "description": "review: the reports cannot say whether it is worse. equal: only the name is another one."
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "begins_in": {
+          "type": "string",
+          "description": "The function whose code explains the first change: this one, or one that it calls. Missing in the short form."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          },
+          "minItems": 1,
+          "description": "The most important one first."
+        },
+        "answers": {
+          "$ref": "#/$defs/answers",
+          "description": "The answers of a function that only one report has."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "enum": [
+                  "added",
+                  "removed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "answers"
+            ],
+            "properties": {
+              "match": false,
+              "changes": false
+            }
+          },
+          "else": {
+            "required": [
+              "match"
+            ],
+            "properties": {
+              "answers": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "enum": [
+                  "worse",
+                  "review",
+                  "better"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "changes"
+            ]
+          }
+        }
+      ]
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "compiler_version",
+        "complete"
+      ],
+      "properties": {
+        "compiler_version": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "The compiler knew all code of each function."
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worse",
+        "review",
+        "better",
+        "added",
+        "removed",
+        "equal",
+        "renamed"
+      ],
+      "properties": {
+        "worse": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "review": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "better": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "equal": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Also the functions that are not in `functions`, because nothing changed."
+        },
+        "renamed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The functions with another name or module. They are in the other numbers too."
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "unreadable",
+            "not_a_report",
+            "version_not_supported",
+            "failed_check",
+            "model_differs",
+            "target_differs",
+            "profile_differs",
+            "form_differs",
+            "function_differs",
+            "scope_differs"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -36,6 +36,73 @@ pub struct KeptBy {
     pub name: Option<String>,
 }
 
+/// What makes two shares equal when somebody compares two versions of a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShareFacts<'s> {
+    pub value: &'s str,
+    pub ty: &'s str,
+    pub keeper: &'s str,
+    pub keeper_name: Option<&'s str>,
+    pub reason: &'s str,
+    pub in_loop: bool,
+}
+
+impl<'s> ShareFacts<'s> {
+    pub fn of(share: &'s ShareEntry) -> Self {
+        Self {
+            value: &share.value,
+            ty: &share.ty,
+            keeper: share.kept_by.kind,
+            keeper_name: share.kept_by.name.as_deref(),
+            reason: share.reason,
+            in_loop: share.in_loop,
+        }
+    }
+
+    /// The value or the variable that keeps it can have another name now, and the share
+    /// can have left a loop.
+    fn is_renamed(&self, new: &Self) -> bool {
+        let is_local = matches!(new.keeper, "variable" | "element");
+        self.ty == new.ty
+            && self.reason == new.reason
+            && self.keeper == new.keeper
+            && (is_local || self.keeper_name == new.keeper_name)
+            && (self.in_loop || !new.in_loop)
+    }
+
+    fn is_same(&self, new: &Self) -> bool {
+        (self.value, self.in_loop) == (new.value, new.in_loop) && self.is_renamed(new)
+    }
+}
+
+/// The shares of two versions of a function, as indexes.
+#[derive(Debug, Default)]
+pub struct SharePairs {
+    pub pairs: Vec<(usize, usize)>,
+    pub gone: Vec<usize>,
+    pub new: Vec<usize>,
+}
+
+pub fn pair_shares(before: &[ShareFacts], after: &[ShareFacts]) -> SharePairs {
+    let mut found = SharePairs {
+        gone: (0..before.len()).collect(),
+        new: (0..after.len()).collect(),
+        ..SharePairs::default()
+    };
+    let SharePairs { pairs, gone, new } = &mut found;
+    for is_equal in [ShareFacts::is_same, ShareFacts::is_renamed] {
+        new.retain(|new| {
+            let known = gone
+                .iter()
+                .position(|old| is_equal(&before[*old], &after[*new]));
+            let known = known.map(|index| gone.remove(index));
+            pairs.extend(known.map(|old| (old, *new)));
+            known.is_none()
+        });
+    }
+    found
+}
+
 /// The shares of `program`, by file and position, after
 /// [`super::analyze_data`]. The modules of `std` are left out, unless one of
 /// them is the module that is checked.
@@ -131,8 +198,13 @@ fn line_column(span: &DiagnosticSpan) -> String {
 }
 
 pub(super) fn keeper_text(keeper: &KeptBy) -> String {
-    let name = keeper.name.as_deref().unwrap_or_default();
-    match keeper.kind {
+    keeper_words(keeper.kind, keeper.name.as_deref())
+}
+
+/// What keeps the value, for a `kind` and a name in a report.
+pub fn keeper_words(kind: &str, name: Option<&str>) -> String {
+    let name = name.unwrap_or_default();
+    match kind {
         "field" => format!("the field '{name}' keeps it"),
         "element" => format!("an element of '{name}' keeps it"),
         "variable" => format!("the variable '{name}' keeps it"),
@@ -157,6 +229,11 @@ pub(super) fn reason_text(entry: &ShareEntry) -> String {
             format!("it is read again at {at}")
         };
     }
+    owner_words(entry.reason).to_string()
+}
+
+/// Which other owner the value has, for a `reason` in a report.
+pub fn owner_words(reason: &str) -> &'static str {
     let owner = [
         (ShareReason::Element, "its container still holds it"),
         (
@@ -173,10 +250,6 @@ pub(super) fn reason_text(entry: &ShareEntry) -> String {
             "what a closure or 'dyn' value holds is dropped when the scope ends",
         ),
     ];
-    let found = owner
-        .iter()
-        .find(|(reason, _)| reason.name() == entry.reason);
-    found
-        .map_or("it is read again", |(_, text)| text)
-        .to_string()
+    let found = owner.iter().find(|(owner, _)| owner.name() == reason);
+    found.map_or("it is read again", |(_, text)| text)
 }

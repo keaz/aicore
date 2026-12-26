@@ -18,7 +18,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::llvm::Place;
-use super::model::{Costs, Unknown};
+use super::model::{Costs, Operation, Unknown};
 use super::places::{FilePlaces, Places};
 use super::summary::{Fact, Summaries, Witness};
 use super::{analyze, Profile, Settings};
@@ -30,7 +30,7 @@ use crate::span::Span;
 use crate::suggest::closest_name;
 use crate::symbol_query::QueryError;
 
-pub use json::to_json;
+pub use json::{one_line_from, to_json};
 use names::{Declared, Files, Functions};
 use sites::{Site, Sites};
 pub use text::render;
@@ -183,6 +183,9 @@ pub struct SiteEntry {
     /// The functions of the source that run here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<String>,
+    /// The operations that `calls` can do. `None` for a place without calls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaches: Option<Vec<&'static str>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unknown: Vec<&'static str>,
 }
@@ -586,6 +589,11 @@ impl Builder<'_> {
             .collect();
         let mut unknown: Vec<&str> = site.costs.unknown.iter().map(Unknown::name).collect();
         unknown.dedup();
+        let reached = site
+            .calls
+            .iter()
+            .flat_map(|it| self.summaries.operations(it));
+        let reached: BTreeSet<Operation> = reached.collect();
         SiteEntry {
             key: site.key.clone(),
             kind: match calls.is_empty() {
@@ -598,6 +606,8 @@ impl Builder<'_> {
             operations: operations
                 .map(|(it, always)| (it.name(), when(always)))
                 .collect(),
+            reaches: (!calls.is_empty())
+                .then(|| reached.into_iter().map(Operation::name).collect()),
             calls: calls.into_iter().collect(),
             unknown,
         }

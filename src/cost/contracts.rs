@@ -74,6 +74,13 @@ pub const CONTRACTS: &[Contract] = &[
     },
 ];
 
+/// Whether `operation` is work that a contract can forbid. The others go with one of
+/// these, or only read a count.
+pub fn is_judged(operation: &str) -> bool {
+    let mut forbidden = CONTRACTS.iter().flat_map(|contract| contract.forbidden);
+    forbidden.any(|it| it.name() == operation)
+}
+
 /// The contracts of a function, with their attributes.
 fn contracts_of(attrs: &[Attribute]) -> impl Iterator<Item = (&'static Contract, &Attribute)> + '_ {
     CONTRACTS.iter().filter_map(|contract| {

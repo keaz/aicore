@@ -5,6 +5,7 @@
 //! to LLVM, before LLVM changes it, so its answers do not depend on the optimizer.
 
 pub mod calls;
+pub mod compare;
 pub mod contracts;
 pub mod events;
 pub mod llvm;

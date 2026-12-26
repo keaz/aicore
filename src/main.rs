@@ -26,6 +26,7 @@ use aicore::codegen::{
     FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
+use aicore::cost::compare::{self, Comparison};
 use aicore::cost::report as ownership_report;
 use aicore::cost::{Profile, Settings};
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
@@ -90,7 +91,7 @@ use aicore::testgen;
 use aicore::toolchain::install_std;
 use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -460,13 +461,32 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[command(group(ArgGroup::new("what").required(true)))]
     Diff {
-        #[arg(long, required = true)]
+        /// Compare what two versions of a program declare
+        #[arg(long, group = "what", requires_all = ["old_file", "new_file"])]
         semantic: bool,
-        #[arg(long)]
+        /// Compare two reports of `aic check --report-ownership --json`: which function
+        /// costs more now, and why
+        #[arg(long, group = "what", requires_all = ["before", "after"])]
+        ownership: bool,
+        #[arg(long, conflicts_with = "ownership")]
         fail_on_breaking: bool,
-        old_file: PathBuf,
-        new_file: PathBuf,
+        /// The report of the old version
+        #[arg(long, value_name = "REPORT", conflicts_with = "semantic")]
+        before: Option<PathBuf>,
+        /// The report of the new version
+        #[arg(long, value_name = "REPORT", conflicts_with = "semantic")]
+        after: Option<PathBuf>,
+        /// End with exit code 1 when a function costs more now
+        #[arg(long, conflicts_with = "semantic")]
+        fail_on_regression: bool,
+        #[arg(long, conflicts_with = "semantic")]
+        json: bool,
+        #[arg(conflicts_with = "ownership")]
+        old_file: Option<PathBuf>,
+        #[arg(conflicts_with = "ownership")]
+        new_file: Option<PathBuf>,
     },
     Lsp,
     Daemon,
@@ -3013,11 +3033,36 @@ fn run_cli() -> anyhow::Result<i32> {
             }
         }
         Command::Diff {
-            semantic: _,
+            before: Some(before),
+            after: Some(after),
+            fail_on_regression,
+            json,
+            ..
+        } => {
+            let comparison = Comparison::of_files(&before, &after);
+            if json {
+                println!("{}", comparison.to_json()?);
+            } else {
+                print!("{}", compare::render(&comparison));
+            }
+            match &comparison.error {
+                Some(error) => {
+                    eprintln!("diff: {}", error.message);
+                    EXIT_USAGE_ERROR
+                }
+                None if fail_on_regression && comparison.has_regression() => EXIT_DIAGNOSTIC_ERROR,
+                None => EXIT_OK,
+            }
+        }
+        Command::Diff {
             fail_on_breaking,
             old_file,
             new_file,
-        } => match semantic_diff::diff_files(&old_file, &new_file) {
+            ..
+        } => match semantic_diff::diff_files(
+            &old_file.unwrap_or_default(),
+            &new_file.unwrap_or_default(),
+        ) {
             Ok(report) => {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 if fail_on_breaking && report.summary.breaking > 0 {

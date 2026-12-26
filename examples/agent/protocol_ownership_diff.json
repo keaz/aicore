@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "phase": "ownership_diff",
+  "ok": true,
+  "error": null,
+  "model_version": "1.0",
+  "target": "native",
+  "profile": "program",
+  "form": "full",
+  "function": null,
+  "before": {
+    "compiler_version": "0.1.0",
+    "complete": false
+  },
+  "after": {
+    "compiler_version": "0.1.0",
+    "complete": false
+  },
+  "same_source": false,
+  "summary": {
+    "worse": 3,
+    "review": 0,
+    "better": 1,
+    "added": 0,
+    "removed": 0,
+    "equal": 3,
+    "renamed": 1
+  },
+  "functions": [
+    {
+      "key": "examples.e7.ownership_diff::sell_all",
+      "match": "key",
+      "verdict": "worse",
+      "file": "ownership_diff_v2.aic",
+      "line": 19,
+      "begins_in": "examples.e7.ownership_diff::sell_all",
+      "changes": [
+        {"kind":"share_added","verdict":"worse","new":{"value":"'now'","type":"Vec[Int]","kept_by":{"kind":"call","name":"sell_one"},"reason":"read_again","in_loop":true,"at":{"line":23,"column":29},"later_use":{"line":24,"column":23},"site":"call:sell_one#1","hints":["move_later_use","build_new"]},"way":{"steps":[{"function":"examples.e7.ownership_diff::sell_all","site":"call:sell_one#1","at":{"file":"ownership_diff_v2.aic","line":23,"column":29},"in_loop":true}]}},
+        {"kind":"operation_added","verdict":"worse","operations":["retain"],"old":"absent","new":"possible","way":{"steps":[{"function":"examples.e7.ownership_diff::sell_all","site":"call:sell_one#1","at":{"file":"ownership_diff_v2.aic","line":23,"column":20},"in_loop":true}]}},
+        {"kind":"place_changed","verdict":"worse","operations":["retain"],"old":{"key":"call:sell#1","in_loop":true,"operations":{},"calls":["examples.e7.ownership_diff::sell_one"],"reaches":["allocate","copy","detach","reallocate","release"]},"new":{"key":"call:sell_one#1","in_loop":true,"operations":{"retain":"sometimes"},"calls":["examples.e7.ownership_diff::sell_one"],"reaches":["allocate","copy","detach","reallocate","release"]},"way":{"steps":[{"function":"examples.e7.ownership_diff::sell_all","site":"call:sell_one#1","at":{"file":"ownership_diff_v2.aic","line":23,"column":20},"in_loop":true}]}}
+      ]
+    },
+    {
+      "key": "examples.e7.ownership_diff::title",
+      "match": "key",
+      "verdict": "worse",
+      "file": "ownership_diff_v2.aic",
+      "line": 31,
+      "begins_in": "examples.e7.ownership_diff::title",
+      "changes": [
+        {"kind":"operation_added","verdict":"worse","operations":["copy","allocate"],"old":"absent","new":"possible","way":{"steps":[{"function":"examples.e7.ownership_diff::title","site":"template#1","at":{"file":"ownership_diff_v2.aic","line":32,"column":17},"in_loop":false}]}},
+        {"kind":"operation_added","verdict":"worse","operations":["release"],"old":"absent","new":"possible","way":{"steps":[{"function":"examples.e7.ownership_diff::title","site":"scope_end#1","at":{"file":"ownership_diff_v2.aic","line":33,"column":1},"in_loop":false}]}},
+        {"kind":"place_added","verdict":"worse","operations":["copy","allocate"],"new":{"key":"call:string.trim#1","in_loop":false,"operations":{"allocate":"sometimes","copy":"sometimes"}},"way":{"steps":[{"function":"examples.e7.ownership_diff::title","site":"call:string.trim#1","at":{"file":"ownership_diff_v2.aic","line":32,"column":5},"in_loop":false}]}},
+        {"kind":"place_added","verdict":"worse","operations":["copy","allocate"],"new":{"key":"template#1","in_loop":false,"operations":{"allocate":"sometimes","copy":"sometimes"}},"way":{"steps":[{"function":"examples.e7.ownership_diff::title","site":"template#1","at":{"file":"ownership_diff_v2.aic","line":32,"column":17},"in_loop":false}]}},
+        {"kind":"place_added","verdict":"worse","operations":["release"],"new":{"key":"scope_end#1","in_loop":false,"operations":{"release":"sometimes"}},"way":{"steps":[{"function":"examples.e7.ownership_diff::title","site":"scope_end#1","at":{"file":"ownership_diff_v2.aic","line":33,"column":1},"in_loop":false}]}},
+        {"kind":"parameter_mode_changed","verdict":"better","old":{"name":"name","mode":"takes","value":"data"},"new":{"name":"name","mode":"borrows","value":"data"}}
+      ]
+    },
+    {
+      "key": "examples.e7.ownership_diff::receipt",
+      "match": "key",
+      "verdict": "worse",
+      "file": "ownership_diff_v2.aic",
+      "line": 35,
+      "begins_in": "examples.e7.ownership_diff::title",
+      "changes": [
+        {"kind":"operation_added","verdict":"worse","operations":["copy","allocate"],"old":"absent","new":"possible","way":{"steps":[{"function":"examples.e7.ownership_diff::receipt","site":"call:title#1","at":{"file":"ownership_diff_v2.aic","line":36,"column":5},"in_loop":false},{"function":"examples.e7.ownership_diff::title","site":"template#1","at":{"file":"ownership_diff_v2.aic","line":32,"column":17},"in_loop":false}]}},
+        {"kind":"operation_added","verdict":"worse","operations":["release"],"old":"absent","new":"possible","way":{"steps":[{"function":"examples.e7.ownership_diff::receipt","site":"call:title#1","at":{"file":"ownership_diff_v2.aic","line":36,"column":5},"in_loop":false},{"function":"examples.e7.ownership_diff::title","site":"scope_end#1","at":{"file":"ownership_diff_v2.aic","line":33,"column":1},"in_loop":false}]}},
+        {"kind":"parameter_mode_changed","verdict":"better","old":{"name":"name","mode":"takes","value":"data"},"new":{"name":"name","mode":"borrows","value":"data"}}
+      ]
+    },
+    {
+      "key": "examples.e7.ownership_diff::letters",
+      "match": "key",
+      "verdict": "better",
+      "file": "ownership_diff_v2.aic",
+      "line": 40,
+      "begins_in": "examples.e7.ownership_diff::letters",
+      "changes": [
+        {"kind":"operation_removed","verdict":"better","operations":["copy","allocate"],"old":"possible","new":"absent","way":{"steps":[{"function":"examples.e7.ownership_diff::letters","site":"template#1","at":{"file":"ownership_diff_v1.aic","line":42,"column":20},"in_loop":true}]}},
+        {"kind":"operation_removed","verdict":"better","operations":["release"],"old":"possible","new":"absent","way":{"steps":[{"function":"examples.e7.ownership_diff::letters","site":"scope_end#1","at":{"file":"ownership_diff_v1.aic","line":44,"column":5},"in_loop":true}]}},
+        {"kind":"place_removed","verdict":"better","operations":["copy","allocate"],"old":{"key":"template#1","in_loop":true,"operations":{"allocate":"sometimes","copy":"sometimes"}},"way":{"steps":[{"function":"examples.e7.ownership_diff::letters","site":"template#1","at":{"file":"ownership_diff_v1.aic","line":42,"column":20},"in_loop":true}]}},
+        {"kind":"place_removed","verdict":"better","operations":["release"],"old":{"key":"scope_end#1","in_loop":true,"operations":{"release":"sometimes"}},"way":{"steps":[{"function":"examples.e7.ownership_diff::letters","site":"scope_end#1","at":{"file":"ownership_diff_v1.aic","line":44,"column":5},"in_loop":true}]}}
+      ]
+    },
+    {
+      "key": "examples.e7.ownership_diff::sell_one",
+      "before_key": "examples.e7.ownership_diff::sell",
+      "match": "renamed",
+      "verdict": "equal",
+      "file": "ownership_diff_v2.aic",
+      "line": 9
+    }
+  ]
+}

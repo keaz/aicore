@@ -60,6 +60,7 @@
               "kind": "call",
               "operations": {},
               "origin": "source",
+              "reaches": [],
               "span": {
                 "column": 20,
                 "end_column": 27,

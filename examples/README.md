@@ -31,6 +31,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/hidden_copies.aic` - a loop that copies the whole text in each turn, although `aic check --report-shares` finds nothing, and the same loop without the copies
 - `core/costs_of_calls/` - which functions ask for memory, counted together with the functions that they call: in another module, through a function value and in a recursion
 - `core/ownership_report.aic` - what each function can cost, as `aic check --report-ownership` says it: nothing, new memory, or a copy because of a second owner
+- `e7/ownership_diff_v1.aic` and `e7/ownership_diff_v2.aic` - two versions with the same result and other costs; `e7/ownership_diff.txt` has what `aic diff --ownership` says about them
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
 - `core/no_alloc.aic` - functions marked `#[no_alloc]`, which never ask for heap memory, also not in the functions that they call; `core/no_alloc_invalid.aic` shows the errors, with the calls that lead to the memory
 - `core/cost_promises.aic` - functions marked `#[no_copy]` and `#[no_rc]`, alone and together with `#[no_alloc]`; `core/cost_promises_invalid.aic` shows the errors

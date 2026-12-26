@@ -204,6 +204,16 @@ impl Summaries {
         Some(costs)
     }
 
+    /// The operations that a call of `symbol` can do.
+    pub fn operations(&self, symbol: &str) -> impl Iterator<Item = Operation> + '_ {
+        let node = self.node(symbol);
+        Operation::ALL.into_iter().filter(move |operation| {
+            let ways = self.ways.get(&Fact::Does(*operation));
+            node.zip(ways)
+                .is_some_and(|(node, ways)| ways[node.index()].is_some())
+        })
+    }
+
     /// Whether a call of `symbol` can do `operation`.
     pub fn answer(&self, symbol: &str, operation: Operation) -> Answer {
         if self.node(symbol).is_none() {

@@ -1,6 +1,6 @@
 # ADR 0004: The cost model: operations, places and three answers
 
-- Status: accepted (2026-12-26). Implemented: the model, the trace of a program, the costs of a function together with its calls (`src/cost.rs`), and the promises `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` ([#579]). `aic check --report-ownership` shows the costs ([#578]), see [The Ownership Report](../agent-tooling/ownership-report.md).
+- Status: accepted (2026-12-26). Implemented: the model, the trace of a program, the costs of a function together with its calls (`src/cost.rs`), and the promises `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` ([#579]). `aic check --report-ownership` shows the costs ([#578]), see [The Ownership Report](../agent-tooling/ownership-report.md), and `aic diff --ownership` compares two of its reports ([#580]).
 - Date: 2026-12-26
 - Applies to: the Rust reference compiler (`src/`), its runtime (`src/codegen/runtime/`) and `std/`. The self-host compiler is frozen and out of scope.
 - Builds on: [ADR 0002](0002-ownership-memory-model.md) (borrow, take, share)
@@ -309,4 +309,5 @@ runs in any case. The other columns are what the analysis adds.
 [#577]: https://github.com/keaz/aicore/issues/577
 [#578]: https://github.com/keaz/aicore/issues/578
 [#579]: https://github.com/keaz/aicore/issues/579
+[#580]: https://github.com/keaz/aicore/issues/580
 [#581]: https://github.com/keaz/aicore/issues/581

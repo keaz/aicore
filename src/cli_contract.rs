@@ -293,9 +293,17 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     },
     CommandContract {
         name: "diff",
-        description: "Semantic diff for function signatures/effects/contracts",
-        stable_flags: &["--semantic", "--fail-on-breaking"],
-        output_modes: &["json"],
+        description: "Compare two versions: what they declare, or what each function costs",
+        stable_flags: &[
+            "--semantic",
+            "--fail-on-breaking",
+            "--ownership",
+            "--before",
+            "--after",
+            "--fail-on-regression",
+            "--json",
+        ],
+        output_modes: &["json", "text"],
     },
     CommandContract {
         name: "run",
@@ -440,6 +448,12 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "What each function can cost: memory, copies and owners, with the reasons for what the compiler does not know.",
     },
     PhaseSchemaContract {
+        phase: "ownership_diff",
+        schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
+        example_path: "examples/agent/protocol_ownership_diff.json",
+        description: "What got worse or better between two ownership reports, for each function with the reason and the place.",
+    },
+    PhaseSchemaContract {
         phase: "build",
         schema_path: "docs/agent-tooling/schemas/build-response.schema.json",
         example_path: "examples/agent/protocol_build.json",
@@ -528,6 +542,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.check --report-ownership --json",
         schema_path: "docs/agent-tooling/schemas/ownership-report.schema.json",
         description: "What each function can cost, in a form that is equal for the same program in another folder.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.diff --ownership --json",
+        schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
+        description: "Comparison of two saved ownership reports; with `ok: false` nothing was compared.",
     },
     SurfaceSchemaContract {
         surface: "cli.context --json",

@@ -1,0 +1,16 @@
+ownership_diff_v2.aic:19: examples.e7.ownership_diff::sell_all: worse
+  new second owner: 'now', because 'sell_one' keeps it, and it is read again at 24:23, on every turn of a loop: call:sell_one#1 ownership_diff_v2.aic:23:29
+ownership_diff_v2.aic:31: examples.e7.ownership_diff::title: worse
+  more: copy, allocate: call:string.trim#1 ownership_diff_v2.aic:32:5
+  more: copy, allocate: template#1 ownership_diff_v2.aic:32:17
+  more: release: scope_end#1 ownership_diff_v2.aic:33:1
+  parameter 'name': borrows now, and takes before; no second owner is needed
+ownership_diff_v2.aic:35: examples.e7.ownership_diff::receipt: worse
+  because of examples.e7.ownership_diff::title
+  new: copy, allocate: call:title#1 ownership_diff_v2.aic:36:5 > template#1 ownership_diff_v2.aic:32:17
+  parameter 'name': borrows now, and takes before; no second owner is needed
+ownership_diff_v2.aic:40: examples.e7.ownership_diff::letters: better
+  gone: copy, allocate, in a loop, which was at template#1 ownership_diff_v1.aic:42:20
+  gone: release, in a loop, which was at scope_end#1 ownership_diff_v1.aic:44:5
+ownership_diff_v2.aic:9: examples.e7.ownership_diff::sell_one: equal, it was examples.e7.ownership_diff::sell
+ownership: 3 worse, 1 better, 3 equal

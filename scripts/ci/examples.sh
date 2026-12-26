@@ -168,6 +168,8 @@ check_pass=(
   "examples/e7/lsp_project"
   "examples/e7/semantic_diff_v1.aic"
   "examples/e7/semantic_diff_v2.aic"
+  "examples/e7/ownership_diff_v1.aic"
+  "examples/e7/ownership_diff_v2.aic"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
   "examples/e7/agent_commands"
@@ -534,6 +536,8 @@ fmt_roundtrip=(
   "examples/core/derive.aic"
   "examples/core/ownership_shares.aic"
   "examples/core/ownership_report.aic"
+  "examples/e7/ownership_diff_v1.aic"
+  "examples/e7/ownership_diff_v2.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -865,6 +869,8 @@ run_pass=(
   "examples/core/derive.aic"
   "examples/core/ownership_shares.aic"
   "examples/core/ownership_report.aic"
+  "examples/e7/ownership_diff_v1.aic"
+  "examples/e7/ownership_diff_v2.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -1259,6 +1265,33 @@ check_ownership_report() {
   fi
 }
 
+# `aic diff --ownership` for the reports of `<name>_v1.aic` and `<name>_v2.aic` prints
+# `<name>.txt`.
+expect_ownership_diff() {
+  in_parallel check_ownership_diff "$@"
+}
+
+check_ownership_diff() {
+  local name="$1"
+  local version
+  for version in v1 v2; do
+    if ! "${AIC[@]}" check --report-ownership=full --json "${name}_$version.aic" >"$EXAMPLE_OUT.$version" 2>"$EXAMPLE_ERR"; then
+      echo "expected check success but failed: ${name}_$version.aic" >&2
+      cat "$EXAMPLE_OUT.$version" "$EXAMPLE_ERR" >&2 || true
+      exit 1
+    fi
+  done
+  if ! "${AIC[@]}" diff --ownership --before "$EXAMPLE_OUT.v1" --after "$EXAMPLE_OUT.v2" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+    echo "expected two reports that fit: $name" >&2
+    cat "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | diff "$name.txt" - >&2; then
+    echo "unexpected comparison of the reports for $name" >&2
+    exit 1
+  fi
+}
+
 # Runs `aic <command> [path]` inside a directory of an example project, so its
 # entry path is relative to that directory. No path means the default entry.
 expect_output_in_dir() {
@@ -1590,6 +1623,7 @@ case "$MODE" in
     expect_share_report "examples/core/ownership_shares.aic"
     expect_share_report "examples/core/hidden_copies.aic"
     expect_ownership_report "examples/core/ownership_report.aic"
+    expect_ownership_diff "examples/e7/ownership_diff"
     for f in "${fmt_check_pass[@]}"; do
       in_parallel check_format "$f"
     done
@@ -1817,6 +1851,8 @@ fi
     expect_run_value "examples/core/derive.aic" "42"
     expect_run_value "examples/core/ownership_shares.aic" "3"
     expect_run_value "examples/core/ownership_report.aic" "tea: 4, milk: 6, total: 10"
+    expect_run_value "examples/e7/ownership_diff_v1.aic" "tea: 3 sold, 7 letters"
+    expect_run_value "examples/e7/ownership_diff_v2.aic" "tea: 3 sold, 7 letters"
     expect_run_value "examples/core/hidden_copies.aic" "17"
     expect_run_value "examples/core/no_share.aic" "42"
     expect_run_value "examples/core/no_alloc.aic" "42"

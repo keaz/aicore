@@ -12,17 +12,23 @@ use super::{Form, Report};
 const FUNCTION_DEPTH: usize = 5;
 
 pub fn to_json(report: &Report) -> serde_json::Result<String> {
+    let depth = match report.form {
+        Form::Short => FUNCTION_DEPTH,
+        // The places are in a list in the function.
+        Form::Full => FUNCTION_DEPTH + 2,
+    };
+    one_line_from(depth, report)
+}
+
+/// JSON with each value from `depth` on in one line.
+pub fn one_line_from(depth: usize, value: &impl Serialize) -> serde_json::Result<String> {
     let mut out = Vec::new();
     let formatter = OneLineFrom {
-        depth: match report.form {
-            Form::Short => FUNCTION_DEPTH,
-            // The places are in a list in the function.
-            Form::Full => FUNCTION_DEPTH + 2,
-        },
+        depth,
         open: 0,
         above: PrettyFormatter::new(),
     };
-    report.serialize(&mut Serializer::with_formatter(&mut out, formatter))?;
+    value.serialize(&mut Serializer::with_formatter(&mut out, formatter))?;
     Ok(String::from_utf8(out).expect("JSON is UTF-8"))
 }
 
