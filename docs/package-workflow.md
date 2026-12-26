@@ -334,8 +334,7 @@ aic build examples/pkg/workspace_demo
 Build output:
 
 - Workspace builds write artifacts to `target/workspace/<package-name>/` (default workspace build emits library artifacts).
-- Repeated builds use deterministic fingerprints and print `up-to-date` for unchanged members.
-- A member is built again when its sources, a member that it uses, the options, `clang`, a check such as `AIC_ASAN` or the library in `target/workspace/` is another one than at the last build.
+- A build makes all libraries, and prints `up-to-date` for one that did not change. The file stays as it is then, also its time. [The build cache](cli-contract.md#the-build-cache) makes this fast.
 
 Example workspace:
 

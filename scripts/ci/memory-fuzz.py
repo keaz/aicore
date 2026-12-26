@@ -31,6 +31,7 @@ a reduced program that still fails.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -141,7 +142,11 @@ class Runner:
                 if flags == ADDRESS and CLANG_CRASH in result.stderr:
                     self.retried.add(source)
                     timeout = CLANG_RETRY_TIMEOUT_SECONDS
-                    env["AIC_CLANG_LAST_FLAG"] = CLANG_RETRY_FLAG
+                    env |= {
+                        "AIC_CLANG": str(examples.ROOT / "scripts/ci/clang-with-last-flag.sh"),
+                        "AIC_REAL_CLANG": os.environ.get("AIC_CLANG") or "clang",
+                        "AIC_CLANG_LAST_FLAG": CLANG_RETRY_FLAG,
+                    }
                     result = self.run_file(file, flags, env, timeout)
             except subprocess.TimeoutExpired:
                 return Run(-1, {}, f"no result after {timeout} s")

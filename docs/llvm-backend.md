@@ -7,7 +7,8 @@ This document describes the current native backend contract implemented by the R
 1. Frontend pipeline produces typed IR (`run_frontend`).
 2. Contract lowering inserts runtime assertions (`lower_runtime_asserts`).
 3. LLVM IR text is emitted (`emit_llvm` or `emit_llvm_with_options`).
-4. `clang` compiles LLVM IR and runtime C shim into requested artifact kind.
+4. `clang` compiles the LLVM IR and the C runtime to objects, or [the build cache](cli-contract.md#the-build-cache) has them.
+5. `clang` links the objects, or `ar` makes the library.
 
 ## Toolchain Strategy (E5-T1)
 

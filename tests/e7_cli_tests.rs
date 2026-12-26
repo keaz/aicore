@@ -765,6 +765,7 @@ fn cli_help_snapshots_are_stable() {
     for command in [
         "init",
         "setup",
+        "cache",
         "check",
         "ast",
         "impact",

@@ -198,6 +198,7 @@ STD_AND_CLI_TESTS := \
 	ffi_string_return_interop_tests \
 	fixed_width_primitives_tests \
 	hidden_files_tests \
+	build_cache_tests \
 	installed_std_tests \
 	impact_tests \
 	internal_names_tests \

@@ -60,7 +60,10 @@ T = TypeVar("T")
 R = TypeVar("R")
 
 # The compiled runtime, for all programs that this gate builds.
-runtime_cache = tempfile.TemporaryDirectory(prefix="aic-runtime.")
+cache_folder = tempfile.TemporaryDirectory(prefix="aic-build-cache.")
+# All programs of a gate link one object of the C runtime. Most programs are built once, so
+# their objects do not have to stay long.
+BUILD_CACHE = {"AIC_BUILD_CACHE": cache_folder.name, "AIC_BUILD_CACHE_MB": "100"}
 
 # The compiler that this gate runs, see `compiler`.
 compiler_copy = tempfile.TemporaryDirectory(prefix="aic-compiler.")
@@ -196,9 +199,7 @@ def run_aic(
             os.environ,
             **(env or {}),
             TMPDIR=str(scratch),
-            AIC_CLANG=str(ROOT / "scripts/ci/clang-with-cached-runtime.sh"),
-            AIC_REAL_CLANG=os.environ.get("AIC_CLANG") or "clang",
-            AIC_RUNTIME_CACHE=runtime_cache.name,
+            **BUILD_CACHE,
         ),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

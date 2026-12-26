@@ -16,6 +16,7 @@ mod profile;
 use aicore::api_conformance;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::behavior_diff;
+use aicore::build_cache::BuildCache;
 use aicore::checkpoint;
 use aicore::checks;
 use aicore::cli_contract::{
@@ -23,10 +24,9 @@ use aicore::cli_contract::{
     EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
 };
 use aicore::codegen::{
-    build_surroundings, compile_with_clang_artifact_with_options,
-    compile_with_clang_artifact_with_options_and_runtime, emit_llvm_with_resolution_and_options,
-    ArtifactKind, CodegenOptions, CompileOptions, FunctionSet, LinkOptions, OptimizationLevel,
-    RuntimeInstrumentationOptions,
+    compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
+    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
+    FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::contracts::trial::Trial;
@@ -61,9 +61,8 @@ use aicore::package_registry::{
     search_with_options as pkg_search_with_options, RegistryClientOptions,
 };
 use aicore::package_workflow::{
-    compute_package_checksum_for_path, generate_and_write_lockfile_with,
-    metrics_thresholds_for_input, native_link_config, workspace_build_plan,
-    workspace_manifest_path, NativeLinkConfig, PackageOptions,
+    generate_and_write_lockfile_with, metrics_thresholds_for_input, native_link_config,
+    workspace_build_plan, workspace_manifest_path, NativeLinkConfig, PackageOptions,
 };
 use aicore::parser;
 use aicore::patch_protocol::{self, PatchMode};
@@ -98,7 +97,7 @@ use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 
 const DEFAULT_MAX_ERRORS: usize = 20;
 const GRAMMAR_VERSION: &str = "mvp-grammar-v8";
@@ -124,6 +123,11 @@ enum Command {
     Setup {
         #[arg(long, value_name = "PATH")]
         std_root: Option<PathBuf>,
+    },
+    /// Show or remove the results of earlier builds, which all projects share
+    Cache {
+        #[command(subcommand)]
+        command: Option<CacheCommand>,
     },
     Check {
         #[arg(default_value = ".")]
@@ -977,6 +981,12 @@ enum SessionLockSubcommand {
 }
 
 #[derive(Debug, Clone, Subcommand)]
+enum CacheCommand {
+    /// Remove all results of earlier builds
+    Clear,
+}
+
+#[derive(Debug, Clone, Subcommand)]
 enum PkgCommand {
     Publish {
         #[arg(default_value = ".")]
@@ -1074,6 +1084,10 @@ impl SandboxProfileArg {
             SandboxProfileArg::Strict => SandboxProfile::Strict,
         }
     }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 fn main() {
@@ -1631,6 +1645,33 @@ fn run_cli() -> anyhow::Result<i32> {
                 "installed AICore standard library at {}",
                 installed.display()
             );
+            EXIT_OK
+        }
+        Command::Cache { command } => {
+            match BuildCache::of_user() {
+                None => println!("the build cache is off"),
+                Some(cache) => {
+                    let (contents, end) = match command {
+                        None => (
+                            cache.contents(),
+                            format!(", limit {}", megabytes(cache.limit())),
+                        ),
+                        Some(CacheCommand::Clear) => {
+                            let removed = cache.clear().map_err(|error| {
+                                let folder = cache.folder().display();
+                                anyhow::anyhow!("failed to remove {folder}: {error}")
+                            })?;
+                            (removed, " removed".to_string())
+                        }
+                    };
+                    println!(
+                        "{}: {} objects, {}{end}",
+                        cache.folder().display(),
+                        contents.objects,
+                        megabytes(contents.bytes)
+                    );
+                }
+            }
             EXIT_OK
         }
         Command::Check {
@@ -2782,31 +2823,8 @@ fn run_cli() -> anyhow::Result<i32> {
                             other => other,
                         };
 
-                        let surroundings = build_surroundings()?;
-                        let mut member_fingerprints =
-                            std::collections::BTreeMap::<String, String>::new();
                         for member in &plan.members {
                             let entry = member.root.join(&member.main);
-                            let source_fingerprint =
-                                compute_package_checksum_for_path(&member.root)?;
-                            let mut fingerprint =
-                                format!("self={source_fingerprint}\n{surroundings}");
-                            fingerprint.push_str(&format!(
-                                "artifact={}\ntarget={}\ndebug_info={}\nall_functions={}\nopt_level={}\n",
-                                workspace_artifact.as_str(),
-                                target_label,
-                                debug_info,
-                                all_functions,
-                                effective_opt_level.as_str()
-                            ));
-                            for dep in &member.workspace_dependencies {
-                                let dep_fingerprint = member_fingerprints
-                                    .get(dep)
-                                    .cloned()
-                                    .unwrap_or_else(|| "missing".to_string());
-                                fingerprint.push_str(&format!("{dep}={dep_fingerprint}\n"));
-                            }
-
                             let link = resolve_native_link_options(&member.root)?;
                             let front =
                                 run_frontend_without_tests(&entry, FrontendOptions { offline })?;
@@ -2836,10 +2854,6 @@ fn run_cli() -> anyhow::Result<i32> {
                                     return Ok(EXIT_DIAGNOSTIC_ERROR);
                                 }
                             };
-                            // The code of the packages from git is only here.
-                            let program = Sha256::digest(llvm.llvm_ir.as_bytes());
-                            fingerprint.push_str(&format!("program={program:x}\n"));
-
                             let out = workspace_output_path(
                                 &plan.root,
                                 &member.name,
@@ -2847,30 +2861,14 @@ fn run_cli() -> anyhow::Result<i32> {
                                 workspace_artifact,
                                 target,
                             );
-                            let fingerprint_path = out
-                                .parent()
-                                .unwrap_or_else(|| std::path::Path::new("."))
-                                .join(".aic-fingerprint");
-                            // The last line of the file is for the library itself.
-                            let with_library = |fingerprint: &str| -> anyhow::Result<String> {
-                                let library = build_output_sha256(&out)?;
-                                Ok(format!("{fingerprint}library={library}\n"))
-                            };
-                            if let Ok(existing) = std::fs::read_to_string(&fingerprint_path) {
-                                let now = with_library(&fingerprint);
-                                if now.is_ok_and(|now| now == existing) {
-                                    println!("up-to-date {}", out.display());
-                                    member_fingerprints.insert(member.name.clone(), fingerprint);
-                                    continue;
-                                }
-                            }
                             if let Some(parent) = out.parent() {
                                 std::fs::create_dir_all(parent)?;
                             }
                             let work = WorkDir::new("workspace-build")?;
+                            let made = work.path().join("library");
                             compile_with_clang_artifact_with_options(
                                 &llvm.llvm_ir,
-                                &out,
+                                &made,
                                 work.path(),
                                 workspace_artifact.to_codegen(),
                                 CompileOptions {
@@ -2881,8 +2879,13 @@ fn run_cli() -> anyhow::Result<i32> {
                                     link,
                                 },
                             )?;
-                            std::fs::write(&fingerprint_path, with_library(&fingerprint)?)?;
-                            member_fingerprints.insert(member.name.clone(), fingerprint);
+                            // The file stays as it is when it is the same, also its time.
+                            let made = std::fs::read(&made)?;
+                            if std::fs::read(&out).is_ok_and(|old| old == made) {
+                                println!("up-to-date {}", out.display());
+                                continue;
+                            }
+                            std::fs::write(&out, made)?;
                             println!("built {}", out.display());
                         }
                         EXIT_OK

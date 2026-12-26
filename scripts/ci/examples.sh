@@ -1751,11 +1751,8 @@ case "$MODE" in
     finish_jobs
     ;;
   run)
-    # All programs link one object of the C runtime, as in the memory gates.
-    export AIC_REAL_CLANG="${AIC_CLANG:-clang}"
-    export AIC_CLANG="$ROOT_DIR/scripts/ci/clang-with-cached-runtime.sh"
-    export AIC_RUNTIME_CACHE="$ARTIFACT_DIR/runtime"
-    mkdir "$AIC_RUNTIME_CACHE"
+    # The first build starts with an empty cache, as on a new computer.
+    export AIC_BUILD_CACHE="$ARTIFACT_DIR/build-cache"
     in_parallel check_git_dependency "Hello, Ada!" run --offline .
     expect_run_value "examples/option_match.aic" "42"
     expect_run_value "examples/contracts_abs_ok.aic" "7"

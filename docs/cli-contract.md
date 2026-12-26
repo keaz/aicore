@@ -108,6 +108,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 ## Stable commands
 
 - `aic init`
+- `aic cache` and `aic cache clear` (text: folder, number of objects and size of [the build cache](#the-build-cache))
 - `aic check`
 - `aic diag`
 - `aic explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, self-host meaning when the self-host compiler reuses the code, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `selfhost_meaning`, `remediation`, `spec_refs`, `examples`)
@@ -1344,6 +1345,20 @@ Agent tooling references:
 `.aic/` and `.aic-cache/test/` hide themselves from git with a `.gitignore` of their own. `aic init` writes a `.gitignore` for the project too, with a line for the default output `main`.
 
 `test_results.json` has the report of `aic test --json` for the last run, in each mode. Its paths start at the root of the project; the report on stdout has the paths as you wrote them.
+
+### The build cache
+
+`clang` needs most of the time of a build. So `aic` keeps the object files that `clang` made, and uses them again when nothing changed. One cache serves all projects of the user. This holds for all commands that build a program: `build`, `run`, `test`, `bench`, `profile` and the daemon.
+
+- **What decides.** `aic` checks the program and makes its code in each build. It uses an object again only when `clang` would read the same code with the same options, the same C runtime and headers, the same version of `clang` and `aic`, and the same variables such as `CPATH`. So there is no list of dependencies, and a changed interface, generic function or contract cannot be missed. The linker runs in each build and reads the C code and the libraries of the program anew.
+- **Place.** `~/.aic/cache/build`, or `cache/build` in `AIC_HOME`. `AIC_BUILD_CACHE=<folder>` names another folder, and `AIC_BUILD_CACHE=off` switches the cache off. Only the user can read the folder. A compiler that runs from its build folder keeps the cache there.
+- **Size.** At most 1 GB, or `AIC_BUILD_CACHE_MB=<number>`. When it is full, the objects with the oldest use go first. A build looks at the size at most once in a minute, so the cache can be larger for a short time.
+- **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `aic` says so in one line and makes all objects again.
+- **Scripts.** When `AIC_CLANG` names a script, there is no cache, because nobody knows what the script does.
+
+`aic cache` prints the folder and the size, and `aic cache clear` removes all objects. This is never necessary for a right build.
+
+A package is part of the program that uses it, and a program has only the functions that it needs. So two programs share the object of the C runtime, but each one translates the package itself: a package with 3,000 lines costs less than two seconds, once for each project.
 
 ### Migration
 

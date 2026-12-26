@@ -13,6 +13,7 @@ use crate::ast::{
     decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, UnaryOp, DEREF_FIELD,
     DISCARD_BINDING, REFERENCE_FIELD,
 };
+use crate::build_cache::BuildCache;
 use crate::contracts::checked_proofs::Check;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::field_names;
@@ -35,6 +36,7 @@ pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
 pub(crate) use self::generator_box::BOX_OWN;
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
+use self::objects::{Objects, Source};
 use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
 
 mod async_keep;
@@ -85,6 +87,7 @@ mod generator_tail_call;
 mod generator_text;
 mod generator_traits;
 mod memory_counts;
+mod objects;
 mod panic_place;
 mod reach;
 mod unwind;
@@ -2698,6 +2701,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     if let Some(problem) = runtime.problem_of_counting(target_triple, artifact) {
         anyhow::bail!(problem);
     }
+    if options.static_link && !target_supports_static_link(target_triple) {
+        anyhow::bail!(
+            "--static-link currently supports linux targets only (requested: {})",
+            target_triple.unwrap_or("host target")
+        );
+    }
     let started = Instant::now();
     let clang_bin = resolve_clang_binary()?;
     let toolchain = probe_toolchain(&clang_bin)?;
@@ -2708,15 +2717,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
 
     let ll_path = work_dir.join("main.ll");
     let runtime_path = work_dir.join("runtime.c");
-    let module_obj_path = work_dir.join("module.o");
-    let runtime_obj_path = work_dir.join("runtime.o");
     let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
     let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
     let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
     if has_variables {
         runtime_flags.push("-DAIC_RT_TRACE_LINES=1");
     }
-    let deterministic_path_flags = deterministic_source_path_flags(work_dir);
     let mut llvm_to_compile = llvm_ir.to_string();
     if options.debug_info && debug_types::has_old_layout(target_triple, &toolchain) {
         llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
@@ -2758,6 +2764,11 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         llvm_to_compile.push_str(&debug_printers::section_for_gdb());
     }
 
+    if !options.debug_info {
+        // Otherwise it is the path of `main.ll`, which is another one in each build.
+        llvm_to_compile.insert_str(0, "source_filename = \"main.ll\"\n");
+    }
+
     let has_runtime = !wasm_target && artifact != ArtifactKind::Obj;
     let tls_user = match has_runtime {
         true => reach::first_user_of(&llvm_to_compile, &TLS_STREAM_MAKERS),
@@ -2772,165 +2783,121 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         fs::write(&runtime_path, runtime_c_source())?;
     }
 
+    let mut general_flags = target_flag(target_triple);
+    if options.debug_info {
+        general_flags.push("-g".to_string());
+    }
+    general_flags.extend(deterministic_source_path_flags(work_dir));
+    if wasm_target {
+        // Calls in tail position are `musttail` calls.
+        general_flags.push("-mtail-call".to_string());
+    } else {
+        general_flags.extend(runtime_flags.iter().map(ToString::to_string));
+    }
+    let level_flags = options.optimization_flags().into_iter();
+    let level_flags = level_flags.chain(options.section_flags().iter().copied());
+    general_flags.extend(level_flags.map(str::to_string));
+
+    let mut sources = vec![Source {
+        file: "main.ll",
+        flags: general_flags.clone(),
+        action: "building the object of the program",
+    }];
+    if has_runtime {
+        let mut flags = general_flags.clone();
+        flags.extend(tls_flags.cflags.iter().cloned());
+        flags.push(tls_flags.define_flag.clone());
+        sources.push(Source {
+            file: "runtime.c",
+            flags,
+            action: "building the object of the C runtime",
+        });
+    }
+    let cache = BuildCache::of_user();
+    let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
+    let files = objects.all(&sources)?;
+
     match artifact {
         ArtifactKind::Exe => {
-            let mut command = Command::new(&clang_bin);
-            append_target_triple(&mut command, options.target_triple.as_deref());
-            if options.debug_info {
-                command.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                command.arg(flag);
-            }
+            let mut flags = general_flags;
             if wasm_target {
-                command
-                    .args(options.optimization_flags())
-                    .arg("-nostdlib")
-                    // Calls in tail position are `musttail` calls.
-                    .arg("-mtail-call")
-                    .arg(&ll_path)
-                    .arg("-Wl,--no-entry")
-                    .arg("-Wl,--allow-undefined")
-                    .arg("-Wl,--export=main")
-                    .arg("-Wl,--export=aic_main")
-                    // The host calls the functions that a runtime call gets.
-                    .arg("-Wl,--export-table");
-                append_link_options(&mut command, &options.link);
-            } else {
-                for flag in &runtime_flags {
-                    command.arg(flag);
-                }
-                for flag in &tls_flags.cflags {
-                    command.arg(flag);
-                }
-                command.arg(&tls_flags.define_flag);
-                command
-                    .args(options.optimization_flags())
-                    .args(options.section_flags())
-                    .arg(&ll_path)
-                    .arg(&runtime_path);
+                flags.extend(
+                    [
+                        "-nostdlib",
+                        "-Wl,--no-entry",
+                        "-Wl,--allow-undefined",
+                        "-Wl,--export=main",
+                        "-Wl,--export=aic_main",
+                        // The host calls the functions that a runtime call gets.
+                        "-Wl,--export-table",
+                    ]
+                    .map(str::to_string),
+                );
+            }
+            let link = || {
+                let mut command = Command::new(&clang_bin);
+                command.args(&flags).args(&files);
                 if options.static_link {
-                    if !target_supports_static_link(options.target_triple.as_deref()) {
-                        anyhow::bail!(
-                            "--static-link currently supports linux targets only (requested: {})",
-                            options.target_triple.as_deref().unwrap_or("host target")
-                        );
-                    }
                     command.arg("-static");
                 }
                 append_link_options(&mut command, &options.link);
-                if target_is_windows(options.target_triple.as_deref()) {
+                if target_is_windows(target_triple) {
                     // bcrypt: BCryptGenRandom backs the OS random source.
                     command.arg("-lws2_32").arg("-lbcrypt");
                 }
-                if target_is_macos(options.target_triple.as_deref()) {
+                if target_is_macos(target_triple) {
                     command.arg("-Wl,-stack_size,0x4000000").args(
                         c_callers::flags_for_shared_libraries(&llvm_to_compile, &options.link),
                     );
                 }
-                if target_is_linux(options.target_triple.as_deref()) {
+                if target_is_linux(target_triple) {
                     command.arg("-Wl,-z,stack-size=67108864");
                 }
-                for flag in &tls_flags.link_flags {
-                    command.arg(flag);
-                }
-                if cfg!(not(target_os = "windows")) {
+                command.args(&tls_flags.link_flags);
+                if !wasm_target && cfg!(not(target_os = "windows")) {
                     command.arg("-pthread").arg("-lm");
                 }
                 command.args(options.dead_code_flag());
+                command.arg("-o").arg(output_path);
+                run_checked_command(command, &clang_bin, "building executable artifact")
+            };
+            if let Err(error) = link() {
+                if objects.from_cache() == 0 {
+                    return Err(error);
+                }
+                eprintln!("aic: the link failed, so the build cache is not used and all objects are made again");
+                if !objects.make_again(&sources)? {
+                    return Err(error);
+                }
+                link()?;
             }
-            command.arg("-o").arg(output_path);
-            run_checked_command(command, &clang_bin, "building executable artifact")?;
-            if !wasm_target && target_is_macos(options.target_triple.as_deref()) {
+            if !wasm_target && target_is_macos(target_triple) {
+                if options.debug_info {
+                    collect_debug_info(&clang_bin, output_path)?;
+                }
                 normalize_macos_uuid_and_codesign(output_path, options.debug_info)?;
             }
         }
         ArtifactKind::Obj => {
-            let mut command = Command::new(&clang_bin);
-            append_target_triple(&mut command, options.target_triple.as_deref());
-            if options.debug_info {
-                command.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                command.arg(flag);
-            }
-            for flag in &runtime_flags {
-                command.arg(flag);
-            }
-            command
-                .args(options.optimization_flags())
-                .args(options.section_flags())
-                .arg("-c")
-                .arg(&ll_path)
-                .arg("-o")
-                .arg(output_path);
-            run_checked_command(command, &clang_bin, "building object artifact")?;
+            fs::copy(&files[0], output_path)
+                .with_context(|| format!("failed to write {}", output_path.display()))?;
         }
         ArtifactKind::Lib => {
-            let mut clang_module = Command::new(&clang_bin);
-            append_target_triple(&mut clang_module, options.target_triple.as_deref());
-            if options.debug_info {
-                clang_module.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                clang_module.arg(flag);
-            }
-            for flag in &runtime_flags {
-                clang_module.arg(flag);
-            }
-            clang_module
-                .args(options.optimization_flags())
-                .args(options.section_flags())
-                .arg("-c")
-                .arg(&ll_path)
-                .arg("-o")
-                .arg(&module_obj_path);
-            run_checked_command(
-                clang_module,
-                &clang_bin,
-                "building module object for static library",
-            )?;
-
-            let mut clang_runtime = Command::new(&clang_bin);
-            append_target_triple(&mut clang_runtime, options.target_triple.as_deref());
-            if options.debug_info {
-                clang_runtime.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                clang_runtime.arg(flag);
-            }
-            for flag in &runtime_flags {
-                clang_runtime.arg(flag);
-            }
-            for flag in &tls_flags.cflags {
-                clang_runtime.arg(flag);
-            }
-            clang_runtime.arg(&tls_flags.define_flag);
-            clang_runtime
-                .args(options.optimization_flags())
-                .args(options.section_flags())
-                .arg("-c")
-                .arg(&runtime_path)
-                .arg("-o")
-                .arg(&runtime_obj_path);
-            run_checked_command(
-                clang_runtime,
-                &clang_bin,
-                "building runtime object for static library",
-            )?;
-
             // `ar` would add to an old library, and stop at a file that is none.
             if output_path.exists() {
                 fs::remove_file(output_path)?;
             }
             let ar_bin = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
             let mut ar = Command::new(&ar_bin);
-            ar.arg("rcs")
-                .arg(output_path)
-                .arg(&module_obj_path)
-                .arg(&runtime_obj_path);
+            // Otherwise `ar` on macOS writes the time of the build into the library.
+            ar.env("ZERO_AR_DATE", "1");
+            ar.arg("rcs").arg(output_path).args(&files);
             run_checked_command(ar, &ar_bin, "archiving static library artifact")?;
         }
+    }
+    let from_cache = objects.from_cache();
+    if let Some(cache) = &cache {
+        cache.finish();
     }
 
     telemetry::emit_phase("codegen", "clang_compile", "ok", started.elapsed(), {
@@ -2953,6 +2920,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             ("asan".to_string(), json!(runtime.asan)),
             ("tsan".to_string(), json!(runtime.tsan)),
             ("count_memory".to_string(), json!(runtime.count_memory)),
+            ("objects".to_string(), json!(sources.len())),
+            ("objects_from_cache".to_string(), json!(from_cache)),
         ]);
         if let Some(triple) = &options.target_triple {
             attrs.insert("target_triple".to_string(), json!(triple));
@@ -3034,6 +3003,8 @@ fn deterministic_source_path_flags(work_dir: &Path) -> Vec<String> {
         format!("-ffile-prefix-map={prefix}=aic-build"),
         format!("-fmacro-prefix-map={prefix}=aic-build"),
         format!("-fdebug-prefix-map={prefix}=aic-build"),
+        // Otherwise it is the current folder.
+        "-ffile-compilation-dir=aic-build".to_string(),
     ]
 }
 
@@ -3801,19 +3772,6 @@ fn probe_toolchain(clang_bin: &str) -> anyhow::Result<ToolchainInfo> {
     })
 }
 
-/// What a build takes from this compiler and this computer beside the code of the program
-/// and its options. A result of another build is only good when this text is the same.
-pub fn build_surroundings() -> anyhow::Result<String> {
-    let clang_bin = resolve_clang_binary()?;
-    let clang = probe_toolchain(&clang_bin)?.clang_version;
-    let checks = RuntimeInstrumentationOptions::from_env();
-    let runtime = Sha256::digest(runtime_c_source());
-    Ok(format!(
-        "clang={clang_bin}\n{}\nchecks={checks:?}\nruntime={runtime:x}\n",
-        clang.trim_end()
-    ))
-}
-
 fn resolve_clang_binary() -> anyhow::Result<String> {
     if let Ok(explicit) = std::env::var("AIC_CLANG") {
         if !explicit.trim().is_empty() && probe_toolchain(&explicit).is_ok() {
@@ -3960,10 +3918,9 @@ fn append_link_options(command: &mut Command, link: &LinkOptions) {
     }
 }
 
-fn append_target_triple(command: &mut Command, target_triple: Option<&str>) {
-    if let Some(target) = target_triple {
-        command.arg(format!("--target={target}"));
-    }
+fn target_flag(target_triple: Option<&str>) -> Vec<String> {
+    let target = target_triple.map(|target| format!("--target={target}"));
+    target.into_iter().collect()
 }
 
 fn target_is_wasm(target_triple: Option<&str>) -> bool {
@@ -4022,6 +3979,21 @@ fn debug_symbols_of(program: &Path) -> Option<PathBuf> {
         .join("Contents/Resources/DWARF")
         .join(name);
     symbols.is_file().then_some(symbols)
+}
+
+/// Makes the `.dSYM` of a program. The program only names the objects of the build, which
+/// go away. `clang` does this alone when it links a source.
+fn collect_debug_info(clang_bin: &str, program: &Path) -> anyhow::Result<()> {
+    let name = Command::new(clang_bin)
+        .arg("-print-prog-name=dsymutil")
+        .output();
+    let name = name.with_context(|| format!("failed to execute {clang_bin}"))?;
+    let name = String::from_utf8_lossy(&name.stdout).trim().to_string();
+    let mut folder = program.as_os_str().to_os_string();
+    folder.push(".dSYM");
+    let mut command = Command::new(&name);
+    command.arg("-o").arg(folder).arg(program);
+    run_checked_command(command, &name, "collecting the debug information")
 }
 
 /// Debuggers only use a `.dSYM` with the UUID of the program next to it.

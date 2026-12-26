@@ -331,6 +331,7 @@
         "Cargo.lock",
         "Cargo.toml",
         "src/build.rs",
+        "src/build_cache.rs",
         "src/driver.rs",
         "src/lib.rs",
         "src/machine_paths.rs",

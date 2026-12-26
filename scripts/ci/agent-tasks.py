@@ -392,15 +392,12 @@ def prepare_run(options: argparse.Namespace) -> dict[str, Any]:
     if folder.exists() and any(folder.iterdir()):
         refuse(f"{folder} is not empty")
     tools = folder / "compiler"
-    (tools / "runtime").mkdir(parents=True)
+    tools.mkdir(parents=True)
     aic = shutil.copy2(examples.compiler(options), tools / "aic")
     shutil.copytree(examples.ROOT / "std", tools / "std")
-    clang = shutil.copy2(examples.ROOT / "scripts/ci/clang-with-cached-runtime.sh", tools)
     environment = {
         "AIC_STD_ROOT": str(tools / "std"),
-        "AIC_CLANG": str(clang),
-        "AIC_REAL_CLANG": os.environ.get("AIC_CLANG") or "clang",
-        "AIC_RUNTIME_CACHE": str(tools / "runtime"),
+        "AIC_BUILD_CACHE": str(tools / "build-cache"),
         "TMPDIR": tempfile.gettempdir(),
     }
     for task in chosen:

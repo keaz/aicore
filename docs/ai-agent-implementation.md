@@ -31,6 +31,7 @@ Core language-specific deep dive:
 ## Pipeline Touch Points
 
 - Frontend orchestration: `src/driver.rs`
+- Build cache: `src/build_cache.rs` keeps the objects (checksum, size, rights) and never fails. `src/codegen/objects.rs` starts `clang` and makes the key of an object: the text that `clang` reads, the output of `clang -###`, the files of the compiler, and the variables in `VARIABLES_OF_CLANG`. The path of the work folder must not come into an object, because the next build has another one. So a new option for `clang` needs nothing, but a new input that is in neither of these (a file, a variable) must go into the key and gets a row in `tests/build_cache_tests.rs`. Never add a list of dependencies between functions or modules.
 - Temporary folders: `src/work_dir.rs`. Never build a path from `std::env::temp_dir()` for a command; create a `WorkDir` and keep it as long as the files are used. Dropping it removes the folder. For the case that a signal ends `aic`, a small shell in a process group of its own waits for the end of a pipe that only `aic` holds, and removes the folder then (not on Windows). `tests/work_dir_tests.rs` counts the folders that are left after `run`, `build`, `test` and interrupted commands.
 - Package loading and imports: `src/package_loader.rs`
 - The programs that `aic check <folder>` checks for a package: `src/package_check.rs`. It calls the frontend for `main` and then for each file under `src` that no checked program has (`module_files`), files that others import last. `aic check`, `aic diag` and the daemon use it. Tests: `tests/check_package_tests.rs`
@@ -576,7 +577,7 @@ Implementation and test references:
 - CLI integration:
   - `aic check <workspace-root>` runs all members in deterministic order
   - `aic build <workspace-root>` emits artifacts to `target/workspace/<package>/`
-  - workspace build fingerprints skip unchanged members (`up-to-date`). A fingerprint has the sources, the code of the member, the options, what the build takes from the compiler and the computer (`build_surroundings`: `clang`, the C runtime, checks such as `AIC_ASAN`), and the checksum of the library. So another `clang`, another check or a changed library builds again
+  - the workspace build makes each library anew and prints `up-to-date` when the file is already the same. It has no key of its own: the build cache makes this fast, and `ZERO_AR_DATE` keeps the time out of the library
 
 Implementation and test references:
 

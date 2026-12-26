@@ -55,6 +55,12 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         output_modes: &["text"],
     },
     CommandContract {
+        name: "cache",
+        description: "Show or remove the results of earlier builds",
+        stable_flags: &[],
+        output_modes: &["text"],
+    },
+    CommandContract {
         name: "check",
         description: "Type/effect/contracts checks without compilation",
         stable_flags: &[
