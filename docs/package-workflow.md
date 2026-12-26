@@ -344,6 +344,16 @@ Offline diagnostics:
 - `E2108`: missing lockfile or cache entry
 - `E2109`: corrupted cache entry checksum
 
+## Packages And New Versions Of The Compiler
+
+A change of the language can break a package that lives in another repository. `scripts/ci/packages.py` builds the newest version of each package in `scripts/ci/packages.txt` with the compiler of the checkout: `aic check`, `aic test`, and `aic build` for its examples. The last line names the broken packages.
+
+```bash
+make packages-check
+```
+
+The workflow `Packages` runs it each night, and the release workflow runs it before it builds a release. To add a package, add a line with its name and its address.
+
 ## Recommended Flow
 
 1. Update dependencies in `aic.toml`.

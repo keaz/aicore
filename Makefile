@@ -24,7 +24,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check packages-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -76,6 +76,7 @@ help:
 	@echo "  make memory-soak-nightly The same with MEMORY_SOAK_REQUESTS (1000000) requests"
 	@echo "  make memory-speed  Compare the speed of the memory programs with the baseline (macOS)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
+	@echo "  make packages-check  Build the packages of scripts/ci/packages.txt with this compiler (network)"
 	@echo "  make test-tsan     Run the thread tests with ThreadSanitizer (nightly)"
 	@echo "  make integration-harness-offline Run offline external protocol harness gate"
 	@echo "  make integration-harness-live Run live external protocol harness gate (opt-in)"
@@ -446,6 +447,9 @@ memory-fuzz-nightly:
 	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --panics drops \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
+
+packages-check:
+	python3 scripts/ci/packages.py
 
 memory-soak:
 	python3 scripts/ci/memory-soak.py

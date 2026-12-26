@@ -48,6 +48,12 @@ jobs:
       - name: Security audit gate
         run: cargo run --quiet --bin aic -- release security-audit --json
 
+  release-packages:
+    name: Release Packages
+    uses: ./.github/workflows/packages.yml
+    permissions:
+      contents: read
+
   release-selfhost-bootstrap:
     name: Release Self-Host Bootstrap (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -129,6 +135,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs:
       - release-preflight
+      - release-packages
       - release-selfhost-bootstrap
     permissions:
       contents: read

@@ -616,6 +616,8 @@ fn ops_workflows_enforce_release_preflight_and_security_gates() {
     for token in [
         "release-preflight",
         "make ci",
+        "release-packages",
+        "./.github/workflows/packages.yml",
         "release-selfhost-bootstrap",
         "make selfhost-bootstrap",
         "make selfhost-release-provenance",

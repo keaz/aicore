@@ -588,3 +588,44 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
         "{text}"
     );
 }
+
+#[test]
+fn the_job_for_the_packages_names_a_broken_one() {
+    let place = Place::new();
+    let (json, _) = place.package("json", "1", "", "v0.1.0");
+    let uses_json = format!("json = {{ git = \"{json}\", tag = \"v0.1.0\" }}\n");
+    let (http, _) = place.package("http", "json.main.value()", &uses_json, "v0.9.0");
+    // Only the newest version counts, and it is broken in an example.
+    let example = "module example.main;\nfn main() -> Int { \"text\" }\n";
+    place.commit("http", &[("examples/broken.aic", example)], "v0.10.0");
+    let list = format!("# name address\nhttp {http}\n\njson {json}\n");
+    let list = place.write(
+        "list",
+        &[("packages.txt", &list), ("empty.txt", "# none\n")],
+    );
+    let run = |name: &str| {
+        let mut command = Command::new("python3");
+        command
+            .arg("scripts/ci/packages.py")
+            .args(["--aic", aic(), "--list"]);
+        command
+            .arg(list.join(name))
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        without_settings(&mut command);
+        command.output().expect("run the job")
+    };
+    let output = run("packages.txt");
+    let shown = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("BROKEN  http v0.10.0: aic check examples/broken.aic"),
+        "{shown}"
+    );
+    assert!(shown.contains("ok      json v0.1.0"), "{shown}");
+    assert!(
+        shown.ends_with("packages: 1 of 2 are broken: http\n"),
+        "{shown}"
+    );
+    let output = run("empty.txt");
+    assert!(output.status.success() && text(&output).contains("nothing was built"));
+}

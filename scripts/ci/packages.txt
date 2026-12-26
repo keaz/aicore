@@ -1,0 +1,6 @@
+# The packages that `packages.py` builds with the new compiler, each night and
+# before a release. One line for each package:
+#
+#   name address
+#
+# The address is one that `aic.toml` can have. The newest tag `v1.2.3` counts.
