@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cli_contract::CLI_CONTRACT_VERSION;
-use crate::package_workflow::is_part_of_package;
+use crate::package_workflow::{is_hidden, is_part_of_package};
 use crate::semantic_diff::{self, SemanticDiffReport};
 
 const CHECKPOINT_SCHEMA_VERSION: u32 = 1;
@@ -730,7 +730,7 @@ fn collect_checkpointable_paths_from(
 
     for entry in entries {
         let path = entry.path();
-        if !is_part_of_package(&path) {
+        if is_hidden(&path) || !is_part_of_package(&path) {
             continue;
         }
 

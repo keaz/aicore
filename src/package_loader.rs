@@ -6,7 +6,7 @@ use crate::ast;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::impl_heads;
 use crate::machine_paths;
-use crate::package_workflow::{resolve_dependency_context, PackageOptions};
+use crate::package_workflow::{is_hidden, resolve_dependency_context, PackageOptions};
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
@@ -845,7 +845,7 @@ pub(crate) fn resolve_entry_path(input: &Path) -> anyhow::Result<PathBuf> {
 
 /// Recursively collects `.aic` files under `root` for module indexing.
 ///
-/// Hidden directories (`.git`, `.aic-cache`, ...), `target` and `node_modules`
+/// Hidden files and directories (`.git`, `.aic-cache`, ...), `target` and `node_modules`
 /// are skipped. Unreadable directories are skipped instead of failing the load,
 /// and symlinked directories are visited at most once so link cycles terminate.
 pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) {
@@ -869,10 +869,12 @@ fn collect_aic_files_inner(
 
     for entry in entries {
         let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
+        if is_hidden(&path) {
+            continue;
+        }
 
         if path.is_dir() {
-            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules") {
+            if matches!(entry.file_name().to_str(), Some("target" | "node_modules")) {
                 continue;
             }
             collect_aic_files_inner(&path, out, visited_dirs);

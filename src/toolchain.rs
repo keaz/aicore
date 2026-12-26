@@ -416,10 +416,15 @@ fn file_of_no_std(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
     let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.path());
     for entry in entries {
+        // macOS writes these: the second kind next to each file on a drive with exFAT.
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".DS_Store" || name.starts_with("._") {
+            continue;
+        }
         let is_std_file = entry.path().extension().is_some_and(|it| it == "aic")
             && fs::read_to_string(entry.path())
                 .is_ok_and(|text| text.lines().any(|line| line.starts_with("module std.")));
-        if !is_std_file && entry.file_name() != ".DS_Store" {
+        if !is_std_file {
             return Ok(Some(entry.path()));
         }
     }
@@ -715,6 +720,7 @@ mod tests {
         let destination = std_with(&folder, "toolchain/std", "// Old.\n");
         let io = destination.join("io.aic");
         for _ in 0..2 {
+            fs::write(destination.join("._io.aic"), [0, 5, 22, 7]).expect("write ._io.aic");
             let installed = install_std(Some(&destination)).expect("install std");
             assert_eq!(installed, destination);
             assert_eq!(fs::read_to_string(&io).expect("io"), own_text("io.aic"));

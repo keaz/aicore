@@ -15,7 +15,8 @@ fn main() -> io::Result<()> {
     let mut names = Vec::new();
     for entry in fs::read_dir(&root)? {
         let name = entry?.file_name().into_string().expect("name in UTF-8");
-        if name.ends_with(".aic") {
+        // macOS writes files such as `._io.aic` on a drive with exFAT.
+        if name.ends_with(".aic") && !name.starts_with('.') {
             names.push(name);
         }
     }

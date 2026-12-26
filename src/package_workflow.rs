@@ -1332,9 +1332,21 @@ pub fn is_part_of_package(path: &Path) -> bool {
     name.is_none_or(is_name_in_package) && !is_build_output(path)
 }
 
-/// The same for the name of a file or folder that is not on the disk.
+/// Whether the name begins with a point. A search for sources skips such files and folders,
+/// because a tool or the system wrote them: macOS writes `._main.aic` next to `main.aic` on a
+/// drive with exFAT and into a tar archive, and it has no text. A file that the user names is
+/// used all the same, so only a search asks here.
+pub fn is_hidden(path: &Path) -> bool {
+    let name = path.file_name().map(OsStr::to_string_lossy);
+    name.is_some_and(|name| name.starts_with('.'))
+}
+
+/// The same as [`is_part_of_package`] for the name of a file or folder that is not on the disk.
 pub(crate) fn is_name_in_package(name: &str) -> bool {
-    !matches!(
+    // See `is_hidden`. No package needs them, and they change without a change of the package.
+    let is_hidden_source = name.starts_with('.') && name.ends_with(".aic");
+    let is_of_macos = name.starts_with("._");
+    let is_of_tool = matches!(
         name,
         ".git"
             | "target"
@@ -1343,7 +1355,8 @@ pub(crate) fn is_name_in_package(name: &str) -> bool {
             | ".aic-checkpoints"
             | ".aic-replay"
             | ".aic-sessions"
-    )
+    );
+    !is_of_tool && !is_hidden_source && !is_of_macos
 }
 
 /// Adds the `.aic` files of the project in the folder `root`, without those that do not belong
@@ -1361,7 +1374,8 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     for entry in entries {
         let path = entry.path();
         let is_dir = path.is_dir();
-        if !is_dir && path.extension() != Some(OsStr::new("aic")) || !is_part_of_package(&path) {
+        let is_source = is_dir || path.extension() == Some(OsStr::new("aic"));
+        if !is_source || is_hidden(&path) || !is_part_of_package(&path) {
             continue;
         }
         if is_dir {
@@ -1471,9 +1485,10 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        compute_package_checksum, generate_and_write_lockfile, generate_lockfile, is_copy_of,
-        lockfile_path, metrics_thresholds_for_input, native_link_config, read_lockfile,
-        read_manifest, read_workspace_manifest, resolve_dependency_context, sync_cache_entry,
+        checksum_of_all_files, compute_package_checksum, generate_and_write_lockfile,
+        generate_lockfile, is_copy_of, is_part_of_package, lockfile_path,
+        metrics_thresholds_for_input, native_link_config, read_lockfile, read_manifest,
+        read_workspace_manifest, resolve_dependency_context, sync_cache_entry,
         workspace_build_plan, DependencyPlace, PackageOptions, LOCKFILE_SCHEMA_VERSION,
     };
 
@@ -2029,5 +2044,31 @@ max_cyclomatic = 11
             .expect("write source");
         let b = compute_package_checksum(dir.path()).expect("checksum b");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn files_of_macos_and_hidden_sources_belong_to_no_package() {
+        let dir = tempdir().expect("tempdir");
+        let write = |name: &str| fs::write(dir.path().join(name), name).expect("write file");
+        write("main.aic");
+        write("README.md");
+        let checksums = || {
+            let sources = compute_package_checksum(dir.path()).expect("checksum");
+            (
+                sources,
+                checksum_of_all_files(dir.path()).expect("checksum"),
+            )
+        };
+        let before = checksums();
+        for name in ["._main.aic", "._README.md", "._aic.toml", ".draft.aic"] {
+            write(name);
+            assert!(!is_part_of_package(&dir.path().join(name)), "{name}");
+        }
+        assert_eq!(checksums(), before);
+        // Another file with a point can be a part of a package from git.
+        write(".editorconfig");
+        let after = checksums();
+        assert_eq!(after.0, before.0);
+        assert_ne!(after.1, before.1);
     }
 }

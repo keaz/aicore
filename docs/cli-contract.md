@@ -55,6 +55,12 @@ Machine-facing filesystem paths (protocol path fields and diagnostic span files)
 
 Session lock symbol file segments stay project-relative by design, but still use `/` separators.
 
+## Search for Sources
+
+A command that gets a folder, or looks through a project, skips the files and folders whose names begin with a point, for example `.git`, `.aic-cache` and `src/._main.aic`. macOS writes files such as `._main.aic` next to the others on a drive with exFAT and into a tar archive. They have no text.
+
+A file or folder that the command line names is used all the same: `aic check .notes/try.aic`, `aic fmt .notes`.
+
 ## Exit codes
 
 - `0`: success

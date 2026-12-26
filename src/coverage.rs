@@ -5,7 +5,7 @@ use aicore::ast::Attribute;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::driver::{diagnostics_pretty, has_errors};
 use aicore::ir_builder;
-use aicore::package_workflow::is_part_of_package;
+use aicore::package_workflow::{is_hidden, is_part_of_package};
 use aicore::parser;
 use aicore::project_root::{find_manifest_root, project_dir};
 use aicore::property_test_runner::run_property_tests_with_settings;
@@ -207,7 +207,7 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
 
     for entry in entries {
         let path = entry.path();
-        if !is_part_of_package(&path) {
+        if is_hidden(&path) || !is_part_of_package(&path) {
             continue;
         }
         let file_type = entry.file_type()?;

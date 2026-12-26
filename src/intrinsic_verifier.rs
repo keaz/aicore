@@ -10,6 +10,7 @@ use crate::codegen::{
     IntrinsicSignatureShape,
 };
 use crate::diagnostics::Severity;
+use crate::package_workflow::is_hidden;
 use crate::parser;
 use crate::span::Span;
 
@@ -353,6 +354,9 @@ fn collect_aic_files(path: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 
     for entry in entries {
         let entry_path = entry.path();
+        if is_hidden(&entry_path) {
+            continue;
+        }
         if entry_path.is_dir() {
             collect_aic_files(&entry_path, out)?;
         } else if entry_path.extension().and_then(|ext| ext.to_str()) == Some("aic") {

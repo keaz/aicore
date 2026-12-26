@@ -18,7 +18,7 @@ AIC
 aic pkg publish /tmp/http_client --registry /tmp/aic-registry
 ```
 
-`aic pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `aic` writes: `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-replay` and `.aic-sessions`. It also leaves out a file that `aic build` wrote into the folder, such as `main` or `main.o`: `aic build` keeps a copy with the same name and content in the folder `.aic` next to it. Every other file goes into the registry. A program goes there too when its copy in `.aic` is deleted.
+`aic pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `aic` writes: `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-replay` and `.aic-sessions`. It leaves out the files `._*` of macOS and `.aic` files whose names begin with a point. It also leaves out a file that `aic build` wrote into the folder, such as `main` or `main.o`: `aic build` keeps a copy with the same name and content in the folder `.aic` next to it. Every other file goes into the registry. A program goes there too when its copy in `.aic` is deleted.
 
 The checksum counts `aic.toml` and all `.aic` files that a published package has, so a build does not change it.
 

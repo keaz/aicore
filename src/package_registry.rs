@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::diagnostics::Diagnostic;
 use crate::machine_paths;
 use crate::package_workflow::{
-    compute_package_checksum_for_path, diagnostic_of, generate_and_write_lockfile,
+    compute_package_checksum_for_path, diagnostic_of, generate_and_write_lockfile, is_hidden,
     is_part_of_package, manifest, manifest::Line, read_manifest,
 };
 use crate::span::Span;
@@ -1449,6 +1449,9 @@ fn collect_index_json_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Di
 
     for entry in entries {
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         if path.is_dir() {
             collect_index_json_files(&path, out)?;
             continue;

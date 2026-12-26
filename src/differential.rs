@@ -9,6 +9,7 @@ use crate::diagnostics::Diagnostic;
 use crate::formatter::format_program;
 use crate::ir;
 use crate::ir_builder;
+use crate::package_workflow::is_hidden;
 use crate::parser;
 use crate::resolver;
 use crate::typecheck;
@@ -471,6 +472,9 @@ fn collect_aic_files(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
 
     for entry in entries {
         let next = entry.path();
+        if is_hidden(&next) {
+            continue;
+        }
         if next.is_dir() {
             out.extend(collect_aic_files(&next)?);
             continue;

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::diagnostics::Diagnostic;
 use crate::formatter::{format_source, FormatError};
 use crate::lexer::{self, TokenKind};
+use crate::package_workflow::is_hidden;
 
 /// What [`format_path`] did with a file.
 #[derive(Debug)]
@@ -100,21 +101,20 @@ fn find_files(folder: &Path, files: &mut Vec<(PathBuf, Option<io::Error>)>) {
     entries.sort_by_key(|entry| entry.path());
     for entry in entries {
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         // A link to a folder can lead back here.
         let is_folder = entry.file_type().is_ok_and(|it| it.is_dir());
         if is_folder {
-            if !is_generated(&entry.file_name().to_string_lossy()) {
+            let name = entry.file_name();
+            if !matches!(name.to_str(), Some("target" | "node_modules")) {
                 find_files(&path, files);
             }
         } else if path.extension().is_some_and(|it| it == "aic") && path.is_file() {
             files.push((path, None));
         }
     }
-}
-
-/// `.aic`, `.aic-cache`, `.git` and other folders that a tool writes.
-fn is_generated(folder: &str) -> bool {
-    folder.starts_with('.') || matches!(folder, "target" | "node_modules")
 }
 
 #[cfg(test)]

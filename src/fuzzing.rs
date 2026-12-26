@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::lexer;
+use crate::package_workflow::is_hidden;
 use crate::parser;
 use crate::resolver;
 use crate::typecheck;
@@ -484,6 +485,9 @@ fn collect_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
 
     for entry in entries {
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         if path.is_dir() {
             files.extend(collect_files(&path)?);
             continue;

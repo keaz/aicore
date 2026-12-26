@@ -12,6 +12,7 @@ use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
 use crate::loop_clauses::{self, condition, measure};
 use crate::ownership::ParameterMode;
+use crate::package_workflow::is_hidden;
 use crate::program_tests;
 use crate::project_root::project_dir;
 use crate::quantifiers::quantifier;
@@ -595,6 +596,9 @@ fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         if path.is_dir() {
             collect_aic_files(&path, out)?;
             continue;

@@ -96,7 +96,9 @@ def examples_of(package: Path) -> list[Path]:
     programs = [
         file
         for file in sorted(folder.rglob("*.aic"))
-        if not any(project in file.parents for project in projects)
+        # macOS writes files such as `._main.aic` on a drive with exFAT.
+        if not file.name.startswith(".")
+        and not any(project in file.parents for project in projects)
         and examples.MAIN.search(file.read_text(encoding="utf-8"))
     ]
     return projects + programs

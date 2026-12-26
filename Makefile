@@ -169,6 +169,7 @@ STD_AND_CLI_TESTS := \
 	e7_build_hermetic_tests \
 	ffi_string_return_interop_tests \
 	fixed_width_primitives_tests \
+	hidden_files_tests \
 	installed_std_tests \
 	impact_tests \
 	internal_names_tests \

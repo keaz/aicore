@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ast;
 use crate::machine_paths;
 use crate::ownership::{Mode, ParameterMode};
+use crate::package_workflow::is_hidden;
 use crate::parameter_modes::{changes_without_lending, has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::resolver::effective_visibility;
@@ -884,6 +885,9 @@ fn collect_std_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 
     for entry in entries {
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         if path.is_dir() {
             collect_std_files(&path, out)?;
             continue;

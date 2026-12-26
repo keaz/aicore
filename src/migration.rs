@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ir::{migrate_json_to_current, CURRENT_IR_SCHEMA_VERSION};
 use crate::lexer::{self, TokenKind};
 use crate::machine_paths;
-use crate::package_workflow::is_part_of_package;
+use crate::package_workflow::{is_hidden, is_part_of_package};
 
 mod hidden_changes;
 
@@ -228,6 +228,9 @@ fn collect_candidates_recursive(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::
 
     for entry in entries {
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         if path.is_dir() {
             if path.file_name() == Some(OsStr::new("node_modules")) || !is_part_of_package(&path) {
                 continue;

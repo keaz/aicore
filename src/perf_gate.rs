@@ -11,6 +11,7 @@ use crate::contracts::lower_runtime_asserts;
 use crate::driver::has_errors;
 use crate::ir_builder;
 use crate::ownership;
+use crate::package_workflow::is_hidden;
 use crate::parser;
 use crate::resolver;
 use crate::typecheck;
@@ -427,6 +428,9 @@ fn collect_dataset_files(root: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> 
 
     for entry in entries {
         let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
         if path.is_dir() {
             out.extend(collect_dataset_files(&path)?);
             continue;
