@@ -276,8 +276,11 @@ macro_rules! finished_modules {
 }
 
 finished_modules! {
+    bytes
     env
+    fs
     io
+    json
     map
     math
     option

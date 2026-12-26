@@ -1,8 +1,14 @@
-/// The `std.bytes` module provides standard-library `bytes` APIs.
+/// `Bytes`, a list of bytes, for data that is no text: a file, a message from the network, a hash.
+///
+/// A `String` is meant to be UTF-8, and its functions count characters. `Bytes` can have each value
+/// from 0 to 255 at each place, and its functions count bytes. `from_string` and `to_string` go
+/// from one to the other.
 ///
 /// ## Example
 /// ```aic
-/// import std.bytes;
+/// let data = bytes.from_string("né");
+/// assert_eq(bytes.byte_len(data), 3);
+/// assert_eq(bytes.to_string(data).unwrap_or(""), "né");
 /// ```
 module std.bytes;
 
@@ -10,275 +16,145 @@ import std.result;
 import std.string;
 import std.vec;
 
-/// `BytesError` is a `enum` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Use `BytesError` through `std.bytes` APIs.
-/// ```
+/// Why a function of this module failed.
 enum BytesError {
-    /// `InvalidUtf8` enum variant.
+    /// The bytes are no UTF-8, so there is no text for them.
     InvalidUtf8,
-    /// `InvalidInput` enum variant.
+    /// An index or a range is outside of the bytes.
     InvalidInput,
-    /// `Io` enum variant.
+    /// No function of this module returns it.
     Io,
 }
 
-/// `Bytes` is a `struct` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Use `Bytes` through `std.bytes` APIs.
-/// ```
+/// A list of bytes. Two of them are equal when they have the same bytes. Make one with the
+/// functions of this module; `data` holds the bytes in a `String` that does not have to be UTF-8.
 struct Bytes {
     data: String,
 }
 
-/// `zero_u8` in `std.bytes`.
+/// The number 0 as a `UInt8`.
+///
+/// ## Example
+/// ```aic
+/// let zero: UInt8 = 0;
+/// assert_eq(bytes.zero_u8(), zero);
+/// ```
 fn zero_u8() -> UInt8 {
     0
 }
 
-/// `aic_bytes_byte_at_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_bytes_byte_at_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `byte_at`.
 intrinsic fn aic_bytes_byte_at_intrinsic(data: String, index: Int) -> UInt8;
-/// `aic_bytes_from_byte_values_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_bytes_from_byte_values_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `from_byte_values`.
 intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String;
 
-/// `aic_bytes_to_byte_values_intrinsic` copies the bytes into a vector.
-///
-/// ## Example
-/// ```aic
-/// // Use `bytes.to_byte_values`.
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// None.
+/// The runtime part of `to_byte_values`.
 intrinsic fn aic_bytes_to_byte_values_intrinsic(data: String) -> Vec[UInt8];
 
-/// `aic_bytes_find_byte_intrinsic` gives the index of the first byte `value`.
-///
-/// ## Example
-/// ```aic
-/// // Use `bytes.find_byte`.
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// None.
+/// The runtime part of `find_byte`.
 intrinsic fn aic_bytes_find_byte_intrinsic(data: String, value: UInt8) -> Option[Int];
 
-/// `aic_string_byte_substring_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_string_byte_substring_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `byte_substring` and `byte_slice`.
 intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: Int) -> String;
 
-/// `byte_substring` returns a byte-indexed string slice.
+/// The part of a text from the byte `start` to the byte before `end`. Numbers outside of the text
+/// count as its start or its end, so this never fails; when `end` is not after `start`, the result
+/// is empty.
+///
+/// The cut can be inside of a character, and then the result is no UTF-8. `string.substring` counts
+/// characters instead.
 ///
 /// ## Example
 /// ```aic
-/// let part = bytes.byte_substring("abc", 0, 1);
+/// assert_eq(bytes.byte_substring("report.txt", 0, 6), "report");
+/// assert_eq(bytes.byte_substring("abc", 1, 100), "bc");
+/// assert_eq(bytes.byte_substring("abc", 2, 1), "");
 /// ```
-///
-/// ## Effects
-/// Pure byte-indexed string operation.
-///
-/// ## Errors
-/// Bounds are clamped by the runtime.
 fn byte_substring(data: String, start: Int, end: Int) -> String {
     aic_string_byte_substring_intrinsic(data, start, end)
 }
 
-/// `aic_bytes_len_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_bytes_len_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The number of bytes of a text. Call `byte_len` or `string.byte_length` instead.
 fn aic_bytes_len_intrinsic(data: String) -> Int {
     aic_string_len_intrinsic(data)
 }
 
-/// `aic_bytes_concat_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_bytes_concat_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The bytes of two texts, one after the other. Call `concat` instead.
 fn aic_bytes_concat_intrinsic(left: String, right: String) -> String {
     f"{left}{right}"
 }
 
-/// `aic_bytes_is_valid_utf8_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_bytes_is_valid_utf8_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `to_string` and `is_valid_utf8`.
 intrinsic fn aic_bytes_is_valid_utf8_intrinsic(data: String) -> Bool;
 
-/// `aic_bytes_to_string_lossy_intrinsic` in `std.bytes`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.bytes` and call `aic_bytes_to_string_lossy_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `to_string_lossy`.
 intrinsic fn aic_bytes_to_string_lossy_intrinsic(data: String) -> String;
 
-/// `empty` in `std.bytes`.
+/// No bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `empty` with module-specific arguments.
+/// assert_eq(bytes.byte_len(bytes.empty()), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn empty() -> Bytes {
     Bytes { data: "" }
 }
 
-/// `from_string` in `std.bytes`.
+/// The bytes of a text in UTF-8. A character outside of ASCII has two to four of them.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `from_string` with module-specific arguments.
+/// assert_eq(bytes.byte_len(bytes.from_string("a")), 1);
+/// assert_eq(bytes.byte_len(bytes.from_string("€")), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_string(s: String) -> Bytes {
     Bytes { data: s }
 }
 
-/// `byte_len` in `std.bytes`.
+/// How many bytes there are.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `byte_len` with module-specific arguments.
+/// assert_eq(bytes.byte_len(bytes.from_string("hello")), 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_len(data: Bytes) -> Int {
     aic_bytes_len_intrinsic(data.data)
 }
 
-/// `is_empty` in `std.bytes`.
+/// Whether there are no bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `is_empty` with module-specific arguments.
+/// assert(bytes.is_empty(bytes.from_string("")));
+/// assert(!bytes.is_empty(bytes.from_string("a")));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_empty(data: Bytes) -> Bool {
     byte_len(data) == 0
 }
 
-/// `concat` in `std.bytes`.
+/// The bytes of `left` and then those of `right`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `concat` with module-specific arguments.
+/// let both = bytes.concat(bytes.from_string("ab"), bytes.from_string("cd"));
+/// assert(both == bytes.from_string("abcd"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn concat(left: Bytes, right: Bytes) -> Bytes {
     Bytes {
         data: aic_bytes_concat_intrinsic(left.data, right.data),
     }
 }
 
-/// `to_string` in `std.bytes`.
+/// The text of the bytes, or `Err(InvalidUtf8())` when they are no UTF-8. Use it for data from
+/// outside.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `to_string` with module-specific arguments.
+/// import std.vec;
+/// assert_eq(bytes.to_string(bytes.from_string("abc")).unwrap_or(""), "abc");
+/// let wrong: Vec[UInt8] = [255];
+/// assert(bytes.to_string(bytes.from_byte_values(wrong).unwrap_or(bytes.empty())).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn to_string(data: Bytes) -> Result[String, BytesError] {
     if aic_bytes_is_valid_utf8_intrinsic(data.data) {
         let out: Result[String, BytesError] = Ok(data.data);
@@ -289,50 +165,44 @@ fn to_string(data: Bytes) -> Result[String, BytesError] {
     }
 }
 
-/// `to_string_lossy` in `std.bytes`.
+/// The text of the bytes, with the character `�` in the place of each byte that is no part of a
+/// UTF-8 character. It never fails, but the bytes cannot be had back from the text. Use it to show
+/// data, and `to_string` to work with it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `to_string_lossy` with module-specific arguments.
+/// import std.vec;
+/// let values: Vec[UInt8] = [97, 255, 98];
+/// let data = bytes.from_byte_values(values).unwrap_or(bytes.empty());
+/// assert_eq(bytes.to_string_lossy(data), "a�b");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn to_string_lossy(data: Bytes) -> String {
     aic_bytes_to_string_lossy_intrinsic(data.data)
 }
 
-/// `is_valid_utf8` in `std.bytes`.
+/// Whether the bytes are UTF-8, so that `to_string` gives a text. No bytes are valid, too.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `is_valid_utf8` with module-specific arguments.
+/// import std.vec;
+/// let values: Vec[UInt8] = [195];
+/// assert(bytes.is_valid_utf8(bytes.from_string("é")));
+/// assert(!bytes.is_valid_utf8(bytes.from_byte_values(values).unwrap_or(bytes.empty())));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_valid_utf8(data: Bytes) -> Bool {
     aic_bytes_is_valid_utf8_intrinsic(data.data)
 }
 
-/// `byte_at` in `std.bytes`.
+/// The byte at `index`, counted from 0. `Err(InvalidInput())` for a negative index, or one that is
+/// not below `byte_len`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `byte_at` with module-specific arguments.
+/// let data = bytes.from_string("AB");
+/// let second: UInt8 = 66;
+/// assert_eq(bytes.byte_at(data, 1).unwrap_or(0), second);
+/// assert(bytes.byte_at(data, 2).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_at(data: Bytes, index: Int) -> Result[UInt8, BytesError] {
     let len = byte_len(data);
     if index < 0 || index >= len {
@@ -344,18 +214,16 @@ fn byte_at(data: Bytes, index: Int) -> Result[UInt8, BytesError] {
     }
 }
 
-/// `byte_slice` in `std.bytes`.
+/// The bytes from `start` to the one before `end`. `Err(InvalidInput())` when one of the numbers is
+/// negative, when `start` is after `end`, or when `end` is after the last byte. `byte_substring`
+/// takes such numbers for a `String`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `byte_slice` with module-specific arguments.
+/// let data = bytes.from_string("GET /");
+/// assert(bytes.byte_slice(data, 0, 3).unwrap_or(bytes.empty()) == bytes.from_string("GET"));
+/// assert(bytes.byte_slice(data, 0, 6).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, BytesError] {
     let len = byte_len(data);
     if start < 0 || end < 0 || start > end || end > len {
@@ -369,66 +237,50 @@ fn byte_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, BytesError] {
     }
 }
 
-/// `find_byte` in `std.bytes`.
+/// The index of the first byte with this value, or `None` when no byte has it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `find_byte` with module-specific arguments.
+/// let line_end: UInt8 = 10;
+/// assert_eq(bytes.find_byte(bytes.from_string("ab\ncd\n"), line_end).unwrap_or(-1), 2);
+/// assert(bytes.find_byte(bytes.from_string("ab"), line_end).is_none());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn find_byte(data: Bytes, value: UInt8) -> Option[Int] {
     aic_bytes_find_byte_intrinsic(data.data, value)
 }
 
-/// `starts_with` in `std.bytes`.
+/// Whether the bytes begin with those of `prefix`. This is true for an empty `prefix`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `starts_with` with module-specific arguments.
+/// let header = bytes.from_string("%PDF-1.7");
+/// assert(bytes.starts_with(header, bytes.from_string("%PDF")));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn starts_with(data: Bytes, prefix: Bytes) -> Bool {
     aic_string_starts_with_intrinsic(data.data, prefix.data)
 }
 
-/// `ends_with` in `std.bytes`.
+/// Whether the bytes end with those of `suffix`. This is true for an empty `suffix`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `ends_with` with module-specific arguments.
+/// let message = bytes.from_string("QUIT\r\n");
+/// assert(bytes.ends_with(message, bytes.from_string("\r\n")));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn ends_with(data: Bytes, suffix: Bytes) -> Bool {
     aic_string_ends_with_intrinsic(data.data, suffix.data)
 }
 
-/// `compare_bytes` in `std.bytes`.
+/// -1 when `a` comes before `b`, 1 when it comes after, and 0 when both have the same bytes. The
+/// first byte that is different decides, as a number from 0 to 255. When one of the two is the
+/// start of the other one, the shorter one comes first.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `compare_bytes` with module-specific arguments.
+/// assert_eq(bytes.compare_bytes(bytes.from_string("abc"), bytes.from_string("abd")), -1);
+/// assert_eq(bytes.compare_bytes(bytes.from_string("abc"), bytes.from_string("ab")), 1);
+/// assert_eq(bytes.compare_bytes(bytes.from_string("abc"), bytes.from_string("abc")), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn compare_bytes(a: Bytes, b: Bytes) -> Int {
     let len_a = byte_len(a);
     let len_b = byte_len(b);
@@ -472,18 +324,15 @@ fn compare_bytes(a: Bytes, b: Bytes) -> Int {
     }
 }
 
-/// `from_byte_values` in `std.bytes`.
+/// The bytes with these values. Each `UInt8` is a byte, so the result is always `Ok`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `from_byte_values` with module-specific arguments.
+/// import std.vec;
+/// let values: Vec[UInt8] = [72, 105];
+/// let data = bytes.from_byte_values(values).unwrap_or(bytes.empty());
+/// assert_eq(bytes.to_string(data).unwrap_or(""), "Hi");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_byte_values(values: Vec[UInt8]) -> Result[Bytes, BytesError] {
     let out: Result[Bytes, BytesError] = Ok(Bytes {
         data: aic_bytes_from_byte_values_intrinsic(values),
@@ -491,18 +340,14 @@ fn from_byte_values(values: Vec[UInt8]) -> Result[Bytes, BytesError] {
     out
 }
 
-/// `to_byte_values` in `std.bytes`.
+/// The bytes as a list of numbers from 0 to 255.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.bytes` and call `to_byte_values` with module-specific arguments.
+/// import std.vec;
+/// let values: Vec[UInt8] = [72, 105];
+/// assert(bytes.to_byte_values(bytes.from_string("Hi")) == values);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn to_byte_values(data: Bytes) -> Vec[UInt8] {
     aic_bytes_to_byte_values_intrinsic(data.data)
 }

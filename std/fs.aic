@@ -1,8 +1,30 @@
-/// The `std.fs` module provides standard-library `fs` APIs.
+/// Files and directories, with an `FsError` instead of a panic when something goes wrong.
+///
+/// A relative path starts at the current directory of the program (`env.cwd`). An empty path, a
+/// path with a zero byte and a path that is too long for the system give `InvalidInput`. The
+/// functions follow links, except where the text says something else.
+///
+/// Functions that take a path need `capabilities { fs }`. A function that shall use only one
+/// directory can take a `Dir` instead and needs no capability. In `aic test`, and in a sandbox that
+/// denies files, the functions return `PermissionDenied`; only `scratch_dir` also works in `aic
+/// test`.
+///
+/// ## Files of a program
+///
+/// `read_text` and `write_text` work with a whole file at once. For a file that does not fit into
+/// memory, open it and go through it with `file_read_line`. The functions with `async_` in the name
+/// do the same work in another thread, so that the program can do something else or stop to wait
+/// after a time.
 ///
 /// ## Example
 /// ```aic
-/// import std.fs;
+/// import std.string;
+/// assert(fs.write_text("shopping.txt", "bread\nmilk\n").is_ok());
+/// let text = fs.read_text("shopping.txt").unwrap_or("");
+/// for line in string.split(string.trim(text), "\n") {
+///     println_str(f"- {line}");
+/// }
+/// assert_eq(text, "bread\nmilk\n");
 /// ```
 module std.fs;
 
@@ -13,107 +35,90 @@ import std.result;
 import std.time;
 import std.vec;
 
-/// `FsError` is a `enum` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Use `FsError` through `std.fs` APIs.
-/// ```
-///
-/// `Timeout` and `Cancelled` are used by async filesystem submit/wait/control APIs.
-/// Synchronous filesystem operations continue to return the stable filesystem variants
-/// (`NotFound`, `PermissionDenied`, `AlreadyExists`, `InvalidInput`, `Io`).
+/// Why a function of this module failed.
 enum FsError {
-    /// `NotFound` enum variant.
+    /// There is nothing with this name, or a directory on the way to it is missing.
     NotFound,
-    /// `PermissionDenied` enum variant.
+    /// The system, the sandbox or `aic test` does not allow it. For a `Dir`, also a name that leads
+    /// out of the directory.
     PermissionDenied,
-    /// `AlreadyExists` enum variant.
+    /// Something with this name is there already.
     AlreadyExists,
-    /// `InvalidInput` enum variant.
+    /// The arguments cannot work, for example an empty path, a closed file or a negative timeout.
     InvalidInput,
-    /// `Timeout` enum variant.
+    /// The time for an async operation is over, or too many async operations run already.
     Timeout,
-    /// `Cancelled` enum variant.
+    /// Somebody cancelled the async operation, or `async_shutdown` ended new ones.
     Cancelled,
-    /// `Io` enum variant.
+    /// All other errors: a full disk, a directory in the place of a file, a directory that is not
+    /// empty, too many open files, and more.
     Io,
 }
 
-/// `FsMetadata` is a `struct` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Use `FsMetadata` through `std.fs` APIs.
-/// ```
+/// What `metadata` says about a path. `size` is the number of bytes of a file. For a directory, the
+/// system decides what it means. When both `is_file` and `is_dir` are `false`, the path is
+/// something else, for example a device or a pipe.
 struct FsMetadata {
     is_file: Bool,
     is_dir: Bool,
     size: Int,
 }
 
-/// `FileHandle` is a `struct` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Use `FileHandle` through `std.fs` APIs.
-/// ```
+/// An open file, from `open_read`, `open_write`, `open_append` or a method of `Dir`. The file is
+/// closed when the owner of the handle goes away, or before that with `file_close`.
 struct FileHandle {
     pub(crate) handle: Int,
 }
 
 /// A directory of the file system that a program can use without `capabilities { fs }`.
 ///
-/// Every name that a method takes is below this directory. The system checks each step of
-/// the name, so `..`, an absolute path or a link that leads out of the directory gives
-/// `Err(PermissionDenied())`, also when somebody changes a link at the same time. No path is
-/// kept: a `Dir` stays the same directory when somebody renames it, and `env.set_cwd` does not
-/// change it.
+/// Every name that a method takes is below this directory. The system checks each step of the name,
+/// so `..`, an absolute path or a link that leads out of the directory gives
+/// `Err(PermissionDenied())`, also when somebody changes a link at the same time. No path is kept:
+/// a `Dir` stays the same directory when somebody renames it, and `env.set_cwd` does not change it.
 ///
-/// Only `open_dir` and `scratch_dir` make one from nothing. The directory is closed when its
-/// owner goes away.
+/// Only `open_dir` and `scratch_dir` make one from nothing. The directory is closed when its owner
+/// goes away.
 ///
 /// ## Example
 /// ```aic
-/// fn save(dir: Dir, text: String) -> Result[Bool, FsError] effects { fs } {
-///     dir.write_text("notes.txt", text)
-/// }
+/// let save = |dir: Dir, text: String| -> Bool {
+///     dir.write_text("notes.txt", text).is_ok()
+/// };
+/// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+/// assert(save(dir, "buy milk"));
 /// ```
 struct Dir {
     pub(crate) handle: FileHandle,
 }
 
-/// A directory that a program can only read. It comes from `Dir.read_only`.
-///
-/// It has no method that writes, so a function with a `ReadDir` cannot change a file. Names
-/// work as they do for `Dir`.
-///
-/// ## Example
-/// ```aic
-/// fn load_config(dir: ReadDir) -> Result[String, FsError] effects { fs } {
-///     dir.read_text("app.conf")
-/// }
-/// ```
+/// A directory that a program can only read. It comes from `Dir.read_only`. It has no method that
+/// writes, so a function with a `ReadDir` cannot change a file. Names work as they do for `Dir`.
 struct ReadDir {
     pub(crate) handle: FileHandle,
 }
 
-/// `AsyncFsBoolOp` is a `struct` in `std.fs`.
+/// A write or an append that runs in another thread. `async_wait_bool` waits for its end. When its
+/// owner goes away before that, the operation runs to its end, and nobody sees its result.
 struct AsyncFsBoolOp {
     pub(crate) handle: Int,
 }
 
-/// `AsyncFsTextOp` is a `struct` in `std.fs`.
+/// A file that another thread reads as text. `async_wait_text` waits for the text. When its owner
+/// goes away before that, nobody sees the text.
 struct AsyncFsTextOp {
     pub(crate) handle: Int,
 }
 
-/// `AsyncFsBytesOp` is a `struct` in `std.fs`.
+/// A file that another thread reads as bytes. `async_wait_bytes` waits for the bytes. When its
+/// owner goes away before that, nobody sees the bytes.
 struct AsyncFsBytesOp {
     pub(crate) handle: Int,
 }
 
-/// `FsAsyncRuntimePressure` is a `struct` in `std.fs`.
+/// How many async operations run, from `async_runtime_pressure`. `active_ops` is their number and
+/// `op_limit` the highest number, 128 when the environment variable `AIC_RT_LIMIT_FS_ASYNC_OPS`
+/// says nothing else. There is no queue, so `queue_depth` and `queue_limit` are always 0.
 struct FsAsyncRuntimePressure {
     active_ops: Int,
     queue_depth: Int,
@@ -121,19 +126,19 @@ struct FsAsyncRuntimePressure {
     queue_limit: Int,
 }
 
-/// `FsAsyncBoolSelection` is a `struct` in `std.fs`.
+/// The operation that was ready first: its place in the list, and its result.
 struct FsAsyncBoolSelection {
     index: Int,
     value: Bool,
 }
 
-/// `FsAsyncTextSelection` is a `struct` in `std.fs`.
+/// The operation that was ready first: its place in the list, and the text of its file.
 struct FsAsyncTextSelection {
     index: Int,
     text: String,
 }
 
-/// `FsAsyncBytesSelection` is a `struct` in `std.fs`.
+/// The operation that was ready first: its place in the list, and the bytes of its file.
 struct FsAsyncBytesSelection {
     index: Int,
     payload: Bytes,
@@ -141,637 +146,325 @@ struct FsAsyncBytesSelection {
 
 // Internal compiler/runtime intrinsics lowered by the LLVM backend.
 // Public APIs below delegate to these entrypoints.
-/// `aic_fs_exists_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_exists_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `exists`.
 intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
 
-/// `aic_fs_read_text_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_read_text_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_text`.
 intrinsic fn aic_fs_read_text_intrinsic(path: String) -> Result[String, FsError] effects { fs };
 
-/// `aic_fs_write_text_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_write_text_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `write_text`.
 intrinsic fn aic_fs_write_text_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_append_text_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_append_text_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `append_text`.
 intrinsic fn aic_fs_append_text_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_copy_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_copy_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `copy`.
 intrinsic fn aic_fs_copy_intrinsic(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_move_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_move_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `move`.
 intrinsic fn aic_fs_move_intrinsic(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_delete_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_delete_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `delete`.
 intrinsic fn aic_fs_delete_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_metadata_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_metadata_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `metadata`.
 intrinsic fn aic_fs_metadata_intrinsic(path: String) -> Result[FsMetadata, FsError] effects { fs };
 
-/// `aic_fs_walk_dir_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_walk_dir_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `walk_dir`.
 intrinsic fn aic_fs_walk_dir_intrinsic(path: String) -> Result[Vec[String], FsError] effects { fs };
 
-/// `aic_fs_temp_file_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_temp_file_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `temp_file`.
 intrinsic fn aic_fs_temp_file_intrinsic(prefix: String) -> Result[String, FsError] effects { fs };
 
-/// `aic_fs_temp_dir_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_temp_dir_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `temp_dir`.
 intrinsic fn aic_fs_temp_dir_intrinsic(prefix: String) -> Result[String, FsError] effects { fs };
 
-/// `aic_fs_read_bytes_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_read_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_bytes`.
 intrinsic fn aic_fs_read_bytes_intrinsic(path: String) -> Result[String, FsError] effects { fs };
 
-/// `aic_fs_write_bytes_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_write_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `write_bytes`.
 intrinsic fn aic_fs_write_bytes_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_append_bytes_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_append_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `append_bytes`.
 intrinsic fn aic_fs_append_bytes_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_open_read_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_open_read_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `open_read`.
 intrinsic fn aic_fs_open_read_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// `aic_fs_open_write_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_open_write_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `open_write`.
 intrinsic fn aic_fs_open_write_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// `aic_fs_open_append_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_open_append_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `open_append`.
 intrinsic fn aic_fs_open_append_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// `aic_fs_file_read_line_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_file_read_line_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `file_read_line`.
 intrinsic fn aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], FsError] effects { fs };
 
-/// `aic_fs_file_write_str_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_file_write_str_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `file_write_str`.
 intrinsic fn aic_fs_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_file_close_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_file_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `file_close`.
 intrinsic fn aic_fs_file_close_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_mkdir_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_mkdir_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `mkdir`.
 intrinsic fn aic_fs_mkdir_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_mkdir_all_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_mkdir_all_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `mkdir_all`.
 intrinsic fn aic_fs_mkdir_all_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_rmdir_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_rmdir_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `rmdir`.
 intrinsic fn aic_fs_rmdir_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_list_dir_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_list_dir_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `list_dir`.
 intrinsic fn aic_fs_list_dir_intrinsic(path: String) -> Result[Vec[String], FsError] effects { fs };
 
-/// `aic_fs_create_symlink_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_create_symlink_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `create_symlink`.
 intrinsic fn aic_fs_create_symlink_intrinsic(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_read_symlink_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_read_symlink_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_symlink`.
 intrinsic fn aic_fs_read_symlink_intrinsic(path: String) -> Result[String, FsError] effects { fs };
 
-/// `aic_fs_set_readonly_intrinsic` in `std.fs`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.fs` and call `aic_fs_set_readonly_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `set_readonly`.
 intrinsic fn aic_fs_set_readonly_intrinsic(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs };
 
-/// Opens a directory for `open_dir`.
+/// The runtime part of `open_dir`.
 intrinsic fn aic_fs_dir_open_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// Makes the directory of `scratch_dir`. It goes away with the handle.
+/// The runtime part of `scratch_dir`.
 intrinsic fn aic_fs_dir_scratch_intrinsic() -> Result[FileHandle, FsError] effects { fs };
 
-/// A second handle of an open directory.
+/// The runtime part of `read_only`.
 intrinsic fn aic_fs_dir_share_intrinsic(dir: FileHandle) -> Result[FileHandle, FsError] effects { fs };
 
-/// Opens a directory below `dir`.
+/// The runtime part of `subdir`.
 intrinsic fn aic_fs_dir_subdir_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// Opens a file below `dir` for reading.
+/// The runtime part of `open_read`.
 intrinsic fn aic_fs_dir_open_read_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// Opens a file below `dir` for writing.
+/// The runtime part of `open_write`.
 intrinsic fn aic_fs_dir_open_write_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs };
 
-/// Reads a file below `dir`.
+/// The runtime part of `read_text`.
 intrinsic fn aic_fs_dir_read_text_intrinsic(dir: FileHandle, name: String) -> Result[String, FsError] effects { fs };
 
-/// Writes a file below `dir`.
+/// The runtime part of `write_text`.
 intrinsic fn aic_fs_dir_write_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// Adds to a file below `dir`.
+/// The runtime part of `append_text`.
 intrinsic fn aic_fs_dir_append_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs };
 
-/// Whether `dir` has something with this name.
+/// The runtime part of `exists`.
 intrinsic fn aic_fs_dir_exists_intrinsic(dir: FileHandle, name: String) -> Bool effects { fs };
 
-/// The names in a directory below `dir`.
+/// The runtime part of `list`.
 intrinsic fn aic_fs_dir_list_intrinsic(dir: FileHandle, name: String) -> Result[Vec[String], FsError] effects { fs };
 
-/// Makes a directory below `dir`.
+/// The runtime part of `create_dir`.
 intrinsic fn aic_fs_dir_create_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
 
-/// Deletes something below `dir`.
+/// The runtime part of `delete`.
 intrinsic fn aic_fs_dir_delete_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
 
-/// `aic_fs_async_submit_allowed_intrinsic` in `std.fs`.
-///
-/// Reports whether the async filesystem runtime is currently accepting new
-/// submitted operations.
+/// Whether a new async operation may start: `Ok(false)` after `async_shutdown`, and
+/// `Err(Timeout())` when too many run already. The runtime part of the functions with `_submit`.
 intrinsic fn aic_fs_async_submit_allowed_intrinsic() -> Result[Bool, FsError] effects { concurrency };
 
-/// `aic_fs_async_shutdown_intrinsic` in `std.fs`.
-///
-/// Requests shutdown of the async filesystem runtime and returns whether the
-/// request was accepted.
+/// The runtime part of `async_shutdown`.
 intrinsic fn aic_fs_async_shutdown_intrinsic() -> Result[Bool, FsError] effects { concurrency };
 
-/// `aic_fs_async_pressure_intrinsic` in `std.fs`.
-///
-/// Returns a typed snapshot of async filesystem runtime queue pressure.
+/// The runtime part of `async_runtime_pressure`.
 intrinsic fn aic_fs_async_pressure_intrinsic() -> Result[FsAsyncRuntimePressure, FsError] effects { concurrency };
 
-/// `exists` in `std.fs`.
+/// Whether there is a file, a directory or something else with this path. It is `false`, too, for a
+/// link whose target is gone, for an invalid path, and when the program may not look.
+///
+/// Another program can make or delete the file right after the answer. So open the file and look at
+/// the error when it matters.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `exists` with module-specific arguments.
+/// assert(!fs.exists("exists.txt"));
+/// assert(fs.write_text("exists.txt", "here").is_ok());
+/// assert(fs.exists("exists.txt"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn exists(path: String) -> Bool effects { fs } capabilities { fs } {
     aic_fs_exists_intrinsic(path)
 }
 
-/// `read_text` in `std.fs`.
+/// The content of a file as a `String`. It does not look whether the bytes are UTF-8: for a file
+/// from an unknown place, use `read_bytes` and `bytes.to_string`.
+///
+/// `NotFound` when there is no such file, and `Io` when the path is a directory.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `read_text` with module-specific arguments.
+/// assert(fs.write_text("greeting.txt", "Hello").is_ok());
+/// assert_eq(fs.read_text("greeting.txt").unwrap_or("?"), "Hello");
+/// match fs.read_text("no-such-file.txt") {
+///     Err(NotFound) => println_str("not there"),
+///     _ => panic("expected NotFound"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_read_text_intrinsic(path)
 }
 
-/// `write_text` in `std.fs`.
+/// Writes a file with this content and returns `Ok(true)`. A missing file is made. A file that is
+/// there loses its old content first, so a write that fails in the middle leaves a part of the new
+/// content. `NotFound` when the directory is missing.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `write_text` with module-specific arguments.
+/// assert(fs.write_text("settings.txt", "size=1").is_ok());
+/// assert(fs.write_text("settings.txt", "size=2").is_ok());
+/// assert_eq(fs.read_text("settings.txt").unwrap_or(""), "size=2");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_write_text_intrinsic(path, content)
 }
 
-/// `append_text` in `std.fs`.
+/// Adds the text to the end of a file and returns `Ok(true)`. A missing file is made. It adds no
+/// line end of its own.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `append_text` with module-specific arguments.
+/// assert(fs.append_text("app.log", "start\n").is_ok());
+/// assert(fs.append_text("app.log", "stop\n").is_ok());
+/// assert_eq(fs.read_text("app.log").unwrap_or(""), "start\nstop\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_append_text_intrinsic(path, content)
 }
 
-/// Copies the content of the file `from_path` to `to_path`. A file that is there already is
-/// overwritten, and a missing one is made.
+/// Copies the content of the file `from_path` to `to_path` and returns `Ok(true)`. A file that is
+/// there already gets the new content, and a missing one is made.
 ///
-/// ## Example
-/// ```aic
-/// import std.fs;
-///
-/// fn save(name: String) -> Bool effects { fs } capabilities { fs } {
-///     fs.copy(name, f"{name}.old").is_ok()
-/// }
-/// ```
-///
-/// ## Errors
 /// - `NotFound` when `from_path` does not exist
-/// - `InvalidInput` when both names are the same file, also through a link. The file stays as
-///   it is.
+/// - `InvalidInput` when both names are the same file, also through a link. The file stays as it
+///   is.
 /// - `Io` when `from_path` is a directory. The target stays as it is.
 ///
 /// Reading and writing can also fail in the middle, for example when the disk is full. Then
-/// `to_path` has only a part of the content. When that must not happen, copy to a new name in
-/// the same directory, and use `move` to give it the right name.
+/// `to_path` has only a part of the content. When that must not happen, copy to a new name in the
+/// same directory, and use `move` to give it the right name.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("report.txt", "final").is_ok());
+/// assert(fs.copy("report.txt", "report.old").is_ok());
+/// assert_eq(fs.read_text("report.old").unwrap_or(""), "final");
+/// ```
 fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_copy_intrinsic(from_path, to_path)
 }
 
-/// `move` in `std.fs`.
+/// Gives a file or a directory a new path and returns `Ok(true)`. A file that is at `to_path`
+/// already is replaced in one step: another program sees the old one or the new one, and never a
+/// part.
+///
+/// `NotFound` when `from_path` or the directory of `to_path` does not exist. `Io` when the two
+/// paths are on different disks: then use `copy` and `delete`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `move` with module-specific arguments.
+/// assert(fs.write_text("draft.txt", "text").is_ok());
+/// assert(fs.move("draft.txt", "done.txt").is_ok());
+/// assert(!fs.exists("draft.txt"));
+/// assert_eq(fs.read_text("done.txt").unwrap_or(""), "text");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_move_intrinsic(from_path, to_path)
 }
 
-/// `delete` in `std.fs`.
+/// Deletes a file, a link or an empty directory and returns `Ok(true)`. For a link, the link goes
+/// away and not its target. `NotFound` when nothing is there, and `Io` for a directory that is not
+/// empty.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `delete` with module-specific arguments.
+/// assert(fs.write_text("old.txt", "").is_ok());
+/// assert(fs.delete("old.txt").is_ok());
+/// assert(fs.delete("old.txt").is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn delete(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_delete_intrinsic(path)
 }
 
-/// `metadata` in `std.fs`.
+/// The kind and the size of what is at this path. For a link, it is the kind and the size of the
+/// target.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `metadata` with module-specific arguments.
+/// assert(fs.write_text("five.txt", "12345").is_ok());
+/// let Ok(info) = fs.metadata("five.txt") else { panic("no metadata") };
+/// assert(info.is_file && !info.is_dir);
+/// assert_eq(info.size, 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabilities { fs } {
     aic_fs_metadata_intrinsic(path)
 }
 
-/// `walk_dir` in `std.fs`.
+/// The names of all that is below the directory `path`, also in the directories inside of it. Each
+/// name starts at `path` and has a `/` between its parts, such as `src/main.aic`. A directory comes
+/// before what is in it, and there is no other fixed order. A link is in the list, but the walk
+/// does not go into it.
+///
+/// `NotFound` when there is no such directory, and `Io` for a file. When a directory below `path`
+/// cannot be read, the walk ends with its error.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `walk_dir` with module-specific arguments.
+/// import std.vec;
+/// assert(fs.mkdir_all("tree/src").is_ok());
+/// assert(fs.write_text("tree/src/main.aic", "").is_ok());
+/// let names = fs.walk_dir("tree").unwrap_or([]);
+/// assert(names == ["src", "src/main.aic"]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs } {
     aic_fs_walk_dir_intrinsic(path)
 }
 
-/// `temp_file` in `std.fs`.
+/// Makes a new, empty file for temporary data and returns its path. It is in the directory of the
+/// environment variable `TMPDIR`, or in `/tmp`. Its name is `prefix` and six more characters; an
+/// empty prefix gives `aic_`.
+///
+/// The file stays until somebody deletes it. A `scratch_dir` goes away on its own.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `temp_file` with module-specific arguments.
+/// let Ok(path) = fs.temp_file("upload_") else { panic("no file") };
+/// assert(fs.write_text(path, "data").is_ok());
+/// assert(fs.delete(path).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_temp_file_intrinsic(prefix)
 }
 
-/// `temp_dir` in `std.fs`.
+/// Makes a new, empty directory for temporary files and returns its path. Its place and its name
+/// are as for `temp_file`. The directory stays until somebody deletes it. A `scratch_dir` goes away
+/// on its own.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `temp_dir` with module-specific arguments.
+/// let Ok(path) = fs.temp_dir("build_") else { panic("no directory") };
+/// assert(fs.exists(path));
+/// assert(fs.rmdir(path).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_temp_dir_intrinsic(prefix)
 }
 
-/// `read_bytes` in `std.fs`.
+/// The content of a file as `Bytes`, for a file that is no text. The errors are those of
+/// `read_text`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `read_bytes` with module-specific arguments.
+/// import std.bytes;
+/// assert(fs.write_bytes("raw.bin", bytes.from_string("abc")).is_ok());
+/// let Ok(data) = fs.read_bytes("raw.bin") else { panic("no file") };
+/// assert_eq(bytes.byte_len(data), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilities { fs } {
     let raw = aic_fs_read_bytes_intrinsic(path);
     match raw {
@@ -780,34 +473,27 @@ fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilitie
     }
 }
 
-/// `write_bytes` in `std.fs`.
+/// Writes a file with these bytes and returns `Ok(true)`, as `write_text` does for a text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `write_bytes` with module-specific arguments.
+/// import std.bytes;
+/// assert(fs.write_bytes("pixel.bin", bytes.from_string("RGB")).is_ok());
+/// assert_eq(fs.read_text("pixel.bin").unwrap_or(""), "RGB");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_write_bytes_intrinsic(path, content.data)
 }
 
-/// `append_bytes` in `std.fs`.
+/// Adds the bytes to the end of a file and returns `Ok(true)`. A missing file is made.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `append_bytes` with module-specific arguments.
+/// import std.bytes;
+/// assert(fs.append_bytes("parts.bin", bytes.from_string("ab")).is_ok());
+/// assert(fs.append_bytes("parts.bin", bytes.from_string("cd")).is_ok());
+/// assert_eq(fs.read_text("parts.bin").unwrap_or(""), "abcd");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_append_bytes_intrinsic(path, content.data)
 }
@@ -815,7 +501,18 @@ fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects {
 /// Task-backed filesystem helpers run blocking fs operations on the concurrent task runtime.
 /// Public submit/wait APIs and `await Result[AsyncFs*Op, FsError]` build on these handles.
 
-/// `spawn_read_text` in `std.fs`.
+/// Starts a task that calls `read_text`, for a program that waits for it with the functions of
+/// `std.concurrent`. The first `Result` says whether the task started, the second one is the result
+/// of `read_text`.
+///
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// assert(fs.write_text("task-in.txt", "hello").is_ok());
+/// let Ok(task) = fs.spawn_read_text("task-in.txt") else { panic("no task") };
+/// let Ok(read) = concurrent.join_value(task) else { panic("the task failed") };
+/// assert_eq(read.unwrap_or(""), "hello");
+/// ```
 fn spawn_read_text(
     path: String,
 ) -> Result[Task[Result[String, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
@@ -824,7 +521,16 @@ fn spawn_read_text(
     })
 }
 
-/// `spawn_write_text` in `std.fs`.
+/// Starts a task that calls `write_text`. The first `Result` says whether the task started, the
+/// second one is the result of `write_text`.
+///
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// let Ok(task) = fs.spawn_write_text("task-out.txt", "hello") else { panic("no task") };
+/// let Ok(written) = concurrent.join_value(task) else { panic("the task failed") };
+/// assert(written.is_ok());
+/// ```
 fn spawn_write_text(
     path: String,
     content: String,
@@ -834,7 +540,16 @@ fn spawn_write_text(
     })
 }
 
-/// `spawn_append_text` in `std.fs`.
+/// Starts a task that calls `append_text`. The first `Result` says whether the task started, the
+/// second one is the result of `append_text`.
+///
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// let Ok(task) = fs.spawn_append_text("task.log", "one line\n") else { panic("no task") };
+/// let Ok(written) = concurrent.join_value(task) else { panic("the task failed") };
+/// assert(written.is_ok());
+/// ```
 fn spawn_append_text(
     path: String,
     content: String,
@@ -844,7 +559,18 @@ fn spawn_append_text(
     })
 }
 
-/// `spawn_read_bytes` in `std.fs`.
+/// Starts a task that calls `read_bytes`. The first `Result` says whether the task started, the
+/// second one is the result of `read_bytes`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.concurrent;
+/// assert(fs.write_text("task-in.bin", "abc").is_ok());
+/// let Ok(task) = fs.spawn_read_bytes("task-in.bin") else { panic("no task") };
+/// let Ok(read) = concurrent.join_value(task) else { panic("the task failed") };
+/// assert_eq(bytes.byte_len(read.unwrap_or(bytes.empty())), 3);
+/// ```
 fn spawn_read_bytes(
     path: String,
 ) -> Result[Task[Result[Bytes, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
@@ -853,7 +579,18 @@ fn spawn_read_bytes(
     })
 }
 
-/// `spawn_write_bytes` in `std.fs`.
+/// Starts a task that calls `write_bytes`. The first `Result` says whether the task started, the
+/// second one is the result of `write_bytes`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.concurrent;
+/// let data = bytes.from_string("abc");
+/// let Ok(task) = fs.spawn_write_bytes("task-out.bin", data) else { panic("no task") };
+/// let Ok(written) = concurrent.join_value(task) else { panic("the task failed") };
+/// assert(written.is_ok());
+/// ```
 fn spawn_write_bytes(
     path: String,
     content: Bytes,
@@ -863,7 +600,18 @@ fn spawn_write_bytes(
     })
 }
 
-/// `spawn_append_bytes` in `std.fs`.
+/// Starts a task that calls `append_bytes`. The first `Result` says whether the task started, the
+/// second one is the result of `append_bytes`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.concurrent;
+/// let data = bytes.from_string("abc");
+/// let Ok(task) = fs.spawn_append_bytes("task-parts.bin", data) else { panic("no task") };
+/// let Ok(written) = concurrent.join_value(task) else { panic("the task failed") };
+/// assert(written.is_ok());
+/// ```
 fn spawn_append_bytes(
     path: String,
     content: Bytes,
@@ -873,25 +621,43 @@ fn spawn_append_bytes(
     })
 }
 
-/// `fs_timeout_error` in `std.fs`.
+/// `FsError.Timeout`, for code that returns the same error as the functions with a timeout.
 ///
-/// Builds the canonical timeout error used by async filesystem wait helpers.
+/// ## Example
+/// ```aic
+/// match fs.fs_timeout_error() {
+///     Timeout => println_str("too late"),
+///     _ => panic("expected Timeout"),
+/// }
+/// ```
 fn fs_timeout_error() -> FsError {
     Timeout()
 }
 
-/// `fs_cancelled_error` in `std.fs`.
+/// `FsError.Cancelled`, for code that returns the same error as a cancelled operation.
 ///
-/// Builds the canonical cancelled error used by async filesystem submit and
-/// cancellation helpers.
+/// ## Example
+/// ```aic
+/// match fs.fs_cancelled_error() {
+///     Cancelled => println_str("cancelled"),
+///     _ => panic("expected Cancelled"),
+/// }
+/// ```
 fn fs_cancelled_error() -> FsError {
     Cancelled()
 }
 
-/// `fs_map_concurrency_error` in `std.fs`.
+/// The `FsError` for an error of `std.concurrent`: `Timeout`, `Cancelled` and `InvalidInput` keep
+/// their name, `NotFound` becomes `InvalidInput`, and all others become `Io`.
 ///
-/// Maps task-runtime concurrency failures into the public `FsError` contract
-/// used by async filesystem APIs.
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// match fs.fs_map_concurrency_error(ConcurrencyError::NotFound) {
+///     InvalidInput => println_str("no such operation"),
+///     _ => panic("expected InvalidInput"),
+/// }
+/// ```
 fn fs_map_concurrency_error(err: ConcurrencyError) -> FsError {
     match err {
         Timeout => fs_timeout_error(),
@@ -904,34 +670,65 @@ fn fs_map_concurrency_error(err: ConcurrencyError) -> FsError {
     }
 }
 
-/// `fs_async_bool_task` in `std.fs`.
+/// The task behind an operation, for the functions of `std.concurrent`. The operation stays its
+/// owner, so the task is good for as long as `op` is there.
 ///
-/// Reinterprets a typed async filesystem bool handle as the underlying task
-/// handle used by the concurrent runtime.
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// let Ok(op) = fs.async_write_text_submit("task-bool.txt", "a") else { panic("no operation") };
+/// let Ok(written) = concurrent.join_value(fs.fs_async_bool_task(op)) else { panic("no result") };
+/// assert(written.is_ok());
+/// ```
 fn fs_async_bool_task(op: AsyncFsBoolOp) -> Task[Result[Bool, FsError]] {
     Task { handle: op.handle }
 }
 
-/// `fs_async_text_task` in `std.fs`.
+/// The task behind an operation, for the functions of `std.concurrent`. The operation stays its
+/// owner, so the task is good for as long as `op` is there.
 ///
-/// Reinterprets a typed async filesystem text handle as the underlying task
-/// handle used by the concurrent runtime.
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// assert(fs.write_text("task-text.txt", "a").is_ok());
+/// let Ok(op) = fs.async_read_text_submit("task-text.txt") else { panic("no operation") };
+/// let Ok(read) = concurrent.join_value(fs.fs_async_text_task(op)) else { panic("no result") };
+/// assert_eq(read.unwrap_or(""), "a");
+/// ```
 fn fs_async_text_task(op: AsyncFsTextOp) -> Task[Result[String, FsError]] {
     Task { handle: op.handle }
 }
 
-/// `fs_async_bytes_task` in `std.fs`.
+/// The task behind an operation, for the functions of `std.concurrent`. The operation stays its
+/// owner, so the task is good for as long as `op` is there.
 ///
-/// Reinterprets a typed async filesystem bytes handle as the underlying task
-/// handle used by the concurrent runtime.
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// assert(fs.write_text("task-bytes.bin", "a").is_ok());
+/// let Ok(op) = fs.async_read_bytes_submit("task-bytes.bin") else { panic("no operation") };
+/// let Ok(read) = concurrent.join_value(fs.fs_async_bytes_task(op)) else { panic("no result") };
+/// assert(read.is_ok());
+/// ```
 fn fs_async_bytes_task(op: AsyncFsBytesOp) -> Task[Result[Bytes, FsError]] {
     Task { handle: op.handle }
 }
 
-/// `fs_async_poll_bool_task` in `std.fs`.
+/// What `async_poll_bool` does, for a task from `spawn_write_text` and the like.
 ///
-/// Polls a task-backed async filesystem bool operation without blocking and
-/// unwraps the nested `Result` shape into the public fs error contract.
+/// ## Example
+/// ```aic
+/// import std.time;
+/// let Ok(task) = fs.spawn_write_text("poll-bool.txt", "a") else { panic("no task") };
+/// let mut done = false;
+/// while !done {
+///     match fs.fs_async_poll_bool_task(task) {
+///         Ok(Some(_)) => { done = true; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("cannot write"),
+///     };
+/// }
+/// ```
 fn fs_async_poll_bool_task(
     task: Task[Result[Bool, FsError]],
 ) -> Result[Option[Bool], FsError] effects { concurrency } {
@@ -947,10 +744,23 @@ fn fs_async_poll_bool_task(
     }
 }
 
-/// `fs_async_poll_text_task` in `std.fs`.
+/// What `async_poll_text` does, for a task from `spawn_read_text`.
 ///
-/// Polls a task-backed async filesystem text operation without blocking and
-/// unwraps the nested `Result` shape into the public fs error contract.
+/// ## Example
+/// ```aic
+/// import std.time;
+/// assert(fs.write_text("poll-text.txt", "a").is_ok());
+/// let Ok(task) = fs.spawn_read_text("poll-text.txt") else { panic("no task") };
+/// let mut text = "";
+/// while text == "" {
+///     match fs.fs_async_poll_text_task(task) {
+///         Ok(Some(found)) => { text = found; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("cannot read"),
+///     };
+/// }
+/// assert_eq(text, "a");
+/// ```
 fn fs_async_poll_text_task(
     task: Task[Result[String, FsError]],
 ) -> Result[Option[String], FsError] effects { concurrency } {
@@ -966,10 +776,22 @@ fn fs_async_poll_text_task(
     }
 }
 
-/// `fs_async_poll_bytes_task` in `std.fs`.
+/// What `async_poll_bytes` does, for a task from `spawn_read_bytes`.
 ///
-/// Polls a task-backed async filesystem bytes operation without blocking and
-/// unwraps the nested `Result` shape into the public fs error contract.
+/// ## Example
+/// ```aic
+/// import std.time;
+/// assert(fs.write_text("poll-bytes.bin", "a").is_ok());
+/// let Ok(task) = fs.spawn_read_bytes("poll-bytes.bin") else { panic("no task") };
+/// let mut done = false;
+/// while !done {
+///     match fs.fs_async_poll_bytes_task(task) {
+///         Ok(Some(_)) => { done = true; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("cannot read"),
+///     };
+/// }
+/// ```
 fn fs_async_poll_bytes_task(
     task: Task[Result[Bytes, FsError]],
 ) -> Result[Option[Bytes], FsError] effects { concurrency } {
@@ -985,10 +807,13 @@ fn fs_async_poll_bytes_task(
     }
 }
 
-/// `fs_async_wait_bool_task` in `std.fs`.
+/// What `async_wait_bool` does, for a task from `spawn_write_text` and the like.
 ///
-/// Waits for completion of a task-backed async filesystem bool operation until
-/// success, failure, or timeout.
+/// ## Example
+/// ```aic
+/// let Ok(task) = fs.spawn_append_text("wait.log", "one line\n") else { panic("no task") };
+/// assert(fs.fs_async_wait_bool_task(task, 5000).is_ok());
+/// ```
 fn fs_async_wait_bool_task(
     task: Task[Result[Bool, FsError]],
     timeout_ms: Int,
@@ -1037,10 +862,14 @@ fn fs_async_wait_bool_task(
     }
 }
 
-/// `fs_async_wait_text_task` in `std.fs`.
+/// What `async_wait_text` does, for a task from `spawn_read_text`.
 ///
-/// Waits for completion of a task-backed async filesystem text operation until
-/// success, failure, or timeout.
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("wait-text.txt", "a").is_ok());
+/// let Ok(task) = fs.spawn_read_text("wait-text.txt") else { panic("no task") };
+/// assert_eq(fs.fs_async_wait_text_task(task, 5000).unwrap_or(""), "a");
+/// ```
 fn fs_async_wait_text_task(
     task: Task[Result[String, FsError]],
     timeout_ms: Int,
@@ -1089,10 +918,14 @@ fn fs_async_wait_text_task(
     }
 }
 
-/// `fs_async_wait_bytes_task` in `std.fs`.
+/// What `async_wait_bytes` does, for a task from `spawn_read_bytes`.
 ///
-/// Waits for completion of a task-backed async filesystem bytes operation until
-/// success, failure, or timeout.
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("wait-bytes.bin", "a").is_ok());
+/// let Ok(task) = fs.spawn_read_bytes("wait-bytes.bin") else { panic("no task") };
+/// assert(fs.fs_async_wait_bytes_task(task, 5000).is_ok());
+/// ```
 fn fs_async_wait_bytes_task(
     task: Task[Result[Bytes, FsError]],
     timeout_ms: Int,
@@ -1141,7 +974,20 @@ fn fs_async_wait_bytes_task(
     }
 }
 
-/// `async_read_text_submit` in `std.fs`.
+/// Starts to read a file in another thread and returns at once. Take the text with
+/// `async_wait_text`, or with `await` in an `async fn`. An error of the file, such as `NotFound`,
+/// comes from there and not from here.
+///
+/// `Cancelled` after `async_shutdown`, and `Timeout` when too many operations run already (see
+/// `FsAsyncRuntimePressure`).
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("large.txt", "text").is_ok());
+/// let Ok(op) = fs.async_read_text_submit("large.txt") else { panic("not started") };
+/// println_str("something else, while the other thread reads");
+/// assert_eq(fs.async_wait_text(op, 5000).unwrap_or(""), "text");
+/// ```
 fn async_read_text_submit(
     path: String,
 ) -> Result[AsyncFsTextOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
@@ -1160,7 +1006,15 @@ fn async_read_text_submit(
     }
 }
 
-/// `async_write_text_submit` in `std.fs`.
+/// Starts to write a file in another thread and returns at once. `async_wait_bool` waits for the
+/// end and says how it went. The errors are those of `async_read_text_submit`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(op) = fs.async_write_text_submit("saved.txt", "text") else { panic("not started") };
+/// assert(fs.async_wait_bool(op, 5000).is_ok());
+/// assert_eq(fs.read_text("saved.txt").unwrap_or(""), "text");
+/// ```
 fn async_write_text_submit(
     path: String,
     content: String,
@@ -1180,7 +1034,15 @@ fn async_write_text_submit(
     }
 }
 
-/// `async_append_text_submit` in `std.fs`.
+/// Starts to add a text to a file in another thread and returns at once. `async_wait_bool` waits
+/// for the end and says how it went. Two operations on one file have no fixed order: wait for the
+/// first one before the second one starts. The errors are those of `async_read_text_submit`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(op) = fs.async_append_text_submit("events.log", "start\n") else { panic("not started") };
+/// assert(fs.async_wait_bool(op, 5000).is_ok());
+/// ```
 fn async_append_text_submit(
     path: String,
     content: String,
@@ -1200,7 +1062,15 @@ fn async_append_text_submit(
     }
 }
 
-/// `async_read_bytes_submit` in `std.fs`.
+/// Starts to read a file as `Bytes` in another thread and returns at once. `async_wait_bytes` waits
+/// for the bytes. The errors are those of `async_read_text_submit`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("image.bin", "RGB").is_ok());
+/// let Ok(op) = fs.async_read_bytes_submit("image.bin") else { panic("not started") };
+/// assert(fs.async_wait_bytes(op, 5000).is_ok());
+/// ```
 fn async_read_bytes_submit(
     path: String,
 ) -> Result[AsyncFsBytesOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
@@ -1219,7 +1089,16 @@ fn async_read_bytes_submit(
     }
 }
 
-/// `async_write_bytes_submit` in `std.fs`.
+/// Starts to write bytes to a file in another thread and returns at once. `async_wait_bool` waits
+/// for the end and says how it went. The errors are those of `async_read_text_submit`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let data = bytes.from_string("RGB");
+/// let Ok(op) = fs.async_write_bytes_submit("copy.bin", data) else { panic("not started") };
+/// assert(fs.async_wait_bool(op, 5000).is_ok());
+/// ```
 fn async_write_bytes_submit(
     path: String,
     content: Bytes,
@@ -1239,7 +1118,16 @@ fn async_write_bytes_submit(
     }
 }
 
-/// `async_append_bytes_submit` in `std.fs`.
+/// Starts to add bytes to a file in another thread and returns at once. `async_wait_bool` waits for
+/// the end and says how it went. The errors are those of `async_read_text_submit`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let data = bytes.from_string("RGB");
+/// let Ok(op) = fs.async_append_bytes_submit("rows.bin", data) else { panic("not started") };
+/// assert(fs.async_wait_bool(op, 5000).is_ok());
+/// ```
 fn async_append_bytes_submit(
     path: String,
     content: Bytes,
@@ -1259,7 +1147,19 @@ fn async_append_bytes_submit(
     }
 }
 
-/// `async_wait_bool` in `std.fs`.
+/// Waits for the end of a write or an append, at most `timeout_ms` milliseconds. The result is the
+/// one of the operation: `Ok(true)`, or the error that `write_text` gives.
+///
+/// `Timeout` when the time is over. The operation goes on, and a second call can wait for it again.
+/// `InvalidInput` for a negative timeout, and for an operation whose result was taken already. With
+/// a timeout of 0 it looks once and does not wait.
+///
+/// ## Example
+/// ```aic
+/// let Ok(op) = fs.async_write_text_submit("wait-bool.txt", "a") else { panic("not started") };
+/// assert(fs.async_wait_bool(op, 5000).is_ok());
+/// assert(fs.async_wait_bool(op, 5000).is_err());
+/// ```
 fn async_wait_bool(
     op: AsyncFsBoolOp,
     timeout_ms: Int,
@@ -1267,7 +1167,17 @@ fn async_wait_bool(
     fs_async_wait_bool_task(fs_async_bool_task(op), timeout_ms)
 }
 
-/// `async_wait_text` in `std.fs`.
+/// Waits for the text of a file, at most `timeout_ms` milliseconds. The errors are those of
+/// `read_text` and of `async_wait_bool`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(op) = fs.async_read_text_submit("not-there.txt") else { panic("not started") };
+/// match fs.async_wait_text(op, 5000) {
+///     Err(NotFound) => println_str("not there"),
+///     _ => panic("expected NotFound"),
+/// }
+/// ```
 fn async_wait_text(
     op: AsyncFsTextOp,
     timeout_ms: Int,
@@ -1275,7 +1185,17 @@ fn async_wait_text(
     fs_async_wait_text_task(fs_async_text_task(op), timeout_ms)
 }
 
-/// `async_wait_bytes` in `std.fs`.
+/// Waits for the bytes of a file, at most `timeout_ms` milliseconds. The errors are those of
+/// `read_bytes` and of `async_wait_bool`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// assert(fs.write_text("wait.bin", "abc").is_ok());
+/// let Ok(op) = fs.async_read_bytes_submit("wait.bin") else { panic("not started") };
+/// let data = fs.async_wait_bytes(op, 5000).unwrap_or(bytes.empty());
+/// assert_eq(bytes.byte_len(data), 3);
+/// ```
 fn async_wait_bytes(
     op: AsyncFsBytesOp,
     timeout_ms: Int,
@@ -1283,22 +1203,87 @@ fn async_wait_bytes(
     fs_async_wait_bytes_task(fs_async_bytes_task(op), timeout_ms)
 }
 
-/// `async_poll_bool` in `std.fs`.
+/// Looks whether a write or an append is at its end, and does not wait. `Ok(None())` while it runs,
+/// then one time its result. After that, the operation is over and the answer is `InvalidInput`.
+///
+/// ## Example
+/// ```aic
+/// import std.time;
+/// let Ok(op) = fs.async_write_text_submit("poll.txt", "a") else { panic("not started") };
+/// let mut done = false;
+/// while !done {
+///     match fs.async_poll_bool(op) {
+///         Ok(Some(_)) => { done = true; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("cannot write"),
+///     };
+/// }
+/// ```
 fn async_poll_bool(op: AsyncFsBoolOp) -> Result[Option[Bool], FsError] effects { concurrency } {
     fs_async_poll_bool_task(fs_async_bool_task(op))
 }
 
-/// `async_poll_text` in `std.fs`.
+/// Looks whether the text of a file is there, and does not wait. `Ok(None())` while the other
+/// thread reads, then one time the text. After that, the operation is over and the answer is
+/// `InvalidInput`.
+///
+/// ## Example
+/// ```aic
+/// import std.time;
+/// assert(fs.write_text("poll-in.txt", "a").is_ok());
+/// let Ok(op) = fs.async_read_text_submit("poll-in.txt") else { panic("not started") };
+/// let mut text = "";
+/// while text == "" {
+///     match fs.async_poll_text(op) {
+///         Ok(Some(found)) => { text = found; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("cannot read"),
+///     };
+/// }
+/// assert_eq(text, "a");
+/// ```
 fn async_poll_text(op: AsyncFsTextOp) -> Result[Option[String], FsError] effects { concurrency } {
     fs_async_poll_text_task(fs_async_text_task(op))
 }
 
-/// `async_poll_bytes` in `std.fs`.
+/// Looks whether the bytes of a file are there, and does not wait. `Ok(None())` while the other
+/// thread reads, then one time the bytes. After that, the operation is over and the answer is
+/// `InvalidInput`.
+///
+/// ## Example
+/// ```aic
+/// import std.time;
+/// assert(fs.write_text("poll-in.bin", "a").is_ok());
+/// let Ok(op) = fs.async_read_bytes_submit("poll-in.bin") else { panic("not started") };
+/// let mut done = false;
+/// while !done {
+///     match fs.async_poll_bytes(op) {
+///         Ok(Some(_)) => { done = true; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("cannot read"),
+///     };
+/// }
+/// ```
 fn async_poll_bytes(op: AsyncFsBytesOp) -> Result[Option[Bytes], FsError] effects { concurrency } {
     fs_async_poll_bytes_task(fs_async_bytes_task(op))
 }
 
-/// `async_cancel_bool` in `std.fs`.
+/// Says that nobody needs the result any more. `Ok(true)` when the operation was still running: its
+/// result is then `Cancelled`. `Ok(false)` when it was at its end already, and `InvalidInput` when
+/// its result was taken.
+///
+/// A write that has begun is not stopped, so the file can still change after this call.
+///
+/// ## Example
+/// ```aic
+/// let Ok(op) = fs.async_write_text_submit("cancel.txt", "a") else { panic("not started") };
+/// let Ok(was_running) = fs.async_cancel_bool(op) else { panic("cannot cancel") };
+/// match fs.async_wait_bool(op, 5000) {
+///     Ok(_) => assert(!was_running),
+///     Err(Cancelled) => assert(was_running),
+///     Err(_) => panic("cannot write"),
+/// }
+/// ```
 fn async_cancel_bool(op: AsyncFsBoolOp) -> Result[Bool, FsError] effects { concurrency } {
     match concurrent.cancel_value_task(fs_async_bool_task(op)) {
         Ok(cancelled) => Ok(cancelled),
@@ -1306,7 +1291,16 @@ fn async_cancel_bool(op: AsyncFsBoolOp) -> Result[Bool, FsError] effects { concu
     }
 }
 
-/// `async_cancel_text` in `std.fs`.
+/// Says that nobody needs the text any more. `Ok(true)` when the operation was still running: its
+/// result is then `Cancelled`. `Ok(false)` when it was at its end already, and `InvalidInput` when
+/// its result was taken.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("cancel-text.txt", "a").is_ok());
+/// let Ok(op) = fs.async_read_text_submit("cancel-text.txt") else { panic("not started") };
+/// assert(fs.async_cancel_text(op).is_ok());
+/// ```
 fn async_cancel_text(op: AsyncFsTextOp) -> Result[Bool, FsError] effects { concurrency } {
     match concurrent.cancel_value_task(fs_async_text_task(op)) {
         Ok(cancelled) => Ok(cancelled),
@@ -1314,7 +1308,16 @@ fn async_cancel_text(op: AsyncFsTextOp) -> Result[Bool, FsError] effects { concu
     }
 }
 
-/// `async_cancel_bytes` in `std.fs`.
+/// Says that nobody needs the bytes any more. `Ok(true)` when the operation was still running: its
+/// result is then `Cancelled`. `Ok(false)` when it was at its end already, and `InvalidInput` when
+/// its result was taken.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("cancel.bin", "a").is_ok());
+/// let Ok(op) = fs.async_read_bytes_submit("cancel.bin") else { panic("not started") };
+/// assert(fs.async_cancel_bytes(op).is_ok());
+/// ```
 fn async_cancel_bytes(op: AsyncFsBytesOp) -> Result[Bool, FsError] effects { concurrency } {
     match concurrent.cancel_value_task(fs_async_bytes_task(op)) {
         Ok(cancelled) => Ok(cancelled),
@@ -1322,7 +1325,22 @@ fn async_cancel_bytes(op: AsyncFsBytesOp) -> Result[Bool, FsError] effects { con
     }
 }
 
-/// `async_wait_many_bool` in `std.fs`.
+/// Waits for the first of several writes and appends that is at its end. `index` is its place in
+/// `ops` and `value` its result. The others go on, and a later call can wait for them: leave out
+/// the one that is over.
+///
+/// When an operation fails, its error is the result, and the call does not say which operation it
+/// was. `Timeout` when none is ready after `timeout_ms` milliseconds. `InvalidInput` for an empty
+/// list or a negative timeout.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let Ok(first) = fs.async_write_text_submit("many-1.txt", "1") else { panic("not started") };
+/// let Ok(second) = fs.async_write_text_submit("many-2.txt", "2") else { panic("not started") };
+/// let Ok(ready) = fs.async_wait_many_bool([first, second], 5000) else { panic("no result") };
+/// assert(ready.index == 0 || ready.index == 1);
+/// ```
 fn async_wait_many_bool(
     ops: Vec[AsyncFsBoolOp],
     timeout_ms: Int,
@@ -1382,7 +1400,18 @@ fn async_wait_many_bool(
     }
 }
 
-/// `async_wait_many_text` in `std.fs`.
+/// Waits for the first of several files whose text is there. `index` is its place in `ops` and
+/// `text` its content. The rest is as for `async_wait_many_bool`.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// assert(fs.write_text("many-in.txt", "text").is_ok());
+/// let Ok(first) = fs.async_read_text_submit("many-in.txt") else { panic("not started") };
+/// let Ok(second) = fs.async_read_text_submit("many-in.txt") else { panic("not started") };
+/// let Ok(ready) = fs.async_wait_many_text([first, second], 5000) else { panic("no result") };
+/// assert_eq(ready.text, "text");
+/// ```
 fn async_wait_many_text(
     ops: Vec[AsyncFsTextOp],
     timeout_ms: Int,
@@ -1442,7 +1471,19 @@ fn async_wait_many_text(
     }
 }
 
-/// `async_wait_many_bytes` in `std.fs`.
+/// Waits for the first of several files whose bytes are there. `index` is its place in `ops` and
+/// `payload` its content. The rest is as for `async_wait_many_bool`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.vec;
+/// assert(fs.write_text("many-in.bin", "abc").is_ok());
+/// let Ok(first) = fs.async_read_bytes_submit("many-in.bin") else { panic("not started") };
+/// let Ok(second) = fs.async_read_bytes_submit("many-in.bin") else { panic("not started") };
+/// let Ok(ready) = fs.async_wait_many_bytes([first, second], 5000) else { panic("no result") };
+/// assert_eq(bytes.byte_len(ready.payload), 3);
+/// ```
 fn async_wait_many_bytes(
     ops: Vec[AsyncFsBytesOp],
     timeout_ms: Int,
@@ -1502,7 +1543,14 @@ fn async_wait_many_bytes(
     }
 }
 
-/// `async_wait_any_bool` in `std.fs`.
+/// `async_wait_many_bool` for two operations. The index is 0 for `op1` and 1 for `op2`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(first) = fs.async_write_text_submit("any-1.txt", "1") else { panic("not started") };
+/// let Ok(second) = fs.async_write_text_submit("any-2.txt", "2") else { panic("not started") };
+/// assert(fs.async_wait_any_bool(first, second, 5000).is_ok());
+/// ```
 fn async_wait_any_bool(
     op1: AsyncFsBoolOp,
     op2: AsyncFsBoolOp,
@@ -1512,7 +1560,16 @@ fn async_wait_any_bool(
     async_wait_many_bool(ops, timeout_ms)
 }
 
-/// `async_wait_any_text` in `std.fs`.
+/// `async_wait_many_text` for two operations. The index is 0 for `op1` and 1 for `op2`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("any-in.txt", "text").is_ok());
+/// let Ok(first) = fs.async_read_text_submit("any-in.txt") else { panic("not started") };
+/// let Ok(second) = fs.async_read_text_submit("any-in.txt") else { panic("not started") };
+/// let Ok(ready) = fs.async_wait_any_text(first, second, 5000) else { panic("no result") };
+/// assert_eq(ready.text, "text");
+/// ```
 fn async_wait_any_text(
     op1: AsyncFsTextOp,
     op2: AsyncFsTextOp,
@@ -1522,7 +1579,15 @@ fn async_wait_any_text(
     async_wait_many_text(ops, timeout_ms)
 }
 
-/// `async_wait_any_bytes` in `std.fs`.
+/// `async_wait_many_bytes` for two operations. The index is 0 for `op1` and 1 for `op2`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("any-in.bin", "abc").is_ok());
+/// let Ok(first) = fs.async_read_bytes_submit("any-in.bin") else { panic("not started") };
+/// let Ok(second) = fs.async_read_bytes_submit("any-in.bin") else { panic("not started") };
+/// assert(fs.async_wait_any_bytes(first, second, 5000).is_ok());
+/// ```
 fn async_wait_any_bytes(
     op1: AsyncFsBytesOp,
     op2: AsyncFsBytesOp,
@@ -1532,17 +1597,44 @@ fn async_wait_any_bytes(
     async_wait_many_bytes(ops, timeout_ms)
 }
 
-/// `async_shutdown` in `std.fs`.
+/// Ends the async operations of this module for the rest of the program: each later submit gives
+/// `Cancelled`. Operations that run already go on to their end. It always returns `Ok(true)`, and
+/// there is no way back.
+///
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// import std.time;
+/// assert(fs.async_shutdown().is_ok());
+/// match fs.async_read_text("late.txt", 1000) {
+///     Err(Cancelled) => println_str("no new work"),
+///     _ => panic("expected Cancelled"),
+/// }
+/// ```
 fn async_shutdown() -> Result[Bool, FsError] effects { concurrency } capabilities { concurrency } {
     aic_fs_async_shutdown_intrinsic()
 }
 
-/// `async_runtime_pressure` in `std.fs`.
+/// How many async operations run now, and how many can run at the same time. It never fails.
+///
+/// ## Example
+/// ```aic
+/// let Ok(pressure) = fs.async_runtime_pressure() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
+/// ```
 fn async_runtime_pressure() -> Result[FsAsyncRuntimePressure, FsError] effects { concurrency } capabilities { concurrency } {
     aic_fs_async_pressure_intrinsic()
 }
 
-/// `async_read_text` in `std.fs`.
+/// Reads a file in another thread and waits for the text, at most `timeout_ms` milliseconds. So a
+/// slow disk cannot stop the program for longer. The errors are those of `async_read_text_submit`
+/// and `async_wait_text`. After a `Timeout`, the other thread goes on, and nobody sees its result.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("slow.txt", "text").is_ok());
+/// assert_eq(fs.async_read_text("slow.txt", 5000).unwrap_or(""), "text");
+/// ```
 fn async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_read_text_submit(path) {
         Ok(op) => async_wait_text(op, timeout_ms),
@@ -1550,7 +1642,14 @@ fn async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] eff
     }
 }
 
-/// `async_write_text` in `std.fs`.
+/// Writes a file in another thread and waits for the end, at most `timeout_ms` milliseconds. After
+/// a `Timeout`, the other thread goes on, so the file can still change. The other errors are those
+/// of `async_write_text_submit` and `write_text`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.async_write_text("slow-out.txt", "text", 5000).is_ok());
+/// ```
 fn async_write_text(
     path: String,
     content: String,
@@ -1562,7 +1661,14 @@ fn async_write_text(
     }
 }
 
-/// `async_append_text` in `std.fs`.
+/// Adds a text to a file in another thread and waits for the end, at most `timeout_ms`
+/// milliseconds. After a `Timeout`, the other thread goes on, so do not simply try again: the text
+/// could be there twice.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.async_append_text("slow.log", "start\n", 5000).is_ok());
+/// ```
 fn async_append_text(
     path: String,
     content: String,
@@ -1574,7 +1680,14 @@ fn async_append_text(
     }
 }
 
-/// `async_read_bytes` in `std.fs`.
+/// Reads a file as `Bytes` in another thread and waits for them, at most `timeout_ms` milliseconds.
+/// The rest is as for `async_read_text`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("slow.bin", "abc").is_ok());
+/// assert(fs.async_read_bytes("slow.bin", 5000).is_ok());
+/// ```
 fn async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_read_bytes_submit(path) {
         Ok(op) => async_wait_bytes(op, timeout_ms),
@@ -1582,7 +1695,14 @@ fn async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] eff
     }
 }
 
-/// `async_write_bytes` in `std.fs`.
+/// Writes bytes to a file in another thread and waits for the end, at most `timeout_ms`
+/// milliseconds. The rest is as for `async_write_text`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// assert(fs.async_write_bytes("slow-out.bin", bytes.from_string("abc"), 5000).is_ok());
+/// ```
 fn async_write_bytes(
     path: String,
     content: Bytes,
@@ -1594,7 +1714,14 @@ fn async_write_bytes(
     }
 }
 
-/// `async_append_bytes` in `std.fs`.
+/// Adds bytes to a file in another thread and waits for the end, at most `timeout_ms` milliseconds.
+/// The rest is as for `async_append_text`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// assert(fs.async_append_bytes("slow-parts.bin", bytes.from_string("abc"), 5000).is_ok());
+/// ```
 fn async_append_bytes(
     path: String,
     content: Bytes,
@@ -1606,211 +1733,215 @@ fn async_append_bytes(
     }
 }
 
-/// `open_read` in `std.fs`.
+/// Opens a file to read it line by line with `file_read_line`. `NotFound` when there is no such
+/// file. The file is closed when the owner of the handle goes away.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `open_read` with module-specific arguments.
+/// assert(fs.write_text("two-lines.txt", "one\ntwo\n").is_ok());
+/// let Ok(file) = fs.open_read("two-lines.txt") else { panic("no file") };
+/// while let Ok(Some(line)) = fs.file_read_line(file) {
+///     println_str(line);
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_read_intrinsic(path)
 }
 
-/// `open_write` in `std.fs`.
+/// Opens a file to write it piece by piece with `file_write_str`. A missing file is made, and a
+/// file that is there is empty after this call.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `open_write` with module-specific arguments.
+/// import std.vec;
+/// let Ok(file) = fs.open_write("table.csv") else { panic("no file") };
+/// for number in [1, 2, 3] {
+///     assert(fs.file_write_str(file, f"{number},{number * number}\n").is_ok());
+/// }
+/// assert(fs.file_close(file).is_ok());
+/// assert_eq(fs.read_text("table.csv").unwrap_or(""), "1,1\n2,4\n3,9\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_write_intrinsic(path)
 }
 
-/// `open_append` in `std.fs`.
+/// Opens a file to add to its end with `file_write_str`. A missing file is made.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `open_append` with module-specific arguments.
+/// let Ok(log) = fs.open_append("server.log") else { panic("no file") };
+/// assert(fs.file_write_str(log, "start\n").is_ok());
+/// assert(fs.file_write_str(log, "stop\n").is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_append_intrinsic(path)
 }
 
-/// `file_read_line` in `std.fs`.
+/// The next line of an open file, without its end. A line ends with `\n`, `\r\n` or `\r`, or with
+/// the end of the file. `Ok(None())` when there are no more lines, so an empty line is
+/// `Ok(Some(""))`.
+///
+/// `InvalidInput` for a file that is closed. A line has no longest length: the memory grows with
+/// it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `file_read_line` with module-specific arguments.
+/// assert(fs.write_text("lines.txt", "one\n\nthree").is_ok());
+/// let Ok(file) = fs.open_read("lines.txt") else { panic("no file") };
+/// let mut count = 0;
+/// while let Ok(Some(_)) = fs.file_read_line(file) {
+///     count += 1;
+/// }
+/// assert_eq(count, 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs } {
     aic_fs_file_read_line_intrinsic(file)
 }
 
-/// `file_write_str` in `std.fs`.
+/// Writes a text to an open file and returns `Ok(true)`. It adds no line end. The text goes to the
+/// system at once, so another program can see it after this call.
+///
+/// `InvalidInput` for a file that is closed. For a file from `open_read`, it is an error.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `file_write_str` with module-specific arguments.
+/// let Ok(file) = fs.open_write("pieces.txt") else { panic("no file") };
+/// assert(fs.file_write_str(file, "one ").is_ok());
+/// assert(fs.file_write_str(file, "two").is_ok());
+/// assert_eq(fs.read_text("pieces.txt").unwrap_or(""), "one two");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs } {
     aic_fs_file_write_str_intrinsic(file, content)
 }
 
-/// `file_close` in `std.fs`.
+/// Closes a file before its owner goes away, and returns `Ok(true)`. It also says when the last
+/// data could not be written.
+///
+/// The call uses `file` up: a later use is the error `E1277`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `file_close` with module-specific arguments.
+/// let Ok(file) = fs.open_write("closed.txt") else { panic("no file") };
+/// assert(fs.file_write_str(file, "done").is_ok());
+/// assert(fs.file_close(file).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
     aic_fs_file_close_intrinsic(file)
 }
 
-/// `mkdir` in `std.fs`.
+/// Makes a directory and returns `Ok(true)`. The directory around it must be there, else
+/// `NotFound`. `AlreadyExists` when something has this name.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `mkdir` with module-specific arguments.
+/// assert(fs.mkdir("photos").is_ok());
+/// assert(fs.mkdir("photos").is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_mkdir_intrinsic(path)
 }
 
-/// `mkdir_all` in `std.fs`.
+/// Makes a directory and all directories on the way to it that are missing, and returns `Ok(true)`.
+/// A directory that is there already is fine. A file in its place is an error.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `mkdir_all` with module-specific arguments.
+/// assert(fs.mkdir_all("music/2026/live").is_ok());
+/// assert(fs.mkdir_all("music/2026/live").is_ok());
+/// assert(fs.exists("music/2026"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_mkdir_all_intrinsic(path)
 }
 
-/// `rmdir` in `std.fs`.
+/// Deletes an empty directory and returns `Ok(true)`. `Io` for a directory that is not empty and
+/// for a file, and `NotFound` when nothing is there.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `rmdir` with module-specific arguments.
+/// assert(fs.mkdir_all("full/inner").is_ok());
+/// assert(fs.rmdir("full").is_err());
+/// assert(fs.rmdir("full/inner").is_ok());
+/// assert(fs.rmdir("full").is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_rmdir_intrinsic(path)
 }
 
-/// `list_dir` in `std.fs`.
+/// The names of the files and directories in the directory `path`, without `.` and `..`, in no
+/// fixed order. The names do not contain `path`. `walk_dir` also goes into the directories below.
+///
+/// `NotFound` when there is no such directory, and `Io` for a file.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `list_dir` with module-specific arguments.
+/// import std.vec;
+/// assert(fs.mkdir("box").is_ok());
+/// assert(fs.write_text("box/a.txt", "").is_ok());
+/// let names = fs.list_dir("box").unwrap_or([]);
+/// assert(names == ["a.txt"]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs } {
     aic_fs_list_dir_intrinsic(path)
 }
 
-/// On Windows, creating symbolic links may require elevated privileges and can return
-/// PermissionDenied/Io when the OS denies the operation.
+/// Makes a symbolic link `link_path` that points to `target_path`, and returns `Ok(true)`. The
+/// target does not have to exist. A relative target starts at the directory of the link and not at
+/// the one of the program. `AlreadyExists` when something has the name of the link.
+///
+/// On Windows, it can need more rights, and the result is then `PermissionDenied` or `Io`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.write_text("version-2.txt", "two").is_ok());
+/// assert(fs.create_symlink("version-2.txt", "current.txt").is_ok());
+/// assert_eq(fs.read_text("current.txt").unwrap_or(""), "two");
+/// ```
 fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_create_symlink_intrinsic(target_path, link_path)
 }
 
-/// On Windows, read_symlink is currently unsupported and returns Io.
+/// The path that a symbolic link points to, as it is in the link. `InvalidInput` when `path` is no
+/// link, and `NotFound` when nothing is there. On Windows it is always `Io`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.create_symlink("target.txt", "link.txt").is_ok());
+/// assert_eq(fs.read_symlink("link.txt").unwrap_or(""), "target.txt");
+/// ```
 fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_read_symlink_intrinsic(path)
 }
 
-/// `set_readonly` in `std.fs`.
+/// Takes away the right to write to a file with `true`, for all users, or gives it back to the
+/// owner with `false`. It returns `Ok(true)`. Other rights stay. The administrator of a system can
+/// write all the same.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `set_readonly` with module-specific arguments.
+/// assert(fs.write_text("fixed.txt", "a").is_ok());
+/// assert(fs.set_readonly("fixed.txt", true).is_ok());
+/// assert(fs.set_readonly("fixed.txt", false).is_ok());
+/// assert(fs.write_text("fixed.txt", "b").is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_set_readonly_intrinsic(path, readonly)
 }
 
-/// Opens the directory `path`. The result works without `capabilities { fs }`.
+/// Opens the directory `path` as a `Dir`, which works without `capabilities { fs }`. This function
+/// needs the capability, because any path is possible.
 ///
-/// Returns `Err(Io())` on a system that cannot keep names below a directory: Windows, Linux
-/// before 5.6 and old versions of macOS.
+/// `NotFound` when there is no such directory, `PermissionDenied`, and `Io` for a file. Also `Io`
+/// on a system that cannot keep names below a directory: Windows, Linux before 5.6 and old versions
+/// of macOS.
 ///
 /// ## Example
 /// ```aic
-/// fn load() -> Result[String, FsError] effects { fs } capabilities { fs } {
-///     let data = fs.open_dir("data")?;
-///     load_config(data.read_only()?)
-/// }
+/// assert(fs.mkdir("data").is_ok());
+/// let Ok(data) = fs.open_dir("data") else { panic("no directory") };
+/// assert(data.write_text("app.conf", "port=80").is_ok());
+/// assert_eq(fs.read_text("data/app.conf").unwrap_or(""), "port=80");
 /// ```
-///
-/// ## Effects
-/// `fs`, with the capability, because any path is possible.
-///
-/// ## Errors
-/// `NotFound`, `PermissionDenied`, or `Io` for a file that is no directory.
 fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs } {
     match aic_fs_dir_open_intrinsic(path) {
         Ok(handle) => Ok(Dir { handle: handle }),
@@ -1818,29 +1949,22 @@ fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { 
     }
 }
 
-/// Makes a new, empty directory for temporary files.
+/// Makes a new, empty directory for temporary files. It needs no capability, because it can reach
+/// only what the program puts into it.
 ///
-/// It needs no capability, because it can reach only what the program puts into it. The
-/// directory and all that is in it go away with the value that this function returns, also
-/// after a panic. After `env.exit` or a crash the directory can stay. It works in `aic test`
-/// too, where other files are refused.
+/// The directory and all that is in it go away with the value that this function returns, also
+/// after a panic. After `env.exit` or a crash the directory can stay. It works in `aic test` too,
+/// where other files are refused.
+///
+/// It fails with the error of the system when there can be no directory in the one for temporary
+/// files (`TMPDIR`, or `/tmp`).
 ///
 /// ## Example
 /// ```aic
-/// #[test]
-/// fn a_note_is_saved() -> () effects { fs, panic } {
-///     let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
-///     assert(save(dir, "hello").is_ok());
-///     assert(dir.exists("notes.txt"));
-/// }
+/// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+/// assert(dir.write_text("notes.txt", "hello").is_ok());
+/// assert(dir.exists("notes.txt"));
 /// ```
-///
-/// ## Effects
-/// `fs`, without the capability.
-///
-/// ## Errors
-/// The error of the system when it cannot make a directory in the one for temporary files
-/// (`TMPDIR`, or `/tmp`).
 fn scratch_dir() -> Result[Dir, FsError] effects { fs } {
     match aic_fs_dir_scratch_intrinsic() {
         Ok(handle) => Ok(Dir { handle: handle }),
@@ -1851,9 +1975,17 @@ fn scratch_dir() -> Result[Dir, FsError] effects { fs } {
 /// What a program can do in a `Dir`.
 impl Dir {
     /// Opens the directory `name` as a `Dir` of its own. `subdir(".")` gives this directory again.
-    ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
     /// for an empty name.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.create_dir("logs").is_ok());
+    /// let Ok(logs) = dir.subdir("logs") else { panic("no logs") };
+    /// assert(logs.write_text("today.log", "start").is_ok());
+    /// assert(dir.exists("logs/today.log"));
+    /// ```
     fn subdir(self, name: String) -> Result[Dir, FsError] effects { fs } {
         match aic_fs_dir_subdir_intrinsic(self.handle, name) {
             Ok(handle) => Ok(Dir { handle: handle }),
@@ -1862,9 +1994,16 @@ impl Dir {
     }
 
     /// The same directory without the methods that write. The new value has its own open directory,
-    /// so both can be used, and `Err(Io())` says that too many files are open.
+    /// so both can be used, and `Err(Io())` says that too many files are open. The directory of
+    /// `scratch_dir` still goes away with the first value.
     ///
-    /// The directory of `scratch_dir` still goes away with the first value.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("app.conf", "port=80").is_ok());
+    /// let Ok(view) = dir.read_only() else { panic("no view") };
+    /// assert_eq(view.read_text("app.conf").unwrap_or(""), "port=80");
+    /// ```
     fn read_only(self) -> Result[ReadDir, FsError] effects { fs } {
         match aic_fs_dir_share_intrinsic(self.handle) {
             Ok(handle) => Ok(ReadDir { handle: handle }),
@@ -1872,74 +2011,137 @@ impl Dir {
         }
     }
 
-    /// Reads the file `name` as text.
+    /// Reads the file `name` as text. `NotFound`, `PermissionDenied` for a name that leads out of
+    /// the directory, `InvalidInput` for an empty name.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "hello").is_ok());
+    /// assert_eq(dir.read_text("a.txt").unwrap_or(""), "hello");
+    /// match dir.read_text("../secret.txt") {
+    ///     Err(PermissionDenied) => println_str("refused"),
+    ///     _ => panic("expected PermissionDenied"),
+    /// }
+    /// ```
     fn read_text(self, name: String) -> Result[String, FsError] effects { fs } {
         aic_fs_dir_read_text_intrinsic(self.handle, name)
     }
 
-    /// Opens the file `name` for reading, for `fs.file_read_line`.
+    /// Opens the file `name` for reading, for `fs.file_read_line`. The errors are those of
+    /// `read_text`.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "one\ntwo\n").is_ok());
+    /// let Ok(file) = dir.open_read("a.txt") else { panic("no file") };
+    /// let Ok(Some(line)) = fs.file_read_line(file) else { panic("no line") };
+    /// assert_eq(line, "one");
+    /// ```
     fn open_read(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
         aic_fs_dir_open_read_intrinsic(self.handle, name)
     }
 
     /// Whether there is a file or a directory `name`. A name that leads out of the directory gives
     /// `false`, whether there is something or not.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(!dir.exists("a.txt"));
+    /// assert(dir.write_text("a.txt", "").is_ok());
+    /// assert(dir.exists("a.txt"));
+    /// ```
     fn exists(self, name: String) -> Bool effects { fs } {
         aic_fs_dir_exists_intrinsic(self.handle, name)
     }
 
     /// The names in the directory `name`, in no fixed order. `list(".")` shows this directory.
-    ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
     /// for an empty name.
+    ///
+    /// ## Example
+    /// ```aic
+    /// import std.vec;
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "").is_ok());
+    /// assert(dir.list(".").unwrap_or([]) == ["a.txt"]);
+    /// ```
     fn list(self, name: String) -> Result[Vec[String], FsError] effects { fs } {
         aic_fs_dir_list_intrinsic(self.handle, name)
     }
 
-    /// Writes the file `name`. A file that is there gets the new content.
+    /// Writes the file `name` and returns `Ok(true)`. A file that is there gets the new content.
+    /// `NotFound` when a directory in the name is missing, `PermissionDenied` for a name that leads
+    /// out of the directory, `InvalidInput` for an empty name.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "old").is_ok());
+    /// assert(dir.write_text("a.txt", "new").is_ok());
+    /// assert_eq(dir.read_text("a.txt").unwrap_or(""), "new");
+    /// ```
     fn write_text(self, name: String, content: String) -> Result[Bool, FsError] effects { fs } {
         aic_fs_dir_write_text_intrinsic(self.handle, name, content)
     }
 
-    /// Adds to the end of the file `name`, and makes it when it is not there.
+    /// Adds to the end of the file `name` and returns `Ok(true)`. A missing file is made. The
+    /// errors are those of `write_text`.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.append_text("a.log", "start\n").is_ok());
+    /// assert(dir.append_text("a.log", "stop\n").is_ok());
+    /// assert_eq(dir.read_text("a.log").unwrap_or(""), "start\nstop\n");
+    /// ```
     fn append_text(self, name: String, content: String) -> Result[Bool, FsError] effects { fs } {
         aic_fs_dir_append_text_intrinsic(self.handle, name, content)
     }
 
-    /// Opens the file `name` for writing, for `fs.file_write_str`. The file is empty then.
+    /// Opens the file `name` for writing, for `fs.file_write_str`. The file is empty then. The
+    /// errors are those of `write_text`.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// let Ok(file) = dir.open_write("a.txt") else { panic("no file") };
+    /// assert(fs.file_write_str(file, "one").is_ok());
+    /// assert_eq(dir.read_text("a.txt").unwrap_or(""), "one");
+    /// ```
     fn open_write(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
         aic_fs_dir_open_write_intrinsic(self.handle, name)
     }
 
-    /// Makes the directory `name`. The directory around it must be there.
-    ///
-    /// Errors: `AlreadyExists`, `NotFound`, `PermissionDenied` for a name that leads out of the
+    /// Makes the directory `name` and returns `Ok(true)`. The directory around it must be there,
+    /// else `NotFound`. `AlreadyExists`, `PermissionDenied` for a name that leads out of the
     /// directory, `InvalidInput` for an empty name or one that ends with `.` or `..`.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.create_dir("logs").is_ok());
+    /// assert(dir.create_dir("logs/old").is_ok());
+    /// assert(dir.exists("logs/old"));
+    /// ```
     fn create_dir(self, name: String) -> Result[Bool, FsError] effects { fs } {
         aic_fs_dir_create_intrinsic(self.handle, name)
     }
 
-    /// Deletes the file, the link or the empty directory `name`. For a link, the link goes away and
-    /// not its target.
+    /// Deletes the file, the link or the empty directory `name` and returns `Ok(true)`. For a link,
+    /// the link goes away and not its target. `NotFound`, `PermissionDenied` for a name that leads
+    /// out of the directory, `InvalidInput` for an empty name or one that ends with `.` or `..`,
+    /// and `Io` for a directory that is not empty.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory,
-    /// `InvalidInput` for an empty name or one that ends with `.` or `..`, and `Io` for a directory
-    /// that is not empty.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "").is_ok());
+    /// assert(dir.delete("a.txt").is_ok());
+    /// assert(!dir.exists("a.txt"));
+    /// ```
     fn delete(self, name: String) -> Result[Bool, FsError] effects { fs } {
         aic_fs_dir_delete_intrinsic(self.handle, name)
     }
@@ -1947,10 +2149,18 @@ impl Dir {
 
 /// What a program can do in a `ReadDir`.
 impl ReadDir {
-    /// Opens the directory `name` as a `ReadDir` of its own. `subdir(".")` gives this directory again.
+    /// Opens the directory `name` as a `ReadDir` of its own. `subdir(".")` gives this directory
+    /// again. `NotFound`, `PermissionDenied` for a name that leads out of the directory,
+    /// `InvalidInput` for an empty name.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.create_dir("logs").is_ok());
+    /// let Ok(view) = dir.read_only() else { panic("no view") };
+    /// let Ok(logs) = view.subdir("logs") else { panic("no logs") };
+    /// assert(!logs.exists("today.log"));
+    /// ```
     fn subdir(self, name: String) -> Result[ReadDir, FsError] effects { fs } {
         match aic_fs_dir_subdir_intrinsic(self.handle, name) {
             Ok(handle) => Ok(ReadDir { handle: handle }),
@@ -1958,32 +2168,61 @@ impl ReadDir {
         }
     }
 
-    /// Reads the file `name` as text.
+    /// Reads the file `name` as text. `NotFound`, `PermissionDenied` for a name that leads out of
+    /// the directory, `InvalidInput` for an empty name.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "hello").is_ok());
+    /// let Ok(view) = dir.read_only() else { panic("no view") };
+    /// assert_eq(view.read_text("a.txt").unwrap_or(""), "hello");
+    /// ```
     fn read_text(self, name: String) -> Result[String, FsError] effects { fs } {
         aic_fs_dir_read_text_intrinsic(self.handle, name)
     }
 
-    /// Opens the file `name` for reading, for `fs.file_read_line`.
+    /// Opens the file `name` for reading, for `fs.file_read_line`. The errors are those of
+    /// `read_text`.
     ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
-    /// for an empty name.
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "one\n").is_ok());
+    /// let Ok(view) = dir.read_only() else { panic("no view") };
+    /// let Ok(file) = view.open_read("a.txt") else { panic("no file") };
+    /// assert(fs.file_read_line(file).is_ok());
+    /// ```
     fn open_read(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
         aic_fs_dir_open_read_intrinsic(self.handle, name)
     }
 
     /// Whether there is a file or a directory `name`. A name that leads out of the directory gives
     /// `false`, whether there is something or not.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// let Ok(view) = dir.read_only() else { panic("no view") };
+    /// assert(view.exists("."));
+    /// assert(!view.exists("a.txt"));
+    /// ```
     fn exists(self, name: String) -> Bool effects { fs } {
         aic_fs_dir_exists_intrinsic(self.handle, name)
     }
 
     /// The names in the directory `name`, in no fixed order. `list(".")` shows this directory.
-    ///
-    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
     /// for an empty name.
+    ///
+    /// ## Example
+    /// ```aic
+    /// import std.vec;
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.write_text("a.txt", "").is_ok());
+    /// let Ok(view) = dir.read_only() else { panic("no view") };
+    /// assert(view.list(".").unwrap_or([]) == ["a.txt"]);
+    /// ```
     fn list(self, name: String) -> Result[Vec[String], FsError] effects { fs } {
         aic_fs_dir_list_intrinsic(self.handle, name)
     }

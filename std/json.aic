@@ -1,66 +1,68 @@
-/// The `std.json` module provides standard-library `json` APIs.
+/// JSON: reads and writes values of the program, and works with JSON whose form is not known.
+///
+/// - `encode` and `decode_with` go from a value of any type to JSON and back. This is the usual
+///   way.
+/// - `parse`, `object_get`, `array_items` and the functions with `decode_` go through a JSON step
+///   by step.
+/// - `object_set`, `array_of` and the functions with `encode_` put one together.
+///
+/// The forms of the types and the errors are in `docs/reference/json.md`. A text can have at most
+/// 16 MiB (`AIC_RT_LIMIT_JSON_BYTES`) and 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`): a longer or
+/// deeper one is `InvalidInput`.
 ///
 /// ## Example
 /// ```aic
-/// import std.json;
+/// let Ok(settings) = json.parse("{\"host\": \"localhost\", \"port\": 80}") else { panic("no JSON") };
+/// let Ok(Some(port)) = json.object_get(settings, "port") else { panic("no port") };
+/// assert_eq(json.decode_int(port).unwrap_or(0), 80);
 /// ```
 module std.json;
 
 import std.result;
 import std.vec;
 
-/// `JsonError` is a `enum` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Use `JsonError` through `std.json` APIs.
-/// ```
+/// Why a function of this module failed.
 enum JsonError {
-    /// `InvalidJson` enum variant.
+    /// The text is no JSON, or there is something after the JSON.
     InvalidJson,
-    /// `InvalidType` enum variant.
+    /// The JSON has another kind, for example a string in the place of a number.
     InvalidType,
-    /// `MissingField` enum variant.
+    /// A field of the struct is not in the object, or the `tag` or the `value` of an enum.
     MissingField,
-    /// `InvalidNumber` enum variant.
+    /// The number is wrong, does not fit into the type, or is infinite or not a number.
     InvalidNumber,
-    /// `InvalidString` enum variant.
+    /// The string has a wrong escape, a control character or bytes that are no UTF-8.
     InvalidString,
-    /// `InvalidInput` enum variant.
+    /// A key is in an object twice, a rule of the type is false, or the JSON is too long or too
+    /// deep.
     InvalidInput,
-    /// `Internal` enum variant.
+    /// An error in the runtime. It is not expected.
     Internal,
-    /// The tag of an enum names no variant. The text has the name and the variants, as in
-    /// `unknown variant 'Cirle', expected 'Circle' or 'Square'`.
+    /// The tag of an enum names no variant. The text has the name and the variants, as in `unknown
+    /// variant 'Cirle', expected 'Circle' or 'Square'`.
     UnknownVariant(String),
 }
 
-/// `JsonKind` is a `enum` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Use `JsonKind` through `std.json` APIs.
-/// ```
+/// Which of the six kinds a JSON value has. `kind` returns it.
 enum JsonKind {
-    /// `NullValue` enum variant.
+    /// `null`
     NullValue,
-    /// `BoolValue` enum variant.
+    /// `true` or `false`
     BoolValue,
-    /// `NumberValue` enum variant.
+    /// A number, with or without a fraction.
     NumberValue,
-    /// `StringValue` enum variant.
+    /// A string in quotes.
     StringValue,
-    /// `ArrayValue` enum variant.
+    /// A list in `[` and `]`.
     ArrayValue,
-    /// `ObjectValue` enum variant.
+    /// Keys with values in `{` and `}`.
     ObjectValue,
 }
 
 /// How JSON shows a type. `encode` uses an `impl` for the type and for each part of a value.
-///
-/// Numbers, `Bool`, `Char`, `String`, `()` and `JsonValue` have the trait, and so do `Vec`, `Option`,
-/// `Result`, tuples, `Box` and `Map[String, V]` when their parts have it. `#[derive(Serialize)]`
-/// gives a struct or an enum the form of its parts:
+/// Numbers, `Bool`, `Char`, `String`, `()` and `JsonValue` have the trait, and so do `Vec`,
+/// `Option`, `Result`, tuples, `Box` and `Map[String, V]` when their parts have it.
+/// `#[derive(Serialize)]` gives a struct or an enum the form of its parts:
 ///
 /// - a struct is an object with its fields, sorted by name;
 /// - an enum is `{"tag":"Name","value":..}`; a variant without a value has `encode_null()` there;
@@ -68,28 +70,17 @@ enum JsonKind {
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
-///
 /// struct Celsius { degrees: Float }
-///
 /// impl Serialize[Celsius] {
 ///     fn to_json(self: Celsius) -> Result[JsonValue, JsonError] {
-///         Ok(encode_float(self.degrees))
+///         Ok(json.encode_float(self.degrees))
 ///     }
 /// }
-///
 /// #[derive(Serialize)]
 /// struct Reading { place: String, value: Celsius }
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     let reading = Reading { place: "roof", value: Celsius { degrees: 21.5 } };
-///     match reading.to_json() {
-///         Ok(json) => println_str(json.raw),
-///         Err(_) => (),
-///     };
-///     0
-/// }
+/// let reading = Reading { place: "roof", value: Celsius { degrees: 21.5 } };
+/// let Ok(text) = reading.to_json() else { panic("no JSON") };
+/// assert_eq(text.raw, "{\"place\":\"roof\",\"value\":21.5}");
 /// ```
 trait Serialize[T] {
     /// The value as JSON.
@@ -97,32 +88,21 @@ trait Serialize[T] {
 }
 
 /// How to read a type from JSON. `decode_with` uses an `impl` for the type and for each part of it.
-///
 /// The same types as for `Serialize` have the trait. `#[derive(Deserialize)]` reads the form that a
 /// derived `Serialize` writes. An `impl` for a type is there for both traits or for none of them.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
-///
 /// #[derive(Serialize, Deserialize, Eq)]
 /// enum Shape { Dot, Circle(Int) }
-///
 /// fn load(text: String) -> Result[Shape, JsonError] {
-///     Shape::from_json(parse(text)?)
+///     Shape::from_json(json.parse(text)?)
 /// }
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     match load("{\"tag\": \"Circle\", \"value\": 3}") {
-///         Ok(shape) => println_bool(shape == Circle(3)),
-///         Err(_) => (),
-///     };
-///     match load("{\"tag\": \"Cirle\", \"value\": 3}") {
-///         Err(UnknownVariant(text)) => println_str(text),
-///         _ => (),
-///     };
-///     0
+/// let Ok(shape) = load("{\"tag\": \"Circle\", \"value\": 3}") else { panic("no shape") };
+/// assert(shape == Circle(3));
+/// match load("{\"tag\": \"Cirle\", \"value\": 3}") {
+///     Err(UnknownVariant(text)) => println_str(text),
+///     _ => panic("expected UnknownVariant"),
 /// }
 /// ```
 trait Deserialize[T] {
@@ -130,578 +110,281 @@ trait Deserialize[T] {
     fn from_json(value: JsonValue) -> Result[T, JsonError];
 }
 
-/// `JsonValue` is a `struct` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Use `JsonValue` through `std.json` APIs.
-/// ```
+/// A JSON value of any kind. `raw` is its text and `kind` its kind. A program gets one from the
+/// functions of this module and does not build it itself.
 struct JsonValue {
     raw: String,
     kind: JsonKind,
 }
 
-/// `aic_json_parse_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_parse_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `parse`.
 intrinsic fn aic_json_parse_intrinsic(text: String) -> Result[JsonValue, JsonError];
 
-/// `aic_json_stringify_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_stringify_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `stringify`.
 intrinsic fn aic_json_stringify_intrinsic(value: JsonValue) -> Result[String, JsonError];
 
-/// `aic_json_encode_int_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_encode_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `encode_int`.
 intrinsic fn aic_json_encode_int_intrinsic(value: Int) -> JsonValue;
 
-/// `aic_json_encode_float_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_encode_float_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `encode_float`.
 intrinsic fn aic_json_encode_float_intrinsic(value: Float) -> JsonValue;
 
-/// `aic_json_encode_bool_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_encode_bool_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `encode_bool`.
 intrinsic fn aic_json_encode_bool_intrinsic(value: Bool) -> JsonValue;
 
-/// `aic_json_encode_string_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_encode_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `encode_string`.
 intrinsic fn aic_json_encode_string_intrinsic(value: String) -> JsonValue;
 
-/// `aic_json_encode_null_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_encode_null_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `encode_null`.
 intrinsic fn aic_json_encode_null_intrinsic() -> JsonValue;
 
-/// `aic_json_decode_int_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_decode_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `decode_int`.
 intrinsic fn aic_json_decode_int_intrinsic(value: JsonValue) -> Result[Int, JsonError];
 
-/// `aic_json_decode_float_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_decode_float_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `decode_float`.
 intrinsic fn aic_json_decode_float_intrinsic(value: JsonValue) -> Result[Float, JsonError];
 
-/// `aic_json_decode_bool_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_decode_bool_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `decode_bool`.
 intrinsic fn aic_json_decode_bool_intrinsic(value: JsonValue) -> Result[Bool, JsonError];
 
-/// `aic_json_decode_string_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_decode_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `decode_string`.
 intrinsic fn aic_json_decode_string_intrinsic(value: JsonValue) -> Result[String, JsonError];
 
-/// `aic_json_object_empty_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_object_empty_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `object_empty`.
 intrinsic fn aic_json_object_empty_intrinsic() -> JsonValue;
 
-/// `aic_json_object_set_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_object_set_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `object_set`.
 intrinsic fn aic_json_object_set_intrinsic(object: JsonValue, key: String, value: JsonValue) -> Result[JsonValue, JsonError];
 
-/// `aic_json_object_get_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_object_get_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `object_get`.
 intrinsic fn aic_json_object_get_intrinsic(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError];
 
-/// `aic_json_object_keys_intrinsic` in `std.json`: the runtime part of `object_keys`.
-///
-/// ## Example
-/// ```aic
-/// // Call `object_keys` instead.
-/// ```
-///
-/// ## Errors
-/// See `object_keys`.
+/// The runtime part of `object_keys`.
 intrinsic fn aic_json_object_keys_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
 
-/// `aic_json_object_value_texts_intrinsic` in `std.json`: the runtime part of `object_values`.
-///
-/// ## Example
-/// ```aic
-/// // Call `object_values` instead.
-/// ```
-///
-/// ## Errors
-/// See `object_values`.
+/// The runtime part of `object_values`.
 intrinsic fn aic_json_object_value_texts_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
 
-/// `aic_json_kind_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_kind_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `kind`.
 intrinsic fn aic_json_kind_intrinsic(value: JsonValue) -> JsonKind;
 
-/// `aic_json_serde_encode_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_serde_encode_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `encode`.
 intrinsic fn aic_json_serde_encode_intrinsic[T](value: T) -> Result[JsonValue, JsonError];
 
-/// `aic_json_serde_decode_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_serde_decode_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `decode_with` and `aic_json_from_value`.
 intrinsic fn aic_json_serde_decode_intrinsic[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError];
 
-/// `aic_json_serde_schema_intrinsic` in `std.json`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.json` and call `aic_json_serde_schema_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `schema`.
 intrinsic fn aic_json_serde_schema_intrinsic[T](marker: Option[T]) -> Result[String, JsonError];
 
-/// `parse` in `std.json`.
+/// Reads a JSON text. The value keeps the text as it is, with its spaces and the order of its keys.
+///
+/// - `InvalidJson` when the text is empty, is no JSON, or has something after the JSON
+/// - `InvalidNumber` and `InvalidString` for a wrong number or string in it
+/// - `InvalidInput` when it is too long or too deep
+///
+/// A key that is in an object twice is no error here, but it is one for the functions that look
+/// into the object.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `parse` with module-specific arguments.
+/// let Ok(value) = json.parse(" [1, 2] ") else { panic("no JSON") };
+/// assert_eq(value.raw, " [1, 2] ");
+/// assert(json.parse("[1, 2").is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn parse(text: String) -> Result[JsonValue, JsonError] {
     aic_json_parse_intrinsic(text)
 }
 
-/// `stringify` in `std.json`.
+/// The JSON text of a value, which is its field `raw`. It checks the text first, with the errors of
+/// `parse`. A value from `parse` keeps its spaces, and the ones that `encode` makes have none.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `stringify` with module-specific arguments.
+/// import std.vec;
+/// let Ok(value) = json.array_of([json.encode_int(1), json.encode_bool(true)]) else { panic("no array") };
+/// assert_eq(json.stringify(value).unwrap_or(""), "[1,true]");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn stringify(value: JsonValue) -> Result[String, JsonError] {
     aic_json_stringify_intrinsic(value)
 }
 
-/// `encode_int` in `std.json`.
+/// A number as JSON.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `encode_int` with module-specific arguments.
+/// assert_eq(json.encode_int(-5).raw, "-5");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn encode_int(value: Int) -> JsonValue {
     aic_json_encode_int_intrinsic(value)
 }
 
-/// `encode_float` in `std.json`.
+/// A number as JSON, with the shortest text that gives the same number back.
+///
+/// JSON has no infinity and no "not a number". For them the text is empty, so each later use of the
+/// value is an error. `encode` returns `Err(InvalidNumber())` at once.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `encode_float` with module-specific arguments.
+/// assert_eq(json.encode_float(0.5).raw, "0.5");
+/// assert(json.encode(1.0 / 0.0).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn encode_float(value: Float) -> JsonValue {
     aic_json_encode_float_intrinsic(value)
 }
 
-/// `encode_bool` in `std.json`.
+/// `true` or `false` as JSON.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `encode_bool` with module-specific arguments.
+/// assert_eq(json.encode_bool(true).raw, "true");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn encode_bool(value: Bool) -> JsonValue {
     aic_json_encode_bool_intrinsic(value)
 }
 
-/// `encode_string` in `std.json`.
+/// A text as a JSON string: in quotes, with a `\` before each quote and `\`, and with escapes for
+/// control characters. Other characters stay as they are.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `encode_string` with module-specific arguments.
+/// assert_eq(json.encode_string("say \"hi\"\n").raw, "\"say \\\"hi\\\"\\n\"");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn encode_string(value: String) -> JsonValue {
     aic_json_encode_string_intrinsic(value)
 }
 
-/// `encode_null` in `std.json`.
+/// `null` as JSON.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `encode_null` with module-specific arguments.
+/// assert_eq(json.encode_null().raw, "null");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn encode_null() -> JsonValue {
     aic_json_encode_null_intrinsic()
 }
 
-/// `decode_int` in `std.json`.
+/// The number of a JSON value. `InvalidType` when it is no number. `InvalidNumber` when it has a
+/// fraction or an exponent, also for `1.0` and `1e3`, and when it does not fit into an `Int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `decode_int` with module-specific arguments.
+/// assert_eq(json.decode_int(json.encode_int(42)).unwrap_or(0), 42);
+/// assert(json.decode_int(json.encode_string("42")).is_err());
+/// assert(json.decode_int(json.encode_float(4.5)).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn decode_int(value: JsonValue) -> Result[Int, JsonError] {
     aic_json_decode_int_intrinsic(value)
 }
 
-/// `decode_float` in `std.json`.
+/// The number of a JSON value, also one without a fraction. `InvalidType` when it is no number, and
+/// `InvalidNumber` when it is too large for a `Float`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `decode_float` with module-specific arguments.
+/// assert_eq(json.decode_float(json.encode_int(2)).unwrap_or(0.0), 2.0);
+/// let Ok(large) = json.parse("1e999") else { panic("no JSON") };
+/// assert(json.decode_float(large).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn decode_float(value: JsonValue) -> Result[Float, JsonError] {
     aic_json_decode_float_intrinsic(value)
 }
 
-/// `decode_bool` in `std.json`.
+/// The `true` or `false` of a JSON value. `InvalidType` for all other kinds, also for 0 and 1.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `decode_bool` with module-specific arguments.
+/// assert(json.decode_bool(json.encode_bool(true)).unwrap_or(false));
+/// assert(json.decode_bool(json.encode_int(1)).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn decode_bool(value: JsonValue) -> Result[Bool, JsonError] {
     aic_json_decode_bool_intrinsic(value)
 }
 
-/// `decode_string` in `std.json`.
+/// The text of a JSON string, without the quotes and with the characters that its escapes stand
+/// for. `InvalidType` when it is no string.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `decode_string` with module-specific arguments.
+/// let Ok(value) = json.parse("\"a\\tb \\u00e9\"") else { panic("no JSON") };
+/// assert_eq(json.decode_string(value).unwrap_or(""), "a\tb é");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn decode_string(value: JsonValue) -> Result[String, JsonError] {
     aic_json_decode_string_intrinsic(value)
 }
 
-/// `object_empty` in `std.json`.
+/// An object without keys, to begin with for `object_set`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `object_empty` with module-specific arguments.
+/// assert_eq(json.object_empty().raw, "{}");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn object_empty() -> JsonValue {
     aic_json_object_empty_intrinsic()
 }
 
-/// `object_set` in `std.json`: the object with `key` set to `value`. The keys of the result are sorted.
+/// The object with `key` set to `value`, as a new value. It replaces the value of a key that is
+/// there already. The keys of the result are sorted.
+///
+/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
 /// ```aic
-/// import std.json;
-///
-/// fn main() -> Int {
-///     match object_set(object_empty(), "port", encode_int(80)) {
-///         Ok(object) => 0,
-///         Err(_) => 1,
-///     }
-/// }
+/// let Ok(object) = json.object_set(json.object_empty(), "port", json.encode_int(80)) else {
+///     panic("no object")
+/// };
+/// assert_eq(object.raw, "{\"port\":80}");
 /// ```
-///
-/// ## Errors
-/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 fn object_set(object: JsonValue, key: String, value: JsonValue) -> Result[JsonValue, JsonError] {
     aic_json_object_set_intrinsic(object, key, value)
 }
 
-/// `object_get` in `std.json`: the value of `key`, or `None` if the object does not have the key.
+/// The value of `key`, or `Ok(None())` if the object does not have the key. A key with `null` is
+/// there: its value is `encode_null()`.
+///
+/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
 /// ```aic
-/// import std.json;
-///
-/// fn main() -> Int {
-///     match object_get(object_empty(), "port") {
-///         Ok(Some(port)) => 1,
-///         Ok(None) => 0,
-///         Err(_) => 2,
-///     }
+/// let Ok(object) = json.parse("{\"port\": 80}") else { panic("no JSON") };
+/// let Ok(Some(port)) = json.object_get(object, "port") else { panic("no port") };
+/// assert_eq(port.raw, "80");
+/// match json.object_get(object, "host") {
+///     Ok(None) => println_str("no host"),
+///     _ => panic("expected no host"),
 /// }
 /// ```
-///
-/// ## Errors
-/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 fn object_get(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError] {
     aic_json_object_get_intrinsic(object, key)
 }
 
-/// `object_keys` in `std.json`: the keys of an object, in the order of its text.
+/// The keys of an object, in the order of its text.
+///
+/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
 /// import std.vec;
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     let count = match parse("{\"host\": \"localhost\", \"port\": 80}") {
-///         Ok(object) => match object_keys(object) {
-///             Ok(keys) => vec.vec_len(keys),
-///             Err(_) => -1,
-///         },
-///         Err(_) => -1,
-///     };
-///     println_int(count);
-///     0
-/// }
+/// let Ok(object) = json.parse("{\"host\": \"localhost\", \"port\": 80}") else { panic("no JSON") };
+/// assert(json.object_keys(object).unwrap_or([]) == ["host", "port"]);
 /// ```
-///
-/// ## Errors
-/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in the object twice.
 fn object_keys(object: JsonValue) -> Result[Vec[String], JsonError] {
     aic_json_object_keys_intrinsic(object)
 }
 
-/// `object_values` in `std.json`: the values of an object, in the order of its text, which is the order
-/// of `object_keys` too. For many keys this is much faster than an `object_get` for each one.
+/// The values of an object, in the order of its text, which is the order of `object_keys` too. For
+/// many keys this is much faster than an `object_get` for each one.
+///
+/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
 /// import std.vec;
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     let first = match parse("{\"port\": 80, \"host\": \"localhost\"}") {
-///         Ok(object) => match object_values(object) {
-///             Ok(values) => match vec.get(values, 0) {
-///                 Some(value) => value.raw,
-///                 None => "",
-///             },
-///             Err(_) => "",
-///         },
-///         Err(_) => "",
-///     };
-///     println_str(first);
-///     0
+/// let Ok(object) = json.parse("{\"port\": 80, \"host\": \"localhost\"}") else { panic("no JSON") };
+/// for value in json.object_values(object).unwrap_or([]) {
+///     println_str(value.raw);
 /// }
 /// ```
-///
-/// ## Errors
-/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in the object twice.
 fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
     let texts = aic_json_object_value_texts_intrinsic(object)?;
     let mut values: Vec[JsonValue] = vec.new_vec();
@@ -718,185 +401,123 @@ fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
     Ok(values)
 }
 
-/// `array_items` in `std.json`: the items of an array.
+/// The items of an array. `InvalidType` if the value is no array.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     match parse("[1, \"two\", true]") {
-///         Ok(array) => match array_items(array) {
-///             Ok(items) => for item in items { println_str(item.raw); },
-///             Err(_) => (),
-///         },
-///         Err(_) => (),
-///     };
-///     0
-/// }
+/// import std.vec;
+/// let Ok(array) = json.parse("[1, \"two\", true]") else { panic("no JSON") };
+/// let Ok(items) = json.array_items(array) else { panic("no array") };
+/// assert_eq(items[1].raw, "\"two\"");
 /// ```
-///
-/// ## Errors
-/// `InvalidType` if the value is no array.
 fn array_items(array: JsonValue) -> Result[Vec[JsonValue], JsonError] {
     aic_json_from_value(array)
 }
 
-/// `array_of` in `std.json`: an array with the items.
+/// An array with the items. `InvalidJson` if the text in an item is no JSON, and `InvalidInput` if
+/// the array is too deep or too long.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     match array_of([encode_int(1), encode_string("two"), encode_null()]) {
-///         Ok(array) => println_str(array.raw),
-///         Err(_) => (),
-///     };
-///     0
-/// }
+/// import std.vec;
+/// let items = [json.encode_int(1), json.encode_string("two"), json.encode_null()];
+/// let Ok(array) = json.array_of(items) else { panic("no array") };
+/// assert_eq(array.raw, "[1,\"two\",null]");
 /// ```
-///
-/// ## Errors
-/// `InvalidJson` if the text in an item is no JSON, and `InvalidInput` if the array is nested too
-/// deep or too long.
 fn array_of(items: Vec[JsonValue]) -> Result[JsonValue, JsonError] {
     encode(items)
 }
 
-/// `kind` in `std.json`.
+/// Which of the six kinds the value has.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `kind` with module-specific arguments.
+/// match json.kind(json.encode_int(1)) {
+///     NumberValue => println_str("a number"),
+///     _ => panic("expected a number"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn kind(value: JsonValue) -> JsonKind {
     aic_json_kind_intrinsic(value)
 }
 
-/// `encode` in `std.json`: a value of any type as JSON. A type needs no `Serialize` for it: without
-/// an `impl` it has the form of its parts, which is the one of `#[derive(Serialize)]`.
+/// A value of any type as JSON. A type needs no `Serialize` for it: without an `impl` it has the
+/// form of its parts, which is the one of `#[derive(Serialize)]`.
 ///
-/// ## Example
-/// ```aic
-/// import std.io;
-/// import std.json;
-///
-/// struct Point { y: Int, x: Int }
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     match encode([Point { y: 2, x: 1 }]) {
-///         Ok(json) => println_str(json.raw),
-///         Err(_) => (),
-///     };
-///     0
-/// }
-/// ```
-///
-/// ## Errors
 /// `InvalidNumber` for a `Float` that is infinite or not a number, `InvalidInput` for a value that
 /// is nested too deep or too long, and what an `impl Serialize` returns. A type without a JSON form
 /// is `E1319` when the program is checked.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// struct Point { y: Int, x: Int }
+/// let Ok(points) = json.encode([Point { y: 2, x: 1 }]) else { panic("no JSON") };
+/// assert_eq(points.raw, "[{\"x\":1,\"y\":2}]");
+/// ```
 fn encode[T](value: T) -> Result[JsonValue, JsonError] {
     aic_json_serde_encode_intrinsic(value)
 }
 
-/// `decode_with` in `std.json`: reads a value of type `T` from JSON. `marker` only names the type.
+/// Reads a value of type `T` from JSON. `marker` only names the type. Fields that the type does not
+/// have are no error.
+///
+/// `MissingField` if a field is not there, `InvalidType` and `InvalidNumber` if a value has another
+/// form, `UnknownVariant` if the tag of an enum names none, `InvalidInput` if the `invariant` of a
+/// struct is false, a key is in an object twice or the value is nested too deep, and what an `impl
+/// Deserialize` returns. A type without a JSON form is `E1319` when the program is checked.
 ///
 /// ## Example
 /// ```aic
-/// import std.json;
-///
 /// struct Range { low: Int, high: Int } invariant low <= high
-///
-/// fn main() -> Int {
-///     let marker: Option[Range] = None();
-///     match parse("{\"low\": 5, \"high\": 1}") {
-///         Ok(value) => match decode_with(value, marker) {
-///             Err(InvalidInput) => 0,
-///             _ => 1,
-///         },
-///         Err(_) => 1,
-///     }
-/// }
+/// let marker: Option[Range] = None;
+/// let Ok(good) = json.parse("{\"low\": 1, \"high\": 5}") else { panic("no JSON") };
+/// let Ok(range) = json.decode_with(good, marker) else { panic("no range") };
+/// assert_eq(range.high, 5);
+/// let Ok(wrong) = json.parse("{\"low\": 5, \"high\": 1}") else { panic("no JSON") };
+/// assert(json.decode_with(wrong, marker).is_err());
 /// ```
-///
-/// ## Errors
-/// `MissingField` if a field is not there, `InvalidType` and `InvalidNumber` if a value has another
-/// form, `UnknownVariant` if the tag of an enum names none, `InvalidInput` if the `invariant` of a
-/// struct is false, a key is in an object twice or the value is nested too deep, and what an
-/// `impl Deserialize` returns. A type without a JSON form is `E1319` when the program is checked.
 fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError] {
     aic_json_serde_decode_intrinsic(value, marker)
 }
 
-/// `aic_json_from_value` in `std.json`: `T::from_json(value)` for a type without an `impl`. The compiler
-/// calls it.
+/// `T::from_json(value)` for a type without an `impl`. The compiler calls it. The errors are those
+/// of `decode_with`.
 ///
 /// ## Example
 /// ```aic
-/// import std.json;
-///
 /// #[derive(Serialize, Deserialize)]
-/// struct Point { x: Int, y: Int }
-///
-/// fn point(json: JsonValue) -> Result[Point, JsonError] {
-///     Point::from_json(json)
-/// }
+/// struct Pair { x: Int, y: Int }
+/// let Ok(value) = json.parse("{\"x\": 1, \"y\": 2}") else { panic("no JSON") };
+/// let Ok(pair) = Pair::from_json(value) else { panic("no pair") };
+/// assert_eq(pair.y, 2);
 /// ```
-///
-/// ## Errors
-/// The same as `decode_with`.
 fn aic_json_from_value[T](value: JsonValue) -> Result[T, JsonError] {
     let marker: Option[T] = None;
     aic_json_serde_decode_intrinsic(value, marker)
 }
 
-/// `schema` in `std.json`: a JSON text that describes the form that `encode` writes for a type.
+/// A JSON text that describes the form that `encode` writes for a type. It never fails: a type
+/// without a JSON form is `E1319` when the program is checked.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.json;
-///
-/// struct Point { y: Int, x: Int }
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     let marker: Option[Point] = None();
-///     match schema(marker) {
-///         Ok(text) => println_str(text),
-///         Err(_) => (),
-///     };
-///     0
-/// }
+/// struct Size { width: Int, height: Int }
+/// let marker: Option[Size] = None;
+/// let Ok(text) = json.schema(marker) else { panic("no schema") };
+/// assert(json.parse(text).is_ok());
 /// ```
-///
-/// ## Errors
-/// None. A type without a JSON form is `E1319` when the program is checked.
 fn schema[T](marker: Option[T]) -> Result[String, JsonError] {
     aic_json_serde_schema_intrinsic(marker)
 }
 
-/// `is_null` in `std.json`.
+/// Whether the value is `null`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `is_null` with module-specific arguments.
+/// assert(json.is_null(json.encode_null()));
+/// assert(!json.is_null(json.encode_int(0)));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_null(value: JsonValue) -> Bool {
     match kind(value) {
         NullValue => true,
