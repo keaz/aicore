@@ -147,7 +147,7 @@ fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }
 }
 
 /// Waits, without a limit, until the process ends, and returns its status. `UnknownProcess` when
-/// `is_running` or another task saw the end before.
+/// an earlier `wait` or `kill` saw the end already.
 ///
 /// ## Example
 /// ```aic
@@ -165,7 +165,7 @@ fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc 
 
 /// Asks the process to end, with the signal `SIGTERM`, and waits until it ended. `Ok(true)` also
 /// when it ended before. A program that ignores the signal lets the call wait without a limit.
-/// `UnknownProcess` when `is_running` or another task saw the end before.
+/// `UnknownProcess` when an earlier `wait` or `kill` saw the end already.
 ///
 /// ## Example
 /// ```aic
@@ -235,18 +235,15 @@ fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcErro
     }
 }
 
-/// Whether the process still runs. It does not wait.
-///
-/// The call that finds the end also forgets the process: after `Ok(false)`, all later calls give
-/// `UnknownProcess`, and `wait` cannot tell the status any more. So call it only when the status
-/// does not matter.
+/// Whether the process still runs. It does not wait. After `Ok(false)`, `wait` returns the status
+/// at once. `UnknownProcess` after a `wait` or `kill` that saw the end.
 ///
 /// ## Example
 /// ```aic
-/// import std.vec;
-/// let Ok(process) = proc.spawn_program("sleep", ["60"]) else { panic("no process") };
-/// assert(proc.is_running(process).unwrap_or(false));
-/// assert(proc.kill(process).is_ok());
+/// import std.time;
+/// let Ok(process) = proc.spawn("exit 3") else { panic("no process") };
+/// while proc.is_running(process).unwrap_or(false) { time.sleep_ms(10); }
+/// assert_eq(proc.wait(process).unwrap_or(0), 3);
 /// ```
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
     aic_proc_is_running_intrinsic(handle.handle)

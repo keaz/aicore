@@ -128,6 +128,11 @@ fn write_program(dir: &Path, source: &str) -> PathBuf {
 
 /// Runs `source` in `dir` and compares the lines that it prints.
 fn assert_program(dir: &Path, source: &str, expected: &str) {
+    assert_program_with(dir, source, expected, &[]);
+}
+
+/// Like `assert_program`, with more variables of the environment.
+fn assert_program_with(dir: &Path, source: &str, expected: &str, variables: &[(&str, &str)]) {
     let file = write_program(dir, source);
     // Some programs hold more files at the same time than the usual limit.
     let raise = "ulimit -n 8192 2>/dev/null || ulimit -n \"$(ulimit -Hn)\"; exec \"$@\"";
@@ -138,6 +143,7 @@ fn assert_program(dir: &Path, source: &str, expected: &str) {
         .current_dir(dir)
         .env("AIC_STD_ROOT", dir.join("std"))
         .env("AIC_LEAK_TRACE", "1")
+        .envs(variables.iter().copied())
         .output()
         .expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -884,6 +890,55 @@ fn main() -> Int effects { io, net, proc, env, concurrency } capabilities { io, 
         "listens; refused; sent 5; hello; end [closed]; kept 1; end [closed]; timeout; \
          closed; exit 3; killed",
     );
+}
+
+#[test]
+fn a_poll_keeps_the_status_of_a_process() {
+    let source = format!(
+        "{NET_PRELUDE}{}",
+        r#"
+fn ends(p: ProcHandle) -> () effects { proc, time } capabilities { time } {
+    while proc.is_running(p).unwrap_or(false) { sleep_ms(5); }
+}
+fn status(p: ProcHandle) -> String effects { proc } {
+    match proc.wait(p) { Ok(code) => f"exit {code}", Err(UnknownProcess) => "unknown", Err(_) => "error" }
+}
+fn only_polls() -> () effects { proc, env, time, panic } capabilities { proc, env, time } {
+    let p = child("exit 4");
+    ends(p);
+    if p.id() == 0 { panic("no slot") }
+}
+fn main() -> Int effects { io, proc, env, time, panic } capabilities { io, proc, env, time } {
+    let p = child("exit 3");
+    let again = p.second();
+    ends(p);
+    println_str(f"{proc.is_running(p).unwrap_or(true)}");
+    println_str(status(p));
+    println_str(f"{proc.is_running(again).is_err()}");
+    println_str(status(again));
+
+    let q = child("kill -9 $$");
+    ends(q);
+    println_str(status(q));
+    let r = child("exit 5");
+    let other = r.second();
+    ends(r);
+    println_str(f"{proc.kill(r).unwrap_or(false)}");
+    println_str(status(other));
+
+    // There are only four slots. The system has no process of this program left.
+    for _ in 0..40 { only_polls(); }
+    let Ok(own) = proc.current_pid() else { panic("no number") };
+    let Ok(left) = proc.run(f"ps -A -o ppid=,stat= | awk '$1 == {own} && $2 ~ /Z/' | wc -l") else { panic("no ps") };
+    println_str(string.trim(left.stdout));
+    0
+}
+"#
+    );
+    let dir = tempdir().expect("tempdir");
+    let expected = "false; exit 3; true; unknown; exit 137; true; unknown; 0";
+    let limit = [("AIC_RT_LIMIT_PROC_HANDLES", "4")];
+    assert_program_with(dir.path(), &source, expected, &limit);
 }
 
 #[test]

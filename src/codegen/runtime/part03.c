@@ -3639,6 +3639,8 @@ int64_t aic_rt_proc_wait(int64_t handle, int64_t* out_status) {
     return result;
 }
 
+/* A process that ended keeps its slot, so `wait` can still give the status. The slot goes
+ * with `wait`, `kill` or the owner of the handle. */
 int64_t aic_rt_proc_is_running(int64_t handle, int64_t* out_running) {
     AIC_RT_SANDBOX_BLOCK_PROC("is_running", 2);
     if (out_running != NULL) {
@@ -3662,13 +3664,14 @@ int64_t aic_rt_proc_is_running(int64_t handle, int64_t* out_running) {
     int err = aic_rt_proc_wait_exit(slot->pid, WNOHANG, &info);
     if (err == 0) {
         running = info.si_pid == 0;
-    } else if (err != ECHILD && err != ESRCH) {
+    } else if (err == ECHILD || err == ESRCH) {
+        /* The status is lost: C code of the program took it. Another process can get the
+         * number, so `kill` must not use it. */
+        (void)aic_rt_slot_end(slot);
+    } else {
         result = aic_rt_proc_map_errno(err);
     }
 #endif
-    if (result == 0 && !running) {
-        (void)aic_rt_slot_end(slot);
-    }
     aic_rt_proc_leave(slot);
     if (result == 0 && running && out_running != NULL) {
         *out_running = 1;
