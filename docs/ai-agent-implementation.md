@@ -73,6 +73,16 @@ Core language-specific deep dive:
 - When adding syntax that the parser lowers, extend the printer to re-sugar it; `tests/formatter_tests.rs` formats every checked-in `.aic` file and fails on a guard trip, a changed comment, or a non-idempotent result.
 - User guide: [`docs/agent-tooling/commands/aic-fmt.md`](agent-tooling/commands/aic-fmt.md).
 
+## Limits for Levels (`E1381`)
+
+- The compiler calls itself for each level of a program, in every phase. So the limits are in one place, the parser: `src/parser/levels.rs` has `MOST_LEVELS`, `MOST_BLOCK_LEVELS`, `MOST_LOOP_LEVELS` and `MOST_TYPE_LEVELS`. No later phase needs a limit for the syntax tree.
+- A parse function that can call itself runs in `nested`, `nested_type`, `nested_block` or `nested_loop`. A loop of the parser that puts what it has into a new node (operators, method calls, `else if`) calls `wrap_in_level` for it, because the tree gets higher without a call. A new form of the language needs one of them, and a row in `DEEP` in `tests/deep_code_tests.rs`.
+- After the limit the parser reads the rest as the end of the file, and `E1381` is the only error.
+- Threads that run the compiler have `COMPILER_THREAD_STACK_BYTES` (`src/driver.rs`). A level needs up to 190 KiB in a build without optimization. Start such a thread with `run_on_compiler_stack`.
+- A type can be far larger than the program. `src/typecheck/type_size.rs` has the limit for types that the type checker makes. It stops the type checker, because each further step would make a larger one.
+- Work that starts again for each level grows with a power of the depth. An analysis that searches for a state that does not change (`src/last_use.rs`, `src/ownership/data.rs`) has one search for a whole nest of loops, not one for each loop. A receiver of a method call is checked once (the field `receiver` in `src/typecheck.rs`).
+- `aic ir --emit json` indents at most 100 levels (`src/json_text.rs`).
+
 ## Named Function Arguments (`[ERGO-T6]`)
 
 - Parser contract: call sites support `name: value` in argument lists and carry labels via `arg_names: Vec<Option<String>>` on AST/IR call nodes.
@@ -532,7 +542,7 @@ Implementation and test references:
 - Workspace diagnostics:
   - `E2125`: invalid workspace manifest/member metadata
   - `E2126`: workspace package dependency cycle
-  - `E2127` (warning): a loaded module comes from a `std` that is not the one of the compiler. `src/build.rs` puts the files of `std/` into the binary (`STD_FILES` in `src/toolchain.rs`) and the path of the build folder (`AIC_BUILD_FOLDER`). `Places` in `src/toolchain.rs` has the folders in their order: a compiler outside of its build folder is an installed one, which uses the shared `std` and writes it when it is missing. `aic setup` replaces it, and `check_std` in `src/package_loader.rs` compares the files. A copy of the compiler outside of the build folder counts as installed, so a gate that runs one sets `AIC_STD_ROOT`; a test for the installed compiler sets `AIC_HOME` to a temporary folder
+  - `E2127`: a loaded module comes from a `std` that is not the one of the compiler. It is an error for the shared `std` and a warning for the other places (`OtherStd::is_error`). `src/build.rs` puts the files of `std/` into the binary (`STD_FILES` in `src/toolchain.rs`) and the path of the build folder (`AIC_BUILD_FOLDER`). `Places` in `src/toolchain.rs` has the folders in their order: a compiler outside of its build folder is an installed one, which uses the shared `std` and writes it when it is missing. A compiler in a build folder of `cargo` never uses the shared one: when its source folder is gone (`Places::lost`), an import of `std` fails with the reason. `aic setup` replaces it, and `check_std` in `src/package_loader.rs` compares the files. A copy of the compiler outside of the build folder counts as installed, so a gate that runs one sets `AIC_STD_ROOT`; a test for the installed compiler sets `AIC_HOME` to a temporary folder
 - CLI integration:
   - `aic check <workspace-root>` runs all members in deterministic order
   - `aic build <workspace-root>` emits artifacts to `target/workspace/<package>/`

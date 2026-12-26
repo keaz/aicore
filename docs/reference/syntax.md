@@ -130,6 +130,16 @@ highest
 
 - Parsing is deterministic. The parser recovers from errors at item, member and statement boundaries.
 - Error recovery always terminates. Parsing work is bounded by a step budget proportional to the number of tokens. If the parser stops making progress, it reports `E1099`, which is a compiler bug.
+- Code can be long without a limit, but it has a limit for its levels. A program with more is an error (`E1381`), and the compiler reads nothing after this place. No text makes the compiler crash.
+
+  | What | The most levels |
+  |---|---|
+  | code: parentheses, calls, operators, `if`, `match`, closures, lists, patterns, templates | 2,000 |
+  | blocks, each in the one before | 500 |
+  | loops, each in the one before | 64 |
+  | a type, such as `Vec[Option[Int]]` | 256, and 64 KiB when it is written out |
+
+  Each part of a chain is a level: `a + b + c`, `a && b && c`, `a.f().g()` and `if .. else if .. else if ..`. Statements, elements of a list, arguments, arms of a `match`, alternatives of a pattern and items are beside each other, so any number of them is fine. For a chain that generated code would make longer than 2,000 parts, write a list and a loop.
 
 ### Modules and items
 

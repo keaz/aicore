@@ -824,7 +824,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1376` | attributes that would do nothing (no issue) |
 | `E1377` | a struct literal without parentheses before a block (no issue) |
 | `E1378`-`E1380` | [#549] (2.9): a function changes a value of its caller |
-| `E1381` | code with too many levels (no issue) |
+| `E1381` | code with too many levels, and types that are too large (no issue) |
 | `E1382`-`E1386` | [#579] (2.27): `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` |
 | `E1387`-`E1389` | [#583] (2.31): `#[allocation_limit(N)]` |
 | `E1390`-`E1399` | unassigned |

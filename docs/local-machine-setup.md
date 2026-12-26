@@ -105,11 +105,11 @@ Optional overrides:
 - `AIC_STD_ROOT`: sets an explicit std directory
 - `aic setup --std-root /absolute/path/to/std`
 
-An installed `aic` never reads the source folder that it was built from, so you can change, move or delete that folder.
+An installed `aic` never reads the source folder that it was built from, so you can change, move or delete that folder. A compiler that is still in the build folder of `cargo` (`target/debug/aic`) is not installed: it needs its source folder, and says so when the folder is gone.
 
 The files are read-only, so that nobody changes them by accident, for example in an editor that shows the source of a function. `aic setup` replaces them, but it does not touch a folder that has other files.
 
-Run `aic setup` again after each update of `aic`. No other command replaces a `std` that is there. When a program uses a `std` that does not belong to the compiler, it gets the warning `E2127`.
+Run `aic setup` again after each update of `aic`. No other command replaces a `std` that is there. When this folder has a `std` that does not belong to the compiler, a program that uses it gets the error `E2127`. The message has the folder and the versions of both. For a `std` that you name with `AIC_STD_ROOT`, it is a warning.
 
 ## 5. Verify installation
 
@@ -165,6 +165,6 @@ export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
 
 ### `std.*` imports fail
 
-- Read the help of the error `E2100`. It says when `aic` cannot write the folder, or when the folder has the `std` of another compiler.
+- Read the help of the error `E2100`. It says when `aic` cannot write the folder, when the folder has the `std` of another compiler, or when a compiler that is not installed lost its source folder.
 - Run `aic setup` again.
 - If needed, pin explicit location with `AIC_STD_ROOT`.

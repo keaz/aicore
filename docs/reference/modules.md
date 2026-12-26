@@ -40,8 +40,8 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
     - `AIC_STD_ROOT` when set
     - project-local `std/` (legacy override)
     - for an installed compiler, the shared std: `$AIC_HOME/toolchains/<aic-version>/std`, with `AIC_HOME` defaulting to `~/.aic`. All projects use this folder, and "go to definition" opens its files. When it is missing or empty, the compiler writes it from the files that it was built with
-    - for a compiler that still runs from its build folder (`cargo run`, `cargo test`, `target/release/aic`), the `std/` directory of its source tree. It does not look into `AIC_HOME`. An installed compiler never reads its source tree
-  - When a program uses a std file that is not the one that the compiler was built with, it gets the warning `E2127`. This holds for each of these folders. In the `std/` of a project it holds only for files that replace a module of the standard library: a project can add modules. No command but `aic setup` replaces a std that is there
+    - for a compiler that still runs from its build folder (`cargo run`, `cargo test`, `target/release/aic`), the `std/` directory of its source tree. It does not look into `AIC_HOME`: when the source tree is gone, an import of `std` is the error `E2100`, which says so. An installed compiler never reads its source tree
+  - A std file that is not the one that the compiler was built with is reported as `E2127`. For the shared std it is an error, because nobody chose this std. For the other folders, which somebody named or edits, it is a warning. In the `std/` of a project it holds only for files that replace a module of the standard library: a project can add modules. No command but `aic setup` replaces a std that is there
   - When you check a file of a `std/` directory without a manifest, such as `aic check std/io.aic` in the source tree of the compiler, this directory takes the place of the project-local `std/`
   - for other imports, the conventional file `<root>/a/b.aic` or `<root>/src/a/b.aic` for `import a.b;`, when that file declares `module a.b;`
   - otherwise the loader indexes the project root once, parsing every `.aic` file below it, and resolves the import by its `module` declaration. The index skips hidden directories (`.git`, `.aic-cache`, ...), `target`, `node_modules`, unreadable directories and files, and visits symlinked directories at most once.
@@ -179,4 +179,4 @@ error[E2100]: `std.pool` is not a part of `std` any more
 - `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait, constant or effect that two imports declare
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds
-- `E2127` (warning): a std file of the program does not belong to the compiler
+- `E2127`: a std file of the program does not belong to the compiler (an error for the shared std, a warning for a std that somebody named)
