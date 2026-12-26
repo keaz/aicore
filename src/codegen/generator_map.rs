@@ -59,6 +59,15 @@ fn type_id(types: &MapTypes) -> i64 {
     (hash | 1) as i64
 }
 
+fn is_map_struct(ty: &LType) -> bool {
+    matches!(
+        ty,
+        LType::Struct(layout)
+            if base_type_name(&layout.repr) == "Map"
+                && matches!(&layout.fields[..], [field] if field.name == "handle" && field.ty == LType::Int)
+    )
+}
+
 impl<'a> Generator<'a> {
     pub(super) fn gen_map_builtin_call(
         &mut self,
@@ -68,6 +77,25 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Option<Value>> {
+        // Avoid hijacking non-map functions that share names like `get`, `insert`, or `size`.
+        if !name.starts_with("aic_map_") {
+            if let Some(override_sig) = self
+                .call_sig_overrides
+                .iter()
+                .rev()
+                .find(|entry| entry.name == name)
+                .map(|entry| &entry.sig)
+            {
+                let is_map_sig = if name == "new_map" {
+                    is_map_struct(&override_sig.ret)
+                } else {
+                    override_sig.params.first().is_some_and(is_map_struct)
+                };
+                if !is_map_sig {
+                    return None;
+                }
+            }
+        }
         let value = match name {
             "new_map" | "aic_map_new_intrinsic" => {
                 self.gen_map_new_call(name, args, span, expected_ty, fctx)

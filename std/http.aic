@@ -6,7 +6,14 @@
 /// ```
 module std.http;
 
+import std.bytes;
+import std.net;
+import std.option;
 import std.result;
+import std.string;
+import std.time;
+import std.tls;
+import std.url;
 import std.vec;
 
 /// `HttpError` is a `enum` in `std.http`.
@@ -378,4 +385,1643 @@ fn http_response_from_raw(raw: HttpResponse) -> Result[HttpResponseView, HttpErr
         }),
         Err(err) => Err(err),
     }
+}
+
+/// `HttpClientError` describes failures returned by `std.http` client operations.
+enum HttpClientError {
+    /// `InvalidUrl` indicates the URL could not be parsed or is malformed.
+    InvalidUrl,
+    /// `UnsupportedScheme` indicates a URL scheme other than `http` or `https`.
+    UnsupportedScheme,
+    /// `InvalidMethod` indicates the HTTP method could not be encoded.
+    InvalidMethod,
+    /// `InvalidHeader` indicates a header name or value failed validation.
+    InvalidHeader,
+    /// `InvalidResponse` indicates the server returned a malformed HTTP response.
+    InvalidResponse,
+    /// `ConnectFailed` indicates opening a TCP connection failed.
+    ConnectFailed,
+    /// `TlsFailed` indicates the TLS handshake or transport failed.
+    TlsFailed,
+    /// `SendFailed` indicates writing the request failed.
+    SendFailed,
+    /// `RecvFailed` indicates reading the response failed.
+    RecvFailed,
+    /// `Timeout` indicates the request exceeded its deadline.
+    Timeout,
+    /// `ConnectionClosed` indicates the peer closed the connection unexpectedly.
+    ConnectionClosed,
+    /// `TooManyRedirects` indicates redirect hops exceeded `max_redirects`.
+    TooManyRedirects,
+    /// `InvalidRedirect` indicates a redirect lacked or contained an invalid `Location`.
+    InvalidRedirect,
+    /// `ResponseTooLarge` indicates response headers or body exceeded `max_response_bytes`.
+    ResponseTooLarge,
+    /// `PoolClosed` indicates the `HttpClient` has already been closed.
+    PoolClosed,
+}
+
+/// `HttpClientConfig` configures timeouts, redirects, limits, TLS verification, and connection pooling.
+struct HttpClientConfig {
+    timeout_ms: Int = 10000,
+    max_redirects: Int = 10,
+    max_response_bytes: Int = 16777216,
+    max_idle_per_origin: Int = 4,
+    max_idle_total: Int = 16,
+    idle_timeout_ms: Int = 60000,
+    verify_tls: Bool = true,
+    ca_cert_path: Option[String],
+    user_agent: String = "aicore-http/0.1",
+}
+
+/// `HttpClientConn` holds one idle keep-alive transport connection owned by an `HttpClient`.
+struct HttpClientConn {
+    origin: String,
+    stream: ByteStream,
+    last_used_ms: Int,
+}
+
+/// `HttpClient` executes HTTP/HTTPS requests and pools reusable keep-alive connections.
+struct HttpClient {
+    config: HttpClientConfig,
+    idle: Vec[HttpClientConn],
+    closed: Bool,
+}
+
+/// `HttpClientTarget` stores parsed connection and request-line fields for a URL.
+struct HttpClientTarget {
+    scheme: String,
+    host: String,
+    port: Int,
+    origin: String,
+    connect_addr: String,
+    host_header: String,
+    target: String,
+}
+
+/// `HttpClientStatusLine` stores a parsed HTTP response status line.
+struct HttpClientStatusLine {
+    major_minor: String,
+    status: UInt16,
+    reason: String,
+}
+
+/// `HttpClientParsedHeaders` stores parsed response headers and framing metadata.
+struct HttpClientParsedHeaders {
+    headers: Vec[HttpHeader],
+    has_content_length: Bool,
+    content_length: Int,
+    is_chunked: Bool,
+    says_close: Bool,
+    says_keep_alive: Bool,
+}
+
+/// `HttpClientExchangeOut` pairs the exchange result with the stream when still usable.
+struct HttpClientExchangeOut {
+    stream: Option[ByteStream],
+    keep_alive: Bool,
+    received_any: Bool,
+    result: Result[HttpResponseView, HttpClientError],
+}
+
+/// `HttpClientTakeOut` returns an optional idle connection and the remaining idle vector.
+struct HttpClientTakeOut {
+    conn: Option[HttpClientConn],
+    idle: Vec[HttpClientConn],
+}
+
+/// `HttpClientHeaderReadOut` holds the result of reading the HTTP header block.
+struct HttpClientHeaderReadOut {
+    head_bytes: Bytes,
+    rest_bytes: Bytes,
+    received_any: Bool,
+    err: Option[HttpClientError],
+}
+
+/// `HttpClientBodyReadOut` holds the result of reading an HTTP response body.
+struct HttpClientBodyReadOut {
+    body: String,
+    has_leftover: Bool,
+    err: Option[HttpClientError],
+}
+
+/// `HttpClientSingleHopOut` returns the outcome of one HTTP request/response hop.
+struct HttpClientSingleHopOut {
+    client: HttpClient,
+    result: Result[HttpResponseView, HttpClientError],
+}
+
+/// Returns a stable human-readable name for an `HttpClientError`.
+fn http_client_error_name(err: HttpClientError) -> String {
+    match err {
+        InvalidUrl => "InvalidUrl",
+        UnsupportedScheme => "UnsupportedScheme",
+        InvalidMethod => "InvalidMethod",
+        InvalidHeader => "InvalidHeader",
+        InvalidResponse => "InvalidResponse",
+        ConnectFailed => "ConnectFailed",
+        TlsFailed => "TlsFailed",
+        SendFailed => "SendFailed",
+        RecvFailed => "RecvFailed",
+        Timeout => "Timeout",
+        ConnectionClosed => "ConnectionClosed",
+        TooManyRedirects => "TooManyRedirects",
+        InvalidRedirect => "InvalidRedirect",
+        ResponseTooLarge => "ResponseTooLarge",
+        PoolClosed => "PoolClosed",
+    }
+}
+
+/// Returns the default `HttpClientConfig` with TLS verification and keep-alive pooling enabled.
+fn default_client_config() -> HttpClientConfig {
+    HttpClientConfig {
+        timeout_ms: 10000,
+        max_redirects: 10,
+        max_response_bytes: 16777216,
+        max_idle_per_origin: 4,
+        max_idle_total: 16,
+        idle_timeout_ms: 60000,
+        verify_tls: true,
+        ca_cert_path: None(),
+        user_agent: "aicore-http/0.1",
+    }
+}
+
+/// Creates a new `HttpClient` using `default_client_config()`.
+fn new_client() -> HttpClient {
+    new_client_with_config(default_client_config())
+}
+
+/// Creates a new `HttpClient` with the supplied configuration.
+fn new_client_with_config(config: HttpClientConfig) -> HttpClient {
+    HttpClient {
+        config: config,
+        idle: vec.new_vec(),
+        closed: false,
+    }
+}
+
+/// Returns the number of idle keep-alive connections currently held by `client`.
+fn client_idle_count(client: HttpClient) -> Int {
+    client.idle.len
+}
+
+/// Closes every idle keep-alive connection held by `client`.
+fn close_client(client: HttpClient) -> Result[Bool, HttpClientError] effects { net } {
+    let mut idle = client.idle;
+    while idle.len > 0 {
+        let last_idx = idle.len - 1;
+        let taken = vec.take_at(idle, last_idx);
+        idle = taken.1;
+        match taken.0 {
+            Some(conn) => {
+                let _closed = tls.byte_stream_close(conn.stream);
+            },
+            None => (),
+        };
+    };
+    Ok(true)
+}
+
+/// Looks up the first response header whose name matches `name` case-insensitively.
+fn response_header(resp: HttpResponseView, name: String) -> Option[String] {
+    let want = string.to_lower(string.trim(name));
+    let mut i = 0;
+    let mut found: Option[String] = None();
+    while i < resp.headers.len {
+        match vec.get(resp.headers, i) {
+            Some(h) => {
+                if string.to_lower(h.name) == want {
+                    match found {
+                        None => {
+                            found = Some(h.value);
+                        },
+                        Some(_) => (),
+                    };
+                } else {
+                    ();
+                };
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    found
+}
+
+/// Returns `true` when `resp.status` is in the `2xx` success range (`200..=299`).
+fn is_success(resp: HttpResponseView) -> Bool {
+    let code = http_status_to_int(resp.status);
+    code >= 200 && code <= 299
+}
+
+/// `http_client_byte_val` returns the byte value at `idx` or `-1` when out of bounds.
+fn http_client_byte_val(data: Bytes, idx: Int) -> Int {
+    match bytes.byte_at(data, idx) {
+        Ok(b) => b as Int,
+        Err(_) => -1,
+    }
+}
+
+/// `http_client_find_crlf` finds the first `\r\n` sequence starting at `start`.
+fn http_client_find_crlf(data: Bytes, start: Int) -> Option[Int] {
+    let total = bytes.byte_len(data);
+    let mut i = if start < 0 { 0 } else { start };
+    let mut found: Option[Int] = None();
+    while i + 1 < total && found == None() {
+        if http_client_byte_val(data, i) == 13 && http_client_byte_val(data, i + 1) == 10 {
+            found = Some(i);
+        } else {
+            i = i + 1;
+        };
+    };
+    found
+}
+
+/// `http_client_find_crlfcrlf` finds the end of an HTTP header block (`\r\n\r\n`).
+fn http_client_find_crlfcrlf(data: Bytes, start: Int) -> Option[Int] {
+    let total = bytes.byte_len(data);
+    let mut i = if start < 0 { 0 } else { start };
+    let mut found: Option[Int] = None();
+    while i + 3 < total && found == None() {
+        if http_client_byte_val(data, i) == 13
+            && http_client_byte_val(data, i + 1) == 10
+            && http_client_byte_val(data, i + 2) == 13
+            && http_client_byte_val(data, i + 3) == 10
+        {
+            found = Some(i);
+        } else {
+            i = i + 1;
+        };
+    };
+    found
+}
+
+/// `http_client_slice` safely slices `data` by byte indices.
+fn http_client_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, HttpClientError] {
+    match bytes.byte_slice(data, start, end) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(InvalidResponse()),
+    }
+}
+
+/// `http_client_parse_hex` parses a non-empty hexadecimal integer string (ignoring whitespace).
+fn http_client_parse_hex(raw: String) -> Result[Int, HttpClientError] {
+    let s = string.trim(raw);
+    let total = bytes.byte_len(bytes.from_string(s));
+    if total == 0 {
+        return Err(InvalidResponse());
+    };
+    let b = bytes.from_string(s);
+    let mut acc = 0;
+    let mut i = 0;
+    while i < total {
+        let ch = http_client_byte_val(b, i);
+        let digit = if ch >= 48 && ch <= 57 {
+            ch - 48
+        } else if ch >= 65 && ch <= 70 {
+            ch - 55
+        } else if ch >= 97 && ch <= 102 {
+            ch - 87
+        } else {
+            return Err(InvalidResponse());
+        };
+        if acc > 900719925474099 {
+            return Err(ResponseTooLarge());
+        };
+        acc = acc * 16 + digit;
+        i = i + 1;
+    };
+    Ok(acc)
+}
+
+/// `http_client_parse_uint_header` parses a non-negative base-10 header integer.
+fn http_client_parse_uint_header(raw: String) -> Result[Int, HttpClientError] {
+    let s = string.trim(raw);
+    let b = bytes.from_string(s);
+    let total = bytes.byte_len(b);
+    if total == 0 {
+        return Err(InvalidResponse());
+    };
+    let mut i = 0;
+    while i < total {
+        let ch = http_client_byte_val(b, i);
+        if ch < 48 || ch > 57 {
+            return Err(InvalidResponse());
+        };
+        i = i + 1;
+    };
+    match string.parse_int(s) {
+        Ok(n) => if n < 0 { Err(InvalidResponse()) } else { Ok(n) },
+        Err(_) => Err(InvalidResponse()),
+    }
+}
+
+/// `http_client_header_has_token` checks whether a comma-separated header value contains `token`.
+fn http_client_header_has_token(value: String, token: String) -> Bool {
+    let want = string.to_lower(string.trim(token));
+    let parts = string.split(value, ",");
+    let mut i = 0;
+    let mut found = false;
+    while i < parts.len && !found {
+        match vec.get(parts, i) {
+            Some(part) => {
+                if string.to_lower(string.trim(part)) == want {
+                    found = true;
+                } else {
+                    ();
+                };
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    found
+}
+
+/// `http_client_has_header` reports whether `headers` contains `name` (case-insensitive).
+fn http_client_has_header(headers: Vec[HttpHeader], name: String) -> Bool {
+    let want = string.to_lower(string.trim(name));
+    let mut i = 0;
+    let mut found = false;
+    while i < headers.len && !found {
+        match vec.get(headers, i) {
+            Some(h) => {
+                if string.to_lower(string.trim(h.name)) == want {
+                    found = true;
+                } else {
+                    ();
+                };
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    found
+}
+
+/// `http_client_is_sensitive_header` checks headers stripped on cross-origin redirects.
+fn http_client_is_sensitive_header(name: String) -> Bool {
+    let lower = string.to_lower(string.trim(name));
+    lower == "authorization" || lower == "cookie" || lower == "proxy-authorization"
+}
+
+/// `http_client_is_body_header` checks payload headers stripped when redirecting to `GET`.
+fn http_client_is_body_header(name: String) -> Bool {
+    let lower = string.to_lower(string.trim(name));
+    lower == "content-length" || lower == "content-type" || lower == "transfer-encoding"
+}
+
+/// `http_client_filter_redirect_headers` strips sensitive and/or body headers on redirect.
+fn http_client_filter_redirect_headers(
+    headers: Vec[HttpHeader],
+    cross_origin: Bool,
+    drop_body_headers: Bool,
+) -> Vec[HttpHeader] {
+    let mut out: Vec[HttpHeader] = vec.new_vec();
+    let mut i = 0;
+    while i < headers.len {
+        match vec.get(headers, i) {
+            Some(h) => {
+                let drop = (cross_origin && http_client_is_sensitive_header(h.name))
+                    || (drop_body_headers && http_client_is_body_header(h.name));
+                if !drop {
+                    out = vec.push(out, h);
+                } else {
+                    ();
+                };
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    out
+}
+
+/// `http_client_parse_url` validates an `http` or `https` URL and builds request target metadata.
+fn http_client_parse_url(raw_url: String) -> Result[HttpClientTarget, HttpClientError] {
+    let parsed = match url.parse(raw_url) {
+        Ok(u) => u,
+        Err(InvalidScheme) => return Err(UnsupportedScheme()),
+        Err(_) => return Err(InvalidUrl()),
+    };
+    let scheme = string.to_lower(parsed.scheme);
+    let default_port = if scheme == "http" {
+        80
+    } else if scheme == "https" {
+        443
+    } else {
+        return Err(UnsupportedScheme());
+    };
+    let port = match parsed.port {
+        Some(p) => p as Int,
+        None => default_port,
+    };
+    if string.len(parsed.host) == 0 || port <= 0 || port > 65535 {
+        return Err(InvalidUrl());
+    };
+    let is_ipv6 = string.contains(parsed.host, ":") && !string.starts_with(parsed.host, "[");
+    let display_host = if is_ipv6 {
+        f"[{parsed.host}]"
+    } else {
+        parsed.host
+    };
+    let origin = f"{scheme}://{display_host}:{port}";
+    let connect_addr = f"{display_host}:{port}";
+    let host_header = if port == default_port {
+        display_host
+    } else {
+        f"{display_host}:{port}"
+    };
+    let path_part = if string.len(parsed.path) == 0 {
+        "/"
+    } else {
+        parsed.path
+    };
+    let target = if string.len(parsed.query) > 0 {
+        f"{path_part}?{parsed.query}"
+    } else {
+        path_part
+    };
+    Ok(HttpClientTarget {
+        scheme: scheme,
+        host: parsed.host,
+        port: port,
+        origin: origin,
+        connect_addr: connect_addr,
+        host_header: host_header,
+        target: target,
+    })
+}
+
+/// `http_client_dir_prefix` returns the directory prefix of a request path (ending with `/`).
+fn http_client_dir_prefix(target: String) -> String {
+    let path_only = match string.index_of(target, "?") {
+        Some(q) => string.substring(target, 0, q),
+        None => target,
+    };
+    let mut last_slash = -1;
+    let b = bytes.from_string(path_only);
+    let total = bytes.byte_len(b);
+    let mut i = 0;
+    while i < total {
+        if http_client_byte_val(b, i) == 47 {
+            last_slash = i;
+        } else {
+            ();
+        };
+        i = i + 1;
+    };
+    if last_slash < 0 {
+        "/"
+    } else {
+        bytes.byte_substring(path_only, 0, last_slash + 1)
+    }
+}
+
+/// `http_client_resolve_redirect` resolves a `Location` header against the current target URL.
+fn http_client_resolve_redirect(current: HttpClientTarget, location: String) -> Result[String, HttpClientError] {
+    let loc = string.trim(location);
+    if string.len(loc) == 0 {
+        return Err(InvalidRedirect());
+    };
+    let lower = string.to_lower(loc);
+    if string.starts_with(lower, "http://") || string.starts_with(lower, "https://") {
+        return Ok(loc);
+    };
+    if string.contains(loc, "://") {
+        return Err(UnsupportedScheme());
+    };
+    if string.starts_with(loc, "//") {
+        return Ok(f"{current.scheme}:{loc}");
+    };
+    if string.starts_with(loc, "/") {
+        return Ok(f"{current.origin}{loc}");
+    };
+    if string.starts_with(loc, "?") {
+        let base_path = match string.index_of(current.target, "?") {
+            Some(q) => string.substring(current.target, 0, q),
+            None => current.target,
+        };
+        return Ok(f"{current.origin}{base_path}{loc}");
+    };
+    let dir = http_client_dir_prefix(current.target);
+    Ok(f"{current.origin}{dir}{loc}")
+}
+
+/// `http_client_remaining_ms` computes the remaining milliseconds before `deadline_ms`.
+fn http_client_remaining_ms(deadline_ms: Int) -> Result[Int, HttpClientError] effects { time } {
+    let rem = time.remaining_ms(deadline_ms);
+    if rem <= 0 {
+        Err(Timeout())
+    } else {
+        Ok(rem)
+    }
+}
+
+/// `http_client_map_stream_err` converts a `ByteStreamError` into an `HttpClientError`.
+fn http_client_map_stream_err(err: ByteStreamError, is_send: Bool) -> HttpClientError {
+    match err {
+        Net(net_err) => match net_err {
+            Timeout => Timeout(),
+            ConnectionClosed => ConnectionClosed(),
+            _ => if is_send { SendFailed() } else { RecvFailed() },
+        },
+        Tls(tls_err) => match tls_err {
+            Timeout => Timeout(),
+            ConnectionClosed => ConnectionClosed(),
+            HandshakeFailed => TlsFailed(),
+            CertificateInvalid => TlsFailed(),
+            CertificateExpired => TlsFailed(),
+            HostnameMismatch => TlsFailed(),
+            ProtocolError => TlsFailed(),
+            _ => if is_send { SendFailed() } else { RecvFailed() },
+        },
+    }
+}
+
+/// `http_client_connect` opens a TCP or verified TLS connection to `target`.
+fn http_client_connect(
+    target: HttpClientTarget,
+    config: HttpClientConfig,
+    deadline_ms: Int,
+) -> Result[ByteStream, HttpClientError] effects { net, time } {
+    let timeout_ms = match http_client_remaining_ms(deadline_ms) {
+        Ok(ms) => ms,
+        Err(err) => return Err(err),
+    };
+    if target.scheme == "http" {
+        match net.tcp_connect(target.connect_addr, timeout_ms) {
+            Ok(tcp) => Ok(tls.byte_stream_from_tcp(tcp)),
+            Err(Timeout) => Err(Timeout()),
+            Err(_) => Err(ConnectFailed()),
+        }
+    } else {
+        let tls_cfg = TlsConfig {
+            verify_server: config.verify_tls,
+            ca_cert_path: config.ca_cert_path,
+            client_cert_path: None(),
+            client_key_path: None(),
+            server_name: Some(target.host),
+        };
+        match tls.tls_connect_addr(target.connect_addr, tls_cfg, timeout_ms) {
+            Ok(tls_conn) => Ok(tls.byte_stream_from_tls(tls_conn)),
+            Err(Timeout) => Err(Timeout()),
+            Err(_) => Err(TlsFailed()),
+        }
+    }
+}
+
+/// `http_client_serialize_request` builds the wire-format HTTP/1.1 request bytes.
+fn http_client_serialize_request(
+    method: HttpMethod,
+    target: HttpClientTarget,
+    headers: Vec[HttpHeader],
+    body: String,
+    config: HttpClientConfig,
+    keep_alive: Bool,
+) -> Result[Bytes, HttpClientError] {
+    let verb = match method_name(method) {
+        Ok(name) => name,
+        Err(_) => return Err(InvalidMethod()),
+    };
+    let mut wire = f"{verb} {target.target} HTTP/1.1\r\n";
+    let mut has_host = false;
+    let mut has_ua = false;
+    let mut has_conn = false;
+    let mut has_cl = false;
+    let mut has_te = false;
+    let mut i = 0;
+    while i < headers.len {
+        match vec.get(headers, i) {
+            Some(h) => {
+                match validate_header(h.name, h.value) {
+                    Ok(_) => (),
+                    Err(_) => return Err(InvalidHeader()),
+                };
+                let lower = string.to_lower(string.trim(h.name));
+                if lower == "host" {
+                    has_host = true;
+                } else if lower == "user-agent" {
+                    has_ua = true;
+                } else if lower == "connection" {
+                    has_conn = true;
+                } else if lower == "content-length" {
+                    has_cl = true;
+                } else if lower == "transfer-encoding" {
+                    has_te = true;
+                } else {
+                    ();
+                };
+                wire = f"{wire}{h.name}: {h.value}\r\n";
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    if !has_host {
+        wire = f"{wire}Host: {target.host_header}\r\n";
+    } else {
+        ();
+    };
+    if !has_ua && string.len(config.user_agent) > 0 {
+        wire = f"{wire}User-Agent: {config.user_agent}\r\n";
+    } else {
+        ();
+    };
+    if !has_conn {
+        let conn_val = if keep_alive { "keep-alive" } else { "close" };
+        wire = f"{wire}Connection: {conn_val}\r\n";
+    } else {
+        ();
+    };
+    let body_bytes = bytes.from_string(body);
+    let body_len = bytes.byte_len(body_bytes);
+    let needs_cl = body_len > 0 || verb == "POST" || verb == "PUT" || verb == "PATCH";
+    if !has_cl && !has_te && needs_cl {
+        wire = f"{wire}Content-Length: {body_len}\r\n";
+    } else {
+        ();
+    };
+    wire = f"{wire}\r\n";
+    Ok(bytes.concat(bytes.from_string(wire), body_bytes))
+}
+
+/// `http_client_read_headers` reads bytes until a complete non-1xx header block is found.
+fn http_client_read_headers(
+    stream: ByteStream,
+    deadline_ms: Int,
+    max_bytes: Int,
+) -> HttpClientHeaderReadOut effects { net, time } {
+    let mut buf = bytes.empty();
+    let mut received_any = false;
+    let mut done = false;
+    let mut out_head = bytes.empty();
+    let mut out_rest = bytes.empty();
+    let mut out_err: Option[HttpClientError] = None();
+
+    while !done {
+        match http_client_find_crlfcrlf(buf, 0) {
+            Some(sep) => {
+                let total = bytes.byte_len(buf);
+                let head = match http_client_slice(buf, 0, sep) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        out_err = Some(e);
+                        done = true;
+                        bytes.empty()
+                    },
+                };
+                if !done {
+                    let rest = match http_client_slice(buf, sep + 4, total) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            out_err = Some(e);
+                            done = true;
+                            bytes.empty()
+                        },
+                    };
+                    if !done {
+                        let status_res = http_client_parse_status_line(head);
+                        let is_informational = match status_res {
+                            Ok(st) => {
+                                let code = http_status_to_int(st.status);
+                                code >= 100 && code < 200 && code != 101
+                            },
+                            Err(_) => false,
+                        };
+                        if is_informational {
+                            buf = rest;
+                        } else {
+                            out_head = head;
+                            out_rest = rest;
+                            done = true;
+                        };
+                    } else {
+                        ();
+                    };
+                } else {
+                    ();
+                };
+            },
+            None => {
+                if bytes.byte_len(buf) > max_bytes {
+                    out_err = Some(ResponseTooLarge());
+                    done = true;
+                } else {
+                    match http_client_remaining_ms(deadline_ms) {
+                        Err(e) => {
+                            out_err = Some(e);
+                            done = true;
+                        },
+                        Ok(rem) => {
+                            match tls.byte_stream_recv(stream, 8192, rem) {
+                                Ok(chunk) => {
+                                    if bytes.byte_len(chunk) == 0 {
+                                        out_err = Some(ConnectionClosed());
+                                        done = true;
+                                    } else {
+                                        received_any = true;
+                                        buf = bytes.concat(buf, chunk);
+                                    };
+                                },
+                                Err(err) => {
+                                    out_err = Some(http_client_map_stream_err(err, false));
+                                    done = true;
+                                },
+                            };
+                        },
+                    };
+                };
+            },
+        };
+    };
+
+    HttpClientHeaderReadOut {
+        head_bytes: out_head,
+        rest_bytes: out_rest,
+        received_any: received_any,
+        err: out_err,
+    }
+}
+
+/// `http_client_parse_status_line` parses the first line of an HTTP response head.
+fn http_client_parse_status_line(head: Bytes) -> Result[HttpClientStatusLine, HttpClientError] {
+    let line_end = match http_client_find_crlf(head, 0) {
+        Some(pos) => pos,
+        None => bytes.byte_len(head),
+    };
+    let line_bytes = http_client_slice(head, 0, line_end)?;
+    let line = bytes.to_string_lossy(line_bytes);
+    let sp1 = match string.index_of(line, " ") {
+        Some(pos) => pos,
+        None => return Err(InvalidResponse()),
+    };
+    let version = string.substring(line, 0, sp1);
+    if !string.starts_with(version, "HTTP/1.") {
+        return Err(InvalidResponse());
+    };
+    let rest = string.trim(string.substring(line, sp1 + 1, string.len(line)));
+    let (code_str, reason) = match string.index_of(rest, " ") {
+        Some(sp2) => (
+            string.substring(rest, 0, sp2),
+            string.trim(string.substring(rest, sp2 + 1, string.len(rest))),
+        ),
+        None => (rest, ""),
+    };
+    if string.len(code_str) != 3 {
+        return Err(InvalidResponse());
+    };
+    let code = http_client_parse_uint_header(code_str)?;
+    if code < 100 || code > 599 {
+        return Err(InvalidResponse());
+    };
+    let bounded = match http_status_from_int(code) {
+        Ok(s) => s,
+        Err(_) => return Err(InvalidResponse()),
+    };
+    Ok(HttpClientStatusLine {
+        major_minor: version,
+        status: bounded,
+        reason: reason,
+    })
+}
+
+/// `http_client_parse_headers` parses HTTP response header lines and framing flags.
+fn http_client_parse_headers(head: Bytes) -> Result[HttpClientParsedHeaders, HttpClientError] {
+    let total = bytes.byte_len(head);
+    let mut cursor = match http_client_find_crlf(head, 0) {
+        Some(pos) => pos + 2,
+        None => total,
+    };
+    let mut headers: Vec[HttpHeader] = vec.new_vec();
+    let mut has_cl = false;
+    let mut cl_val = 0;
+    let mut is_chunked = false;
+    let mut says_close = false;
+    let mut says_keep_alive = false;
+
+    while cursor < total {
+        let end = match http_client_find_crlf(head, cursor) {
+            Some(pos) => pos,
+            None => total,
+        };
+        let line_bytes = http_client_slice(head, cursor, end)?;
+        let line = bytes.to_string_lossy(line_bytes);
+        cursor = if end + 2 <= total { end + 2 } else { total };
+        if string.len(line) == 0 {
+            ();
+        } else {
+            let colon = match string.index_of(line, ":") {
+                Some(pos) => pos,
+                None => return Err(InvalidResponse()),
+            };
+            let name = string.trim(string.substring(line, 0, colon));
+            let value = string.trim(string.substring(line, colon + 1, string.len(line)));
+            if string.len(name) == 0 {
+                return Err(InvalidResponse());
+            };
+            let lower = string.to_lower(name);
+            if lower == "content-length" {
+                let parsed = http_client_parse_uint_header(value)?;
+                if has_cl && parsed != cl_val {
+                    return Err(InvalidResponse());
+                };
+                has_cl = true;
+                cl_val = parsed;
+            } else if lower == "transfer-encoding" {
+                if http_client_header_has_token(value, "chunked") {
+                    is_chunked = true;
+                } else {
+                    return Err(InvalidResponse());
+                };
+            } else if lower == "connection" {
+                if http_client_header_has_token(value, "close") {
+                    says_close = true;
+                } else {
+                    ();
+                };
+                if http_client_header_has_token(value, "keep-alive") {
+                    says_keep_alive = true;
+                } else {
+                    ();
+                };
+            } else {
+                ();
+            };
+            headers = vec.push(headers, HttpHeader { name: name, value: value });
+        };
+    };
+
+    if has_cl && is_chunked {
+        return Err(InvalidResponse());
+    };
+
+    Ok(HttpClientParsedHeaders {
+        headers: headers,
+        has_content_length: has_cl,
+        content_length: cl_val,
+        is_chunked: is_chunked,
+        says_close: says_close,
+        says_keep_alive: says_keep_alive,
+    })
+}
+
+/// `http_client_read_fixed_body` reads exactly `expected` bytes using `initial` as prefix.
+fn http_client_read_fixed_body(
+    stream: ByteStream,
+    initial: Bytes,
+    expected: Int,
+    deadline_ms: Int,
+    max_bytes: Int,
+) -> HttpClientBodyReadOut effects { net, time } {
+    if expected < 0 {
+        return HttpClientBodyReadOut { body: "", has_leftover: false, err: Some(InvalidResponse()) };
+    };
+    if expected > max_bytes {
+        return HttpClientBodyReadOut { body: "", has_leftover: false, err: Some(ResponseTooLarge()) };
+    };
+    let mut buf = initial;
+    let mut err: Option[HttpClientError] = None();
+    while bytes.byte_len(buf) < expected && err == None() {
+        match http_client_remaining_ms(deadline_ms) {
+            Err(e) => {
+                err = Some(e);
+            },
+            Ok(rem) => {
+                match tls.byte_stream_recv(stream, 8192, rem) {
+                    Ok(chunk) => {
+                        if bytes.byte_len(chunk) == 0 {
+                            err = Some(ConnectionClosed());
+                        } else {
+                            buf = bytes.concat(buf, chunk);
+                        };
+                    },
+                    Err(se) => {
+                        err = Some(http_client_map_stream_err(se, false));
+                    },
+                };
+            },
+        };
+    };
+    match err {
+        Some(e) => HttpClientBodyReadOut { body: "", has_leftover: false, err: Some(e) },
+        None => {
+            let total = bytes.byte_len(buf);
+            match http_client_slice(buf, 0, expected) {
+                Ok(body_bytes) => HttpClientBodyReadOut {
+                    body: bytes.to_string_lossy(body_bytes),
+                    has_leftover: total > expected,
+                    err: None(),
+                },
+                Err(e) => HttpClientBodyReadOut { body: "", has_leftover: false, err: Some(e) },
+            }
+        },
+    }
+}
+
+/// `http_client_read_chunked_body` decodes an HTTP/1.1 `Transfer-Encoding: chunked` body.
+fn http_client_read_chunked_body(
+    stream: ByteStream,
+    initial: Bytes,
+    deadline_ms: Int,
+    max_bytes: Int,
+) -> HttpClientBodyReadOut effects { net, time } {
+    let mut buf = initial;
+    let mut out = bytes.empty();
+    let mut done = false;
+    let mut has_leftover = false;
+    let mut err: Option[HttpClientError] = None();
+
+    while !done && err == None() {
+        match http_client_find_crlf(buf, 0) {
+            None => {
+                if bytes.byte_len(buf) > max_bytes {
+                    err = Some(ResponseTooLarge());
+                } else {
+                    match http_client_remaining_ms(deadline_ms) {
+                        Err(e) => { err = Some(e); },
+                        Ok(rem) => match tls.byte_stream_recv(stream, 8192, rem) {
+                            Ok(chunk) => if bytes.byte_len(chunk) == 0 {
+                                err = Some(ConnectionClosed());
+                            } else {
+                                buf = bytes.concat(buf, chunk);
+                            },
+                            Err(se) => { err = Some(http_client_map_stream_err(se, false)); },
+                        },
+                    };
+                };
+            },
+            Some(line_end) => {
+                let size_line = match http_client_slice(buf, 0, line_end) {
+                    Ok(s) => bytes.to_string_lossy(s),
+                    Err(e) => {
+                        err = Some(e);
+                        ""
+                    },
+                };
+                if err == None() {
+                    let hex_part = match string.index_of(size_line, ";") {
+                        Some(semi) => string.substring(size_line, 0, semi),
+                        None => size_line,
+                    };
+                    match http_client_parse_hex(hex_part) {
+                        Err(e) => { err = Some(e); },
+                        Ok(chunk_size) => {
+                            if chunk_size == 0 {
+                                let after_zero = line_end + 2;
+                                let mut trailer_buf = match http_client_slice(buf, after_zero, bytes.byte_len(buf)) {
+                                    Ok(r) => r,
+                                    Err(e) => {
+                                        err = Some(e);
+                                        bytes.empty()
+                                    },
+                                };
+                                let mut trailer_done = false;
+                                while !trailer_done && err == None() {
+                                    let tlen = bytes.byte_len(trailer_buf);
+                                    if tlen >= 2
+                                        && http_client_byte_val(trailer_buf, 0) == 13
+                                        && http_client_byte_val(trailer_buf, 1) == 10
+                                    {
+                                        has_leftover = tlen > 2;
+                                        trailer_done = true;
+                                        done = true;
+                                    } else {
+                                        match http_client_find_crlfcrlf(trailer_buf, 0) {
+                                            Some(tend) => {
+                                                has_leftover = tlen > tend + 4;
+                                                trailer_done = true;
+                                                done = true;
+                                            },
+                                            None => {
+                                                if tlen > max_bytes {
+                                                    err = Some(ResponseTooLarge());
+                                                } else {
+                                                    match http_client_remaining_ms(deadline_ms) {
+                                                        Err(e) => { err = Some(e); },
+                                                        Ok(rem) => match tls.byte_stream_recv(stream, 8192, rem) {
+                                                            Ok(chunk) => if bytes.byte_len(chunk) == 0 {
+                                                                err = Some(ConnectionClosed());
+                                                            } else {
+                                                                trailer_buf = bytes.concat(trailer_buf, chunk);
+                                                            },
+                                                            Err(se) => { err = Some(http_client_map_stream_err(se, false)); },
+                                                        },
+                                                    };
+                                                };
+                                            },
+                                        };
+                                    };
+                                };
+                            } else if bytes.byte_len(out) + chunk_size > max_bytes {
+                                err = Some(ResponseTooLarge());
+                            } else {
+                                let needed = line_end + 2 + chunk_size + 2;
+                                while bytes.byte_len(buf) < needed && err == None() {
+                                    match http_client_remaining_ms(deadline_ms) {
+                                        Err(e) => { err = Some(e); },
+                                        Ok(rem) => match tls.byte_stream_recv(stream, 8192, rem) {
+                                            Ok(chunk) => if bytes.byte_len(chunk) == 0 {
+                                                err = Some(ConnectionClosed());
+                                            } else {
+                                                buf = bytes.concat(buf, chunk);
+                                            },
+                                            Err(se) => { err = Some(http_client_map_stream_err(se, false)); },
+                                        },
+                                    };
+                                };
+                                if err == None() {
+                                    let crlf_pos = line_end + 2 + chunk_size;
+                                    if http_client_byte_val(buf, crlf_pos) != 13
+                                        || http_client_byte_val(buf, crlf_pos + 1) != 10
+                                    {
+                                        err = Some(InvalidResponse());
+                                    } else {
+                                        match http_client_slice(buf, line_end + 2, crlf_pos) {
+                                            Ok(data_chunk) => {
+                                                out = bytes.concat(out, data_chunk);
+                                                match http_client_slice(buf, needed, bytes.byte_len(buf)) {
+                                                    Ok(rem_buf) => { buf = rem_buf; },
+                                                    Err(e) => { err = Some(e); },
+                                                };
+                                            },
+                                            Err(e) => { err = Some(e); },
+                                        };
+                                    };
+                                } else {
+                                    ();
+                                };
+                            };
+                        },
+                    };
+                } else {
+                    ();
+                };
+            },
+        };
+    };
+
+    match err {
+        Some(e) => HttpClientBodyReadOut { body: "", has_leftover: false, err: Some(e) },
+        None => HttpClientBodyReadOut {
+            body: bytes.to_string_lossy(out),
+            has_leftover: has_leftover,
+            err: None(),
+        },
+    }
+}
+
+/// `http_client_read_eof_body` reads a close-delimited body until EOF or `ConnectionClosed`.
+fn http_client_read_eof_body(
+    stream: ByteStream,
+    initial: Bytes,
+    deadline_ms: Int,
+    max_bytes: Int,
+) -> HttpClientBodyReadOut effects { net, time } {
+    let mut buf = initial;
+    let mut done = false;
+    let mut err: Option[HttpClientError] = None();
+
+    while !done && err == None() {
+        if bytes.byte_len(buf) > max_bytes {
+            err = Some(ResponseTooLarge());
+        } else {
+            match http_client_remaining_ms(deadline_ms) {
+                Err(e) => { err = Some(e); },
+                Ok(rem) => match tls.byte_stream_recv(stream, 8192, rem) {
+                    Ok(chunk) => {
+                        if bytes.byte_len(chunk) == 0 {
+                            done = true;
+                        } else {
+                            buf = bytes.concat(buf, chunk);
+                        };
+                    },
+                    Err(Net(ConnectionClosed)) => { done = true; },
+                    Err(Tls(ConnectionClosed)) => { done = true; },
+                    Err(se) => { err = Some(http_client_map_stream_err(se, false)); },
+                },
+            };
+        };
+    };
+
+    match err {
+        Some(e) => HttpClientBodyReadOut { body: "", has_leftover: false, err: Some(e) },
+        None => HttpClientBodyReadOut {
+            body: bytes.to_string_lossy(buf),
+            has_leftover: false,
+            err: None(),
+        },
+    }
+}
+
+/// `http_client_exchange` sends a serialized request over `stream` and reads the full response.
+fn http_client_exchange(
+    stream: ByteStream,
+    req_bytes: Bytes,
+    is_head: Bool,
+    want_keep_alive: Bool,
+    deadline_ms: Int,
+    max_bytes: Int,
+) -> HttpClientExchangeOut effects { net, time } {
+    let send_timeout = match http_client_remaining_ms(deadline_ms) {
+        Ok(ms) => ms,
+        Err(e) => {
+            let _c = tls.byte_stream_close(stream);
+            return HttpClientExchangeOut { stream: None(), keep_alive: false, received_any: false, result: Err(e) };
+        },
+    };
+    match tls.byte_stream_send_timeout(stream, req_bytes, send_timeout) {
+        Ok(_) => (),
+        Err(se) => {
+            let _c = tls.byte_stream_close(stream);
+            return HttpClientExchangeOut {
+                stream: None(),
+                keep_alive: false,
+                received_any: false,
+                result: Err(http_client_map_stream_err(se, true)),
+            };
+        },
+    };
+
+    let head_read = http_client_read_headers(stream, deadline_ms, max_bytes);
+    match head_read.err {
+        Some(e) => {
+            let _c = tls.byte_stream_close(stream);
+            return HttpClientExchangeOut {
+                stream: None(),
+                keep_alive: false,
+                received_any: head_read.received_any,
+                result: Err(e),
+            };
+        },
+        None => (),
+    };
+
+    let status_line = match http_client_parse_status_line(head_read.head_bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            let _c = tls.byte_stream_close(stream);
+            return HttpClientExchangeOut { stream: None(), keep_alive: false, received_any: true, result: Err(e) };
+        },
+    };
+    let parsed_headers = match http_client_parse_headers(head_read.head_bytes) {
+        Ok(h) => h,
+        Err(e) => {
+            let _c = tls.byte_stream_close(stream);
+            return HttpClientExchangeOut { stream: None(), keep_alive: false, received_any: true, result: Err(e) };
+        },
+    };
+
+    let code = http_status_to_int(status_line.status);
+    let no_body = is_head || code == 204 || code == 304 || (code >= 100 && code < 200);
+    let mut eof_delimited = false;
+    let body_read = if no_body {
+        HttpClientBodyReadOut {
+            body: "",
+            has_leftover: bytes.byte_len(head_read.rest_bytes) > 0,
+            err: None(),
+        }
+    } else if parsed_headers.is_chunked {
+        http_client_read_chunked_body(stream, head_read.rest_bytes, deadline_ms, max_bytes)
+    } else if parsed_headers.has_content_length {
+        http_client_read_fixed_body(stream, head_read.rest_bytes, parsed_headers.content_length, deadline_ms, max_bytes)
+    } else {
+        eof_delimited = true;
+        http_client_read_eof_body(stream, head_read.rest_bytes, deadline_ms, max_bytes)
+    };
+
+    match body_read.err {
+        Some(e) => {
+            let _c = tls.byte_stream_close(stream);
+            return HttpClientExchangeOut { stream: None(), keep_alive: false, received_any: true, result: Err(e) };
+        },
+        None => (),
+    };
+
+    let server_allows_keep_alive = if status_line.major_minor == "HTTP/1.0" {
+        parsed_headers.says_keep_alive && !parsed_headers.says_close
+    } else {
+        !parsed_headers.says_close
+    };
+    let reusable = want_keep_alive && !eof_delimited && !body_read.has_leftover && server_allows_keep_alive;
+    let view = HttpResponseView {
+        status: status_line.status,
+        reason: status_line.reason,
+        headers: parsed_headers.headers,
+        body: body_read.body,
+    };
+
+    if reusable {
+        HttpClientExchangeOut {
+            stream: Some(stream),
+            keep_alive: true,
+            received_any: true,
+            result: Ok(view),
+        }
+    } else {
+        let _c = tls.byte_stream_close(stream);
+        HttpClientExchangeOut {
+            stream: None(),
+            keep_alive: false,
+            received_any: true,
+            result: Ok(view),
+        }
+    }
+}
+
+/// `http_client_take_idle` prunes expired connections and pops one matching `origin` if present.
+fn http_client_take_idle(
+    idle: Vec[HttpClientConn],
+    origin: String,
+    now_ms: Int,
+    idle_timeout_ms: Int,
+) -> HttpClientTakeOut effects { net } {
+    let mut rem = idle;
+    let mut kept: Vec[HttpClientConn] = vec.new_vec();
+    let mut chosen: Option[HttpClientConn] = None();
+
+    while rem.len > 0 {
+        let last_idx = rem.len - 1;
+        let taken = vec.take_at(rem, last_idx);
+        rem = taken.1;
+        match taken.0 {
+            Some(conn) => {
+                let expired = idle_timeout_ms <= 0 || (now_ms - conn.last_used_ms) > idle_timeout_ms;
+                if expired {
+                    let _c = tls.byte_stream_close(conn.stream);
+                } else {
+                    let need_match = match chosen {
+                        None => true,
+                        Some(_) => false,
+                    };
+                    if need_match && conn.origin == origin {
+                        chosen = Some(conn);
+                    } else {
+                        kept = vec.push(kept, conn);
+                    };
+                };
+            },
+            None => (),
+        };
+    };
+
+    HttpClientTakeOut { conn: chosen, idle: kept }
+}
+
+/// `http_client_put_idle` returns a reusable connection to the pool, evicting oldest entries when full.
+fn http_client_put_idle(
+    idle: Vec[HttpClientConn],
+    origin: String,
+    stream: ByteStream,
+    now_ms: Int,
+    config: HttpClientConfig,
+) -> Vec[HttpClientConn] effects { net } {
+    if config.max_idle_per_origin <= 0 || config.max_idle_total <= 0 || config.idle_timeout_ms <= 0 {
+        let _c = tls.byte_stream_close(stream);
+        return idle;
+    };
+
+    let mut rem = idle;
+    let mut kept: Vec[HttpClientConn] = vec.new_vec();
+    let mut origin_count = 0;
+
+    while rem.len > 0 {
+        let taken = vec.take_at(rem, 0);
+        rem = taken.1;
+        match taken.0 {
+            Some(conn) => {
+                let expired = (now_ms - conn.last_used_ms) > config.idle_timeout_ms;
+                if expired {
+                    let _c = tls.byte_stream_close(conn.stream);
+                } else if conn.origin == origin {
+                    if origin_count >= config.max_idle_per_origin - 1 {
+                        let _c = tls.byte_stream_close(conn.stream);
+                    } else {
+                        origin_count = origin_count + 1;
+                        kept = vec.push(kept, conn);
+                    };
+                } else {
+                    kept = vec.push(kept, conn);
+                };
+            },
+            None => (),
+        };
+    };
+
+    while kept.len >= config.max_idle_total {
+        let evicted = vec.take_at(kept, 0);
+        kept = evicted.1;
+        match evicted.0 {
+            Some(old) => {
+                let _c = tls.byte_stream_close(old.stream);
+            },
+            None => (),
+        };
+    };
+
+    vec.push(
+        kept,
+        HttpClientConn {
+            origin: origin,
+            stream: stream,
+            last_used_ms: now_ms,
+        },
+    )
+}
+
+/// `http_client_single_hop` performs one HTTP request, reusing a pooled connection when enabled.
+fn http_client_single_hop(
+    client: HttpClient,
+    method: HttpMethod,
+    target: HttpClientTarget,
+    headers: Vec[HttpHeader],
+    body: String,
+    use_pool: Bool,
+    deadline_ms: Int,
+) -> HttpClientSingleHopOut effects { net, time } {
+    let want_keep_alive = use_pool && client.config.max_idle_per_origin > 0 && client.config.max_idle_total > 0;
+    let req_bytes = match http_client_serialize_request(method, target, headers, body, client.config, want_keep_alive) {
+        Ok(b) => b,
+        Err(e) => return HttpClientSingleHopOut { client: client, result: Err(e) },
+    };
+    let is_head = match method {
+        Head => true,
+        _ => false,
+    };
+
+    let now_ms = time.monotonic_ms();
+    let take_out = if want_keep_alive {
+        http_client_take_idle(client.idle, target.origin, now_ms, client.config.idle_timeout_ms)
+    } else {
+        HttpClientTakeOut { conn: None(), idle: client.idle }
+    };
+    let mut idle = take_out.idle;
+
+    let (reused, initial_stream) = match take_out.conn {
+        Some(conn) => (true, Ok(conn.stream)),
+        None => (false, http_client_connect(target, client.config, deadline_ms)),
+    };
+    let stream = match initial_stream {
+        Ok(s) => s,
+        Err(e) => {
+            return HttpClientSingleHopOut {
+                client: HttpClient { config: client.config, idle: idle, closed: client.closed },
+                result: Err(e),
+            };
+        },
+    };
+
+    let first = http_client_exchange(
+        stream,
+        req_bytes,
+        is_head,
+        want_keep_alive,
+        deadline_ms,
+        client.config.max_response_bytes,
+    );
+    let final_out = match first.result {
+        Err(_) => if reused && !first.received_any {
+            match http_client_connect(target, client.config, deadline_ms) {
+                Ok(fresh) => http_client_exchange(
+                    fresh,
+                    req_bytes,
+                    is_head,
+                    want_keep_alive,
+                    deadline_ms,
+                    client.config.max_response_bytes,
+                ),
+                Err(ce) => HttpClientExchangeOut { stream: None(), keep_alive: false, received_any: false, result: Err(ce) },
+            }
+        } else {
+            first
+        },
+        Ok(_) => first,
+    };
+
+    match final_out.stream {
+        Some(reusable_stream) => {
+            if final_out.keep_alive && want_keep_alive {
+                let stamp = time.monotonic_ms();
+                idle = http_client_put_idle(idle, target.origin, reusable_stream, stamp, client.config);
+            } else {
+                let _c = tls.byte_stream_close(reusable_stream);
+            };
+        },
+        None => (),
+    };
+
+    HttpClientSingleHopOut {
+        client: HttpClient { config: client.config, idle: idle, closed: client.closed },
+        result: final_out.result,
+    }
+}
+
+/// `http_client_run` executes a request with redirect handling and optional connection pooling.
+fn http_client_run(
+    client: HttpClient,
+    method: HttpMethod,
+    raw_url: String,
+    headers: Vec[HttpHeader],
+    body: String,
+    use_pool: Bool,
+) -> (HttpClient, Result[HttpResponseView, HttpClientError]) effects { net, time } {
+    if client.closed {
+        return (client, Err(PoolClosed()));
+    };
+    let timeout_ms = if client.config.timeout_ms > 0 { client.config.timeout_ms } else { 10000 };
+    let deadline_ms = time.deadline_after_ms(timeout_ms);
+    let mut cur_client = client;
+    let mut cur_method = method;
+    let mut cur_url = raw_url;
+    let mut cur_headers = headers;
+    let mut cur_body = body;
+    let mut redirects = 0;
+
+    let mut finished = false;
+    let mut final_res: Result[HttpResponseView, HttpClientError] = Err(InvalidResponse());
+
+    while !finished {
+        let target = match http_client_parse_url(cur_url) {
+            Ok(t) => t,
+            Err(e) => {
+                final_res = Err(e);
+                finished = true;
+                return (cur_client, final_res);
+            },
+        };
+        let hop = http_client_single_hop(
+            cur_client,
+            cur_method,
+            target,
+            cur_headers,
+            cur_body,
+            use_pool,
+            deadline_ms,
+        );
+        cur_client = hop.client;
+        match hop.result {
+            Err(e) => {
+                final_res = Err(e);
+                finished = true;
+            },
+            Ok(resp) => {
+                let code = http_status_to_int(resp.status);
+                let is_redirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+                if !is_redirect {
+                    final_res = Ok(resp);
+                    finished = true;
+                } else if redirects >= cur_client.config.max_redirects {
+                    final_res = Err(TooManyRedirects());
+                    finished = true;
+                } else {
+                    match response_header(resp, "location") {
+                        None => {
+                            final_res = Err(InvalidRedirect());
+                            finished = true;
+                        },
+                        Some(location) => {
+                            match http_client_resolve_redirect(target, location) {
+                                Err(e) => {
+                                    final_res = Err(e);
+                                    finished = true;
+                                },
+                                Ok(next_url) => {
+                                    let next_target = match http_client_parse_url(next_url) {
+                                        Ok(t) => t,
+                                        Err(e) => {
+                                            final_res = Err(e);
+                                            finished = true;
+                                            return (cur_client, final_res);
+                                        },
+                                    };
+                                    let cross_origin = next_target.origin != target.origin;
+                                    let cur_is_head = match cur_method {
+                                        Head => true,
+                                        _ => false,
+                                    };
+                                    let cur_is_post = match cur_method {
+                                        Post => true,
+                                        _ => false,
+                                    };
+                                    let switch_to_get = (code == 303 && !cur_is_head)
+                                        || ((code == 301 || code == 302) && cur_is_post);
+                                    if switch_to_get {
+                                        cur_method = Get();
+                                        cur_body = "";
+                                    } else {
+                                        ();
+                                    };
+                                    cur_headers = http_client_filter_redirect_headers(
+                                        cur_headers,
+                                        cross_origin,
+                                        switch_to_get,
+                                    );
+                                    cur_url = next_url;
+                                    redirects = redirects + 1;
+                                },
+                            };
+                        },
+                    };
+                };
+            },
+        };
+    };
+
+    (cur_client, final_res)
+}
+
+/// Sends an HTTP/HTTPS request using `client` and its keep-alive connection pool.
+fn client_send(
+    client: HttpClient,
+    method: HttpMethod,
+    url: String,
+    headers: Vec[HttpHeader],
+    body: String,
+) -> (HttpClient, Result[HttpResponseView, HttpClientError]) effects { net, time } {
+    http_client_run(client, method, url, headers, body, true)
+}
+
+/// Sends a pooled HTTP/HTTPS `GET` request.
+fn client_get(
+    client: HttpClient,
+    url: String,
+) -> (HttpClient, Result[HttpResponseView, HttpClientError]) effects { net, time } {
+    client_send(client, Get(), url, vec.new_vec(), "")
+}
+
+/// Sends a pooled HTTP/HTTPS `POST` request with the given body and `Content-Type`.
+fn client_post(
+    client: HttpClient,
+    url: String,
+    body: String,
+    content_type: String,
+) -> (HttpClient, Result[HttpResponseView, HttpClientError]) effects { net, time } {
+    let headers = vec.vec_of(HttpHeader { name: "Content-Type", value: content_type });
+    client_send(client, Post(), url, headers, body)
+}
+
+/// Sends a pooled HTTP/HTTPS `PUT` request with the given body and `Content-Type`.
+fn client_put(
+    client: HttpClient,
+    url: String,
+    body: String,
+    content_type: String,
+) -> (HttpClient, Result[HttpResponseView, HttpClientError]) effects { net, time } {
+    let headers = vec.vec_of(HttpHeader { name: "Content-Type", value: content_type });
+    client_send(client, Put(), url, headers, body)
+}
+
+/// Sends a pooled HTTP/HTTPS `DELETE` request.
+fn client_delete(
+    client: HttpClient,
+    url: String,
+) -> (HttpClient, Result[HttpResponseView, HttpClientError]) effects { net, time } {
+    client_send(client, Delete(), url, vec.new_vec(), "")
+}
+
+/// Sends a one-shot HTTP/HTTPS request with a custom `HttpClientConfig`.
+fn send_with_config(
+    method: HttpMethod,
+    url: String,
+    headers: Vec[HttpHeader],
+    body: String,
+    config: HttpClientConfig,
+) -> Result[HttpResponseView, HttpClientError] effects { net, time } {
+    let client = new_client_with_config(config);
+    let out = http_client_run(client, method, url, headers, body, false);
+    let _closed = close_client(out.0);
+    out.1
+}
+
+/// Sends a one-shot HTTP/HTTPS request using `default_client_config()`.
+fn send(
+    method: HttpMethod,
+    url: String,
+    headers: Vec[HttpHeader],
+    body: String,
+) -> Result[HttpResponseView, HttpClientError] effects { net, time } {
+    send_with_config(method, url, headers, body, default_client_config())
+}
+
+/// Sends a one-shot HTTP/HTTPS `GET` request.
+fn get(url: String) -> Result[HttpResponseView, HttpClientError] effects { net, time } {
+    send(Get(), url, vec.new_vec(), "")
+}
+
+/// Sends a one-shot HTTP/HTTPS `POST` request with the given body and `Content-Type`.
+fn post(url: String, body: String, content_type: String) -> Result[HttpResponseView, HttpClientError] effects { net, time } {
+    let headers = vec.vec_of(HttpHeader { name: "Content-Type", value: content_type });
+    send(Post(), url, headers, body)
+}
+
+/// Sends a one-shot HTTP/HTTPS `PUT` request with the given body and `Content-Type`.
+fn put(url: String, body: String, content_type: String) -> Result[HttpResponseView, HttpClientError] effects { net, time } {
+    let headers = vec.vec_of(HttpHeader { name: "Content-Type", value: content_type });
+    send(Put(), url, headers, body)
+}
+
+/// Sends a one-shot HTTP/HTTPS `DELETE` request.
+fn delete(url: String) -> Result[HttpResponseView, HttpClientError] effects { net, time } {
+    send(Delete(), url, vec.new_vec(), "")
 }

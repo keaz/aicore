@@ -25318,3 +25318,645 @@ fn main() -> Int effects { io } capabilities { io } {
         "5 0 1 2\n5 6 1 2\n1 7 1 3\n1 2 4\na none\n4 9 4 4 5\n8 77 5 1\n"
     );
 }
+
+#[test]
+fn exec_http_client_methods_utf8_chunked_and_errors() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::thread;
+    use std::time::Duration;
+
+    fn read_http_req(stream: &mut std::net::TcpStream) -> (String, String, String, String) {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let sep = loop {
+            let n = stream.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                return (String::new(), String::new(), String::new(), String::new());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..sep]).to_string();
+        let mut body = buf[sep + 4..].to_vec();
+        let mut lines = head.split("\r\n");
+        let req_line = lines.next().unwrap_or("");
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("").to_string();
+        let target = parts.next().unwrap_or("").to_string();
+        let mut cl = 0usize;
+        let mut headers = String::new();
+        for line in lines {
+            headers.push_str(line);
+            headers.push('\n');
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    cl = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        while body.len() < cl {
+            let n = stream.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body.truncate(cl);
+        (
+            method,
+            target,
+            headers,
+            String::from_utf8_lossy(&body).to_string(),
+        )
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind http client test server");
+    let addr = listener.local_addr().expect("local addr");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+
+    let handle = thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let (method, target, headers, body) = read_http_req(&mut stream);
+                    if method.is_empty() {
+                        continue;
+                    }
+                    let resp: Vec<u8> = match (method.as_str(), target.as_str()) {
+                        ("GET", "/plain") => {
+                            let ok = headers.to_ascii_lowercase().contains("x-test: yes");
+                            let payload = if ok { "hello" } else { "missing" };
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-Reply: ok-val\r\nConnection: close\r\n\r\n{}",
+                                payload.len(),
+                                payload
+                            )
+                            .into_bytes()
+                        }
+                        ("POST", "/echo") => {
+                            let payload = format!("{body}:len={}", body.len());
+                            format!(
+                                "HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                payload.len(),
+                                payload
+                            )
+                            .into_bytes()
+                        }
+                        ("PUT", "/item") => {
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            )
+                            .into_bytes()
+                        }
+                        ("DELETE", "/item") => {
+                            b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_vec()
+                        }
+                        ("HEAD", "/plain") => {
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
+                                .to_vec()
+                        }
+                        ("GET", "/chunked") => {
+                            let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+                            out.extend_from_slice(b"5;ext=1\r\nhello\r\n");
+                            out.extend_from_slice(b"2\r\n \xc3\r\n");
+                            out.extend_from_slice(b"1\r\n\xa9\r\n");
+                            out.extend_from_slice(b"0\r\nX-Trailer: done\r\n\r\n");
+                            out
+                        }
+                        ("GET", "/continue") => {
+                            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec()
+                        }
+                        ("GET", "/eof") => {
+                            b"HTTP/1.0 200 OK\r\n\r\nfrom-eof".to_vec()
+                        }
+                        ("GET", "/conflict") => {
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n".to_vec()
+                        }
+                        ("GET", "/big") => {
+                            let payload = "x".repeat(2048);
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                payload.len(),
+                                payload
+                            )
+                            .into_bytes()
+                        }
+                        ("GET", "/slow") => {
+                            thread::sleep(Duration::from_millis(500));
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec()
+                        }
+                        ("GET", "/malformed") => b"NOT_HTTP\r\n\r\n".to_vec(),
+                        _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope".to_vec(),
+                    };
+                    let _ = stream.write_all(&resp);
+                    let _ = stream.flush();
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let src = format!(
+        r#"
+import std.http;
+import std.io;
+import std.option;
+import std.vec;
+
+fn main() -> Int effects {{ io, net, time }} capabilities {{ io, net, time }} {{
+    let base = "http://127.0.0.1:{port}";
+
+    let hdrs = vec.vec_of(HttpHeader {{ name: "X-Test", value: "yes" }});
+    let r1 = match http.send(Get(), f"{{base}}/plain", hdrs, "") {{
+        Ok(r) => {{
+            let hv = match http.response_header(r, "x-reply") {{ Some(v) => v, None => "" }};
+            if http.is_success(r) && r.body == "hello" && hv == "ok-val" {{ 1 }} else {{ 0 }}
+        }},
+        Err(_) => 0,
+    }};
+
+    let r2 = match http.post(f"{{base}}/echo", "héllo 🌍", "text/plain") {{
+        Ok(r) => if (r.status as Int) == 201 && r.body == "héllo 🌍:len=11" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let r3 = match http.put(f"{{base}}/item", "updated", "text/plain") {{
+        Ok(r) => if (r.status as Int) == 200 && r.body == "updated" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let r4 = match http.delete(f"{{base}}/item") {{
+        Ok(r) => if (r.status as Int) == 204 && r.body == "" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let r5 = match http.send(Head(), f"{{base}}/plain", vec.new_vec(), "") {{
+        Ok(r) => if (r.status as Int) == 200 && r.body == "" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let r6 = match http.get(f"{{base}}/chunked") {{
+        Ok(r) => if r.body == "hello é" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let r7 = match http.get(f"{{base}}/continue") {{
+        Ok(r) => if (r.status as Int) == 200 && r.body == "ok" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let r8 = match http.get(f"{{base}}/eof") {{
+        Ok(r) => if r.body == "from-eof" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let e1 = match http.get(f"{{base}}/conflict") {{
+        Err(InvalidResponse) => 1,
+        _ => 0,
+    }};
+
+    let small_cfg = HttpClientConfig {{
+        timeout_ms: 200,
+        max_redirects: 5,
+        max_response_bytes: 512,
+        max_idle_per_origin: 0,
+        max_idle_total: 0,
+        idle_timeout_ms: 0,
+        verify_tls: true,
+        ca_cert_path: None(),
+        user_agent: "test",
+    }};
+    let e2 = match http.send_with_config(Get(), f"{{base}}/big", vec.new_vec(), "", small_cfg) {{
+        Err(ResponseTooLarge) => 1,
+        _ => 0,
+    }};
+
+    let e3 = match http.send_with_config(Get(), f"{{base}}/slow", vec.new_vec(), "", small_cfg) {{
+        Err(Timeout) => 1,
+        _ => 0,
+    }};
+
+    let e4 = match http.get(f"{{base}}/malformed") {{
+        Err(InvalidResponse) => 1,
+        _ => 0,
+    }};
+
+    let e5 = match http.get("ftp://127.0.0.1/file") {{
+        Err(UnsupportedScheme) => 1,
+        _ => 0,
+    }};
+
+    let e6 = match http.get("not-a-url") {{
+        Err(InvalidUrl) => 1,
+        _ => 0,
+    }};
+
+    let bad_hdr = vec.vec_of(HttpHeader {{ name: "X-Bad", value: "ok\r\nInjected: 1" }});
+    let e7 = match http.send(Get(), f"{{base}}/plain", bad_hdr, "") {{
+        Err(InvalidHeader) => 1,
+        _ => 0,
+    }};
+
+    println_str(f"{{r1}}{{r2}}{{r3}}{{r4}}{{r5}}{{r6}}{{r7}}{{r8}}-{{e1}}{{e2}}{{e3}}{{e4}}{{e5}}{{e6}}{{e7}}");
+    0
+}}
+"#,
+        port = addr.port()
+    );
+
+    let (code, stdout, stderr) = compile_and_run(&src);
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout.trim(), "11111111-1111111");
+}
+
+#[test]
+fn exec_http_client_redirects_and_sensitive_header_stripping() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::thread;
+    use std::time::Duration;
+
+    fn read_req(stream: &mut std::net::TcpStream) -> (String, String, String, String) {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let sep = loop {
+            let n = stream.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                return (String::new(), String::new(), String::new(), String::new());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..sep]).to_string();
+        let mut body = buf[sep + 4..].to_vec();
+        let mut lines = head.split("\r\n");
+        let req_line = lines.next().unwrap_or("");
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("").to_string();
+        let target = parts.next().unwrap_or("").to_string();
+        let mut cl = 0usize;
+        let mut headers = String::new();
+        for line in lines {
+            headers.push_str(line);
+            headers.push('\n');
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    cl = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        while body.len() < cl {
+            let n = stream.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body.truncate(cl);
+        (
+            method,
+            target,
+            headers,
+            String::from_utf8_lossy(&body).to_string(),
+        )
+    }
+
+    let listener_a = TcpListener::bind("127.0.0.1:0").expect("bind origin A");
+    let listener_b = TcpListener::bind("127.0.0.1:0").expect("bind origin B");
+    let port_a = listener_a.local_addr().expect("addr A").port();
+    let port_b = listener_b.local_addr().expect("addr B").port();
+    listener_a.set_nonblocking(true).expect("nb A");
+    listener_b.set_nonblocking(true).expect("nb B");
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let stop_a = Arc::clone(&stop);
+    let thread_a = thread::spawn(move || {
+        while !stop_a.load(Ordering::Relaxed) {
+            match listener_a.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let (method, target, _headers, body) = read_req(&mut stream);
+                    let resp = match (method.as_str(), target.as_str()) {
+                        ("POST", "/r301") => "HTTP/1.1 301 Moved Permanently\r\nLocation: /landed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                        ("GET", "/landed") => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\nget:{}", body.len(), body).replace("Content-Length: 0", "Content-Length: 4"),
+                        ("POST", "/r307") => "HTTP/1.1 307 Temporary Redirect\r\nLocation: sub/target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                        ("POST", "/sub/target") => {
+                            let payload = format!("post:{body}");
+                            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload)
+                        }
+                        ("GET", "/cross") => format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port_b}/check-auth\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                        ("GET", "/noloc") => "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                        ("GET", "/loop") => "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                        _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                    };
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let stop_b = Arc::clone(&stop);
+    let thread_b = thread::spawn(move || {
+        while !stop_b.load(Ordering::Relaxed) {
+            match listener_b.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let (_method, target, headers, _body) = read_req(&mut stream);
+                    let resp = if target == "/check-auth" {
+                        let lower = headers.to_ascii_lowercase();
+                        let leaked = lower.contains("authorization:") || lower.contains("cookie:");
+                        let payload = if leaked { "leaked" } else { "clean" };
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        )
+                    } else {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_string()
+                    };
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let src = format!(
+        r#"
+import std.http;
+import std.io;
+import std.vec;
+
+fn main() -> Int effects {{ io, net, time }} capabilities {{ io, net, time }} {{
+    let base = "http://127.0.0.1:{port_a}";
+
+    let c1 = match http.post(f"{{base}}/r301", "dropme", "text/plain") {{
+        Ok(r) => if r.body == "get:" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let c2 = match http.post(f"{{base}}/r307", "keepme", "text/plain") {{
+        Ok(r) => if r.body == "post:keepme" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let mut auth_hdrs: Vec[HttpHeader] = vec.new_vec();
+    auth_hdrs = vec.push(auth_hdrs, HttpHeader {{ name: "Authorization", value: "Bearer secret" }});
+    auth_hdrs = vec.push(auth_hdrs, HttpHeader {{ name: "Cookie", value: "sid=123" }});
+    let c3 = match http.send(Get(), f"{{base}}/cross", auth_hdrs, "") {{
+        Ok(r) => if r.body == "clean" {{ 1 }} else {{ 0 }},
+        Err(_) => 0,
+    }};
+
+    let c4 = match http.get(f"{{base}}/noloc") {{
+        Err(InvalidRedirect) => 1,
+        _ => 0,
+    }};
+
+    let cfg = HttpClientConfig {{
+        timeout_ms: 2000,
+        max_redirects: 2,
+        max_response_bytes: 65536,
+        max_idle_per_origin: 0,
+        max_idle_total: 0,
+        idle_timeout_ms: 0,
+        verify_tls: true,
+        ca_cert_path: None(),
+        user_agent: "test",
+    }};
+    let c5 = match http.send_with_config(Get(), f"{{base}}/loop", vec.new_vec(), "", cfg) {{
+        Err(TooManyRedirects) => 1,
+        _ => 0,
+    }};
+
+    println_str(f"{{c1}}{{c2}}{{c3}}{{c4}}{{c5}}");
+    0
+}}
+"#
+    );
+
+    let (code, stdout, stderr) = compile_and_run(&src);
+    stop.store(true, Ordering::Relaxed);
+    let _ = thread_a.join();
+    let _ = thread_b.join();
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout.trim(), "11111");
+}
+
+#[test]
+fn exec_http_client_keep_alive_pool_reuse_and_stale_retry() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::thread;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind keep-alive server");
+    let port = listener.local_addr().expect("addr").port();
+    listener.set_nonblocking(true).expect("nb");
+    let stop = Arc::new(AtomicBool::new(false));
+    let accepted = Arc::new(AtomicUsize::new(0));
+
+    let stop_bg = Arc::clone(&stop);
+    let accepted_bg = Arc::clone(&accepted);
+    let server = thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let conn_id = accepted_bg.fetch_add(1, Ordering::SeqCst) + 1;
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut req_idx = 0usize;
+                    loop {
+                        let mut buf = Vec::new();
+                        let mut tmp = [0u8; 4096];
+                        let sep = loop {
+                            match stream.read(&mut tmp) {
+                                Ok(0) | Err(_) => break None,
+                                Ok(n) => {
+                                    buf.extend_from_slice(&tmp[..n]);
+                                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                                    {
+                                        break Some(pos);
+                                    }
+                                }
+                            }
+                        };
+                        let Some(sep) = sep else { break };
+                        let head = String::from_utf8_lossy(&buf[..sep]).to_string();
+                        let mut cl = 0usize;
+                        for line in head.split("\r\n").skip(1) {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    cl = v.trim().parse::<usize>().unwrap_or(0);
+                                }
+                            }
+                        }
+                        let mut body = buf[sep + 4..].to_vec();
+                        while body.len() < cl {
+                            match stream.read(&mut tmp) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => body.extend_from_slice(&tmp[..n]),
+                            }
+                        }
+                        req_idx += 1;
+                        let first_line = head.split("\r\n").next().unwrap_or("");
+                        let payload = format!("conn={conn_id}:req={req_idx}");
+                        let close_after = first_line.contains("/drop-next");
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        if stream.write_all(resp.as_bytes()).is_err() {
+                            break;
+                        }
+                        let _ = stream.flush();
+                        if close_after {
+                            // Simulate server silently closing an idle keep-alive socket.
+                            break;
+                        }
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let src = format!(
+        r#"
+import std.http;
+import std.io;
+
+fn main() -> Int effects {{ io, net, time }} capabilities {{ io, net, time }} {{
+    let base = "http://127.0.0.1:{port}";
+    let mut client = http.new_client();
+
+    let s1 = http.client_get(client, f"{{base}}/one");
+    client = s1.0;
+    let b1 = match s1.1 {{ Ok(r) => r.body, Err(_) => "err" }};
+
+    let s2 = http.client_post(client, f"{{base}}/two", "abc", "text/plain");
+    client = s2.0;
+    let b2 = match s2.1 {{ Ok(r) => r.body, Err(_) => "err" }};
+
+    let s3 = http.client_get(client, f"{{base}}/drop-next");
+    client = s3.0;
+    let b3 = match s3.1 {{ Ok(r) => r.body, Err(_) => "err" }};
+
+    let idle_before_retry = http.client_idle_count(client);
+
+    // Server closed conn 1 after /drop-next; client must retry on conn 2.
+    let s4 = http.client_get(client, f"{{base}}/four");
+    client = s4.0;
+    let b4 = match s4.1 {{ Ok(r) => r.body, Err(_) => "err" }};
+
+    let idle_after_retry = http.client_idle_count(client);
+    let _closed = http.close_client(client);
+
+    println_str(f"{{b1}}|{{b2}}|{{b3}}|{{idle_before_retry}}|{{b4}}|{{idle_after_retry}}");
+    0
+}}
+"#
+    );
+
+    let (code, stdout, stderr) = compile_and_run(&src);
+    stop.store(true, Ordering::Relaxed);
+    let _ = server.join();
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "conn=1:req=1|conn=1:req=2|conn=1:req=3|1|conn=2:req=1|1"
+    );
+    assert_eq!(accepted.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn exec_http_client_get_coexists_with_std_map_get() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind coexist server");
+    let port = listener.local_addr().expect("addr").port();
+    let server = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+
+    let src = format!(
+        r#"
+import std.http;
+import std.io;
+import std.map;
+import std.option;
+import std.vec;
+
+fn main() -> Int effects {{ io, net, time }} capabilities {{ io, net, time }} {{
+    let mut m: Map[String, Int] = map.new_map();
+    m = map.insert(m, "k", 7);
+    let mv = match map.get(m, "k") {{ Some(v) => v, None => 0 }};
+
+    let v: Vec[Int] = vec.vec_of(9);
+    let vv = match vec.get(v, 0) {{ Some(x) => x, None => 0 }};
+
+    let hv = match http.get("http://127.0.0.1:{port}/") {{
+        Ok(r) => r.body,
+        Err(_) => "err",
+    }};
+
+    println_str(f"{{mv}}-{{vv}}-{{hv}}");
+    0
+}}
+"#
+    );
+
+    let (code, stdout, stderr) = compile_and_run(&src);
+    let _ = server.join();
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout.trim(), "7-9-ok");
+}

@@ -1,0 +1,38 @@
+module try_me;
+import std.http;
+import std.io;
+
+fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
+    let mut client = http.new_client();
+
+    let r1 = http.client_get(client, "https://jsonplaceholder.typicode.com/posts/1");
+    client = r1.0;
+    match r1.1 {
+        Ok(resp) => {
+            println_str(f"--- Request 1: {resp.status} {resp.reason} (idle={http.client_idle_count(client)}) ---");
+            println_str(resp.body);
+        },
+        Err(err) => {
+            eprint_str(f"Error 1: {http.http_client_error_name(err)}\n");
+            let _c = http.close_client(client);
+            return 1;
+        },
+    };
+
+    let r2 = http.client_get(client, "https://jsonplaceholder.typicode.com/posts/2");
+    client = r2.0;
+    match r2.1 {
+        Ok(resp) => {
+            println_str(f"--- Request 2: {resp.status} {resp.reason} (idle={http.client_idle_count(client)}) ---");
+            println_str(resp.body);
+        },
+        Err(err) => {
+            eprint_str(f"Error 2: {http.http_client_error_name(err)}\n");
+            let _c = http.close_client(client);
+            return 1;
+        },
+    };
+
+    let _c = http.close_client(client);
+    0
+}

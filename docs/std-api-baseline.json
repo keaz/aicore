@@ -3810,6 +3810,11 @@
     {
       "module": "std.http",
       "kind": "enum",
+      "signature": "HttpClientError { InvalidUrl, UnsupportedScheme, InvalidMethod, InvalidHeader, InvalidResponse, ConnectFailed, TlsFailed, SendFailed, RecvFailed, Timeout, ConnectionClosed, TooManyRedirects, InvalidRedirect, ResponseTooLarge, PoolClosed }"
+    },
+    {
+      "module": "std.http",
+      "kind": "enum",
       "signature": "HttpError { InvalidMethod, InvalidStatus, InvalidHeaderName, InvalidHeaderValue, InvalidTarget, InvalidInput, Internal }"
     },
     {
@@ -3860,7 +3865,256 @@
     {
       "module": "std.http",
       "kind": "fn",
+      "signature": "client_delete(client: HttpClient, url: String) -> Tuple[HttpClient, Result[HttpResponseView, HttpClientError]] effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "client_get(client: HttpClient, url: String) -> Tuple[HttpClient, Result[HttpResponseView, HttpClientError]] effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "client_idle_count(client: HttpClient) -> Int",
+      "modes": {
+        "client": "borrows"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "client_post(client: HttpClient, url: String, body: String, content_type: String) -> Tuple[HttpClient, Result[HttpResponseView, HttpClientError]] effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "client_put(client: HttpClient, url: String, body: String, content_type: String) -> Tuple[HttpClient, Result[HttpResponseView, HttpClientError]] effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "client_send(client: HttpClient, method: HttpMethod, url: String, headers: Vec[HttpHeader], body: String) -> Tuple[HttpClient, Result[HttpResponseView, HttpClientError]] effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "close_client(client: HttpClient) -> Result[Bool, HttpClientError] effects { net }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "default_client_config() -> HttpClientConfig"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "delete(url: String) -> Result[HttpResponseView, HttpClientError] effects { net, time }"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "get(url: String) -> Result[HttpResponseView, HttpClientError] effects { net, time }"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
       "signature": "header(name: String, value: String) -> Result[HttpHeader, HttpError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_byte_val(data: Bytes, idx: Int) -> Int"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_connect(target: HttpClientTarget, config: HttpClientConfig, deadline_ms: Int) -> Result[ByteStream, HttpClientError] effects { net, time }"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_dir_prefix(target: String) -> String"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_error_name(err: HttpClientError) -> String"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_exchange(stream: ByteStream, req_bytes: Bytes, is_head: Bool, want_keep_alive: Bool, deadline_ms: Int, max_bytes: Int) -> HttpClientExchangeOut effects { net, time }",
+      "modes": {
+        "stream": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_filter_redirect_headers(headers: Vec[HttpHeader], cross_origin: Bool, drop_body_headers: Bool) -> Vec[HttpHeader]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_find_crlf(data: Bytes, start: Int) -> Option[Int]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_find_crlfcrlf(data: Bytes, start: Int) -> Option[Int]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_has_header(headers: Vec[HttpHeader], name: String) -> Bool"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_header_has_token(value: String, token: String) -> Bool"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_is_body_header(name: String) -> Bool"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_is_sensitive_header(name: String) -> Bool"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_map_stream_err(err: ByteStreamError, is_send: Bool) -> HttpClientError"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_parse_headers(head: Bytes) -> Result[HttpClientParsedHeaders, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_parse_hex(raw: String) -> Result[Int, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_parse_status_line(head: Bytes) -> Result[HttpClientStatusLine, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_parse_uint_header(raw: String) -> Result[Int, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_parse_url(raw_url: String) -> Result[HttpClientTarget, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_put_idle(idle: Vec[HttpClientConn], origin: String, stream: ByteStream, now_ms: Int, config: HttpClientConfig) -> Vec[HttpClientConn] effects { net }",
+      "modes": {
+        "idle": "takes",
+        "stream": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_read_chunked_body(stream: ByteStream, initial: Bytes, deadline_ms: Int, max_bytes: Int) -> HttpClientBodyReadOut effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_read_eof_body(stream: ByteStream, initial: Bytes, deadline_ms: Int, max_bytes: Int) -> HttpClientBodyReadOut effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_read_fixed_body(stream: ByteStream, initial: Bytes, expected: Int, deadline_ms: Int, max_bytes: Int) -> HttpClientBodyReadOut effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_read_headers(stream: ByteStream, deadline_ms: Int, max_bytes: Int) -> HttpClientHeaderReadOut effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_remaining_ms(deadline_ms: Int) -> Result[Int, HttpClientError] effects { time }"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_resolve_redirect(current: HttpClientTarget, location: String) -> Result[String, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_run(client: HttpClient, method: HttpMethod, raw_url: String, headers: Vec[HttpHeader], body: String, use_pool: Bool) -> Tuple[HttpClient, Result[HttpResponseView, HttpClientError]] effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_serialize_request(method: HttpMethod, target: HttpClientTarget, headers: Vec[HttpHeader], body: String, config: HttpClientConfig, keep_alive: Bool) -> Result[Bytes, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_single_hop(client: HttpClient, method: HttpMethod, target: HttpClientTarget, headers: Vec[HttpHeader], body: String, use_pool: Bool, deadline_ms: Int) -> HttpClientSingleHopOut effects { net, time }",
+      "modes": {
+        "client": "takes"
+      }
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, HttpClientError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "http_client_take_idle(idle: Vec[HttpClientConn], origin: String, now_ms: Int, idle_timeout_ms: Int) -> HttpClientTakeOut effects { net }",
+      "modes": {
+        "idle": "takes"
+      }
     },
     {
       "module": "std.http",
@@ -3890,12 +4144,37 @@
     {
       "module": "std.http",
       "kind": "fn",
+      "signature": "is_success(resp: HttpResponseView) -> Bool"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
       "signature": "method_name(method: HttpMethod) -> Result[String, HttpError]"
     },
     {
       "module": "std.http",
       "kind": "fn",
+      "signature": "new_client() -> HttpClient"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "new_client_with_config(config: HttpClientConfig) -> HttpClient"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
       "signature": "parse_method(text: String) -> Result[HttpMethod, HttpError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "post(url: String, body: String, content_type: String) -> Result[HttpResponseView, HttpClientError] effects { net, time }"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "put(url: String, body: String, content_type: String) -> Result[HttpResponseView, HttpClientError] effects { net, time }"
     },
     {
       "module": "std.http",
@@ -3906,6 +4185,21 @@
       "module": "std.http",
       "kind": "fn",
       "signature": "response(status: UInt16, headers: Vec[HttpHeader], body: String) -> Result[HttpResponseView, HttpError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "response_header(resp: HttpResponseView, name: String) -> Option[String]"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "send(method: HttpMethod, url: String, headers: Vec[HttpHeader], body: String) -> Result[HttpResponseView, HttpClientError] effects { net, time }"
+    },
+    {
+      "module": "std.http",
+      "kind": "fn",
+      "signature": "send_with_config(method: HttpMethod, url: String, headers: Vec[HttpHeader], body: String, config: HttpClientConfig) -> Result[HttpResponseView, HttpClientError] effects { net, time }"
     },
     {
       "module": "std.http",
@@ -3921,6 +4215,61 @@
       "module": "std.http",
       "kind": "fn",
       "signature": "validate_target(target: String) -> Result[Bool, HttpError]"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClient { config: HttpClientConfig, idle: Vec[HttpClientConn], closed: Bool }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientBodyReadOut { body: String, has_leftover: Bool, err: Option[HttpClientError] }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientConfig { timeout_ms: Int, max_redirects: Int, max_response_bytes: Int, max_idle_per_origin: Int, max_idle_total: Int, idle_timeout_ms: Int, verify_tls: Bool, ca_cert_path: Option[String], user_agent: String }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientConn { origin: String, stream: ByteStream, last_used_ms: Int }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientExchangeOut { stream: Option[ByteStream], keep_alive: Bool, received_any: Bool, result: Result[HttpResponseView, HttpClientError] }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientHeaderReadOut { head_bytes: Bytes, rest_bytes: Bytes, received_any: Bool, err: Option[HttpClientError] }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientParsedHeaders { headers: Vec[HttpHeader], has_content_length: Bool, content_length: Int, is_chunked: Bool, says_close: Bool, says_keep_alive: Bool }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientSingleHopOut { client: HttpClient, result: Result[HttpResponseView, HttpClientError] }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientStatusLine { major_minor: String, status: UInt16, reason: String }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientTakeOut { conn: Option[HttpClientConn], idle: Vec[HttpClientConn] }"
+    },
+    {
+      "module": "std.http",
+      "kind": "struct",
+      "signature": "HttpClientTarget { scheme: String, host: String, port: Int, origin: String, connect_addr: String, host_header: String, target: String }"
     },
     {
       "module": "std.http",
