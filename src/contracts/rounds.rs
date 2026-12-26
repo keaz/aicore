@@ -466,6 +466,17 @@ impl<'p> Walk<'p, '_> {
         });
     }
 
+    /// Knows nothing more about the values of `names`, which a `RefMut` can change from now
+    /// on.
+    fn forget(&mut self, way: &mut Way, names: &BTreeSet<String>) {
+        for name in names {
+            if let Some(index) = way.find(name) {
+                way.locals[index].value = Known::Nothing;
+            }
+            self.volatile.insert(name.clone());
+        }
+    }
+
     /// The field `field` of `value`.
     fn part(&mut self, way: &mut Way, value: &Known, field: &str) -> Known {
         let Known::Data(atom) = value else {
@@ -919,7 +930,14 @@ impl<'p> Walk<'p, '_> {
             }
             ir::ExprKind::Borrow { mutable, expr } => {
                 let values = self.expr(way, expr).into_iter();
-                let values = values.map(|(way, value)| {
+                let mut changed = BTreeSet::new();
+                if *mutable {
+                    // Of the function itself, all of these names are known before the walk.
+                    // This can be in another one that the walk reads.
+                    names_in(expr, &mut changed);
+                }
+                let values = values.map(|(mut way, value)| {
+                    self.forget(&mut way, &changed);
                     let Known::Data(atom) = value else {
                         return (way, Known::Nothing);
                     };
