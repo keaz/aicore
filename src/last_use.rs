@@ -1391,6 +1391,7 @@ fn walk(steps: &[Step], vars: &[Var], at_exit: Live, marks: &mut Marks) {
         at_exit,
         loops: BTreeMap::new(),
         heads: BTreeMap::new(),
+        has_new_head: false,
         marks,
     };
     let live = walk.at_exit.clone();
@@ -1402,10 +1403,13 @@ struct Walk<'a> {
     at_exit: Live,
     /// What is read after each enclosing loop, and by its next round.
     loops: BTreeMap<usize, (Live, Live)>,
-    /// What each loop reads from its start on, as far as that is known. A loop
-    /// in another one starts from here in each round of the outer loop, which
-    /// can only add places. Without this the time grows with each level.
+    /// What each loop reads from its start on, as far as that is known. The walk goes
+    /// through an outermost loop until no round adds a place, neither to it nor to a loop
+    /// in it. A loop in another one never needs rounds of its own: with these the time
+    /// would grow with a power of the number of levels.
     heads: BTreeMap<usize, Live>,
+    /// A round added a place to one of `heads`.
+    has_new_head: bool,
     marks: &'a mut Marks,
 }
 
@@ -1461,21 +1465,18 @@ impl Walk<'_> {
                 }
                 Step::Loop(id, body) => {
                     let after = live;
-                    let mut head = self.heads.remove(id).unwrap_or_default();
+                    let is_outermost = self.loops.is_empty();
                     // Each round can only add places, and marks recorded in an
                     // earlier round are corrected by the last one.
-                    loop {
-                        self.loops.insert(*id, (after.clone(), head.clone()));
-                        let mut next = self.steps(body, head.clone());
-                        join(&mut next, &head);
-                        if next == head {
-                            break;
+                    live = loop {
+                        if is_outermost {
+                            self.has_new_head = false;
                         }
-                        head = next;
-                    }
-                    self.loops.remove(id);
-                    self.heads.insert(*id, head.clone());
-                    live = head;
+                        let before = self.round(*id, body, after.clone());
+                        if !is_outermost || !self.has_new_head {
+                            break before;
+                        }
+                    };
                 }
                 Step::Break(id) => live = self.loops[id].0.clone(),
                 Step::Continue(id) => live = self.loops[id].1.clone(),
@@ -1483,6 +1484,21 @@ impl Walk<'_> {
             }
         }
         live
+    }
+
+    /// Walks one round of a loop. Returns what is read from the start of the loop on, when
+    /// `after` is read after it.
+    fn round(&mut self, id: usize, body: &[Step], after: Live) -> Live {
+        let head = self.heads.get(&id).cloned().unwrap_or_default();
+        self.loops.insert(id, (after, head.clone()));
+        let mut next = self.steps(body, head.clone());
+        self.loops.remove(&id);
+        join(&mut next, &head);
+        if next != head {
+            self.heads.insert(id, next.clone());
+            self.has_new_head = true;
+        }
+        next
     }
 
     /// The value in `changed` changes. Whatever borrows it and is still in use

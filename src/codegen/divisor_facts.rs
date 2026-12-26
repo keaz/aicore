@@ -124,10 +124,14 @@ pub(crate) fn plain_int_literal(expr: &ir::Expr) -> Option<i128> {
         ir::ExprKind::Int(value, ..) if expr.int_literal_metadata().is_none() => {
             i128::try_from(*value).ok()
         }
+        // A second minus is no part of a literal. The callers ask for each level of an
+        // expression, so this must not go through all levels below it.
         ir::ExprKind::Unary {
             op: UnaryOp::Neg,
             expr: inner,
-        } => plain_int_literal(inner).map(|value| -value),
+        } if matches!(inner.kind, ir::ExprKind::Int(..)) => {
+            plain_int_literal(inner).map(|value| -value)
+        }
         _ => None,
     }
 }

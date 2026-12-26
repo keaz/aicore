@@ -20,7 +20,7 @@
 //! parameters, unknown types) have no complete constructor set; only a
 //! wildcard or binding covers them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// A pattern constructor.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -81,6 +81,56 @@ pub trait PatternTypes {
 
 /// Maximum number of witnesses reported for one match.
 pub const MAX_WITNESSES: usize = 8;
+
+/// The patterns of the arms of a `match` without a guard.
+#[derive(Debug, Default)]
+pub struct Arms {
+    rows: Vec<Vec<Pat>>,
+    /// Those that are nothing but a constructor (see [`plain_constructor`]).
+    plain: HashSet<Ctor>,
+    has_other: bool,
+}
+
+impl Arms {
+    pub fn push(&mut self, pat: Pat) {
+        match plain_constructor(&pat) {
+            Some(ctor) => {
+                self.plain.insert(ctor.clone());
+            }
+            None => self.has_other = true,
+        }
+        self.rows.push(vec![pat]);
+    }
+
+    /// Whether `pat` matches some value that no arm matches.
+    pub fn is_useful(&self, pat: &Pat, column: &[String], types: &dyn PatternTypes) -> bool {
+        // Two different plain constructors have no value in common. This is the usual
+        // `match` with a value or a variant in each arm, which can have thousands of them.
+        if let Some(ctor) = plain_constructor(pat).filter(|_| !self.has_other) {
+            return !self.plain.contains(ctor);
+        }
+        is_useful(&self.rows, std::slice::from_ref(pat), column, types)
+    }
+
+    /// Patterns for values that no arm matches, at most [`MAX_WITNESSES`].
+    pub fn missing(&self, column: &[String], types: &dyn PatternTypes) -> Vec<Vec<Pat>> {
+        if self.rows.iter().any(|row| row[0] == Pat::Wild) {
+            return Vec::new();
+        }
+        missing_rows(&self.rows, column, types, MAX_WITNESSES)
+    }
+}
+
+/// The constructor of a pattern that matches each value of it, and no other: `3`, `"a"`,
+/// `Red`, `Some(_)`. Not a range, which can have values in common with another one.
+fn plain_constructor(pat: &Pat) -> Option<&Ctor> {
+    let Pat::Ctor(ctor, args) = pat else {
+        return None;
+    };
+    let is_range = matches!(ctor, Ctor::Range(lo, hi) if lo != hi);
+    let is_plain = !is_range && args.iter().all(|arg| *arg == Pat::Wild);
+    is_plain.then_some(ctor)
+}
 
 /// Whether `row` matches some value that no row of `matrix` matches.
 pub fn is_useful(
@@ -538,7 +588,7 @@ fn concat(front: &[String], back: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_useful, missing_rows, render, Ctor, Pat, PatternTypes, MAX_WITNESSES};
+    use super::{is_useful, missing_rows, render, Arms, Ctor, Pat, PatternTypes};
 
     /// Small type universe: `Color` = Red | Green | Blue, `Option[T]`,
     /// `Bool`, tuples `(A, B)` written `Tuple[A, B]`, struct `Pair` with
@@ -623,19 +673,17 @@ mod tests {
 
     fn analyze(ty: &str, arms: &[Pat]) -> (Vec<usize>, Vec<String>) {
         let tys = vec![ty.to_string()];
-        let mut matrix: Vec<Vec<Pat>> = Vec::new();
+        let mut covered = Arms::default();
         let mut unreachable = Vec::new();
         for (idx, arm) in arms.iter().enumerate() {
-            if !is_useful(&matrix, std::slice::from_ref(arm), &tys, &TestTypes) {
+            if !covered.is_useful(arm, &tys, &TestTypes) {
                 unreachable.push(idx);
             }
-            matrix.push(vec![arm.clone()]);
+            covered.push(arm.clone());
         }
-        let missing = missing_rows(&matrix, &tys, &TestTypes, MAX_WITNESSES)
-            .iter()
-            .map(|row| render(&row[0], ty, &TestTypes))
-            .collect();
-        (unreachable, missing)
+        let missing = covered.missing(&tys, &TestTypes);
+        let missing = missing.iter().map(|row| render(&row[0], ty, &TestTypes));
+        (unreachable, missing.collect())
     }
 
     #[test]
@@ -815,13 +863,17 @@ mod tests {
                     .collect::<Vec<_>>();
                 let tys = vec![ty.to_string()];
                 let mut matrix: Vec<Vec<Pat>> = Vec::new();
+                let mut covered = Arms::default();
                 for (idx, arm) in arms.iter().enumerate() {
                     let useful = is_useful(&matrix, std::slice::from_ref(arm), &tys, &TestTypes);
                     let brute_useful = universe.iter().any(|value| {
                         matches(arm, value) && !arms[..idx].iter().any(|p| matches(p, value))
                     });
                     assert_eq!(useful, brute_useful, "{ty}: arms {arms:?} arm {idx}");
+                    let of_arms = covered.is_useful(arm, &tys, &TestTypes);
+                    assert_eq!(of_arms, brute_useful, "{ty}: arms {arms:?} arm {idx}");
                     matrix.push(vec![arm.clone()]);
+                    covered.push(arm.clone());
                 }
                 let missing = missing_rows(&matrix, &tys, &TestTypes, usize::MAX);
                 let uncovered = universe

@@ -2143,7 +2143,10 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 match emit {
                     EmitKind::Json => {
-                        println!("{}", shown_string(serde_json::to_string_pretty(&front.ir)?))
+                        println!(
+                            "{}",
+                            shown_string(aicore::json_text::to_indented(&front.ir)?)
+                        )
                     }
                     EmitKind::Text => println!("{}", shown_string(format_program(&front.ir))),
                 }

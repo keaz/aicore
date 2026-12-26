@@ -501,6 +501,7 @@ impl<'a> DataAnalysis<'a> {
                 lowering: &lowering,
                 record: true,
                 heads: BTreeMap::new(),
+                has_new_head: false,
                 owners: owners.clone(),
                 shares: vec![None; lowering.keeps.len()],
                 last_sources: BTreeSet::new(),
@@ -2880,10 +2881,13 @@ struct Liveness<'w, 'l> {
     lowering: &'w Lowering<'l>,
     /// Off while a loop is walked to find out what its next turn reads.
     record: bool,
-    /// What each loop reads from its start on, as far as that is known. A loop
-    /// in another one starts from here in each turn of the outer loop, which can
-    /// only add places. Without this the time grows threefold with each level.
+    /// What each loop reads from its start on, as far as that is known. The walk goes
+    /// through an outermost loop until no turn adds a place, neither to it nor to a loop
+    /// in it. A loop in another one never needs turns of its own: with these the time
+    /// would grow with a power of the number of levels.
     heads: BTreeMap<usize, Live>,
+    /// A turn added a place to one of `heads`.
+    has_new_head: bool,
     owners: Owners,
     shares: Vec<Option<Share>>,
     /// The iterators of the loops over a `Vec` that nothing else reads later.
@@ -2968,25 +2972,18 @@ impl Liveness<'_, '_> {
                     live = joined;
                 }
                 Step::Loop(number, body) => {
-                    let mut head = self.heads.remove(number).unwrap_or_default();
-                    let record = std::mem::replace(&mut self.record, false);
-                    let mut before = loop {
-                        loops.insert(*number, (live.clone(), head.clone()));
-                        let before = self.run(body, head.clone(), loops, end);
-                        let mut next = head.clone();
-                        join_live(&mut next, before.clone());
-                        if next == head {
-                            break before;
+                    if self.record && loops.is_empty() {
+                        self.record = false;
+                        loop {
+                            self.has_new_head = false;
+                            self.run_turn(*number, body, live.clone(), loops, end);
+                            if !self.has_new_head {
+                                break;
+                            }
                         }
-                        head = next;
-                    };
-                    self.record = record;
-                    if record {
-                        before = self.run(body, head.clone(), loops, end);
+                        self.record = true;
                     }
-                    self.heads.insert(*number, head);
-                    live = before;
-                    loops.remove(number);
+                    live = self.run_turn(*number, body, live, loops, end);
                 }
                 Step::Break(number) => {
                     live = loops
@@ -3005,6 +3002,29 @@ impl Liveness<'_, '_> {
             }
         }
         live
+    }
+
+    /// Walks one turn of a loop. Returns what is live before the loop, when `after` is live
+    /// after it.
+    fn run_turn(
+        &mut self,
+        number: usize,
+        body: &[Step],
+        after: Live,
+        loops: &mut BTreeMap<usize, (Live, Live)>,
+        end: &Live,
+    ) -> Live {
+        let head = self.heads.get(&number).cloned().unwrap_or_default();
+        loops.insert(number, (after, head.clone()));
+        let before = self.run(body, head.clone(), loops, end);
+        loops.remove(&number);
+        let mut next = head.clone();
+        join_live(&mut next, before.clone());
+        if next != head {
+            self.heads.insert(number, next);
+            self.has_new_head = true;
+        }
+        before
     }
 
     fn read(&self, place: &Place, span: Span, live: &mut Live) {

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::span::Span;
 use serde::{Deserialize, Serialize};
 
@@ -114,14 +116,16 @@ pub fn attach_positions<'a>(spans: impl Iterator<Item = &'a mut DiagnosticSpan>,
 /// Removes exact duplicate diagnostics, keeping the first occurrence and the
 /// original order.
 pub fn dedup_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
-    let mut seen: Vec<Diagnostic> = Vec::with_capacity(diagnostics.len());
+    // Only two with the same code and message have to be compared as a whole.
+    let mut seen: HashMap<(String, String), Vec<Diagnostic>> = HashMap::new();
     diagnostics.retain(|diag| {
-        if seen.contains(diag) {
-            false
-        } else {
-            seen.push(diag.clone());
-            true
+        let key = (diag.code.clone(), diag.message.clone());
+        let alike = seen.entry(key).or_default();
+        let is_new = !alike.contains(diag);
+        if is_new {
+            alike.push(diag.clone());
         }
+        is_new
     });
 }
 

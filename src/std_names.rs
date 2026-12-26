@@ -448,8 +448,11 @@ fn foreign(module: Option<&str>, name: &str) -> Vec<Answer> {
     let rows = NAMES.iter().filter(|row| is_in(module, row.0));
     let answers = rows.filter_map(|(of, right, same, near)| {
         let is_same = same.contains(&name);
+        if !is_same && !near.contains(&name) {
+            return None;
+        }
         let function = function(&format!("std.{of}"), right)?;
-        (is_same || near.contains(&name)).then_some(Answer { function, is_same })
+        Some(Answer { function, is_same })
     });
     answers.collect()
 }
