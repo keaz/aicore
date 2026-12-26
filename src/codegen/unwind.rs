@@ -175,7 +175,6 @@ const PANICS: &[&str] = &[
     "string_float_to_fixed",
     "string_float_to_precision",
     "string_format",
-    "string_int_to_string",
     "string_join",
     "string_repeat",
     "string_replace",
