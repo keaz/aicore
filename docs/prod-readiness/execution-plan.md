@@ -828,7 +828,7 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 
 - **6.4** Done. `aic build --debug-info` gives a debugger the parameters and local variables with their types, and a stack trace has the file, the line and the column of each call. [Debugging](../debugging.md) has the details.
   - *Traces:* the program reads its own line table (`src/codegen/runtime/trace_lines.c`), so nothing has to be installed. A missing, cut or changed table gives a trace without lines and changes nothing else.
-  - *Variables:* structs, enums, `String`, `Vec`, tuples, closures and boxes have named parts. The layouts are in one file, `src/codegen/debug_types.rs`, and a test compares them with those of clang.
+  - *Variables:* structs, enums, `String`, `Vec`, tuples, closures and boxes have named parts. The layouts are in one file, `src/codegen/debug_types.rs`, and a test compares them with those of clang. A script in the debug information shows texts, elements and the variant of an enum, after the user allows it.
   - *Decisions:* with an optimization level from 1 on, only a variable that is one number or one address has a value, because a debugger can show 0 for a part of a larger value that LLVM removed. The names in a trace are those of the program and not of the source.
   - *Defect fixed on the way:* a release build lost all lines of the functions that LLVM made a part of `main`.
   - *Limits:* a value that moved can still show under its old name. `print` in a debugger knows the rules of C only. WebAssembly has no trace.

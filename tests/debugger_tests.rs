@@ -16,6 +16,8 @@ import std.io;
 import std.vec;
 
 struct Point { x: Int, tall: Bool, y: Int }
+struct Plant { variant: Int, leaves: Int }
+struct Part { ptr: Int, len: Int, cap: Int }
 struct Wide { small: Int8, big: Int128, tail: Char }
 struct Node { value: Int, next: Option[Box[Node]] }
 enum Shape { Circle(Int), Named(String), Corner(Point), Empty }
@@ -37,6 +39,8 @@ fn values(n: Int, name: String, p: Point, s: Shape) -> Int effects { io } capabi
     let _pair = (7, "seven");
     let _node = Node { value: 1, next: Some(box.new_box(Node { value: 2, next: None })) };
     let _none = Shape::Empty;
+    let _plant = Plant { variant: 4, leaves: 6 };
+    let _part = Part { ptr: 8, len: 7, cap: 6 };
     println_int(stop(twice)); // values
     let n = "hidden";
     println_int(stop(1)); // shadow
@@ -77,9 +81,19 @@ fn has(program: &str) -> bool {
     output.is_ok_and(|output| output.status.success())
 }
 
+/// gdb is the debugger of Linux, and lldb the one of macOS.
+fn uses_gdb() -> bool {
+    cfg!(target_os = "linux") && has("gdb")
+}
+
 /// What the debugger prints about the variables at each line with one of `marks`, in the
 /// order in which the program comes there.
 fn stops(options: &[&str], marks: &[&str]) -> Vec<Stop> {
+    stops_with(options, marks, false)
+}
+
+/// The same, with the script that `aic build` puts into the debug information.
+fn stops_with(options: &[&str], marks: &[&str], has_script: bool) -> Vec<Stop> {
     // Not in `TMPDIR`: macOS asks the user before a program that lldb starts can read a
     // removable disk, and the program waits for the answer.
     let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
@@ -100,9 +114,9 @@ fn stops(options: &[&str], marks: &[&str]) -> Vec<Stop> {
         line.expect(mark) + 1
     };
     let lines: Vec<usize> = marks.iter().map(line_of).collect();
-    let text = match cfg!(target_os = "linux") && has("gdb") {
-        true => gdb(dir.path(), &lines),
-        false => lldb(dir.path(), &lines),
+    let text = match uses_gdb() {
+        true => gdb(dir.path(), &lines, has_script),
+        false => lldb(dir.path(), &lines, has_script),
     };
     let parts = text.split("== stop ").skip(1);
     let stops = parts.map(|part| {
@@ -156,7 +170,7 @@ fn run_in(dir: &Path, debugger: &str, args: &[&str]) -> String {
 const STOPS: usize = 12;
 
 /// After the last stop the commands fail, and that is all right.
-fn lldb(dir: &Path, lines: &[usize]) -> String {
+fn lldb(dir: &Path, lines: &[usize], has_script: bool) -> String {
     let mut commands = String::from("settings set stop-line-count-before 0\n");
     commands += "settings set stop-line-count-after 0\n";
     for line in lines {
@@ -168,11 +182,21 @@ fn lldb(dir: &Path, lines: &[usize]) -> String {
         commands += "script print('==', 'stop ')\nframe info\nframe variable\ncontinue\n";
     }
     fs::write(dir.join("commands"), commands).expect("write commands");
-    let args = ["--no-lldbinit", "--batch", "-s", "commands", "program"];
+    // Before lldb opens the program.
+    let setting = format!("settings set target.load-script-from-symbol-file {has_script}");
+    let args = [
+        "--no-lldbinit",
+        "--batch",
+        "-O",
+        &setting,
+        "-s",
+        "commands",
+        "program",
+    ];
     until(&run_in(dir, "lldb", &args), "exited with status")
 }
 
-fn gdb(dir: &Path, lines: &[usize]) -> String {
+fn gdb(dir: &Path, lines: &[usize], has_script: bool) -> String {
     let mut commands = String::from("set pagination off\nset confirm off\nset width 0\n");
     commands += "set print frame-arguments none\nset disable-randomization off\n";
     for line in lines {
@@ -183,7 +207,15 @@ fn gdb(dir: &Path, lines: &[usize]) -> String {
         commands += "echo == stop \\n\nframe\ninfo args\ninfo locals\ncontinue\n";
     }
     fs::write(dir.join("commands"), commands).expect("write commands");
-    let args = ["-nx", "-q", "-batch", "-x", "commands", "program"];
+    let folder = if has_script {
+        dir
+    } else {
+        Path::new("/nowhere")
+    };
+    let setting = format!("set auto-load safe-path {}", folder.display());
+    let args = [
+        "-nx", "-q", "-batch", "-iex", &setting, "-x", "commands", "program",
+    ];
     until(&run_in(dir, "gdb", &args), "exited normally")
 }
 
@@ -289,6 +321,40 @@ fn a_method_and_an_async_function_have_their_variables() {
         let found = waiting.value(name);
         assert!(found.starts_with(value), "{name}: {}", waiting.text);
     }
+}
+
+/// The script shows a text, the elements of a `Vec`, and only the variant that an enum has.
+#[test]
+#[ignore = "needs lldb or gdb; `make debugger-check` runs it"]
+fn the_script_shows_values_as_the_source_has_them() {
+    if cfg!(target_os = "linux") && !uses_gdb() {
+        // lldb finds the script only in a `.dSYM`.
+        return;
+    }
+    let stops = stops_with(&[], &["values", "after"], true);
+    let [values, after] = &stops[..] else {
+        panic!("{} stops", stops.len());
+    };
+    assert!(
+        values.value("name").starts_with("\"hallo\""),
+        "{}",
+        values.text
+    );
+    values.check("_names", &["len = 2", "\"ab\"", "\"cde\""]);
+    values.check("s", &["Circle", "Circle = 9"]);
+    assert!(!values.text.contains("Named"), "{}", values.text);
+    assert!(!values.text.contains("Corner"), "{}", values.text);
+    assert!(
+        values.value("_none").starts_with("Empty"),
+        "{}",
+        values.text
+    );
+    values.check("_pair", &["_0 = 7", "_1 = \"seven\""]);
+    values.check("_node", &["value = 1", "next = Some", "0x"]);
+    // Structs of the program with the names of members that the script looks for.
+    values.check("_plant", &["variant = 4", "leaves = 6"]);
+    values.check("_part", &["ptr = 8", "len = 7", "cap = 6"]);
+    assert!(after.value("sum").starts_with("30"), "{}", after.text);
 }
 
 /// The optimizer removes values. A debugger shows the right value, or says that there is

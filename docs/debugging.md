@@ -146,6 +146,33 @@ that the source can name at this line:
 | `Map`, handles | The number that the runtime uses for them |
 | closure, `dyn` value, `async` call | The addresses of its parts |
 
+The debug information also has a script that shows a text as a text, the elements of a
+`Vec`, and only the variant that an enum has. A debugger runs a script of a program only
+after you allow it:
+
+- lldb on macOS says at the start that the program contains a script, and prints the
+  command that runs it (`command script import ...`). To allow it for all programs, put
+  `settings set target.load-script-from-symbol-file true` into `~/.lldbinit`.
+- gdb needs `add-auto-load-safe-path <folder of the program>` in `~/.gdbinit`.
+- lldb on Linux does not find the script. Everything else works.
+
+```text
+(lldb) frame variable
+(String) name = "hallo"
+(Shape) s = Circle {
+  Circle = 9
+}
+(Vec[Int]) list = len = 3 {
+  [0] = 10
+  [1] = 20
+  [2] = 30
+}
+(lldb) frame variable list[1]
+(long) list[1] = 20
+```
+
+It shows up to 1000 elements and, in lldb, 4096 bytes of a text.
+
 - A variable is there from the end of its `let` to the end of its block. When a second
   `let` uses the same name, the debugger shows the newest one.
 - After a value moved to another owner, its old name can still show it, or an empty value.

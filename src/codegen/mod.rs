@@ -37,6 +37,7 @@ use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles}
 mod async_keep;
 mod c_callers;
 mod debug_info;
+mod debug_printers;
 mod debug_types;
 mod edited_source;
 mod generator_arbitrary;
@@ -2700,7 +2701,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let runtime_obj_path = work_dir.join("runtime.o");
     let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
     let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
-    if options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES) {
+    let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
+    if has_variables {
         runtime_flags.push("-DAIC_RT_TRACE_LINES=1");
     }
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
@@ -2741,6 +2743,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     };
 
     llvm_to_compile = reach::only_reached(&llvm_to_compile);
+    if has_variables && target_is_linux(target_triple) {
+        llvm_to_compile.push_str(&debug_printers::section_for_gdb());
+    }
 
     let has_runtime = !wasm_target && artifact != ArtifactKind::Obj;
     let tls_user = match has_runtime {
@@ -3968,6 +3973,7 @@ fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::R
     // Otherwise the folder is there from an older build, and a debugger must ignore it.
     if debug_info {
         set_uuid_of_debug_symbols(path, uuid)?;
+        debug_printers::write_for_lldb(path)?;
     }
     codesign_macos_binary(path)?;
     Ok(())
@@ -3975,20 +3981,23 @@ fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::R
 
 const MACOS_UUID_BYTES: usize = 16;
 
-/// Debuggers only use a `.dSYM` with the UUID of the program next to it.
-fn set_uuid_of_debug_symbols(program: &Path, uuid: [u8; MACOS_UUID_BYTES]) -> anyhow::Result<()> {
-    let Some(name) = program.file_name() else {
-        return Ok(());
-    };
+/// The file with the debug information of a program for macOS.
+fn debug_symbols_of(program: &Path) -> Option<PathBuf> {
+    let name = program.file_name()?;
     let mut folder = name.to_os_string();
     folder.push(".dSYM");
     let symbols = program
         .with_file_name(folder)
         .join("Contents/Resources/DWARF")
         .join(name);
-    if !symbols.is_file() {
+    symbols.is_file().then_some(symbols)
+}
+
+/// Debuggers only use a `.dSYM` with the UUID of the program next to it.
+fn set_uuid_of_debug_symbols(program: &Path, uuid: [u8; MACOS_UUID_BYTES]) -> anyhow::Result<()> {
+    let Some(symbols) = debug_symbols_of(program) else {
         return Ok(());
-    }
+    };
     let (mut bytes, uuid_range) = read_macos_uuid(&symbols)?;
     bytes[uuid_range].copy_from_slice(&uuid);
     fs::write(&symbols, bytes)
