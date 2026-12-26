@@ -1,0 +1,9 @@
+module git_app.main;
+
+import std.io;
+import greeting.main;
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(greeting.main.greet("Ada"));
+    0
+}

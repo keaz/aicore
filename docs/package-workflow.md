@@ -6,7 +6,8 @@ AICore package workflow is manifest-driven with deterministic lock/checksum beha
 
 - Manifest: `aic.toml`
 - Lockfile: `aic.lock`
-- Offline cache root: `.aic-cache/`
+- Offline cache of a project: `.aic-cache/`
+- Cache of packages from git, for all projects: `~/.aic/packages/git/`
 
 ## Manifest
 
@@ -19,6 +20,7 @@ main = "src/main.aic"
 
 [dependencies]
 util = { path = "deps/util" }
+http = { git = "https://github.com/example/http", tag = "v0.1.0" }
 ```
 
 A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have several lines. These are all sections and keys:
@@ -29,7 +31,7 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 | | `main` | The first file of the program. Without it, `src/main.aic`. |
 | | `version` | The version of the package, `MAJOR.MINOR.PATCH`. `aic pkg publish` needs it. |
 | | `aic` | The versions of `aic` that the package works with, such as `">=0.1.0"`. |
-| `[dependencies]` | the name of a package | `{ path = "deps/util" }`, or only `"deps/util"`. |
+| `[dependencies]` | the name of a package | `{ path = "deps/util" }`, or only `"deps/util"`. For a git repository, see [Packages from git](#packages-from-git). |
 | `[native]` | `libs`, `search_paths`, `objects` | See [Manifest linkage](#manifest-linkage). |
 | `[metrics]` | `max_cyclomatic`, `max_cognitive`, `max_lines`, `max_params`, `max_nesting_depth` | The limits of `aic metrics --check`. |
 
@@ -37,10 +39,58 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 
 - A key or a section that is not in this table does nothing. It gets the warning `E2129`, with the name that you probably mean.
 - A dependency whose folder does not exist is an error (`E2107`), also when no `import` needs it. For a package from a registry the help has the `aic pkg install` command that gets it again.
-- A line that `aic` cannot use is an error (`E2128`). A dependency is always a folder: `aic` gets no package from a git repository or from another address. Get the repository into a folder, for example as a git submodule, and give its `path`.
+- A line that `aic` cannot use is an error (`E2128`).
+- A program can have one version of each package. Two versions are an error (`E2132`) of `aic lock` and of `aic check`. It names both and the way to each, such as `app -> http -> json`. Change the versions of the dependencies until all of them need the same one. Two different packages with one `name` in `[package]` are this error too, so give one of them another name. An older `aic` accepted them when no module had the same name.
 - When `aic` does not have a version that `aic = "..."` names, the package gets the error `E2130`. This also holds for each package that it uses. The value has the forms of a [version requirement](#registry-cli-pkg-t1), with all three numbers: `">=0.1.0"`, `"^0.1.0"` or `">=0.1.0,<0.3.0"`.
 
-Examples: `examples/pkg/policy_enforced_project/aic.toml`, and `examples/pkg/invalid_manifest/aic.toml` for the errors.
+Examples: `examples/pkg/policy_enforced_project/aic.toml`, `examples/pkg/git_dependency/` for a package from git, and `examples/pkg/invalid_manifest/aic.toml` for the errors.
+
+## Packages from git
+
+```toml
+[dependencies]
+http = { git = "https://github.com/example/http", tag = "v0.1.0" }
+json = { git = "git@github.com:example/json.git", rev = "8f4e0f4a1c6f0d3b5f0f7f6f0a6f6f1b2c3d4e5f" }
+local = { git = "../local", tag = "v0.2.0" }
+```
+
+The package is at the root of its repository, with its `aic.toml`. After a change of `[dependencies]`, run `aic lock` and commit `aic.lock`. Then `aic build` works on another computer without another command: it gets the packages that its cache does not have.
+
+**The version.** Write a `tag`, or the full commit as `rev`. A branch is an error, because it moves.
+
+**The address** has one of these forms:
+
+| Form | Example |
+|---|---|
+| `https` | `https://github.com/example/http` |
+| `ssh` | `ssh://git@github.com/example/http`, `git@github.com:example/http.git` |
+| A folder, from the folder of `aic.toml` | `../http`, `/srv/git/http` |
+
+- `http://`, `git://` and every other transport are an error (`E2128`), and so is an address that begins with `-`. No address can start a program or give an option to `git`.
+- A password or a token in the address is an error too, because it would be in `aic.toml` and `aic.lock`. `aic` runs the installed `git`, which uses its credentials: the credential helper, the `ssh` agent, and `insteadOf` in the settings of `git`.
+- When the input of `aic` is no terminal, for example in CI or in an editor, `git` and `ssh` ask no questions. A fetch that needs an answer ends with an error.
+
+**`aic.lock` counts.** It has the commit and a checksum of all files, and `aic` never uses another commit. If the tag points to another commit later, `aic lock` ends with the error `E2133`, which names both commits. So does every command that has to fetch the package. A tag of a version must not move, so ask the author what has changed. To take the new commit, delete `aic.lock` and run `aic lock`.
+
+**When `aic` uses the network:**
+
+| Command | Network |
+|---|---|
+| `aic lock` | Asks each repository for its tags, and gets the packages that are not in the cache. |
+| `aic lock --offline` | Never. It takes the commits from the old `aic.lock`. |
+| `aic check`, `aic build`, `aic run`, `aic test` and the other commands | Only for a commit of `aic.lock` that is not in the cache. |
+| The same commands with `--offline` | Never. A package that is not in the cache is the error `E2108` with its name. |
+
+**The cache** is `packages/git` in `AIC_HOME`, or in `~/.aic` without this variable. It has one folder for each commit, for all projects of the user. An entry appears when it is complete, so commands can run at the same time, and you can stop one. The files are read-only. `aic` compares the checksum of an entry before each use and gets a damaged one again. You can delete the cache at any time.
+
+**What a package can have:**
+
+- The files come from the objects of the repository. `aic` makes no checkout, so no hook, no filter and no `.gitattributes` changes them.
+- `aic` gets no submodules: a repository with one is an error (`E2134`).
+- A symbolic link is left out, because it can lead out of the package. If it is `aic.toml` or an `.aic` file, it is an error.
+- A package can use other packages with `git`, and folders of its own repository with `path`. It cannot use a folder outside of its repository.
+
+Version ranges are only for packages of a [registry](#registry-cli-pkg-t1).
 
 A package without a program, a library, needs no `main` and no `src/main.aic`. `aic check <project-dir>` checks each file under `src`, also the ones that no other file imports. Example: `examples/pkg/library_package/`.
 
@@ -56,9 +106,9 @@ aic lock <project-dir>
 
 `aic.lock` stores deterministic dependency entries:
 
-- schema version (`2`)
+- schema version (`2`, or `3` when a package comes from git)
 - name
-- resolved path
+- resolved path, or `git` with the address, the tag, the commit, and the folder in the repository if it is not the root
 - package checksum (`sha256:...`)
 - resolved version (when available from install resolution metadata)
 - source provenance (when available: the name of the registry)
@@ -98,7 +148,7 @@ Install changes only the lines of the packages that it installs. The other lines
 Lockfile migration behavior:
 
 - schema version `1` lockfiles are read and migrated in-memory.
-- regenerated lockfiles are emitted as schema version `2`.
+- regenerated lockfiles are emitted as schema version `2`, or `3` with a package from git. An older `aic` says that it cannot read version `3`.
 
 Example consumer source: `examples/pkg/consume_http_client.aic`
 
@@ -273,7 +323,7 @@ When `aic.lock` exists, frontend package loading verifies dependency checksums b
 
 Drift diagnostic:
 
-- `E2106`: lockfile drift between `aic.toml` and `aic.lock`
+- `E2106`: lockfile drift between `aic.toml` and `aic.lock`, or a package from git that is not in `aic.lock`
 
 Checksum diagnostic:
 
@@ -285,7 +335,7 @@ Use `--offline` with `aic check`, `aic build`, `aic run`, `aic ir`, or `aic diag
 
 Offline behavior:
 
-- resolves dependencies from `.aic-cache/`
+- resolves folders from `.aic-cache/`, and packages from git from the [cache of the user](#packages-from-git)
 - validates cached checksum against lock entry
 - package install remains deterministic when configured mirrors are available (no network dependency)
 
@@ -297,6 +347,6 @@ Offline diagnostics:
 ## Recommended Flow
 
 1. Update dependencies in `aic.toml`.
-2. Run `aic lock` online.
+2. Run `aic lock` with a connection to the repositories.
 3. Commit both `aic.toml` and `aic.lock`.
 4. Use `--offline` for reproducible no-network builds.

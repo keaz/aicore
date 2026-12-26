@@ -1,0 +1,6 @@
+module greeting.main;
+
+/// A greeting for `name`.
+pub fn greet(name: String) -> String {
+    f"Hello, {name}!"
+}

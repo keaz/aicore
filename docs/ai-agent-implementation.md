@@ -35,7 +35,7 @@ Core language-specific deep dive:
 - Package loading and imports: `src/package_loader.rs`
 - The programs that `aic check <folder>` checks for a package: `src/package_check.rs`. It calls the frontend for `main` and then for each file under `src` that no checked program has (`module_files`), files that others import last. `aic check`, `aic diag` and the daemon use it. Tests: `tests/check_package_tests.rs`
 - Project root search for every path argument: `src/project_root.rs`
-- Manifest/lock/checksum/cache: `src/package_workflow.rs`
+- Manifest/lock/checksum/cache: `src/package_workflow.rs`; packages from git: `src/package_git.rs`
 - One name for each type: `src/type_names.rs` (see [Equal Type Names](#equal-type-names))
 - Effects normalization + validation: `src/effects.rs`, `src/typecheck.rs`
 - Type/effect checking + generic instantiation recording: `src/typecheck.rs`
@@ -388,15 +388,19 @@ fn demo() -> Int {
 - `src/package_workflow/manifest.rs` parses `aic.toml` and `aic.workspace.toml`. `lines` is the only reader of their text; it knows strings and comments, and gives the position of each part. Add a new key to `SECTIONS` there: a key that is not in it gets the warning `E2129`.
 - An error that the user has to fix in one of these files or in the lockfile is a `DiagnosticError` in the `anyhow::Error`. `load_entry_with_sources` makes a load result of it, so `--json` and the language server have it. `main` prints it for the other commands and ends with exit code 1. Every other error is an `internal error` with exit code 3.
 - Generates deterministic `aic.lock` via `aic lock`.
+- `src/package_workflow/walk.rs` goes from the project to all of its packages. It finds two versions of one package (`E2132`), for folders too, and keeps the way to each package. `Purpose::Lock` may ask repositories for tags; `Purpose::Use` takes the commits from `aic.lock`.
+- `src/package_git.rs` has the cache of the packages from git (`<AIC_HOME>/packages/git/<commit>`). It writes into a scratch folder and renames it at the end, so an entry is always complete. `checksum` in the entry finds a damaged one, which is fetched again.
+- `src/package_git/repository.rs` is the only place that runs `git`. Every call goes through `Repository::git`, which allows only the transports `https`, `ssh` and `file`, and turns off hooks and questions. Put `--` before an address. There is no checkout: `aic` reads the objects and writes the files itself. `src/package_git/address.rs` checks addresses, tags and commits before `git` gets them, also those of `aic.lock`.
 - Lockfile entries include dependency name, resolved path, checksum, resolved version (when available), and source provenance (when available).
 - Build/check/run consume lockfile through package loader when present.
 - `aic pkg install` changes the manifest with `with_dependencies` in `src/package_registry.rs`: only the values of the installed packages, at their positions. Do not write a path of this computer into `aic.toml` or `aic.lock`; `source_provenance` has the name of the registry (`ResolvedRegistry::portable_name`).
 
 Diagnostics:
 
+- `E2132`-`E2134`: two versions of a package, a tag that moved, a repository that gives no package.
 - `E2106`: lockfile drift (`aic.toml` vs `aic.lock`).
 - `E2128`: a line of `aic.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `aic = "..."` in `[package]` does not have this version of `aic`.
-- `E2107`: a dependency without its folder. `DependencyWalk` in `src/package_workflow.rs` collects them in `LockedPackages::missing`; `aic lock` stops at the first one, and the other commands go on with the packages that are there.
+- `E2107`: a dependency without its folder. `Walk` in `src/package_workflow/walk.rs` collects these errors in `LockedPackages::problems`; `aic lock` stops at the first one, and the other commands go on with the packages that are there.
 - `E2131`: the input of a command is not there. `load` in `src/package_loader.rs` reports it for a program; `input_of` in `src/main.rs` names the commands that check their path with `check_input` first. The daemon has `file_not_found` for it.
 
 ### Native dependency bridge (PKG-T3)

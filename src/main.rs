@@ -49,8 +49,9 @@ use aicore::package_registry::{
     search_with_options as pkg_search_with_options, RegistryClientOptions,
 };
 use aicore::package_workflow::{
-    compute_package_checksum_for_path, generate_and_write_lockfile, metrics_thresholds_for_input,
-    native_link_config, workspace_build_plan, workspace_manifest_path, NativeLinkConfig,
+    compute_package_checksum_for_path, generate_and_write_lockfile_with,
+    metrics_thresholds_for_input, native_link_config, workspace_build_plan,
+    workspace_manifest_path, NativeLinkConfig, PackageOptions,
 };
 use aicore::parser;
 use aicore::patch_protocol::{self, PatchMode};
@@ -88,6 +89,7 @@ use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const DEFAULT_MAX_ERRORS: usize = 20;
 const GRAMMAR_VERSION: &str = "mvp-grammar-v8";
@@ -362,6 +364,9 @@ enum Command {
     Lock {
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Do not ask a git repository: use the commits of the old aic.lock and the cache
+        #[arg(long)]
+        offline: bool,
     },
     Pkg {
         #[command(subcommand)]
@@ -1504,7 +1509,7 @@ fn input_of(command: &Command) -> Option<&Path> {
         | Command::Symbols { project, .. }
         | Command::Synthesize { project, .. }
         | Command::Testgen { project, .. } => Some(project),
-        Command::Migrate { path, .. } | Command::Lock { path } => Some(path),
+        Command::Migrate { path, .. } | Command::Lock { path, .. } => Some(path),
         // `--replay` names the tests.
         Command::Test { path, replay, .. } => replay.is_none().then_some(path),
         _ => None,
@@ -2299,7 +2304,7 @@ fn run_cli() -> anyhow::Result<i32> {
             }
             EXIT_OK
         }
-        Command::Lock { path } => {
+        Command::Lock { path, offline } => {
             // A workspace root needs no `aic.toml` of its own; do not move on
             // to a project around the workspace.
             let root = if workspace_manifest_path(&path).exists() {
@@ -2307,7 +2312,8 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 resolve_project_root(&path)
             };
-            let lock_path = generate_and_write_lockfile(&root)?;
+            let options = PackageOptions { offline };
+            let lock_path = generate_and_write_lockfile_with(&root, options)?;
             println!("generated {}", lock_path.display());
             EXIT_OK
         }
@@ -2591,6 +2597,9 @@ fn run_cli() -> anyhow::Result<i32> {
                                     return Ok(EXIT_DIAGNOSTIC_ERROR);
                                 }
                             };
+                            // The code of the packages from git is only here.
+                            let program = Sha256::digest(llvm.llvm_ir.as_bytes());
+                            fingerprint.push_str(&format!("program={program:x}\n"));
 
                             let out = workspace_output_path(
                                 &plan.root,
@@ -5458,7 +5467,6 @@ fn process_built_artifact(
 }
 
 fn build_output_sha256(output: &Path) -> anyhow::Result<String> {
-    use sha2::Digest;
     let payload = std::fs::read(output)?;
     let mut hasher = sha2::Sha256::new();
     hasher.update(payload);

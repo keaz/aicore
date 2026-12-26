@@ -88,7 +88,8 @@ examples/io/effect_misuse_fs.aic E2001,E2009 # shows a missing fs effect
 examples/io/lock_guard_invalid.aic E1277 # shows a use of a lock guard after `unlock_guard` took it
 examples/io/scoped_directory_invalid.aic E1202,E1228,E2009,E2102 # shows uses of `Dir` and `ReadDir` that the checker refuses
 examples/io/socket_moved_invalid.aic E1277 # shows uses of a socket after a call and after a task took it
-examples/pkg/invalid_manifest/src/main.aic E2128 # a dependency from a git repository in `aic.toml`
+examples/pkg/git_dependency/app/src/main.aic E2106 # needs its git repository; `examples.sh` makes one and checks it there
+examples/pkg/invalid_manifest/src/main.aic E2128 # a dependency with a branch of a git repository in `aic.toml`
 examples/verify/capability_missing_invalid.aic E2009 # shows a missing capability
 examples/verify/checked_calls_invalid.aic E4003,E4006 # shows calls that always break a `requires` clause
 examples/verify/file_protocol_invalid.aic E1277,E6001 # shows a file handle protocol violation

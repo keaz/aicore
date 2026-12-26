@@ -10226,7 +10226,10 @@ fn a_manifest_line_that_aic_cannot_use_is_an_error() {
             "[package]\nname = app\n",
             "E2128 2:8 expected a string in quotes, found `app`",
         ),
-        ("[package\n", "E2128 1:1 `[package` is no line of a manifest"),
+        (
+            "[package\n",
+            "E2128 1:1 `[package` is no line of a manifest",
+        ),
         (
             "[native]\nlibs = [\n  \"z\",\n",
             "E2128 2:8 expected a list of strings, found `[`",
@@ -10237,23 +10240,39 @@ fn a_manifest_line_that_aic_cannot_use_is_an_error() {
         ),
         (
             "[dependencies]\nutil = { version = \"1.0.0\" }\n",
-            "E2128 2:8 the dependency `util` has no `path`",
+            "E2128 2:8 the dependency `util` has no `path` and no `git`",
         ),
         (
             "[dependencies]\nutil = { path }\n",
             "E2128 2:10 `path` is no field of a dependency",
         ),
         (
-            "[dependencies]\nutil = { git = \"https://example.com/util\", tag = \"v1\" }\n",
-            "E2128 2:10 the dependency `util` is in a repository, and `aic` gets no package from there",
+            "[dependencies]\nutil = { git = \"https://example.com/util\" }\n",
+            "E2128 2:8 the dependency `util` does not say which version it needs",
+        ),
+        (
+            "[dependencies]\nutil = { git = \"https://example.com/util\", branch = \"main\" }\n",
+            "E2128 2:44 the dependency `util` names a branch, which moves",
+        ),
+        (
+            "[dependencies]\nutil = { git = \"../util\", rev = \"a1b2c3d\" }\n",
+            "E2128 2:33 `a1b2c3d` is no full commit, which has 40 digits",
+        ),
+        (
+            "[dependencies]\nutil = { git = \"../util\", tag = \"v1\", path = \"util\" }\n",
+            "E2128 2:39 the dependency `util` has a `path` and a `git`",
+        ),
+        (
+            "[dependencies]\nutil = { url = \"https://example.com/util\", tag = \"v1\" }\n",
+            "E2128 2:10 the dependency `util` has a `url`, and the key is `git`",
         ),
         (
             "[dependencies]\nutil = { path = \"https://example.com/util\" }\n",
-            "E2128 2:17 the dependency `util` is in a repository, and `aic` gets no package from there",
+            "E2128 2:17 the dependency `util` has an address in the place of a folder",
         ),
         (
             "[dependencies]\nutil = \"git@example.com:util\"\n",
-            "E2128 2:8 the dependency `util` is in a repository, and `aic` gets no package from there",
+            "E2128 2:8 the dependency `util` has an address in the place of a folder",
         ),
     ] {
         assert_eq!(check_manifest(manifest), [expected], "{manifest}");

@@ -1,0 +1,7 @@
+# `greeting` is a git repository next to this folder. `README.md` says how to
+# make it. Without `aic.lock`, `aic check` asks for `aic lock` (E2106).
+[package]
+name = "git_app"
+
+[dependencies]
+greeting = { git = "../greeting", tag = "v0.1.0" }

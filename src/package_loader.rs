@@ -144,6 +144,7 @@ fn load(
             offline: options.offline,
         },
     )?;
+    let is_incomplete = dependency_context.is_incomplete;
     let mut loader = Loader::new(
         project_dir(&project_root).to_path_buf(),
         entry,
@@ -152,6 +153,7 @@ fn load(
         sources,
     );
     loader.diagnostics.extend(dependency_context.diagnostics);
+    loader.is_incomplete = is_incomplete;
     loader.index_dependency_roots();
     loader.visit_entry()?;
     loader.check_std();
@@ -208,6 +210,8 @@ struct Loader<'a> {
     // resolved from dependencies, std, or the conventional module path.
     project_indexed: bool,
     diagnostics: Vec<Diagnostic>,
+    /// A package is not there, and `diagnostics` says why. Its modules need no error.
+    is_incomplete: bool,
     visiting: Vec<PathBuf>,
     visited: BTreeSet<PathBuf>,
     ordered: Vec<PathBuf>,
@@ -256,6 +260,7 @@ impl<'a> Loader<'a> {
             reported_duplicates: BTreeSet::new(),
             project_indexed: false,
             diagnostics: Vec::new(),
+            is_incomplete: false,
             visiting: Vec::new(),
             visited: BTreeSet::new(),
             ordered: Vec::new(),
@@ -713,6 +718,9 @@ impl<'a> Loader<'a> {
         let mut files = self.conventional_candidates(&import.path).into_iter();
         if let Some(path) = files.find(|file| self.has_file(file)) {
             return Ok(Some(path));
+        }
+        if self.is_incomplete && !is_std {
+            return Ok(None);
         }
 
         self.diagnostics.push(

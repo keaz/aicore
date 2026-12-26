@@ -164,7 +164,7 @@ fn configured_std_root() -> Option<PathBuf> {
         .map(canonical_or_self)
 }
 
-fn aic_home_dir() -> Option<PathBuf> {
+pub(crate) fn aic_home_dir() -> Option<PathBuf> {
     if let Some(path) = non_empty_env(ENV_AIC_HOME) {
         return Some(canonical_or_self(PathBuf::from(path)));
     }

@@ -1800,6 +1800,8 @@ mod tests {
         manifest.push_str("\n[dependencies]\nutil = { path = \"../util\" }\n");
         fs::write(root.join("aic.toml"), manifest).expect("write manifest");
         write_session_fixture(&dir.path().join("util"));
+        let manifest = "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n";
+        fs::write(dir.path().join("util/aic.toml"), manifest).expect("write manifest");
         let util = "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n";
         fs::write(dir.path().join("util/src/main.aic"), util).expect("write util");
 

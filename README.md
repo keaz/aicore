@@ -577,7 +577,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Diagnostics | Works | Stable codes, JSON and SARIF output, answers for names and forms of other languages, `aic diag apply-fixes` (missing imports, missing match arms, effects), per-code `aic explain` text from [`docs/errors/catalog.md`](docs/errors/catalog.md). | – |
 | Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` writes tests that call a function at the edges of its contracts and assert its `ensures` clauses ([rules](docs/cli-contract.md#aic-testgen-output-modes)). | – |
 | Testing | Works | `aic test`, `#[test]`, `#[property]` with values of all types and shrinking, `std.testing` assertions with structured failure reports. | – |
-| Packages | Works | Lockfile, checksums, offline cache, workspaces. | – |
+| Packages | Works | Packages from folders and from git repositories (`{ git = "...", tag = "v0.1.0" }`), lockfile with commits and checksums, offline cache, workspaces ([package workflow](docs/package-workflow.md)). | – |
 | Editor support | Works | LSP server (diagnostics, hover, definition, format). | – |
 | Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. The Windows runtime build is not green yet. | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
 | Release | Not yet | No tagged release or published binaries. The release workflow makes checksums, attestations that everybody can check ([page for users](docs/release/verify-download.md)), an SBOM and a reproducibility manifest. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
@@ -688,7 +688,7 @@ aic doc <file> -o <dir>     # Generate API documentation
 aic lsp                     # Start LSP server
 aic daemon                  # Start incremental check/build daemon
 aic explain <code>          # Explain diagnostic code (e.g. E2001)
-aic lock [path]             # Generate lockfile/checksums for project/workspace
+aic lock [path] [--offline] # Lock the commits and checksums of the packages in aic.lock
 aic pkg <publish|search|install> ...  # Package management
 aic std-compat --check      # Std library compatibility/deprecation lint
 aic verify-intrinsics       # Verify intrinsic bindings

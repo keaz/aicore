@@ -203,6 +203,7 @@ STD_AND_CLI_TESTS := \
 	programs_with_tests_tests \
 	check_and_test_agree_tests \
 	run_options_tests \
+	git_packages_tests \
 	weak_tests_tests \
 	other_languages_tests \
 	work_dir_tests

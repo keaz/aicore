@@ -1181,6 +1181,34 @@ check_run_value() {
   fi
 }
 
+# Makes the repository of `examples/pkg/git_dependency`, as its README.md says, and runs
+# `aic lock` and then `aic` with the arguments. The last line of the output is `expected`.
+check_git_dependency() {
+  local expected="$1"
+  shift
+  local folder="$TMPDIR/git_dependency"
+  cp -R examples/pkg/git_dependency "$folder"
+  # The checks can run in a hook of git, which names the repository of the compiler.
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AIC_HOME="$TMPDIR/home"
+  (
+    cd "$folder/greeting"
+    git init --quiet
+    git add --all
+    git -c user.name=example -c user.email=example@example.invalid \
+      commit --quiet --message "Version 0.1.0"
+    git tag v0.1.0
+  )
+  cd "$folder/app"
+  "${AIC[@]}" lock >"$EXAMPLE_OUT"
+  local got
+  got="$("${AIC[@]}" "$@" | tail -n 1)"
+  if [[ "$got" != "$expected" ]]; then
+    echo "unexpected output of \`aic $*\` in git_dependency: expected '$expected' got '$got'" >&2
+    exit 1
+  fi
+}
+
 # `aic check --report-shares` prints what the file next to the example has.
 expect_share_report() {
   in_parallel check_share_report "$@"
@@ -1522,6 +1550,7 @@ case "$MODE" in
     expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.aic" "signature_mismatch"
     expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.aic" "missing_lowering"
     in_parallel validate_wasm_example
+    in_parallel check_git_dependency "check: ok" check --offline .
     finish_jobs
     ;;
   run)
@@ -1530,6 +1559,7 @@ case "$MODE" in
     export AIC_CLANG="$ROOT_DIR/scripts/ci/clang-with-cached-runtime.sh"
     export AIC_RUNTIME_CACHE="$ARTIFACT_DIR/runtime"
     mkdir "$AIC_RUNTIME_CACHE"
+    in_parallel check_git_dependency "Hello, Ada!" run --offline .
     expect_run_value "examples/option_match.aic" "42"
     expect_run_value "examples/contracts_abs_ok.aic" "7"
     expect_run_value "examples/e4/verified_abs.aic" "7"

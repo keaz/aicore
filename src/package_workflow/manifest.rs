@@ -6,9 +6,11 @@
 
 use std::path::Path;
 
-use super::{Manifest, ManifestDependency, NativeLinkConfig, WorkspaceManifest};
+use super::{DependencyPlace, Manifest, ManifestDependency, NativeLinkConfig, WorkspaceManifest};
 use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::metrics::MetricsThresholds;
+use crate::package_git::address::{check_commit, check_tag, kind_of, FORMS};
+use crate::package_git::{GitSource, Wanted};
 use crate::package_registry::{SemVer, VersionReq};
 use crate::span::Span;
 use crate::suggest::closest_name;
@@ -31,10 +33,14 @@ const SECTIONS: [(&str, &[&str]); 4] = [
     ),
 ];
 
-const DEPENDENCY_KEYS: [&str; 3] = ["path", "resolved_version", "source_provenance"];
-
-/// The dependency keys with which other package managers name a repository.
-const REPOSITORY_KEYS: [&str; 2] = ["git", "url"];
+const DEPENDENCY_KEYS: [&str; 6] = [
+    "path",
+    "git",
+    "tag",
+    "rev",
+    "resolved_version",
+    "source_provenance",
+];
 
 /// A part of a manifest without the white space around it.
 #[derive(Clone, Copy)]
@@ -197,6 +203,10 @@ pub(crate) fn is_address(place: &str) -> bool {
     place.contains("://") || place.starts_with("git@")
 }
 
+fn in_repository(name: &str, address: &str) -> String {
+    format!("write `{name} = {{ git = \"{address}\", tag = \"v0.1.0\" }}` for a package in a git repository")
+}
+
 /// Parses `aic.toml`; diagnostics print `shown` for its path.
 pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Manifest, Diagnostic> {
     let mut reader = Reader {
@@ -210,6 +220,7 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
 
     let mut section = "";
     let mut package_name: Option<String> = None;
+    let mut version: Option<String> = None;
     let mut main: Option<String> = None;
     let mut dependencies = Vec::new();
     let mut native = NativeLinkConfig::default();
@@ -237,9 +248,7 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
         match (section, key.key()) {
             ("package", "name") => package_name = Some(reader.string(value)?),
             ("package", "main") => main = Some(reader.string(value)?),
-            ("package", "version") => {
-                reader.string(value)?;
-            }
+            ("package", "version") => version = Some(reader.string(value)?),
             ("package", "aic") => {}
             ("dependencies", name) => dependencies.push(reader.dependency(name, value)?),
             ("native", "libs") => native.libs = reader.strings(value)?,
@@ -274,6 +283,7 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
 
     Ok(Manifest {
         package_name,
+        version,
         main: main.unwrap_or_else(|| "src/main.aic".to_string()),
         dependencies,
         native,
@@ -385,16 +395,16 @@ impl Reader<'_> {
     fn dependency(&mut self, name: &str, value: Text) -> Result<ManifestDependency, Diagnostic> {
         let mut dependency = ManifestDependency {
             name: name.to_string(),
-            path: String::new(),
+            place: DependencyPlace::Folder(String::new()),
             resolved_version: None,
             source_provenance: None,
             span: value.span(),
         };
         let Some(table) = value.between('{', '}') else {
-            dependency.path = self.dependency_path(name, value)?;
+            dependency.place = DependencyPlace::Folder(self.dependency_path(name, value)?);
             return Ok(dependency);
         };
-        let mut path = None;
+        let (mut path, mut git, mut tag, mut rev) = (None, None, None, None);
         let mut unknown = Vec::new();
         for field in table.items() {
             let Some((key, value)) = field.split_once('=') else {
@@ -405,54 +415,124 @@ impl Reader<'_> {
                 ));
             };
             match key.key() {
-                "path" => {
-                    path = Some(self.dependency_path(name, value)?);
-                    dependency.span = value.span();
-                }
+                "path" => path = Some((key, value)),
+                "git" => git = Some((key, value)),
+                "tag" => tag = Some((key, value)),
+                "rev" => rev = Some((key, value)),
                 "resolved_version" => dependency.resolved_version = Some(self.string(value)?),
                 "source_provenance" => dependency.source_provenance = Some(self.string(value)?),
                 _ => unknown.push(key),
             }
         }
-        let repository = unknown
-            .iter()
-            .find(|key| REPOSITORY_KEYS.contains(&key.key()));
-        match (path, repository) {
-            (Some(path), _) => {
-                dependency.path = path;
-                for key in unknown {
-                    self.unknown_key_of(key, format!("the dependency `{name}`"), &DEPENDENCY_KEYS);
-                }
-                Ok(dependency)
+        dependency.place = match (path, git) {
+            (Some((key, _)), Some(_)) => {
+                return Err(self.error(
+                    key,
+                    format!("the dependency `{name}` has a `path` and a `git`"),
+                    "it can come only from one place: remove one of them",
+                ))
             }
-            (None, Some(key)) => Err(self.repository(name, *key)),
+            (Some((_, path)), None) => {
+                dependency.span = path.span();
+                unknown.extend([tag, rev].into_iter().flatten().map(|(key, _)| key));
+                DependencyPlace::Folder(self.dependency_path(name, path)?)
+            }
+            (None, Some((_, url))) => {
+                dependency.span = url.span();
+                let branch = unknown.iter().find(|key| key.key() == "branch");
+                if let Some(branch) = branch {
+                    return Err(self.error(
+                        *branch,
+                        format!("the dependency `{name}` names a branch, which moves"),
+                        "write `tag = \"v0.1.0\"`, or the full commit as `rev`",
+                    ));
+                }
+                let wanted = self.wanted(name, value, tag, rev)?;
+                let url = self.address(url)?;
+                DependencyPlace::Git(GitSource { url, wanted })
+            }
+            (None, None) => {
+                return Err(match unknown.iter().find(|key| key.key() == "url") {
+                    Some(key) => self.error(
+                        *key,
+                        format!("the dependency `{name}` has a `url`, and the key is `git`"),
+                        in_repository(name, "https://host/name"),
+                    ),
+                    None => self.error(
+                        value,
+                        format!("the dependency `{name}` has no `path` and no `git`"),
+                        format!(
+                            "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, `{name} = {{ git = \"...\", tag = \"v0.1.0\" }}` with its repository, or run `aic pkg install {name}`, which gets it from a registry and writes this line"
+                        ),
+                    ),
+                })
+            }
+        };
+        for key in unknown {
+            self.unknown_key_of(key, format!("the dependency `{name}`"), &DEPENDENCY_KEYS);
+        }
+        Ok(dependency)
+    }
+
+    /// What `tag` or `rev` says. Exactly one of them has to be there.
+    fn wanted(
+        &self,
+        name: &str,
+        dependency: Text,
+        tag: Option<(Text, Text)>,
+        rev: Option<(Text, Text)>,
+    ) -> Result<Wanted, Diagnostic> {
+        match (tag, rev) {
+            (Some((_, tag)), None) => {
+                let text = self.string(tag)?;
+                self.usable(tag, &text, check_tag(&text), "write a tag of the repository, such as `tag = \"v0.1.0\"`")?;
+                Ok(Wanted::Tag(text))
+            }
+            (None, Some((_, rev))) => {
+                let text = self.string(rev)?.to_ascii_lowercase();
+                self.usable(rev, &text, check_commit(&text), "`git rev-parse HEAD` in the repository prints it")?;
+                Ok(Wanted::Commit(text))
+            }
+            (Some((key, _)), Some(_)) => Err(self.error(
+                key,
+                format!("the dependency `{name}` has a `tag` and a `rev`"),
+                "one of them says which commit it is: remove the other",
+            )),
             (None, None) => Err(self.error(
-                value,
-                format!("the dependency `{name}` has no `path`"),
-                format!(
-                    "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, or run `aic pkg install {name}`, which gets it from a registry and writes this line"
-                ),
+                dependency,
+                format!("the dependency `{name}` does not say which version it needs"),
+                "add a tag of the repository, such as `tag = \"v0.1.0\"`, or the full commit as `rev`",
             )),
         }
+    }
+
+    fn address(&self, value: Text) -> Result<String, Diagnostic> {
+        let address = self.string(value)?;
+        self.usable(value, &address, kind_of(&address).map(|_| ()), FORMS)?;
+        Ok(address)
+    }
+
+    fn usable(
+        &self,
+        at: Text,
+        value: &str,
+        check: Result<(), String>,
+        help: &str,
+    ) -> Result<(), Diagnostic> {
+        check.map_err(|problem| self.error(at, format!("`{value}` {problem}"), help))
     }
 
     fn dependency_path(&self, name: &str, value: Text) -> Result<String, Diagnostic> {
         let path = self.string(value)?;
         if is_address(&path) {
-            Err(self.repository(name, value))
+            Err(self.error(
+                value,
+                format!("the dependency `{name}` has an address in the place of a folder"),
+                in_repository(name, &path),
+            ))
         } else {
             Ok(path)
         }
-    }
-
-    fn repository(&self, name: &str, at: Text) -> Diagnostic {
-        self.error(
-            at,
-            format!("the dependency `{name}` is in a repository, and `aic` gets no package from there"),
-            format!(
-                "get the repository into a folder and write `{name} = {{ path = \"deps/{name}\" }}`; a git submodule keeps its version"
-            ),
-        )
     }
 
     fn unknown_section(&mut self, name: Text) {
@@ -537,7 +617,10 @@ mod tests {
         assert!(manifest.native.objects.is_empty());
         let dependency = &manifest.dependencies[0];
         assert_eq!(dependency.name, "corp/x");
-        assert_eq!(dependency.path, "deps/a, b");
+        assert_eq!(
+            dependency.place,
+            DependencyPlace::Folder("deps/a, b".to_string())
+        );
         assert_eq!(dependency.resolved_version.as_deref(), Some("1.0.0"));
     }
 

@@ -11,15 +11,22 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::metrics::MetricsThresholds;
+use crate::package_git::{Failure, GitSource, LockedGit, Request};
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 
 pub(crate) mod manifest;
+mod walk;
+
+use walk::{Commits, Purpose, Walk};
 
 const LOCKFILE_NAME: &str = "aic.lock";
 const WORKSPACE_MANIFEST_NAME: &str = "aic.workspace.toml";
 const CACHE_DIR_NAME: &str = ".aic-cache";
 const LOCKFILE_SCHEMA_VERSION: u32 = 2;
+/// Only a lockfile with a package from git has this version, so that an earlier `aic` can read
+/// the others.
+const LOCKFILE_SCHEMA_VERSION_WITH_GIT: u32 = 3;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PackageOptions {
@@ -32,11 +39,14 @@ pub struct DependencyContext {
     pub source_roots: Vec<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
     pub lockfile_used: bool,
+    /// `diagnostics` says why a package is not in `roots`.
+    pub is_incomplete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub package_name: String,
+    pub version: Option<String>,
     pub main: String,
     pub dependencies: Vec<ManifestDependency>,
     pub native: NativeLinkConfig,
@@ -67,11 +77,17 @@ pub struct WorkspaceBuildMember {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ManifestDependency {
     pub name: String,
-    pub path: String,
+    pub place: DependencyPlace,
     pub resolved_version: Option<String>,
     pub source_provenance: Option<String>,
-    /// The place of `path` in the manifest.
+    /// The place of the path or of the address in the manifest.
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DependencyPlace {
+    Folder(String),
+    Git(GitSource),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -93,12 +109,34 @@ pub struct Lockfile {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LockedDependency {
     pub name: String,
-    pub path: String,
+    #[serde(flatten)]
+    pub place: LockedPlace,
     pub checksum: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_provenance: Option<String>,
+}
+
+/// `"path": "deps/util"` or `"git": { ... }` in `aic.lock`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum LockedPlace {
+    Path(String),
+    Git(LockedGit),
+}
+
+impl LockedPlace {
+    /// The text for this package in `dependency_paths` of a workspace.
+    fn id(&self) -> String {
+        match self {
+            Self::Path(path) => path.clone(),
+            Self::Git(git) => {
+                let name = git.tag.as_ref().unwrap_or(&git.commit);
+                format!("git {}#{name}/{}", git.url, git.dir)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -248,7 +286,10 @@ fn build_workspace_plan(
     for node in &mut nodes {
         let mut deps = BTreeSet::new();
         for dep in &node.manifest.dependencies {
-            let dep_root = canonical_or_self(node.root.join(&dep.path));
+            let DependencyPlace::Folder(path) = &dep.place else {
+                continue;
+            };
+            let dep_root = canonical_or_self(node.root.join(path));
             if let Some(target) = root_to_name.get(&dep_root) {
                 if target != &node.name {
                     deps.insert(target.clone());
@@ -461,15 +502,16 @@ pub fn resolve_dependency_context(
     let mut diagnostics = Vec::new();
     let mut roots = BTreeSet::new();
     let mut source_roots = BTreeSet::new();
-    let mut lockfile_used = false;
+    let without_packages = |diagnostics, is_incomplete| DependencyContext {
+        roots: Vec::new(),
+        source_roots: Vec::new(),
+        diagnostics,
+        lockfile_used: false,
+        is_incomplete,
+    };
 
     let Some(manifest) = read_manifest(written_root)? else {
-        return Ok(DependencyContext {
-            roots: Vec::new(),
-            source_roots: Vec::new(),
-            diagnostics,
-            lockfile_used,
-        });
+        return Ok(without_packages(diagnostics, false));
     };
     diagnostics.extend(manifest.warnings.iter().cloned());
 
@@ -477,12 +519,7 @@ pub fn resolve_dependency_context(
         Ok(context) => context,
         Err(diag) => {
             diagnostics.push(diag);
-            return Ok(DependencyContext {
-                roots: Vec::new(),
-                source_roots: Vec::new(),
-                diagnostics,
-                lockfile_used,
-            });
+            return Ok(without_packages(diagnostics, false));
         }
     };
 
@@ -495,19 +532,16 @@ pub fn resolve_dependency_context(
         .map(|ctx| ctx.member.name.clone());
 
     let lock_path = lockfile_path(&project_root);
-    let expected = if options.offline {
+    let lock = read_lockfile(&lock_root, shown)?;
+    let mut commits = Commits::new(Purpose::Use, lock.as_ref(), options.offline);
+    let expected = if options.offline && lock.is_some() {
         None
-    } else if let Some(context) = &workspace_context {
-        match generate_workspace_lockfile_from_plan(&context.plan) {
+    } else if let Some(context) = workspace_context.as_ref().filter(|_| !options.offline) {
+        match generate_workspace_lockfile_from_plan(&context.plan, &mut commits) {
             Ok(locked) => Some(locked),
             Err(diag) => {
                 diagnostics.push(diag);
-                return Ok(DependencyContext {
-                    roots: Vec::new(),
-                    source_roots: Vec::new(),
-                    diagnostics,
-                    lockfile_used,
-                });
+                return Ok(without_packages(diagnostics, false));
             }
         }
     } else {
@@ -515,27 +549,24 @@ pub fn resolve_dependency_context(
             &project_root,
             &project_root,
             &manifest,
+            &mut commits,
         )?)
     };
-    let missing = |locked: &LockedPackages| -> Vec<Diagnostic> {
-        let of_project = locked
-            .missing
-            .iter()
-            .filter(|it| it.package == project_root);
-        let mut errors: Vec<_> = of_project.map(|it| it.error.clone()).collect();
-        for span in errors.iter_mut().flat_map(|error| &mut error.spans) {
-            span.file = shown(Path::new(&span.file));
-        }
-        errors
-    };
-    // Without all folders, nobody knows what the lockfile has to be.
-    let has_all_folders = expected.as_ref().is_none_or(|it| it.missing.is_empty());
-    diagnostics.extend(expected.iter().flat_map(missing));
+    let problems = expected.iter().flat_map(|locked| &locked.problems);
+    let of_project = problems.filter(|it| it.package == project_root);
+    let mut problems: Vec<_> = of_project.map(|it| it.error.clone()).collect();
+    for span in problems.iter_mut().flat_map(|error| &mut error.spans) {
+        span.file = shown(Path::new(&span.file));
+    }
+    let mut is_incomplete = !problems.is_empty();
+    // Without all packages, nobody knows what the lockfile has to be.
+    let has_all_packages = expected.as_ref().is_none_or(|it| it.problems.is_empty());
 
-    if let Some(lock) = read_lockfile(&lock_root, shown)? {
-        lockfile_used = true;
-        if let Some(expected) = expected.as_ref().filter(|_| has_all_folders) {
-            if lock != expected.lock {
+    diagnostics.append(&mut problems);
+
+    if let Some(lock) = &lock {
+        if let Some(expected) = expected.as_ref().filter(|_| has_all_packages) {
+            if *lock != expected.lock {
                 diagnostics.push(
                     Diagnostic::error(
                         "E2106",
@@ -548,12 +579,8 @@ pub fn resolve_dependency_context(
             }
         }
 
-        let allowed_paths =
-            workspace_dependency_paths_for_member(&lock, workspace_member_name.as_deref());
-        if matches!(
-            allowed_paths,
-            DependencyPathSelection::MissingMemberMetadata
-        ) {
+        let allowed = workspace_dependencies_of_member(lock, workspace_member_name.as_deref());
+        if matches!(allowed, DependencySelection::MissingMemberMetadata) {
             diagnostics.push(
                 Diagnostic::error(
                     "E2125",
@@ -565,14 +592,31 @@ pub fn resolve_dependency_context(
             );
         }
 
-        for dep in &lock.dependencies {
-            if let DependencyPathSelection::Filter(paths) = &allowed_paths {
-                if !paths.contains(&dep.path) {
+        for dep in lock.dependencies.iter().filter(|dep| allowed.has(dep)) {
+            let path = match &dep.place {
+                LockedPlace::Path(path) => path,
+                LockedPlace::Git(git) => {
+                    // `expected` has got the package and compared its checksum.
+                    let found = if options.offline {
+                        root_in_cache(dep, git)
+                    } else {
+                        git.root()
+                    };
+                    match found {
+                        Ok(root) if root.is_dir() => {
+                            source_roots.insert(root.clone());
+                            roots.insert(root);
+                        }
+                        Ok(_) => is_incomplete = true,
+                        Err(failure) => {
+                            is_incomplete = true;
+                            diagnostics.push(failure.at(&shown(&lock_path), Span::new(0, 0)));
+                        }
+                    }
                     continue;
                 }
-            }
-
-            let source_root = resolve_locked_path(&lock_root, &dep.path);
+            };
+            let source_root = resolve_locked_path(&lock_root, path);
             if source_root == project_root {
                 continue;
             }
@@ -622,7 +666,7 @@ pub fn resolve_dependency_context(
                 }
                 roots.insert(cache_root);
             } else {
-                if !source_root.exists() && !has_all_folders {
+                if !source_root.exists() && !has_all_packages {
                     continue;
                 }
                 if !source_root.exists() {
@@ -673,29 +717,20 @@ pub fn resolve_dependency_context(
                 .with_help("run `aic lock` online first"),
             );
         }
-        let expected = match expected {
-            Some(expected) => expected.lock,
-            None => {
-                let locked =
-                    generate_lockfile_from_manifest(&project_root, &project_root, &manifest)?;
-                diagnostics.extend(missing(&locked));
-                locked.lock
-            }
-        };
-        let allowed_paths =
-            workspace_dependency_paths_for_member(&expected, workspace_member_name.as_deref());
-        for dep in &expected.dependencies {
-            if let DependencyPathSelection::Filter(paths) = &allowed_paths {
-                if !paths.contains(&dep.path) {
+        if let Some(LockedPackages { lock, .. }) = &expected {
+            let allowed = workspace_dependencies_of_member(lock, workspace_member_name.as_deref());
+            for dep in lock.dependencies.iter().filter(|dep| allowed.has(dep)) {
+                // Without `aic.lock` there is no package from git.
+                let LockedPlace::Path(path) = &dep.place else {
+                    continue;
+                };
+                let root = resolve_locked_path(&lock_root, path);
+                if root == project_root {
                     continue;
                 }
+                source_roots.insert(root.clone());
+                roots.insert(root);
             }
-            let root = resolve_locked_path(&lock_root, &dep.path);
-            if root == project_root {
-                continue;
-            }
-            source_roots.insert(root.clone());
-            roots.insert(root);
         }
     }
 
@@ -703,8 +738,26 @@ pub fn resolve_dependency_context(
         roots: roots.into_iter().collect(),
         source_roots: source_roots.into_iter().collect(),
         diagnostics,
-        lockfile_used,
+        lockfile_used: lock.is_some(),
+        is_incomplete,
     })
+}
+
+/// The package `dep` of `aic.lock`, without the network.
+fn root_in_cache(dep: &LockedDependency, git: &LockedGit) -> Result<PathBuf, Failure> {
+    let source = git.source();
+    let request = Request {
+        name: &dep.name,
+        source: &source,
+        base: Path::new(""),
+    };
+    request.get(&git.commit, true)?;
+    let root = git.root()?;
+    let found = checksum_of_all_files(&root).unwrap_or_default();
+    if found != dep.checksum {
+        return Err(walk::wrong_checksum(&dep.name, git, &dep.checksum, &found));
+    }
+    Ok(root)
 }
 
 #[derive(Debug, Clone)]
@@ -742,35 +795,51 @@ fn workspace_context_for_project(
     Ok(Some(WorkspaceContext { plan, member }))
 }
 
-enum DependencyPathSelection {
+enum DependencySelection {
     All,
     Filter(BTreeSet<String>),
     MissingMemberMetadata,
 }
 
-fn workspace_dependency_paths_for_member(
+impl DependencySelection {
+    fn has(&self, dependency: &LockedDependency) -> bool {
+        match self {
+            Self::Filter(ids) => ids.contains(&dependency.place.id()),
+            Self::All | Self::MissingMemberMetadata => true,
+        }
+    }
+}
+
+fn workspace_dependencies_of_member(
     lock: &Lockfile,
     member_name: Option<&str>,
-) -> DependencyPathSelection {
+) -> DependencySelection {
     let Some(member_name) = member_name else {
-        return DependencyPathSelection::All;
+        return DependencySelection::All;
     };
     let Some(workspace) = lock.workspace.as_ref() else {
-        return DependencyPathSelection::All;
+        return DependencySelection::All;
     };
     let Some(member) = workspace
         .members
         .iter()
         .find(|member| member.name == member_name)
     else {
-        return DependencyPathSelection::MissingMemberMetadata;
+        return DependencySelection::MissingMemberMetadata;
     };
-    DependencyPathSelection::Filter(member.dependency_paths.iter().cloned().collect())
+    DependencySelection::Filter(member.dependency_paths.iter().cloned().collect())
 }
 
 pub fn generate_and_write_lockfile(project_root: &Path) -> anyhow::Result<PathBuf> {
+    generate_and_write_lockfile_with(project_root, PackageOptions::default())
+}
+
+pub fn generate_and_write_lockfile_with(
+    project_root: &Path,
+    options: PackageOptions,
+) -> anyhow::Result<PathBuf> {
     let project_root = canonical_or_self(project_root.to_path_buf());
-    let lock = generate_lockfile(&project_root)?;
+    let lock = generate_lockfile_with(&project_root, options)?;
     let lock_path = lockfile_path(&project_root);
     let json = serde_json::to_string_pretty(&lock)?;
     fs::write(&lock_path, format!("{json}\n"))?;
@@ -780,7 +849,10 @@ pub fn generate_and_write_lockfile(project_root: &Path) -> anyhow::Result<PathBu
         .unwrap_or_else(|| project_root.clone());
 
     for dep in &lock.dependencies {
-        let src = resolve_locked_path(&lock_root, &dep.path);
+        let LockedPlace::Path(path) = &dep.place else {
+            continue;
+        };
+        let src = resolve_locked_path(&lock_root, path);
         if src.exists() {
             let cache = cache_path_for_dep(&lock_root, dep);
             sync_cache_entry(&src, &cache)?;
@@ -802,7 +874,18 @@ pub(crate) fn diagnostic_of(
 }
 
 pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
+    generate_lockfile_with(project_root, PackageOptions::default())
+}
+
+fn generate_lockfile_with(
+    project_root: &Path,
+    options: PackageOptions,
+) -> anyhow::Result<Lockfile> {
     let project_root = canonical_or_self(project_root.to_path_buf());
+    // This command writes the file again, so it does not matter why an old one is unusable.
+    let old = read_lockfile(&project_root, |path| path.to_string_lossy().into_owned());
+    let old = old.unwrap_or_default();
+    let mut commits = Commits::new(Purpose::Lock, old.as_ref(), options.offline);
     if let Some(workspace_root) = find_workspace_root(&project_root) {
         if let Some(plan) = workspace_build_plan(&workspace_root).map_err(DiagnosticError::from)? {
             if project_root == workspace_root
@@ -811,8 +894,8 @@ pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
                     .iter()
                     .any(|member| member.root == project_root)
             {
-                let locked =
-                    generate_workspace_lockfile_from_plan(&plan).map_err(DiagnosticError::from)?;
+                let locked = generate_workspace_lockfile_from_plan(&plan, &mut commits)
+                    .map_err(DiagnosticError::from)?;
                 return Ok(locked.complete()?);
             }
         }
@@ -826,26 +909,28 @@ pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
                 .with_help("only a package has a lockfile; `aic init` starts one"),
         )
     })?;
-    let locked = generate_lockfile_from_manifest(&project_root, &project_root, &manifest)?;
+    let locked =
+        generate_lockfile_from_manifest(&project_root, &project_root, &manifest, &mut commits)?;
     Ok(locked.complete()?)
 }
 
-/// The lockfile for the folders that are there.
+/// The lockfile for the packages that are there.
 struct LockedPackages {
     lock: Lockfile,
-    missing: Vec<MissingDependency>,
+    problems: Vec<PackageProblem>,
 }
 
-struct MissingDependency {
-    /// The package that needs it, itself or through its dependencies.
+/// A package that is not there, or that does not fit to the others.
+struct PackageProblem {
+    /// The project that needs it, itself or through its dependencies.
     package: PathBuf,
     error: Diagnostic,
 }
 
 impl LockedPackages {
     fn complete(self) -> Result<Lockfile, DiagnosticError> {
-        match self.missing.into_iter().next() {
-            Some(missing) => Err(missing.error.into()),
+        match self.problems.into_iter().next() {
+            Some(problem) => Err(problem.error.into()),
             None => Ok(self.lock),
         }
     }
@@ -927,13 +1012,23 @@ fn read_lockfile(
             // Schema v1 did not include dependency traceability metadata.
             lock.schema_version = LOCKFILE_SCHEMA_VERSION;
         }
-        LOCKFILE_SCHEMA_VERSION => {}
+        LOCKFILE_SCHEMA_VERSION | LOCKFILE_SCHEMA_VERSION_WITH_GIT => {}
         _ => {
             return Err(unusable(format!(
-                "the lockfile has the schema version {}, and this `aic` reads up to {LOCKFILE_SCHEMA_VERSION}",
+                "the lockfile has the schema version {}, and this `aic` reads up to {LOCKFILE_SCHEMA_VERSION_WITH_GIT}",
                 lock.schema_version
             ))
             .into());
+        }
+    }
+    for dependency in &lock.dependencies {
+        if let LockedPlace::Git(git) = &dependency.place {
+            git.check().map_err(|problem| {
+                unusable(format!(
+                    "the package `{}` in the lockfile: {problem}",
+                    dependency.name
+                ))
+            })?;
         }
     }
     Ok(Some(lock))
@@ -941,9 +1036,10 @@ fn read_lockfile(
 
 fn generate_workspace_lockfile_from_plan(
     plan: &WorkspaceBuildPlan,
+    commits: &mut Commits,
 ) -> Result<LockedPackages, Diagnostic> {
     let mut dependency_map = BTreeMap::<String, LockedDependency>::new();
-    let mut missing = Vec::new();
+    let mut problems = Vec::new();
     let mut members = Vec::new();
 
     for member in &plan.members {
@@ -975,8 +1071,8 @@ fn generate_workspace_lockfile_from_plan(
         };
 
         let member_packages =
-            generate_lockfile_from_manifest(&plan.root, &member.root, &member_manifest).map_err(
-                |err| {
+            generate_lockfile_from_manifest(&plan.root, &member.root, &member_manifest, commits)
+                .map_err(|err| {
                     diagnostic_of(err, |err| {
                         Diagnostic::error(
                             "E2125",
@@ -989,21 +1085,20 @@ fn generate_workspace_lockfile_from_plan(
                         )
                         .with_help("check package dependency paths and manifest syntax")
                     })
-                },
-            )?;
+                })?;
 
-        missing.extend(member_packages.missing);
+        problems.extend(member_packages.problems);
         let member_lock = member_packages.lock;
         let mut dependency_paths = member_lock
             .dependencies
             .iter()
-            .map(|dep| dep.path.clone())
+            .map(|dep| dep.place.id())
             .collect::<Vec<_>>();
         dependency_paths.sort();
         dependency_paths.dedup();
 
         for dep in member_lock.dependencies {
-            dependency_map.entry(dep.path.clone()).or_insert(dep);
+            dependency_map.entry(dep.place.id()).or_insert(dep);
         }
 
         let mut workspace_dependencies = member.workspace_dependencies.clone();
@@ -1033,12 +1128,12 @@ fn generate_workspace_lockfile_from_plan(
         .to_string();
 
     let lock = Lockfile {
-        schema_version: LOCKFILE_SCHEMA_VERSION,
+        schema_version: schema_version_for(&dependencies),
         package,
         dependencies,
         workspace: Some(WorkspaceLockMetadata { members }),
     };
-    Ok(LockedPackages { lock, missing })
+    Ok(LockedPackages { lock, problems })
 }
 
 /// Finds the packages for the manifest in `package_root`. The lockfile is in `lock_root`.
@@ -1046,26 +1141,22 @@ fn generate_lockfile_from_manifest(
     lock_root: &Path,
     package_root: &Path,
     manifest: &Manifest,
+    commits: &mut Commits,
 ) -> anyhow::Result<LockedPackages> {
-    let mut walk = DependencyWalk {
-        lock_root,
-        visited: BTreeSet::new(),
-        found: Vec::new(),
-        missing: Vec::new(),
-    };
-    walk.add(package_root, manifest.dependencies.clone())?;
+    let mut walk = Walk::new(lock_root, commits);
+    walk.start(package_root, manifest)?;
 
     let mut dependencies = walk.found;
     dependencies.sort();
     dependencies.dedup();
-    let missing = walk.missing.into_iter().map(|error| MissingDependency {
+    let problems = walk.problems.into_iter().map(|error| PackageProblem {
         package: package_root.to_path_buf(),
         error,
     });
     Ok(LockedPackages {
-        missing: missing.collect(),
+        problems: problems.collect(),
         lock: Lockfile {
-            schema_version: LOCKFILE_SCHEMA_VERSION,
+            schema_version: schema_version_for(&dependencies),
             package: manifest.package_name.clone(),
             dependencies,
             workspace: None,
@@ -1073,69 +1164,31 @@ fn generate_lockfile_from_manifest(
     })
 }
 
-/// The dependencies of a package, and those of the dependencies.
-struct DependencyWalk<'a> {
-    lock_root: &'a Path,
-    visited: BTreeSet<PathBuf>,
-    found: Vec<LockedDependency>,
-    missing: Vec<Diagnostic>,
-}
-
-impl DependencyWalk<'_> {
-    fn add(
-        &mut self,
-        package_root: &Path,
-        mut dependencies: Vec<ManifestDependency>,
-    ) -> anyhow::Result<()> {
-        dependencies.sort();
-        for dependency in dependencies {
-            let root = canonical_or_self(package_root.join(&dependency.path));
-            if !root.is_dir() {
-                self.missing.push(missing_folder(package_root, &dependency));
-                continue;
-            }
-            if !self.visited.insert(root.clone()) {
-                continue;
-            }
-            let (name, children) = match read_manifest(&root)? {
-                Some(manifest) => (manifest.package_name, manifest.dependencies),
-                None => (dependency.name, Vec::new()),
-            };
-            self.found.push(LockedDependency {
-                name,
-                path: display_lock_path(self.lock_root, &root),
-                checksum: compute_package_checksum(&root)?,
-                resolved_version: dependency.resolved_version,
-                source_provenance: dependency.source_provenance,
-            });
-            self.add(&root, children)?;
-        }
-        Ok(())
+fn schema_version_for(dependencies: &[LockedDependency]) -> u32 {
+    let is_from_git = |dep: &LockedDependency| matches!(dep.place, LockedPlace::Git(_));
+    if dependencies.iter().any(is_from_git) {
+        LOCKFILE_SCHEMA_VERSION_WITH_GIT
+    } else {
+        LOCKFILE_SCHEMA_VERSION
     }
 }
 
-/// The error for a dependency of the package in `package_root` that has no folder.
-fn missing_folder(package_root: &Path, dependency: &ManifestDependency) -> Diagnostic {
-    let ManifestDependency { name, path, .. } = dependency;
-    let message = if package_root.join(path).exists() {
-        format!("the dependency `{name}` has to be a folder, and `{path}` is a file")
-    } else {
-        format!("the folder `{path}` of the dependency `{name}` does not exist")
-    };
-    let help = match &dependency.resolved_version {
-        Some(version) => {
-            format!("`aic pkg install {name}@{version}` gets it from the registry again")
-        }
-        None => "correct the path, or put the package into this folder".to_string(),
-    };
-    let manifest = package_root.join("aic.toml");
-    let file = manifest.to_string_lossy();
-    Diagnostic::error("E2107", message, &file, dependency.span).with_help(help)
+fn compute_package_checksum(root: &Path) -> anyhow::Result<String> {
+    checksum_of(root, |name| {
+        name == "aic.toml" || Path::new(name).extension() == Some(OsStr::new("aic"))
+    })
 }
 
-fn compute_package_checksum(root: &Path) -> anyhow::Result<String> {
+/// A package from git is always the same, so its checksum is over each file, for example over
+/// a library that `[native]` names.
+pub(crate) fn checksum_of_all_files(root: &Path) -> anyhow::Result<String> {
+    // The file manager of macOS writes this one when somebody looks at the folder.
+    checksum_of(root, |name| name != ".DS_Store")
+}
+
+fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<String> {
     let mut files = Vec::new();
-    collect_checksum_files(root, root, &mut files)?;
+    collect_checksum_files(root, root, &is_part, &mut files)?;
     files.sort();
 
     let mut hasher = Sha256::new();
@@ -1160,7 +1213,12 @@ pub fn compute_package_checksum_for_path(root: &Path) -> anyhow::Result<String> 
     compute_package_checksum(root)
 }
 
-fn collect_checksum_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> anyhow::Result<()> {
+fn collect_checksum_files(
+    root: &Path,
+    dir: &Path,
+    is_part: &impl Fn(&str) -> bool,
+    out: &mut Vec<String>,
+) -> anyhow::Result<()> {
     if !dir.exists() {
         return Ok(());
     }
@@ -1177,11 +1235,11 @@ fn collect_checksum_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> any
             .unwrap_or_default();
 
         if path.is_dir() {
-            collect_checksum_files(root, &path, out)?;
+            collect_checksum_files(root, &path, is_part, out)?;
             continue;
         }
 
-        if name == "aic.toml" || path.extension().and_then(|e| e.to_str()) == Some("aic") {
+        if is_part(name) {
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -1241,7 +1299,7 @@ fn sync_cache_entry(src: &Path, dst: &Path) -> anyhow::Result<()> {
 }
 
 /// Moves `scratch/new` to `dst`, and what was there into `scratch`.
-fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
     let new = scratch.join("new");
     let mut attempt = 0;
     loop {
@@ -1271,19 +1329,21 @@ fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
 /// and the cache have to agree on this, so all of them ask here.
 pub fn is_part_of_package(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str);
-    let is_other = matches!(
+    name.is_none_or(is_name_in_package) && !is_build_output(path)
+}
+
+/// The same for the name of a file or folder that is not on the disk.
+pub(crate) fn is_name_in_package(name: &str) -> bool {
+    !matches!(
         name,
-        Some(
-            ".git"
-                | "target"
-                | ".aic"
-                | CACHE_DIR_NAME
-                | ".aic-checkpoints"
-                | ".aic-replay"
-                | ".aic-sessions"
-        )
-    );
-    !is_other && !is_build_output(path)
+        ".git"
+            | "target"
+            | ".aic"
+            | CACHE_DIR_NAME
+            | ".aic-checkpoints"
+            | ".aic-replay"
+            | ".aic-sessions"
+    )
 }
 
 /// Adds the `.aic` files of the project in the folder `root`, without those that do not belong
@@ -1414,7 +1474,7 @@ mod tests {
         compute_package_checksum, generate_and_write_lockfile, generate_lockfile, is_copy_of,
         lockfile_path, metrics_thresholds_for_input, native_link_config, read_lockfile,
         read_manifest, read_workspace_manifest, resolve_dependency_context, sync_cache_entry,
-        workspace_build_plan, PackageOptions, LOCKFILE_SCHEMA_VERSION,
+        workspace_build_plan, DependencyPlace, PackageOptions, LOCKFILE_SCHEMA_VERSION,
     };
 
     fn write_workspace_demo(root: &std::path::Path) {
@@ -1496,7 +1556,10 @@ http = { path = "deps/http", resolved_version = "1.2.3", source_provenance = "re
             .iter()
             .find(|dep| dep.name == "http")
             .expect("http dependency");
-        assert_eq!(http_dep.path, "deps/http");
+        assert_eq!(
+            http_dep.place,
+            DependencyPlace::Folder("deps/http".to_string())
+        );
         assert_eq!(http_dep.resolved_version.as_deref(), Some("1.2.3"));
         assert_eq!(
             http_dep.source_provenance.as_deref(),

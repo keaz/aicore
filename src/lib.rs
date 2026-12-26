@@ -51,6 +51,7 @@ pub mod metrics;
 pub mod migration;
 pub mod ownership;
 pub mod package_check;
+pub mod package_git;
 pub mod package_loader;
 pub mod package_registry;
 pub mod package_workflow;

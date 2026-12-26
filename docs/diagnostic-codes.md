@@ -238,10 +238,13 @@ Recent core-language additions:
 - `E2125`: workspace manifest/member metadata is invalid or inconsistent.
 - `E2126`: workspace package dependency cycle detected.
 - `E2127`: warning: the program uses a standard library that does not belong to this compiler: the shared one (run `aic setup`), the one of `AIC_STD_ROOT`, the one in the source folder of the compiler, or a module of it that the `std/` of the project replaces.
-- `E2128`: a line of `aic.toml` cannot be used: a value of another form, or a dependency without a `path`, such as one from a git repository.
+- `E2128`: a line of `aic.toml` cannot be used: a value of another form, a dependency without a `path` and a `git`, or an address, a tag or a commit of git that `aic` does not allow.
 - `E2129`: warning: `aic.toml` has a key or a section that `aic` does not know; it does nothing.
 - `E2130`: the package needs another version of `aic` (`aic = "..."` in `[package]`).
 - `E2131`: the file or the folder on the command line is not there, or it has no program. `aic check` and `aic diag` take a package without `main` and `src/main.aic`, but with other files under `src`, as a library.
+- `E2132`: the program needs two versions of one package. The error names both, and the way to each.
+- `E2133`: a tag of a git repository points to another commit than `aic.lock`. The error names both commits.
+- `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `aic.toml`, or a submodule.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.

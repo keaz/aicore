@@ -234,7 +234,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "lock",
         description: "Generate deterministic package lockfile",
-        stable_flags: &[],
+        stable_flags: &["--offline"],
         output_modes: &["text"],
     },
     CommandContract {

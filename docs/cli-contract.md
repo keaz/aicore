@@ -207,6 +207,13 @@ Stable `session` flags include:
 - `merge --offline` (validate merge under offline dependency resolution)
 - `merge --now-ms <N>`
 
+Stable `lock` flags include:
+
+- `[path]` (a project or a workspace; default: the current folder)
+- `--offline` (ask no git repository: take the commits from the old `aic.lock` and the files from the cache)
+
+`aic lock` asks the repositories of the [packages from git](package-workflow.md#packages-from-git) for their tags. The commands that load a program get a commit of `aic.lock` that the cache does not have, and with `--offline` they end with `E2108`. A line on standard error names the package before a fetch. The cache is `packages/git` in `AIC_HOME`, or in `~/.aic`.
+
 Stable `validate-call` flags include:
 
 - `--arg <type>` (repeatable argument type list in call-order)
