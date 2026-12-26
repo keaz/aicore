@@ -1355,7 +1355,7 @@ Agent tooling references:
 - **Size.** At most 1 GB, or `AIC_BUILD_CACHE_MB=<number>`. When it is full, the objects with the oldest use go first. A build looks at the size at most once in a minute, so the cache can be larger for a short time.
 - **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `aic` says so in one line and makes all objects again.
 - **Large programs.** A debug build of a program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). `clang` runs for several objects at a time: one for each processor, or at most `AIC_BUILD_JOBS=<number>`.
-- **What stays slow.** A program with `--debug-info` is always one object, and so is a program with `--release` or `-O1` to `-O3`. After each change `clang` compiles all of it again.
+- **What stays slow.** A program with `--debug-info` is always one object, and so is a program with `--release` or `-O1` to `-O3`. After each change `clang` compiles all of it again. For the self-host compiler (44,000 lines) a build after a change of one function takes 24 seconds with `--debug-info`, and 3 seconds without it.
 - **Scripts.** When `AIC_CLANG` names a script, there is no cache, because nobody knows what the script does.
 
 `aic cache` prints the folder and the size, and `aic cache clear` removes all objects. This is never necessary for a right build.

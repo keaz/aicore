@@ -204,6 +204,7 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 - `make examples-leak-check`, `make examples-asan-check`, `make examples-tsan-check`
 - `make memory-fuzz`, `make memory-soak`, `make memory-speed`
 - `make memory-counts` (after a change that is right: `make memory-counts-update`)
+- `make cached-builds`
 - `make checks-gate` (after a change that is right: `make checks-update`), `make proofs-check`
 - `make agent-tasks-check`
 - `make solver-check`

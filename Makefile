@@ -27,7 +27,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update ownership-check ownership-update proofs-check proofs-check-nightly checks-gate checks-update cost-summary program-speed agent-tasks-check packages-check packages-update last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update cached-builds cached-builds-all ownership-check ownership-update proofs-check proofs-check-nightly checks-gate checks-update cost-summary program-speed agent-tasks-check packages-check packages-update last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -78,6 +78,8 @@ help:
 	@echo "  make memory-speed  Compare the speed of the memory programs with the baseline (macOS)"
 	@echo "  make memory-counts  Compare the memory operations of some programs with the reviewed counts"
 	@echo "  make memory-counts-update  Write the counts of this build, and print what changed"
+	@echo "  make cached-builds  Compare 40 programs from the build cache with clean builds"
+	@echo "  make cached-builds-all  The same with every example"
 	@echo "  make ownership-check  Compare what some programs can do with memory with the reviewed reports"
 	@echo "  make ownership-update  Write the reports of this build, and print what changed"
 	@echo "  make proofs-check  Run the examples and some random programs with the checks that are proved"
@@ -119,7 +121,7 @@ ci: fmt-check lint check debugger-check solver-check
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts ownership-check checks-gate proofs-check agent-tasks-check integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -511,6 +513,12 @@ memory-counts:
 # Writes the counts of this build to benchmarks/memory/counts.json, for a review.
 memory-counts-update:
 	python3 scripts/ci/memory-counts.py --update
+
+cached-builds:
+	python3 scripts/ci/cached-builds.py
+
+cached-builds-all:
+	python3 scripts/ci/cached-builds.py --all
 
 # AGAINST=REF also compares with the commit where this branch left REF, and its std.
 ownership-check:

@@ -131,6 +131,10 @@ jobs:
         if: always()
         run: make test-tsan
 
+      - name: Builds from the cache of every example
+        if: always()
+        run: make cached-builds-all
+
       - name: HTTP server with 1,000,000 requests
         if: always()
         run: make memory-soak-nightly

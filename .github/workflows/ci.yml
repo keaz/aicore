@@ -283,7 +283,12 @@ jobs:
           AGAINST: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: make memory-counts
 
-      # The same for what the source says, also for the modules of `std`. It runs no program.
+      # A program from the build cache is byte for byte the one of a clean build.
+      - name: Builds from the cache
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make cached-builds
+
+      # What the source says about memory, also in the modules of `std`. It runs no program.
       # With AIC_REQUIRE_OWNERSHIP=1 the step fails.
       - name: Ownership
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}

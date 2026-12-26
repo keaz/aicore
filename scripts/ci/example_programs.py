@@ -197,9 +197,8 @@ def run_aic(
         cwd=ROOT,
         env=dict(
             os.environ,
-            **(env or {}),
             TMPDIR=str(scratch),
-            **BUILD_CACHE,
+            **{**BUILD_CACHE, **(env or {})},
         ),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
