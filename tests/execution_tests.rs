@@ -5211,6 +5211,61 @@ fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs
     );
 }
 
+/// An IPv6 address has colons itself. Its host and its port could not be told apart.
+#[test]
+fn an_endpoint_can_be_an_ipv6_address() {
+    let src = r#"
+import std.io;
+import std.net;
+import std.vec;
+
+fn shown(text: String) -> String {
+    match net.net_parse_host_port(text) {
+        Ok(parts) => f"{parts.0} {parts.1} {net.net_format_host_port(parts.0, parts.1)}",
+        Err(InvalidInput) => "invalid",
+        Err(_) => "another error",
+    }
+}
+
+fn main() -> Int effects { io, net } capabilities { io, net } {
+    for text in [
+        "127.0.0.1:80", "localhost:0", "[::1]:80", "[fe80::1%en0]:65535", "héllo:1", "::1:80", "::1", "[::1]", "[]:80",
+        ":80", "a:", "a:65536", "a:-1", "", "[::1:80", "a:b:1",
+    ] { println_str(shown(text)); };
+    println_str(net.net_format_host_port("[::1]", 1u16));
+    let Ok(listener) = net.tcp_listen("[::1]:0") else { println_str("no IPv6"); return 0 };
+    match net.tcp_local_endpoint(listener) {
+        Ok(end) => println_str(if end.0 == "::1" && end.1 > 0u16 { "local" } else { "wrong" }),
+        Err(_) => println_str("error"),
+    };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let mut expected = vec![
+        "127.0.0.1 80 127.0.0.1:80",
+        "localhost 0 localhost:0",
+        "::1 80 [::1]:80",
+        "fe80::1%en0 65535 [fe80::1%en0]:65535",
+        "héllo 1 héllo:1",
+    ];
+    expected.extend(["invalid"; 11]);
+    expected.push("[::1]:1");
+    // A machine without IPv6 cannot listen there.
+    let last = if stdout.contains("no IPv6") {
+        "no IPv6"
+    } else {
+        "local"
+    };
+    expected.push(last);
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"

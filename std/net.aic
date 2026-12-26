@@ -1002,40 +1002,51 @@ fn net_u16_to_int(value: NetPortU16) -> Int {
     value as Int
 }
 
-/// `net_format_host_port` in `std.net`.
+/// The host and the port as one text. An IPv6 address gets brackets, as in `[::1]:80`.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+///
+/// assert_eq(net.net_format_host_port("localhost", 80u16), "localhost:80");
+/// assert_eq(net.net_format_host_port("::1", 80u16), "[::1]:80");
+/// ```
 fn net_format_host_port(host: String, port: NetPortU16) -> String {
-    let port_text = string.int_to_string(net_u16_to_int(port));
-    let parts = aic_vec_push_intrinsic(aic_vec_of_intrinsic(host), port_text);
-    string.join(parts, ":")
+    if string.contains(host, ":") && !string.starts_with(host, "[") {
+        f"[{host}]:{net_u16_to_int(port)}"
+    } else {
+        f"{host}:{net_u16_to_int(port)}"
+    }
 }
 
-/// `net_parse_host_port` in `std.net`.
+/// The host and the port of a text such as `localhost:80` or `[::1]:80`. The host has no
+/// brackets, and `net_format_host_port` adds them again.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+///
+/// let Ok(parts) = net.net_parse_host_port("[::1]:80") else { return };
+/// assert_eq(parts.0, "::1");
+/// assert_eq(parts.1, 80u16);
+/// ```
+///
+/// ## Errors
+/// `InvalidInput` without a host or a port, for a port above 65535, and for an IPv6 address
+/// without brackets, because the end of the address is not clear then
 fn net_parse_host_port(endpoint: String) -> Result[(String, NetPortU16), NetError] {
-    let parts = string.split(endpoint, ":");
-    if parts.len != 2 {
-        Err(InvalidInput())
-    } else {
-        match aic_vec_get_intrinsic(parts, 0) {
-            None => Err(InvalidInput()),
-            Some(host) => if string.len(host) <= 0 {
-                Err(InvalidInput())
-            } else {
-                match aic_vec_get_intrinsic(parts, 1) {
-                    None => Err(InvalidInput()),
-                    Some(port_text) => if string.len(port_text) <= 0 {
-                        Err(InvalidInput())
-                    } else {
-                        match string.parse_int(port_text) {
-                            Err(_) => Err(InvalidInput()),
-                            Ok(port_int) => match net_int_to_u16(port_int) {
-                                Ok(port) => Ok((host, port)),
-                                Err(err) => Err(err),
-                            },
-                        }
-                    },
-                }
-            },
-        }
+    let Some(colon) = string.last_index_of(endpoint, ":") else { return Err(InvalidInput()) };
+    let size = string.byte_count(endpoint);
+    let before = bytes.byte_substring(endpoint, 0, colon);
+    let in_brackets = string.starts_with(before, "[") && string.ends_with(before, "]");
+    let host = if in_brackets { bytes.byte_substring(endpoint, 1, colon - 1) } else { before };
+    let port_text = bytes.byte_substring(endpoint, colon + 1, size);
+    if string.is_empty(host) || (!in_brackets && string.contains(host, ":")) {
+        return Err(InvalidInput());
+    };
+    match string.parse_int(port_text) {
+        Ok(value) => Ok((host, net_int_to_u16(value)?)),
+        Err(_) => Err(InvalidInput()),
     }
 }
 
