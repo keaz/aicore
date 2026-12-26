@@ -177,7 +177,7 @@ Two real losses were tried as well. With the compiler of 3.7, four programs fail
 
 ## Test with AI agents
 
-`scripts/ci/agent-tasks.py` gives 27 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks: it takes about one minute.
+`scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
 
 ## Sanitizers
 

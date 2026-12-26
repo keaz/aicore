@@ -12,6 +12,7 @@ python3 scripts/ci/agent-tasks.py run DIR --agent "COMMAND"
 - `COMMAND` is a shell command that starts the agent. It runs once for each task, in the folder `DIR/tasks/NAME`, and gets the text of the task on its standard input. It has 15 minutes (`--agent-seconds`). Let the agent run `./aic` and change `task.aic`, and nothing else.
 - `--task NAME` runs only this task. It can be there more than once. Try one task first, to see the time and the cost.
 - To start the agents in another way, use `prepare DIR`, let one agent work in each folder of `DIR/tasks/` with the text in `TASK.md`, and then use `score DIR`.
+- `--model`, `--runner` and `--model-setting effort=high` say what works on the tasks. Without them the record of the run has `"unknown"` there.
 
 A folder has the text, the guide, the start file `task.aic` and a compiler `./aic`. This compiler keeps a copy of `task.aic` for each command in `DIR/log/NAME/`, so the versions that did not compile can be read later.
 
@@ -28,7 +29,72 @@ agent-tasks: E1277 in 2 tasks: branch-move, store-map
 - *times errors*: how many versions of the program did not compile. Two commands for the same version count once, and the errors of the start file do not count.
 - A code that shows up in two or more tasks needs a look: read the versions in `DIR/log/`, find the cause, and correct a message or the guide, or list it as a limit.
 
-`DIR/results.json` has the same data.
+## Fail when the score is too low
+
+Without a minimum, `run` and `score` only report: wrong answers are no failure. The last line of the output says so, and `results.json` has the verdict `report-only`. With a minimum they fail:
+
+```bash
+python3 scripts/ci/agent-tasks.py run DIR --agent "COMMAND" --min-correct 95% --min-first-pass 80%
+```
+
+- `--min-correct`: right answers.
+- `--min-first-pass`: right answers without a version that did not compile. Only the versions that `./aic` saw count.
+- Both are a part of **all** tasks of the run, also of those without an answer. The comparison does not round: 28 of 29 is 96.55 %, and it does not reach `97%`. The percentages in the output and in `results.json` are rounded down, so only a complete result is 100.
+
+| Exit code | Verdict | Meaning |
+|---|---|---|
+| 0 | `report-only`, `reached` | There is no minimum, or the run reaches each one |
+| 1 | `not-reached` | The agent did not reach a minimum |
+| 2 | | The command line is wrong. Nothing ran, and `results.json` did not change |
+| 3 | `broken` | A task or the test itself is broken, so this is no score of an agent. This is also so without a minimum |
+
+Each task has one outcome:
+
+| Outcome | Reason |
+|---|---|
+| `right` | |
+| `wrong` | `does-not-compile`, `does-not-end`, `wrong-output`, `wrong-exit` (also for memory that the program leaves), `no-end-line`, `changed-start` (code of *Keep* is gone), `no-answer` |
+| `broken-task` | `right-answer-fails`: the right answer of the task does not pass its own check. `changed-task`: the file of the task is another one than in `prepare` |
+| `broken-harness` | `compiler-fails`: not even a small program compiles and runs. `compiler-crash`, `compiler-timeout`: the compiler gave no answer for a version of the program. `agent-failed`: the agent ended with an error, never used `./aic` and changed nothing. `broken-log`, `no-access`: a file of the run cannot be read |
+
+A task is never left out:
+
+- An empty or a missing `task.aic` is a wrong answer, with `"answer": "empty"` or `"missing"`.
+- An agent that runs out of time has `"end": "stopped"`. What is in `task.aic` then is its answer, and it can be right.
+- `interrupted_compiler_calls` counts the commands of `./aic` that were stopped.
+- A run without tasks is `broken` with the problem `no-tasks`. So is one with another compiler or library than in `prepare` (`changed-compiler`), or with a `run.json` that `prepare` did not write (`broken-manifest`).
+
+## The record of a run
+
+`DIR/run.json` says what the run is made of, and `DIR/results.json` has this and the results. Both have a `schema_version`; it is 1. `scripts/ci/agent_task_record.py` has the format.
+
+- `run`: the ID of the run and the date; the version, the Git revision and the SHA-256 of the compiler, of `std`, of the guide and of the tasks, and of each task file; the runner, the model and its settings. `changed` says that files differed from the revision. A compiler from `--aic` has the revision `"unknown"`.
+- `minimum`, `score`, `verdict` and `problem`: the result.
+- `trials`: for each task the outcome, its reason and error codes, `first_pass`, the state of the answer, the commands of `./aic`, the errors of each version, and in `agent` the start, the seconds, the end and the exit code of the agent.
+
+`"unknown"` is not 0. The numbers `tool_calls`, `input_tokens` and `output_tokens` are known only to the program that runs the agent. It can write them as JSON to the file that the variable `AIC_TRIAL_USAGE` names, or after `prepare` to `DIR/usage/NAME.json`: `{"tool_calls": 12, "input_tokens": 90000, "output_tokens": 1800}`. A missing number stays `"unknown"`.
+
+Both files can become public. They have no path, no command and no output of a program, and `--model`, `--runner` and `--model-setting` accept only short names and numbers. The rest of `DIR` is not for the public: the output of an agent can have anything in it.
+
+**A manifest that no agent can change.** An agent that can write to `DIR` could take a task out of `run.json`. `run` uses the list that it had before it started the first agent. Between `prepare` and `score`, keep a copy at a place that no agent can reach, and give it to `score`:
+
+```bash
+python3 scripts/ci/agent-tasks.py prepare DIR
+cp DIR/run.json SAFE/run.json
+python3 scripts/ci/agent-tasks.py score DIR --manifest SAFE/run.json --min-correct 95%
+```
+
+This protects the list of tasks, the tasks, the compiler and the library. It does not protect `DIR/log` and the answers of other tasks. When you do not trust an agent, give it only its own folder, for example in a container.
+
+**Find the cause of a failure.** Keep `DIR`; `score` changes only `results.json` and `problems/` in it, so you can score it again.
+
+| File | Content |
+|---|---|
+| `problems/NAME.txt` | What was wrong, with the output of the program |
+| `tasks/NAME/task.aic` | The answer |
+| `tasks/NAME.txt` | What the agent printed |
+| `log/NAME/001.json` | The first command of `./aic`, its exit code, and the version of the answer at that time |
+| `trials/NAME.json` | When the agent started, how long it worked, and how it ended |
 
 ## Results
 
@@ -93,4 +159,4 @@ A task is one Markdown file with these sections:
 - *Answer*: a right answer.
 - *Mistake*: wrong answers that the rule makes likely, each with a part of the message that the check has to give for it.
 
-`make agent-tasks-check`, part of `make ci`, tests the tasks without an agent: the answer is right and prints the example, the start file is not right, and each mistake is found. When a rule of the language changes, this gate shows which tasks have to change.
+`make agent-tasks-check`, part of `make ci`, tests the tasks without an agent: the answer is right and prints the example, the start file is not right, and each mistake is found. It also tests the script itself, with small scripts in the place of an agent (`scripts/ci/test_agent_tasks.py`). It needs no model and no network. When a rule of the language changes, this gate shows which tasks have to change.
