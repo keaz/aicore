@@ -185,6 +185,7 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 - The gates print the first report of each failed program as a whole, at most 150 lines of it. To see it again, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
 - ThreadSanitizer for Linux also reports a race between the use of a descriptor and its `close`. The one for macOS does not follow descriptors, so such a race shows up on Linux only.
+- ThreadSanitizer sees the `memcpy` and `memcmp` calls of a library that is built without it, but not its atomic steps. OpenSSL 3.5 and later read the table of their algorithm names without a lock, which is safe, and ThreadSanitizer reported a race there. So a build with `--tsan` fills this table before a second thread can use OpenSSL (`aic_rt_tls_fill_names` in `src/codegen/runtime/part04.c`). No report is hidden, so a race on a connection that two threads use still shows up.
 - On Linux, `FATAL: ThreadSanitizer: unexpected memory mapping` means that the system uses more random address bits than clang supports: `sudo sysctl vm.mmap_rnd_bits=28`.
 
 ## Cost

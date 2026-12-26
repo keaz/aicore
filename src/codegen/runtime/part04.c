@@ -5397,9 +5397,63 @@ int64_t aic_rt_tls_async_pressure(
 }
 
 #if AIC_RT_TLS_OPENSSL
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer) && OPENSSL_VERSION_NUMBER >= 0x30000000L
+#define AIC_RT_TLS_FILL_NAMES 1
+#endif
+#endif
+
+#ifdef AIC_RT_TLS_FILL_NAMES
+#define AIC_RT_TLS_IGNORE(type) \
+    static void aic_rt_tls_ignore_##type(type* method, void* arg) { \
+        (void)method; \
+        (void)arg; \
+    }
+AIC_RT_TLS_IGNORE(EVP_MD)
+AIC_RT_TLS_IGNORE(EVP_CIPHER)
+AIC_RT_TLS_IGNORE(EVP_MAC)
+AIC_RT_TLS_IGNORE(EVP_KDF)
+AIC_RT_TLS_IGNORE(EVP_RAND)
+AIC_RT_TLS_IGNORE(EVP_KEYMGMT)
+AIC_RT_TLS_IGNORE(EVP_KEYEXCH)
+AIC_RT_TLS_IGNORE(EVP_SIGNATURE)
+AIC_RT_TLS_IGNORE(EVP_ASYM_CIPHER)
+AIC_RT_TLS_IGNORE(EVP_KEM)
+AIC_RT_TLS_IGNORE(OSSL_ENCODER)
+AIC_RT_TLS_IGNORE(OSSL_DECODER)
+AIC_RT_TLS_IGNORE(OSSL_STORE_LOADER)
+
+/* OpenSSL has one table with the names of all algorithms, and adds the names of a kind when a
+ * program uses this kind for the first time. Since 3.5, threads read the table without a lock,
+ * and atomic steps make this safe. ThreadSanitizer does not see these steps, because OpenSSL is
+ * built without it. It sees the `memcpy` and the `memcmp` of a name, and reports a data race.
+ *
+ * So a build with ThreadSanitizer adds all names here, before a second thread can use OpenSSL.
+ * This hides no report about other data. */
+static void aic_rt_tls_fill_names(void) {
+#define AIC_RT_TLS_FILL(type) type##_do_all_provided(NULL, aic_rt_tls_ignore_##type, NULL)
+    AIC_RT_TLS_FILL(EVP_MD);
+    AIC_RT_TLS_FILL(EVP_CIPHER);
+    AIC_RT_TLS_FILL(EVP_MAC);
+    AIC_RT_TLS_FILL(EVP_KDF);
+    AIC_RT_TLS_FILL(EVP_RAND);
+    AIC_RT_TLS_FILL(EVP_KEYMGMT);
+    AIC_RT_TLS_FILL(EVP_KEYEXCH);
+    AIC_RT_TLS_FILL(EVP_SIGNATURE);
+    AIC_RT_TLS_FILL(EVP_ASYM_CIPHER);
+    AIC_RT_TLS_FILL(EVP_KEM);
+    AIC_RT_TLS_FILL(OSSL_ENCODER);
+    AIC_RT_TLS_FILL(OSSL_DECODER);
+    AIC_RT_TLS_FILL(OSSL_STORE_LOADER);
+}
+#endif
+
 static void aic_rt_tls_init(void) {
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L
     aic_rt_tls_init_ok = OPENSSL_init_ssl(0, NULL) == 1;
+#ifdef AIC_RT_TLS_FILL_NAMES
+    aic_rt_tls_fill_names();
+#endif
 #else
     SSL_library_init();
     SSL_load_error_strings();

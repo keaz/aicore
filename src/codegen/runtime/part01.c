@@ -509,6 +509,12 @@ typedef int aic_rt_socket_t;
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+#include <openssl/decoder.h>
+#include <openssl/encoder.h>
+#include <openssl/kdf.h>
+#include <openssl/store.h>
+#endif
 #endif
 
 typedef struct {
