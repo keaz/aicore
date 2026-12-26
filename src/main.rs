@@ -21,9 +21,10 @@ use aicore::cli_contract::{
     EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
 };
 use aicore::codegen::{
-    compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
-    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
-    FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
+    build_surroundings, compile_with_clang_artifact_with_options,
+    compile_with_clang_artifact_with_options_and_runtime, emit_llvm_with_resolution_and_options,
+    ArtifactKind, CodegenOptions, CompileOptions, FunctionSet, LinkOptions, OptimizationLevel,
+    RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::cost::compare::{self, Comparison};
@@ -2669,13 +2670,15 @@ fn run_cli() -> anyhow::Result<i32> {
                             other => other,
                         };
 
+                        let surroundings = build_surroundings()?;
                         let mut member_fingerprints =
                             std::collections::BTreeMap::<String, String>::new();
                         for member in &plan.members {
                             let entry = member.root.join(&member.main);
                             let source_fingerprint =
                                 compute_package_checksum_for_path(&member.root)?;
-                            let mut fingerprint = format!("self={source_fingerprint}\n");
+                            let mut fingerprint =
+                                format!("self={source_fingerprint}\n{surroundings}");
                             fingerprint.push_str(&format!(
                                 "artifact={}\ntarget={}\ndebug_info={}\nall_functions={}\nopt_level={}\n",
                                 workspace_artifact.as_str(),
@@ -2736,14 +2739,17 @@ fn run_cli() -> anyhow::Result<i32> {
                                 .parent()
                                 .unwrap_or_else(|| std::path::Path::new("."))
                                 .join(".aic-fingerprint");
-                            if out.exists() && fingerprint_path.exists() {
-                                if let Ok(existing) = std::fs::read_to_string(&fingerprint_path) {
-                                    if existing == fingerprint {
-                                        println!("up-to-date {}", out.display());
-                                        member_fingerprints
-                                            .insert(member.name.clone(), fingerprint.clone());
-                                        continue;
-                                    }
+                            // The last line of the file is for the library itself.
+                            let with_library = |fingerprint: &str| -> anyhow::Result<String> {
+                                let library = build_output_sha256(&out)?;
+                                Ok(format!("{fingerprint}library={library}\n"))
+                            };
+                            if let Ok(existing) = std::fs::read_to_string(&fingerprint_path) {
+                                let now = with_library(&fingerprint);
+                                if now.is_ok_and(|now| now == existing) {
+                                    println!("up-to-date {}", out.display());
+                                    member_fingerprints.insert(member.name.clone(), fingerprint);
+                                    continue;
                                 }
                             }
                             if let Some(parent) = out.parent() {
@@ -2763,7 +2769,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                     link,
                                 },
                             )?;
-                            std::fs::write(&fingerprint_path, &fingerprint)?;
+                            std::fs::write(&fingerprint_path, with_library(&fingerprint)?)?;
                             member_fingerprints.insert(member.name.clone(), fingerprint);
                             println!("built {}", out.display());
                         }

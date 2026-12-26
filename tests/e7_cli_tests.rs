@@ -7522,6 +7522,34 @@ fn workspace_build_is_incremental_for_unchanged_members() {
     );
 }
 
+/// A library of the last build is only good for the same checks of memory and threads, and
+/// when nobody has changed the file.
+#[test]
+fn workspace_build_does_not_keep_another_library() {
+    let workspace = tempdir().expect("workspace");
+    write_workspace_demo(workspace.path());
+    let folder = workspace.path().to_str().expect("workspace path");
+    let count_of = |word: &str, envs: &[(&str, &str)]| {
+        let build = run_aic_with_env(&["build", folder], envs);
+        assert_eq!(build.status.code(), Some(0), "{build:?}");
+        String::from_utf8_lossy(&build.stdout).matches(word).count()
+    };
+    let members = count_of("built ", &[]);
+    assert!(members >= 2);
+    assert_eq!(count_of("up-to-date ", &[]), members);
+
+    let with_check = [("AIC_CHECK_LEAKS", "1")];
+    assert_eq!(count_of("built ", &with_check), members);
+    assert_eq!(count_of("up-to-date ", &with_check), members);
+    assert_eq!(count_of("built ", &[]), members);
+
+    let library = workspace.path().join("target/workspace/util_pkg/libmain.a");
+    fs::write(&library, "broken").expect("break the library");
+    assert_eq!(count_of("built ", &[]), 1);
+    let repaired = fs::read(&library).expect("read the library");
+    assert!(repaired.starts_with(b"!<arch>"));
+}
+
 /// The manifest names the C code, and no `.aic` file changes with it.
 #[test]
 fn daemon_builds_again_when_the_c_code_of_a_program_changes() {
@@ -7684,12 +7712,26 @@ fn daemon_warm_and_cold_builds_are_deterministic() {
         warm_ms <= cold_ms.saturating_add(5),
         "expected warm build to be no slower than cold: warm={warm_ms} cold={cold_ms}"
     );
+
+    fs::write(&out_a, "broken").expect("break the program");
+    let repaired = daemon.request(&json!({
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "build",
+        "params": {
+            "input": app_entry.to_string_lossy(),
+            "output": out_a.to_string_lossy(),
+            "artifact": "exe"
+        }
+    }));
+    assert_eq!(repaired["result"]["cache_hit"], false, "{repaired:#}");
+    assert_eq!(repaired["result"]["output_sha256"], cold_hash);
     daemon.shutdown();
 
     let mut second_daemon = DaemonHarness::spawn(&repo_root());
     let cold_again = second_daemon.request(&json!({
         "jsonrpc": "2.0",
-        "id": 13,
+        "id": 14,
         "method": "build",
         "params": {
             "input": app_entry.to_string_lossy(),

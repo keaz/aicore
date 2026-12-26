@@ -559,7 +559,7 @@ Implementation and test references:
 - CLI integration:
   - `aic check <workspace-root>` runs all members in deterministic order
   - `aic build <workspace-root>` emits artifacts to `target/workspace/<package>/`
-  - workspace build fingerprints skip unchanged members (`up-to-date`)
+  - workspace build fingerprints skip unchanged members (`up-to-date`). A fingerprint has the sources, the code of the member, the options, what the build takes from the compiler and the computer (`build_surroundings`: `clang`, the C runtime, checks such as `AIC_ASAN`), and the checksum of the library. So another `clang`, another check or a changed library builds again
 
 Implementation and test references:
 

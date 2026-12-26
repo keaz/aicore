@@ -2889,6 +2889,10 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 "building runtime object for static library",
             )?;
 
+            // `ar` would add to an old library, and stop at a file that is none.
+            if output_path.exists() {
+                fs::remove_file(output_path)?;
+            }
             let ar_bin = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
             let mut ar = Command::new(&ar_bin);
             ar.arg("rcs")
@@ -3762,6 +3766,19 @@ fn probe_toolchain(clang_bin: &str) -> anyhow::Result<ToolchainInfo> {
         clang_version: raw,
         llvm_major: major,
     })
+}
+
+/// What a build takes from this compiler and this computer beside the code of the program
+/// and its options. A result of another build is only good when this text is the same.
+pub fn build_surroundings() -> anyhow::Result<String> {
+    let clang_bin = resolve_clang_binary()?;
+    let clang = probe_toolchain(&clang_bin)?.clang_version;
+    let checks = RuntimeInstrumentationOptions::from_env();
+    let runtime = Sha256::digest(runtime_c_source());
+    Ok(format!(
+        "clang={clang_bin}\n{}\nchecks={checks:?}\nruntime={runtime:x}\n",
+        clang.trim_end()
+    ))
 }
 
 fn resolve_clang_binary() -> anyhow::Result<String> {
