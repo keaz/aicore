@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic REST runtime perf/soak gate for parse/router/json/async churn paths.
+"""Deterministic runtime perf/soak gate for parse/json/async churn paths.
 
 Each scenario runs one test from a prebuilt cargo test binary. The gate builds
 the binaries once and then times the binary itself, so cargo's startup and

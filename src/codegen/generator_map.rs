@@ -8,7 +8,8 @@ use crate::core_traits::CoreTrait;
 const MAP_TYPE: &str =
     "{ i64, i64, i64, i64, i64, i64, i8*, i8*, i64 (i8*, i8*)*, i64 (i8*, i8*)* }";
 
-/// The descriptor of `Map[String, String]`, which the runtime uses too.
+/// The descriptor of `Map[String, String]`. The runtime has it, because all programs share
+/// this type.
 const STRINGS_TYPE: &str = "@aic_rt_map_strings";
 
 /// `AIC_RT_MAP_KEY_*` in the C runtime.
@@ -328,11 +329,6 @@ impl<'a> Generator<'a> {
             format!("  {handle} = load i64, i64* {slot}"),
         ]);
         handle
-    }
-
-    /// Opens a `Map[String, String]` and returns its handle.
-    pub(super) fn emit_strings_map_new(&mut self, fctx: &mut FnCtx) -> String {
-        self.emit_map_new(STRINGS_TYPE, fctx)
     }
 
     fn gen_map_close_call(

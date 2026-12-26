@@ -20,7 +20,7 @@ The gate fails when either condition is true:
 - regression threshold exceeded relative to target baseline and tolerance
 - `aic bench` exits non-zero when `report.violations` is non-empty
 - `aic bench --compare <baseline.json>` includes per-metric regression status in `trend`
-- `rest-runtime-soak-gate.py` command run fails for parse/router/json/async churn scenarios
+- `rest-runtime-soak-gate.py` command run fails for parse/json/async churn scenarios
 - `rest-runtime-soak-gate.py` median runtime exceeds either `max_ms` or
   `baseline_ms * (1 + regression_tolerance_pct/100)` for the host target
 
@@ -37,7 +37,7 @@ Artifacts:
 
 The REST runtime soak gate uses deterministic command selection and deterministic scoring:
 
-- fixed scenario list: parse pipeline benchmark, router path matching, JSON hardening path, async net lifecycle churn, async net multi-worker load
+- fixed scenario list: parse pipeline benchmark, JSON hardening path, async net lifecycle churn, async net multi-worker load
 - each scenario names its test target (`test`) and the test binary arguments (`args`). The gate builds the test binaries once (`cargo test --locked --no-run --test <target>`) and times the binary alone, so cargo startup and freshness checks are not part of a sample (they were about 90% of the parse pipeline sample)
 - scenarios run in interleaved rounds: one warmup round, then `measure_runs` (7) measured rounds; a burst of runner load hits every scenario instead of all samples of one
 - `observed_ms` is the median of the measured samples

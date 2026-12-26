@@ -134,9 +134,9 @@ Notes:
 
 See `examples/data/serde_models.aic`, `examples/data/json_derive.aic` and `examples/data/json_checked_decoding.aic`.
 
-## URL + HTTP Types (`std.url`, `std.http`) - DT-T4
+## URL Types (`std.url`) - DT-T4
 
-This section documents `[DT-T4] URL and HTTP types and parsers`.
+The messages of HTTP are in the package [`http`](https://github.com/keaz/aicore-http).
 
 ### URL module (`std.url`)
 
@@ -160,40 +160,14 @@ Behavior:
 - Public URLs model explicit ports as `Option[UInt16]`; runtime sentinel (`-1`) is bridged internally.
 - `net_addr` returns `host:port`, filling default ports for `http`/`https` when absent.
 
-### HTTP module (`std.http`)
-
-Core types:
-
-- `HttpError`: `InvalidMethod`, `InvalidStatus`, `InvalidHeaderName`, `InvalidHeaderValue`, `InvalidTarget`, `InvalidInput`, `Internal`
-- `HttpMethod`: `Get|Head|Post|Put|Patch|Delete|Options`
-- `HttpHeader`, `HttpRequest`, `HttpResponseView` (`status: UInt16`)
-
-Public APIs:
-
-- `parse_method(text: String) -> Result[HttpMethod, HttpError]`
-- `method_name(method: HttpMethod) -> Result[String, HttpError]`
-- `status_reason(status: UInt16) -> Result[String, HttpError]`
-- `validate_header(name: String, value: String) -> Result[Bool, HttpError]`
-- `validate_target(target: String) -> Result[Bool, HttpError]`
-- `header(name: String, value: String) -> Result[HttpHeader, HttpError]`
-- `request(method, target, headers, body) -> Result[HttpRequest, HttpError]`
-- `response(status, headers, body) -> Result[HttpResponseView, HttpError]`
-
-Behavior:
-
-- Method parsing is strict and deterministic (`TRACE` returns `InvalidMethod`).
-- Status validation enforces `100..599`; known status phrases are stable.
-- Header validation enforces token-safe names and control-free values.
-- Request-target validation accepts origin-form (`/path`) and absolute-form URLs.
-
 ### Runtime Integration
 
-- URL parsing/normalization and HTTP validators are runtime-backed intrinsics lowered by the Rust code generator (`src/codegen/`).
+- URL parsing and normalization are runtime-backed intrinsics lowered by the Rust code generator (`src/codegen/`).
 - `std.url.net_addr` is designed for direct use with `std.net` APIs (for example `tcp_listen`/`tcp_connect` address input).
 
 ### Example
 
-See `examples/data/http_types.aic`.
+See `examples/data/url_types.aic`.
 
 ## Date Time Formatting and Parsing (`std.time`) - DT-T5
 

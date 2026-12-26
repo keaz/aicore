@@ -41,7 +41,6 @@ String literals and other constants are static data. They are not counted and ne
 - `UdpSocket`: `aic_rt_net_udp_close`
 - `TlsStream`: `aic_rt_tls_close`
 - `ProcHandle`: `aic_rt_proc_close`, which lets the process run on
-- `Router`: `aic_rt_router_close`
 - `ByteBuffer`: `aic_rt_buffer_close`
 - `IntChannel`: `aic_rt_conc_close_channel`
 - `IntMutex`: `aic_rt_conc_mutex_close`
@@ -504,7 +503,7 @@ Inside of a closure a captured map cannot be lent with `&mut` (`E1289`). Use a f
 
 **Traits for `dyn`.** Such a trait cannot have a method with `&mut self` (`E1370`), so a method behind `dyn` cannot change a map in its value. Two ways are left: a `Mutex[Map[K, V]]` in the value, or a type parameter with the trait as bound (`fn fill[S: Store](store: RefMut[S])`) in place of `dyn Store`.
 
-**What the rule does not cover.** A `ByteBuffer` has a position, and `buf_read_u8`, `buf_write_u8` and the other functions of `std.buffer` move it for each owner of a name for the buffer. `router.add` and `router.add_route` add a route to the `Router` that they get. No signature shows these changes.
+**What the rule does not cover.** A `ByteBuffer` has a position, and `buf_read_u8`, `buf_write_u8` and the other functions of `std.buffer` move it for each owner of a name for the buffer. No signature shows this.
 
 `aic migrate` repairs older programs: it adds `RefMut`, `&mut` and `let mut`, see [Migration](../security-ops/migration.md#hidden-changes-of-a-map-or-set-mig004). `aic diag apply-fixes` leaves `E1378` alone, because a change that nobody meant is a fault in the program and not in its signature.
 
@@ -997,9 +996,9 @@ It prints `failed: division_by_zero{op:div,type:Int}: integer division by zero` 
 
 **A lock that a panic opened is marked.** When a panic ends the guard of a `Mutex` or `RwLock`, the lock gets its value back as it was at that moment, so it can be half changed. From then on `lock`, `read_lock` and `write_lock` return `Err(Panic)`. `clear_panic(m)` and `clear_rwlock_panic(rw)` remove the mark. The lock then gives out that value again: check it, or put a new one in its place. A guard that a `drop` method takes and gives back during a panic leaves no mark, because that code runs to its end.
 
-**A server goes on after a request that panics.** `serve_requests` and `async_serve` from `std.http_server` run the handler of each request in `panic.catch`. After a panic the client gets status 500 with an empty body, and the connection ends (`connection: close`). `serve_requests` returns how many requests it answered, and the program takes the next connection. So the rules above hold for a handler too: it captures no `RefMut` (`E1340`), and a lock that it held is marked. For another answer, use `panic.catch` in the handler. A server that uses `read_request` and `write_response` itself has no such protection: there a panic ends the task of the connection.
+**A server goes on after a request that panics.** Run the work for each request in `panic.catch`. After a panic, send the client an answer that says so and end its connection, because nobody knows how much of an answer went out before. The rules above hold for such a handler too: it captures no `RefMut` (`E1340`), and a lock that it held is marked. A server without `panic.catch` that has a task for each connection loses only the connection. The [cookbook](../io-cookbook.md#10-a-server-that-goes-on-after-a-panic) has a complete server.
 
-Runnable examples: [`examples/io/http_server_panic.aic`](../../examples/io/http_server_panic.aic), [`examples/core/catch_panic.aic`](../../examples/core/catch_panic.aic), and [`examples/core/catch_many_panics.aic`](../../examples/core/catch_many_panics.aic) with 10,000 panics that leave no memory behind. [`empty_place_after_panic.aic`](../../examples/core/empty_place_after_panic.aic) gives a lock a new value after a panic took the old one. [`catch_panic_invalid.aic`](../../examples/core/catch_panic_invalid.aic) and [`catch_panic_reference_invalid.aic`](../../examples/core/catch_panic_reference_invalid.aic) show the errors.
+Runnable examples: [`examples/core/catch_panic.aic`](../../examples/core/catch_panic.aic), and [`examples/core/catch_many_panics.aic`](../../examples/core/catch_many_panics.aic) with 10,000 panics that leave no memory behind. [`empty_place_after_panic.aic`](../../examples/core/empty_place_after_panic.aic) gives a lock a new value after a panic took the old one. [`catch_panic_invalid.aic`](../../examples/core/catch_panic_invalid.aic) and [`catch_panic_reference_invalid.aic`](../../examples/core/catch_panic_reference_invalid.aic) show the errors.
 
 ## Running out of memory
 
@@ -1012,7 +1011,7 @@ AICore runtime: out of memory: cannot allocate 40000000000000000 bytes
 - The program itself has this exit code. `aic run` returns 1 for every program that fails.
 - This is not a panic. No `drop` method runs and no handle is closed, because that could need memory too. Nothing in the program can catch it. Text that the program printed before is not lost.
 - A size that no memory can have ends the program in the same way, such as `vec.reserve(v, 9223372036854775807)`.
-- Input that is too large for a limit of the library stays an error that the program gets, for example a JSON text that is nested too deeply or an HTTP body that is too long.
+- Input that is too large for a limit of the library stays an error that the program gets, for example a JSON text that is nested too deeply, or a message that is longer than the limit of `tcp_stream_recv_framed`.
 
 **A size from outside.** Do not trust a length that comes from a file or from the network. `vec.try_reserve` asks for the room and returns an error instead of ending the program:
 

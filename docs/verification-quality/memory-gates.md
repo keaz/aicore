@@ -121,7 +121,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 ## Soak test
 
-`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.aic` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, finds routes with `std.router`, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests, and for 100 in the run with 1,000,000 requests, because macOS has only 16,384 ports for clients.
+`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.aic` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests, and for 100 in the run with 1,000,000 requests, because macOS has only 16,384 ports for clients. The requests look like HTTP, and the server has a small reader for them on `std.net`. It reads only what the script sends.
 
 - **Every answer is checked,** and at the end the server says how many requests each route had. One of eight requests must be refused: broken JSON, a missing field, an order for nothing, an unknown customer, an unknown path. One of ten connections closes in the middle of a request.
 - **Memory of the normal build.** The script reads the memory of the process after each tenth of the requests, while no request is on its way. The gate fails when the last value is more than 5% above the first one.

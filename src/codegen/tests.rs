@@ -1167,7 +1167,6 @@ import std.set;
 import std.io;
 import std.net;
 import std.proc;
-import std.router;
 import std.tls;
 
 fn main() -> Int {
@@ -1178,16 +1177,14 @@ let tls = tls_of(44);
 let listener = listener_of(55);
 let socket = udp_of(66);
 let process = process_of(77);
-let router = router_of(88);
 if map.id() + set_size(set) + reader.stream.id() + tls.id() == 88 &&
-    listener.id() + socket.id() + process.id() + router.id() == 286 { 0 } else { 1 }
+    listener.id() + socket.id() + process.id() == 198 { 0 } else { 1 }
 }
 "#,
     );
     assert_eq!(
         closed_handles(&llvm, function_body(&llvm, "aic_main")),
         [
-            "aic_rt_router_close",
             "aic_rt_proc_close",
             "aic_rt_net_udp_close",
             "aic_rt_net_tcp_close",
@@ -2477,36 +2474,6 @@ fn panic_runtime_and_ir_abi_match() {
     ));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_http_parse_method(i8*, i64, i64, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_http_status_reason(i64, i8**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_http_validate_header(i8*, i64, i64, i8*, i64, i64)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_http_server_listen(i8*, i64, i64, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_http_server_read_request(i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i8**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_http_server_async_read_request(i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i8**, i64*)"));
-    assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_http_server_async_write_response(i64, i64, i64, i8*, i64, i64, i64*)"
-    ));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_router_new(i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_router_add(i64, i8*, i64, i64, i8*, i64, i64, i64)"));
-    assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_router_match(i64, i8*, i64, i64, i8*, i64, i64, i64*, i64*, i64*)"
-    ));
-    assert!(output
-        .llvm_ir
         .contains("declare i64 @aic_rt_json_parse(i8*, i64, i64, i8**, i64*, i64*)"));
     assert!(output.llvm_ir.contains(
         "declare i64 @aic_rt_json_object_set(i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i8**, i64*, i64*)"
@@ -2589,8 +2556,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("void aic_rt_map_clear(int64_t handle)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_map_size("));
     assert!(runtime_c_source().contains("void aic_rt_map_items("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_insert_string("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_get_string("));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_buffer_new(int64_t capacity, int64_t* out_handle)"));
     assert!(runtime_c_source()
@@ -2780,18 +2745,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_url_parse("));
     assert!(runtime_c_source().contains("int64_t aic_rt_url_normalize("));
     assert!(runtime_c_source().contains("int64_t aic_rt_url_net_addr("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_parse_method("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_status_reason("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_validate_header("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_validate_target("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_server_listen("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_server_read_request("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_server_write_response("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_server_async_read_request("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_http_server_async_write_response("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_router_new(int64_t* out_handle)"));
-    assert!(runtime_c_source().contains("int64_t aic_rt_router_add("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_router_match("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_parse("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_stringify("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_decode_string("));
@@ -4261,7 +4214,11 @@ int main(void) {
             printf("the texts have different hashes\n");
             return 1;
         }
-        aic_rt_map_insert_string(map, text, 16, 16, "x", 1, 1);
+        AicString key = {aic_rt_copy_bytes(text, 16), 16, 16};
+        AicString value = {aic_rt_copy_bytes("x", 1), 1, 1};
+        aic_rt_map_insert(
+            &aic_rt_map_strings, map, aic_rt_map_text_hash(key.ptr, key.len), &key, &value
+        );
         count += 1;
     }
     AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, map);

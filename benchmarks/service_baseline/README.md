@@ -8,7 +8,7 @@ Files:
 - `baselines.v1.json`: target-specific regression baselines.
 - `dataset-fingerprint.txt`: lock for the benchmark dataset contents.
 - `async-net-gate.v1.json`: async event-loop vs thread-per-connection ratio gate.
-- `rest-runtime-soak-gate.v1.json`: parse/router/json/async churn gate policy for CI.
+- `rest-runtime-soak-gate.v1.json`: parse/json/async churn gate policy for CI.
 
 Dataset:
 

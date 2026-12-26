@@ -1,25 +1,36 @@
 module http_client.main;
 
-import std.http;
-import std.vec;
+import std.string;
 
-pub fn health_header() -> Result[HttpHeader, HttpError] {
-    header("content-type", "application/json")
+// The values that a client for HTTP works with. This package only makes and checks
+// them; it opens no connection.
+
+pub struct Request {
+    pub method: String,
+    pub path: String,
 }
 
-pub fn health_request() -> Result[HttpRequest, HttpError] {
-    match parse_method("GET") {
-        Ok(method) => match health_header() {
-            Ok(content_type) => request(method, "/health", vec.vec_of(content_type), ""),
-            Err(err) => Err(err),
-        },
-        Err(err) => Err(err),
+pub struct Response {
+    pub status: Int,
+    pub reason: String,
+}
+
+pub enum RequestError {
+    BadPath(String),
+}
+
+pub fn get(path: String) -> Result[Request, RequestError] {
+    if string.starts_with(path, "/") {
+        Ok(Request {method: "GET", path: path})
+    } else {
+        Err(BadPath(path))
     }
 }
 
-pub fn ok_response() -> Result[HttpResponseView, HttpError] {
-    match health_header() {
-        Ok(content_type) => response(200, vec.vec_of(content_type), "{\"ok\":true}"),
-        Err(err) => Err(err),
-    }
+pub fn health_request() -> Result[Request, RequestError] {
+    get("/health")
+}
+
+pub fn ok_response() -> Response {
+    Response {status: 200, reason: "OK"}
 }

@@ -123,7 +123,7 @@ fn stop_and_wait(task: Task[Int]) -> () effects { concurrency } capabilities { c
 
 - No null in source-level API surface.
 - All fallible operations are typed (`Result[_, ErrorEnum]`), forcing explicit failure handling.
-- Avoid panic-based control flow in service loops; reserve panic for irrecoverable paths. `http_server.serve_requests` answers a request whose handler panics with status 500, so one bad request does not end the service.
+- Avoid panic-based control flow in service loops; reserve panic for irrecoverable paths. A server that runs the work for each request in `panic.catch` goes on after a request that panics.
 
 ## Docs-To-Implementation Dry Run
 

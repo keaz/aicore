@@ -2,7 +2,7 @@
 
 This file is the agent-facing reference for the current IO runtime surface.
 Source of truth is the current repository state in `std/*.aic` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
-It includes the direct IO primitives plus the current control-plane modules used by app startup and request dispatch (`std.http_server`, `std.router`, and `std.config`).
+It includes the direct IO primitives plus `std.config`, which loads the configuration of a program. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing).
 
 The signatures show both clauses. A function with `capabilities { .. }` asks its caller for the same capability. A function that works on a value, such as `file_read_line(file)`, has only the effect ([Capabilities](reference/effects.md#capabilities)).
 
@@ -28,8 +28,6 @@ Covered modules:
 - `std.buffer`
 - `std.crypto`
 - `std.config`
-- `std.http_server`
-- `std.router`
 
 ## Wave 5A Numeric Adoption Artifacts
 
@@ -260,30 +258,9 @@ Notes:
 - `args` and `all_vars` return snapshots of process state at call time.
 - `home_dir`, `temp_dir`, `os_name`, and `arch` are the stable metadata helpers used by config/bootstrap code.
 
-## `std.http_server`, `std.router`, and `std.config`
-
-These modules are part of the current IO-adjacent surface and are used by server startup, request dispatch, and configuration loading flows.
+## `std.config`
 
 ```aic fragment
-// std.http_server
-fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net } capabilities { net }
-fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net }
-fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }
-fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }
-fn serve_requests[effect E](conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn(Request) -> ResponseView effects { panic, E }) -> Result[Int, ServerError] effects { net, E }
-fn close[S: TcpSocket](socket: S) -> Result[Bool, ServerError] effects { net }
-fn response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView
-fn text_response(status: UInt16, body: String) -> ResponseView
-fn json_response(status: UInt16, body: String) -> ResponseView
-fn header(resp: ResponseView, name: String) -> Option[String]
-
-// std.router
-fn new_router() -> Result[Router, RouterError]
-fn add(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError]
-fn add_route(router: Router, method: String, pattern: String, route_id: Int) -> Result[Bool, RouterError]
-fn match_route(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]
-
-// std.config
 fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } capabilities { fs }
 fn load_env_prefix(prefix: String) -> Map[String, String] effects { env } capabilities { env }
 fn get_or_default(config: Map[String, String], key: String, fallback: String) -> String
@@ -292,15 +269,7 @@ fn require(config: Map[String, String], key: String) -> Result[String, ConfigErr
 
 Notes:
 
-- `std.http_server` stays synchronous; it is the transport-side companion to `std.http`.
-- `read_request` takes one request from the connection. Bytes that come after it stay for the next read, whether that is `read_request`, `tcp_recv` or an async read. Only `content-length` or `transfer-encoding: chunked` gives a request a body, so bytes after a request without them are not its body. Empty lines before a request do not count. When an HTTP/1.1 client asks with `expect: 100-continue` before it sends the body, `read_request` answers `100 Continue`, except when the body is too long.
-- `write_response` sends no body for the answer to a `HEAD` request and for status 1xx, 204 and 304, because a client reads such a body as the next answer.
-- `serve_requests` answers the requests of one connection and returns how many. It ends with `Ok` when the client closes the connection between two requests, when no request begins for `timeout_ms`, or after the last answer. A panic in `handler` gives status 500 with an empty body and ends the connection, not the program ([Going on after a panic](reference/memory.md#going-on-after-a-panic)).
-- The last answer of `serve_requests` has `connection: close`. An answer is the last one when the request or the handler says `connection: close`, after a panic, and for HTTP/1.0 without `connection: keep-alive`.
-- `serve_requests` returns `Err` for a request that it cannot read or answer: `ConnectionClosed` or `Timeout` when the request ends or stops after its first byte. That request got no answer, and the caller still has the connection.
-- `timeout_ms` of `serve_requests` is the limit for the wait between two requests, and again for each request from its first byte on. Inside of a request the client also may not stop for longer than `AIC_RT_LIMIT_HTTP_READ_IDLE_MS` (1000 by default); this limit of the runtime counts for `read_request`, too.
-- `std.router` provides deterministic route registration and matching for request dispatch. `add` takes the router over and returns it; when it fails, the router is gone. `add_route` leaves the router with its owner, so a program can go on after a refused route. The number of routers and routes has no fixed limit.
-- `std.config` composes `std.fs`, `std.json`, and `std.env` for startup config loading without pretending to be a network API.
+- `std.config` composes `std.fs`, `std.json`, and `std.env`.
 - `std.map` takes every key type with `Hash` and `Eq` and every value type that is data. See [Maps and Sets](reference/maps-and-sets.md).
 
 ## `std.set`
@@ -657,7 +626,6 @@ Notes:
 - The tables of files, processes, sockets and TLS streams grow as needed.
 - Runtime handle limits are configurable at process start (invalid/out-of-range values fall back to defaults):
   - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
-  - `AIC_RT_LIMIT_ROUTER_ROUTES`: routes of one router (default: no fixed limit)
   - `AIC_RT_LIMIT_NET_ASYNC_OPS` (default/max: `512`)
   - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default/max: `64`)
   - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default: `1`, max: `32`, clamped to the async op limit)

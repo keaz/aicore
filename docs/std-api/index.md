@@ -98,8 +98,6 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.env` |
 | `std.error_context` |
 | `std.fs` |
-| `std.http` |
-| `std.http_server` |
 | `std.io` |
 | `std.iterator` |
 | `std.json` |
@@ -116,7 +114,6 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.regex` |
 | `std.result` |
 | `std.retry` |
-| `std.router` |
 | `std.secure_errors` |
 | `std.string` |
 | `std.set` |

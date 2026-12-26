@@ -1,4 +1,4 @@
-# Async Event Loop Runtime (REST-T8)
+# Async Event Loop Runtime
 
 This document defines the runtime model used by async submit/wait APIs in `std.net`, `std.tls`, and `std.fs`.
 
@@ -11,7 +11,7 @@ This document defines the runtime model used by async submit/wait APIs in `std.n
 - TLS async submit/wait API surface for TLS send/recv.
 - Task-backed async filesystem submit/wait API surface for text/bytes file operations.
 
-## Async + REST Runtime Support Matrix
+## Async Runtime Support Matrix
 
 | Capability | Status | Evidence anchor |
 |---|---|---|
@@ -20,11 +20,10 @@ This document defines the runtime model used by async submit/wait APIs in `std.n
 | `await` submit bridge for net/tls async handles | Supported | Runtime poll helpers (`aic_rt_async_poll_int`, `aic_rt_async_poll_string`) + execution test `exec_async_await_submit_bridge_drives_reactor_without_task_spawn` |
 | `await` submit bridge for fs async handles | Supported | Task-join helper (`aic_rt_conc_join_value`) + execution test `exec_async_await_fs_submit_bridge_roundtrip` |
 | `std.tls` async submit/wait/cancel/poll/wait-many/shutdown | Supported | OpenSSL-backed builds report slot-backed TLS async pressure, and execution tests cover timeout/cancel/poll/wait-many/shutdown/backpressure paths against a local TLS harness; a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040` |
-| Async HTTP-server API surface | Supported | request/response I/O now uses dedicated async runtime intrinsics in `src/codegen/runtime/part05.c`, and `async_serve` composes through native async accept/read/write helpers |
 | Linux/macOS runtime backend | Supported | Reactor-backed async paths are execution-tested on non-Windows targets |
 | Windows async runtime backend | Supported (client-runtime scope) | Shared reactor backend in `src/codegen/runtime/part04.c` + Windows CI smoke coverage for TCP loopback plus async accept/recv wait/cancel/shutdown lifecycle (`exec_net_async_wait_negative_paths_are_stable`, `exec_net_tcp_loopback_echo`) and Windows-target build smoke in `tests/e7_build_hermetic_tests.rs` |
 
-Windows coverage in this document is intentionally low-level: the supported substrate is the transport/runtime contract that service libraries build on, while native async REST-server validation remains a separate, narrower coverage problem.
+Windows coverage in this document is intentionally low-level: the supported substrate is the transport/runtime contract that service libraries build on.
 
 ## API Surface
 
@@ -93,15 +92,6 @@ Windows coverage in this document is intentionally low-level: the supported subs
 - `async_shutdown() -> Result[Bool, FsError]`
 - Convenience wrappers: `async_read_text`, `async_read_bytes`, `async_write_text`, `async_write_bytes`, `async_append_text`, `async_append_bytes`
 
-`std/http_server.aic` now exposes:
-
-- `async_accept_submit(listener, timeout_ms) -> Result[AsyncAcceptOp, NetError]`
-- `async_accept_wait(op, timeout_ms) -> Result[TcpStream, NetError]`
-- `async_accept(listener, timeout_ms) -> Result[TcpStream, NetError]`
-- `async_read_request(conn, max_bytes, timeout_ms) -> Result[Request, ServerError]`
-- `async_write_response(conn, response) -> Result[Int, ServerError]`
-- `async_serve(listener, max_bytes, accept_timeout_ms, io_timeout_ms, handler) -> Result[Int, ServerError]`
-
 Language-level bridge:
 
 - `await` now also accepts submit results directly:
@@ -141,9 +131,6 @@ Language-level bridge:
   - `async_tcp_send(handle, payload, timeout_ms)` = `async_tcp_send_submit(handle, payload)` then `async_wait_int(op, timeout_ms)`
   - `async_tcp_recv(handle, max_bytes, timeout_ms)` = `async_tcp_recv_submit(handle, max_bytes, timeout_ms)` then `async_wait_string(op, timeout_ms)`
   - When the wait times out, the wrapper cancels the operation, because the caller has no handle for it. A result that came at the last moment still counts. After a send that timed out, the peer can have a part of the data. `tls_async_send` and `tls_async_recv` do the same.
-- `std.http_server.async_accept_*` delegates directly to `std.net` async accept handles and preserves `NetError`.
-- `std.http_server.async_read_request` and `std.http_server.async_write_response` use dedicated async runtime intrinsics over the async net layer rather than falling back to the synchronous HTTP server helpers.
-- `std.http_server.async_serve(...)` composes async accept + native async read + handler dispatch + native async write, then closes the accepted connection before returning. A panic in the handler gives the client status 500 with an empty body, and `async_serve` returns `Ok`.
 - Wrapper methods preserve submit failures exactly: submit `Err` is returned directly, with no remapping.
 - An operation counts its copies, and the last copy ends it. See [Async Operations End by Themselves](io-concurrency-runtime.md#async-operations-end-by-themselves).
 - Wait handles are single-consumer. Re-waiting the same completed handle returns `NetError::NotFound`.
@@ -237,7 +224,6 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 - CI also includes `examples/io/fs_async_await_bridge.aic`, `examples/io/fs_async_runtime_controls.aic`, and `examples/io/fs_async_tasks.aic` in both check and run gates for filesystem async coverage.
 - CI also includes `examples/io/tls_async_submit_wait.aic` in both check and run gates for TLS async submit/wait contract coverage.
 - CI also includes `examples/io/async_lifecycle_controls.aic` in both check and run gates for lifecycle controls coverage.
-- CI also includes `examples/io/http_server_async_api.aic` in both check and run gates for async HTTP server coverage.
 - Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.aic`.
 - Runnable pressure-gating example: `examples/io/async_runtime_pressure_gating.aic`.
 - Perf gate baseline is `benchmarks/service_baseline/async-net-gate.v1.json`:

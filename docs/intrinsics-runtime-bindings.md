@@ -35,7 +35,7 @@ aic verify-intrinsics std --json
 
 The report counts `verified_bindings` (runtime bindings) and `builtin_lowerings`; for `std` their sum equals `intrinsic_declarations` and `issue_count` is 0. The command exits non-zero when any issue is found, and `make verify-intrinsics` (part of `make ci`) runs it on `std`.
 
-The verification set covers runtime-bound IO-adjacent modules such as `std.io`, `std.fs`, `std.env`, `std.proc`, `std.net`, `std.tls`, `std.http_server`, and `std.router`. Higher-level composition modules like `std.config` remain wrapper logic over those bindings.
+The verification set covers runtime-bound IO-adjacent modules such as `std.io`, `std.fs`, `std.env`, `std.proc`, `std.net`, and `std.tls`. Higher-level composition modules like `std.config` remain wrapper logic over those bindings.
 
 ## PROD-T1 Acceptance Coverage
 
@@ -51,7 +51,6 @@ These acceptance checks are wired into repository tests/examples:
 - `try_spawn(|| -> Int { 42 })` runs on runtime-backed task execution:
   - `tests/execution_tests.rs::exec_concurrency_spawn_join_generic_closure_capture_is_stable`
   - `tests/execution_tests.rs::exec_prod_t1_intrinsics_runtime_smoke`
-- `std.http_server` request/response helpers and `std.router` dispatch helpers are covered by the current runtime-backed REST examples and router conformance checks.
 - Intrinsic binding completeness over the standard library:
   - `tests/e7_cli_tests.rs::verify_intrinsics_std_runtime_bindings_emit_stable_json`
   - `aic verify-intrinsics std --json`

@@ -48,6 +48,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 
 | Change | What to do |
 |---|---|
+| `std.http`, `std.http_server` and `std.router` are gone. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). | [HTTP and routing are packages](docs/io-migration.md#14-http-and-routing-are-packages) |
 | A TLS client accepts only a certificate for the host that it wants. | [Check of the server name](docs/io-migration.md#13-a-tls-client-checks-the-name-of-the-server) |
 | `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
 | A float prints as the shortest text that reads back. | Update files that a test compares. |

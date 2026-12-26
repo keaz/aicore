@@ -757,10 +757,10 @@ static int64_t aic_rt_net_map_gai_error(int err) {
 }
 
 /*
- * Bytes that went back into a stream: the rest behind an HTTP request, or the data of
- * a receive that nobody waited for. The next read gets them first. Every byte has a
- * position in the stream, so the bytes of several reads can go back in any order. The
- * owner of the store guards it with a mutex; only `len` can be read without that.
+ * Bytes that went back into a stream: the data of a receive that nobody waited for, or
+ * the part of a record that is not complete. The next read gets them first. Every byte
+ * has a position in the stream, so the bytes of several reads can go back in any order.
+ * The owner of the store guards it with a mutex; only `len` can be read without that.
  */
 typedef struct AicKeptChunk {
     struct AicKeptChunk* next;
@@ -944,8 +944,6 @@ typedef struct {
      * while it waits for the peer. */
     pthread_mutex_t read_mutex;
     AicKeptBytes kept;
-    /* AIC_RT_HTTP_ANSWER_* of the last HTTP request read from the stream. */
-    atomic_int http_answer;
 } AicNetSlot;
 
 static AicSlotTable aic_rt_net_sockets = AIC_RT_SLOT_TABLE_INIT(AicNetSlot);
@@ -1148,7 +1146,6 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
     slot->nonblocking_users = 0;
     slot->nonblocking_before = 0;
     aic_rt_kept_init(&slot->kept);
-    atomic_store(&slot->http_answer, 0);
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
@@ -3326,18 +3323,17 @@ int64_t aic_rt_net_tcp_send_timeout(
     return result;
 }
 
-/* Like aic_rt_net_tcp_recv. `*out_pos` is the position of the first byte. */
-static int64_t aic_rt_net_tcp_recv_at(
+int64_t aic_rt_net_tcp_recv(
     int64_t handle,
     int64_t max_bytes,
     int64_t timeout_ms,
     char** out_ptr,
-    int64_t* out_len,
-    int64_t* out_pos
+    int64_t* out_len
 ) {
-    *out_ptr = NULL;
-    *out_len = 0;
-    *out_pos = 0;
+    AIC_RT_CLEAR_OUT(out_ptr);
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
     AIC_RT_SANDBOX_BLOCK_NET("tcp_recv", 2);
     if (max_bytes < 0 || timeout_ms < 0) {
         return 6;
@@ -3354,6 +3350,7 @@ static int64_t aic_rt_net_tcp_recv_at(
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     char* buffer = NULL;
     ssize_t n = -1;
+    int64_t pos = 0;
     while (n < 0) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
         if (atomic_load(&slot->kept.len) == 0) {
@@ -3371,7 +3368,7 @@ static int64_t aic_rt_net_tcp_recv_at(
             buffer = (char*)malloc((size_t)max_bytes + 1);
         }
         int err = 0;
-        n = aic_rt_net_read_now(slot, buffer, (size_t)max_bytes, out_pos, &err);
+        n = aic_rt_net_read_now(slot, buffer, (size_t)max_bytes, &pos, &err);
         if (n < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
             free(buffer);
             return aic_rt_net_call_error(slot, err);
@@ -3382,32 +3379,15 @@ static int64_t aic_rt_net_tcp_recv_at(
         return 8;
     }
     buffer[(size_t)n] = '\0';
-    *out_ptr = buffer;
-    *out_len = (int64_t)n;
-    return 0;
-}
-
-int64_t aic_rt_net_tcp_recv(
-    int64_t handle,
-    int64_t max_bytes,
-    int64_t timeout_ms,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AIC_RT_CLEAR_OUT(out_ptr);
-    char* text = NULL;
-    int64_t len = 0;
-    int64_t pos = 0;
-    int64_t err = aic_rt_net_tcp_recv_at(handle, max_bytes, timeout_ms, &text, &len, &pos);
-    if (out_ptr != NULL) {
-        *out_ptr = text;
-    } else {
-        free(text);
-    }
     if (out_len != NULL) {
-        *out_len = len;
+        *out_len = (int64_t)n;
     }
-    return err;
+    if (out_ptr != NULL) {
+        *out_ptr = buffer;
+    } else {
+        free(buffer);
+    }
+    return 0;
 }
 
 /* How many bytes the system holds for the reader of `fd`. */

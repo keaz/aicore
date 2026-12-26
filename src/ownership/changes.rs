@@ -19,8 +19,8 @@
 //!   and `src/typecheck/change_effect.rs`.
 //!
 //! A map in an `Arc`, a `Mutex` or a `RwLock` is not followed: the way there has the
-//! effect `concurrency`. `ByteBuffer` and `Router` are not followed either. For them, the
-//! two tables in `intrinsics.rs` need their names and the intrinsics that change them.
+//! effect `concurrency`. `ByteBuffer` is not followed either. For it, the two tables in
+//! `intrinsics.rs` need its name and the intrinsics that change it.
 
 use super::intrinsics::CHANGING_TYPES;
 use super::*;

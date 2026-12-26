@@ -142,9 +142,9 @@ A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the
 
 `std.pool` no longer has the internal functions `encode_pool_handle`, `pool_request_handle`, `pool_manager_handle`, `pool_acquire_timeout_ms` and `timeout_field_base`, and `std.concurrent` no longer has `channel_handle_or_zero`. No program needs them.
 
-### 9. Sockets, processes and routers have one owner
+### 9. Sockets and processes have one owner
 
-`TcpListener`, `TcpStream`, `UdpSocket`, `ProcHandle` and `Router` are types now, and each value has one owner, which closes it. Before, `std.net` used `Int` for all sockets and `std.proc` used `UInt32`, and a forgotten close stayed open. See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
+`TcpListener`, `TcpStream`, `UdpSocket` and `ProcHandle` are types now, and each value has one owner, which closes it. Before, `std.net` used `Int` for all sockets and `std.proc` used `UInt32`, and a forgotten close stayed open. See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
 
 | Before | Now |
 |---|---|
@@ -162,8 +162,6 @@ A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the
 | `kill(h)`, then `wait(h)` | only `kill(p)`: it takes the handle over |
 | `current_pid()` returns a `ProcHandle` | it returns a `UInt32` |
 | `proc_handle_from_int`, `proc_handle_to_int` | `proc_pid_from_int` for process numbers. The number of a handle belongs to `std` |
-| `add(router, ...)` in a loop that goes on after an error | `add_route(router, ...)`, which leaves the router with its owner. `add` takes it over and returns it only on success |
-| `ResponseBodyWriter { conn: server, ... }` | the writer that `begin_streaming_response(server, ...)` returns. It does not own the connection |
 
 Behavior that changes without an error:
 
@@ -171,7 +169,7 @@ Behavior that changes without an error:
 - **A process runs on when its `ProcHandle` goes away,** as before.
 - **A write to a TLS peer that has closed the connection** returns `ConnectionClosed`. Before, it could end the program with the signal `SIGPIPE`.
 - **`async_accept`, `async_tcp_send`, `async_tcp_recv`, `tls_async_send` and `tls_async_recv` that time out** cancel their operation. Before, the operation stayed, 512 of them stopped all later ones, and data that came later was lost. After a send that timed out, the peer can have a part of the data, as with `tcp_send_timeout`. To wait again, use the `_submit` functions.
-- **Files, sockets, TLS streams, processes, routers and routes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one, and `AIC_RT_LIMIT_ROUTER_ROUTES` sets one for the routes of a router.
+- **Files, sockets, TLS streams and processes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one.
 
 ### 10. Tasks, atomics, thread-locals, pools and async operations end by themselves
 
@@ -200,7 +198,7 @@ Behavior that changes without an error:
 
 A program can no longer make a handle out of a number, and it can no longer read or change the number of one (#495). Before, `TcpStream { handle: 3 }` named whatever had the number 3: a program could write to a connection of another part, or use a socket after its close. Now a literal and every use of the field are `E2102`, and the message names the functions that make such a value. This is an error at once, without a time of warnings.
 
-The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `Router`, `ByteBuffer`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, the async operations, `Pool`, `PooledConn` and `ResponseBodyWriter`. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
+The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `ByteBuffer`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, the async operations, `Pool` and `PooledConn`. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
 
 `aic diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
 
@@ -250,12 +248,45 @@ With `verify_server: true` and no `server_name`, a client accepted the certifica
 
 `openssl x509 -in cert.pem -noout -ext subjectAltName` shows the names in a certificate. Programs with `verify_server: false` still connect without a name. They stay open to an attacker between the client and the server. No setting checks the issuer of a certificate and not its name, as `sslmode=verify-ca` of PostgreSQL does. `server_name: None()` did that before.
 
+### 14. HTTP and routing are packages
+
+`std.http`, `std.http_server` and `std.router` are gone (#554). HTTP is one protocol of many, and a router is a library, so both are packages now: [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). An `import` of the old modules is `E2100`, and its help has the address of the package. Add the packages to `aic.toml`:
+
+```toml
+[dependencies]
+http = { git = "https://github.com/keaz/aicore-http", tag = "v0.1.0" }
+routing = { git = "https://github.com/keaz/aicore-routing", tag = "v0.1.0" }
+```
+
+| Before | Now |
+|---|---|
+| `import std.http_server;` | `import http;` for the messages, `import http.server;` for the server |
+| `http_server.listen(addr)`, `http_server.close(l)` | `net.tcp_listen(addr)`, `net.tcp_close(l)` |
+| a loop with `accept` and `serve_requests(connection, max_bytes, ms, handler)` | `server.serve(listener, server.default_config(), handler)`. It has a task for each connection. For a stream that the program accepted itself: `server.serve_connection` |
+| `max_bytes`, `timeout_ms`, `AIC_RT_LIMIT_HTTP_*` | the fields of `ServerConfig`: `limits.body_bytes`, `limits.head_bytes`, `head_ms`, `body_ms`, `idle_ms` and others |
+| `read_request` and `write_response`, `async_read_request`, `async_serve` | `server.serve`, or `server.serve_exchanges` for a handler that reads and writes itself |
+| `begin_streaming_response`, `ResponseBodyWriter` | `server.serve_exchanges` with `exchange.start(..)`, `exchange.write(..)` and `exchange.finish()` |
+| the reader of a request body in parts | `exchange.read_part(max_bytes)` |
+| `request.body` is a `String` | `request.body` is `Bytes`, and `request.text()` is the text or an error |
+| `request.query`, a map | `request.query_value(name)`, and `request.query_values()` for all pairs |
+| `ResponseView`, `text_response(200, text)`, `json_response(200, text)`, `error_response(500, text)` | `Response`, `http.text(200, text)`, `http.json(200, text)`, `http.text(500, text)` |
+| headers in a `Map[String, String]` | `Headers`, which can have several headers with one name: `response.with_header(name, value)` |
+| `status: UInt16` | `status: Int` |
+| `http.parse_method`, `HttpMethod` | the method is a `String` |
+| `http.header`, `http.request`, `http.response` that return a `Result` | `http.request(method, target)` with `with_header` and `with_body`. The client and the server check the message when they send it |
+| `new_router()`, `add_route(routes, method, pattern, number)` | `let mut routes: Router[Page] = routing.new_router();`, `routes.add(method, pattern, target)`. The target can have every type |
+| `match_route(routes, method, path)` returns `Ok(Some(found))` or `Ok(None)` | `routes.find(method, path)` returns `Matched(target, params)`, `WrongMethod(allowed)` or `NoRoute` |
+| `AIC_RT_LIMIT_ROUTER_ROUTES` | `routing.new_router_with_limit(most)` |
+
+Behavior that is different: the server gives each connection a task, it answers a request that it cannot read with a status such as 400, 413 or 431, and it refuses requests that two programs could read in two ways, for example one with `content-length` and `transfer-encoding`.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |
 |---|---|---|
 | `E2001` | direct undeclared effect use | declare missing effects on function |
 | `E2005` | transitive undeclared effect path | declare effect at call-chain root |
+| `E2100` | an `import` of a module that left `std` | the help names the package; see [HTTP and routing are packages](#14-http-and-routing-are-packages) |
 | `E2102` | a literal of a handle type, or a use of a field that belongs to `std` | see [Only `std` makes handles](#11-only-std-makes-handles) |
 | `E6001` | deprecated std API usage | move to the replacement API that the help names (`std.time.now_ms`, `std.concurrent.try_spawn`) |
 | `E6002` | std API compatibility check failure | update baseline only for intentional additive API changes |

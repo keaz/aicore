@@ -1648,7 +1648,7 @@ main = "src/math.aic"
             // It comes before `std.iterator` and imports `std.map`.
             ("import std.args;\n", "", with),
             // It comes after `std.iterator`, so the loader needs a second try.
-            ("import std.router;\n", "", with),
+            ("import std.set;\n", "", with),
             ("import std.iterator;\n", "", with),
             ("fn f(x: Set[Int]) -> Int { 0 }\n", "", with),
             ("fn f() -> Int { deque . new_deque(); 0 }\n", "", with),

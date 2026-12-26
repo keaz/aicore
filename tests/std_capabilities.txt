@@ -222,27 +222,6 @@ std.fs [fs]
   walk_dir
   write_bytes
   write_text
-std.http_server [-]
-  accept
-  async_accept
-  async_accept_submit
-  async_accept_wait
-  async_read_request
-  async_serve
-  async_serve_connection
-  async_write_response
-  begin_streaming_response
-  close
-  finish_streaming_response
-  http_server_answer
-  http_server_send_bytes
-  read_request
-  read_request_stream
-  serve_requests
-  write_response
-  write_streaming_response_chunk
-std.http_server [net]
-  listen
 std.io [-]
   write_file_stream
   write_tcp_stream

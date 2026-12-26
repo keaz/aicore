@@ -7009,294 +7009,6 @@ fn unit_std_math_public_apis_delegate_to_runtime_intrinsics() {
 }
 
 #[test]
-fn unit_std_http_public_apis_delegate_to_runtime_intrinsics() {
-    let http_source = fs::read_to_string("std/http.aic").expect("read std/http.aic");
-
-    assert_delegate_call(
-        &http_source,
-        "std/http.aic",
-        "parse_method",
-        "aic_http_parse_method_intrinsic",
-        1,
-    );
-    assert_delegate_call(
-        &http_source,
-        "std/http.aic",
-        "method_name",
-        "aic_http_method_name_intrinsic",
-        1,
-    );
-    assert!(
-        http_source.contains("fn status_reason(status: UInt16) -> Result[String, HttpError]"),
-        "std/http.aic status_reason API must expose bounded UInt16 statuses"
-    );
-    assert_delegate_call(
-        &http_source,
-        "std/http.aic",
-        "validate_header",
-        "aic_http_validate_header_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &http_source,
-        "std/http.aic",
-        "validate_target",
-        "aic_http_validate_target_intrinsic",
-        1,
-    );
-    assert_delegate_call(
-        &http_source,
-        "std/http.aic",
-        "header",
-        "aic_http_header_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &http_source,
-        "std/http.aic",
-        "request",
-        "aic_http_request_intrinsic",
-        4,
-    );
-    assert!(
-        http_source.contains(
-            "fn response(status: UInt16, headers: Vec[HttpHeader], body: String) -> Result[HttpResponseView, HttpError]"
-        ),
-        "std/http.aic response API must expose bounded public response model"
-    );
-    assert!(
-        http_source.contains("struct HttpResponseView {"),
-        "std/http.aic must define bounded public response model"
-    );
-    assert!(
-        http_source.contains("status: UInt16,"),
-        "std/http.aic public response model must use UInt16 status codes"
-    );
-    assert!(
-        http_source.contains("fn http_status_from_int(status: Int) -> Result[UInt16, HttpError]"),
-        "std/http.aic must validate runtime Int status values"
-    );
-    assert!(
-        http_source.contains("fn http_status_to_int(status: UInt16) -> Int"),
-        "std/http.aic must expose UInt16->Int runtime status bridge"
-    );
-    assert!(
-        http_source.contains("match status.checked_to_u16()"),
-        "std/http.aic must enforce UInt16 status bounds"
-    );
-}
-
-#[test]
-fn unit_std_http_server_public_apis_delegate_to_runtime_intrinsics() {
-    let source = fs::read_to_string("std/http_server.aic").expect("read std/http_server.aic");
-    let async_doc =
-        fs::read_to_string("docs/async-event-loop.md").expect("read docs/async-event-loop.md");
-    let rest_doc = fs::read_to_string("docs/ai-agent-rest-guide.md")
-        .expect("read docs/ai-agent-rest-guide.md");
-
-    assert_delegate_call(
-        &source,
-        "std/http_server.aic",
-        "listen",
-        "aic_http_server_listen_intrinsic",
-        1,
-    );
-    assert_delegate_call(
-        &source,
-        "std/http_server.aic",
-        "accept",
-        "aic_http_server_accept_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &source,
-        "std/http_server.aic",
-        "read_request",
-        "aic_http_server_read_request_intrinsic",
-        3,
-    );
-    assert_delegate_call(
-        &source,
-        "std/http_server.aic",
-        "write_response",
-        "aic_http_server_write_response_intrinsic",
-        2,
-    );
-    assert_delegate_call(&source, "std/http_server.aic", "close", "net.tcp_close", 1);
-    assert!(
-        source.contains("struct ResponseView {"),
-        "std/http_server.aic must define bounded public response model"
-    );
-    assert!(
-        source.contains("fn response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView"),
-        "std/http_server.aic response API must use bounded UInt16 statuses"
-    );
-    assert!(
-        source.contains("fn text_response(status: UInt16, body: String) -> ResponseView"),
-        "std/http_server.aic text_response API must use bounded UInt16 statuses"
-    );
-    assert!(
-        source.contains("fn json_response(status: UInt16, body: String) -> ResponseView"),
-        "std/http_server.aic json_response API must use bounded UInt16 statuses"
-    );
-    assert!(
-        source.contains("fn error_response(status: UInt16, message: String) -> ResponseView"),
-        "std/http_server.aic error_response API must use bounded UInt16 statuses"
-    );
-    assert!(
-        source.contains("fn header(resp: ResponseView, name: String) -> Option[String]"),
-        "std/http_server.aic header API must target bounded public responses"
-    );
-    assert!(
-        source
-            .contains("fn http_server_status_from_int(status: Int) -> Result[UInt16, ServerError]"),
-        "std/http_server.aic must validate runtime Int status values"
-    );
-    assert!(
-        source.contains("fn http_server_status_to_int(status: UInt16) -> Int"),
-        "std/http_server.aic must expose UInt16->Int runtime status bridge"
-    );
-    assert!(
-        source.contains("match status.checked_to_u16()"),
-        "std/http_server.aic must enforce UInt16 status bounds"
-    );
-    assert_delegate_call(
-        &source,
-        "std/http_server.aic",
-        "error_response",
-        "text_response",
-        2,
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_listen_intrinsic(addr: String) -> Result[Int, ServerError] effects { net };"
-        ),
-        "std/http_server.aic listen runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_accept_intrinsic(listener: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net };"
-        ),
-        "std/http_server.aic accept runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_read_request_intrinsic(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net };"
-        ),
-        "std/http_server.aic read_request runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_wait_request_intrinsic(conn: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net };"
-        ),
-        "std/http_server.aic wait_request runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_persistence_intrinsic(conn: Int) -> Result[Int, ServerError] effects { net };"
-        ),
-        "std/http_server.aic persistence runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_async_read_request_intrinsic(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net };"
-        ),
-        "std/http_server.aic async_read_request runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net };"
-        ),
-        "std/http_server.aic write_response runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "intrinsic fn aic_http_server_async_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net };"
-        ),
-        "std/http_server.aic async_write_response runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency } {\n    net.async_accept_submit(listener, timeout_ms)"
-        ),
-        "std/http_server.aic must expose async_accept_submit over the runtime-backed net async accept API"
-    );
-    assert!(
-        source.contains(
-            "fn async_accept_wait(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {\n    net.async_wait_accept(op, timeout_ms)"
-        ),
-        "std/http_server.aic must expose async_accept_wait over the runtime-backed net async wait API"
-    );
-    assert!(
-        source.contains(
-            "fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }"
-        ),
-        "std/http_server.aic must expose async_accept convenience wrapper"
-    );
-    assert!(
-        source.contains(
-            "fn async_read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {\n    aic_http_server_async_read_request_intrinsic(conn.handle, max_bytes, timeout_ms)"
-        ),
-        "std/http_server.aic must expose async_read_request over a dedicated native async runtime binding"
-    );
-    assert!(
-        source.contains(
-            "fn async_write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net } {\n    aic_http_server_async_write_response_intrinsic(conn.handle, http_server_response_to_raw(response))"
-        ),
-        "std/http_server.aic must expose async_write_response over a dedicated native async runtime binding"
-    );
-    assert!(
-        source.contains(
-            "fn async_serve[effect E](\n    listener: TcpListener,\n    max_bytes: Int,\n    accept_timeout_ms: Int,\n    io_timeout_ms: Int,\n    handler: Fn(Request) -> ResponseView effects { panic, E },\n) -> Result[Int, ServerError] effects { net, concurrency, E } {\n    match net.async_accept(listener, accept_timeout_ms) {\n        Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),\n        Err(err) => Err(http_server_net_error_to_server_error(err)),\n    }"
-        ),
-        "std/http_server.aic must expose async_serve over the async accept path and map net failures into ServerError"
-    );
-    assert!(
-        async_doc.contains("| Async HTTP-server API surface | Supported |")
-            && async_doc.contains("request/response I/O now uses dedicated async runtime intrinsics"),
-        "docs/async-event-loop.md must describe the async HTTP server surface as supported once request/response I/O is natively async"
-    );
-    assert!(
-        rest_doc
-            .contains("| Native async HTTP server APIs (`std.http_server.async_*`) | Supported |")
-            && rest_doc
-                .contains("request/response I/O now uses dedicated async runtime bindings"),
-        "docs/ai-agent-rest-guide.md must mark native async HTTP server APIs as supported once request/response I/O is natively async"
-    );
-    assert!(
-        rest_doc.contains("examples/io/http_server_async_api.aic"),
-        "docs/ai-agent-rest-guide.md must reference the async HTTP server example"
-    );
-}
-
-#[test]
-fn unit_std_router_public_apis_delegate_to_runtime_intrinsics() {
-    let source = fs::read_to_string("std/router.aic").expect("read std/router.aic");
-
-    assert_delegate_call(
-        &source,
-        "std/router.aic",
-        "new_router",
-        "aic_router_new_intrinsic",
-        0,
-    );
-    assert_delegate_call(
-        &source,
-        "std/router.aic",
-        "add",
-        "aic_router_add_intrinsic",
-        4,
-    );
-    assert_delegate_call(
-        &source,
-        "std/router.aic",
-        "match_route",
-        "aic_router_match_intrinsic",
-        3,
-    );
-}
-
-#[test]
 fn unit_std_time_public_apis_delegate_to_runtime_intrinsics() {
     let time_source = fs::read_to_string("std/time.aic").expect("read std/time.aic");
 
@@ -8314,8 +8026,6 @@ import std.vec;
 import std.deque;
 import std.option;
 import std.concurrent;
-import std.http_server;
-import std.router;
 import std.numeric;
 
 fn processes(first: ProcHandle, second: ProcHandle) -> () effects { proc } capabilities { proc } {
@@ -8333,23 +8043,6 @@ fn sockets(listener: TcpListener, stream: TcpStream, socket: UdpSocket) -> () ef
     let _udp_send = udp_send_to(socket, "127.0.0.1:9", bytes.from_string("ping"));
     let _udp_recv = udp_recv_from(socket, 16, 1);
     let _udp_close = udp_close(socket);
-}
-
-fn server(listener: TcpListener, stream: TcpStream) -> () effects { net, concurrency } capabilities { net, concurrency } {
-    let _srv_accept = http_server.accept(listener, 1);
-    let _srv_read = http_server.read_request(stream, 1024, 1);
-    let _srv_write = http_server.write_response(stream, http_server.text_response(200, "ok"));
-    let _srv_async_wait = match http_server.async_accept_submit(listener, 1) {
-        Ok(op) => http_server.async_accept_wait(op, 1),
-        Err(err) => Err(err),
-    };
-    let _srv_async_accept = http_server.async_accept(listener, 1);
-    let _srv_async_read = http_server.async_read_request(stream, 1024, 1);
-    let _srv_async_write = http_server.async_write_response(stream, http_server.text_response(204, ""));
-    let _srv_async_serve = http_server.async_serve(listener, 1024, 1, 1, |req| -> ResponseView {
-        http_server.text_response(200, req.path)
-    });
-    let _srv_close = http_server.close(stream);
 }
 
 fn tasks(first: Task[Int], second: Task[Int], third: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
@@ -8371,11 +8064,6 @@ fn channels() -> Result[Int, ConcurrencyError] effects { concurrency } capabilit
     let _unlock = unlock_int(m, 1);
     let _close_mutex = close_mutex(m);
     Ok(1)
-}
-
-fn routes(r: Router) -> () {
-    let _router_match = router.match_route(r, "GET", "/health");
-    let _router_add = router.add(r, "GET", "/health", 1);
 }
 
 fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } capabilities { io, fs, net, time, rand, env, proc, concurrency } {
@@ -8442,12 +8130,6 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _dns = dns_lookup("localhost");
     let _dns_all = dns_lookup_all("localhost");
     let _dns_rev = dns_reverse("127.0.0.1");
-    let _srv_listen = http_server.listen("127.0.0.1:0");
-    let _srv_resp = http_server.text_response(200, "ok");
-    let _srv_json = http_server.json_response(200, "{\"ok\":true}");
-    let _srv_err = http_server.error_response(500, "boom");
-    let _srv_hdr = http_server.header(_srv_json, "content-type");
-    let _router_new = router.new_router();
     let _ts = now_ms();
     let _mono = monotonic_ms();
     let _deadline = deadline_after_ms(5);
@@ -10215,9 +9897,9 @@ fn unit_frontend_qualifies_ambiguous_std_calls_in_module_ir() {
     fs::write(
         &path,
         r#"
+import std.fs;
 import std.io;
 import std.net;
-import std.http_server;
 
 fn main() -> Int effects { io } capabilities { io } {
     0

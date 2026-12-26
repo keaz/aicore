@@ -586,8 +586,8 @@ fn rest_guide_references_existing_paths_and_ci_examples() {
     }
 
     for required_category in [
-        "request_parsing",
-        "routing",
+        "sockets_and_tasks",
+        "messages_in_parts",
         "json_roundtrip",
         "error_paths",
     ] {

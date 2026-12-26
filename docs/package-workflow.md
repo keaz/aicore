@@ -152,7 +152,7 @@ Lockfile migration behavior:
 
 Example consumer source: `examples/pkg/consume_http_client.aic`
 
-The example package demonstrates `std.http` request/response construction and header validation without pretending to perform network I/O.
+The example package has the types of a request and a response and checks a path. It does not use the network.
 
 ## Private Registries, Scopes, and Mirrors (PKG-T2)
 

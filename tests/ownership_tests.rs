@@ -1808,12 +1808,11 @@ fn main() -> Int {
 }
 
 #[test]
-fn sockets_processes_and_routers_have_one_owner() {
+fn sockets_and_processes_have_one_owner() {
     const NET: &str = r#"
 import std.concurrent;
 import std.net;
 import std.proc;
-import std.router;
 import std.tls;
 import std.vec;
 fn talk(s: TcpStream) -> Int effects { net } capabilities { net } { match tcp_local_addr(s) { Ok(_) => 1, Err(_) => 0 } }
@@ -1839,12 +1838,9 @@ fn heard(u: UdpSocket) -> Int effects { net } capabilities { net } { match udp_l
             &["E1277 use of moved value 's' [s: value moved here, into 'tls_connect']"],
         ),
         (
-            "a process after `wait`, and a router after `add`",
-            "fn f(p: ProcHandle, r: Router) -> Int effects { proc } capabilities { proc } { let _ = is_running(p); let _ = proc.wait(p); let _ = add_route(r, \"GET\", \"/\", 1); let next = add(r, \"GET\", \"/a\", 2); let _ = add_route(r, \"GET\", \"/b\", 3); let _ = is_running(p); 0 }\nfn main() -> Int { 0 }",
-            &[
-                "E1277 use of moved value 'p' [p: value moved here, into 'wait']",
-                "E1277 use of moved value 'r' [r: value moved here, into 'add']",
-            ],
+            "a process after `wait`",
+            "fn f(p: ProcHandle) -> Int effects { proc } capabilities { proc } { let _ = is_running(p); let _ = proc.wait(p); let _ = is_running(p); 0 }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 'p' [p: value moved here, into 'wait']"],
         ),
         (
             "a task owns the stream, and an `Arc` lets both sides use the listener",
@@ -1870,14 +1866,14 @@ fn heard(u: UdpSocket) -> Int effects { net } capabilities { net } { match udp_l
 import std.net;
 import std.vec;
 struct TcpStream { name: String, parts: Vec[Int] }
-struct Router { routes: Vec[String] }
-fn count(s: TcpStream, r: Router) -> Int { s.parts.len + r.routes.len }
+struct UdpSocket { names: Vec[String] }
+fn count(s: TcpStream, u: UdpSocket) -> Int { s.parts.len + u.names.len }
 fn main() -> Int {
     let s = TcpStream { name: "a", parts: [1] };
-    let r = Router { routes: ["x"] };
+    let u = UdpSocket { names: ["x"] };
     let t = s;
-    let q = r;
-    count(s, r) + count(t, q)
+    let v = u;
+    count(s, u) + count(t, v)
 }
 "#;
     check_programs(&[("types of the program", own, &[])]);

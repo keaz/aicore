@@ -338,7 +338,6 @@ have this effect:
 | TCP and UDP sockets, listeners | Calls run at the same time. A close, also by the end of the owner, wakes the threads that wait for the socket; they return `ConnectionClosed` within about 50 ms. |
 | `TlsStream` | One thread can send while another one receives. Two messages are sent one after the other. A close, also by the end of the owner, ends waiting calls with `ConnectionClosed`. |
 | Async operations of `std.net` and `std.tls` | Any thread can wait, poll or cancel. One waiting thread gets the result. |
-| `Router` | `add_route` and `match_route` run one at a time for each router. |
 | `Task` | One `join` gets the result; the others get `NotFound`. |
 | `Sender`, `Receiver`, `Mutex`, `RwLock`, `Arc`, atomics, `ThreadLocal`, `Scope` | Made to be shared. |
 | Environment (`std.env`) | `env.set` and reads of the runtime use one lock. The C library reads some variables itself, for example `TZ` and the settings of the name service. Set those before you start tasks. |
@@ -352,7 +351,7 @@ The runtime takes its locks in this order. Not every call needs all of them, and
 no call takes them in another order.
 
 1. The lock of the queue of async operations, or the lock of a scope.
-2. The lock of one object: a channel, an async operation, a router, a TLS
+2. The lock of one object: a channel, an async operation, a TLS
    stream, an `Arc` or a payload.
 3. The lock of a map or buffer, and the lock for the non-blocking mode of
    sockets.

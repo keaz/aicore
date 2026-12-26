@@ -420,7 +420,7 @@
           "command": "aic run examples/pkg/consume_http_client.aic",
           "expect_exit_code": 0,
           "expect_stdout_contains": [
-            "GET OK"
+            "GET /health 200 OK"
           ]
         },
         {

@@ -15,7 +15,6 @@ Pattern:
 1. Validate the input line shape using `std.regex` (`compile` + `is_match`).
 2. Parse and normalize timestamp with `std.time.parse_rfc3339` + `std.time.format_iso8601`.
 3. Build JSON object using `std.json.object_set` and emit with `std.json.stringify`.
-4. Validate API request constraints using `std.http` (`parse_method`, `validate_header`, `validate_target`).
 
 ## Workflow 2: Config Decode with Explicit Failure Surface
 
@@ -52,21 +51,20 @@ Pattern:
 3. Decode with explicit marker type: `let marker: Option[T] = None(); decode_with(value, marker)`.
 4. Gate changes with `schema[T](marker)` output and preserve variant order.
 
-## Workflow 4: URL + HTTP Payload Gate
+## Workflow 4: URL Gate
 
-Goal: reject malformed endpoints and request metadata early.
+Goal: reject malformed endpoints early.
 
 Reference implementations:
 
-- Positive URL/HTTP construction: `examples/data/http_types.aic`
-- Negative URL/HTTP validation: `examples/data/url_http_negative_cases.aic`
+- Positive URL parsing: `examples/data/url_types.aic`
+- Negative URL validation: `examples/data/url_negative_cases.aic`
 
 Pattern:
 
-1. Parse and normalize endpoint URLs before network usage.
-2. Validate method and status semantics (`parse_method`, `status_reason`).
-3. Validate header names/values with `validate_header` or `header` constructor.
-4. Validate target with `validate_target` or `request` constructor.
+1. Parse and normalize endpoint URLs before network usage (`parse`, `normalize`).
+2. Branch explicitly on `UrlError` variants.
+3. Get the address for `std.net` with `net_addr`, which fills in the default port.
 
 ## Workflow 5: Timestamp Normalization
 

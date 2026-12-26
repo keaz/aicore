@@ -88,7 +88,6 @@ pub const HANDLE_TYPES: &[&str] = &[
     "IntRwLock",
     "Map",
     "ProcHandle",
-    "Router",
     "Set",
     "TcpListener",
     "TcpStream",

@@ -220,10 +220,10 @@ fn no_allocation_of_an_example_fails_silently() {
     for name in [
         "core/try_reserve.aic",
         "data/config_json.aic",
+        "data/map_headers.aic",
         "data/regex_capture_groups.aic",
         "data/serde_models.aic",
         "io/atomic_counter_vs_mutex.aic",
-        "io/http_router.aic",
         "io/structured_concurrency.aic",
     ] {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))

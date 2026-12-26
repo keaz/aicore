@@ -21,7 +21,6 @@ const PRELUDE: &str = r#"
 import std.bytes;
 import std.concurrent;
 import std.deque;
-import std.http_server;
 import std.io;
 import std.map;
 import std.net;
@@ -64,18 +63,16 @@ fn assert_output(source: &str, expected: &str) {
 /// The module `std.probe` of the programs, for ids that are stale and for second names.
 const PROBE: &str = include_str!("support/probe.aic");
 
-/// Functions for sockets, processes and routers. A handle `0` is none.
+/// Functions for sockets and processes. A handle `0` is none.
 const NET_PRELUDE: &str = r#"
 import std.bytes;
 import std.concurrent;
-import std.http_server;
 import std.io;
 import std.net;
 import std.option;
 import std.panic;
 import std.probe;
 import std.proc;
-import std.router;
 import std.string;
 import std.time;
 import std.tls;
@@ -98,16 +95,6 @@ fn accepted(l: TcpListener) -> TcpStream effects { net } capabilities { net } {
 }
 fn child(command: String) -> ProcHandle effects { proc, env } capabilities { proc, env } {
     match proc.spawn(command) { Ok(p) => p, Err(_) => process_of(0) }
-}
-fn routes() -> Router {
-    let made = match new_router() { Ok(r) => r, Err(_) => router_of(0) };
-    match add(made, "GET", "/a/:id", 7) { Ok(r) => r, Err(_) => router_of(0) }
-}
-fn finds(r: Router) -> Int {
-    match match_route(r, "GET", "/a/1") {
-        Ok(found) => match found { Some(m) => m.route_id, None => 0 },
-        Err(_) => 0,
-    }
 }
 fn net_error(err: NetError) -> String {
     match err {
@@ -831,34 +818,12 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
-fn a_served_connection_closes_its_maps() {
-    assert_output(
-        r#"
-fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
-    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => listener_of(0) };
-    let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => stream_of(0) };
-    let sent = tcp_send(client, bytes.from_string("GET /hi?x=1 HTTP/1.1\r\nHost: a\r\n\r\n"));
-    let served = http_server.async_serve(listener, 4096, 1000, 1000, |request: Request| -> ResponseView {
-        http_server.text_response(200, request.path)
-    });
-    match served { Ok(n) => println_str(f"served {n > 0}"), Err(_) => println_str("failed") };
-    let client_closed = tcp_close(client);
-    let listener_closed = http_server.close(listener);
-    0
-}
-"#,
-        "served true",
-    );
-}
-
-#[test]
-fn sockets_processes_and_routers_close_with_their_owner() {
+fn sockets_and_processes_close_with_their_owner() {
     // The system tells what is closed: a connection to a closed listener is
     // refused, and the peer of a closed stream reads the end of the data.
     assert_net_output(
         r#"
-struct Server { listener: TcpListener, routes: Router, hits: Int }
+struct Server { listener: TcpListener, hits: Int }
 fn listens(addr: String) -> String effects { net } capabilities { net } {
     match tcp_connect(addr, 1000) { Ok(_) => "listens", Err(err) => net_error(err) }
 }
@@ -881,9 +846,9 @@ fn served() -> Result[Int, NetError] effects { net } capabilities { net } {
 fn main() -> Int effects { io, net, proc, env, concurrency } capabilities { io, net, proc, env, concurrency } {
     let mut addr = "";
     {
-        let server = Server { listener: listener(), routes: routes(), hits: 0 };
+        let server = Server { listener: listener(), hits: 0 };
         addr = address(server.listener);
-        println_str(f"{listens(addr)} {finds(server.routes)}");
+        println_str(listens(addr));
     };
     println_str(listens(addr));
 
@@ -914,7 +879,7 @@ fn main() -> Int effects { io, net, proc, env, concurrency } capabilities { io, 
     0
 }
 "#,
-        "listens 7; refused; sent 5; hello; end [closed]; kept 1; end [closed]; timeout; \
+        "listens; refused; sent 5; hello; end [closed]; kept 1; end [closed]; timeout; \
          closed; exit 3; killed",
     );
 }
@@ -1128,6 +1093,9 @@ fn text(op: AsyncStringOp) -> String effects { net, concurrency } capabilities {
 fn read(s: TcpStream, count: Int) -> String effects { net } capabilities { net } {
     match tcp_recv(s, count, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) }
 }
+fn exact(s: TcpStream, count: Int, wait_ms: Int) -> String effects { net, time } capabilities { net, time } {
+    match tcp_stream_recv_exact(s, count, wait_ms) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) }
+}
 fn write(s: TcpStream, data: String) -> () effects { net, time } capabilities { net, time } {
     let _sent = tcp_send(s, bytes.from_string(data));
     sleep_ms(80);
@@ -1172,11 +1140,11 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     println_str(text(later));
     println_str(read(server, 100));
 
-    // A request ends in the middle of the data that arrived with it.
-    write(client, "GET /a HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\nabcdefghi");
-    println_str(match http_server.read_request(server, 4096, 5000) { Ok(r) => r.path, Err(_) => "no request" });
+    // A record ends in the middle of the data that arrived with it.
+    write(client, "/aabcdefghi");
+    println_str(exact(server, 2, 5000));
     { let first = receive(server, 2); sleep_ms(80); let second = receive(server, 2); sleep_ms(80); };
-    println_str(read(server, 100));
+    println_str(exact(server, 9, 5000));
 
     // A receive that waits gets what another one gives back.
     let waits = { let first = receive(server, 10); write(client, "back"); let second = receive(server, 10); sleep_ms(80); second };
@@ -1200,6 +1168,52 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 "#
         ),
         "1500; 0; abcde; fghijkl; mnop; 123; 456; /a; abcdefghi; back; again; true; other; end; 0",
+    );
+}
+
+/// A read of a record that is not complete gives its bytes back. They belong to the next
+/// read of the connection, whatever reads it, and never to another connection.
+#[test]
+fn bytes_of_half_a_record_reach_the_next_read() {
+    assert_net_output(
+        &format!(
+            "{FORGOTTEN}{}",
+            r#"
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    write(client, "abcdefg");
+    println_str(exact(server, 10, 50));
+    println_str(read(server, 2));
+    println_str(text(receive(server, 3)));
+    println_str(match tcp_stream_recv(server, 100, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) });
+
+    // They are not the answer of a TLS server.
+    write(client, "rest");
+    println_str(exact(server, 10, 50));
+    println_str(match tls_connect(server, "localhost", default_tls_config()) {
+        Ok(_) => "wrong", Err(ProtocolError) => "protocol error", Err(_) => "other error",
+    });
+
+    // Bytes that nobody reads end with their connection.
+    for n in 0..3 {
+        let from = stream(address(l));
+        let to = accepted(l);
+        write(from, f"lost {n}");
+        println_str(exact(to, 10, 50));
+        let _ = tcp_close(to);
+        let own = stream(address(l));
+        let next = accepted(l);
+        write(own, "own");
+        println_str(read(next, 100));
+    };
+    let _end = async_shutdown();
+    0
+}
+"#
+        ),
+        "timeout; ab; cde; fg; timeout; protocol error; timeout; own; timeout; own; timeout; own",
     );
 }
 
@@ -1279,7 +1293,7 @@ fn main() -> Int effects { io, net, concurrency, time, panic } capabilities { io
 }
 
 #[test]
-fn there_is_no_fixed_number_of_sockets_processes_and_routers() {
+fn there_is_no_fixed_number_of_sockets_and_processes() {
     assert_net_output(
         r#"
 fn after_each_other(sockets: Int, connections: Int, children: Int) -> () effects { io, net, proc, env } capabilities { io, net, proc, env } {
@@ -1288,8 +1302,7 @@ fn after_each_other(sockets: Int, connections: Int, children: Int) -> () effects
     while n < sockets {
         let l = listener();
         let u = udp();
-        let r = routes();
-        good = good + one(l.id() > 0 && u.id() > 0 && finds(r) == 7);
+        good = good + one(l.id() > 0 && u.id() > 0);
         n = n + 1;
     };
     print_int(good);
@@ -1312,17 +1325,14 @@ fn after_each_other(sockets: Int, connections: Int, children: Int) -> () effects
 fn at_the_same_time(sockets: Int, connections: Int, children: Int) -> () effects { io, net, proc, env } capabilities { io, net, proc, env } {
     let mut listeners: Vec[TcpListener] = vec.new_vec();
     let mut udps: Vec[UdpSocket] = vec.new_vec();
-    let mut routers: Vec[Router] = vec.new_vec();
     let mut good = 0;
     let mut n = 0;
     while n < sockets {
         let l = listener();
         let u = udp();
-        let r = routes();
-        good = good + one(l.id() > 0 && u.id() > 0 && finds(r) == 7);
+        good = good + one(l.id() > 0 && u.id() > 0);
         listeners = vec.push(listeners, l);
         udps = vec.push(udps, u);
-        routers = vec.push(routers, r);
         n = n + 1;
     };
     print_int(good);
@@ -2693,7 +2703,6 @@ fn holds_all(begun: Sender[Int], input: Receiver[Int]) -> Int effects { net, pro
     let server = accepted(l);
     let socket = udp();
     let process = child("exit 0");
-    let paths = routes();
     let lock = new_mutex(1);
     let table = new_rwlock(1);
     let shared = arc_new(1);
@@ -2716,7 +2725,7 @@ fn main() -> Int effects { net, proc, env, concurrency } capabilities { net, pro
         reported_handles(dir.path(), source),
         serde_json::json!({
             "Arc": 1, "AsyncOp": 1, "AtomicBool": 1, "AtomicInt": 1, "Channel": 2, "Mutex": 1, "ProcHandle": 1,
-            "Router": 1, "RwLock": 1, "Scope": 1, "Task": 1, "TcpListener": 1, "TcpStream": 2,
+            "RwLock": 1, "Scope": 1, "Task": 1, "TcpListener": 1, "TcpStream": 2,
             "ThreadLocal": 1, "UdpSocket": 1,
         })
     );

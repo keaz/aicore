@@ -19,8 +19,8 @@ COPY_AIC = export AIC_STD_ROOT="$(CURDIR)/std"; \
 
 # Names of the tests in `execution_tests` whose programs start threads.
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
-	exec_fs_task exec_http exec_let_underscore exec_net exec_place_assignment_in_async \
-	exec_pool exec_prod_t1 exec_router exec_runtime exec_stale exec_tasks exec_tls
+	exec_fs_task exec_let_underscore exec_net exec_place_assignment_in_async \
+	exec_pool exec_prod_t1 exec_runtime exec_stale exec_tasks exec_tls
 
 .DEFAULT_GOAL := help
 
@@ -42,7 +42,7 @@ help:
 	@echo "  make test-std-and-cli Run the tests of std modules and of single commands"
 	@echo "  make test-e7       Run E7 CLI + LSP integration tests"
 	@echo "  make test-e8       Run E8 verification/fuzz/diff/matrix/perf tests"
-	@echo "  make test-e8-rest-runtime-soak Run deterministic REST runtime parse/router/json/async soak gate"
+	@echo "  make test-e8-rest-runtime-soak Run deterministic runtime parse/json/async soak gate"
 	@echo "  make test-e8-concurrency-stress Run deterministic concurrency stress/replay gate"
 	@echo "  make test-e8-nightly-fuzz Run long-running E8 fuzz stress tests"
 	@echo "  make test-e9       Run E9 release/security operations tests"
@@ -72,7 +72,7 @@ help:
 	@echo "  make examples-tsan-check Run every example that uses threads with ThreadSanitizer"
 	@echo "  make memory-fuzz   Run random memory programs with a fixed seed"
 	@echo "  make memory-fuzz-nightly Run MEMORY_FUZZ_COUNT (100000) random memory programs"
-	@echo "  make memory-soak   Send 100,000 requests to an HTTP server and compare its memory"
+	@echo "  make memory-soak   Send 100,000 requests to a server and compare its memory"
 	@echo "  make memory-soak-nightly The same with MEMORY_SOAK_REQUESTS (1000000) requests"
 	@echo "  make memory-speed  Compare the speed of the memory programs with the baseline (macOS)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
@@ -172,8 +172,6 @@ STD_AND_CLI_TESTS := \
 	ffi_string_return_interop_tests \
 	fixed_width_primitives_tests \
 	installed_std_tests \
-	http_server_streaming_execution_tests \
-	http_server_streaming_unit_tests \
 	impact_tests \
 	internal_names_tests \
 	skeleton_tests \

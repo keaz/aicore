@@ -247,11 +247,6 @@ const RUNS_CODE: &[&str] = &[
     "env_set_args",
     "handle_detach",
     "handle_release",
-    "http_server_async_read_request",
-    "http_server_async_write_response",
-    "http_server_read_request",
-    "http_server_write_response",
-    "router_match",
     "run_program",
 ];
 
@@ -264,9 +259,7 @@ const RUNS_OPERANDS: &[&str] = &[
     "map_close",
     "map_contains",
     "map_get",
-    "map_get_string",
     "map_insert",
-    "map_insert_string",
     "map_items",
     "map_remove",
     "release",

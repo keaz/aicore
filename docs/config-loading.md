@@ -12,7 +12,7 @@ This document defines the contract for loading application configuration from JS
 - `std.map` for deterministic key/value storage
 
 It targets a common workflow: load base config from file, then apply env overrides.
-It is intentionally separate from the network/runtime surface (`std.http_server`, `std.router`) and does not perform any fake network IO.
+It does not use the network.
 
 ## Types
 

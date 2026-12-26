@@ -2,40 +2,35 @@ import std.bytes;
 import std.concurrent;
 import std.io;
 import std.net;
-import std.router;
 import std.string;
 import std.vec;
 
 // Nothing in this program closes a socket. A `TcpListener`, `TcpStream`,
-// `UdpSocket`, `TlsStream`, `ProcHandle` or `Router` has one owner, and the end
-// of the owner closes it, also when `?` returns early.
+// `UdpSocket`, `TlsStream` or `ProcHandle` has one owner, and the end of the
+// owner closes it, also when `?` returns early.
 
-struct Server { listener: TcpListener, routes: Router }
+struct Server { listener: TcpListener, greeting: String }
 
-fn start() -> Result[Server, NetError] effects { net } capabilities { net } {
+fn start(greeting: String) -> Result[Server, NetError] effects { net } capabilities { net } {
     let listener = tcp_listen("127.0.0.1:0")?;
-    let Ok(routes) = new_router() else { return Err(Io()); };
-    match add_route(routes, "GET", "/hello/:name", 200) {
-        Ok(_) => Ok(Server { listener: listener, routes: routes }),
-        Err(_) => Err(InvalidInput()), // closes the router and the listener
-    }
+    if string.is_empty(greeting) {
+        return Err(InvalidInput()); // closes the listener
+    };
+    Ok(Server { listener: listener, greeting: greeting })
 }
 
 // The closure of a task owns its stream, so the end of the task closes it.
-fn answer(stream: TcpStream, status: Int) -> Int effects { net } capabilities { net } {
-    match tcp_send(stream, bytes.from_string(f"{status}")) { Ok(n) => n, Err(_) => 0 }
+fn answer(stream: TcpStream, text: String) -> Int effects { net } capabilities { net } {
+    match tcp_send(stream, bytes.from_string(text)) { Ok(n) => n, Err(_) => 0 }
 }
 
 fn serve(server: Server, requests: Int) -> Result[Int, NetError] effects { net, concurrency } capabilities { net, concurrency } {
     let mut tasks: Vec[Task[Int]] = vec.new_vec();
     for _ in 0..requests {
         let stream = tcp_accept(server.listener, 5000)?;
-        let path = bytes.to_string_lossy(tcp_recv(stream, 100, 5000)?);
-        let status = match match_route(server.routes, "GET", path) {
-            Ok(found) => match found { Some(route) => route.route_id, None => 404 },
-            Err(_) => 500,
-        };
-        match try_spawn(|| -> Int { answer(stream, status) }) {
+        let name = bytes.to_string_lossy(tcp_recv(stream, 100, 5000)?);
+        let text = f"{server.greeting} {name}";
+        match try_spawn(|| -> Int { answer(stream, text) }) {
             Ok(task) => { tasks = vec.push(tasks, task); },
             Err(_) => (),
         };
@@ -48,9 +43,9 @@ fn serve(server: Server, requests: Int) -> Result[Int, NetError] effects { net, 
 }
 
 // Reads until the server closes the connection, which is the end of its owner.
-fn ask(addr: String, path: String) -> Result[String, NetError] effects { net } capabilities { net } {
+fn ask(addr: String, name: String) -> Result[String, NetError] effects { net } capabilities { net } {
     let stream = tcp_connect(addr, 5000)?;
-    let _sent = tcp_send(stream, bytes.from_string(path))?;
+    let _sent = tcp_send(stream, bytes.from_string(name))?;
     let mut text = "";
     loop {
         match tcp_recv(stream, 100, 5000) {
@@ -62,17 +57,17 @@ fn ask(addr: String, path: String) -> Result[String, NetError] effects { net } c
 }
 
 fn run() -> Result[String, NetError] effects { net, concurrency } capabilities { net, concurrency } {
-    let server = start()?;
+    let server = start("hello")?;
     let addr = tcp_local_addr(server.listener)?;
     let Ok(serving) = try_spawn(|| -> Result[Int, NetError] { serve(server, 2) }) else {
         return Err(Io());
     };
-    let first = ask(addr, "/hello/ada")?;
-    let second = ask(addr, "/bye")?;
+    let first = ask(addr, "ada")?;
+    let second = ask(addr, "bob")?;
     let sent = match join_value(serving) { Ok(result) => result?, Err(_) => 0 };
     // The task owned the server, so its listener is closed now.
     let open = match tcp_connect(addr, 1000) { Ok(_) => "open", Err(_) => "closed" };
-    Ok(f"{first} {second} {sent} {open}")
+    Ok(f"{first}, {second}, {sent}, {open}")
 }
 
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {

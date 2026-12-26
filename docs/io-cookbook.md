@@ -211,52 +211,49 @@ Current runtime caveats to account for:
 - Windows `std.proc`: `spawn`, `run`, `run_with`, `run_timeout`, `pipe`, and `pipe_chain` can surface `ProcError::Io`; `wait`, `kill`, and `is_running` can surface `ProcError::UnknownProcess`.
 - Windows `std.signal`: unsupported and returns `SignalError::UnsupportedPlatform`.
 
-## 10. HTTP Server and Router Validation
+## 10. A Server That Goes On After a Panic
 
-Use `std.http_server` for synchronous request/response shaping and `std.router` for deterministic route matching; pair them with `std.config` when request-driven startup config must be loaded before accepting traffic.
-
-```aic
-import std.http_server;
-import std.router;
-import std.config;
-
-fn ready() -> Int effects { net, fs, env } capabilities { net, fs, env } {
-    let cfg = load_env_prefix("APP_");
-    let _cfg = cfg;
-    let router0 = match new_router() {
-        Ok(value) => value,
-        Err(_) => return 0,
-    };
-    let router1 = match add(router0, "GET", "/health", 1) {
-        Ok(value) => value,
-        Err(_) => return 0,
-    };
-    let response = text_response(200, "ready");
-    let _router = router1;
-    let _response = response;
-    1
-}
-```
-
-`serve_requests` answers all requests of one connection. A handler that panics gives its client status 500, and the server goes on. A client that keeps its connection open without a request holds the loop below for up to `timeout_ms` (5 seconds here). Give each connection to a task when clients do that.
+Give each connection to a task, and run the work for a request in `panic.catch`. Then a slow client does not stop the others, and a request that panics does not end the server. For HTTP, use the package [`http`](https://github.com/keaz/aicore-http), which does both.
 
 ```aic
-import std.http_server;
+import std.bytes;
+import std.concurrent;
 import std.net;
+import std.panic;
 
-fn serve(listener: TcpListener) -> Int effects { net } capabilities { net } {
+fn answer(request: Bytes) -> Bytes {
+    bytes.concat(bytes.from_string("got "), request)
+}
+
+fn talk(stream: TcpStream) -> Int effects { net } capabilities { net } {
     let mut answered = 0;
-    loop {
-        let Ok(connection) = accept(listener, 60000) else { return answered; };
-        match serve_requests(connection, 65536, 5000, |request| -> ResponseView { text_response(200, request.path) }) {
-            Ok(count) => { answered = answered + count; },
-            Err(_) => (),
+    while let Ok(request) = tcp_recv(stream, 4096, 5000) {
+        let Ok(text) = panic.catch(|| -> Bytes {
+            answer(request)
+        }) else {
+            break;
         };
-    }
+        let Ok(_) = tcp_send_timeout(stream, text, 5000) else {
+            break;
+        };
+        answered = answered + 1;
+    };
+    answered
+}
+
+fn serve(listener: TcpListener) -> ()
+    effects { concurrency, net }
+    capabilities { concurrency, net }
+{
+    while let Ok(stream) = tcp_accept(listener, 60000) {
+        let _task = try_spawn(|| -> Int {
+            talk(stream)
+        });
+    };
 }
 ```
 
-Reference: `examples/io/http_server_panic.aic`, `examples/io/http_router.aic` and `examples/io/config_loading.aic`.
+Reference: `examples/core/catch_panic.aic` and `examples/io/sockets_close_themselves.aic`.
 
 ## 11. TLS Client Handshake + Typed Fallback
 

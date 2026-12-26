@@ -296,7 +296,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Structs, enums, traits, `impl` heads and `type` aliases have none (`E2019`). A field has fixed effects, or the type parameter of the struct is the whole function type: `Holder[Fn() -> Int effects { db }]`.
 - A function with an effect variable cannot be a value (`E1282`), as a generic one cannot. Wrap the call in a closure.
 
-`std` uses effect variables where it takes a function: `Option`, `Result`, `std.vec`, `std.retry`, `std.concurrent`, `std.pool` and `std.http_server`. A task, a pool or a server runs its closure later and in another thread. The effects count for the function that hands the closure over. `panic.catch`, the functions that start a task and the HTTP server take the effect `panic` away, because no panic leaves them: `body: Fn() -> T effects { panic, E }` with `effects { E }` for the function.
+`std` uses effect variables where it takes a function: `Option`, `Result`, `std.vec`, `std.retry`, `std.concurrent` and `std.pool`. A task or a pool runs its closure later and in another thread. The effects count for the function that hands the closure over. `panic.catch` and the functions that start a task take the effect `panic` away, because no panic leaves them: `body: Fn() -> T effects { panic, E }` with `effects { E }` for the function.
 
 `iter.map` and `iter.filter` of `std.iterator` take pure closures only: the iterator that they return keeps the closure in a field, and a field has no effect variable. Use a `for` loop.
 
@@ -334,7 +334,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - It is no capability, and a program cannot declare an effect of its own with this name (`E2022`).
 - `panic.catch` takes closures with `change` for a captured map. A captured `RefMut` stays `E1340` there.
 
-A function without effects can still move the position of a `ByteBuffer` or add a route to a `Router` of its caller. The signature shows neither, see [What the rule does not cover](./memory.md#changes-of-a-map-or-set-of-the-caller).
+A function without effects can still move the position of a `ByteBuffer` of its caller. The signature does not show it, see [What the rule does not cover](./memory.md#changes-of-a-map-or-set-of-the-caller).
 
 ## Effects of `drop` methods
 

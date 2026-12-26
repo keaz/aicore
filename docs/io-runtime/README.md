@@ -19,8 +19,6 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 | `std.retry` | `time`, `rand` | retry/backoff policy and timeout wrappers | `RetryResult[T]` and timeout `Result[T, String]` |
 | `std.concurrent` | `concurrency` | tasks, structured group/select/timeout helpers, generic `Sender[T]/Receiver[T]` channels, legacy int channel compatibility, int mutex | `ConcurrencyError`, `ChannelError` |
 | `std.pool` | `concurrency` | generic resource pooling with health checks, idle/lifetime recycling, lifecycle stats | `PoolError` |
-| `std.http_server` | `net` | synchronous request/response server APIs, a request loop that goes on after a panic, text/json response helpers | `ServerError` |
-| `std.router` | none | deterministic route registration and matching | `RouterError` |
 | `std.config` | `fs`, `env` | file/env config composition for startup loading | `ConfigError` |
 
 ## Effect Boundaries
@@ -32,11 +30,11 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 ## External Client Libraries
 
 - Core runtime modules stay protocol-agnostic and expose generic transport/binary primitives.
-- Protocol implementations (PostgreSQL/Kafka/Redis/etc.) should be built as external libraries on top of these primitives.
+- Protocol implementations (HTTP, PostgreSQL, Kafka, Redis and others) are packages, built as external libraries on top of these primitives.
 
 ## Resource Lifecycle (RAII Subset)
 
-- Compiler-managed resources (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `Router`, `ByteBuffer`, `IntChannel`, `IntMutex`, `IntRwLock`, `Arc[T]`) have one owner, which closes them once: a local, or the value that contains them (a field, `Option`, `Result`, `Vec`, closure, async frame, ...). Locals are cleaned up in reverse lexical order.
+- Compiler-managed resources (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `ByteBuffer`, `IntChannel`, `IntMutex`, `IntRwLock`, `Arc[T]`) have one owner, which closes them once: a local, or the value that contains them (a field, `Option`, `Result`, `Vec`, closure, async frame, ...). Locals are cleaned up in reverse lexical order.
 - Cleanup also runs on early-exit control flow (`return`, `break`, `continue`, and `?` error propagation).
 - A value that holds such a resource moves to its new owner through `let`, assignment, calls that take it over, fields, containers, captures and `return`. The old owner no longer closes it, and using it is `E1277`. See [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles).
 - `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` can have many copies, and the last one closes the object. A task without a `Task` runs to its end.
@@ -56,7 +54,6 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 - Supported OpenSSL versions are 3.x and 4.x (found through `pkg-config openssl`). Host name verification matches `subjectAltName` DNS entries only, never the subject CN, on both versions. See `docs/std-api/tls.md` ("OpenSSL" and "The Name of the Server").
 - On supported TLS builds, async pressure snapshots report occupied-slot depth and configured slot limit rather than a separate reactor queue.
 - Windows and other non-Linux/macOS targets: `std.signal` returns `SignalError::UnsupportedPlatform`.
-- `std.http_server` and `std.router` are synchronous control-plane APIs and are exercised through the current REST examples rather than network mocks.
 
 ### Windows `std.net` Service-Library Contract
 
@@ -68,7 +65,6 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 | UDP bind/send/recv/close | Partial | Shared runtime backend exists; not yet covered by Windows CI smoke |
 | DNS lookup/lookup_all/reverse | Partial | Shared runtime backend exists; not yet covered by Windows CI smoke |
 | Socket tuning, peer-address, and shutdown-tuning helpers | Partial | Shared runtime backend exists; unsupported socket-option paths return `NetError::Io`, invalid-handle misuse remains `NetError::InvalidInput`; not yet covered by Windows CI smoke |
-| Native async REST-server execution paths | Partial | Separate from the low-level transport contract; Windows coverage remains narrower than Linux/macOS |
 
 ## Quick-Start Templates
 
@@ -86,28 +82,6 @@ fn main() -> Int effects { io, fs, env } capabilities { io, fs, env } {
     let out_path = join(".", "out.txt");
     let _written = write_text(out_path, "ok");
     print_int(42);
-    0
-}
-```
-
-### HTTP server and router skeleton
-
-```aic
-import std.http_server;
-import std.router;
-
-fn main() -> Int effects { net } capabilities { net } {
-    let router0 = match new_router() {
-        Ok(value) => value,
-        Err(_) => return 1,
-    };
-    let router1 = match add(router0, "GET", "/health", 1) {
-        Ok(value) => value,
-        Err(_) => return 1,
-    };
-    let response = text_response(200, "ok");
-    let _router = router1;
-    let _response = response;
     0
 }
 ```
@@ -133,8 +107,6 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 - RAII scope-exit and early-return cleanup: `examples/io/raii_file_cleanup.aic`
 - `Drop` trait destructor dispatch on scope-exit and `?`: `examples/io/drop_trait_cleanup.aic`
 - CLI file pipeline: `examples/io/cli_file_pipeline.aic`
-- HTTP request/response construction: `examples/io/http_server_hello.aic`
-- Route matching and precedence: `examples/io/http_router.aic`
 - Subprocess orchestration: `examples/io/process_pipeline.aic`
 - Networking TCP loopback: `examples/io/tcp_echo.aic`
 - Async worker-pool loopback: `examples/io/async_net_worker_pool.aic`
@@ -155,8 +127,6 @@ Run all IO examples:
 ```bash
 cargo run --quiet --bin aic -- run examples/io/fs_all_ops.aic
 cargo run --quiet --bin aic -- run examples/io/cli_file_pipeline.aic
-cargo run --quiet --bin aic -- run examples/io/http_server_hello.aic
-cargo run --quiet --bin aic -- run examples/io/http_router.aic
 cargo run --quiet --bin aic -- run examples/io/process_pipeline.aic
 cargo run --quiet --bin aic -- run examples/io/tcp_echo.aic
 cargo run --quiet --bin aic -- run examples/io/async_await_submit_bridge.aic

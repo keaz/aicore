@@ -1,4 +1,3 @@
-import std.http;
 import std.io;
 import std.url;
 
@@ -14,18 +13,6 @@ fn url_code(err: UrlError) -> Int {
     }
 }
 
-fn http_code(err: HttpError) -> Int {
-    match err {
-        InvalidMethod => 1,
-        InvalidStatus => 2,
-        InvalidHeaderName => 3,
-        InvalidHeaderValue => 4,
-        InvalidTarget => 5,
-        InvalidInput => 6,
-        Internal => 7,
-    }
-}
-
 fn main() -> Int effects { io } capabilities { io } {
     let bad_scheme = match parse("1tp://example.com") {
         Ok(_) => 0,
@@ -35,16 +22,12 @@ fn main() -> Int effects { io } capabilities { io } {
         Ok(_) => 0,
         Err(err) => url_code(err),
     };
-    let bad_method = match parse_method("TRACE") {
+    let bad_host = match parse("http:///x") {
         Ok(_) => 0,
-        Err(err) => http_code(err),
-    };
-    let bad_header = match header("Bad Header", "ok") {
-        Ok(_) => 0,
-        Err(err) => http_code(err),
+        Err(err) => url_code(err),
     };
 
-    if bad_scheme == 2 && bad_port == 4 && bad_method == 1 && bad_header == 3 {
+    if bad_scheme == 2 && bad_port == 4 && bad_host == 3 {
         print_int(42);
     } else {
         print_int(0);

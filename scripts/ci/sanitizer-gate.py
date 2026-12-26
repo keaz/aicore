@@ -32,7 +32,7 @@ import example_programs as examples
 
 # What starts threads: tasks, and the workers behind sockets, TLS and async I/O.
 USES_THREADS = re.compile(
-    r"\basync\b|\bawait\b|\bimport\s+std\.(concurrent|http|http_server|net|pool|tls)\b"
+    r"\basync\b|\bawait\b|\bimport\s+std\.(concurrent|net|pool|tls)\b"
 )
 
 REPORT = re.compile(r"^.*(?:ERROR|WARNING|FATAL): (?:Address|Thread)Sanitizer.*$", re.MULTILINE)

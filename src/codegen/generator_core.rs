@@ -467,9 +467,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_map_contains(i8*, i64, i64, i8*)\n");
         text.push_str("declare void @aic_rt_map_remove(i8*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_map_size(i64, i64*)\n");
-        text.push_str("declare void @aic_rt_map_items(i8*, i64, i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_string(i64, i8*, i64, i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_get_string(i64, i8*, i64, i64, i8**, i64*)\n\n");
+        text.push_str("declare void @aic_rt_map_items(i8*, i64, i64, i8**, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_bytes_byte_at(i8*, i64, i64, i64)\n");
         text.push_str("declare void @aic_rt_bytes_from_byte_values(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_bytes_from_u8_values(i8*, i64, i64, i8**, i64*)\n");
@@ -657,33 +655,6 @@ impl<'a> Generator<'a> {
         );
         text.push_str(
             "declare i64 @aic_rt_url_net_addr(i8*, i64, i64, i8*, i64, i64, i64, i8**, i64*)\n\n",
-        );
-        text.push_str("declare i64 @aic_rt_http_parse_method(i8*, i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_http_method_name(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_http_status_reason(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_http_validate_header(i8*, i64, i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_http_validate_target(i8*, i64, i64)\n\n");
-        text.push_str("declare i64 @aic_rt_http_server_listen(i8*, i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_http_server_accept(i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_http_server_wait_request(i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_http_server_persistence(i64, i64*)\n");
-        text.push_str(
-            "declare i64 @aic_rt_http_server_read_request(i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i8**, i64*)\n",
-        );
-        text.push_str(
-            "declare i64 @aic_rt_http_server_async_read_request(i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i8**, i64*)\n",
-        );
-        text.push_str(
-            "declare i64 @aic_rt_http_server_write_response(i64, i64, i64, i8*, i64, i64, i64*)\n",
-        );
-        text.push_str(
-            "declare i64 @aic_rt_http_server_async_write_response(i64, i64, i64, i8*, i64, i64, i64*)\n\n",
-        );
-        text.push_str("declare i64 @aic_rt_router_new(i64*)\n");
-        text.push_str("declare i64 @aic_rt_router_close(i64)\n");
-        text.push_str("declare i64 @aic_rt_router_add(i64, i8*, i64, i64, i8*, i64, i64, i64)\n");
-        text.push_str(
-            "declare i64 @aic_rt_router_match(i64, i8*, i64, i64, i8*, i64, i64, i64*, i64*, i64*)\n\n",
         );
         text.push_str("declare i64 @aic_rt_json_parse(i8*, i64, i64, i8**, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_json_stringify(i8*, i64, i64, i8**, i64*)\n");
@@ -6285,15 +6256,6 @@ impl<'a> Generator<'a> {
             return result;
         }
         if let Some(result) = self.gen_url_builtin_call(builtin_name, args, span, fctx) {
-            return result;
-        }
-        if let Some(result) = self.gen_http_builtin_call(builtin_name, args, span, fctx) {
-            return result;
-        }
-        if let Some(result) = self.gen_http_server_builtin_call(builtin_name, args, span, fctx) {
-            return result;
-        }
-        if let Some(result) = self.gen_router_builtin_call(builtin_name, args, span, fctx) {
             return result;
         }
         if let Some(result) =

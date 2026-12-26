@@ -1,11 +1,12 @@
+import std.bytes;
 import std.concurrent;
-import std.http_server;
 import std.io;
 import std.json;
 import std.map;
 import std.net;
-import std.router;
+import std.panic;
 import std.string;
+import std.time;
 import std.vec;
 
 // The server of the soak test, `scripts/ci/memory-soak.py`. Nothing in it closes
@@ -15,6 +16,10 @@ import std.vec;
 //
 // One request makes its handler panic, see `average`. The client gets status 500,
 // and all other requests go on.
+//
+// The requests look like HTTP, so that the script can use one simple client. The
+// server reads only what the script sends, which has only ASCII characters. Do not
+// use its reader for a real server: HTTP is a package.
 //
 // A thread for each of `WORKERS` serves one connection at a time, for any number
 // of requests. It gets the connections through a channel from `main`.
@@ -27,11 +32,25 @@ const ACCEPT_TIMEOUT_MS: Int = 100;
 // not stay when something killed the script.
 const IDLE_ROUNDS: Int = 3000;
 
+// The log counts the routes by these numbers.
 const ROUTE_ORDER: Int = 1;
 const ROUTE_CUSTOMER: Int = 2;
 const ROUTE_REPORT: Int = 3;
 const ROUTE_STOP: Int = 4;
 const ROUTE_AVERAGE: Int = 5;
+
+// `target` has the parts between the slashes, and `query` the text after `?`.
+struct Request {
+    method: String,
+    target: Vec[String],
+    query: Map[String, String],
+    body: String,
+}
+
+struct Answer {
+    status: Int,
+    text: String,
+}
 
 struct Item {
     name: String,
@@ -152,8 +171,7 @@ fn take_order(shop: Shop, request: Request) -> Result[JsonValue, Failure] effect
     }).map_err(bad_json)
 }
 
-fn show_customer(shop: Shop, params: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
-    let Some(name) = map.get(params, "name") else { return Err(NotFound()); };
+fn show_customer(shop: Shop, name: String) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
     let Ok(orders) = read_orders(shop) else { return Err(Unavailable()); };
     let Some(count) = map.get(orders, name) else { return Err(NotFound()); };
     let Ok(spent) = lock_spent(shop) else { return Err(Unavailable()); };
@@ -168,8 +186,7 @@ fn show_customer(shop: Shop, params: Map[String, String]) -> Result[JsonValue, F
 // What a customer spent for one order. For a customer without orders this is a
 // division by zero. The panic then leaves a function that holds both locks, and a
 // channel with a message that nobody received.
-fn average(shop: Shop, params: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
-    let Some(name) = map.get(params, "name") else { return Err(NotFound()); };
+fn average(shop: Shop, name: String) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
     let Ok(ends) = try_buffered_channel::[Part](1) else { return Err(Unavailable()); };
     let (out, input) = ends;
     let Ok(_) = send(out, Part { number: 1, label: f"average of {name}", values: [1, 2, 3] }) else { return Err(Unavailable()); };
@@ -193,8 +210,8 @@ fn work_on_part(number: Int, size: Int, out: Sender[Part]) -> Int effects { conc
 
 // One task for each part. They send their parts through a channel with room for
 // one, so most of them wait. The loop ends when the last task drops its sender.
-fn report(params: Map[String, String], query: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
-    let Ok(parts) = string.parse_int(map.get(params, "parts").unwrap_or("")) else { return Err(Unavailable()); };
+fn report(count: String, query: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let Ok(parts) = string.parse_int(count) else { return Err(Unavailable()); };
     let Ok(size) = string.parse_int(map.get(query, "size").unwrap_or("10")) else { return Err(Unavailable()); };
     if parts < 1 || parts > 8 || size < 0 || size > 1000 {
         return Err(BadRequest("parts or size out of range"));
@@ -230,56 +247,140 @@ fn report(params: Map[String, String], query: Map[String, String]) -> Result[Jso
     json.object_set(result, "values", json.encode_int(done)).map_err(bad_json)
 }
 
-fn answer(shop: Shop, routes: Router, request: Request) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
-    let Ok(found) = match_route(routes, request.method, request.path) else { return Err(Unavailable()); };
-    let Some(route) = found else { return Err(NotFound()); };
-    let Ok(_) = send(shop.log, f"route {route.route_id}") else { return Err(Unavailable()); };
-    if route.route_id == ROUTE_ORDER {
-        take_order(shop, request)
-    } else if route.route_id == ROUTE_CUSTOMER {
-        show_customer(shop, route.params)
-    } else if route.route_id == ROUTE_REPORT {
-        report(route.params, request.query)
-    } else if route.route_id == ROUTE_AVERAGE {
-        average(shop, route.params)
-    } else {
-        let Ok(_) = send(shop.stop, 1) else { return Err(Unavailable()); };
-        Ok(json.encode_string("stopping"))
+fn note(shop: Shop, route: Int) -> Result[Bool, Failure] effects { concurrency } capabilities { concurrency } {
+    let Ok(_) = send(shop.log, f"route {route}") else { return Err(Unavailable()); };
+    Ok(true)
+}
+
+fn answer(shop: Shop, request: Request) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let place = request.target[0];
+    let name = if request.target.len == 2 { request.target[1] } else { "" };
+    match f"{request.method} {place}" {
+        "POST orders" => {
+            note(shop, ROUTE_ORDER)?;
+            take_order(shop, request)
+        },
+        "GET customers" => {
+            note(shop, ROUTE_CUSTOMER)?;
+            show_customer(shop, name)
+        },
+        "GET reports" => {
+            note(shop, ROUTE_REPORT)?;
+            report(name, request.query)
+        },
+        "GET averages" => {
+            note(shop, ROUTE_AVERAGE)?;
+            average(shop, name)
+        },
+        "POST stop" => {
+            note(shop, ROUTE_STOP)?;
+            let Ok(_) = send(shop.stop, 1) else { return Err(Unavailable()); };
+            Ok(json.encode_string("stopping"))
+        },
+        _ => Err(NotFound()),
     }
 }
 
-fn respond(result: Result[JsonValue, Failure]) -> ResponseView {
+fn respond(result: Result[JsonValue, Failure]) -> Answer {
     match result {
         Ok(value) => match json.stringify(value) {
-            Ok(text) => json_response(200, text),
-            Err(_) => error_response(500, "no text"),
+            Ok(text) => Answer { status: 200, text: text },
+            Err(_) => Answer { status: 500, text: "no text" },
         },
-        Err(BadRequest(reason)) => error_response(400, reason),
-        Err(NotFound) => error_response(404, "not found"),
-        Err(Unavailable) => error_response(503, "unavailable"),
+        Err(BadRequest(reason)) => Answer { status: 400, text: reason },
+        Err(NotFound) => Answer { status: 404, text: "not found" },
+        Err(Unavailable) => Answer { status: 503, text: "unavailable" },
     }
 }
 
-fn make_routes() -> Result[Router, RouterError] {
-    let routes = new_router()?;
-    add_route(routes, "POST", "/orders", ROUTE_ORDER)?;
-    add_route(routes, "GET", "/customers/:name", ROUTE_CUSTOMER)?;
-    add_route(routes, "GET", "/reports/:parts", ROUTE_REPORT)?;
-    add_route(routes, "GET", "/averages/:name", ROUTE_AVERAGE)?;
-    add_route(routes, "POST", "/stop", ROUTE_STOP)?;
-    Ok(routes)
+// The bytes after the end of the last request, and those that come.
+fn read_more(connection: TcpStream, before: String) -> Result[String, NetError] effects { net } {
+    if string.byte_length(before) > MAX_REQUEST_BYTES {
+        return Err(InvalidInput());
+    };
+    let data = tcp_recv(connection, MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS)?;
+    Ok(f"{before}{bytes.to_string_lossy(data)}")
+}
+
+fn parse_query(text: String) -> Map[String, String] {
+    let mut query: Map[String, String] = map.new_map();
+    for pair in string.split(text, "&") {
+        if let Some(sides) = string.split_first(pair, "=") {
+            query = map.insert(query, sides[0], sides[1]);
+        };
+    };
+    query
+}
+
+fn parse_headers(lines: Vec[String]) -> Map[String, String] {
+    let mut headers: Map[String, String] = map.new_map();
+    for line in lines {
+        if let Some(sides) = string.split_first(line, ": ") {
+            headers = map.insert(headers, sides[0], sides[1]);
+        };
+    };
+    headers
+}
+
+// Reads one request. Returns the text after it, too.
+fn read_request(connection: TcpStream, before: String) -> Result[(Request, String), NetError] effects { net } {
+    let mut text = before;
+    let (head, rest) = loop {
+        if let Some(sides) = string.split_first(text, "\r\n\r\n") {
+            break (sides[0], sides[1]);
+        };
+        text = read_more(connection, text)?;
+    };
+    let lines = string.split(head, "\r\n");
+    let words = string.split(lines[0], " ");
+    let headers = parse_headers(lines);
+    let Ok(length) = string.parse_int(map.get(headers, "content-length").unwrap_or("0")) else { return Err(InvalidInput()); };
+    if words.len != 3 || !string.starts_with(words[1], "/") || length < 0 || length > MAX_REQUEST_BYTES {
+        return Err(InvalidInput());
+    };
+    let mut data = rest;
+    while string.byte_length(data) < length {
+        data = read_more(connection, data)?;
+    };
+    let sides = string.split(words[1], "?");
+    let path = string.substring(sides[0], 1, string.byte_length(sides[0]));
+    let request = Request {
+        method: words[0],
+        target: string.split(path, "/"),
+        query: parse_query(if sides.len > 1 { sides[1] } else { "" }),
+        body: string.substring(data, 0, length),
+    };
+    Ok((request, string.substring(data, length, string.byte_length(data))))
+}
+
+fn write_answer(connection: TcpStream, answer: Answer) -> Result[Int, NetError] effects { net } {
+    let length = string.byte_length(answer.text);
+    tcp_send(connection, bytes.from_string(f"HTTP/1.1 {answer.status} -\r\ncontent-length: {length}\r\n\r\n{answer.text}"))
+}
+
+// Answers the requests of one connection, up to a panic or the end of the
+// client. Returns their number.
+fn serve(shop: Shop, connection: TcpStream) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let mut answered = 0;
+    let mut rest = "";
+    while let Ok((request, after)) = read_request(connection, rest) {
+        rest = after;
+        let (result, goes_on) = match panic.catch(|| -> Answer { respond(answer(shop, request)) }) {
+            Ok(good) => (good, true),
+            Err(_) => (Answer { status: 500, text: "" }, false),
+        };
+        let Ok(_) = write_answer(connection, result) else { break; };
+        answered = answered + 1;
+        if !goes_on { break; };
+    };
+    answered
 }
 
 fn work(shop: Shop, connections: Receiver[TcpStream]) -> Int effects { net, concurrency } capabilities { net, concurrency } {
-    let Ok(routes) = make_routes() else { return 0; };
-    let handler = |request: Request| -> ResponseView { respond(answer(shop, routes, request)) };
     let mut answered = 0;
     loop {
         match recv(connections) {
-            Ok(connection) => match serve_requests(connection, MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS, handler) {
-                Ok(count) => { answered = answered + count; },
-                Err(_) => (),
-            },
+            Ok(connection) => { answered = answered + serve(shop, connection); },
             Err(_) => { break; },
         };
     };
@@ -301,7 +402,7 @@ fn keep_log(messages: Receiver[String]) -> Map[String, Int] effects { concurrenc
 fn accept_until_stopped(listener: TcpListener, connections: Sender[TcpStream], stop: Receiver[Int]) -> () effects { net, concurrency } capabilities { net, concurrency } {
     let mut idle = 0;
     while idle < IDLE_ROUNDS {
-        match accept(listener, ACCEPT_TIMEOUT_MS) {
+        match tcp_accept(listener, ACCEPT_TIMEOUT_MS) {
             Ok(connection) => match send(connections, connection) {
                 Ok(_) => { idle = 0; },
                 Err(_) => { break; },
@@ -343,7 +444,7 @@ fn run(listener: TcpListener) -> Result[Map[String, Int], ConcurrencyError] effe
 
 // Prints the address first, and at the end how many requests each route had.
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
-    let Ok(listener) = listen("127.0.0.1:0") else { return 2; };
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else { return 2; };
     let Ok(address) = tcp_local_addr(listener) else { return 2; };
     println_str(address);
     flush_stdout();

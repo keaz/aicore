@@ -48,34 +48,20 @@ This file needs the `http_client` package to be resolved, so it is not a whole p
 ```aic fragment
 module pkg.consume_http_client;
 
-import std.http;
-import std.io;
 import http_client.main;
-
-fn failure() -> Int {
-    1
-}
-
-fn emit_report(method_label: String, status_text: String) -> Int effects { io } capabilities { io } {
-    print_str(method_label);
-    print_str(" ");
-    println_str(status_text);
-    0
-}
+import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
+    let response = http_client.main.ok_response();
     match http_client.main.health_request() {
-        Ok(request) => match http_client.main.ok_response() {
-            Ok(response) => match method_name(request.method) {
-                Ok(method_label) => match status_reason(response.status) {
-                    Ok(status_text) => emit_report(method_label, status_text),
-                    Err(_) => failure(),
-                },
-                Err(_) => failure(),
-            },
-            Err(_) => failure(),
+        Ok(request) => {
+            println_str(f"{request.method} {request.path} {response.status} {response.reason}");
+            0
         },
-        Err(_) => failure(),
+        Err(BadPath(path)) => {
+            println_str(f"not a path: {path}");
+            1
+        },
     }
 }
 ```
@@ -87,11 +73,11 @@ aic run examples/pkg/consume_http_client.aic
 
 Expected output:
 ```text
-GET OK
+GET /health 200 OK
 ```
 
 ## What to remember
 - Imports are explicit and deterministic.
 - Module namespace collisions are diagnostics; keep module paths clear and stable.
 - Tail-segment import aliases are what you call at the use site, so `import app.math;` gives you `math.add(...)`.
-- Package examples should show real module behavior; this one constructs typed `std.http` values without pretending to perform network I/O.
+- Package examples should show real module behavior; this one makes and checks the values of a request and does not pretend to use the network.

@@ -17,7 +17,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 | plain | `Int` and the other numbers, `Bool`, `Char`, structs and tuples of them | always allowed |
 | data | `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and types that contain them | always allowed; the value may get a second owner |
 | counted | `Sender`, `Receiver`, `Mutex`, `RwLock`, `Task`, `AtomicInt`, `AtomicBool`, `ThreadLocal`, `Pool`, `AsyncIntOp`, `AsyncStringOp`, `AsyncFsTextOp`, `AsyncFsBytesOp`, `AsyncFsBoolOp` | always allowed; every copy is the same channel, lock, task or operation, and it ends with the last copy |
-| unique | `Map`, `Set`, `FileHandle`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `Router`, `ByteBuffer`, `Arc`, `Async[T]`, a type with a `drop` method, and every type that contains one of these | `E1277` after it moved |
+| unique | `Map`, `Set`, `FileHandle`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `ByteBuffer`, `Arc`, `Async[T]`, a type with a `drop` method, and every type that contains one of these | `E1277` after it moved |
 
 One unique field makes the whole struct unique.
 
@@ -437,7 +437,7 @@ fn main() -> Int {
 - `aic diag apply-fixes` does not repair `E1378`, because it cannot know the answer. `aic migrate` takes the third way for a whole project of older code.
 - A closure that changes a captured map has the effect `change`. When `E2016` names it, write `f: Fn() -> Int effects { change }`, or `fn run[effect E](f: Fn() -> Int effects { E })`. The function itself declares nothing (`E1379`).
 - In a closure, `&mut` of a captured map is `E1289`. Call a function there that takes the map and returns it.
-- Two objects change without a sign in the signature: the position of a `ByteBuffer`, and the routes of a `Router`.
+- One object changes without a sign in the signature: the position of a `ByteBuffer`.
 
 ## When Code Panics
 

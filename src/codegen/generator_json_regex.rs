@@ -1433,35 +1433,6 @@ impl<'a> Generator<'a> {
         })
     }
 
-    pub(super) fn enum_tag_i32(
-        &mut self,
-        value: &Value,
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<String> {
-        let LType::Enum(_) = value.ty else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "expected enum value while extracting tag",
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        let value_repr = value
-            .repr
-            .clone()
-            .unwrap_or_else(|| default_value(&value.ty));
-        let tag = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, 0",
-            tag,
-            llvm_type(&value.ty),
-            value_repr
-        ));
-        Some(tag)
-    }
-
     pub(super) fn gen_regex_builtin_call(
         &mut self,
         name: &str,
@@ -1933,7 +1904,7 @@ impl<'a> Generator<'a> {
         };
         let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let (_, match_ty, _, _) = self.option_layout_parts(&ok_ty, span)?;
-        let match_value = self.build_http_struct_value(
+        let match_value = self.build_named_struct_value(
             &match_ty,
             "RegexMatch",
             &[
@@ -2746,86 +2717,6 @@ impl<'a> Generator<'a> {
                 (5, "InvalidPath"),
                 (6, "InvalidInput"),
                 (7, "Internal"),
-            ],
-            "Internal",
-            err_code,
-            span,
-            fctx,
-        )
-    }
-
-    pub(super) fn build_http_error_from_code(
-        &mut self,
-        err_ty: &LType,
-        err_code: &str,
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        self.build_error_from_code(
-            err_ty,
-            "HttpError",
-            "http",
-            &[
-                (1, "InvalidMethod"),
-                (2, "InvalidStatus"),
-                (3, "InvalidHeaderName"),
-                (4, "InvalidHeaderValue"),
-                (5, "InvalidTarget"),
-                (6, "InvalidInput"),
-                (7, "Internal"),
-            ],
-            "Internal",
-            err_code,
-            span,
-            fctx,
-        )
-    }
-
-    pub(super) fn build_http_server_error_from_code(
-        &mut self,
-        err_ty: &LType,
-        err_code: &str,
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        self.build_error_from_code(
-            err_ty,
-            "ServerError",
-            "http_server",
-            &[
-                (1, "InvalidRequest"),
-                (2, "InvalidMethod"),
-                (3, "InvalidHeader"),
-                (4, "InvalidTarget"),
-                (5, "Timeout"),
-                (6, "ConnectionClosed"),
-                (7, "BodyTooLarge"),
-                (8, "Net"),
-                (9, "Internal"),
-            ],
-            "Internal",
-            err_code,
-            span,
-            fctx,
-        )
-    }
-
-    pub(super) fn build_router_error_from_code(
-        &mut self,
-        err_ty: &LType,
-        err_code: &str,
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        self.build_error_from_code(
-            err_ty,
-            "RouterError",
-            "router",
-            &[
-                (1, "InvalidPattern"),
-                (2, "InvalidMethod"),
-                (3, "Capacity"),
-                (4, "Internal"),
             ],
             "Internal",
             err_code,

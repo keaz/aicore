@@ -2791,7 +2791,7 @@ void aic_rt_map_items(
     *out_count = (int64_t)slot->len;
 }
 
-/* `Map[String, String]`, which the HTTP functions build and read. */
+/* `Map[String, String]`. All programs share this type. */
 
 static void aic_rt_map_text_retain(void* slot) {
     aic_rt_retain((void*)(uintptr_t)((AicString*)slot)->ptr);
@@ -2827,50 +2827,6 @@ const AicRtMapType aic_rt_map_strings = {
     NULL,
     NULL,
 };
-
-static const AicMapEntryString* aic_rt_map_string_entry(const AicMapSlot* slot, uint32_t i) {
-    return (const AicMapEntryString*)(const void*)aic_rt_map_key_at(slot, i);
-}
-
-/* Inserts copies of the two texts. */
-int64_t aic_rt_map_insert_string(
-    int64_t handle,
-    const char* key_ptr,
-    int64_t key_len,
-    int64_t key_cap,
-    const char* value_ptr,
-    int64_t value_len,
-    int64_t value_cap
-) {
-    (void)key_cap;
-    (void)value_cap;
-    if (key_len < 0 || value_len < 0 || (key_len > 0 && key_ptr == NULL) ||
-        (value_len > 0 && value_ptr == NULL)) {
-        return 1;
-    }
-    AicString key = {aic_rt_copy_bytes(key_ptr, (size_t)key_len), key_len, key_len};
-    AicString value = {aic_rt_copy_bytes(value_ptr, (size_t)value_len), value_len, value_len};
-    int64_t hash = aic_rt_map_text_hash(key.ptr, key.len);
-    aic_rt_map_insert(&aic_rt_map_strings, handle, hash, &key, &value);
-    return 0;
-}
-
-int64_t aic_rt_map_get_string(
-    int64_t handle,
-    const char* key_ptr,
-    int64_t key_len,
-    int64_t key_cap,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AicString key = {key_ptr, key_len, key_cap};
-    AicString value;
-    int64_t hash = aic_rt_map_text_hash(key_ptr, key_len);
-    int64_t found = aic_rt_map_get(&aic_rt_map_strings, handle, hash, &key, &value);
-    *out_ptr = (char*)(uintptr_t)value.ptr;
-    *out_len = value.len;
-    return found;
-}
 
 static void aic_rt_buffer_leave(AicBufferSlot** slot) {
     if (*slot != NULL) {

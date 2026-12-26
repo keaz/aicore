@@ -144,14 +144,6 @@ const BORROWING: &[&str] = &[
     "aic_fs_walk_dir_intrinsic",
     "aic_fs_write_bytes_intrinsic",
     "aic_fs_write_text_intrinsic",
-    "aic_http_method_name_intrinsic",
-    "aic_http_parse_method_intrinsic",
-    "aic_http_server_async_write_response_intrinsic",
-    "aic_http_server_header_intrinsic",
-    "aic_http_server_listen_intrinsic",
-    "aic_http_server_write_response_intrinsic",
-    "aic_http_validate_header_intrinsic",
-    "aic_http_validate_target_intrinsic",
     "aic_io_eprint_str_intrinsic",
     "aic_io_file_read_line_intrinsic",
     "aic_io_file_write_str_intrinsic",
@@ -231,8 +223,6 @@ const BORROWING: &[&str] = &[
     "aic_regex_find_intrinsic",
     "aic_regex_is_match_intrinsic",
     "aic_regex_replace_intrinsic",
-    "aic_router_add_intrinsic",
-    "aic_router_match_intrinsic",
     "aic_string_byte_substring_intrinsic",
     "aic_string_bytes_to_string_lossy_intrinsic",
     "aic_string_char_at_intrinsic",
@@ -282,7 +272,7 @@ const BORROWING: &[&str] = &[
 
 /// The types of `std` whose values can get other contents in a function that has them as
 /// a parameter, so that `E1378` is about them. A `Set` is a struct with a map in it.
-/// `ByteBuffer` and `Router` have the same property and are left out so far.
+/// `ByteBuffer` has the same property and is left out so far.
 pub(super) const CHANGING_TYPES: &[&str] = &["Map"];
 
 /// The intrinsics that change the value of one of the [`CHANGING_TYPES`] in their first
@@ -341,14 +331,8 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_regex_compile_intrinsic" => (&[0], &[], &[]),
         "aic_conc_tl_set_intrinsic"
         | "aic_conc_scope_spawn_fn_intrinsic"
-        | "aic_conc_spawn_fn_named_intrinsic"
-        | "aic_http_server_json_response_intrinsic"
-        | "aic_http_server_text_response_intrinsic" => (&[1], &[], &[]),
-        "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" | "aic_http_header_intrinsic" => {
-            (&[0, 1], &[], &[])
-        }
-        "aic_http_response_intrinsic" => (&[1, 2], &[], &[]),
-        "aic_http_request_intrinsic" => (&[0, 1, 2, 3], &[], &[]),
+        | "aic_conc_spawn_fn_named_intrinsic" => (&[1], &[], &[]),
+        "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
         "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),
         "aic_map_insert_intrinsic" => (&[1, 2], &[0], &[]),
         "aic_map_clear_intrinsic" | "aic_map_remove_intrinsic" => (&[], &[0], &[]),

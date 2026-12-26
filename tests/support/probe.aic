@@ -10,7 +10,6 @@ import std.fs;
 import std.map;
 import std.net;
 import std.proc;
-import std.router;
 import std.set;
 import std.tls;
 
@@ -82,19 +81,6 @@ impl Named[ProcHandle] {
     }
     fn second(self: ProcHandle) -> ProcHandle {
         ProcHandle {handle: self.handle}
-    }
-}
-
-fn router_of(id: Int) -> Router {
-    Router {handle: id}
-}
-
-impl Named[Router] {
-    fn id(self: Router) -> Int {
-        self.handle
-    }
-    fn second(self: Router) -> Router {
-        Router {handle: self.handle}
     }
 }
 
