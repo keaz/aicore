@@ -534,7 +534,7 @@ Sunset policy:
     - `Closed`: channel closed/invalid payload path.
   - `select_any(receivers, timeout_ms)` supports fan-in for `N` same-typed receivers and returns `(receiver_index, value)` (`effects { concurrency, env }`).
   - `select_any_u32(receivers, timeout_ms)` is the phase-1 fixed-width wrapper that returns `ConcurrencyIndexU32` indices.
-  - `select_any` probes receivers in rotating order and uses bounded 1ms waits to avoid fixed-index starvation.
+  - `select_any` tries the receivers in turn, so a full channel does not hide the others. It waits for the whole time limit as long as one channel is open, and returns `Closed` when all are closed and empty.
 - Fixed-width phase-1 wrappers:
   - `*_u32` capacity wrappers migrate non-negative queue/capacity arguments to `ConcurrencyCapacityU32`.
   - `select_first_u32` / `select_recv_int_u32` / `select_any_u32` migrate selection indices to `ConcurrencyIndexU32`.
