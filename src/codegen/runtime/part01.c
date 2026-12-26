@@ -8520,25 +8520,6 @@ static int aic_rt_crypto_hex_value(char ch) {
     return -1;
 }
 
-static int aic_rt_crypto_b64_value(unsigned char ch) {
-    if (ch >= 'A' && ch <= 'Z') {
-        return (int)(ch - 'A');
-    }
-    if (ch >= 'a' && ch <= 'z') {
-        return (int)(ch - 'a') + 26;
-    }
-    if (ch >= '0' && ch <= '9') {
-        return (int)(ch - '0') + 52;
-    }
-    if (ch == '+') {
-        return 62;
-    }
-    if (ch == '/') {
-        return 63;
-    }
-    return -1;
-}
-
 /* MD5 (RFC 1321) and SHA-256 (FIPS 180-4), written from the text of the standards. */
 
 /* Both hashes read the message in blocks of 64 bytes. The number of bytes that
@@ -9308,6 +9289,96 @@ int64_t aic_rt_crypto_hex_decode(
     return 0;
 }
 
+// Base64 as in RFC 4648, section 4: the standard alphabet, with padding.
+// 3 bytes are 24 bits, and 24 bits are 4 digits of 6 bits each.
+
+static const char aic_rt_base64_digits[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+// Set in each entry of the table below that belongs to a digit.
+#define AIC_RT_BASE64_IS_DIGIT 64u
+
+// For a digit: its value + 64. For each other byte, also for '=': 0.
+static const unsigned char aic_rt_base64_value_of_digit[256] = {
+    ['A'] = 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76,
+    ['N'] = 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+    ['a'] = 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102,
+    ['n'] = 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+    ['0'] = 116, 117, 118, 119, 120, 121, 122, 123, 124, 125,
+    ['+'] = 126,
+    ['/'] = 127,
+};
+
+// 3 bytes to 4 digits.
+static void aic_rt_base64_encode_group(const unsigned char* data, char* text) {
+    uint32_t group = ((uint32_t)data[0] << 16) | ((uint32_t)data[1] << 8) | (uint32_t)data[2];
+    text[0] = aic_rt_base64_digits[group >> 18];
+    text[1] = aic_rt_base64_digits[(group >> 12) & 63u];
+    text[2] = aic_rt_base64_digits[(group >> 6) & 63u];
+    text[3] = aic_rt_base64_digits[group & 63u];
+}
+
+// The last 1 or 2 bytes to 2 or 3 digits, filled up with '='.
+static void aic_rt_base64_encode_short_group(
+    const unsigned char* data,
+    int64_t count,
+    char* text
+) {
+    uint32_t group = (uint32_t)data[0] << 16;
+    if (count == 2) {
+        group |= (uint32_t)data[1] << 8;
+    }
+    text[0] = aic_rt_base64_digits[group >> 18];
+    text[1] = aic_rt_base64_digits[(group >> 12) & 63u];
+    text[2] = '=';
+    if (count == 2) {
+        text[2] = aic_rt_base64_digits[(group >> 6) & 63u];
+    }
+    text[3] = '=';
+}
+
+// 4 digits to 3 bytes. 0 when one of them is not a digit.
+static int aic_rt_base64_decode_group(const unsigned char* text, unsigned char* data) {
+    uint32_t first = aic_rt_base64_value_of_digit[text[0]];
+    uint32_t second = aic_rt_base64_value_of_digit[text[1]];
+    uint32_t third = aic_rt_base64_value_of_digit[text[2]];
+    uint32_t fourth = aic_rt_base64_value_of_digit[text[3]];
+    if ((first & second & third & fourth & AIC_RT_BASE64_IS_DIGIT) == 0) {
+        return 0;
+    }
+    uint32_t group =
+        ((first & 63u) << 18) | ((second & 63u) << 12) | ((third & 63u) << 6) | (fourth & 63u);
+    data[0] = (unsigned char)(group >> 16);
+    data[1] = (unsigned char)((group >> 8) & 255u);
+    data[2] = (unsigned char)(group & 255u);
+    return 1;
+}
+
+// The 2 or 3 digits before the padding to 1 or 2 bytes. 0 when one of them is not a
+// digit. 2 digits have 4 unused bits, and 3 digits have 2. They may be set, and are
+// ignored on purpose: "QR==" gives the same byte as "QQ==".
+static int aic_rt_base64_decode_short_group(
+    const unsigned char* text,
+    int64_t digit_count,
+    unsigned char* data
+) {
+    uint32_t group = 0;
+    for (int64_t i = 0; i < digit_count; i++) {
+        uint32_t value = aic_rt_base64_value_of_digit[text[i]];
+        if (value == 0) {
+            return 0;
+        }
+        group = (group << 6) | (value & 63u);
+    }
+    if (digit_count == 2) {
+        data[0] = (unsigned char)(group >> 4);
+    } else {
+        data[0] = (unsigned char)(group >> 10);
+        data[1] = (unsigned char)((group >> 2) & 255u);
+    }
+    return 1;
+}
+
 void aic_rt_crypto_base64_encode(
     const char* data_ptr,
     int64_t data_len,
@@ -9315,8 +9386,6 @@ void aic_rt_crypto_base64_encode(
     char** out_ptr,
     int64_t* out_len
 ) {
-    static const char table[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     (void)data_cap;
     aic_rt_crypto_set_empty(out_ptr, out_len);
     if (out_ptr == NULL || out_len == NULL) {
@@ -9325,37 +9394,32 @@ void aic_rt_crypto_base64_encode(
     if (data_len < 0 || (data_len > 0 && data_ptr == NULL)) {
         return;
     }
-    size_t len = (size_t)data_len;
-    size_t out_n = ((len + 2) / 3) * 4;
-    if (out_n > (size_t)INT64_MAX) {
+    int64_t full_groups = data_len / 3;
+    int64_t rest = data_len % 3;
+    int64_t all_groups = full_groups + (rest > 0 ? 1 : 0);
+    if (all_groups > INT64_MAX / 4) {
         return;
     }
-    char* out = (char*)malloc(out_n + 1);
-    size_t i = 0;
-    size_t j = 0;
-    while (i < len) {
-        uint32_t octet_a = i < len ? (unsigned char)data_ptr[i++] : 0;
-        uint32_t octet_b = i < len ? (unsigned char)data_ptr[i++] : 0;
-        uint32_t octet_c = i < len ? (unsigned char)data_ptr[i++] : 0;
-        uint32_t triple = (octet_a << 16) | (octet_b << 8) | octet_c;
+    int64_t text_len = all_groups * 4;
+    // The NUL needs one more byte. This matters where size_t has 32 bits.
+    if ((uint64_t)text_len >= SIZE_MAX) {
+        return;
+    }
 
-        out[j++] = table[(triple >> 18) & 0x3F];
-        out[j++] = table[(triple >> 12) & 0x3F];
-        out[j++] = table[(triple >> 6) & 0x3F];
-        out[j++] = table[triple & 0x3F];
+    const unsigned char* data = (const unsigned char*)data_ptr;
+    char* text = (char*)malloc((size_t)text_len + 1);
+    for (int64_t i = 0; i < full_groups; i++) {
+        aic_rt_base64_encode_group(&data[i * 3], &text[i * 4]);
     }
-    size_t mod = len % 3;
-    if (mod > 0) {
-        out[out_n - 1] = '=';
-        if (mod == 1) {
-            out[out_n - 2] = '=';
-        }
+    if (rest > 0) {
+        aic_rt_base64_encode_short_group(&data[full_groups * 3], rest, &text[full_groups * 4]);
     }
-    out[out_n] = '\0';
-    *out_ptr = out;
-    *out_len = (int64_t)out_n;
+    text[text_len] = '\0';
+    *out_ptr = text;
+    *out_len = text_len;
 }
 
+// Returns 0 on success, 1 for a wrong text, 3 for a missing out pointer.
 int64_t aic_rt_crypto_base64_decode(
     const char* text_ptr,
     int64_t text_len,
@@ -9364,69 +9428,39 @@ int64_t aic_rt_crypto_base64_decode(
     int64_t* out_len
 ) {
     (void)text_cap;
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
+    aic_rt_crypto_set_empty(out_ptr, out_len);
     if (out_ptr == NULL || out_len == NULL) {
         return 3;
     }
-    if (text_len < 0 || (text_len > 0 && text_ptr == NULL)) {
-        return 1;
-    }
-    if ((text_len % 4) != 0) {
+    if (text_len < 0 || (text_len > 0 && text_ptr == NULL) || text_len % 4 != 0) {
         return 1;
     }
 
-    size_t len = (size_t)text_len;
-    size_t padding = 0;
-    if (len > 0 && text_ptr[len - 1] == '=') {
-        padding += 1;
+    // Only the last two characters can be padding. '=' at any other place is not a digit,
+    // and the functions for the groups refuse it.
+    const unsigned char* text = (const unsigned char*)text_ptr;
+    int64_t padding = 0;
+    if (text_len > 0 && text[text_len - 1] == '=') {
+        padding = text[text_len - 2] == '=' ? 2 : 1;
     }
-    if (len > 1 && text_ptr[len - 2] == '=') {
-        padding += 1;
+    int64_t full_groups = text_len / 4 - (padding > 0 ? 1 : 0);
+    int64_t data_len = text_len / 4 * 3 - padding;
+
+    unsigned char* data = (unsigned char*)malloc((size_t)data_len + 1);
+    int valid = 1;
+    for (int64_t i = 0; valid && i < full_groups; i++) {
+        valid = aic_rt_base64_decode_group(&text[i * 4], &data[i * 3]);
     }
-    size_t out_n = (len / 4) * 3 - padding;
-    unsigned char* out = (unsigned char*)malloc(out_n + 1);
-
-    size_t j = 0;
-    for (size_t i = 0; i < len; i += 4) {
-        unsigned char c0 = (unsigned char)text_ptr[i];
-        unsigned char c1 = (unsigned char)text_ptr[i + 1];
-        unsigned char c2 = (unsigned char)text_ptr[i + 2];
-        unsigned char c3 = (unsigned char)text_ptr[i + 3];
-        int v0 = aic_rt_crypto_b64_value(c0);
-        int v1 = aic_rt_crypto_b64_value(c1);
-        int v2 = c2 == '=' ? 0 : aic_rt_crypto_b64_value(c2);
-        int v3 = c3 == '=' ? 0 : aic_rt_crypto_b64_value(c3);
-        if (v0 < 0 || v1 < 0 || (c2 != '=' && v2 < 0) || (c3 != '=' && v3 < 0)) {
-            free(out);
-            return 1;
-        }
-        if (c2 == '=' && c3 != '=') {
-            free(out);
-            return 1;
-        }
-        if ((c2 == '=' || c3 == '=') && (i + 4 != len)) {
-            free(out);
-            return 1;
-        }
-
-        uint32_t triple = ((uint32_t)v0 << 18) | ((uint32_t)v1 << 12) | ((uint32_t)v2 << 6) | (uint32_t)v3;
-        out[j++] = (unsigned char)((triple >> 16) & 0xFFU);
-        if (c2 != '=') {
-            out[j++] = (unsigned char)((triple >> 8) & 0xFFU);
-        }
-        if (c3 != '=') {
-            out[j++] = (unsigned char)(triple & 0xFFU);
-        }
+    if (valid && padding > 0) {
+        valid = aic_rt_base64_decode_short_group(&text[full_groups * 4], 4 - padding, &data[full_groups * 3]);
     }
-
-    out[out_n] = '\0';
-    *out_ptr = (char*)out;
-    *out_len = (int64_t)out_n;
+    if (!valid) {
+        free(data);
+        return 1;
+    }
+    data[data_len] = 0;
+    *out_ptr = (char*)data;
+    *out_len = data_len;
     return 0;
 }
 

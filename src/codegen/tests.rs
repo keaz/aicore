@@ -3736,6 +3736,99 @@ d174ab98d277d9f5a5611c2c9f419d9f db4bfcbd4da0cd85a60c3c37d3fbd8805c77f15fc6b1fdf
 }
 
 #[test]
+fn base64_follows_rfc_4648_and_refuses_each_wrong_text() {
+    // The first lines are the examples of RFC 4648. The last one is the SHA-256 of the texts
+    // that `base64` of Python gives for the lengths 0 to 130.
+    const HARNESS: &str = r#"#include "runtime.c"
+static char* encoded(const char* data, size_t len, int64_t* text_len) {
+    char* text = NULL;
+    aic_rt_crypto_base64_encode(data, (int64_t)len, (int64_t)len, &text, text_len);
+    return text;
+}
+/* The number of bytes, or -1 for a wrong text, which must leave no result. */
+static int64_t decoded(const char* text, int64_t len, char out[200]) {
+    char* data = (char*)text;
+    int64_t data_len = 77;
+    int64_t error = aic_rt_crypto_base64_decode(text, len, len, &data, &data_len);
+    if (error != 0) return error == 1 && data == NULL && data_len == 0 ? -1 : -2;
+    memcpy(out, data, (size_t)data_len + 1);
+    free(data);
+    return out[data_len] == 0 ? data_len : -3;
+}
+static int is_digit(int c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+        c == '+' || c == '/';
+}
+int main(void) {
+    char out[200];
+    for (size_t len = 0; len <= 6; ++len) {
+        int64_t text_len = 0;
+        char* text = encoded("foobar", len, &text_len);
+        printf("%s ", text);
+        free(text);
+    }
+    puts("");
+
+    AicRtSha256 all;
+    aic_rt_sha256_start(&all);
+    for (size_t len = 0; len <= 130; ++len) {
+        char data[130];
+        for (size_t i = 0; i < len; ++i) data[i] = (char)(unsigned char)(i * 7 + len);
+        int64_t text_len = 0;
+        char* text = encoded(data, len, &text_len);
+        aic_rt_sha256_add(&all, (const unsigned char*)text, (size_t)text_len);
+        if (decoded(text, text_len, out) != (int64_t)len || memcmp(out, data, len) != 0) return 2;
+        free(text);
+    }
+    unsigned char digest[32];
+    aic_rt_sha256_finish(&all, digest);
+
+    /* Each byte at each place of a text with 0, 1 and 2 bytes of padding. */
+    static const char* const texts[] = {"QUJDREVGR0hJ", "QUJDREVGR0g=", "QUJDREVGRw=="};
+    for (int t = 0; t < 3; ++t) for (int at = 0; at < 12; ++at) for (int c = 0; c < 256; ++c) {
+        char text[12];
+        memcpy(text, texts[t], 12);
+        text[at] = (char)(unsigned char)c;
+        int64_t expected = 9 - t;
+        if (at == 11 && t == 0 && c == '=') expected = 8;
+        else if (at == 11 && t == 1 && is_digit(c)) expected = 9;
+        else if (at == 10 && t == 1 && c == '=') expected = 7;
+        else if (at == 10 && t == 2 && is_digit(c)) expected = 8;
+        else if (at >= 12 - t ? c != '=' : !is_digit(c)) expected = -1;
+        if (decoded(text, 12, out) != expected) {
+            printf("byte %d at %d of %s\n", c, at, texts[t]);
+            return 3;
+        }
+    }
+    static const char* const wrong[] = {
+        "Q", "QQ", "QQ=", "QUI", "QUJDR", "=", "==", "===", "====", "Q===", "=QQQ", "Q=QQ",
+        "QQ=Q", "QQ==QUJD", "QUI=QUJD", "QQ==\n", "QUJD\n", " QUJD", "QUJDQQ=", "QUJD====",
+    };
+    for (int i = 0; i < 20; ++i) {
+        if (decoded(wrong[i], (int64_t)strlen(wrong[i]), out) != -1) return 4;
+    }
+    /* The padding leaves 4 or 2 bits without a use. They may be set. */
+    if (decoded("QR==", 4, out) != 1 || strcmp(out, "A") != 0) return 5;
+    if (decoded("QUL=", 4, out) != 2 || strcmp(out, "AB") != 0) return 6;
+
+    for (int i = 0; i < 32; ++i) printf("%02x", digest[i]);
+    return 0;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    build_runtime_harness(dir.path(), HARNESS);
+    let output = std::process::Command::new(dir.path().join("harness"))
+        .output()
+        .expect("run harness");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        " Zg== Zm8= Zm9v Zm9vYg== Zm9vYmE= Zm9vYmFy \n\
+         296f238ab95d4e5563e0d7047579dd2e57e6eacc12ddc50f45fd34d578c157d3"
+    );
+}
+
+#[test]
 fn stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time() {
     // One thread opens and closes objects in one slot. Three threads use its
     // handles, which are often closed already. Such a use must not touch the
