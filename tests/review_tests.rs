@@ -497,7 +497,12 @@ const BAD: [Change; 17] = [
         |shop| {
             shop.edit(ORDER_TESTS, "#[test]\n", "");
         },
-        &["assertions test_removed test_label"],
+        // Its two assertions are calls that can stop a program now.
+        &[
+            "assertions test_removed test_label",
+            "note open_places new_open_place test_label",
+            "note open_places new_open_place test_label",
+        ],
     ),
     (
         "an assertion is gone",
