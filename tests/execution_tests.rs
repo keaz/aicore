@@ -21916,11 +21916,11 @@ fn conv_int_to_f32(v: ConvValue) -> f32 {
     }
 }
 
-/// On Linux the runtime has its own function for these products.
+/// On Linux the runtime has its own function for these products. A release build takes only
+/// a part of the runtime, and LLVM asks for this function at the very end.
 #[test]
 fn exec_int128_products_are_exact_or_an_overflow() {
-    let (code, stdout, stderr) = compile_and_run(
-        r#"
+    let source = r#"
 import std.io;
 import std.panic;
 
@@ -21937,15 +21937,19 @@ fn main() -> Int effects { io } capabilities { io } {
     println_str(f"{shown(-85070591730234615865843651857942052864, 2)} {shown(85070591730234615865843651857942052864, 2)} {shown(0, min)} {shown(-3, -4)}");
     0
 }
-"#,
-    );
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(
+"#;
+    for (code, stdout, stderr) in [
+        compile_and_run(source),
+        compile_and_run_at(source, OptimizationLevel::O2),
+    ] {
+        assert_eq!(code, 0, "stderr={stderr}");
+        assert_eq!(
         stdout,
         "170141183460469231731687303715884105727 -170141183460469231731687303715884105727 -170141183460469231731687303715884105728\n\
          overflow overflow overflow overflow overflow\n\
          -170141183460469231731687303715884105728 overflow 0 12\n"
     );
+    }
 }
 
 #[test]

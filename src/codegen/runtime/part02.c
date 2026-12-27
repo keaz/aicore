@@ -4211,8 +4211,9 @@ double aic_rt_math_rem(double x, double y) {
 #if defined(__linux__) && defined(__SIZEOF_INT128__)
 /* On some processors LLVM calls this function for a checked `Int128` product. It is in the
  * library of LLVM, and not in that of GCC, which Linux systems link. Unsigned products need
- * no function. */
-__attribute__((weak)) __int128 __muloti4(__int128 a, __int128 b, int* overflow) {
+ * no function. No LLVM IR names it, so `used` brings it into a release build, which takes
+ * only a part of the runtime. The linker removes it when nothing calls it. */
+__attribute__((weak, used)) __int128 __muloti4(__int128 a, __int128 b, int* overflow) {
     unsigned __int128 left = a < 0 ? -(unsigned __int128)a : (unsigned __int128)a;
     unsigned __int128 right = b < 0 ? -(unsigned __int128)b : (unsigned __int128)b;
     unsigned __int128 product = 0;

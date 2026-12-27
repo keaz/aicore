@@ -410,6 +410,39 @@ long unused_in_c(long n) { return unused_table[n]; }
     }
 }
 
+/// A release build gets only the functions of the runtime that the program needs. The
+/// compiler has to see that C code of the program needs another one.
+#[test]
+fn c_code_can_call_the_runtime_in_each_build() {
+    let main = "import std.io;
+
+extern \"C\" fn first_byte_of_a_copy() -> Int effects { };
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(unsafe { first_byte_of_a_copy() });
+    0
+}
+";
+    let c_code = "char* aic_rt_string_clone(const char* text, long len);
+long first_byte_of_a_copy(void) { return aic_rt_string_clone(\"7\", 1)[0]; }
+";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\nobjects = [\"copy.o\"]\n";
+    let project = Project::new(&[
+        ("aic.toml", manifest),
+        ("src/main.aic", main),
+        ("copy.c", c_code),
+    ]);
+    let mut clang = Command::new("clang");
+    let clang = clang.args(["-c", "copy.c", "-o", "copy.o"]);
+    let built = clang.current_dir(project.root.path()).output();
+    assert!(built.expect("run clang").status.success());
+    for level in ["-O0", "--release"] {
+        project.succeeds(&["build", ".", level, "-o", "app"]);
+        let run = Command::new(project.root.path().join("app")).output();
+        assert_eq!(run.expect("run the program").stdout, b"55\n", "{level}");
+    }
+}
+
 /// The object file has a panic function of its own for a program without the runtime.
 /// The one of the runtime has to replace it.
 #[test]

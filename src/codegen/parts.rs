@@ -24,7 +24,7 @@ use crate::core_traits::CoreTrait;
 /// Another number of parts. For tests: a small program has all that a large one has.
 const ENV_BUILD_PARTS: &str = "AIC_BUILD_PARTS";
 /// A program with less text stays in one part.
-const SMALLEST_PROGRAM: usize = 1 << 20;
+pub(super) const SMALLEST_PROGRAM: usize = 1 << 20;
 const SIZE_OF_A_PART: usize = 500_000;
 
 /// The functions with lines of the source in their arguments, and which ones these are.

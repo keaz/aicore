@@ -64,6 +64,11 @@ impl CCode {
         self.has(&mangle(function))
     }
 
+    /// Whether the code can call a function of the C runtime.
+    pub(super) fn calls_runtime(&self) -> bool {
+        self.has("aic_rt_")
+    }
+
     fn has(&self, name: &str) -> bool {
         let mut names = self.names.iter();
         names.any(|found| found.starts_with(name.as_bytes()))
@@ -122,6 +127,14 @@ mod tests {
             assert_eq!(code.calls(function), expected, "{function}");
         }
         assert!(!CCode::of(&LinkOptions::default()).calls("area"));
+        assert!(!code.calls_runtime());
+        fs::write(folder.path().join("libshapes.a"), b"\0_aic_rt_heap_alloc\0").expect("write");
+        assert!(CCode::of(&LinkOptions {
+            search_paths: vec![folder.path().to_path_buf()],
+            libs: vec!["shapes".to_string()],
+            objects: Vec::new(),
+        })
+        .calls_runtime());
     }
 
     #[test]

@@ -87,10 +87,18 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
     let headers = headers.to_str().expect("a UTF-8 path");
     let with_headers = [("CPATH", headers)];
 
+    let other = match std::env::consts::ARCH {
+        "x86_64" => "aarch64-linux",
+        _ => "x86_64-linux",
+    };
+    let other_target = ["--artifact", "obj", "--target", other];
+
     type Row<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)], usize);
-    let rows: [Row; 15] = [
+    let rows: [Row; 19] = [
         ("nothing", &[], &[], 0),
         ("the level", &["--release"], &[], 2),
+        ("nothing in a release build", &["--release"], &[], 0),
+        ("another level of a release", &["--release", "-O3"], &[], 2),
         // Without an option it is `-O1` too, but each function stays one of its own.
         ("the level that a small program has", &["-O1"], &[], 1),
         // The level of the builds with a check, below.
@@ -105,6 +113,8 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
         ("the same folders", &[], &with_headers, 0),
         ("a variable of clang", &[], &[("SOURCE_DATE_EPOCH", "1")], 2),
         ("a static library", &["--artifact", "lib"], &[], 1),
+        ("the target", &other_target, &[], 1),
+        ("the headers of a release", &["--release"], &with_headers, 2),
         ("nothing at the end", &[], &[], 0),
     ];
     for (name, options, environment, new) in rows {
@@ -120,6 +130,11 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
     );
     project.build(&[], &with_headers);
     assert_eq!(project.entries().difference(&before).count(), 1, "a header");
+    // Here the object of the program has functions of the runtime in it.
+    let before = project.entries();
+    project.build(&["--release"], &with_headers);
+    let new = project.entries().difference(&before).count();
+    assert_eq!(new, 2, "a header, in a release build");
 
     let before = project.entries();
     project.write("main.aic", &PROGRAM.replace("x + y", "x - y"));
@@ -264,17 +279,28 @@ fn a_script_as_clang_gets_no_cache() {
 #[test]
 fn builds_at_the_same_time_share_the_cache() {
     let project = Project::new();
-    let builds = ["a", "b", "c"].map(|name| {
+    let builds = ["a", "b", "c", "d", "e", "f"].map(|name| {
         let mut build = project.command(&["build", "main.aic", "-o", name]);
+        build.args((name > "c").then_some("--release"));
         build.spawn().expect("run aic")
     });
     for mut build in builds {
         assert!(build.wait().expect("wait for aic").success());
     }
-    assert_eq!(project.entries().len(), 2);
-    project.build(&[], &[]);
-    project.program_prints("42");
-    assert_eq!(project.entries().len(), 2);
+    assert_eq!(project.entries().len(), 4);
+    for (options, names) in [
+        (&[][..], ["a", "b", "c"]),
+        (&["--release"], ["d", "e", "f"]),
+    ] {
+        project.build(options, &[]);
+        project.program_prints("42");
+        for name in names {
+            let mut program = Command::new(project.path(name));
+            let run = program.output().expect("run the program");
+            assert_eq!(run.stdout, b"42\n", "{name}");
+        }
+    }
+    assert_eq!(project.entries().len(), 4);
 }
 
 #[test]

@@ -37,7 +37,7 @@ pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
 pub(crate) use self::generator_box::BOX_OWN;
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
-use self::objects::{Objects, Source};
+use self::objects::{Objects, Source, AS_BITCODE, FIRST_CLANG_THAT_JOINS};
 use self::panic_place::{modules_of_contracts, Callers, PanicPlace, SourceFiles};
 use self::type_names::TypeText;
 
@@ -2903,17 +2903,39 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             file,
             flags: general_flags.clone(),
             action: "building the object of the program",
+            joined: None,
         })
         .collect();
     if has_runtime {
+        // The builds with a check look at each call of the runtime. C code of the program
+        // that calls the runtime needs all of it.
+        let checks = RuntimeInstrumentationOptions {
+            system_allocator: false,
+            ..runtime
+        } != RuntimeInstrumentationOptions::default();
+        let is_joined = artifact == ArtifactKind::Exe
+            && can_unwind
+            && matches!(
+                options.opt_level,
+                OptimizationLevel::O2 | OptimizationLevel::O3
+            )
+            && !checks
+            && toolchain.llvm_major >= FIRST_CLANG_THAT_JOINS
+            && !CCode::of(&options.link).calls_runtime();
         let mut flags = general_flags.clone();
         flags.extend(tls_flags.cflags.iter().cloned());
         flags.push(tls_flags.define_flag.clone());
-        sources.push(Source {
+        flags.extend(is_joined.then(|| AS_BITCODE.to_string()));
+        let runtime = Source {
             file: "runtime.c",
             flags,
             action: "building the object of the C runtime",
-        });
+            joined: None,
+        };
+        match is_joined {
+            true => sources[0].joined = Some(Box::new(runtime)),
+            false => sources.push(runtime),
+        }
     }
     let cache = BuildCache::of_user();
     let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
@@ -3026,7 +3048,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 "system_allocator".to_string(),
                 json!(runtime.system_allocator),
             ),
-            ("objects".to_string(), json!(sources.len())),
+            ("objects".to_string(), json!(objects.used())),
             ("objects_from_cache".to_string(), json!(from_cache)),
         ]);
         if let Some(triple) = &options.target_triple {

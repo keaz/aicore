@@ -5,6 +5,7 @@
 //! anew in each build, so a changed source, interface or option is in it.
 
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use std::time::UNIX_EPOCH;
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
+use super::parts::SMALLEST_PROGRAM;
 use super::run_checked_command;
 use crate::build_cache::BuildCache;
 
@@ -53,6 +55,7 @@ pub(super) struct Objects<'a> {
     /// Off after a link failed: the objects of the cache can be the reason.
     reads_cache: bool,
     from_cache: AtomicUsize,
+    made: AtomicUsize,
     /// What the key has for each kind of file and its flags. Asking `clang` takes time, and
     /// the parts of a program have one answer.
     surroundings: Mutex<HashMap<(bool, Vec<String>), Arc<OnceLock<Option<Key>>>>>,
@@ -65,7 +68,16 @@ pub(super) struct Source<'a> {
     pub flags: Vec<String>,
     /// What an error says that `aic` was doing.
     pub action: &'a str,
+    /// The C runtime with [`AS_BITCODE`] in its flags. The object gets the functions of it
+    /// that the program needs, and LLVM can put them into their callers.
+    pub joined: Option<Box<Source<'a>>>,
 }
+
+/// `clang` then writes a file that can be joined with a program. It does this itself, so it
+/// needs no linker that can optimize.
+pub(super) const AS_BITCODE: &str = "-emit-llvm";
+/// Older versions of `clang` ignore the option for a program in LLVM IR.
+pub(super) const FIRST_CLANG_THAT_JOINS: u32 = 18;
 
 impl<'a> Objects<'a> {
     /// `folder` is an absolute path.
@@ -80,6 +92,7 @@ impl<'a> Objects<'a> {
             cache: cache.filter(|_| is_known),
             reads_cache: true,
             from_cache: AtomicUsize::new(0),
+            made: AtomicUsize::new(0),
             surroundings: Mutex::default(),
         }
     }
@@ -87,6 +100,11 @@ impl<'a> Objects<'a> {
     /// How many objects `clang` did not have to make.
     pub(super) fn from_cache(&self) -> usize {
         self.from_cache.load(Ordering::Relaxed)
+    }
+
+    /// How many files the build used, with those of the cache.
+    pub(super) fn used(&self) -> usize {
+        self.from_cache() + self.made.load(Ordering::Relaxed)
     }
 
     /// The objects of `sources`, in the same order. It starts several calls of `clang` at a
@@ -134,7 +152,9 @@ impl<'a> Objects<'a> {
     }
 
     fn path_of(&self, source: &Source) -> PathBuf {
-        self.folder.join(source.file).with_extension("o")
+        let is_bitcode = source.flags.iter().any(|flag| flag == AS_BITCODE);
+        let extension = if is_bitcode { "bc" } else { "o" };
+        self.folder.join(source.file).with_extension(extension)
     }
 
     fn object(&self, source: &Source) -> anyhow::Result<PathBuf> {
@@ -151,16 +171,60 @@ impl<'a> Objects<'a> {
                 return Ok(object);
             }
         }
-        let mut command = self.command(source);
-        command.arg("-c").arg(self.folder.join(source.file));
-        command.arg("-o").arg(&object);
-        run_checked_command(command, self.clang, source.action)?;
+        match &source.joined {
+            None => {
+                let input = self.folder.join(source.file);
+                self.compile(source, &[], &input, &object)?;
+            }
+            Some(runtime) => self.compile_joined(source, runtime, &object)?,
+        }
+        self.made.fetch_add(1, Ordering::Relaxed);
         if let Some((cache, key)) = &cached {
             if let Ok(content) = fs::read(&object) {
                 cache.put(key, &content);
             }
         }
         Ok(object)
+    }
+
+    fn compile(
+        &self,
+        source: &Source,
+        options: &[&OsStr],
+        input: &Path,
+        output: &Path,
+    ) -> anyhow::Result<()> {
+        let mut command = self.command(source);
+        command.args(options).arg("-c").arg(input);
+        command.arg("-o").arg(output);
+        run_checked_command(command, self.clang, source.action)
+    }
+
+    /// The program is optimized by itself first, as before a link with optimization. In one
+    /// step LLVM finds less in some loops: a program that changes a list needed 15 % more
+    /// instructions. A large program gets one step, because the first one takes a sixth of
+    /// the time.
+    fn compile_joined(
+        &self,
+        source: &Source,
+        runtime: &Source,
+        object: &Path,
+    ) -> anyhow::Result<()> {
+        let runtime = self.object(runtime)?;
+        let mut program = self.folder.join(source.file);
+        let is_large = |about: fs::Metadata| about.len() >= SMALLEST_PROGRAM as u64;
+        if !fs::metadata(&program).is_ok_and(is_large) {
+            let optimized = object.with_extension("bc");
+            self.compile(source, &["-flto=full".as_ref()], &program, &optimized)?;
+            program = optimized;
+        }
+        let join = [
+            "-Xclang".as_ref(),
+            "-mlink-builtin-bitcode".as_ref(),
+            "-Xclang".as_ref(),
+            runtime.as_os_str(),
+        ];
+        self.compile(source, &join, &program, object)
     }
 
     fn command(&self, source: &Source) -> Command {
@@ -188,17 +252,23 @@ impl<'a> Objects<'a> {
                 Some(self.without_folder(&text))
             }
         };
-        // Each of the two starts `clang`, so a small program would wait for both.
-        let (surroundings, text) = std::thread::scope(|scope| {
+        // Each of them starts `clang`, so a small program would wait for all.
+        let (surroundings, text, runtime) = std::thread::scope(|scope| {
             let text = scope.spawn(text);
+            let runtime = source.joined.as_deref();
+            let runtime = runtime.map(|runtime| scope.spawn(|| self.key(runtime)));
             let surroundings = surroundings.get_or_init(|| self.surroundings_of(source));
             (
                 surroundings,
                 text.join().expect("a thread that reads a source"),
+                runtime.map(|key| key.join().expect("a thread that makes a key")),
             )
         });
         let mut key = surroundings.clone()?;
         key.add(text?);
+        if let Some(runtime) = runtime {
+            key.add(runtime?);
+        }
         Some(key.finish())
     }
 

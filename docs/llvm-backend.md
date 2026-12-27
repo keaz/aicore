@@ -277,6 +277,23 @@ Without one of them it is a debug build, and `aic` chooses the level:
 - **The first build** with a new `aic` or `clang` compiles the C runtime at this level, which takes about 1.3 s longer than at `-O0`. Later builds get it from [the build cache](cli-contract.md#the-build-cache).
 - **The stack.** A function usually needs less of it than with `-O0`. In eleven recursive programs on arm64 the calls went 1.4 to 8.5 times as deep.
 
+### Optimization across the C runtime
+
+With `--release`, `-O2` or `-O3`, LLVM sees the program and the C runtime together. It puts small functions of the runtime into their callers. The 17 programs of `make program-speed` need 4 % fewer instructions on average, and those that work with texts or with a `Map` whose values are lists need 11 to 14 % fewer.
+
+1. `clang` compiles the C runtime to bitcode instead of an object. The build cache has it after the first build.
+2. `clang` optimizes the program by itself. A program with 1 MB of LLVM IR or more goes to the next step at once, because this one takes a sixth of the time there.
+3. `clang` adds the functions of the runtime that the program needs (`-mlink-builtin-bitcode`), optimizes again, and writes one object. The linker does nothing special, so this works with each linker.
+
+A build after a change starts `clang` once more for this, which takes 0.1 to 0.3 s for a small program and nothing for a large one. A build without a change takes the object from [the build cache](cli-contract.md#the-build-cache).
+
+The runtime stays an object of its own in these cases:
+
+- `-O0`, `-O1` and debug builds, and builds with a check such as `--asan`
+- `clang` older than version 18
+- C code of the program that calls a function `aic_rt_*`: the compiler looks for such names in the C files, objects and libraries of the project
+- static libraries, Windows and WebAssembly
+
 Examples:
 
 ```bash
