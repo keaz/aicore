@@ -83,7 +83,7 @@ signature      = fn_generics? "(" param_list? ")" "->" return_type
 extern_decl    = "extern" string "fn" ident "(" param_list? ")" "->" return_type
                  effects_clause contract* ";" ;
 intrinsic_decl = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" return_type
-                 effects_clause? capabilities_clause? ";" ;
+                 effects_clause? capabilities_clause? ensures_clause* ";" ;
 
 struct_decl    = "struct" ident generics? struct_body ;
 newtype_decl   = "newtype" ident generics? "=" visibility? type type_condition? ";" ;
@@ -162,7 +162,7 @@ highest
 - `#[may_panic(overflow, reason = "..")]` before a function or method with a body accepts its places of one kind that can stop the program, in a package with [`panic = "deny"`](./contracts.md#a-package-that-cannot-stop-by-mistake). Another form or place is `E4022`.
 - `#[unstable]` marks a part of `std` that can change in each version (see [the compatibility policy](../compatibility-migration-policy.md#unstable-parts-of-std)). Only `std` can have it. In a program it is `E1376`.
 - An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. `requires` and `ensures` clauses can follow: the program checks them [at each call](./contracts.md#contracts-of-c-functions). Generics (`E1065`) and capabilities (`E1066`) are errors.
-- An `intrinsic fn` declaration is a signature that ends with `;`. A body or a contract is an error (`E1093`). It may declare generic parameters and effects. The type checker rejects capabilities on it (`E2121`), and its name must have a runtime lowering in the code generator (`E1315`); see `docs/intrinsics-runtime-bindings.md`.
+- An `intrinsic fn` declaration is a signature that ends with `;`. A body or a `requires` clause is an error (`E1093`). It may declare generic parameters and effects, and in `std` also `ensures` clauses ([rules](./contracts.md)). The type checker rejects capabilities on it (`E2121`), and its name must have a runtime lowering in the code generator (`E1315`); see `docs/intrinsics-runtime-bindings.md`.
 - `effect db;` declares an effect of the program (see [Declared effects](./effects.md#declared-effects)). It has a name and nothing else: a body, type parameters, a list of other effects and two names in one line are `E2021`.
 - `impl` declarations:
   - `impl Type { ... }` adds methods to a struct or an enum.

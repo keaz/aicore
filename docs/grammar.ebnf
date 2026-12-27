@@ -145,7 +145,7 @@ signature          = fn_generics? "(" param_list? ")" "->" return_type
 extern_decl        = "extern" string "fn" ident "(" param_list? ")" "->" return_type
                      effects_clause contract* ";" ;
 intrinsic_decl     = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" return_type
-                     effects_clause? capabilities_clause? ";" ;
+                     effects_clause? capabilities_clause? ( "ensures" head_expr )* ";" ;
 
 param_list         = param ( "," param )* ","? ;
 param              = attribute* ident ":" type ;

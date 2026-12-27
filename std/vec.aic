@@ -84,71 +84,111 @@ fn vec_cap[T](v: Vec[T]) -> Int {
 }
 
 /// The runtime part of `new_vec`.
-intrinsic fn aic_vec_new_intrinsic[T]() -> Vec[T];
+intrinsic fn aic_vec_new_intrinsic[T]() -> Vec[T]
+    ensures vec_len(result) == 0;
 
 /// The runtime part of `new_vec_with_capacity`.
-intrinsic fn aic_vec_new_with_capacity_intrinsic[T](capacity: Int) -> Vec[T];
+intrinsic fn aic_vec_new_with_capacity_intrinsic[T](capacity: Int) -> Vec[T]
+    ensures vec_len(result) == 0;
 
 /// The runtime part of `vec_of`.
-intrinsic fn aic_vec_of_intrinsic[T](value: T) -> Vec[T];
+intrinsic fn aic_vec_of_intrinsic[T](value: T) -> Vec[T]
+    ensures vec_len(result) == 1;
 
 /// The runtime part of `get`.
-intrinsic fn aic_vec_get_intrinsic[T](v: Vec[T], index: Int) -> Option[T];
+intrinsic fn aic_vec_get_intrinsic[T](v: Vec[T], index: Int) -> Option[T]
+    ensures match result {
+        Some(_) => index >= 0 && index < vec_len(v),
+        None => index < 0 || index >= vec_len(v),
+    };
 
 /// The runtime part of `first`.
-intrinsic fn aic_vec_first_intrinsic[T](v: Vec[T]) -> Option[T];
+intrinsic fn aic_vec_first_intrinsic[T](v: Vec[T]) -> Option[T]
+    ensures match result {
+        Some(_) => vec_len(v) > 0,
+        None => vec_len(v) == 0,
+    };
 
 /// The runtime part of `last`.
-intrinsic fn aic_vec_last_intrinsic[T](v: Vec[T]) -> Option[T];
+intrinsic fn aic_vec_last_intrinsic[T](v: Vec[T]) -> Option[T]
+    ensures match result {
+        Some(_) => vec_len(v) > 0,
+        None => vec_len(v) == 0,
+    };
 
 /// The runtime part of `push`.
-intrinsic fn aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T];
+intrinsic fn aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T]
+    ensures vec_len(result) == vec_len(v) + 1;
 
 /// The runtime part of `pop`.
-intrinsic fn aic_vec_pop_intrinsic[T](v: Vec[T]) -> Vec[T];
+intrinsic fn aic_vec_pop_intrinsic[T](v: Vec[T]) -> Vec[T]
+    ensures vec_len(result) == if vec_len(v) > 0 { vec_len(v) - 1 } else { 0 };
 
 /// The runtime part of `set`.
-intrinsic fn aic_vec_set_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T];
+intrinsic fn aic_vec_set_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T]
+    ensures vec_len(result) == vec_len(v);
 
 /// The runtime part of `insert`.
-intrinsic fn aic_vec_insert_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T];
+intrinsic fn aic_vec_insert_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T]
+    ensures vec_len(result) == if index >= 0 && index <= vec_len(v) { vec_len(v) + 1 } else { vec_len(v) };
 
 /// The runtime part of `remove_at`.
-intrinsic fn aic_vec_remove_at_intrinsic[T](v: Vec[T], index: Int) -> Vec[T];
+intrinsic fn aic_vec_remove_at_intrinsic[T](v: Vec[T], index: Int) -> Vec[T]
+    ensures vec_len(result) == if index >= 0 && index < vec_len(v) { vec_len(v) - 1 } else { vec_len(v) };
 
 /// The runtime part of `contains`.
 intrinsic fn aic_vec_contains_intrinsic[T](v: Vec[T], value: T) -> Bool;
 
 /// The runtime part of `index_of`.
-intrinsic fn aic_vec_index_of_intrinsic[T](v: Vec[T], value: T) -> Option[Int];
+intrinsic fn aic_vec_index_of_intrinsic[T](v: Vec[T], value: T) -> Option[Int]
+    ensures match result { Some(index) => index >= 0 && index < vec_len(v), None => true };
 
 /// The runtime part of `reverse`.
-intrinsic fn aic_vec_reverse_intrinsic[T](v: Vec[T]) -> Vec[T];
+intrinsic fn aic_vec_reverse_intrinsic[T](v: Vec[T]) -> Vec[T]
+    ensures vec_len(result) == vec_len(v);
 
 /// The runtime part of `slice`.
-intrinsic fn aic_vec_slice_intrinsic[T](v: Vec[T], start: Int, end: Int) -> Vec[T];
+intrinsic fn aic_vec_slice_intrinsic[T](v: Vec[T], start: Int, end: Int) -> Vec[T]
+    ensures vec_len(result) <= vec_len(v)
+    ensures start < 0 || end < start || end > vec_len(v) || vec_len(result) == end - start
+    ensures start < 0 || end < start || vec_len(result) <= end - start;
 
 /// The runtime part of `append`.
-intrinsic fn aic_vec_append_intrinsic[T](left: Vec[T], right: Vec[T]) -> Vec[T];
+intrinsic fn aic_vec_append_intrinsic[T](left: Vec[T], right: Vec[T]) -> Vec[T]
+    ensures vec_len(result) == vec_len(left) + vec_len(right);
 
 /// The runtime part of `clear`.
-intrinsic fn aic_vec_clear_intrinsic[T](v: Vec[T]) -> Vec[T];
+intrinsic fn aic_vec_clear_intrinsic[T](v: Vec[T]) -> Vec[T]
+    ensures vec_len(result) == 0;
 
 /// The runtime part of `take_at`.
-intrinsic fn aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]);
+intrinsic fn aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T])
+    ensures vec_len(result.1) == if index >= 0 && index < vec_len(v) { vec_len(v) - 1 } else { vec_len(v) }
+    ensures match result.0 {
+        Some(_) => index >= 0 && index < vec_len(v),
+        None => index < 0 || index >= vec_len(v),
+    };
 
 /// The runtime part of `swap_remove`.
-intrinsic fn aic_vec_swap_remove_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]);
+intrinsic fn aic_vec_swap_remove_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T])
+    ensures vec_len(result.1) == if index >= 0 && index < vec_len(v) { vec_len(v) - 1 } else { vec_len(v) }
+    ensures match result.0 {
+        Some(_) => index >= 0 && index < vec_len(v),
+        None => index < 0 || index >= vec_len(v),
+    };
 
 /// The runtime part of `reserve`.
-intrinsic fn aic_vec_reserve_intrinsic[T](v: Vec[T], additional: Int) -> Vec[T];
+intrinsic fn aic_vec_reserve_intrinsic[T](v: Vec[T], additional: Int) -> Vec[T]
+    ensures vec_len(result) == vec_len(v);
 
 /// The runtime part of `try_reserve`. The number is 0 when there is room, 1 when no vector can have
 /// so many elements, and 2 when there is not enough memory.
-intrinsic fn aic_vec_try_reserve_intrinsic[T](v: Vec[T], additional: Int) -> (Int, Vec[T]);
+intrinsic fn aic_vec_try_reserve_intrinsic[T](v: Vec[T], additional: Int) -> (Int, Vec[T])
+    ensures vec_len(result.1) == vec_len(v);
 
 /// The runtime part of `shrink_to_fit`.
-intrinsic fn aic_vec_shrink_to_fit_intrinsic[T](v: Vec[T]) -> Vec[T];
+intrinsic fn aic_vec_shrink_to_fit_intrinsic[T](v: Vec[T]) -> Vec[T]
+    ensures vec_len(result) == vec_len(v);
 
 /// A vector without elements. It needs no memory before the first `push`. `[]` is the same.
 ///

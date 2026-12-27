@@ -123,23 +123,35 @@ intrinsic fn aic_string_starts_with_intrinsic(s: String, prefix: String) -> Bool
 /// The runtime part of `ends_with`.
 intrinsic fn aic_string_ends_with_intrinsic(s: String, suffix: String) -> Bool;
 /// The runtime part of `index_of`.
-intrinsic fn aic_string_index_of_intrinsic(s: String, needle: String) -> Option[Int];
+intrinsic fn aic_string_index_of_intrinsic(s: String, needle: String) -> Option[Int]
+    ensures match result { Some(at) => at >= 0 && at + byte_count(needle) <= byte_count(s), None => true };
 /// The runtime part of `last_index_of`.
-intrinsic fn aic_string_last_index_of_intrinsic(s: String, needle: String) -> Option[Int];
+intrinsic fn aic_string_last_index_of_intrinsic(s: String, needle: String) -> Option[Int]
+    ensures match result { Some(at) => at >= 0 && at + byte_count(needle) <= byte_count(s), None => true };
 /// The runtime part of `substring`.
-intrinsic fn aic_string_substring_intrinsic(s: String, start: Int, end: Int) -> String;
+intrinsic fn aic_string_substring_intrinsic(s: String, start: Int, end: Int) -> String
+    ensures byte_count(result) <= byte_count(s);
 /// The runtime part of `char_at`.
-intrinsic fn aic_string_char_at_intrinsic(s: String, index: Int) -> Option[String];
+intrinsic fn aic_string_char_at_intrinsic(s: String, index: Int) -> Option[String]
+    ensures match result {
+        Some(_) => index >= 0 && index < char_count(s),
+        None => index < 0 || index >= char_count(s),
+    };
 /// The runtime part of `split`.
-intrinsic fn aic_string_split_intrinsic(s: String, delimiter: String) -> Vec[String];
+intrinsic fn aic_string_split_intrinsic(s: String, delimiter: String) -> Vec[String]
+    ensures vec.vec_len(result) >= 1;
 /// The runtime part of `split_first`.
-intrinsic fn aic_string_split_first_intrinsic(s: String, delimiter: String) -> Option[Vec[String]];
+intrinsic fn aic_string_split_first_intrinsic(s: String, delimiter: String) -> Option[Vec[String]]
+    ensures match result { Some(parts) => vec.vec_len(parts) == 2, None => true };
 /// The runtime part of `trim`.
-intrinsic fn aic_string_trim_intrinsic(s: String) -> String;
+intrinsic fn aic_string_trim_intrinsic(s: String) -> String
+    ensures byte_count(result) <= byte_count(s);
 /// The runtime part of `trim_start`.
-intrinsic fn aic_string_trim_start_intrinsic(s: String) -> String;
+intrinsic fn aic_string_trim_start_intrinsic(s: String) -> String
+    ensures byte_count(result) <= byte_count(s);
 /// The runtime part of `trim_end`.
-intrinsic fn aic_string_trim_end_intrinsic(s: String) -> String;
+intrinsic fn aic_string_trim_end_intrinsic(s: String) -> String
+    ensures byte_count(result) <= byte_count(s);
 /// The runtime part of `to_upper`.
 intrinsic fn aic_string_to_upper_intrinsic(s: String) -> String;
 /// The runtime part of `to_lower`.

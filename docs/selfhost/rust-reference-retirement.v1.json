@@ -152,6 +152,7 @@
         "src/contracts/rounds/lengths.rs",
         "src/contracts/rounds/loops.rs",
         "src/contracts/rounds/places.rs",
+        "src/contracts/rounds/promises.rs",
         "src/contracts/rounds/results.rs",
         "src/contracts/rounds/trust.rs",
         "src/contracts/rounds/types.rs",

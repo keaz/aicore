@@ -137,6 +137,12 @@ pub fn generate_docs(
     let source_meta = collect_source_doc_meta(input_path)?;
     let mut parameter_modes = front.parameter_modes().unwrap_or_default();
 
+    let intrinsics = front.ir.items.iter().filter_map(|item| match item {
+        ir::Item::Function(func) if func.is_intrinsic => Some((func.symbol, func)),
+        _ => None,
+    });
+    let intrinsics = intrinsics.collect::<BTreeMap<_, _>>();
+
     let mut modules = BTreeMap::<String, Vec<DocItem>>::new();
 
     for (idx, item) in front.ir.items.iter().enumerate() {
@@ -158,7 +164,8 @@ pub fn generate_docs(
                     .unwrap_or_else(|| "<?>".to_string());
                 let effects = func.effects.clone();
                 let requires = func.requires.as_ref().map(render_expr);
-                let ensures = func.ensures.as_ref().map(render_expr);
+                let of_c_code = || ensures_of_intrinsic(func, &intrinsics);
+                let ensures = func.ensures.as_ref().map(render_expr).or_else(of_c_code);
                 let deprecated =
                     find_deprecated_api(&module, &func.name).map(|entry| DocDeprecated {
                         replacement: entry.replacement.to_string(),
@@ -365,6 +372,48 @@ fn module_of_item(front: &FrontendOutput, index: usize) -> String {
     let module = front.item_modules.get(index).and_then(Option::as_ref);
     let module = module.or(front.ir.module.as_ref());
     module.map_or_else(|| "<entry>".to_string(), |path| path.join("."))
+}
+
+/// What `std` says about the result of an intrinsic function, when `func` only calls it: the
+/// clauses stand at the intrinsic function, and people read about `func`.
+fn ensures_of_intrinsic(
+    func: &ir::Function,
+    intrinsics: &BTreeMap<ir::SymbolId, &ir::Function>,
+) -> Option<String> {
+    let call = (func.body.tail.as_deref()).filter(|_| func.body.stmts.is_empty())?;
+    let ir::ExprKind::Call { args, symbol, .. } = &call.kind else {
+        return None;
+    };
+    let called = intrinsics.get(symbol.as_ref()?)?;
+    let is_place = |arg: &ir::Expr| match &arg.kind {
+        ir::ExprKind::Var(_) => true,
+        ir::ExprKind::FieldAccess { base, .. } => matches!(base.kind, ir::ExprKind::Var(_)),
+        _ => false,
+    };
+    if !args.iter().all(is_place) {
+        return None;
+    }
+    let mut clause = called.ensures.clone()?;
+    // An argument can have the name of another parameter, so each parameter first gets a name
+    // that no program can write.
+    let place = |index: usize| format!("${index}");
+    ir::visit_expr_mut(&mut clause, &mut |expr| {
+        if let ir::ExprKind::Var(name) = &mut expr.kind {
+            let mut params = called.params.iter();
+            if let Some(index) = params.position(|param| param.name == *name) {
+                *name = place(index);
+            }
+        }
+    });
+    ir::visit_expr_mut(&mut clause, &mut |expr| {
+        if let ir::ExprKind::Var(name) = &expr.kind {
+            let mut args = args.iter().enumerate();
+            if let Some((_, arg)) = args.find(|(index, _)| place(*index) == *name) {
+                expr.kind = arg.kind.clone();
+            }
+        }
+    });
+    Some(render_expr(&clause))
 }
 
 /// The effect that the item `index` declares, for an item of the module
@@ -1198,9 +1247,8 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
                 .join(", ");
             format!("|{}| -> ... {{ ... }}", rendered)
         }
-        ir::ExprKind::If { cond, .. } => {
-            format!("if {} {{ ... }} else {{ ... }}", render_expr(cond))
-        }
+        ir::ExprKind::If { cond, .. } => choice(expr, render_expr)
+            .unwrap_or_else(|| format!("if {} {{ ... }} else {{ ... }}", render_expr(cond))),
         ir::ExprKind::While { cond, body, .. } => {
             let (invariants, cond) = condition(cond);
             let clauses = loop_clauses::text(&invariants, measure(body), render_expr);
@@ -1222,7 +1270,8 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
             }
         }
         ir::ExprKind::Continue { .. } => "continue".to_string(),
-        ir::ExprKind::Match { expr, .. } => format!("match {} {{ ... }}", render_expr(expr)),
+        ir::ExprKind::Match { expr: value, .. } => choice(expr, render_expr)
+            .unwrap_or_else(|| format!("match {} {{ ... }}", render_expr(value))),
         ir::ExprKind::Binary { op, lhs, rhs } => {
             format!(
                 "({} {} {})",
@@ -1272,6 +1321,58 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
                 None => "{ ... }".to_string(),
             },
         },
+    }
+}
+
+/// A name, `_`, or a variant or a tuple of them.
+fn short_pattern(pattern: &ir::Pattern) -> Option<String> {
+    match &pattern.kind {
+        ir::PatternKind::Wildcard => Some("_".to_string()),
+        ir::PatternKind::Var(name) => Some(name.clone()),
+        ir::PatternKind::Bool(value) => Some(value.to_string()),
+        ir::PatternKind::Variant { name, args } if args.is_empty() => Some(name.clone()),
+        ir::PatternKind::Variant { name, args } => {
+            let args = args.iter().map(short_pattern);
+            let args = args.collect::<Option<Vec<_>>>()?.join(", ");
+            Some(match name.as_str() {
+                "Tuple" => format!("({args})"),
+                _ => format!("{name}({args})"),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `if a { b } else { c }` or a `match`, when each branch is only one expression and each
+/// pattern is short.
+pub(crate) fn choice(expr: &ir::Expr, render: fn(&ir::Expr) -> String) -> Option<String> {
+    let block = |block: &ir::Block| {
+        let tail = block.tail.as_deref().filter(|_| block.stmts.is_empty())?;
+        Some(render(tail))
+    };
+    match &expr.kind {
+        ir::ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            let (yes, no) = (block(then_block)?, block(else_block)?);
+            Some(format!("if {} {{ {yes} }} else {{ {no} }}", render(cond)))
+        }
+        ir::ExprKind::Match { expr, arms } => {
+            let arm = |arm: &ir::MatchArm| {
+                let body = match &arm.body.kind {
+                    ir::ExprKind::Block { block: body } => block(body)?,
+                    _ => render(&arm.body),
+                };
+                let guard = arm.guard.as_ref().map(render);
+                let guard = guard.map_or_else(String::new, |guard| format!(" if {guard}"));
+                Some(format!("{}{guard} => {body}", short_pattern(&arm.pattern)?))
+            };
+            let arms = arms.iter().map(arm).collect::<Option<Vec<_>>>()?;
+            Some(format!("match {} {{ {} }}", render(expr), arms.join(", ")))
+        }
+        _ => None,
     }
 }
 

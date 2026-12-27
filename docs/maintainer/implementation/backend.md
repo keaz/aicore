@@ -96,7 +96,7 @@ In `src/codegen/`:
 `src/lexer.rs`, `src/parser.rs`, `src/ir.rs`, `src/formatter.rs`, and `src/typecheck.rs` model intrinsic runtime bindings directly.
 
 - Surface syntax: `intrinsic fn ... -> ... effects { ... };`
-- Intrinsic declarations are signature-only; parser rejects bodies/contracts/generics with `E1093`.
+- Intrinsic declarations are signature-only; the parser rejects bodies and `requires` clauses with `E1093`. In `std` they can have `ensures` clauses ([rules](../../intrinsics-runtime-bindings.md#clauses-about-c-code)); elsewhere these are `E2121`.
 - Canonical IR/JSON carries explicit metadata: `is_intrinsic` and `intrinsic_abi`.
 
 Example source (standard-library code: user programs cannot call `aic_*` intrinsic symbols, rule `E2102`):

@@ -573,6 +573,29 @@ fn after_requires(v: Vec[Int]) -> Int {
     if a == v[0] { 1 } else { v[1] }
 }
 
+// What a clause says about one variant.
+
+fn checked_part(n: Int) -> Result[Int, Int]
+    ensures match result { Ok(d) => d != 0, Err(i) => i == 0 || i == 2 }
+{
+    if n > 1 { Ok(n) } else { Err(if n == 1 { 2 } else { 0 }) }
+}
+
+fn yes_not_zero_in_a_variant(n: Int) -> Int {
+    match checked_part(n) { Ok(d) => 100 % d, Err(_) => 0 }
+}
+
+fn yes_one_of_two_in_a_variant(v: Vec[Int], n: Int) -> Int {
+    if v.len() < 3 {
+        return 0;
+    };
+    match checked_part(n) { Ok(_) => 0, Err(i) => v[i] }
+}
+
+fn no_zero_in_the_other_variant(n: Int) -> Int {
+    match checked_part(n) { Ok(_) => 0, Err(i) => 100 % i }
+}
+
 fn run(case: Int, v: Vec[Int], s: String, n: Int) -> Int effects { io } capabilities { io } {
     let data = bytes.from_string(s);
     match case {
@@ -624,6 +647,11 @@ fn run(case: Int, v: Vec[Int], s: String, n: Int) -> Int effects { io } capabili
         42 => yes_last_character(s).len() + no_character_at_the_count(s).len(),
         43 => no_characters_of_a_changed_text(s),
         44 => no_characters_of_another_text(s),
+        46 => {
+            yes_not_zero_in_a_variant(n)
+                + yes_one_of_two_in_a_variant(v, n)
+                + no_zero_in_the_other_variant(n)
+        },
         _ => after_requires(v),
     }
 }
@@ -634,7 +662,7 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     let texts = ["", " ", "a", "a==", "\u{e9}=\u{fc}", cut];
     let mut results = 0;
     let mut panics = 0;
-    for case in 0..46 {
+    for case in 0..47 {
         for v in lists {
             for s in texts {
                 for n in -1..5 {

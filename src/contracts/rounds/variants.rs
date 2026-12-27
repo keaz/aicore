@@ -5,13 +5,13 @@
 //! index in `Some` is below the length", is a fact on the ways where the value has it.
 
 use super::types::{split, TUPLE, UNKNOWN};
-use super::{compared, Atom, BinOp, Known, Source, Sum, Walk, Way};
+use super::{compared, Atom, BinOp, Known, KnownFact, Source, Sum, Walk, Way};
 use crate::ir;
 
 /// The part with the number of the variant. No field has such a name.
 const VARIANT: &str = "$variant";
 
-fn last_name(path: &str) -> &str {
+pub(super) fn last_name(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
@@ -77,15 +77,10 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    /// If the value `atom` has the variant `variant`, all of `facts` are at least 0.
-    pub(super) fn promise(
-        &mut self,
-        atom: Atom,
-        variant: &str,
-        facts: impl IntoIterator<Item = Option<Sum>>,
-    ) {
+    /// If the value `atom` has the variant `variant`, all of `facts` are true.
+    pub(super) fn promise(&mut self, atom: Atom, variant: &str, facts: Vec<KnownFact>) {
         let known = self.promises.get(atom, variant).into_iter().flatten();
-        let facts = known.cloned().chain(facts.into_iter().flatten()).collect();
+        let facts = known.cloned().chain(facts).collect();
         self.promises.insert(atom, variant.to_string(), facts);
     }
 
@@ -123,7 +118,7 @@ impl<'p> Walk<'p, '_> {
         let [mut is_it, is_other] =
             [true, false].map(|truth| compared(way, BinOp::Eq, &number, &wanted, truth));
         for fact in self.promises.get(*atom, variant).into_iter().flatten() {
-            is_it.facts.add(fact.clone());
+            is_it.facts.add_fact(fact);
         }
         [is_it, is_other]
     }
@@ -174,7 +169,7 @@ impl<'p> Walk<'p, '_> {
     }
 
     /// Whether `name` is the pattern of a tuple. An enum can have a variant with its name.
-    fn is_tuple(&self, name: &str, value: &Known) -> bool {
+    pub(super) fn is_tuple(&self, name: &str, value: &Known) -> bool {
         let Known::Data(atom) = value else {
             return false;
         };

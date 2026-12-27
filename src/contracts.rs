@@ -770,6 +770,10 @@ fn verify_function_contracts(
     item_file: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    if func.is_intrinsic {
+        // There is no body to prove its clauses with.
+        return;
+    }
     // Each written clause is proved and reported on its own, so a false or
     // discharged clause points at that clause (#504).
     let mut requires = func.requires_clauses();

@@ -3672,6 +3672,7 @@ impl<'a> Checker<'a> {
 
         if func.is_intrinsic {
             self.check_intrinsic_function_signature(func);
+            self.check_clauses(func, &ret_type, &locals, &declared_effects);
             self.effect_usage
                 .insert(current_function_key.clone(), BTreeSet::new());
             self.current_param_positions.clear();
@@ -4760,16 +4761,12 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if func.is_async
-            || !func.capabilities.is_empty()
-            || func.requires.is_some()
-            || func.ensures.is_some()
-        {
+        if func.is_async || !func.capabilities.is_empty() || func.requires.is_some() {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E2121",
                     format!(
-                        "intrinsic function '{}' must be a plain declaration without async/capabilities/contracts",
+                        "intrinsic function '{}' must be a plain declaration without async/capabilities/`requires`",
                         func.name
                     ),
                     self.file,
@@ -4777,6 +4774,22 @@ impl<'a> Checker<'a> {
                 )
                 .with_help(
                     "declare intrinsic bindings as `intrinsic fn name(...) -> Ret effects { ... };`",
+                ),
+            );
+        }
+        if func.ensures.is_some() && !is_std_module_name(&self.current_module_name()) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E2121",
+                    format!(
+                        "intrinsic function '{}' has an `ensures` clause, which only `std` can write",
+                        func.name
+                    ),
+                    self.file,
+                    func.span,
+                )
+                .with_help(
+                    "the compiler believes such a clause without a check; move it to a function that calls the intrinsic function, where the program checks it",
                 ),
             );
         }

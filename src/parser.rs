@@ -2138,23 +2138,21 @@ impl<'a> Parser<'a> {
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
 
-        if self.at_kind(|k| matches!(k, TokenKind::KwRequires | TokenKind::KwEnsures))
-            || self.at_decreases()
-        {
+        let clauses = self.current_span();
+        let contract = self.parse_contract_clauses(Some((
+            "an `intrinsic` function has no body in AICore, so it cannot have a `decreases` clause",
+            "remove the clause",
+        )))?;
+        if contract.requires.is_some() {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1093",
-                    "intrinsic declarations cannot declare requires/ensures/decreases contracts",
+                    "an `intrinsic` declaration cannot have a `requires` clause",
                     self.file,
-                    self.current_span(),
+                    clauses,
                 )
-                .with_help("move contracts to wrapper functions around intrinsic calls"),
+                .with_help("move the clause to the function that calls the intrinsic function"),
             );
-            while !self
-                .at_kind(|k| matches!(k, TokenKind::Semi | TokenKind::LBrace | TokenKind::Eof))
-            {
-                self.bump();
-            }
         }
 
         if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
@@ -2197,9 +2195,9 @@ impl<'a> Parser<'a> {
             effects,
             capabilities,
             requires: None,
-            ensures: None,
+            ensures: contract.ensures,
             requires_clause_count: 0,
-            ensures_clause_count: 0,
+            ensures_clause_count: contract.ensures_count,
             body: Block {
                 stmts: Vec::new(),
                 tail: None,

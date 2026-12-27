@@ -221,6 +221,7 @@ STD_AND_CLI_TESTS := \
 	metrics_tests \
 	semantic_diff_cli_tests \
 	std_argument_tests \
+	std_clause_tests \
 	std_doc_examples_tests \
 	std_essentials_tests \
 	suggest_contracts_cli_tests \

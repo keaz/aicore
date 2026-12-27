@@ -27,6 +27,25 @@ Every `intrinsic fn` in `std` has exactly one backend lowering, of one of two ki
 
 No std function that the backend lowers has an AICore body: a declaration with a missing lowering, or with a signature its runtime binding does not expect, fails `aic check` with `E1315` instead of running a placeholder body, and `aic verify-intrinsics` reports it as `VI1002`/`VI1003`.
 
+## Clauses about C code
+
+In `std`, an intrinsic can have `ensures` clauses about its result:
+
+```aic fragment
+intrinsic fn aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T]
+    ensures vec_len(result) == vec_len(v) + 1;
+```
+
+- `aic check --show-checks` uses them for its proofs, and `aic check --solver` for its questions about operations. A normal check does not read them, and no program checks them, so they cost nothing.
+- **The compiler believes them.** So each clause must be right for all arguments, also for an index outside of the list. Read the C function before you write one.
+- `tests/std_clause_tests.rs` calls each intrinsic that has a clause with many arguments. It also puts a mistake into each comparison of each clause, and fails when no call finds the mistake. A new type of a parameter needs a line in the test.
+- A clause works best in one of two forms. `vec_len(result) == ..` says what a length is, and `match result { Some(_) => .., None => .. }` says when each variant comes back.
+- `aic doc` shows the clauses at the intrinsic, and at the function that only calls it.
+
+Two intrinsics have no clause, because they define what a clause can speak about: `aic_string_len_intrinsic` is the length of a text, and `aic_char_chars_intrinsic` is the list of its characters. A text has at most as many characters as bytes, and a clause cannot say this, because `std.string` imports `std.char`. So `src/contracts/rounds/lengths.rs` knows the two functions by name, together with this fact.
+
+## Intrinsics outside of `std`
+
 User modules may declare intrinsics too, under the same `E1315` rules, but only std modules may call them (`E2102`). An intrinsic has no `capabilities`. In `std` the author of the function that calls it writes the clause, or leaves it out when the function works only on a value of the caller; `tests/std_capabilities.txt` has the decision for each function. Only files under a std root may declare `module std.*;` (`E1314`).
 
 Validate with:
@@ -69,7 +88,8 @@ Effect authority is carried by intrinsic signatures and wrapper APIs:
 
 Common diagnostics:
 
-- `E1093`: malformed intrinsic declaration (body, generics, contracts, or missing `;`).
+- `E1093`: malformed intrinsic declaration (body, `requires` clause, or missing `;`).
+- `E2121`: an `ensures` clause on an intrinsic outside of `std`, or capabilities on an intrinsic.
 - `E1315`: intrinsic without a backend lowering, or with a signature its runtime binding does not expect.
 - `E1314`: a file outside the std roots declares `module std.*;`. A folder of a project is no std root.
 - `VI1001`: unsupported intrinsic ABI metadata.

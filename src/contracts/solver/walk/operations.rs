@@ -210,45 +210,125 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    /// The list that the call `expr` of the compiler or of the runtime returns, when `name`
-    /// says how long it is.
-    pub(super) fn list_of_call(
+    /// The list that the literal `expr` makes. `name` is the function that it calls.
+    pub(super) fn literal_list(
         &mut self,
         expr: &ir::Expr,
         name: &str,
         values: &[Value],
     ) -> Option<Value> {
-        if !self.asks_operations() {
+        if !self.asks_operations() || name != VEC_LITERAL_BUILTIN {
             return None;
         }
         let Type::Other(ty) = self.type_of(expr) else {
             return None;
         };
-        if base_of(&ty) != "Vec" {
+        let length = Term::Int(ExactInt::from(values.len() as u128));
+        Some(Value::List { ty, length })
+    }
+
+    /// What the call `expr` of the intrinsic function `func` returns, when its `ensures`
+    /// clauses say something about a list. Such a function always returns.
+    pub(super) fn promised(
+        &mut self,
+        expr: &ir::Expr,
+        func: &'p ir::Function,
+        values: &[Value],
+    ) -> Option<Value> {
+        let clauses = func.ensures_clauses();
+        let is_claim = self.asks_operations() && func.is_intrinsic && !clauses.is_empty();
+        if !is_claim || values.len() != func.params.len() {
             return None;
         }
-        let number = |count: usize| Term::Int(ExactInt::from(count as u128));
-        let name = name.strip_prefix("aic_vec_").unwrap_or(name);
-        let length = match (name, values) {
-            (VEC_LITERAL_BUILTIN, values) => number(values.len()),
-            ("new_intrinsic" | "new_with_capacity_intrinsic" | "clear_intrinsic", _) => number(0),
-            ("of_intrinsic", _) => number(1),
-            ("push_intrinsic", [Value::List { length, .. }, _]) => {
-                self.terms.arithmetic(BinOp::Add, *length, number(1))
+        let mut result = self.unknown(expr);
+        let has_list = result.has_list() || values.iter().any(Value::has_list);
+        if !has_list || matches!(result, Value::Other) {
+            return None;
+        }
+        let type_args = self.program.type_args(expr.node, func, &self.type_args);
+        let type_args = type_args.unwrap_or_default();
+        let names = func.params.iter().map(|param| param.name.clone());
+        let entry = names.zip(values.iter().cloned()).collect::<Vec<_>>();
+        // The lengths that no clause gave a value yet.
+        let mut open = result.lengths().collect::<Vec<_>>();
+        for clause in clauses {
+            if self.state.is_none() {
+                break;
             }
-            (
-                "set_intrinsic"
-                | "reverse_intrinsic"
-                | "reserve_intrinsic"
-                | "shrink_to_fit_intrinsic",
-                [Value::List { length, .. }, ..],
-            ) => *length,
-            (
-                "append_intrinsic",
-                [Value::List { length, .. }, Value::List { length: other, .. }],
-            ) => self.terms.arithmetic(BinOp::Add, *length, *other),
-            _ => return None,
-        };
-        Some(Value::List { ty, length })
+            let mut names = entry.clone();
+            names.push(("result".to_string(), result.clone()));
+            let defined = self.with_names(names, type_args.clone(), |walk| {
+                walk.defined_length(clause, &open)
+            });
+            if let Some((length, value)) = defined {
+                open.retain(|it| *it != length);
+                result.set_length(length, value);
+            }
+        }
+        Some(result)
+    }
+
+    /// Counts on `clause`. When it is `a == b`, and `a` is one of the `open` lengths, this
+    /// gives the length and its value `b` instead: an example of `z3` must not depend on a
+    /// value that nobody knows.
+    fn defined_length(&mut self, clause: &'p ir::Expr, open: &[Term]) -> Option<(Term, Term)> {
+        if let ir::ExprKind::Binary {
+            op: BinOp::Eq,
+            lhs,
+            rhs,
+        } = &clause.kind
+        {
+            let (length, value) = (self.value(lhs), self.value(rhs));
+            if let (Value::Int { term: length, .. }, Value::Int { term: value, .. }) =
+                (length, value)
+            {
+                if open.contains(&length) {
+                    return Some((length, value));
+                }
+                let is_right = self.terms.compare(BinOp::Eq, length, value);
+                self.assume(is_right);
+                return None;
+            }
+        }
+        self.require(clause, None);
+        None
+    }
+}
+
+impl Value {
+    fn has_list(&self) -> bool {
+        self.lengths().next().is_some()
+    }
+
+    /// The lengths of all lists in this value.
+    fn lengths(&self) -> Box<dyn Iterator<Item = Term> + '_> {
+        match self {
+            Value::List { length, .. } => Box::new(std::iter::once(*length)),
+            Value::Struct { fields, .. } => {
+                Box::new(fields.iter().flat_map(|(_, value)| value.lengths()))
+            }
+            Value::Enum { payloads, .. } => {
+                Box::new(payloads.iter().flatten().flat_map(Value::lengths))
+            }
+            _ => Box::new(std::iter::empty()),
+        }
+    }
+
+    /// Writes `new` in the place of the length `old`.
+    fn set_length(&mut self, old: Term, new: Term) {
+        match self {
+            Value::List { length, .. } if *length == old => *length = new,
+            Value::Struct { fields, .. } => {
+                for (_, value) in fields {
+                    value.set_length(old, new);
+                }
+            }
+            Value::Enum { payloads, .. } => {
+                for value in payloads.iter_mut().flatten() {
+                    value.set_length(old, new);
+                }
+            }
+            _ => {}
+        }
     }
 }

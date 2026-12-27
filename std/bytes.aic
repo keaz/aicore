@@ -46,16 +46,22 @@ fn zero_u8() -> UInt8 {
 /// The runtime part of `byte_at`.
 intrinsic fn aic_bytes_byte_at_intrinsic(data: String, index: Int) -> UInt8;
 /// The runtime part of `from_byte_values`.
-intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String;
+intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String
+    ensures string.len(result) == vec.vec_len(values);
 
 /// The runtime part of `to_byte_values`.
-intrinsic fn aic_bytes_to_byte_values_intrinsic(data: String) -> Vec[UInt8];
+intrinsic fn aic_bytes_to_byte_values_intrinsic(data: String) -> Vec[UInt8]
+    ensures vec.vec_len(result) == string.len(data);
 
 /// The runtime part of `find_byte`.
-intrinsic fn aic_bytes_find_byte_intrinsic(data: String, value: UInt8) -> Option[Int];
+intrinsic fn aic_bytes_find_byte_intrinsic(data: String, value: UInt8) -> Option[Int]
+    ensures match result { Some(at) => at >= 0 && at < string.len(data), None => true };
 
 /// The runtime part of `byte_substring` and `byte_slice`.
-intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: Int) -> String;
+intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: Int) -> String
+    ensures string.len(result) <= string.len(data)
+    ensures start < 0 || end < start || end > string.len(data) || string.len(result) == end - start
+    ensures start < 0 || end < start || string.len(result) <= end - start;
 
 /// The part of a text from the byte `start` to the byte before `end`. Numbers outside of the text
 /// count as its start or its end, so this never fails; when `end` is not after `start`, the result

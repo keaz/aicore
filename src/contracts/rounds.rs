@@ -31,6 +31,7 @@ mod conditions;
 mod lengths;
 mod loops;
 mod places;
+mod promises;
 mod results;
 mod trust;
 mod types;
@@ -45,7 +46,7 @@ use std::sync::OnceLock;
 
 use super::calls::{all_args, functions};
 use super::intervals::TypeNames;
-use super::linear::{Atom, Effort, Facts, QuickHash, Sum};
+use super::linear::{Atom, Effort, Fact as KnownFact, Facts, QuickHash, Sum};
 use super::old::old_values;
 use crate::ast::{decode_internal_const, is_dereference, BinOp, IntPatternValue, UnaryOp};
 use crate::ast::{RangeBound, CAST_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN};
@@ -349,6 +350,8 @@ fn walked<'p, 'c>(
         can_panic: false,
         silent: 0,
         inlined: 0,
+        claims: 0,
+        done_in_claims: 0,
         effort: match wanted {
             Some(_) => Effort::focused(MAX_EFFORT_FOR_PLACES),
             None => Effort::new(MAX_EFFORT),
@@ -455,6 +458,12 @@ impl<T> ByName<T> {
         named.find(|(it, _)| it == name).map(|(_, value)| value)
     }
 
+    /// What is known about the names of the value `first` and all newer ones.
+    fn of_all_from(&mut self, first: Atom) -> impl Iterator<Item = &mut T> {
+        let values = self.0.iter_mut().skip(first as usize);
+        values.flatten().map(|(_, value)| value)
+    }
+
     fn insert(&mut self, atom: Atom, name: impl Into<Cow<'static, str>>, value: T) {
         let atom = atom as usize;
         if self.0.len() <= atom {
@@ -557,7 +566,7 @@ struct Walk<'p, 'c> {
     /// The names of the variants, by their numbers.
     variants: Vec<String>,
     /// What is at least 0 when a value of an enum has a variant.
-    promises: ByName<Vec<Sum>>,
+    promises: ByName<Vec<KnownFact>>,
     /// The types for the type parameters of the function that the walk reads.
     arguments: Arguments,
     /// The names of the types that the walk asked for.
@@ -582,6 +591,10 @@ struct Walk<'p, 'c> {
     /// Above 0 where the answers do not count.
     silent: usize,
     inlined: usize,
+    /// Above 0 in the clauses of a function that is written in C.
+    claims: usize,
+    /// The work for all these clauses.
+    done_in_claims: usize,
     effort: Effort,
     answers: Answers,
     /// Where the new values come from.
@@ -1826,29 +1839,24 @@ impl<'p> Walk<'p, '_> {
         callee: &'p ir::Function,
         values: Vec<Known>,
     ) -> Values<Known> {
-        if callee.name == "aic_string_len_intrinsic" && callee.is_intrinsic {
-            let mut way = way;
-            let length = values.first().cloned().unwrap_or(Known::Nothing);
-            let length = self.part(&mut way, &length, LEN);
-            return vec![(way, length)];
+        let mut way = way;
+        if let Some(measure) = self.measured(&mut way, callee, &values) {
+            return vec![(way, measure)];
         }
         let ty = self.type_at(callee.ret_type);
         let ty = ty.as_deref();
-        if callee.is_intrinsic && self.talk.is_some() {
-            let mut entry = self.enter(&way, callee, &values);
-            let values = entry.locals.drain(..).map(|local| local.value);
-            let values = values.collect::<Vec<_>>();
-            let known = self.by_rule(&mut entry, callee, &values, ty.unwrap_or_default());
-            if let Some(value) = known {
-                let way = Way {
-                    locals: way.locals,
-                    facts: entry.facts,
-                };
-                return vec![(way, value)];
-            }
-        }
-        let is_plain = !callee.is_async && self.inlined < MAX_INLINED && !self.is_brief();
+        // The clauses of these functions are short, and a normal check does not use them.
+        let is_claim = callee.is_intrinsic && self.claims == 0;
+        let is_plain = match callee.is_intrinsic {
+            true => self.talk.is_some() && (is_claim || self.inlined < MAX_INLINED),
+            false => !callee.is_async && self.inlined < MAX_INLINED && !self.is_brief(),
+        };
         let has_clauses = callee.requires.is_some() || callee.ensures.is_some();
+        let (inlined, done) = (self.inlined, self.effort.done());
+        if is_claim {
+            self.inlined = 0;
+        }
+        self.claims += usize::from(callee.is_intrinsic);
         self.silent += 1;
         self.inlined += 1;
         let read = match is_plain && !has_clauses {
@@ -1857,7 +1865,11 @@ impl<'p> Walk<'p, '_> {
         };
         let ends = read.unwrap_or_else(|| self.promised(way, callee, &values, is_plain));
         self.silent -= 1;
-        self.inlined -= 1;
+        self.inlined = inlined;
+        self.claims -= usize::from(callee.is_intrinsic);
+        if is_claim {
+            self.done_in_claims += self.effort.done() - done;
+        }
         // A value without a known type, such as an element of a `Vec[T]`.
         let ends = ends.into_iter().map(|(mut way, value)| match value {
             Known::Nothing if !callee.is_async => {
@@ -1894,6 +1906,7 @@ impl<'p> Walk<'p, '_> {
         let entry = self.enter(way, callee, values);
         let loops = std::mem::take(&mut self.loops);
         let returned = self.returned.replace(Vec::new());
+        let done_in_claims = self.done_in_claims;
         let mut ends = match is_name {
             true => self.expr(entry, tail),
             false => self.block(entry, &callee.body),
@@ -1903,6 +1916,8 @@ impl<'p> Walk<'p, '_> {
         self.loops = loops;
         if let Some(part) = part {
             let (done, was_enough) = self.effort.end(part);
+            // The clauses of a function in C are short and say much about its result.
+            let done = done.saturating_sub(self.done_in_claims - done_in_claims);
             let left = self.small.entry(callee.symbol).or_default();
             if !was_enough {
                 // The walk did not see all ways through the function.
@@ -1948,7 +1963,8 @@ impl<'p> Walk<'p, '_> {
             return vec![(way, Known::Nothing)];
         }
         let mut entry = self.enter(&way, callee, values);
-        let ty = self.type_at(callee.ret_type);
+        let ty = self.type_of_result(callee, values);
+        let own = self.atoms.len() as Atom;
         let has_clauses = is_plain && callee.ensures.is_some();
         let results = match self.talk.is_some() && has_clauses && ty.as_deref() == Some("Bool") {
             // A clause such as `!result || at < len` says something about one of them.
@@ -1967,7 +1983,7 @@ impl<'p> Walk<'p, '_> {
             if is_plain && result != Known::Nothing {
                 for clause in callee.ensures_clauses() {
                     if old_values(clause).is_empty() {
-                        ends = self.when(ends, clause, true);
+                        ends = self.promised_ways(ends, clause, own);
                     }
                 }
             }

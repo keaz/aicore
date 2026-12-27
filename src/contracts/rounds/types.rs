@@ -250,6 +250,25 @@ impl<'p> Walk<'p, '_> {
         })
     }
 
+    /// The type of the result of `callee`. When the function gives back the type of an
+    /// argument, the walk can know more about it than the declaration says.
+    pub(super) fn type_of_result(
+        &self,
+        callee: &ir::Function,
+        values: &[Known],
+    ) -> Option<Rc<str>> {
+        let mut params = callee.params.iter().zip(values);
+        let same = params.find(|(param, _)| param.ty == callee.ret_type);
+        let known = match same {
+            Some((_, Known::Data(atom))) if self.talk.is_some() => {
+                self.atoms[*atom as usize].clone()
+            }
+            _ => None,
+        };
+        let known = known.filter(|ty| !ty.contains(UNKNOWN));
+        known.or_else(|| self.type_at(callee.ret_type))
+    }
+
     /// The types that the type parameters of `callee` stand for in the call `node`.
     pub(super) fn arguments_of(&self, node: ir::NodeId, callee: &ir::Function) -> Arguments {
         let types = match self.talk {

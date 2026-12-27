@@ -1,22 +1,37 @@
-//! What the functions of `std` that are written in C do with the length of a list, a text
-//! and bytes, when the walk asks about all places.
+//! The lengths of lists and texts, when the walk asks about all places.
 //!
-//! The walk reads the other functions of `std` in their source, so only the intrinsic
-//! functions have a rule here. Each rule says what the function does with *all* arguments:
-//! `vec.insert` with an index outside of the list gives the list without a change, so the
-//! result has one more element only where the index is inside.
+//! Here is only what the language itself says: how long a literal, an interpolated text and
+//! `a + b` are, that a length is not negative, and that no program has more memory than
+//! [`MOST_BYTES`]. What a function of `std` does with a length is in its `ensures` clauses,
+//! see [`promises`](super::promises).
 //!
-//! The indexes of a text count characters, and its length counts bytes. How many characters a
-//! text has is a value of its own, which is not more than the length. `char.chars` gives
-//! a list with this length, so it is `s.char_count()` too, and `s[i]` and
-//! `string.char_at` find each of the characters.
+//! # The two measures of a text
+//!
+//! The length of a text counts bytes, and the indexes of `text[i]` count characters. No code
+//! in AICore can say what they are, so two functions in C define them: [`LENGTH`] gives the
+//! first one, and [`CHARACTERS`] the list with the second one as its length. **These are the
+//! only two functions of `std` that the proofs know by name**, and `Walk::measured` is the
+//! only place that uses the names. They stay for two reasons:
+//!
+//! - A clause needs a word for each measure before it can say something about it. A clause at
+//!   these two functions could only say that a measure is itself.
+//! - `text[i]` is a part of the language, and it needs the second measure in a program that
+//!   does not import `std.char`.
+//!
+//! One fact connects them: a text has at most as many characters as bytes. A byte that is no
+//! UTF-8 is one character, so this is also right for a broken text. The fact is in
+//! `Walk::list_of_characters`, because a clause for it would need `std.string` in `std.char`,
+//! and `std.string` imports `std.char`. `tests/std_clause_tests.rs` checks it.
 
 use super::{Known, Sum, Walk, Way, LEN};
 use crate::const_eval::IntKind;
 use crate::ir;
 
-/// How many characters a text has. No field has such a name.
-const CHARACTERS: &str = "$characters";
+/// Gives the length of a text in bytes.
+const LENGTH: &str = "aic_string_len_intrinsic";
+/// Gives the characters of a text. The part of a text with this list has the same name.
+const CHARACTERS: &str = "aic_char_chars_intrinsic";
+const LIST_OF_CHARACTERS: &str = "Vec[Char]";
 const TEXT: &str = "String";
 /// No program has so many bytes of memory. 64-bit processors give it fewer addresses.
 const MOST_BYTES: i128 = 1 << 56;
@@ -104,8 +119,9 @@ impl<'p> Walk<'p, '_> {
     pub(super) fn text(&mut self, text: &str) -> Known {
         let made = self.with_length(TEXT, Some(Sum::number(text.len() as i128)));
         if let Known::Data(atom) = made {
-            let count = Known::Int(Sum::number(text.chars().count() as i128), None);
-            self.parts.insert(atom, CHARACTERS, count);
+            let count = Sum::number(text.chars().count() as i128);
+            let characters = self.with_length(LIST_OF_CHARACTERS, Some(count));
+            self.parts.insert(atom, CHARACTERS, characters);
         }
         made
     }
@@ -145,25 +161,47 @@ impl<'p> Walk<'p, '_> {
 
     /// How many characters the text `value` has.
     pub(super) fn characters(&mut self, way: &mut Way, value: &Known) -> Option<Sum> {
-        let Known::Data(atom) = value else {
+        let characters = self.list_of_characters(way, value)?;
+        self.length_of(way, Some(&characters))
+    }
+
+    /// The list with the characters of `text`, the same one each time. It has at most as many
+    /// elements as the text has bytes.
+    fn list_of_characters(&mut self, way: &mut Way, text: &Known) -> Option<Known> {
+        let (Known::Data(atom), true) = (text, self.is_text(text)) else {
             return None;
         };
-        if !self.is_text(value) {
+        let known = self.parts.get(*atom, CHARACTERS).cloned();
+        let characters = known.unwrap_or_else(|| {
+            let characters = self.with_length(LIST_OF_CHARACTERS, None);
+            self.parts.insert(*atom, CHARACTERS, characters.clone());
+            characters
+        });
+        let count = self.length_of(way, Some(&characters));
+        let bytes = self.length_of(way, Some(text));
+        let rest = count.zip(bytes);
+        way.facts
+            .add_all([rest.and_then(|(count, bytes)| minus(&bytes, &count))]);
+        Some(characters)
+    }
+
+    /// The result of `callee`, when it is one of the two functions that define the measures of
+    /// a text.
+    pub(super) fn measured(
+        &mut self,
+        way: &mut Way,
+        callee: &ir::Function,
+        values: &[Known],
+    ) -> Option<Known> {
+        if !callee.is_intrinsic {
             return None;
         }
-        let count = match self.parts.get(*atom, CHARACTERS) {
-            Some(count) => number(Some(count))?,
-            None => {
-                let count = Sum::atom(self.atom(None));
-                let known = Known::Int(count.clone(), None);
-                self.parts.insert(*atom, CHARACTERS, known);
-                count
-            }
-        };
-        let length = self.length_of(way, Some(value))?;
-        let rest = minus(&length, &count);
-        way.facts.add_all([Some(count.clone()), rest]);
-        Some(count)
+        let text = values.first().unwrap_or(&Known::Nothing);
+        match callee.name.as_str() {
+            LENGTH => Some(self.part(way, text, LEN)),
+            CHARACTERS if self.talk.is_some() => self.list_of_characters(way, text),
+            _ => None,
+        }
     }
 
     /// The element at an index was there: adds that the index is inside of the list.
@@ -172,194 +210,5 @@ impl<'p> Walk<'p, '_> {
             let below = below(&index, length);
             way.facts.add_all([Some(index), below]);
         }
-    }
-
-    /// Whether all of `sums` are at least 0.
-    fn are_true<const N: usize>(&self, way: &Way, sums: [Option<Sum>; N]) -> bool {
-        let is_true = |sum: Option<Sum>| sum.is_some_and(|it| way.facts.prove(&it, &self.effort));
-        sums.into_iter().all(is_true)
-    }
-
-    /// The result of the intrinsic function `callee`, when it has a rule. `ty` is the type of
-    /// the result.
-    pub(super) fn by_rule(
-        &mut self,
-        way: &mut Way,
-        callee: &ir::Function,
-        values: &[Known],
-        ty: &str,
-    ) -> Option<Known> {
-        self.talk.as_ref()?;
-        let name = callee.name.strip_prefix("aic_")?;
-        let name = name.strip_suffix("_intrinsic")?;
-        let length = self.length_of(way, values.first());
-        // A list with other elements in it keeps its type, which the walk can know better.
-        let first_type = match values.first() {
-            Some(Known::Data(atom)) => self.atoms[*atom as usize].clone(),
-            _ => None,
-        };
-        let list = first_type.unwrap_or_default();
-        let one_less = |length: &Sum| plus_number(length, -1);
-        Some(match name {
-            "vec_new" | "vec_new_with_capacity" => self.with_length(ty, Some(Sum::number(0))),
-            "vec_of" => self.with_length(ty, Some(Sum::number(1))),
-            "vec_clear" => self.with_length(&list, Some(Sum::number(0))),
-            "vec_push" => self.with_length(&list, plus_number(&length?, 1)),
-            "vec_set" | "vec_reverse" | "vec_reserve" | "vec_shrink_to_fit" => {
-                self.with_length(&list, length)
-            }
-            "vec_append" => {
-                let sum = length?.plus(1, &self.length_of(way, values.get(1))?);
-                self.with_length(&list, sum)
-            }
-            "vec_pop" => {
-                let length = length?;
-                match self.are_true(way, [one_less(&length)]) {
-                    true => self.with_length(&list, one_less(&length)),
-                    false => {
-                        let low = one_less(&length);
-                        self.with_limits(way, &list, low, Some(length))
-                    }
-                }
-            }
-            "vec_insert" => {
-                let length = length?;
-                let more = plus_number(&length, 1);
-                let index = number(values.get(1));
-                let rest = index.as_ref().and_then(|index| minus(&length, index));
-                match self.are_true(way, [index, rest]) {
-                    true => self.with_length(&list, more),
-                    false => self.with_limits(way, &list, Some(length), more),
-                }
-            }
-            "vec_remove_at" => self.without_element(way, &list, &length?, values.get(1)),
-            "vec_take" | "vec_swap_remove" => {
-                let length = length?;
-                let index = number(values.get(1));
-                let rest = self.without_element(way, &list, &length, values.get(1));
-                let (_, parts) = super::types::split(ty);
-                let taken = self.any(way, parts.first().copied());
-                if let (Known::Data(atom), Some(index)) = (&taken, index) {
-                    let now = self.length_of(way, Some(&rest));
-                    let is_less = now.and_then(|now| below(&now, &length));
-                    let is_inside = below(&index, &length);
-                    self.promise(*atom, "Some", [is_less, Some(index), is_inside]);
-                }
-                self.tuple(vec![taken, rest])
-            }
-            "vec_try_reserve" => {
-                let status = self.any(way, Some("Int"));
-                let list = self.with_length(&list, length);
-                self.tuple(vec![status, list])
-            }
-            "vec_slice" | "string_byte_substring" => {
-                let list = if name == "vec_slice" { &list } else { ty };
-                self.slice(way, list, &length?, [values.get(1), values.get(2)])
-            }
-            "string_trim" | "string_trim_start" | "string_trim_end" | "string_substring" => {
-                self.with_limits(way, ty, None, length)
-            }
-            "char_chars" => {
-                let count = self.characters(way, values.first()?);
-                self.with_length(ty, count)
-            }
-            "bytes_from_byte_values" | "bytes_to_byte_values" => self.with_length(ty, length),
-            "string_split" => self.with_limits(way, ty, Some(Sum::number(1)), None),
-            "string_split_first" => {
-                let parts = self.with_length("Vec[String]", Some(Sum::number(2)));
-                self.option(way, ty, Some(parts), [])
-            }
-            "vec_get" => {
-                let length = length?;
-                self.element(way, ty, number(values.get(1))?, &length)
-            }
-            "string_char_at" => {
-                let count = self.characters(way, values.first()?)?;
-                self.element(way, ty, number(values.get(1))?, &count)
-            }
-            "vec_first" | "vec_last" => self.element(way, ty, Sum::number(0), &length?),
-            "vec_index_of" | "bytes_find_byte" => {
-                let found = self.any(way, Some("Int"));
-                let index = number(Some(&found))?;
-                let is_inside = below(&index, &length?);
-                self.option(way, ty, Some(found), [Some(index), is_inside])
-            }
-            "string_index_of" | "string_last_index_of" => {
-                let found = self.any(way, Some("Int"));
-                let index = number(Some(&found))?;
-                let rest = minus(&length?, &index);
-                let needle = self.length_of(way, values.get(1));
-                let rest = rest.zip(needle).and_then(|(rest, it)| minus(&rest, &it));
-                self.option(way, ty, Some(found), [Some(index), rest])
-            }
-            _ => return None,
-        })
-    }
-
-    /// Any value of the enum `Option`. `Some` has the value `inner`, and there all of
-    /// `facts` are at least 0.
-    fn option<const N: usize>(
-        &mut self,
-        way: &mut Way,
-        ty: &str,
-        inner: Option<Known>,
-        facts: [Option<Sum>; N],
-    ) -> Known {
-        let made = self.any(way, Some(ty));
-        if let Known::Data(atom) = &made {
-            if let Some(inner) = inner {
-                self.set_inside(*atom, "Some", inner);
-            }
-            self.promise(*atom, "Some", facts);
-        }
-        made
-    }
-
-    /// `Some` with the element at `index`, which is there when the index is inside.
-    fn element(&mut self, way: &mut Way, ty: &str, index: Sum, length: &Sum) -> Known {
-        let is_inside = below(&index, length);
-        let is_there = self.are_true(way, [Some(index.clone()), is_inside.clone()]);
-        let made = self.option(way, ty, None, [Some(index), is_inside]);
-        if let (Known::Data(atom), true) = (&made, is_there) {
-            self.set_variant(*atom, "Some", None);
-        }
-        made
-    }
-
-    /// The list after one element was taken out, if there is one at the index.
-    fn without_element(
-        &mut self,
-        way: &mut Way,
-        ty: &str,
-        length: &Sum,
-        index: Option<&Known>,
-    ) -> Known {
-        let index = number(index);
-        let is_inside = index.as_ref().and_then(|index| below(index, length));
-        let less = plus_number(length, -1);
-        match self.are_true(way, [index, is_inside]) {
-            true => self.with_length(ty, less),
-            false => self.with_limits(way, ty, less, Some(length.clone())),
-        }
-    }
-
-    /// The part between two indexes. An index outside becomes the nearest one inside.
-    fn slice(&mut self, way: &mut Way, ty: &str, length: &Sum, ends: [Option<&Known>; 2]) -> Known {
-        let [start, end] = ends.map(number);
-        let count = end.as_ref().zip(start.as_ref());
-        let count = count.and_then(|(end, start)| minus(end, start));
-        let rest = end.as_ref().and_then(|end| minus(length, end));
-        if !self.are_true(way, [start, count.clone()]) {
-            return self.with_limits(way, ty, None, Some(length.clone()));
-        }
-        if self.are_true(way, [rest]) {
-            return self.with_length(ty, count);
-        }
-        let part = self.with_limits(way, ty, None, Some(length.clone()));
-        if let Some(own) = self.length_of(way, Some(&part)) {
-            let below = count.and_then(|count| minus(&count, &own));
-            way.facts.add_all([below]);
-        }
-        part
     }
 }

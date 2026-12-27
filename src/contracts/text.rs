@@ -5,7 +5,7 @@ use crate::ast::{
     UnaryOp, ARITH_BUILTIN_PREFIX, CAST_BUILTIN_PREFIX, CONVERT_BUILTIN_PREFIX, REFERENCE_FIELD,
 };
 use crate::const_eval::binary_op_symbol;
-use crate::docgen::render_expr;
+use crate::docgen::{choice, render_expr};
 use crate::ir;
 use crate::quantifiers::quantifier;
 use crate::typecheck::numeric_method_suffix;
@@ -84,7 +84,7 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
             Some(old) => format!("old({})", self::expr(old.value)),
             None => match quantifier(expr) {
                 Some(parts) => parts.text(self::expr),
-                None => render_expr(expr),
+                None => choice(expr, self::expr).unwrap_or_else(|| render_expr(expr)),
             },
         },
     }

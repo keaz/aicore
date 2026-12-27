@@ -89,7 +89,6 @@ impl Effort {
         self.done.get() / 4 > self.most.get()
     }
 
-    #[cfg(test)]
     pub(super) fn done(&self) -> usize {
         self.done.get()
     }
@@ -214,6 +213,14 @@ impl Sum {
         self.factors.is_empty().then_some(self.number)
     }
 
+    /// The atom, when the sum is only this one.
+    pub(super) fn as_atom(&self) -> Option<Atom> {
+        match self.factors[..] {
+            [(atom, 1)] if self.number == 0 => Some(atom),
+            _ => None,
+        }
+    }
+
     pub(super) fn atoms(&self) -> impl Iterator<Item = Atom> + '_ {
         self.factors.iter().map(|(atom, _)| *atom)
     }
@@ -336,8 +343,8 @@ pub(super) struct Facts {
     last: Option<Rc<Entry>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Fact {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Fact {
     sum: Sum,
     /// `sum != 0`, and not `sum >= 0`.
     is_not_zero: bool,
@@ -447,6 +454,18 @@ impl Facts {
             }
         }
         Facts::default()
+    }
+
+    /// The facts since `before`, from which `self` comes.
+    pub(super) fn since(&self, before: &Facts) -> Vec<Fact> {
+        let shared = self.shared(before).count();
+        let new = self.entries().take(self.count() - shared);
+        new.map(|it| it.fact.clone()).collect()
+    }
+
+    /// Adds a fact of other facts.
+    pub(super) fn add_fact(&mut self, fact: &Fact) {
+        self.insert(fact.sum.clone(), fact.is_not_zero);
     }
 
     /// The facts that `self` and `other` have. Without enough work left, there are none.

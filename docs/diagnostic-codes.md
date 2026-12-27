@@ -246,7 +246,7 @@ Recent core-language additions:
 - `E2118`: registry configuration or credential source is invalid.
 - `E2119`: trust policy denied package install (allow/deny/signature policy).
 - `E2120`: invalid or unsupported extern ABI declaration.
-- `E2121`: extern or `intrinsic fn` signature uses unsupported language features (generics, async, capabilities, contracts of an `intrinsic fn`, or a missing runtime ABI).
+- `E2121`: extern or `intrinsic fn` signature uses unsupported language features (generics, async, capabilities, an `ensures` clause of an `intrinsic fn` outside of `std`, or a missing runtime ABI).
 - `E2122`: call to an extern or `unsafe fn`, or its use as a value, outside an `unsafe` boundary.
 - `E2123`: unsupported type in extern C-ABI signature.
 - `E2124`: package signature verification/trusted-key validation failure.

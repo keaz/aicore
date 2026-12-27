@@ -16,6 +16,7 @@ fn_decl           = ... "->" type where_clause? effects_clause? capabilities_cla
                     (requires_clause | ensures_clause | decreases_clause)* block ;
 extern_decl       = "extern" string "fn" ident "(" params ")" "->" type effects_clause
                     (requires_clause | ensures_clause)* ";" ;
+intrinsic_decl    = "intrinsic" "fn" ident ... "->" type effects_clause? ensures_clause* ";" ;
 trait_method      = ... "->" type where_clause? effects_clause? capabilities_clause?
                     (requires_clause | ensures_clause)* (";" | block) ;
 struct_decl       = "struct" ident ... "{" ... "}" invariant_clause? ;
@@ -88,7 +89,7 @@ fn main() -> Int {
   - struct invariant checks: struct literal rewrites through synthesized helper functions (`__aic_invariant_ctor_<Struct>`), and a second function that only says whether the invariant holds (`__aic_invariant_holds_<Struct>`), for JSON decoding
 - Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant|loop_invariant|decreases>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`). When a [quantifier](#quantifiers) breaks the clause, the message ends with the value: ``requires failed in area for `side` = -4``.
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
-- An `intrinsic fn` declaration cannot have a contract (`E1093`).
+- An `intrinsic fn` declaration cannot have a `requires` clause (`E1093`) or a `decreases` clause (`E4011`). In `std` it can have `ensures` clauses; in other code this is `E2121`. No program checks these clauses. They tell [the list of places](#what-the-list-knows-about-lengths) what the C code does, and the tests of the compiler check them with many arguments.
 
 ## Values from before the call
 
@@ -510,7 +511,7 @@ An open place without a note is one where `z3` gave no answer, where no run conf
 - a place after an effect, such as a call of `print_int`, and a function with a parameter that has a `drop` method, because the compiler does not run them;
 - a place in a test.
 
-About a list, `z3` knows only the length. The run gets lists with this length and with simple elements, so input that needs one certain element is not found, and neither is input that needs more than 64 elements. There is no proposal for a clause of a loop or a `requires` clause: whether a caller has to fulfill a condition is your decision.
+About a list, `z3` knows only the length. What a function of `std` does with it is in [the `ensures` clauses of `std`](#what-the-list-knows-about-lengths). The run gets lists with this length and with simple elements, so input that needs one certain element is not found, and neither is input that needs more than 64 elements. There is no proposal for a clause of a loop or a `requires` clause: whether a caller has to fulfill a condition is your decision.
 
 Example: `examples/verify/solver_operations.aic`.
 
@@ -651,7 +652,8 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-- It knows what the functions of `std` do with a length. `vec.push(v, x)` has one element more than `v`, and `string.trim(s)` is not longer than `s`. When the result depends on an argument, the compiler looks at the argument: `vec.remove_at(v, i)` has one element less only when `i` is an index of `v`.
+- It knows what the functions of `std` do with a length. `vec.push(v, x)` has one element more than `v`, and `string.trim(s)` is not longer than `s`. When the result depends on an argument, the compiler looks at the argument: `vec.remove_at(v, i)` has one element less only when `i` is an index of `v`. It reads this in the `ensures` clauses of `std`, and `aic doc` shows them at each function.
+- An `ensures` clause of your own function tells the same to its callers. `ensures vec.vec_len(result) == vec.vec_len(v) + 1` says what the length is, and `ensures match result { Some(i) => i >= 0 && i < v.len(), None => true }` says something about one variant.
 - It knows what is in a value of an enum. The index in `Some(i)` of `vec.index_of(v, x)` is an index of `v`, and when `vec.get(v, 3)` is `Some`, the list has at least four elements. This also works for `Some`, `Ok` and own enums that the function itself makes.
 - After a check that did not stop the program, its condition is true. After `v[i]`, `i` is an index of `v`, and after a call, the `requires` clauses of the function were true.
 - No list and no text has more than 2^56 elements, because no computer has the memory for them. So `v.len() + 1` and `i + 1` for an index `i` cannot overflow. This does not hold for elements that need no memory, such as those of a `Vec[()]`, and for a `Vec[T]` when `T` can be any type.

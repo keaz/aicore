@@ -1165,8 +1165,10 @@
     "verify.known_lengths::ends": {"index": "1 2 of 2", "overflow": "1 of 1"},
     "verify.known_lengths::largest": {"index": "1 2 of 2"},
     "verify.known_lengths::last_space": {"index": "1 of 1"},
+    "verify.known_lengths::third": {"index": "1 of 1"},
     "verify.known_lengths::value_of": {"overflow": "1 of 1"},
-    "verify.known_lengths::with_total": {"index": "1 of 1"}
+    "verify.known_lengths::with_total": {"index": "1 of 1"},
+    "verify.known_lengths::without_first": {"ensures": "1 of 1"}
   },
   "examples/verify/known_limits.aic": {
     "verify.known_limits::at_or_zero": {"index": "1 of 1"},

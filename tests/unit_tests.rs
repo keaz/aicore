@@ -433,6 +433,35 @@ fn unit_intrinsic_declaration_with_body_reports_e1093() {
     assert!(diags.iter().any(|d| d.code == "E1093"), "diags={diags:#?}");
 }
 #[test]
+fn unit_intrinsic_declaration_refuses_requires_and_decreases() {
+    for (clause, code) in [("requires n > 0", "E1093"), ("decreases n", "E4011")] {
+        let src = format!("intrinsic fn aic_bad_intrinsic(n: Int) -> Int {clause};");
+        let (_program, diags) = parse(&src, "unit.aic");
+        let codes = diags.iter().map(|d| d.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes, [code], "{clause}");
+    }
+}
+
+#[test]
+fn unit_only_std_writes_an_ensures_clause_of_an_intrinsic_declaration() {
+    let codes = extern_effect_frontend_codes(
+        "intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool ensures result;\n\
+         fn main() -> Int { 0 }\n",
+    );
+    assert_eq!(codes, ["E2121"]);
+}
+
+#[test]
+fn unit_formatter_prints_the_clauses_of_an_intrinsic_declaration() {
+    let src =
+        "intrinsic fn aic_a_intrinsic(n: Int) -> Int ensures result >= 0 ensures result <= n;\n";
+    let (program, diags) = parse(src, "unit.aic");
+    assert!(diags.is_empty(), "diags={diags:#?}");
+    let formatted = format_program(&build(&program.expect("program")));
+    assert_eq!(formatted, src);
+}
+
+#[test]
 fn unit_parse_struct_literal_expression() {
     let src = "struct S { x: Int } fn f() -> Int { let s = S { x: 1 }; s.x }";
     let (program, diags) = parse(src, "unit.aic");
@@ -10793,13 +10822,13 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
     );
     assert!(
         bytes_source.contains(
-            "intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String;"
+            "intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String\n"
         ),
         "std/bytes.aic must declare from_byte_values runtime intrinsic binding"
     );
     assert!(
         bytes_source.contains(
-            "intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: Int) -> String;"
+            "intrinsic fn aic_string_byte_substring_intrinsic(data: String, start: Int, end: Int) -> String\n"
         ),
         "std/bytes.aic must declare byte substring runtime intrinsic binding"
     );

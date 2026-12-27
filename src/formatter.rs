@@ -1483,6 +1483,7 @@ impl<'a> Printer<'a> {
             self.out.push_str(&self.display_return_type(&f.ret_type));
             self.layout.open(self.out.len(), GroupKind::Chain, 0);
             self.effects_and_capabilities(f);
+            self.written_contract(f, 0);
             self.layout.close(self.out.len());
             self.out.push(';');
             self.trailing(f.span.end);

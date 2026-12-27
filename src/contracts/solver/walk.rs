@@ -1467,7 +1467,7 @@ impl<'p, 'c> Walk<'p, 'c> {
             }
         }
         if let ir::ExprKind::Var(name) = &name.kind {
-            if let Some(list) = self.list_of_call(expr, name, &values) {
+            if let Some(list) = self.literal_list(expr, name, &values) {
                 return list;
             }
         }
@@ -1477,6 +1477,9 @@ impl<'p, 'c> Walk<'p, 'c> {
             values[0] = self.any(&values[0].ty(), &short_text(expr));
         }
         let func = symbol.and_then(|symbol| self.program.function(symbol));
+        if let Some(result) = func.and_then(|func| self.promised(expr, func, &values)) {
+            return result;
+        }
         // The program checks the clauses of an `extern` function around its call. Nothing
         // checks a contract of the runtime.
         let is_code = |func: &&ir::Function| match func.is_extern {

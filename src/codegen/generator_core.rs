@@ -978,7 +978,9 @@ impl<'a> Generator<'a> {
         self.fn_llvm_names.insert(func.symbol, llvm_name);
         self.fn_names_by_symbol
             .insert(func.symbol, func.name.clone());
-        if func.requires.is_some() || func.ensures.is_some() {
+        // No program checks what `std` says about its C code, so this has no code.
+        let has_contract = func.requires.is_some() || func.ensures.is_some();
+        if has_contract && !func.is_intrinsic {
             self.functions_with_contract.insert(func.symbol);
         }
         if !func.generics.is_empty() {

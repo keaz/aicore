@@ -19,6 +19,8 @@ The snapshot also records what each function does with the parameters that can h
 
 Since schema version 5 it also records which parameters a function [changes](reference/memory.md#changes-of-a-map-or-set-of-the-caller) for its caller (`changes`), as `map.insert` does. A function that starts to change one fails the check, and one that stops is compatible.
 
+The snapshot has no `ensures` clauses of the functions in C ([what they are](intrinsics-runtime-bindings.md#clauses-about-c-code)). A change of such a clause breaks no program: it can only change how many places `aic check --show-checks` proves.
+
 ## Deprecation
 
 Deprecated std APIs are declared in `src/std_policy.rs`. `since` there is the first version of the compiler that warns about the API, so it is never later than the version in `Cargo.toml`.

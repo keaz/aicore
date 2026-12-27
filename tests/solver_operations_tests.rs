@@ -27,6 +27,10 @@ fn pick(v: Vec[Int], i: Int) -> Int requires i >= 0 { v[i] }
 fn total(v: Vec[Int]) -> Int { let mut sum = 0; for x in v { sum += x; } sum }
 fn put(v: Vec[Int], i: Int) -> Vec[Int] { let mut w = v; w[i] = 3; w }
 fn raise(v: Vec[Int]) -> Vec[Int] requires v.len() > 0 { let mut w = v; w[0] += 1; w }
+fn pushed(v: Vec[Int], i: Int) -> Int requires i >= 0 { let w = vec.push(v, 1); w[i] }
+fn removed(v: Vec[Int]) -> Int requires v.len() > 0 { let w = vec.remove_at(v, 0); w[0] }
+fn joined(a: Vec[Int], b: Vec[Int]) -> Int { let w = vec.append(a, b); w[2] }
+fn taken(v: Vec[Int]) -> Int requires v.len() > 0 { let (_, w) = vec.take_at(v, 0); w[0] }
 "#;
 
 /// `z3` proves the index and the sum. The compiler needs a clause for each of them.
@@ -51,6 +55,18 @@ fn both(n: Int, by: Int) -> Int requires by > 0 && by < 1000 {
 const NOT_FOR_THE_COMPILER: &str = r#"
 fn odd(n: Int) -> Int { if n % 2 == 1 && n % 4 == 2 { 0 } else { 1 } }
 fn part(n: Int) -> Int { 10 / odd(n) }
+"#;
+
+/// `z3` needs what `std` says about the lengths of `w` and `rest`.
+const AFTER_STD: &str = r#"import std.vec;
+fn clamp(i: Int, n: Int) -> Int requires n > 0 {
+    if i < 0 { 0 } else if i >= n { n - 1 } else { i }
+}
+fn inserted(v: Vec[Int], i: Int) -> Int { let w = vec.insert(v, 0, 1); w[clamp(i, v.len() + 1)] }
+fn shorter(v: Vec[Int], i: Int) -> Int requires v.len() > 1 {
+    let (_, rest) = vec.take_at(v, 0);
+    rest[clamp(i, v.len() - 1)]
+}
 "#;
 
 const MAIN: &str = "fn main() -> Int { 0 }\n";
@@ -107,7 +123,10 @@ fn text(value: &Value) -> &str {
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
 fn a_program_stops_for_each_reported_input() {
-    let diagnostics = check(&format!("{BREAKING}{MAIN}"), &["--solver"]);
+    let diagnostics = check(
+        &format!("{BREAKING}{MAIN}"),
+        &["--solver", "--max-errors", "100"],
+    );
     let notes = with_code(&diagnostics, "E4029");
     let functions = BREAKING.lines().filter(|line| line.starts_with("fn "));
     assert_eq!(notes.len(), functions.count(), "{diagnostics:#?}");
@@ -190,6 +209,17 @@ fn a_clause_that_the_compiler_does_not_prove_is_no_proposal() {
     };
     assert_eq!(note["help"], Value::Array(Vec::new()), "{note}");
     assert_eq!(note["suggested_fixes"], Value::Array(Vec::new()), "{note}");
+}
+
+/// The clauses of the functions in C are in `std`. The solver reads them there.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn the_solver_knows_what_std_says_about_a_length() {
+    let diagnostics = check(&format!("{AFTER_STD}{MAIN}"), &["--solver"]);
+    let notes = with_code(&diagnostics, "E4005").into_iter();
+    let notes = notes.filter(|it| text(&it["message"]).contains("never stops the program"));
+    assert_eq!(notes.count(), 2, "{diagnostics:#?}");
+    assert_eq!(with_code(&diagnostics, "E4029"), Vec::<&Value>::new());
 }
 
 #[test]
