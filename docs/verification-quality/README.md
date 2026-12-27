@@ -13,7 +13,7 @@ This documentation set is for agents that need to write verifier-friendly AIC co
 | QV-T3 fuzzing | detect parser/typechecker crashes with deterministic triage | `fuzz-differential-runbook.md` |
 | QV-T4 differential checks | detect parse->IR->format drift | `fuzz-differential-runbook.md` |
 | QV-T5 performance gates | enforce latency/throughput budgets and regression thresholds | `perf-sla-playbook.md` |
-| MEM-T14 memory gates | detect leaks, uses of released memory, wrong borrows and data races, in examples and in random programs | `memory-gates.md` |
+| MEM-T14 memory gates | detect leaks, uses of released memory, wrong borrows and data races, in examples and in random programs | `memory-gates.md`, `memory-gate-record.md` |
 | AGX3-T3 concurrency stress/replay | detect deterministic concurrency regressions and emit replay artifacts | `concurrency-stress-replay.md` |
 
 ## CI + Nightly Mapping (Issue #105 / #63)

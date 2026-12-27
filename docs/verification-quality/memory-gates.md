@@ -277,7 +277,7 @@ The last line is the result of the run:
 
 ### When it stops a build
 
-All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
+All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. [The record](memory-gate-record.md) has the runs so far. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
 
 A count is above the limits when it rose by **more than 1% and by at least 10 operations, or 1000 bytes**. For a count that was 0 only the second part counts.
 
@@ -361,7 +361,7 @@ Two kinds of findings can stop a build. All others only warn.
 
 The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `AIC_REQUIRE_OWNERSHIP=1` they are errors. An [exception](#exceptions) accepts a finding for some time. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
 
-**When to turn it on.** Set `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false.
+**When to turn it on.** Set `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false. [The record](memory-gate-record.md) has the runs so far.
 
 ### Compared with an older commit
 
