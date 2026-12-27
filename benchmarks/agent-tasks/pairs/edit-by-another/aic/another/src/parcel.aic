@@ -1,0 +1,18 @@
+module parcels.parcel;
+
+/// More than this needs two people.
+const ONE_PERSON: Int = 20000;
+
+pub struct Parcel {
+    pub grams: Int,
+    pub zone: Int,
+}
+
+pub fn parcel(grams: Int, zone: Int) -> Parcel {
+    Parcel {grams: grams, zone: zone}
+}
+
+pub fn is_heavy(parcel: Parcel) -> Bool {
+    let too_much = parcel.grams - ONE_PERSON;
+    too_much > 0
+}

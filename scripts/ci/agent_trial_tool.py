@@ -3,9 +3,9 @@
 
     agent_trial_tool.py STATE ARGUMENT...
 
-`agent-pairs.py prepare` copies this file into the folder of a run, so an agent sees no path
-of the repository. STATE is a JSON file that says which program to call and where the log is.
-The tool keeps the code of the project at each command, stops commands that judge code when
+`agent-pairs.py prepare` copies this file and `memory_limit.py` into the folder of a run, so an
+agent sees no path of the repository. STATE is a JSON file that says which program to call and
+where the log is. The tool keeps the code of the project at each command, stops commands that judge code when
 their number is used up, and plays the other person who changes the project meanwhile.
 """
 
@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from memory_limit import MemoryLimit
+
 # The commands that say whether code is right. Others, such as `explain` and `context`, are free.
 FEEDBACK = {
     "aic": {"build", "check", "run", "test"},
@@ -30,6 +32,10 @@ FEEDBACK = {
 
 # The exit code when no command is left. No compiler uses it.
 NOTHING_LEFT = 125
+
+# The exit codes of a command that this tool stopped.
+TOO_MUCH_MEMORY = 123
+TOO_SLOW = 124
 
 ERROR_CODE = re.compile(r"\berror\[(E\d{4})\]")
 
@@ -110,14 +116,19 @@ def call(state: dict[str, Any], arguments: list[str], running: Path) -> tuple[in
         start_new_session=True,
     )
     running.write_text(str(command.pid))
+    limited = MemoryLimit(command.pid, state["memory"])
     try:
-        output, _ = command.communicate(timeout=state["seconds"])
+        with limited:
+            output, _ = command.communicate(timeout=state["seconds"])
         code = command.returncode
+        if limited.is_exceeded:
+            output += f"\nstopped with more than {state['memory']:,} bytes of memory\n".encode()
+            code = TOO_MUCH_MEMORY
     except subprocess.TimeoutExpired:
         os.killpg(command.pid, signal.SIGKILL)
         output, _ = command.communicate()
         output += f"\nstopped after {state['seconds']} seconds\n".encode()
-        code = 124
+        code = TOO_SLOW
     running.unlink()
     return code, output.decode("utf-8", "replace")
 

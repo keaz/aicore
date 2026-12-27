@@ -112,15 +112,22 @@ def this_host() -> Host:
 
 
 def run(
-    host: Host, program: Path, expected: str, must_count: bool, folder: Path | None = None
+    host: Host,
+    program: Path,
+    expected: str,
+    must_count: bool,
+    folder: Path | None = None,
+    memory: int | None = None,
 ) -> dict[str, int]:
     """Runs the program once and returns its counts. A wrong output is an error:
     a program that does something else has no useful count."""
     name = program.name
     try:
         result = examples.run_aic(
-            *host.counter, str(program), scratch=program.parent, folder=folder
+            *host.counter, str(program), scratch=program.parent, folder=folder, memory=memory
         )
+    except examples.OutOfMemory:
+        raise failed(f"{name} uses more than {memory:,} bytes") from None
     except subprocess.TimeoutExpired as error:
         raise failed(f"{name} did not end after {error.timeout:.0f} s") from error
     output = result.stderr.decode("utf-8", "replace")

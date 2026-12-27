@@ -22,6 +22,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
 
+from memory_limit import MemoryLimit
+
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT_SECONDS = 60
 
@@ -177,6 +179,10 @@ def example(program: str) -> Iterator[tuple[str, Path]]:
         yield str(prepare_native_package(program, scratch) or program), scratch
 
 
+class OutOfMemory(Exception):
+    """A program used more memory than it may."""
+
+
 def run_aic(
     aic: str,
     *arguments: str,
@@ -184,10 +190,11 @@ def run_aic(
     timeout: float = TIMEOUT_SECONDS,
     env: dict[str, str] | None = None,
     folder: Path | None = None,
+    memory: int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Runs `aic` in `folder`, or in the repository, with its temporary files in
     `scratch`. Raises `subprocess.TimeoutExpired` when it needs longer than
-    `timeout` seconds.
+    `timeout` seconds, and `OutOfMemory` when it uses more than `memory` bytes.
 
     `aic` and all programs that it starts are one process group, and the whole
     group ends with the time limit or with the gate. If something kills the gate
@@ -213,7 +220,13 @@ def run_aic(
     try:
         if is_stopping:
             raise SystemExit(1)
-        stdout, stderr = process.communicate(timeout=timeout)
+        if memory is None:
+            stdout, stderr = process.communicate(timeout=timeout)
+        else:
+            with MemoryLimit(process.pid, memory) as limited:
+                stdout, stderr = process.communicate(timeout=timeout)
+            if limited.is_exceeded:
+                raise OutOfMemory
     except BaseException:
         stop_group(process.pid)
         process.communicate()

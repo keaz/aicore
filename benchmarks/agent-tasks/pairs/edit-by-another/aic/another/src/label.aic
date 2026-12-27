@@ -1,0 +1,19 @@
+module parcels.label;
+
+import parcels.fees;
+import parcels.parcel;
+
+/// What follows after the price.
+pub fn heavy(one: Parcel) -> String {
+    if fees.heavy_fee(one) > 0 {
+        ", two people"
+    } else {
+        ""
+    }
+}
+
+/// One line for the label of a parcel.
+pub fn text(parcel: Parcel) -> String {
+    let size = f"zone {parcel.zone}, {parcel.grams} g";
+    f"{size}, {fees.price(parcel)} cents" + heavy(parcel)
+}

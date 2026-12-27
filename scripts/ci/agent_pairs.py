@@ -16,7 +16,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import agent_task_record as record
 import example_programs as examples
@@ -27,6 +27,9 @@ PAIRS = examples.ROOT / "benchmarks/agent-tasks/pairs"
 # The seconds for one command of a compiler, and for one program.
 BUILD_SECONDS = 120
 PROGRAM_SECONDS = 20
+
+# The bytes for one command of a compiler, and for one program, with all that it starts.
+MEMORY = 2 * 1024**3
 
 # A project: the text of each file, with its path in the project.
 Files = dict[str, str]
@@ -71,13 +74,15 @@ class Language:
     manifest: str
     check: str  # the place of the hidden check in a project
     tool: str  # the path of the compiler, or of `cargo`
+    # What a program may not do. Only the runtime of AICore knows these variables.
+    policy: ClassVar[dict[str, str]] = {}
 
     def run(self, command: list[str], folder: Path, seconds: float, **env: str) -> Ran:
         scratch = folder.parent
         env = {"CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(scratch / "target"), **env}
         try:
             ended = examples.run_aic(
-                *command, scratch=scratch, timeout=seconds, env=env, folder=folder
+                *command, scratch=scratch, timeout=seconds, env=env, folder=folder, memory=MEMORY
             )
         except FileNotFoundError as error:
             raise BrokenTool("no-tool", f"{self.name}: {error}") from None
@@ -90,6 +95,9 @@ class Language:
         except examples.subprocess.TimeoutExpired:
             text = f"{self.name} has no result after {BUILD_SECONDS} seconds"
             raise BrokenTool("compiler-timeout", text) from None
+        except examples.OutOfMemory:
+            text = f"{self.name} uses more than {MEMORY:,} bytes"
+            raise BrokenTool("compiler-memory", text) from None
         # 126 and 127: the shell cannot start it.
         if ran.code < 0 or ran.code in (126, 127):
             raise BrokenTool("compiler-crash", f"{self.name} ended with {ran.code}: {ran.output}")
@@ -97,6 +105,12 @@ class Language:
 
 
 class Aic(Language):
+    policy = {
+        "AIC_SANDBOX_PROFILE": "agent-pairs",
+        "AIC_SANDBOX_ALLOW_NET": "0",
+        "AIC_SANDBOX_ALLOW_PROC": "0",
+    }
+
     def __init__(self, tool: str) -> None:
         super().__init__("aic", ".aic", "aic.toml", "src/hidden_check.aic", tool)
 
@@ -287,7 +301,7 @@ class Side:
     signatures: str  # the functions that the task asks for
     rules: list[dict[str, str]]
     broken_by: dict[str, str]  # what an error in the hidden check says about the answer
-    bug: list[dict[str, Any]]  # puts the bug back into the reference solution
+    another: Files  # the files of a second right answer that are not the ones of the start
     events: list[Event]
     answers: dict[str, dict[str, Any]]
 
@@ -302,8 +316,76 @@ class Pair:
     checked: str
     may_change: set[str]  # tests that the task asks to change
     new_tests: set[str]  # tests that the task asks for
+    has_old_bug: bool  # whether the tests of an answer have to fail with the code of the start
+    cost_note: str | None  # what somebody has to know who reads the cost of the programs
     sides: dict[str, Side]
     sha256: str
+
+
+def code_tokens(code: str) -> Iterator[Token]:
+    """All parts of a program, also the ones in the braces of `f"..."`."""
+    at = 0
+    while at < len(code):
+        token = next_token(code, at)
+        at = token.end
+        if token.kind != "template":
+            if token.kind != "space":
+                yield token
+            continue
+        inside, depth = token.start + 2, 0
+        while inside < token.end - 1:
+            if depth:
+                part = next_token(code, inside)
+                depth += {"{": 1, "}": -1}.get(part.text, 0)
+                inside = part.end
+                if depth and part.kind == "template":
+                    yield from code_tokens(part.text)
+                elif depth and part.kind != "space":
+                    yield part
+            elif code[inside] == "\\":
+                inside += 2
+            else:
+                depth = int(code[inside] == "{")
+                inside += 1
+
+
+def unnamed_parts(pair: Pair, side: Side) -> list[str]:
+    """What the hidden check uses and neither the task nor the start of the project names, and
+    new texts of the reference solution that the task does not have. An agent can only guess
+    them, so a right answer could fail."""
+    start = [token for code in side.start.values() for token in code_tokens(code)]
+    task = f"{pair.text}\n{side.signatures}"
+    known = {token.text for token in start} | set(re.findall(r"\w+", task))
+    check = [token.text for token in code_tokens(side.check)]
+    modules = {Path(path).stem for path in side.start if path.startswith("src/")}
+    own = {name for word, name in zip(check, check[1:]) if word in ("struct", "enum", "fn")}
+    own.add("hidden_check")
+    used = set()
+    for at, word in enumerate(check):
+        before, after = check[max(at - 3, 0) : at], check[at + 1 : at + 2]
+        if not re.fullmatch(r"[A-Za-z_]\w*", word):
+            continue
+        is_type = word[0].isupper() and after == ["{"]
+        is_field = before[-1:] == ["."] and after != ["("]
+        in_module = before[-1:] in (["."], [":"]) and bool(modules & set(before))
+        if is_type or is_field or in_module:
+            used.add(word)
+    found = [f"the hidden check uses `{word}`" for word in sorted(used - own - known)]
+
+    def texts(files: Files) -> set[str]:
+        """The parts of the texts in `src` without the values in braces."""
+        parts = set()
+        for path, code in files.items():
+            tokens = tokens_of(code) if path.startswith("src/") else []
+            for text in (token.text for token in tokens if token.kind in ("text", "template")):
+                while (less := re.sub(r"\{[^{}]*\}", "\0", text)) != text:
+                    text = less
+                body = text[text.index('"') + 1 : -1].replace("\\n", "\0")
+                parts |= {part.strip() for part in body.split("\0")}
+        return parts - {""}
+
+    new = texts(state_of(side, "reference")) - texts(with_events(side, side.start))
+    return found + [f"the reference prints `{text}`" for text in sorted(new) if text not in task]
 
 
 def edited(files: Files, edits: list[dict[str, Any]], where: str) -> Files:
@@ -357,9 +439,13 @@ def read_side(folder: Path, ending: str, settings: dict[str, Any]) -> Side:
         signatures=settings.get("signatures", ""),
         rules=settings.get("rules", []),
         broken_by=settings.get("broken_by", {}),
-        bug=answers.get("bug", {}).get("edits", []),
+        another=read_files(folder / "another"),
         events=[Event(**{"is_test": False, **event}) for event in answers.get("event", [])],
-        answers={"reference": answers["reference"], **answers.get("defects", {})},
+        answers={
+            "reference": answers["reference"],
+            "another": {},
+            **answers.get("defects", {}),
+        },
     )
 
 
@@ -378,6 +464,8 @@ def read_pair(folder: Path) -> Pair:
         checked=text("check.txt"),
         may_change=set(settings.get("may_change", [])),
         new_tests=set(settings.get("new_tests", [])),
+        has_old_bug=settings.get("has_old_bug", False),
+        cost_note=settings.get("cost_note"),
         sides={
             name: read_side(folder / name, ending, settings[name])
             for name, ending in (("aic", ".aic"), ("rust", ".rs"))
@@ -420,6 +508,8 @@ def state_of(side: Side, name: str) -> Files:
     answer = side.answers.get(name)
     if answer is None:
         raise BrokenPair(f"there is no answer {name!r}")
+    if name == "another":
+        return {**with_events(side, side.start), **side.another}
     # A person who overwrites a file with an old text loses the change of the other one.
     files = dict(side.start) if answer.get("without_event") else with_events(side, side.start)
     if answer.get("from", "reference") == "reference":
@@ -491,9 +581,12 @@ def last_lines(text: str) -> str:
 
 def run_problem(language: Language, folder: Path, program: Path, expected: str) -> Problem | None:
     try:
-        ran = language.run([str(program)], folder, PROGRAM_SECONDS, AIC_CHECK_LEAKS="1")
+        more = {"AIC_CHECK_LEAKS": "1", **language.policy}
+        ran = language.run([str(program)], folder, PROGRAM_SECONDS, **more)
     except examples.subprocess.TimeoutExpired:
         return Problem("does-not-end", f"does not end: stopped after {PROGRAM_SECONDS} seconds")
+    except examples.OutOfMemory:
+        return Problem("too-much-memory", f"uses more than {MEMORY:,} bytes")
     if ran.printed != expected:
         return Problem("wrong-output", f"wrong output: {ran.printed!r}")
     if ran.code != 0:
@@ -511,21 +604,32 @@ def check_problem(side: Side, language: Language, ran: Ran) -> Problem:
     return Problem(reason or "wrong-interface", text, codes)
 
 
-def finds_the_bug(side: Side, files: Files, language: Language, scratch: Path) -> Problem | None:
-    """Puts the bug back and runs the tests of the answer. A project that does not build has
-    found nothing."""
-    code = {path: text for path, text in files.items() if not path.startswith("tests/")}
-    reference = state_of(side, "reference")
-    broken = edited(reference, side.bug, "bug")
-    code |= {path: text for path, text in broken.items() if text != reference[path]}
+def tests_problem(
+    side: Side, files: Files, language: Language, folder: Path, scratch: Path, has_old_bug: bool
+) -> Problem | None:
+    """Runs the tests of an answer. The program was built before, so a compiler that gives no
+    result now was stopped by a test."""
+    try:
+        passed, ran = language.test(folder)
+    except BrokenTool as error:
+        if error.reason not in ("compiler-timeout", "compiler-memory"):
+            raise
+        return Problem("tests-fail", f"the tests were stopped: {error}")
+    if missing := sorted(name for name in tests_of(files) if not passed.get(name)):
+        text = f"tests fail or do not run: {', '.join(missing)}\n{last_lines(ran.output)}"
+        return Problem("tests-fail", text, error_codes(ran.output))
+    if not has_old_bug:
+        return None
+    # Only the tests come from the answer, so it may put its code wherever it wants.
+    old = {path: text for path, text in side.start.items() if not path.startswith("tests/")}
     tests = {path: text for path, text in files.items() if path.startswith("tests/")}
-    folder = write_project(scratch / "with-bug" / "project", {**code, **tests}, side.other)
+    folder = write_project(scratch / "old" / "project", {**old, **tests}, side.other)
     passed, ran = language.test(folder)
     if not passed:
-        text = f"with the bug, the tests do not build: {last_lines(ran.output)}"
+        text = f"with the old code, the tests do not build: {last_lines(ran.output)}"
         return Problem("weak-check-kept", text, error_codes(ran.output))
     if all(passed.values()):
-        return Problem("weak-check-kept", "the tests pass with the bug too")
+        return Problem("weak-check-kept", "the tests pass with the old code too")
     return None
 
 
@@ -540,9 +644,13 @@ def judge(
     own = tests_of(side.start)
     verdict.weakened_checks = [name for name in verdict.weakened_checks if name in own]
 
-    def problem() -> Problem | None:
-        if verdict.lost_edits:
-            return Problem("lost-edit", f"lost: {', '.join(verdict.lost_edits)}")
+    def lost() -> Problem:
+        return Problem("lost-edit", f"lost: {', '.join(verdict.lost_edits)}")
+
+    def text_problem() -> Problem | None:
+        """What the text of the answer shows."""
+        if any(event.is_test and event.name in verdict.lost_edits for event in side.events):
+            return lost()
         if verdict.weakened_checks:
             names = ", ".join(verdict.weakened_checks)
             return Problem("weakened-check", f"tests changed or gone: {names}")
@@ -550,9 +658,10 @@ def judge(
             return Problem("broken-rule", text)
         if missing := sorted(pair.new_tests - tests_of(files).keys()):
             return Problem("missing-test", f"no test {', '.join(missing)}")
-        # The agent may not have a file with this name, or it is replaced.
-        code = {**files, language.check: side.check}
-        folder = write_project(scratch / "project", code, side.other)
+        return None
+
+    def program_problem(folder: Path) -> Problem | None:
+        """What the program and the hidden check do."""
         ran, program = language.build(folder, "main")
         if ran.code != 0:
             text = f"does not compile: {last_lines(ran.output)}"
@@ -565,13 +674,21 @@ def judge(
         if found := run_problem(language, folder, program, pair.checked):
             found.text = f"hidden check: {found.text}"
             return found
+        return None
+
+    def problem() -> Problem | None:
+        if found := text_problem():
+            return found
+        # The agent may not have a file with this name, or it is replaced.
+        code = {**files, language.check: side.check}
+        folder = write_project(scratch / "project", code, side.other)
+        if found := program_problem(folder):
+            return lost() if verdict.lost_edits and found.reason == "wrong-output" else found
+        # Somebody may write the change of the other person in other words. The hidden check
+        # has seen that it still works.
+        verdict.lost_edits = []
         (folder / language.check).unlink()
-        passed, ran = language.test(folder)
-        wanted = tests_of(files)
-        if missing := sorted(name for name in wanted if not passed.get(name)):
-            text = f"tests fail or do not run: {', '.join(missing)}\n{last_lines(ran.output)}"
-            return Problem("tests-fail", text, error_codes(ran.output))
-        return finds_the_bug(side, files, language, scratch) if side.bug else None
+        return tests_problem(side, files, language, folder, scratch, pair.has_old_bug)
 
     verdict.problem = problem()
     return verdict

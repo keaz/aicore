@@ -1,0 +1,42 @@
+module parcels.fees;
+
+import parcels.parcel;
+
+/// The part of the price for the weight, in cents.
+pub fn weight_fee(grams: Int) -> Int {
+    if grams <= 1000 {
+        400
+    } else if grams <= 5000 {
+        650
+    } else {
+        1200
+    }
+}
+
+/// The part of the price for the way, in cents.
+pub fn zone_fee(zone: Int) -> Int {
+    if zone == 1 {
+        return 0;
+    };
+    if zone == 2 {
+        return 250;
+    };
+    if zone == 3 {
+        700
+    } else {
+        950
+    }
+}
+
+/// The price of a parcel in cents.
+pub fn price(parcel: Parcel) -> Int {
+    let heavy = heavy_fee(parcel);
+    heavy + weight_fee(parcel.grams) + zone_fee(parcel.zone)
+}
+
+pub fn heavy_fee(one: Parcel) -> Int {
+    match parcel.is_heavy(one) {
+        true => 900,
+        false => 0,
+    }
+}

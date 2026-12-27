@@ -1,0 +1,38 @@
+module quotes.quote;
+
+import quotes.prices;
+import std.vec;
+
+pub struct Line {
+    pub name: String,
+    pub pieces: Int,
+}
+
+/// The price of one line in cents. From 10 pieces on, it costs a tenth less.
+fn line_total(price_list: Vec[Price], line: Line) -> Int {
+    let full = prices.cents_of(price_list, line.name) * line.pieces;
+    let less = if line.pieces < 10 {
+        0
+    } else {
+        full / 10
+    };
+    full - less
+}
+
+/// The price of all lines in cents.
+pub fn total(price_list: Vec[Price], lines: Vec[Line]) -> Int {
+    let mut cents = 0;
+    for line in lines {
+        cents += line_total(price_list, line);
+    };
+    cents
+}
+
+/// The quote for the customer.
+pub fn text(price_list: Vec[Price], lines: Vec[Line]) -> String {
+    let mut page = "";
+    for line in lines {
+        page = page + f"{line.pieces} {line.name} at {prices.cents_of(price_list, line.name)}\n";
+    };
+    page + f"total {total(price_list, lines)}\n"
+}

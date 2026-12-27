@@ -411,7 +411,7 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 
 `scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
 
-`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in AICore and in Rust. `make agent-pairs-check`, also part of `make ci`, tests the six pairs of projects, the judge and the report without an agent, in less than one minute. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
+`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in AICore and in Rust. `make agent-pairs-check`, also part of `make ci`, tests the six pairs of projects, the judge and the report without an agent, in about one minute. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
 
 ## Sanitizers
 

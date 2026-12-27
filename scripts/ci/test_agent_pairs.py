@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -226,6 +227,33 @@ class Runs(unittest.TestCase):
         idle = self.trial(f"{name}-rust-1")
         self.assertEqual((idle["outcome"], idle["answer"]), ("wrong", "unchanged"))
 
+    def test_only_aicore_programs_have_a_policy(self) -> None:
+        """What the README says about the protection of a machine."""
+        side = PAIRS["weak-test"].sides["aic"]
+        code = """module tariff.main;
+
+import std.io;
+import std.net;
+import std.proc;
+
+fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, proc } {
+    let listens = net.tcp_listen("127.0.0.1:0").is_ok();
+    let starts = proc.run("true").is_ok();
+    println_str(f"net {listens}, proc {starts}");
+    0
+}
+"""
+        files = {**side.start, "src/main.aic": code}
+        language = pairs.languages(aic)["aic"]
+        folder = pairs.write_project(self.scratch / "project", files, side.other)
+        ran, program = language.build(folder, "main")
+        self.assertEqual(ran.code, 0, ran.output)
+        free = language.run([str(program)], folder, pairs.PROGRAM_SECONDS)
+        self.assertEqual(free.printed, "net true, proc true\n")
+        problem = pairs.run_problem(language, folder, program, "net false, proc false\n")
+        self.assertIsNone(problem)
+        self.assertEqual(pairs.languages(aic)["rust"].policy, {})
+
     def test_command_lines_that_cannot_work(self) -> None:
         self.call("prepare", "--aic", aic, "--pair=no-such-pair", code=2)
         self.call("run", "--aic", aic, code=2)
@@ -287,6 +315,48 @@ class Parts(unittest.TestCase):
         broken = "error: expected `;`\nerror: could not compile `a`"
         self.assertEqual(trial_tool.error_codes(broken), ["no code"])
         self.assertEqual(trial_tool.error_codes("test a ... FAILED\nerror: test failed"), [])
+
+    def test_a_program_with_too_much_memory_is_stopped(self) -> None:
+        # The memory is in a program that the first one started, in a group of its own.
+        eats = "import time; x = bytearray(300_000_000); time.sleep(60)"
+        code = f"import subprocess, sys; c = [sys.executable, '-c', {eats!r}]\n"
+        code += "subprocess.run(c, start_new_session=True)"
+        started = time.monotonic()
+        with self.assertRaises(examples.OutOfMemory):
+            examples.run_aic(sys.executable, "-c", code, scratch=self.folder(), memory=10**8)
+        state = {"tool": sys.executable, "environment": {}, "seconds": 50, "memory": 10**8}
+        ended, output = trial_tool.call(state, ["-c", code], self.folder() / "001.pid")
+        self.assertEqual(ended, trial_tool.TOO_MUCH_MEMORY)
+        self.assertIn("more than 100,000,000 bytes", output)
+        self.assertLess(time.monotonic() - started, 30)
+        state["seconds"] = 0.5
+        code = "import time; time.sleep(60)"
+        ended, _ = trial_tool.call(state, ["-c", code], self.folder() / "001.pid")
+        self.assertEqual(ended, trial_tool.TOO_SLOW)
+
+    def test_a_task_names_all_that_the_hidden_check_uses(self) -> None:
+        for language in ("aic", "rust"):
+            pair = copy.deepcopy(PAIRS["edit-by-another"])
+            side = pair.sides[language]
+            self.assertEqual(pairs.unnamed_parts(pair, side), [])
+            side.signatures = ""
+            pair.text = pair.text.replace("`is_heavy`", "").replace("two people`", "`")
+            self.assertEqual(
+                pairs.unnamed_parts(pair, side),
+                ["the hidden check uses `is_heavy`", "the reference prints `, two people`"],
+            )
+            pair = copy.deepcopy(PAIRS["rename-across-modules"])
+            pair.text = pair.text.replace("on_hand", "")
+            found = pairs.unnamed_parts(pair, pair.sides[language])
+            self.assertEqual(found, ["the hidden check uses `on_hand`"])
+
+    def test_the_second_answer_is_another_one(self) -> None:
+        for pair in PAIRS.values():
+            for side in pair.sides.values():
+                first, second = pairs.state_of(side, "reference"), pairs.state_of(side, "another")
+                changed = {p for p in first if first[p] != side.start.get(p) and "src/" in p}
+                same = {path for path in changed if first[path] == second.get(path)}
+                self.assertLess(len(same), len(changed), pair.name)
 
     def test_code_in_a_comment_or_a_text_is_no_test(self) -> None:
         text = '// #[test]\n// fn no() {}\nconst A: &str = "#[test] fn no() {}";\n'

@@ -1,0 +1,24 @@
+module tariff.prices;
+
+import tariff.usage;
+
+/// The most units of a month with the small price.
+const SMALL_USE: Int = 100;
+
+/// The price of a month in cents.
+pub fn month_price(units: Int) -> Int {
+    if units > SMALL_USE {
+        900
+    } else {
+        500
+    }
+}
+
+/// The price of all months together, in cents.
+pub fn price_of_all(months: Vec[Month]) -> Int {
+    let mut sum = 0;
+    for month in months {
+        sum += month_price(month.units);
+    };
+    sum
+}

@@ -1,0 +1,29 @@
+module quotes.archive;
+
+import std.fs;
+
+/// The name of the file for the quote with this number.
+pub fn file_name(number: Int) -> String {
+    f"quote-{number}.txt"
+}
+
+pub fn yes(is_so: Bool) -> String {
+    if is_so {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
+/// Puts a quote into its file. `false` when the folder or the file cannot be made.
+pub fn save(folder: String, number: Int, text: String) -> Bool effects { fs } capabilities { fs } {
+    match fs.mkdir_all(folder) {
+        Err(_) => false,
+        Ok(_) => {
+            match fs.write_text(f"{folder}/{file_name(number)}", text) {
+                Ok(_) => true,
+                Err(_) => false,
+            }
+        },
+    }
+}

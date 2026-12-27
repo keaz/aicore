@@ -25,6 +25,9 @@ TOOL_VERSION = re.compile(
     r"(?:rustc|cargo) [0-9A-Za-z.+-]{1,40}(?: \([0-9a-f]{7,12} \d{4}-\d\d-\d\d\))?"
 )
 
+# What one command of a trial may use, in both languages.
+COMMAND_LIMITS = ("command_seconds", "memory_bytes")
+
 MANIFEST = {
     **{part: record.MANIFEST[part] for part in ("schema_version", "id", "prepared")},
     "kind": lambda value: value == "pairs",
@@ -40,6 +43,8 @@ MANIFEST = {
     "agent_seconds": record.MANIFEST["agent_seconds"],
     "repetitions": record.is_count,
     "budget": record.is_count,
+    "command_seconds": record.is_count,
+    "memory_bytes": record.is_count,
 }
 
 
@@ -69,6 +74,7 @@ class Version:
     trials: list[dict[str, Any]]
     programs: list[dict[str, Any]]
     machines: set[str]
+    notes: dict[str, str]
 
     def of(self, pair: str | None, language: str) -> list[dict[str, Any]]:
         return [t for t in self.trials if t["language"] == language and pair in (None, t["pair"])]
@@ -100,7 +106,7 @@ class Version:
 def key_of(manifest: dict[str, Any]) -> str:
     """What has to be equal before two runs are added up."""
     parts = {name: manifest[name]["sha256"] for name in ("compiler", "std", "guide", "pairs")}
-    for name in ("rust", "agent", "is_replay", "agent_seconds", "budget"):
+    for name in ("rust", "agent", "is_replay", "agent_seconds", "budget", *COMMAND_LIMITS):
         parts[name] = manifest[name]
     return json.dumps(parts, sort_keys=True)
 
@@ -123,12 +129,13 @@ def read_versions(folders: list[Path]) -> list[Version]:
         seen.add(manifest["id"])
         if runtime and runtime["run"] != manifest["id"]:
             runs.refuse(f"{folder.name}: runtime.json belongs to another run")
-        version = versions.setdefault(key_of(manifest), Version([], [], [], set()))
+        version = versions.setdefault(key_of(manifest), Version([], [], [], set(), {}))
         version.manifests.append(manifest)
         version.trials += [{**trial, "run": manifest["id"][:12]} for trial in results["trials"]]
         # A count belongs to its machine, so each run has its own reference.
         version.programs += [{**it, "run": manifest["id"]} for it in runtime.get("programs", [])]
         version.machines |= {runtime["machine"]} if runtime else set()
+        version.notes |= {pair: it for pair, it in runtime.get("notes", {}).items() if it}
     return list(versions.values())
 
 
@@ -237,7 +244,10 @@ def cost_of_programs(version: Version) -> list[str]:
                 shown = spread(factors, len(answers), 2)
             rows.append([f"`{pair}`", NAMES[language], count, size, shown])
     head = ["Pair", "Language", "Instructions, reference", "Bytes, reference"]
-    return lines + table([*head, "Instructions of the answers, as a factor"], rows)
+    lines += table([*head, "Instructions of the answers, as a factor"], rows)
+    for pair, note in sorted(version.notes.items()):
+        lines += [f"**`{pair}`:** {note}.", ""]
+    return lines
 
 
 def time_of_diagnostics(path: Path) -> list[str]:
@@ -282,7 +292,12 @@ def about(version: Version, number: int) -> list[str]:
         ["Guide", source("guide")],
         ["Rust", first["rust"]["rustc"]],
         ["Pairs", source("pairs")],
-        ["Limits", f"{first['budget']} commands and {first['agent_seconds']} seconds for a trial"],
+        ["A trial", f"{first['budget']} commands and {first['agent_seconds']} seconds at most"],
+        [
+            "A command",
+            f"{first['command_seconds']} seconds and {first['memory_bytes'] / 2**30:g} GiB of"
+            " memory at most, in both languages",
+        ],
         ["Runs", ", ".join(f"`{m['id'][:12]}` of {m['prepared'][:10]}" for m in version.manifests)],
         ["Repetitions", str(sum(m["repetitions"] for m in version.manifests))],
     ]

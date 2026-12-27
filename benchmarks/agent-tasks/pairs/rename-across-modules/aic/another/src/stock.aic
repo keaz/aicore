@@ -1,0 +1,41 @@
+module stockroom.stock;
+
+import std.vec;
+
+pub struct Item {
+    pub name: String,
+    pub on_hand: Int,
+}
+
+pub fn item(name: String, on_hand: Int) -> Item {
+    Item {name: name, on_hand: on_hand}
+}
+
+/// How many pieces of `name` lie on one shelf.
+fn on_shelf(item: Item, name: String) -> Int {
+    if item.name == name {
+        item.on_hand
+    } else {
+        0
+    }
+}
+
+/// How many pieces of `name` lie on all shelves together.
+pub fn available(items: Vec[Item], name: String) -> Int {
+    let mut count = 0;
+    for item in items {
+        count += on_shelf(item, name);
+    };
+    count
+}
+
+/// The names that are on a shelf, each one once and in their order.
+pub fn names(items: Vec[Item]) -> Vec[String] {
+    let mut found: Vec[String] = [];
+    for item in items {
+        if !vec.contains(found, item.name) {
+            found = vec.push(found, item.name);
+        };
+    };
+    found
+}

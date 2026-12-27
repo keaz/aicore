@@ -1,0 +1,26 @@
+module stockroom.report;
+
+import stockroom.orders;
+import stockroom.reorder;
+import stockroom.stock;
+
+/// One line for each name. Another program reads the words in front of the numbers.
+pub fn lines(items: Vec[Item], wanted: Vec[Order]) -> String {
+    let mut text = "";
+    for name in stock.names(items) {
+        let pieces = stock.available(items, name);
+        let asked = orders.count(wanted, name);
+        let missing = reorder.missing(items, wanted, name);
+        text = f"{text}{name}: count {pieces}, orders {asked}, missing {missing}\n";
+    };
+    text
+}
+
+/// The stock as a table. The first line has the names of its columns.
+pub fn table(items: Vec[Item]) -> String {
+    let mut text = "name,amount\n";
+    for item in items {
+        text = f"{text}{item.name},{item.on_hand}\n";
+    };
+    text
+}

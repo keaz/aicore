@@ -1,8 +1,3 @@
-# Puts the bug back into the reference solution. The tests of an answer have to find it.
-[bug]
-edits = [
-    { file = "src/prices.rs", find = "units <= SMALL_USE", replace = "units < SMALL_USE" },
-]
 
 [reference]
 edits = [

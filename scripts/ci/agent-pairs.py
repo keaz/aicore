@@ -38,6 +38,7 @@ import agent_runs as runs
 import agent_task_record as record
 import agent_trial_tool as trial_tool
 import example_programs as examples
+import memory_limit
 import speed_gate
 from agent_pairs import BrokenPair, BrokenTool, Files, Language, Pair, Problem, Side
 from agent_pairs_report import MANIFEST, NAMES, TOOL_VERSION, UNKNOWN, count_of, report
@@ -55,6 +56,8 @@ You change a small project in {language}.
 {tools}
 - The commands that judge code ({commands}) are limited to {budget} together.
 - Change only files in `src` and `tests`. Use no other packages and no network.
+- Other code uses the public functions and types of this project. Their names, parameters and
+  public fields stay as they are, unless the task says something else. You can add private ones.
 - The tests that are there stay as they are, except for names that the task changes and for
   a test that the task names. You can add tests.
 - Other people change files of this project while you work. Keep what they changed.
@@ -167,6 +170,12 @@ def self_test(options: argparse.Namespace) -> int:
         for found in examples.map_parallel(Case.problems, cases, options.jobs)
         for problem in found
     ]
+    problems += [
+        f"{pair.name}, {name}: {text}, and the task does not name it"
+        for pair in {case.pair.name: case.pair for case in cases}.values()
+        for name, side in pair.sides.items()
+        for text in pairs.unnamed_parts(pair, side)
+    ]
     count = len({case.pair.name for case in cases})
     seconds = time.monotonic() - started
     print(f"agent-pairs: {len(cases)} projects of {count} pairs in {seconds:.0f} s")
@@ -226,6 +235,8 @@ def manifest_of(options: argparse.Namespace, tools: Path, chosen: list[Pair]) ->
         "agent_seconds": getattr(options, "agent_seconds", UNKNOWN),
         "repetitions": options.repetitions,
         "budget": options.budget,
+        "command_seconds": pairs.BUILD_SECONDS,
+        "memory_bytes": pairs.MEMORY,
     }
 
 
@@ -258,7 +269,7 @@ def prepare_trial(folder: Path, trial: Trial, pair: Pair, language: Language, bu
         "tool": language.tool,
         "environment": {
             "AIC_STD_ROOT": str(tools / "std"),
-            "AIC_BUILD_CACHE": str(tools / "build-cache"),
+            "AIC_BUILD_CACHE": str(folder / "build" / trial.name),
         }
         if is_aic
         else {
@@ -266,6 +277,7 @@ def prepare_trial(folder: Path, trial: Trial, pair: Pair, language: Language, bu
             "CARGO_NET_OFFLINE": "true",
         },
         "seconds": pairs.BUILD_SECONDS,
+        "memory": pairs.MEMORY,
         "budget": budget,
         "events": [vars(event) for event in side.events],
         "events_done": str(folder / "events" / f"{trial.name}.json"),
@@ -288,7 +300,8 @@ def prepare_run(options: argparse.Namespace) -> dict[str, Any]:
     shutil.copy2(examples.compiler(options), tools / "aic")
     shutil.copytree(options.std or examples.ROOT / "std", tools / "std")
     shutil.copy2(options.guide or GUIDE, tools / "guide.md")
-    shutil.copy2(trial_tool.__file__, tools / "agent_trial_tool.py")
+    for module in (trial_tool, memory_limit):
+        shutil.copy2(module.__file__, tools)
     languages, by_name = pairs.languages(str(tools / "aic")), {pair.name: pair for pair in chosen}
     for trial in trials_of(by_name, options.repetitions):
         pair, language = by_name[trial.pair], languages[trial.language]
@@ -433,8 +446,8 @@ def read_log(log: Path, unchanged: list[Files]) -> dict[str, Any]:
         version["errors"] = version["errors"] or entry["errors"]
         version["failed"] |= entry["exit"] != 0
     ordered = list(versions.values())
-    first = UNKNOWN
-    if changed and (changed[0]["errors"] or changed[0]["exit"] != 124):
+    first, stopped = UNKNOWN, (trial_tool.TOO_MUCH_MEMORY, trial_tool.TOO_SLOW)
+    if changed and (changed[0]["errors"] or changed[0]["exit"] not in stopped):
         first = "failed" if changed[0]["errors"] else "passed"
     return {
         "first_build": first,
@@ -634,7 +647,7 @@ def cost_of(
         for _ in range(3):
             # A run can change the files of the project.
             pairs.write_project(folder, {}, side.other)
-            counted.append(speed_gate.run(host, program, pair.checked, True, folder))
+            counted.append(speed_gate.run(host, program, pair.checked, True, folder, pairs.MEMORY))
         best = {metric: min(count[metric] for count in counted) for metric in counted[0]}
         return {**best, "bytes": program.stat().st_size}
 
@@ -699,6 +712,7 @@ def measure(options: argparse.Namespace) -> int:
             "schema_version": record.SCHEMA_VERSION,
             "run": manifest["id"],
             "machine": host.name if host else UNKNOWN,
+            "notes": {name: by_name[name].cost_note for name in manifest["pairs"]["files"]},
             "programs": programs,
         },
     )

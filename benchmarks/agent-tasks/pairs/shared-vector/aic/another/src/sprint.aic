@@ -1,0 +1,33 @@
+module board.sprint;
+
+import board.cards;
+import std.vec;
+
+pub struct History {
+    pub sprints: Vec[Vec[Card]],
+}
+
+pub fn no_history() -> History {
+    History {sprints: []}
+}
+
+/// One line for each sprint, the oldest one first.
+pub fn text(history: History) -> String {
+    let mut text = "";
+    let mut number = 1;
+    for saved in history.sprints {
+        text = f"{text}sprint {number}: {cards.text(saved)}\n";
+        number += 1;
+    };
+    text
+}
+
+fn save(history: RefMut[History], cards: Vec[Card]) -> () {
+    history.sprints = vec.push(history.sprints, cards);
+}
+
+pub fn close(board: RefMut[Board], history: RefMut[History]) -> () {
+    let before = board.cards;
+    cards.raise_open(board, 1);
+    save(history, before);
+}

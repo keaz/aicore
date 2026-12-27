@@ -1,0 +1,20 @@
+module quotes.main;
+
+import quotes.archive;
+import quotes.prices;
+import quotes.quote;
+import std.io;
+import std.vec;
+
+const NUMBER: Int = 7;
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let price_list = prices.load("prices.txt");
+    let lines = [Line {name: "pen", pieces: 12}, Line {name: "ink", pieces: 2}];
+    let page = quote.text(price_list, lines);
+    print_str(page);
+    println_str(f"file {archive.file_name(NUMBER)}");
+    let is_saved = archive.save("out", NUMBER, page);
+    println_str(f"saved {archive.yes(is_saved)}");
+    0
+}

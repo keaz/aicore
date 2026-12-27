@@ -1,0 +1,23 @@
+module worker.summary;
+
+import std.string;
+import std.vec;
+
+/// What a worker did, and how many jobs it did not start.
+pub struct Summary {
+    pub left: Int,
+    pub done: Vec[Int],
+}
+
+fn list(ids: Vec[Int]) -> String {
+    let mut words: Vec[String] = [];
+    for id in ids {
+        words = vec.push(words, f"{id}");
+    };
+    string.join(words, " ")
+}
+
+pub fn text(summary: Summary) -> String {
+    let done = f"done [{list(summary.done)}]";
+    f"{done}, left {summary.left}"
+}
