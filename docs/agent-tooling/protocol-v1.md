@@ -187,6 +187,7 @@ Session lock symbol `file` and lock-key path segments remain project-relative by
   - `files_skipped`
   - `skipped_files[]` (`file`, `error_count`, `code_count`, `codes[]`, `summary`)
 - Parse/read failures are never silently dropped from machine-facing responses.
+- A [spec file](../cli-contract.md#spec-files) is no part of a program, so it is in none of these fields.
 - `--strict-index` is supported for both commands; when any file is skipped, responses set `ok=false` with a stable `error.code = "symbol_index_partial"`.
 
 ## Autofix contract (AG-T2)

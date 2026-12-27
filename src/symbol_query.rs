@@ -16,6 +16,7 @@ use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::span::Span;
+use crate::spec_files::is_spec_file;
 use crate::unstable;
 
 const SCHEMA_VERSION: &str = "1.0";
@@ -361,8 +362,12 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
     let mut files_indexed = 0usize;
     let mut skipped_files = Vec::new();
     for file in files {
+        let source = fs::read_to_string(&file);
+        if source.as_ref().is_ok_and(|text| is_spec_file(text)) {
+            continue;
+        }
         files_scanned += 1;
-        let source = match fs::read_to_string(&file) {
+        let source = match source {
             Ok(value) => value,
             Err(err) => {
                 skipped_files.push(io_read_warning(&file, &err));

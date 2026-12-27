@@ -15,11 +15,13 @@ use crate::diagnostics::Diagnostic;
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::lexer::{self, TokenKind};
-use crate::machine_paths::normalize_separators_path;
+use crate::machine_paths::{canonical_machine_path_buf, normalize_separators_path};
+use crate::package_loader::{Sources, ON_DISK};
 use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
 use crate::span::Span;
+use crate::spec_files::is_spec_file;
 use crate::std_names::type_named;
 use crate::testgen::{emit, emitted_path};
 use crate::type_names;
@@ -299,6 +301,107 @@ impl fmt::Display for SynthesizeFailure {
 
 impl std::error::Error for SynthesizeFailure {}
 
+/// What the function and the tests for a spec are made of.
+struct Inputs {
+    bodies: Bodies,
+    dependencies: Dependencies,
+    positive: OverrideMap,
+    facts: Facts,
+}
+
+impl Inputs {
+    /// The errors are those of the spec.
+    fn of(spec: &ParsedSpec, type_index: &TypeIndex) -> anyhow::Result<Self> {
+        validate_signature_types(spec, type_index)?;
+        let bodies = Bodies::of(spec, type_index)?;
+        let dependencies = collect_type_dependencies(&spec.function, type_index)?;
+        let boundaries = match &spec.function.requires {
+            Some(requires) => boundary_cases(&spec.function, requires, type_index),
+            None => Vec::new(),
+        };
+        let mut positive = positive_overrides(&boundaries);
+        let first = build_param_bindings(&spec.function, type_index, &positive)?;
+        let mut facts = Facts::new(&dependencies.types, type_index, &first)?;
+        // Each bound has a value, but these do not have to fit each other.
+        let search = Search::new(&spec.function, type_index, &dependencies, &facts);
+        if let Some(accepted) = search.accepted(&positive)? {
+            let first = build_param_bindings(&spec.function, type_index, &accepted)?;
+            facts = Facts::new(&dependencies.types, type_index, &first)?;
+            positive = accepted;
+        }
+        Ok(Self {
+            bodies,
+            dependencies,
+            positive,
+            facts,
+        })
+    }
+}
+
+/// The first error of each `spec fn` in `source`, for which [`synthesize_from_spec`] gives
+/// nothing, with its place. `source` is the text of `file` in `sources`, which has the texts
+/// of the files that are not the ones on the disk.
+pub(crate) fn spec_errors(
+    project_root: &Path,
+    file: &Path,
+    source: &str,
+    sources: &Sources,
+) -> anyhow::Result<Vec<String>> {
+    let texts = project_texts(project_root, sources)?;
+    let type_index = type_index_of(project_root, &texts);
+    let specs = match extract_specs_from_source(source, file) {
+        Ok(specs) => specs,
+        Err(error) => return Ok(vec![one_line(&error, file)]),
+    };
+    let mut places: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (other, text) in &texts {
+        // A broken file has its own error.
+        for spec in extract_specs_from_source(text, other).unwrap_or_default() {
+            let place = spec.place();
+            places.entry(spec.function.name).or_default().push(place);
+        }
+    }
+    let errors = specs.iter().filter_map(|spec| {
+        let name = &spec.function.name;
+        let same = places.get(name).filter(|places| places.len() > 1);
+        if let Some(places) = same {
+            let places = places.join(", ");
+            return Some(format!(
+                "multiple `spec fn {name}` definitions found: {places}"
+            ));
+        }
+        let error = Inputs::of(spec, &type_index).err()?;
+        Some(match error.is::<SynthesizeFailure>() {
+            true => one_line(&error, file),
+            false => format!("{error:#} (at {})", spec.place()),
+        })
+    });
+    Ok(errors.collect())
+}
+
+/// The error without its help.
+fn one_line(error: &anyhow::Error, file: &Path) -> String {
+    let Some(failure) = error.downcast_ref::<SynthesizeFailure>() else {
+        return format!("{error:#} (at {})", normalize_separators_path(file));
+    };
+    let lines = failure.diagnostics.iter().map(|it| {
+        let code = it.code.as_ref().map(|code| format!("{code}: "));
+        let code = code.unwrap_or_default();
+        format!(
+            "{code}{} (at {}:{}:{})",
+            it.message, it.file, it.line, it.column
+        )
+    });
+    lines.collect::<Vec<_>>().join(" | ")
+}
+
+impl ParsedSpec {
+    fn place(&self) -> String {
+        let start = self.source_map.resolve_span(self.function.span);
+        format!("{}:{}:{}", start.file, start.line, start.column)
+    }
+}
+
 /// The function and the tests for the spec `target`. With `emit_dir`, a folder below the
 /// project or an absolute one, it also writes them to files there.
 pub fn synthesize_from_spec(
@@ -307,30 +410,19 @@ pub fn synthesize_from_spec(
     emit_dir: Option<&Path>,
 ) -> anyhow::Result<SynthesizeResponse> {
     let spec = load_spec(project_root, target)?;
-    let type_index = build_type_index(project_root)?;
-    validate_signature_types(&spec, &type_index)?;
-    let bodies = Bodies::of(&spec, &type_index)?;
+    let type_index = type_index_of(project_root, &project_texts(project_root, &ON_DISK)?);
+    let Inputs {
+        bodies,
+        dependencies,
+        positive,
+        mut facts,
+    } = Inputs::of(&spec, &type_index)?;
     let function_of = |spec: &ParsedSpec, body: &str| {
         let function = scaffold::scaffold_function_with_body(&synthesize_fn_options(spec), body);
         format_artifact_source(&function.content)
     };
-    let dependencies = collect_type_dependencies(&spec.function, &type_index)?;
     let signature = std_modules_of_signature(&spec.function, &type_index);
 
-    let boundaries = match &spec.function.requires {
-        Some(requires) => boundary_cases(&spec.function, requires, &type_index),
-        None => Vec::new(),
-    };
-    let mut positive = positive_overrides(&boundaries);
-    let first = build_param_bindings(&spec.function, &type_index, &positive)?;
-    let mut facts = Facts::new(&dependencies.types, &type_index, &first)?;
-    // Each bound has a value, but these do not have to fit each other.
-    let search = Search::new(&spec.function, &type_index, &dependencies, &facts);
-    if let Some(accepted) = search.accepted(&positive)? {
-        let first = build_param_bindings(&spec.function, &type_index, &accepted)?;
-        facts = Facts::new(&dependencies.types, &type_index, &first)?;
-        positive = accepted;
-    }
     let ensures = spec.function.ensures.as_ref();
     let body = bodies.best(ensures, &mut facts, false);
     let function_content = import_lines(&signature) + &function_of(&spec, &body)?;
@@ -491,17 +583,8 @@ pub fn format_text(response: &SynthesizeResponse) -> String {
 }
 
 fn load_spec(project_root: &Path, target: &str) -> anyhow::Result<ParsedSpec> {
-    let mut files = Vec::new();
-    collect_project_sources(project_root, &mut files)?;
-    files.sort();
-
     let mut matches = Vec::new();
-    for file in files {
-        let source = fs::read_to_string(&file)
-            .with_context(|| format!("failed to read {}", file.display()))?;
-        if !source.contains("spec fn") {
-            continue;
-        }
+    for (file, source) in project_texts(project_root, &ON_DISK)? {
         matches.extend(extract_specs_from_source(&source, &file)?);
     }
 
@@ -1304,25 +1387,35 @@ fn validate_signature_type(
     }
 }
 
-fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
+/// The files of the project with their texts, in the order of their paths. `sources` has the
+/// texts of the files that are not the ones on the disk, also of files that are not there.
+fn project_texts(project_root: &Path, sources: &Sources) -> anyhow::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     collect_project_sources(project_root, &mut files)?;
+    let root = canonical_machine_path_buf(project_root);
+    let new = sources.keys().filter(|file| !file.exists());
+    let new = new.filter_map(|file| Some(project_root.join(file.strip_prefix(&root).ok()?)));
+    files.extend(new);
     files.sort();
-
-    let mut index = TypeIndex::default();
-    for file in files {
-        let below = file.strip_prefix(project_root).unwrap_or(&file);
-        if path_has_component(below, "specs") {
-            continue;
-        }
-        let source = match fs::read_to_string(&file) {
-            Ok(source) => source,
-            Err(_) => continue,
+    let texts = files.into_iter().map(|file| {
+        let text = match sources.get(&canonical_machine_path_buf(&file)) {
+            Some(text) => text.clone(),
+            None => fs::read_to_string(&file)
+                .with_context(|| format!("failed to read {}", file.display()))?,
         };
-        if source.contains("spec fn") {
+        Ok((file, text))
+    });
+    texts.collect()
+}
+
+fn type_index_of(project_root: &Path, texts: &[(PathBuf, String)]) -> TypeIndex {
+    let mut index = TypeIndex::default();
+    for (file, source) in texts {
+        let below = file.strip_prefix(project_root).unwrap_or(file);
+        if path_has_component(below, "specs") || is_spec_file(source) {
             continue;
         }
-        let (program, diagnostics) = parser::parse(&source, &file.to_string_lossy());
+        let (program, diagnostics) = parser::parse(source, &file.to_string_lossy());
         if diagnostics.iter().any(|diag| diag.is_error()) {
             continue;
         }
@@ -1335,7 +1428,7 @@ fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
         }
 
         if !path_has_component(below, "tests") {
-            index.add_functions(&program, &source, below);
+            index.add_functions(&program, source, below);
         }
         if let Some(module) = module_name {
             for item in &program.items {
@@ -1350,10 +1443,10 @@ fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
                 }
             }
         }
-        index.extend_from_program(&program, &source);
+        index.extend_from_program(&program, source);
     }
 
-    Ok(index)
+    index
 }
 
 fn path_has_component(path: &Path, needle: &str) -> bool {

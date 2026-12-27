@@ -8,6 +8,7 @@ use crate::machine_paths::{canonical_machine_path, canonical_machine_path_buf};
 use crate::package_loader::{collect_aic_files, resolve_entry_path, source_text, Sources};
 use crate::package_workflow::{read_manifest, workspace_build_plan};
 use crate::parser;
+use crate::spec_files::is_spec_file;
 
 /// The folders of the packages that `aic check` checks for the folder `root`: the members of a
 /// workspace, or the folder itself. The error is about the workspace.
@@ -58,7 +59,8 @@ pub fn check_package(
     Ok(())
 }
 
-/// The files under `src`, without those of another package in a folder there.
+/// The files under `src`, without those of another package in a folder there and without the
+/// spec files.
 fn files_of_package(root: &Path, sources: &Sources) -> Vec<PathBuf> {
     let src = root.join("src");
     let mut files = Vec::new();
@@ -68,6 +70,10 @@ fn files_of_package(root: &Path, sources: &Sources) -> Vec<PathBuf> {
     files.extend(new.filter_map(|file| Some(src.join(file.strip_prefix(&canonical).ok()?))));
     files.sort();
     files.retain(|file| {
+        let text = source_text(sources, &canonical_machine_path(file));
+        if text.is_some_and(|text| is_spec_file(&text)) {
+            return false;
+        }
         let mut folders = file.ancestors().skip(1).take_while(|folder| *folder != src);
         !folders.any(|folder| folder.join("aic.toml").exists())
     });

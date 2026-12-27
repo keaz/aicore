@@ -250,6 +250,7 @@
         "src/resolver.rs",
         "src/self_type.rs",
         "src/span.rs",
+        "src/spec_files.rs",
         "src/std_names.rs",
         "src/suggest.rs",
         "src/template_lowering.rs",

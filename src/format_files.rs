@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics::Diagnostic;
 use crate::formatter::{format_source, FormatError};
-use crate::lexer::{self, TokenKind};
 use crate::package_workflow::is_hidden;
+use crate::spec_files::is_spec_file;
 
 /// What [`format_path`] did with a file.
 #[derive(Debug)]
@@ -24,9 +24,8 @@ pub enum Outcome {
     Unusable(io::Error),
 }
 
-/// Formats `input`, or each `.aic` file below it. With `is_check`, no file changes. A file
-/// below a folder that has a `spec fn` is for `aic synthesize` and no program, so it is not
-/// in the result.
+/// Formats `input`, or each `.aic` file below it. With `is_check`, no file changes. A spec
+/// file below a folder is for `aic synthesize` and no program, so it is not in the result.
 pub fn format_path(input: &Path, is_check: bool) -> Vec<(PathBuf, Outcome)> {
     if !input.is_dir() {
         let outcome = format_file(input, is_check).unwrap_or_else(Outcome::Unusable);
@@ -43,19 +42,11 @@ pub fn format_path(input: &Path, is_check: bool) -> Vec<(PathBuf, Outcome)> {
             Some(error) => Outcome::Unusable(error),
             None => format_file(&file, is_check).unwrap_or_else(Outcome::Unusable),
         };
-        let is_spec = matches!(outcome, Outcome::Diagnostics(_)) && has_spec(&file);
-        (!is_spec).then_some((file, outcome))
+        let is_spec = || is_spec_file(&fs::read_to_string(&file).unwrap_or_default());
+        let is_left_out = matches!(outcome, Outcome::Diagnostics(_)) && is_spec();
+        (!is_left_out).then_some((file, outcome))
     });
     outcomes.collect()
-}
-
-fn has_spec(file: &Path) -> bool {
-    let source = fs::read_to_string(file).unwrap_or_default();
-    let (tokens, _) = lexer::lex(&source, &file.to_string_lossy());
-    tokens.windows(2).any(|pair| {
-        let is_spec = matches!(&pair[0].kind, TokenKind::Ident(word) if word == "spec");
-        is_spec && matches!(pair[1].kind, TokenKind::KwFn)
-    })
 }
 
 fn format_file(file: &Path, is_check: bool) -> io::Result<Outcome> {

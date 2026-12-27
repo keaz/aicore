@@ -1869,12 +1869,24 @@ mod tests {
                 { "kind": "add_import", "module": "std.vec" }
             ])
         };
-        let plan = write_plan(&root, &[new_file("left"), new_file("right")]);
+        // A spec file has no item of a program.
+        let mut left = new_file("left");
+        left.as_array_mut().expect("operations").push(json!({
+            "kind": "create_file",
+            "target_file": "specs/left.aic",
+            "content": "spec fn left() -> Int {\n    ensures result > 0\n}\n"
+        }));
+        let plan = write_plan(&root, &[left, new_file("right")]);
         let response = validate_merge(&root, &plan, false, Some(100)).expect("merge validation");
         assert!(response.valid, "{:#?}", response);
         assert_eq!(
             response.merged_files,
-            ["src/demo/left.aic", "src/demo/right.aic", "src/main.aic"]
+            [
+                "specs/left.aic",
+                "src/demo/left.aic",
+                "src/demo/right.aic",
+                "src/main.aic"
+            ]
         );
         let keys: Vec<_> = (response.operations[0].symbols.iter())
             .map(|symbol| symbol.key.as_str())
@@ -1882,6 +1894,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "pending:file:specs/left.aic",
                 "pending:file:src/demo/left.aic",
                 "pending:function:src/demo/left.aic:left"
             ]

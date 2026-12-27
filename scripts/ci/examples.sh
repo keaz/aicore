@@ -1987,6 +1987,11 @@ PY
     "${AIC[@]}" test "$spec_project" --json >"$ARTIFACT_DIR/spec_first_test_report.json"
     grep -q '"passed": 5' "$ARTIFACT_DIR/spec_first_test_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/spec_first_test_report.json"
+    # The commands of a project leave its spec files out, and a patch can create one.
+    "${AIC[@]}" coverage "$spec_project" >/dev/null
+    "${AIC[@]}" query --kind function --strict-index --project "$spec_project" --json >/dev/null
+    "${AIC[@]}" patch --apply "$spec_project/patches/new_spec_patch.json" --project "$spec_project" --json >/dev/null
+    "${AIC[@]}" synthesize --from spec older --project "$spec_project" --json >/dev/null
 
     # The warnings are about the module that `main.aic` imports.
     "${AIC[@]}" check "examples/e7/unused_items" --warn-unused >"$ARTIFACT_DIR/unused_items.txt"

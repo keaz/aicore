@@ -795,7 +795,7 @@ aic synthesize --from spec validate_user --project . --emit-dir .
 
 Spec discovery and current scope:
 
-- reads restricted `spec fn` declarations from project `.aic` files, typically under `specs/`
+- reads restricted `spec fn` declarations from project `.aic` files, typically under `specs/`. A file with nothing else is a [spec file](#spec-files)
 - supports body clauses on separate lines:
   - `requires <expr>`
   - `ensures <expr>`
@@ -840,6 +840,15 @@ Synthesis behavior:
 - refuses a function type, a `dyn` type, a type hole and a type of `std` without a simple value (`FileHandle`) in the signature, because the fixture needs a value of each type
 - reports spec parse/signature-type failures against the original spec file path with line/column spans and remediation hints on stderr
 - ignores previously materialized `generated.testgen.*` and `generated.synthesize.*` fixtures when resolving project type dependencies, so generated tests do not create duplicate type definitions for later synthesis runs
+
+### Spec files
+
+A file that has only `spec fn` declarations and comments is a spec file. It can be in each folder of a project, also below `src`. Only `aic synthesize` and `aic patch` read it:
+
+- A command that reads all files of a project leaves a spec file out and says nothing about it: `check`, `coverage`, `context`, `query`, `symbols`, `impact`, `review`, `fmt`, `doc` and `test`. The files do not count in `files_scanned` and `files_total`. `aic review` lists a changed one in `changed_files`, and `aic checkpoint` keeps it.
+- `aic patch` can create one. It checks the declarations as `aic synthesize` does, and a conflict names the place of the error ([guide](agent-tooling/patch-authoring.md#create_file)).
+- A command that gets the path of a spec file as its input, such as `aic check specs/half.aic`, reports `E1003`: the file is no program.
+- A file with a `spec fn` and code of a program, a `module` line or an `import` is no spec file. Each command reports `E1003` for it.
 
 ## `aic testgen` output modes
 
@@ -1135,7 +1144,8 @@ JSON payload:
 The numbers count functions and not lines or branches: a function is covered when a test calls it, also
 when the test ends with a panic, and whatever part of it runs. `main` and functions that no test reaches
 count as not covered. A closure belongs to the function that has it. Test functions and the files in the
-folders `tests`, `run-pass`, `compile-fail` and `golden` below `path` do not count.
+folders `tests`, `run-pass`, `compile-fail` and `golden` below `path` do not count, and neither do
+[spec files](#spec-files).
 
 Exit behavior:
 

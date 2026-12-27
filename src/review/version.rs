@@ -12,6 +12,7 @@ use crate::machine_paths::canonical_machine_path;
 use crate::package_git::checkout::Files;
 use crate::parser;
 use crate::semantic_diff::{render_expr, render_type};
+use crate::spec_files::is_spec_file;
 use crate::test_functions::{TestFile, TestKind};
 
 /// The folders with the programs of `aic test` that are whole files.
@@ -78,7 +79,7 @@ impl Version {
             let path = path.strip_prefix(&version.project)?;
             let text = fs::read_to_string(version.path(path)).ok()?;
             let is_source = path.ends_with(".aic") && !is_of_aic(path);
-            is_source.then(|| (path.to_string(), Source::new(path, text)))
+            (is_source && !is_spec_file(&text)).then(|| (path.to_string(), Source::new(path, text)))
         });
         version.sources = sources.collect();
         Ok(version)

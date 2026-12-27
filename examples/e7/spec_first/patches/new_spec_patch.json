@@ -1,0 +1,14 @@
+{
+  "operations": [
+    {
+      "kind": "create_file",
+      "target_file": "specs/older.aic",
+      "content": "spec fn older(user: User, years: Years) -> User {\n    requires years > 0\n    ensures result.age == user.age + years\n}\n"
+    },
+    {
+      "kind": "add_item",
+      "after_symbol": "Percent",
+      "source": "type Years = Int where self >= 0;"
+    }
+  ]
+}

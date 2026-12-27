@@ -159,6 +159,18 @@ Example:
 }
 ```
 
+The file can also be a [spec file](../cli-contract.md#spec-files), which has only `spec fn` declarations for `aic synthesize`:
+
+```json
+{
+  "kind": "create_file",
+  "target_file": "specs/half.aic",
+  "content": "spec fn half(x: Float64) -> Float64 {\n    ensures result >= 0.0\n}\n"
+}
+```
+
+The check of the patch reads it as `aic synthesize --from spec half` does: the declaration has the right form, the project has the types of its signature (an operation of the same document can add them), and no other `spec fn` has the name. The message names the line and the column. The other operations do not change a spec file. Edit its text for this.
+
 ### `add_import`
 
 Required fields:

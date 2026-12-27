@@ -14,7 +14,9 @@ use crate::machine_paths;
 use crate::package_check::{check_package, packages_of};
 use crate::package_loader::Sources;
 use crate::package_workflow::read_manifest;
+use crate::spec_files::is_spec_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
+use crate::synthesize;
 
 mod edits;
 mod receipt;
@@ -168,6 +170,7 @@ impl PatchOperation {
                 return Ok(vec![(SymbolKind::Function, name)]);
             }
             Self::AddItem { source, .. } => edits::new_items(source)?,
+            Self::CreateFile { content, .. } if is_spec_file(content) => return Ok(Vec::new()),
             Self::CreateFile { content, .. } => SourceFile::parse("content", content)?,
             _ => return Ok(Vec::new()),
         };
@@ -576,8 +579,12 @@ impl PatchedProject {
                 .new_file(target_file)
                 .map_err(|message| conflict(operation_index, "resolve_target", message, None))?;
             let label = display_path(&path);
-            SourceFile::parse(&label, content)
-                .map_err(|message| conflict(operation_index, "validate", message, Some(&path)))?;
+            // The check after the last operation knows the types that a spec names.
+            if !is_spec_file(content) {
+                SourceFile::parse(&label, content).map_err(|message| {
+                    conflict(operation_index, "validate", message, Some(&path))
+                })?;
+            }
             let state = FileState {
                 original: None,
                 current: content.clone(),
@@ -759,8 +766,8 @@ impl PatchedProject {
             let mut errors = check.errors.clone();
             let is_part = Some(&check.program) == main.as_ref();
             if !errors.is_empty() && !is_part && !changed_files.contains(&check.program) {
-                for old in check_program(Path::new(&check.program), before, &mut Vec::new()).errors
-                {
+                let old = check_program(Path::new(&check.program), before, &mut Vec::new());
+                for old in old.errors {
                     let same = errors.iter().position(|error| error.key == old.key);
                     same.map(|index| errors.remove(index));
                 }
@@ -814,7 +821,11 @@ impl PatchedProject {
             if found.is_some() || covered.contains(&display_path(input)) {
                 return Ok(BTreeMap::new());
             }
-            let check = check_program(input, sources, &mut trials);
+            let text = sources.get(input).filter(|text| is_spec_file(text));
+            let check = match text {
+                Some(text) => check_spec_file(&self.root, input, text, sources),
+                None => check_program(input, sources, &mut trials),
+            };
             let errors = wanted(&check);
             files.extend(check.files);
             covered.insert(check.program.clone());
@@ -1042,6 +1053,22 @@ fn check_program(input: &Path, sources: &Sources, trials: &mut Vec<Trial>) -> Ch
         program: output.file,
         module_files: output.module_files,
         files,
+    }
+}
+
+/// Checks a file for `aic synthesize`, which no program has.
+fn check_spec_file(root: &Path, file: &Path, text: &str, sources: &Sources) -> Check {
+    let errors = synthesize::spec_errors(root, file, text, sources);
+    let errors = errors.unwrap_or_else(|error| vec![format!("{error:#}")]);
+    let errors = errors.into_iter().map(|text| ProjectError {
+        key: (text.clone(), display_path(file)),
+        text,
+    });
+    Check {
+        program: display_path(file),
+        errors: errors.collect(),
+        module_files: BTreeMap::new(),
+        files: BTreeSet::from([display_path(file)]),
     }
 }
 

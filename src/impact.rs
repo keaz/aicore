@@ -21,6 +21,7 @@ use crate::machine_paths::canonical_machine_path;
 use crate::package_loader::{collect_aic_files, resolve_entry_path};
 use crate::parser;
 use crate::project_root::{find_manifest_root, project_dir};
+use crate::spec_files::is_spec_file;
 use crate::type_names::shown_in;
 use crate::typecheck::IndirectUseKind;
 
@@ -474,6 +475,7 @@ impl OtherFiles {
         });
         let files = paths.into_iter();
         let files = files.filter_map(|path| Some((path.clone(), fs::read_to_string(path).ok()?)));
+        let files = files.filter(|(_, text)| !is_spec_file(text));
         Self {
             files: files.collect(),
             root,

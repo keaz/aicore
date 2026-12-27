@@ -9,6 +9,7 @@ use aicore::package_workflow::{is_hidden, is_part_of_package};
 use aicore::parser;
 use aicore::project_root::{find_manifest_root, project_dir};
 use aicore::property_test_runner::run_property_tests_with_settings;
+use aicore::spec_files::is_spec_file;
 use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
 use aicore::test_program::{
     declared_functions, CallRecorder, FunctionId, FunctionIds, RunSettings,
@@ -193,6 +194,7 @@ fn collect_source_files(input: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     if input.is_dir() {
         collect_aic_files_recursive(input, &mut files)?;
+        files.retain(|file| !fs::read_to_string(file).is_ok_and(|text| is_spec_file(&text)));
     } else if input.is_file() && is_aic_file(input) {
         files.push(input.to_path_buf());
     } else {
