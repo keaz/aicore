@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use super::types::UNKNOWN;
 use super::{each_expr, each_expr_of_block, Known, Local, Question};
 use super::{Scope, Sum, Values, Walk, Way, MAX_INLINED};
 use crate::ast::IntPatternValue as ExactInt;
@@ -17,8 +18,6 @@ use crate::ir;
 const VALUE: &str = "0";
 /// More numbers than this between the ranges of a condition add no facts.
 const MAX_GAPS: usize = 4;
-/// The type of a value that has one, which the walk does not know.
-const UNKNOWN_TYPE: &str = "?";
 
 /// The newtypes and refinement types, and the values that their conditions allow.
 pub(super) fn one_value_types(program: &ir::Program) -> BTreeMap<&str, Option<Allowed>> {
@@ -89,7 +88,7 @@ impl<'p> Walk<'p, '_> {
         let value = match (value, &expr.kind) {
             // Two reads of a name give the same number until the program changes it.
             (Known::Nothing, ir::ExprKind::Var(name)) if !self.volatile.contains(name) => {
-                let named = Known::Data(self.atom(Some(UNKNOWN_TYPE)));
+                let named = Known::Data(self.atom(Some(UNKNOWN)));
                 if let Some(index) = way.find(name) {
                     way.locals[index].value = named.clone();
                 }
@@ -188,7 +187,10 @@ impl<'p> Walk<'p, '_> {
         self.silent += 1;
         self.inlined += 1;
         let loops = std::mem::take(&mut self.loops);
+        // The type parameters of the struct are not those of the function.
+        let arguments = std::mem::take(&mut self.arguments);
         let ((yes, no), can_panic) = self.clause(|walk| walk.branches(entry, invariant));
+        self.arguments = arguments;
         self.loops = loops;
         self.silent -= 1;
         self.inlined -= 1;
@@ -230,7 +232,9 @@ impl<'p> Walk<'p, '_> {
                 continue;
             };
             self.silent += 1;
+            let arguments = std::mem::take(&mut self.arguments);
             let mut values = self.expr(Way::default(), default);
+            self.arguments = arguments;
             self.silent -= 1;
             let value = values.pop().filter(|_| values.is_empty());
             if let Some((_, value @ Known::Int(..))) = value {

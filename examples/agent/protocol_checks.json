@@ -62,10 +62,10 @@
           "open": 0
         },
         "requires": {
-          "proved": 1,
+          "proved": 2,
           "not_reached": 0,
           "counter": 0,
-          "open": 1
+          "open": 0
         }
       },
       "tests_left_out": 0,
@@ -85,7 +85,7 @@
           "line": 16,
           "is_too_large": false,
           "places": [
-            {"kind":"index","detail":"element","number":1,"answer":"open","line":17,"column":5,"source":"values[index]","missing":["index >= 0","index < values.len()"],"known":["index is any Int (a parameter)","values.len() is 0 or more (an element)"]}
+            {"kind":"index","detail":"element","number":1,"answer":"open","line":17,"column":5,"source":"values[index]","missing":["index >= 0","index < values.len()"],"known":["index is any Int (a parameter)","values.len() is from 0 to 72057594037927936"]}
           ]
         },
         {
@@ -121,7 +121,7 @@
           "line": 49,
           "is_too_large": false,
           "places": [
-            {"kind":"requires","number":1,"answer":"open","line":51,"column":15,"source":"first(values)","missing":["vec.vec_len(values) > 0"]},
+            {"kind":"requires","number":1,"answer":"proved","line":51,"column":15,"source":"first(values)"},
             {"kind":"requires","number":2,"answer":"proved","line":54,"column":15,"source":"add_points(40, 2)"}
           ]
         }

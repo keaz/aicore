@@ -499,13 +499,11 @@ $ aic check examples/verify/show_checks.aic --show-checks
 show_checks.aic:17:5: index (element): `values[index]` in verify.show_checks::pick
     not proved: index >= 0
            and: index < values.len()
-    known: index is any Int (a parameter); values.len() is 0 or more (an element)
-show_checks.aic:51:15: requires: `first(values)` in verify.show_checks::main
-    not proved: vec.vec_len(values) > 0
-checks: 7 places, 4 proved, 1 needs more than 100 years, 2 open
+    known: index is any Int (a parameter); values.len() is from 0 to 72057594037927936
+checks: 7 places, 5 proved, 1 needs more than 100 years, 1 open
   overflow  2 places, 1 proved, 1 needs more than 100 years, 0 open
   index     3 places, 2 proved, 1 open
-  requires  2 places, 1 proved, 1 open
+  requires  2 places, 2 proved, 0 open
 ```
 
 To close an open place, make the missing condition true on each way to it: with an `if`, a `requires` clause, a type with a condition, or another operation such as `get` and `checked_add`. The condition of a `requires` clause has the names of the called function.
@@ -531,13 +529,70 @@ There are four answers:
 What the list does not have:
 
 - The functions of `std` and of dependencies, and the functions for `aic test`. The last lines say how many test functions there are.
+- A call of a function of `std` that can stop the program itself. For example, `string.substring` stops for a text that is no UTF-8. The list has only the `requires` clauses of such a function.
 - What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
 
-The proofs are those of the section [above](#proofs-about-loops-and-recursion). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
+The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
 Example: `examples/verify/show_checks.aic`.
+
+### What the list knows about lengths
+
+For the list, the compiler also follows the length of each `Vec`, `String` and `Bytes`. So an index in `for i in 0..v.len()` has a proof:
+
+```aic
+import std.io;
+import std.vec;
+
+fn largest(values: Vec[Int]) -> Int {
+    let mut found = 0;
+    for i in 0..values.len() {
+        if values[i] > found {
+            found = values[i];
+        };
+    };
+    found
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(largest([3, 8, 5]));
+    0
+}
+```
+
+- It knows what the functions of `std` do with a length. `vec.push(v, x)` has one element more than `v`, and `string.trim(s)` is not longer than `s`. When the result depends on an argument, the compiler looks at the argument: `vec.remove_at(v, i)` has one element less only when `i` is an index of `v`.
+- It knows what is in a value of an enum. The index in `Some(i)` of `vec.index_of(v, x)` is an index of `v`, and when `vec.get(v, 3)` is `Some`, the list has at least four elements. This also works for `Some`, `Ok` and own enums that the function itself makes.
+- After a check that did not stop the program, its condition is true. After `v[i]`, `i` is an index of `v`, and after a call, the `requires` clauses of the function were true.
+- No list and no text has more than 2^56 elements, because no computer has the memory for them. So `v.len() + 1` and `i + 1` for an index `i` cannot overflow. This does not hold for elements that need no memory, such as those of a `Vec[()]`, and for a `Vec[T]` when `T` can be any type.
+- A change of the list ends what the compiler knows about it. This includes a change by a method with `&mut self`, by a function with a `RefMut`, and by a closure. The old list that another name has does not change, so the facts about it stay.
+
+The length of a text counts bytes, but `s[i]` counts characters. So the index in this loop has no proof, and it does stop the program for a text such as `"\u{e9}"`:
+
+```aic
+import std.io;
+import std.string;
+
+fn last(s: String) -> String {
+    let mut found = "";
+    for i in 0..s.len() {
+        found = s[i];
+    };
+    found
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(last("abc"));
+    0
+}
+```
+
+`string.char_count(s)` as the end of the loop gives no proof either: it also counts a byte that belongs to no character, as in a text that `bytes.byte_substring` cut, and `s[i]` finds nothing there. Use `for c in char.chars(s)` for the characters (`std.char`), or `bytes.from_string(s)[i]` for the bytes.
+
+A normal `aic check` or `aic build` does not follow the lengths, because this needs more time. It leaves out the same checks as without this section.
+
+Example: `examples/verify/known_lengths.aic`.
 
 ## Clauses that say nothing
 

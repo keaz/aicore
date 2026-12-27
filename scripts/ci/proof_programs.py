@@ -7,6 +7,8 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
+import proof_list_programs as lists
+
 EDGES = [
     "0", "1", "2", "-1", "-2", "3", "7", "10", "63", "64", "100", "255", "-128",
     "4611686018427387904", "9223372036854775806", "9223372036854775807",
@@ -16,7 +18,10 @@ EDGES = [
 LARGEST = 9223372036854775807
 
 PRELUDE = """\
+import std.bytes;
+import std.char;
 import std.io;
+import std.option;
 import std.panic;
 import std.range;
 import std.string;
@@ -138,7 +143,7 @@ class Scope:
         return Scope(**{**vars(self), **lists, **changes})
 
 
-class Writer:
+class Writer(lists.Lists):
     """Writes one function."""
 
     def __init__(self, choice: random.Random, name: str, earlier: list[str]):
@@ -724,10 +729,13 @@ class Writer:
             self.tested_result, self.tested_result, self.tested_condition, self.tested_loop,
         )(1)  # fmt: skip
 
+    def tested_all_lengths(self) -> None:
+        self.tested_lengths(1)
+
     def function(self) -> str:
         if self.odds(60):
             for _ in range(self.one_of(1, 1, 2)):
-                self.tested()
+                self.one_of(self.tested, self.tested_all_lengths)()
             clauses = ""
             result = "1"
             if self.odds(30):
@@ -760,7 +768,7 @@ def program(seed: int, functions: int) -> str:
     after a panic."""
     choice = random.Random(seed)
     names: list[str] = []
-    parts = [PRELUDE]
+    parts = [PRELUDE, lists.PRELUDE]
     for number in range(functions):
         name = f"f{number}"
         parts.append(Writer(choice, name, names[-3:]).function())

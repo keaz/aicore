@@ -759,7 +759,7 @@ impl<'p> Finder<'_, 'p> {
         match args.as_slice() {
             [list, start, end, inclusive] => {
                 let end = match &end.kind {
-                    ir::ExprKind::Call { args, .. } => args.first().map(|value| (end.node, value)),
+                    ir::ExprKind::Call { args, .. } => args.first(),
                     _ => None,
                 };
                 let form = match is_list {
@@ -769,9 +769,8 @@ impl<'p> Finder<'_, 'p> {
                     },
                     false => LookupForm::Other,
                 };
-                self.wanted.ends.extend(end.map(|(node, _)| node));
                 let parts = [list, start].into_iter();
-                let parts = parts.chain(end.map(|(_, value)| value)).collect::<Vec<_>>();
+                let parts = parts.chain(end).collect::<Vec<_>>();
                 let detail = if is_text { "slice of a text" } else { "slice" };
                 self.index(expr, call.node, form, detail, &parts);
             }
@@ -780,7 +779,7 @@ impl<'p> Finder<'_, 'p> {
                 let (form, detail) = match (is_range, is_list) {
                     (true, _) => (LookupForm::Other, "slice with a range value"),
                     (false, true) => (LookupForm::Element, "element"),
-                    (false, false) if is_text => (LookupForm::Other, "character of a text"),
+                    (false, false) if is_text => (LookupForm::Character, "character of a text"),
                     (false, false) => (LookupForm::Other, "map key"),
                 };
                 self.index(expr, call.node, form, detail, &[list, index]);

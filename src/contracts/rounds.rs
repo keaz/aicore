@@ -17,12 +17,22 @@
 //! A value of a type with a condition fulfills it, so each read of the value inside adds
 //! what the condition says ([`conditions`]).
 //!
+//! When it asks about all places, the walk also knows what a value of an enum has inside
+//! ([`variants`]), how long the lists are that the functions of `std` give ([`lengths`]),
+//! and that a condition is true after a check of it that did not stop the program. A normal
+//! check does without this. It would take more time, and the same program would lose
+//! checks that it has.
+//!
 //! A clause that is not proved stays a check at run time. One that can panic itself, for
 //! example because `n - i` does not fit into its type, is not proved.
 
 mod conditions;
+mod lengths;
 mod places;
+mod types;
+mod variants;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::calls::{all_args, functions};
@@ -38,6 +48,7 @@ use crate::loop_clauses::{condition, measure, Measure};
 use crate::totality::{for_each_child, Child, Operation};
 pub(super) use places::{examine_places, Fact, Lookup, LookupForm, Note, Source, Wanted};
 use places::{Operand, Talk};
+use types::{Arguments, Types};
 
 /// More ways than this at one place become one, which knows what they have in common.
 const MAX_WAYS: usize = 24;
@@ -45,8 +56,19 @@ const MAX_WAYS: usize = 24;
 /// of it is used, nothing more is proved, and much later the walk stops without any answer.
 /// The functions that people write need less than a hundredth.
 const MAX_EFFORT: usize = 200_000;
+/// The same for a walk about all places, which nobody waits for in a normal check. It knows
+/// more, so it has more to do.
+const MAX_EFFORT_FOR_PLACES: usize = 400_000;
 /// How many functions with one expression are read inside of each other.
 const MAX_INLINED: usize = 4;
+/// A function with more expressions than this is not read inside of its caller.
+const MAX_SMALL: usize = 60;
+/// The most work for reading one small function inside of its callers. After that, the walk
+/// only knows its clauses. Without this limit, a function with many ways that says nothing about
+/// its result takes all the work of its caller.
+const MAX_EFFORT_FOR_SMALL: usize = 20_000;
+/// Reading a function with less work than this, like `vec_len`, does not count.
+const CHEAP: usize = 100;
 /// How many loops around a loop leave time to look for limits of its variables.
 const MAX_SEARCHED_LOOPS: usize = 2;
 /// How many times a loop is walked to find limits.
@@ -140,6 +162,8 @@ pub(super) struct Scope<'p> {
     with_invariant: BTreeMap<&'p str, &'p ir::StructDef>,
     /// The types with one value, and what their condition allows.
     one_value: BTreeMap<&'p str, Option<Allowed>>,
+    /// Only a list of all places needs them.
+    names: OnceCell<Types<'p>>,
     program: &'p ir::Program,
 }
 
@@ -188,6 +212,7 @@ impl<'p> Scope<'p> {
             fields: fields.collect(),
             constants,
             paths: paths.collect(),
+            names: OnceCell::new(),
             program,
         }
     }
@@ -279,6 +304,10 @@ fn walked<'p, 'c>(
         kinds: BTreeMap::new(),
         parts: BTreeMap::new(),
         origins: BTreeMap::new(),
+        variants: Vec::new(),
+        promises: BTreeMap::new(),
+        arguments: Arguments::new(),
+        small: BTreeMap::new(),
         results: BTreeMap::new(),
         volatile: changed,
         loops: Vec::new(),
@@ -287,7 +316,10 @@ fn walked<'p, 'c>(
         can_panic: false,
         silent: 0,
         inlined: 0,
-        effort: Effort::new(MAX_EFFORT),
+        effort: match wanted {
+            Some(_) => Effort::focused(MAX_EFFORT_FOR_PLACES),
+            None => Effort::new(MAX_EFFORT),
+        },
         answers: Answers::default(),
         source: Source::Parameter,
         exits: wanted.map(|_| func),
@@ -347,6 +379,8 @@ enum Known {
     Int(Sum, Option<IntKind>),
     /// A value of another type, by its number in [`Walk::atoms`].
     Data(Atom),
+    /// The result of a condition. Only a walk about all places knows it.
+    Truth(bool),
     Nothing,
 }
 
@@ -367,7 +401,7 @@ impl Known {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Local {
     /// `None` for a value that waits for others, such as the first argument of a call.
     name: Option<String>,
@@ -427,6 +461,15 @@ struct Walk<'p, 'c> {
     parts: BTreeMap<(Atom, String), Known>,
     /// The value before the change of one field.
     origins: BTreeMap<Atom, (Atom, String)>,
+    /// The names of the variants, by their numbers.
+    variants: Vec<String>,
+    /// What is at least 0 when a value of an enum has a variant.
+    promises: BTreeMap<(Atom, String), Vec<Sum>>,
+    /// The types for the type parameters of the function that the walk reads.
+    arguments: Arguments,
+    /// The work that is left for each function that the walk can read inside of its callers.
+    /// A function that is not small has none.
+    small: BTreeMap<ir::SymbolId, usize>,
     /// The results of operations that are no sums. `n % 2` is the same number each time
     /// that the program works it out for the same `n`.
     results: BTreeMap<Calculation, Atom>,
@@ -511,6 +554,10 @@ impl<'p> Walk<'p, '_> {
         if let Some(kind) = IntKind::from_type_name(ty) {
             return self.any_int(way, Some(kind));
         }
+        // It can be an integer.
+        if self.talk.is_some() && self.scope.names().is_parameter(ty) {
+            return Known::Nothing;
+        }
         // What is behind a `RefMut` changes without a change of its name.
         match ty.contains("RefMut[") || ty.contains('?') {
             true => Known::Nothing,
@@ -526,6 +573,7 @@ impl<'p> Walk<'p, '_> {
                 let ty = self.atoms[*atom as usize].clone();
                 self.any(way, ty.as_deref())
             }
+            Known::Truth(_) => self.any(way, Some("Bool")),
             Known::Nothing => Known::Nothing,
         }
     }
@@ -580,7 +628,8 @@ impl<'p> Walk<'p, '_> {
         self.parts.insert(key, known.clone());
         if let (Known::Int(sum, kind), true) = (&known, field == LEN) {
             if kind.is_some() && self.has_length(*atom) {
-                way.facts.add(sum.clone());
+                let ty = self.atoms[*atom as usize].clone().unwrap_or_default();
+                self.limit_length(way, &ty, sum);
             }
         }
         known
@@ -599,6 +648,9 @@ impl<'p> Walk<'p, '_> {
         }
         if (name, field) == ("String", LEN) {
             return Some("Int".to_string());
+        }
+        if self.talk.is_some() {
+            return self.scope.type_of_field(ty, field);
         }
         let ty = self.scope.fields.get(&(name, field))?;
         self.scope.type_name(*ty).map(str::to_string)
@@ -657,6 +709,9 @@ impl<'p> Walk<'p, '_> {
         if ways.len() > 1 && ways.len() > most / 2 {
             ways.retain(|way| !way.facts.has_conflict(&self.effort));
         }
+        if ways.len() > most && self.talk.is_some() {
+            ways = self.joined_twins(ways);
+        }
         if ways.len() <= most {
             return ways;
         }
@@ -669,6 +724,12 @@ impl<'p> Walk<'p, '_> {
                 let value = all.locals[index].value.clone();
                 let values = others.iter().map(|way| &way.locals[index].value);
                 let differs = values.clone().any(|other| *other != value);
+                if let (true, Some(distance)) = (differs, self.distance(&value, values.clone())) {
+                    let has_kind = values.clone().all(|other| other.kind() == value.kind());
+                    let kind = value.kind().filter(|_| has_kind);
+                    all.locals[index].value = self.near(all, &value, distance, kind);
+                    continue;
+                }
                 let has_type = values.clone().all(|other| self.is_alike(&value, other));
                 all.locals[index].value = match (differs, has_type) {
                     (false, _) => value,
@@ -678,6 +739,62 @@ impl<'p> Walk<'p, '_> {
             }
         }
         ways
+    }
+
+    /// The ways without those that know the same values as another one. Many conditions say
+    /// nothing that the walk understands, so both of their ways go on with the same.
+    fn joined_twins(&self, ways: Vec<Way>) -> Vec<Way> {
+        let mut single: Vec<Way> = Vec::new();
+        for way in ways {
+            self.effort.spend(1 + single.len() * way.locals.len() / 8);
+            match single.iter_mut().find(|it| it.locals == way.locals) {
+                Some(twin) => twin.facts = twin.facts.common(&way.facts, &self.effort),
+                None => single.push(way),
+            }
+        }
+        single
+    }
+
+    /// How far the integers `others` are below and above `value`, when all of these are
+    /// numbers. Only a walk about all places looks for it.
+    fn distance<'v>(
+        &self,
+        value: &Known,
+        others: impl Iterator<Item = &'v Known>,
+    ) -> Option<(i128, i128)> {
+        self.talk.as_ref()?;
+        let Known::Int(first, _) = value else {
+            return None;
+        };
+        let (mut low, mut high) = (0, 0);
+        for other in others {
+            let Known::Int(other, _) = other else {
+                return None;
+            };
+            let distance = other.plus(-1, first)?.as_number()?;
+            (low, high) = (low.min(distance), high.max(distance));
+        }
+        Some((low, high))
+    }
+
+    /// Any integer that is not further away from `value`.
+    fn near(
+        &mut self,
+        way: &mut Way,
+        value: &Known,
+        (low, high): (i128, i128),
+        kind: Option<IntKind>,
+    ) -> Known {
+        let near = self.any_int(way, kind);
+        if let (Known::Int(value, _), Known::Int(near, _)) = (value, &near) {
+            let distance = near.plus(-1, value);
+            let above = distance
+                .as_ref()
+                .and_then(|it| it.plus(-1, &Sum::number(low)));
+            let below = distance.and_then(|it| Sum::number(high).plus(-1, &it));
+            way.facts.add_all([above, below]);
+        }
+        near
     }
 
     /// Whether both are integers, or values with one type.
@@ -749,13 +866,15 @@ impl<'p> Walk<'p, '_> {
                     true => self.strictly(way, expr),
                     false => self.expr(way, expr),
                 };
-                let ty = ty.and_then(|ty| self.scope.type_name(ty));
+                let ty = ty.and_then(|ty| self.type_at(ty));
+                let ty = ty.as_deref();
                 let bound = values.into_iter().map(|(mut way, value)| {
                     let value = match (value, ty) {
                         (Known::Nothing, _) => self.any(&mut way, ty),
                         (value, Some(ty)) => value.with_kind(IntKind::from_type_name(ty)),
                         (value, None) => value,
                     };
+                    self.has_type(&value, ty);
                     self.bind(&mut way, name, value, *mutable);
                     way
                 });
@@ -903,11 +1022,32 @@ impl<'p> Walk<'p, '_> {
                 (self.joined_ways(yes), self.joined_ways(no))
             }
             _ => {
-                let ways = self.expr(way, cond).into_iter().map(|(way, _)| way);
-                let ways = ways.collect::<Vec<_>>();
-                (ways.clone(), ways)
+                let (mut yes, mut no) = (Vec::new(), Vec::new());
+                for (way, value) in self.expr(way, cond) {
+                    match value {
+                        Known::Truth(true) => yes.push(way),
+                        Known::Truth(false) => no.push(way),
+                        _ => {
+                            yes.push(way.clone());
+                            no.push(way);
+                        }
+                    }
+                }
+                (yes, no)
             }
         }
+    }
+
+    /// The value of the condition `cond` on each way.
+    fn truths(&mut self, way: Way, cond: &'p ir::Expr) -> Values<Known> {
+        let (yes, no) = self.branches(way, cond);
+        let value = |truth| match self.talk {
+            Some(_) => Known::Truth(truth),
+            None => Known::Nothing,
+        };
+        let yes = yes.into_iter().map(|way| (way, value(true)));
+        let no = no.into_iter().map(|way| (way, value(false)));
+        yes.chain(no).collect()
     }
 
     /// The values of `exprs`, worked out one after the other.
@@ -968,6 +1108,21 @@ impl<'p> Walk<'p, '_> {
                 Ok(value) => Known::Int(Sum::number(value), None),
                 Err(_) => Known::Nothing,
             },
+            ir::ExprKind::Bool(value) if self.talk.is_some() => Known::Truth(*value),
+            ir::ExprKind::String(text) if self.talk.is_some() => self.text(text),
+            ir::ExprKind::TemplateLiteral { template, args } if self.talk.is_some() => {
+                let texts = crate::ast::template_texts(template);
+                let bytes = texts.iter().map(String::len).sum();
+                if !args.is_empty() {
+                    self.trap(&way);
+                }
+                let ends = self.exprs(way, args).into_iter();
+                let ends = ends.map(|(mut way, parts)| {
+                    let made = self.text_of(&mut way, bytes, &parts);
+                    (way, made)
+                });
+                return ends.collect();
+            }
             ir::ExprKind::Var(name) => match way.find(name) {
                 Some(index) => way.locals[index].value.clone(),
                 None => match self.scope.constants.get(name) {
@@ -993,10 +1148,11 @@ impl<'p> Walk<'p, '_> {
             ir::ExprKind::Binary { op, .. }
                 if op.is_comparison() || matches!(op, BinOp::And | BinOp::Or) =>
             {
-                let (yes, no) = self.branches(way, expr);
-                let ways = yes.into_iter().chain(no);
-                return ways.map(|way| (way, Known::Nothing)).collect();
+                return self.truths(way, expr);
             }
+            ir::ExprKind::Unary {
+                op: UnaryOp::Not, ..
+            } if self.talk.is_some() => return self.truths(way, expr),
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let mut ends = Vec::new();
                 let operands = [lhs, rhs].map(|expr| Operand::Expr(expr));
@@ -1124,10 +1280,10 @@ impl<'p> Walk<'p, '_> {
             ir::ExprKind::Try { expr } if self.talk.is_some() => {
                 self.trap(&way);
                 let ends = self.expr(way, expr).into_iter();
-                let ends = ends.map(|(way, _)| {
+                let ends = ends.map(|(way, value)| {
                     // The `None` or the error leaves the function.
                     self.end(way.clone(), Known::Nothing);
-                    (way, Known::Nothing)
+                    self.after_try(way, &value)
                 });
                 return ends.collect();
             }
@@ -1172,8 +1328,8 @@ impl<'p> Walk<'p, '_> {
             }
         }
         for param in params {
-            let ty = param.ty.and_then(|ty| self.scope.type_name(ty));
-            let value = self.any(&mut way, ty);
+            let ty = param.ty.and_then(|ty| self.type_at(ty));
+            let value = self.any(&mut way, ty.as_deref());
             self.bind(&mut way, &param.name, value, false);
         }
         let loops = std::mem::take(&mut self.loops);
@@ -1259,6 +1415,14 @@ impl<'p> Walk<'p, '_> {
                 let part = self.part_of_pattern(&mut way, name, &fields[0], value, false);
                 self.fitting_ways(way, &fields[0].pattern, &part)
             }
+            ir::PatternKind::Variant { name, args } if self.talk.is_some() => {
+                self.fitting_variant(way, name, args, value)
+            }
+            ir::PatternKind::Bool(expected) => match value {
+                Known::Truth(value) if value == expected => (vec![way], Vec::new()),
+                Known::Truth(_) => (Vec::new(), vec![way]),
+                _ => (vec![way.clone()], vec![way]),
+            },
             _ => fitting_ways(&way, pattern, value),
         }
     }
@@ -1289,9 +1453,10 @@ impl<'p> Walk<'p, '_> {
                     self.bind_pattern(way, &field.pattern, &part, is_only);
                 }
             }
-            ir::PatternKind::Variant { args, .. } => {
-                for pattern in args {
-                    self.bind_pattern(way, pattern, &Known::Nothing, is_only);
+            ir::PatternKind::Variant { name, args } => {
+                for (index, pattern) in args.iter().enumerate() {
+                    let part = self.part_in_variant(way, name, index, value);
+                    self.bind_pattern(way, pattern, &part, is_only);
                 }
             }
             // Each pattern binds the same names.
@@ -1311,6 +1476,9 @@ impl<'p> Walk<'p, '_> {
         match (value, kind) {
             (Known::Nothing, Some(kind)) => {
                 self.from(Source::Pattern, |walk| walk.any_int(way, Some(*kind)))
+            }
+            (Known::Int(sum, None), Some(kind)) if self.talk.is_some() => {
+                Known::Int(sum.clone(), Some(*kind))
             }
             _ => value.clone(),
         }
@@ -1334,6 +1502,15 @@ impl<'p> Walk<'p, '_> {
         let callee = symbol.and_then(|symbol| self.scope.function(symbol));
         let all = callee.and_then(|callee| all_args(callee, name, args));
         let (Some(callee), Some(all)) = (callee, all) else {
+            let variant = match symbol {
+                None => self.made_variant(&way, name),
+                Some(_) => None,
+            };
+            if let Some(variant) = variant {
+                let values = self.exprs(way, args).into_iter();
+                let made = values.map(|(way, values)| (way, self.with_variant(variant, values)));
+                return made.collect();
+            }
             let mut ends = Vec::new();
             for (way, _) in self.expr(way, name) {
                 for (mut way, values) in self.exprs(way, args) {
@@ -1343,7 +1520,10 @@ impl<'p> Walk<'p, '_> {
                     let args = args.iter().collect::<Vec<_>>();
                     self.ask_lookup(&mut way, node, &values, &args);
                     let value = match values.first() {
-                        Some(value) if self.is_end_of_slice(node) => value.clone(),
+                        Some(list) if self.is_element(name) => {
+                            self.trap(&way);
+                            self.element_of(&mut way, list, values.get(1))
+                        }
                         Some(value) if is_step => {
                             let one = Known::Int(Sum::number(1), None);
                             let kind = value.kind();
@@ -1365,17 +1545,13 @@ impl<'p> Walk<'p, '_> {
             return ends;
         };
         let mut ends = Vec::new();
-        for (mut way, mut values) in self.exprs(way, all.iter().copied()) {
+        for (mut way, values) in self.exprs(way, all.iter().copied()) {
             if self.panics(&way, node, name) {
                 continue;
             }
             self.ask_lookup(&mut way, node, &values, &all);
-            for (value, arg) in values.iter_mut().zip(&all) {
-                // `Some(b)` is no number for the function that gets it.
-                if self.is_end_of_slice(arg.node) {
-                    *value = Known::Nothing;
-                }
-            }
+            let arguments = self.arguments_of(node, callee);
+            let arguments = std::mem::replace(&mut self.arguments, arguments);
             if self.cycle.contains(&callee.symbol) {
                 self.answer_call(&way, node, callee, &values);
             }
@@ -1383,19 +1559,62 @@ impl<'p> Walk<'p, '_> {
                 let entry = self.enter(&way, callee, &values);
                 self.answer_clauses(entry, node, &callee.requires_clauses());
             }
-            if changes_receiver(callee) {
-                self.trap(&way);
-                self.change_receiver(&mut way, name);
-                self.ask_changed_receiver(&mut way, node, name);
-                let ty = self.scope.type_name(callee.ret_type);
-                let source = Source::Call(callee.symbol);
-                let value = self.from(source, |walk| walk.any(&mut way, ty));
-                ends.push((way, value));
-                continue;
+            for mut way in self.after_checks(way, node, symbol, callee, &values) {
+                if changes_receiver(callee) {
+                    self.trap(&way);
+                    self.change_receiver(&mut way, name);
+                    self.ask_changed_receiver(&mut way, node, name);
+                    let ty = self.type_at(callee.ret_type);
+                    let source = Source::Call(callee.symbol);
+                    let value = self.from(source, |walk| walk.any(&mut way, ty.as_deref()));
+                    ends.push((way, value));
+                } else {
+                    ends.extend(self.result(way, callee, values.clone()));
+                }
             }
-            ends.extend(self.result(way, callee, values));
+            self.arguments = arguments;
         }
         self.joined(ends)
+    }
+
+    /// The ways on which the `requires` clauses of `callee` are true: the program checks them
+    /// at the start of the function, so no other way comes back from the call.
+    fn after_checks(
+        &mut self,
+        way: Way,
+        node: ir::NodeId,
+        symbol: Option<ir::SymbolId>,
+        callee: &'p ir::Function,
+        values: &[Known],
+    ) -> Vec<Way> {
+        // A method behind a trait can ask for less than the trait does. An `async` function
+        // starts later.
+        let is_exact = symbol == Some(callee.symbol)
+            && !self.scope.program.dyn_calls.contains_key(&node)
+            && !self
+                .scope
+                .program
+                .trait_contracts
+                .contains_key(&callee.symbol);
+        let has_checks = !callee.is_async && !callee.is_extern && !callee.is_intrinsic;
+        let clauses = callee.requires_clauses();
+        let is_known = self.talk.is_some() && is_exact && has_checks && !clauses.is_empty();
+        if !is_known || self.inlined >= MAX_INLINED || self.is_brief() {
+            return vec![way];
+        }
+        self.silent += 1;
+        self.inlined += 1;
+        let mut ends = vec![self.enter(&way, callee, values)];
+        for clause in clauses {
+            ends = self.when(ends, clause, true);
+        }
+        self.silent -= 1;
+        self.inlined -= 1;
+        let ends = ends.into_iter().map(|end| Way {
+            locals: way.locals.clone(),
+            facts: end.facts,
+        });
+        ends.collect()
     }
 
     /// Forgets the value before the `.` of a method call that can change it.
@@ -1447,13 +1666,15 @@ impl<'p> Walk<'p, '_> {
             facts: way.facts.clone(),
         };
         for (param, value) in callee.params.iter().zip(values) {
-            let ty = self.scope.type_name(param.ty);
+            let ty = self.type_at(param.ty);
+            let ty = ty.as_deref();
             let value = match value {
                 Known::Nothing => self.any(&mut entry, ty),
                 value => value
                     .clone()
                     .with_kind(ty.and_then(IntKind::from_type_name)),
             };
+            self.has_type(&value, ty);
             entry.locals.push(Local {
                 name: Some(param.name.clone()),
                 value,
@@ -1481,43 +1702,107 @@ impl<'p> Walk<'p, '_> {
             let length = self.part(&mut way, &length, LEN);
             return vec![(way, length)];
         }
+        let ty = self.type_at(callee.ret_type);
+        let ty = ty.as_deref();
+        if callee.is_intrinsic && self.talk.is_some() {
+            let mut entry = self.enter(&way, callee, &values);
+            let values = entry.locals.drain(..).map(|local| local.value);
+            let values = values.collect::<Vec<_>>();
+            let known = self.by_rule(&mut entry, callee, &values, ty.unwrap_or_default());
+            if let Some(value) = known {
+                let way = Way {
+                    locals: way.locals,
+                    facts: entry.facts,
+                };
+                return vec![(way, value)];
+            }
+        }
         let is_plain = !callee.is_async && self.inlined < MAX_INLINED && !self.is_brief();
         let has_clauses = callee.requires.is_some() || callee.ensures.is_some();
         self.silent += 1;
         self.inlined += 1;
-        let ends = match &callee.body.tail {
-            // The function is a name for an expression, like `vec_len`.
-            Some(tail) if is_plain && callee.body.stmts.is_empty() && !has_clauses => {
-                let entry = self.enter(&way, callee, &values);
-                let loops = std::mem::take(&mut self.loops);
-                let returned = self.returned.replace(Vec::new());
-                let mut ends = self.expr(entry, tail);
-                let returned = std::mem::replace(&mut self.returned, returned);
-                ends.extend(returned.unwrap_or_default());
-                self.loops = loops;
-                let ends = ends.into_iter().map(|(end, value)| {
-                    let way = Way {
-                        locals: way.locals.clone(),
-                        facts: end.facts,
-                    };
-                    (way, value)
-                });
-                ends.collect()
-            }
-            _ => self.promised(way, callee, &values, is_plain),
+        let read = match is_plain && !has_clauses {
+            true => self.read_inside(&way, callee, &values),
+            false => None,
         };
+        let ends = read.unwrap_or_else(|| self.promised(way, callee, &values, is_plain));
         self.silent -= 1;
         self.inlined -= 1;
         // A value without a known type, such as an element of a `Vec[T]`.
-        let ty = self.scope.type_name(callee.ret_type);
         let ends = ends.into_iter().map(|(mut way, value)| match value {
             Known::Nothing if !callee.is_async => {
                 let value = self.any(&mut way, ty);
                 (way, value)
             }
-            value => (way, value.with_kind(ty.and_then(IntKind::from_type_name))),
+            value => {
+                self.has_type(&value, ty);
+                (way, value.with_kind(ty.and_then(IntKind::from_type_name)))
+            }
         });
         ends.collect()
+    }
+
+    /// The results of `callee` when the walk reads it inside of its caller. The function is a
+    /// name for one expression, like `vec_len`, or, when the walk asks about all places, it
+    /// has a few of them without a loop.
+    fn read_inside(
+        &mut self,
+        way: &Way,
+        callee: &'p ir::Function,
+        values: &[Known],
+    ) -> Option<Values<Known>> {
+        let tail = callee.body.tail.as_ref()?;
+        let is_name = callee.body.stmts.is_empty();
+        let part = match self.talk.is_some() {
+            true => {
+                let most = self.effort_for(callee)?;
+                Some(self.effort.part(most))
+            }
+            false if is_name => None,
+            false => return None,
+        };
+        let entry = self.enter(way, callee, values);
+        let loops = std::mem::take(&mut self.loops);
+        let returned = self.returned.replace(Vec::new());
+        let mut ends = match is_name {
+            true => self.expr(entry, tail),
+            false => self.block(entry, &callee.body),
+        };
+        let returned = std::mem::replace(&mut self.returned, returned);
+        ends.extend(returned.unwrap_or_default());
+        self.loops = loops;
+        if let Some(part) = part {
+            let (done, was_enough) = self.effort.end(part);
+            let left = self.small.entry(callee.symbol).or_default();
+            if !was_enough {
+                // The walk did not see all ways through the function.
+                *left = 0;
+                return None;
+            }
+            if done > CHEAP {
+                *left = left.saturating_sub(done);
+            }
+        }
+        let ends = ends.into_iter().map(|(end, value)| {
+            let way = Way {
+                locals: way.locals.clone(),
+                facts: end.facts,
+            };
+            (way, value)
+        });
+        Some(ends.collect())
+    }
+
+    /// The work that is left for reading `callee` inside of its callers, if it is small.
+    fn effort_for(&mut self, callee: &'p ir::Function) -> Option<usize> {
+        let left = self.small.entry(callee.symbol).or_insert_with(|| {
+            let is_name = callee.body.stmts.is_empty();
+            match is_name || has_few_expressions(&callee.body, &mut { MAX_SMALL }) {
+                true => MAX_EFFORT_FOR_SMALL,
+                false => 0,
+            }
+        });
+        Some(*left).filter(|left| *left > 0)
     }
 
     /// Any result that fulfills the `ensures` clauses of `callee`.
@@ -1533,7 +1818,8 @@ impl<'p> Walk<'p, '_> {
             return vec![(way, Known::Nothing)];
         }
         let mut entry = self.enter(&way, callee, values);
-        let result = self.any(&mut entry, self.scope.type_name(callee.ret_type));
+        let ty = self.type_at(callee.ret_type);
+        let result = self.any(&mut entry, ty.as_deref());
         entry.locals.push(Local {
             name: Some("result".to_string()),
             value: result.clone(),
@@ -2017,6 +2303,11 @@ impl<'p> Walk<'p, '_> {
                 self.trap(way);
             }
         }
+        if let (BinOp::Add, None) = (op, kind) {
+            if let Some(text) = self.joined_texts(way, &lhs, &rhs) {
+                return text;
+            }
+        }
         let (Known::Int(a, _), Known::Int(b, _)) = (lhs, rhs) else {
             return match kind {
                 Some(_) => self.any_int(way, kind),
@@ -2271,6 +2562,22 @@ fn fitting_ways(way: &Way, pattern: &ir::Pattern, value: &Known) -> (Vec<Way>, V
         }
         _ => both(),
     }
+}
+
+/// Whether `block` has less than `left` expressions, and no loop and no closure.
+fn has_few_expressions(block: &ir::Block, left: &mut usize) -> bool {
+    fn visit(expr: &ir::Expr, left: &mut usize) {
+        let is_plain = !matches!(
+            expr.kind,
+            ir::ExprKind::While { .. } | ir::ExprKind::Loop { .. } | ir::ExprKind::Closure { .. }
+        );
+        *left = if is_plain { left.saturating_sub(1) } else { 0 };
+        if *left > 0 {
+            each_expr(expr, &mut |expr| visit(expr, left));
+        }
+    }
+    each_expr_of_block(block, &mut |expr| visit(expr, left));
+    *left > 0
 }
 
 fn changes_receiver(callee: &ir::Function) -> bool {

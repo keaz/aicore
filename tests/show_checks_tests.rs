@@ -163,7 +163,7 @@ fn an_open_place_has_its_condition_and_what_is_known() {
     assert!(out.status.success(), "an open place is no error");
     let expected = "main.aic:4:16: index (element): `v[i]` in at\n    \
                     not proved: i < v.len()\n    \
-                    known: i is 3 or more (a parameter); v.len() is 0 or more (an element)\n\
+                    known: i is 3 or more (a parameter); v.len() is from 0 to 72057594037927936\n\
                     checks: 1 place, 0 proved, 1 open\n  index     1 place, 0 proved, 1 open\n";
     assert_eq!(stdout(&out), expected);
     let (report, _) = report(folder.path(), &["main.aic", "--show-checks"]);
@@ -179,7 +179,7 @@ fn an_open_place_has_its_condition_and_what_is_known() {
             "column": 16,
             "source": "v[i]",
             "missing": ["i < v.len()"],
-            "known": ["i is 3 or more (a parameter)", "v.len() is 0 or more (an element)"],
+            "known": ["i is 3 or more (a parameter)", "v.len() is from 0 to 72057594037927936"],
         })
     );
     let counts = json!({"index": {"proved": 0, "not_reached": 0, "counter": 0, "open": 1}});

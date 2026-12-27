@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{limits_of_shift, place, walked, within, Known, Question, Scope, Walk, Way, LEN};
 use super::{Answers, Atom, Effort, Local, Sum};
-use crate::ast::{BinOp, REFERENCE_FIELD};
+use crate::ast::{BinOp, INDEX_BUILTIN, REFERENCE_FIELD};
 use crate::const_eval::IntKind;
 use crate::contracts::old::old_values;
 use crate::contracts::text;
@@ -30,8 +30,6 @@ pub(in crate::contracts) struct Wanted {
     pub(in crate::contracts) operations: BTreeMap<Operation, Option<IntKind>>,
     /// The indexes, by the node of the call that looks for the element.
     pub(in crate::contracts) lookups: BTreeMap<ir::NodeId, Lookup>,
-    /// The ends of slices: `Some(b)` in `slice_vec(v, a, Some(b), false)`.
-    pub(in crate::contracts) ends: BTreeSet<ir::NodeId>,
     /// The assignments and the calls that change a part of a struct with an invariant.
     pub(in crate::contracts) changes: BTreeSet<Operation>,
     /// The indexes in assigned places, by the names of the hidden locals with them.
@@ -50,11 +48,13 @@ pub(in crate::contracts) struct Lookup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::contracts) enum LookupForm {
     Element,
+    /// A character of a text.
+    Character,
     Slice {
         has_end: bool,
         is_inclusive: bool,
     },
-    /// The key of a map, a character of a text, or a slice with a value of the type `Range`.
+    /// The key of a map, a slice of a text, or a slice with a value of the type `Range`.
     Other,
 }
 
@@ -130,6 +130,8 @@ pub(in crate::contracts) struct Findings {
 pub(super) struct Talk<'c> {
     pub(super) wanted: &'c Wanted,
     pub(super) notes: BTreeMap<Question, Note>,
+    /// Whether the lists of a type have a limit for their length.
+    pub(super) limited: BTreeMap<String, bool>,
     sources: BTreeMap<Atom, Source>,
     effort: Effort,
 }
@@ -139,6 +141,7 @@ impl<'c> Talk<'c> {
         Self {
             wanted,
             notes: BTreeMap::new(),
+            limited: BTreeMap::new(),
             sources: BTreeMap::new(),
             effort: Effort::new(MAX_TALK),
         }
@@ -395,6 +398,33 @@ impl<'p> Walk<'p, '_> {
         self.note(question, missing, facts);
     }
 
+    /// Whether a call of `name` reads an element of a list.
+    pub(super) fn is_element(&self, name: &ir::Expr) -> bool {
+        let is_index = matches!(&name.kind, ir::ExprKind::Var(name) if name == INDEX_BUILTIN);
+        is_index && self.talk.is_some()
+    }
+
+    /// The element at `index` of `list`, after the check that it is there.
+    pub(super) fn element_of(
+        &mut self,
+        way: &mut Way,
+        list: &Known,
+        index: Option<&Known>,
+    ) -> Known {
+        let Some(length) = self.length(way, list) else {
+            return Known::Nothing;
+        };
+        self.was_inside(way, index, &length);
+        let Known::Data(atom) = list else {
+            return Known::Nothing;
+        };
+        let ty = self.atoms[*atom as usize].clone().unwrap_or_default();
+        match super::types::split(&ty) {
+            ("Vec", elements) => self.any(way, elements.first().copied()),
+            _ => Known::Nothing,
+        }
+    }
+
     /// How many elements or bytes a list has. The indexes of a text count characters, so
     /// it has no length here.
     fn length(&mut self, way: &mut Way, list: &Known) -> Option<Sum> {
@@ -441,6 +471,7 @@ impl<'p> Walk<'p, '_> {
         };
         let length = match lookup.form {
             LookupForm::Other => None,
+            LookupForm::Character => values.first().and_then(|text| self.characters(way, text)),
             _ => values.first().and_then(|list| self.length(way, list)),
         };
         let number = |value: Option<&Known>| match value {
@@ -450,22 +481,30 @@ impl<'p> Walk<'p, '_> {
         let one = Sum::number(1);
         let minus = |a: &Option<Sum>, b: &Option<Sum>| a.as_ref()?.plus(-1, b.as_ref()?);
         let first = number(values.get(1));
+        // The end is `Some(b)`.
+        let end = match values.get(2) {
+            Some(end) => Some(self.inside(way, end, "Some")),
+            None => None,
+        };
         let is_from_zero = (first.clone(), format!("{start} >= 0"));
         let mut shown = Vec::new();
         let conditions = match lookup.form {
-            LookupForm::Element => {
+            LookupForm::Element | LookupForm::Character => {
                 let after = first.as_ref().and_then(|first| first.plus(1, &one));
-                shown.push((start.clone(), 1));
-                vec![
-                    is_from_zero,
-                    (minus(&length, &after), format!("{start} < {list}.len()")),
-                ]
+                shown.push((start.clone(), values.get(1).cloned()));
+                let is_below = match lookup.form {
+                    LookupForm::Character => format!("{list} has a character {start}"),
+                    _ => format!("{start} < {list}.len()"),
+                };
+                vec![is_from_zero, (minus(&length, &after), is_below)]
             }
             LookupForm::Slice {
                 has_end: true,
                 is_inclusive,
             } => {
-                let end = number(values.get(2));
+                shown.push((start.clone(), values.get(1).cloned()));
+                let known = end.clone();
+                let end = number(end.as_ref());
                 let end = match is_inclusive {
                     true => end.and_then(|end| end.plus(1, &one)),
                     false => end,
@@ -476,7 +515,7 @@ impl<'p> Walk<'p, '_> {
                     }
                     _ => "the end".to_string(),
                 };
-                shown.extend([(start.clone(), 1), (written.clone(), 2)]);
+                shown.push((written.clone(), known));
                 let (is_ordered, is_inside) = match is_inclusive {
                     true => (
                         format!("{start} <= {written} + 1"),
@@ -494,7 +533,7 @@ impl<'p> Walk<'p, '_> {
                 ]
             }
             LookupForm::Slice { has_end: false, .. } => {
-                shown.push((start.clone(), 1));
+                shown.push((start.clone(), values.get(1).cloned()));
                 vec![
                     is_from_zero,
                     (minus(&length, &first), format!("{start} <= {list}.len()")),
@@ -504,9 +543,11 @@ impl<'p> Walk<'p, '_> {
         };
         let shown = shown
             .into_iter()
-            .filter_map(|(text, index)| Some((text, values.get(index)?.clone())));
+            .filter_map(|(text, value)| Some((text, value?)));
         let mut shown = shown.collect::<Vec<_>>();
-        if let Some(length) = length {
+        // Nobody writes the number of characters that a text has before a broken one.
+        let is_length = lookup.form != LookupForm::Character;
+        if let Some(length) = length.filter(|_| is_length) {
             let kind = IntKind::from_type_name("Int");
             shown.push((format!("{list}.len()"), Known::Int(length, kind)));
         }
@@ -521,7 +562,7 @@ impl<'p> Walk<'p, '_> {
         (target, path): (&str, &[ir::PlaceProjection]),
         node: ir::NodeId,
     ) {
-        if !self.is_asking() {
+        if self.talk.is_none() {
             return;
         }
         let mut value = root.clone();
@@ -548,14 +589,16 @@ impl<'p> Walk<'p, '_> {
                         (number, format!("{written} >= 0")),
                         (inside, format!("{written} < {list}.len()")),
                     ];
-                    let mut shown = vec![(written, index.unwrap_or(Known::Nothing))];
+                    let mut shown = vec![(written, index.clone().unwrap_or(Known::Nothing))];
                     if let Some(length) = length {
                         let kind = IntKind::from_type_name("Int");
                         shown.push((format!("{list}.len()"), Known::Int(length, kind)));
                     }
-                    self.ask_conditions(way, Question::Stored(node, depth), conditions, shown);
-                    // The walk does not know the elements.
-                    value = Known::Nothing;
+                    if self.is_asking() {
+                        let question = Question::Stored(node, depth);
+                        self.ask_conditions(way, question, conditions, shown);
+                    }
+                    value = self.element_of(way, &value, index.as_ref());
                 }
             }
         }
@@ -622,7 +665,7 @@ impl<'p> Walk<'p, '_> {
             locals: way.locals[..func.params.len()].to_vec(),
             facts: way.facts.clone(),
         };
-        let ty = self.scope.type_name(func.ret_type).map(str::to_string);
+        let ty = self.type_at(func.ret_type);
         let value = match value {
             Known::Nothing => self.any(&mut entry, ty.as_deref()),
             value => value.with_kind(ty.as_deref().and_then(IntKind::from_type_name)),
@@ -675,12 +718,6 @@ impl<'p> Walk<'p, '_> {
     pub(super) fn dyn_symbol(&self, node: ir::NodeId) -> Option<ir::SymbolId> {
         self.talk.as_ref()?;
         self.scope.program.dyn_calls.get(&node).copied()
-    }
-
-    /// Whether the call `node` is `Some(b)` around the end of a slice.
-    pub(super) fn is_end_of_slice(&self, node: ir::NodeId) -> bool {
-        let talk = self.talk.as_ref();
-        talk.is_some_and(|talk| talk.wanted.ends.contains(&node))
     }
 }
 

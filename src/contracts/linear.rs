@@ -21,15 +21,31 @@ const WHOLE: Atom = Atom::MAX;
 /// gets the same answers on each computer.
 #[derive(Debug)]
 pub(super) struct Effort {
-    most: usize,
+    most: Cell<usize>,
     done: Cell<usize>,
+    /// Whether a proof looks only at the facts that have to do with it. Then a way that is
+    /// not possible proves less, and all other answers are the same.
+    is_focused: bool,
+}
+
+/// The limit and the steps before a part of the work with its own limit.
+pub(super) struct PartOfEffort {
+    outer: (usize, usize),
 }
 
 impl Effort {
     pub(super) fn new(most: usize) -> Self {
         Self {
-            most,
+            most: Cell::new(most),
             done: Cell::new(0),
+            is_focused: false,
+        }
+    }
+
+    pub(super) fn focused(most: usize) -> Self {
+        Self {
+            is_focused: true,
+            ..Self::new(most)
         }
     }
 
@@ -39,18 +55,35 @@ impl Effort {
         !self.is_used_up()
     }
 
+    /// From now on, the limit is `most` steps, or all that is left, until `end`.
+    pub(super) fn part(&self, most: usize) -> PartOfEffort {
+        let outer = (self.most.get(), self.done.get());
+        self.most.set(most.min(outer.0.saturating_sub(outer.1)));
+        self.done.set(0);
+        PartOfEffort { outer }
+    }
+
+    /// Goes back to the limit before `part`. Gives the steps since then, and whether they
+    /// were enough.
+    pub(super) fn end(&self, part: PartOfEffort) -> (usize, bool) {
+        let (done, was_enough) = (self.done.get(), !self.is_used_up());
+        self.most.set(part.outer.0);
+        self.done.set(part.outer.1.saturating_add(done));
+        (done, was_enough)
+    }
+
     /// Whether less than half is left.
     pub(super) fn is_low(&self) -> bool {
-        self.done.get() > self.most / 2
+        self.done.get() > self.most.get() / 2
     }
 
     pub(super) fn is_used_up(&self) -> bool {
-        self.done.get() > self.most
+        self.done.get() > self.most.get()
     }
 
     /// Whether the work went on for so long after the limit that it has to stop now.
     pub(super) fn is_over(&self) -> bool {
-        self.done.get() / 4 > self.most
+        self.done.get() / 4 > self.most.get()
     }
 
     #[cfg(test)]
@@ -159,6 +192,11 @@ impl Facts {
         self.at_least_zero.insert(sum.reduced());
     }
 
+    /// Each of `sums` is at least 0. One that is too large says nothing.
+    pub(super) fn add_all(&mut self, sums: impl IntoIterator<Item = Option<Sum>>) {
+        sums.into_iter().flatten().for_each(|sum| self.add(sum));
+    }
+
     /// `sum == 0`.
     pub(super) fn add_zero(&mut self, sum: Sum) {
         if let Some(negated) = sum.times(-1) {
@@ -231,9 +269,29 @@ impl Facts {
         if effort.is_used_up() {
             return false;
         }
+        if effort.is_focused && N > 0 {
+            let more = more.map(Sum::reduced);
+            let own = more.iter().flat_map(Sum::atoms).collect();
+            let all = self.connected(more.iter().flat_map(Sum::atoms));
+            // The facts about the same atoms are often enough, and they are few.
+            return self.exclude_about(&own, &more, effort)
+                || (all != own && self.exclude_about(&all, &more, effort));
+        }
         let mut at_least_zero = self.at_least_zero.iter().cloned().collect::<Vec<_>>();
         at_least_zero.extend(more.map(Sum::reduced));
         is_impossible(at_least_zero, &self.not_zero, effort)
+    }
+
+    /// Whether the facts that have only the atoms `atoms` are not possible together with
+    /// `more`.
+    fn exclude_about(&self, atoms: &BTreeSet<Atom>, more: &[Sum], effort: &Effort) -> bool {
+        let belongs = |fact: &&Sum| {
+            let mut own = fact.atoms().peekable();
+            own.peek().is_some() && own.all(|atom| atoms.contains(&atom))
+        };
+        let at_least_zero = self.at_least_zero.iter().filter(belongs).chain(more);
+        let not_zero = self.not_zero.iter().filter(belongs).cloned().collect();
+        is_impossible(at_least_zero.cloned().collect(), &not_zero, effort)
     }
 
     /// Whether no numbers fulfill the facts. `false` can also mean that the answer is
@@ -514,6 +572,36 @@ mod tests {
             .prove(&sum(1, 0, 0), &Effort::new(100)));
         effort.spend(100);
         assert!(effort.is_over());
+    }
+
+    #[test]
+    fn a_part_of_the_work_has_its_own_limit() {
+        let effort = Effort::new(100);
+        effort.spend(10);
+        let part = effort.part(20);
+        assert!(effort.spend(20) && !effort.spend(1));
+        assert_eq!(effort.end(part), (21, false));
+        assert!(!effort.is_used_up());
+        assert_eq!(effort.done(), 31);
+        // A part never has more than what is left.
+        let part = effort.part(1000);
+        assert!(effort.spend(69) && !effort.spend(1));
+        assert_eq!(effort.end(part), (70, false));
+        assert!(effort.is_used_up());
+    }
+
+    /// The fact about `a` alone is enough, and the facts about `b` are only read when it is
+    /// not.
+    #[test]
+    fn a_focused_proof_finds_near_and_connected_facts() {
+        let mut facts = Facts::default();
+        facts.add(sum(1, 0, 0));
+        facts.add(sum(-1, 1, 0));
+        facts.add(sum(0, -1, 5));
+        let effort = Effort::focused(1000);
+        assert!(facts.prove(&sum(1, 0, 0), &effort));
+        assert!(facts.prove(&sum(-1, 0, 5), &effort));
+        assert!(!facts.prove(&sum(-1, 0, 4), &effort));
     }
 
     #[test]
