@@ -401,42 +401,119 @@ const MOVES_ONLY: &[&str] = &["aic_rt_vec_of"];
 /// The types of the tables with the routines for a type.
 const TABLES: &[&str] = &["AicRtElemOps*", "AicRtBoxOps*", "AicRtMapType*"];
 
+/// What a table says about each function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Question {
+    /// The memory that it asks for, the copies and the owners.
+    Costs,
+    /// The panics that leave it, and no costs.
+    Panics,
+    /// The same, and also those that stop at a boundary: in `panic.catch` and in a task. When
+    /// a `drop` method panics during another panic, the program ends, and no boundary helps.
+    CaughtPanics,
+}
+
+/// A panic about a text or a list. The third argument says why it starts.
+const TEXT_PANIC: &str = "aic_rt_string_runtime_panic";
+
+/// The reasons of `TEXT_PANIC` that do not count as a panic.
+const NO_PANIC: &[&str] = &[
+    // A length below 0, or bytes without an address. No value of a program is like this.
+    "invalid-arg-slice",
+    "invalid-byte-slice",
+    "invalid-char-slice",
+    "invalid-format-input",
+    "invalid-join-input",
+    "invalid-part-slice",
+    "invalid-string-slice",
+    "invalid-values-slice",
+    "missing-args-pointer",
+    "missing-parts-pointer",
+    // More bytes than an `Int` can say. No computer has so much memory, and the end of the
+    // memory does not count.
+    "byte-count-overflow",
+    "output-allocation",
+    "output-buffer-overflow",
+    "output-size-overflow",
+    "replacement-buffer-overflow",
+    "segment-count-overflow",
+];
+
+/// They panic only without memory, or when a call breaks the `requires` clause of the only
+/// function of `std` that calls them. The check of that clause counts.
+const HAS_CLAUSE: &[&str] = &["aic_rt_conc_tl_get"];
+
+/// Run their first argument and stop its panic.
+const BOUNDARIES: &[&str] = &["aic_rt_catch", "aic_rt_catch_info"];
+
+/// The parameters of the functions that run behind a boundary: the body of `panic.catch` and
+/// the closure of a task.
+const BEHIND_A_BOUNDARY: &[&str] = &["body", "entry_fn"];
+
+/// Ends the process with a message. The function behind the pointer that it calls writes what
+/// is left for the open files, and cannot panic.
+const STOPS: &str = "aic_rt_stop";
+
 struct Body {
     text: String,
     parameters: String,
 }
 
 /// The runtime of the compiler.
-pub fn read() -> Runtime {
-    read_source(&SOURCES.concat())
+pub fn read(question: Question) -> Runtime {
+    read_source(&SOURCES.concat(), question)
+}
+
+/// `source` without the panics that do not count, see `NO_PANIC`.
+fn without_no_panics(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find(&format!("{TEXT_PANIC}(")) {
+        let end = rest[start..].find(");").map_or(rest.len(), |at| start + at);
+        let call = &rest[start..end];
+        let is_none = NO_PANIC
+            .iter()
+            .any(|reason| call.ends_with(&format!("\"{reason}\"")));
+        out.push_str(&rest[..if is_none { start } else { end }]);
+        // The rest is `);` or `;`.
+        rest = &rest[(end + usize::from(is_none)).min(rest.len())..];
+    }
+    out + rest
 }
 
 /// The functions of a C source.
-pub fn read_source(source: &str) -> Runtime {
-    let source = without_comments(source);
+pub fn read_source(source: &str, question: Question) -> Runtime {
+    let of_costs = question == Question::Costs;
+    let source = match of_costs {
+        true => without_comments(source),
+        false => without_comments(&without_no_panics(source)),
+    };
     let bodies = bodies(&source);
     let mut functions: BTreeMap<String, RuntimeFunction> = BTreeMap::new();
     let mut calls: BTreeMap<&str, Vec<(String, bool)>> = BTreeMap::new();
     for (name, versions) in &bodies {
         let mut function = RuntimeFunction::default();
         for (known, operations) in PRIMITIVES.iter().chain(OWN) {
-            if known == name {
+            if known == name && of_costs {
                 for operation in *operations {
                     function.costs.add(*operation, true);
                 }
             }
         }
         let mut called = Vec::new();
-        if name == PUTS_OFF {
+        if name == PUTS_OFF && of_costs {
             function.nests_releases = true;
-        } else if BOOKKEEPING.contains(&name.as_str()) {
+        } else if BOOKKEEPING.contains(&name.as_str()) && of_costs {
             // The others look first whether they need it.
             let always = name.starts_with("aic_rt_sys_");
             function.costs.add(Operation::Allocate, always);
             function.costs.add(Operation::Bookkeeping, always);
-        } else if !NOT_FOLLOWED.contains(&name.as_str()) {
+        } else if !NOT_FOLLOWED.contains(&name.as_str()) && (of_costs || name != STOPS) {
             for body in versions {
-                scan_body(body, &bodies, &mut function, &mut called);
+                scan_body(body, &bodies, question, &mut function, &mut called);
+            }
+            if HAS_CLAUSE.contains(&name.as_str()) && !of_costs {
+                function.costs.operations.remove(&Operation::Panic);
             }
         }
         for body in versions {
@@ -455,7 +532,7 @@ pub fn read_source(source: &str) -> Runtime {
         calls.insert(name, called);
     }
     // What is in no C function, such as `malloc`, is a macro.
-    for (name, operations) in PRIMITIVES {
+    for (name, operations) in PRIMITIVES.iter().filter(|_| of_costs) {
         let function = functions.entry((*name).to_string()).or_default();
         for operation in *operations {
             function.costs.add(*operation, true);
@@ -484,6 +561,15 @@ pub fn read_source(source: &str) -> Runtime {
             }
         }
         if !changed {
+            if question == Question::Panics {
+                // Who gets such a function does not run it, or runs it behind a boundary.
+                for function in functions.values_mut() {
+                    let runs = &function.calls_back;
+                    function.addresses.retain(|(_, name)| {
+                        !BEHIND_A_BOUNDARY.contains(&name.as_str()) || runs.contains(name)
+                    });
+                }
+            }
             let depth = bodies.get("AIC_RT_RELEASE_DEPTH").and_then(|it| it.first());
             return Runtime {
                 functions,
@@ -517,6 +603,9 @@ pub fn out_of_date() -> Vec<String> {
         .chain(MOVES_ONLY.iter().copied())
         .chain(PANICS.iter().copied())
         .chain(COUNT_WRITERS.iter().copied())
+        .chain(BOUNDARIES.iter().copied())
+        .chain(HAS_CLAUSE.iter().copied())
+        .chain([STOPS])
         .chain(RELEASES.iter().copied())
         .chain(NOT_FOLLOWED.iter().copied());
     let mut problems: Vec<String> = known
@@ -530,8 +619,14 @@ pub fn out_of_date() -> Vec<String> {
             problems.push(format!("`{name}` has changed: look at `RELIES_ON` again"));
         }
     }
+    let text = SOURCES.concat();
+    for reason in NO_PANIC {
+        if !text.contains(&format!("\"{reason}\");")) {
+            problems.push(format!("no panic of the runtime has the reason `{reason}`"));
+        }
+    }
     // Each function in a table of the runtime counts as no further release.
-    let runtime = read_source(&source);
+    let runtime = read_source(&source, Question::Costs);
     for name in runtime.tables.values().flatten() {
         if runtime.get(name).is_some_and(|it| it.nests_releases) {
             problems.push(format!(
@@ -769,6 +864,7 @@ fn matching_parenthesis(text: &str, open: usize) -> Option<usize> {
 fn scan_body(
     body: &Body,
     bodies: &BTreeMap<String, Vec<Body>>,
+    question: Question,
     function: &mut RuntimeFunction,
     called: &mut Vec<(String, bool)>,
 ) {
@@ -788,11 +884,18 @@ fn scan_body(
         let is_call = after.starts_with('(') && !after.starts_with("(*");
         let is_field = text[..start].ends_with("->") || text[..start].ends_with('.');
         let always = runs_each_time(text, start);
+        if is_call && question == Question::Panics && BOUNDARIES.contains(&name) {
+            // What it runs is in its arguments.
+            at = matching_parenthesis(text, end).unwrap_or(text.len());
+            continue;
+        }
         if is_call && RELEASES.contains(&name) {
             let open = end + text[end..].find('(').expect("a call");
             let close = matching_parenthesis(text, open).unwrap_or(text.len());
             if text[open + 1..close].trim_end().ends_with("NULL") {
-                function.costs.join(&release_without_routine(), always);
+                if question == Question::Costs {
+                    function.costs.join(&release_without_routine(), always);
+                }
                 continue;
             }
         }
@@ -800,7 +903,7 @@ fn scan_body(
             call_pointer(name, function);
         } else if is_call && COPIES.contains(&name) {
             let close = matching_parenthesis(text, end).unwrap_or(text.len());
-            if copies_a_payload(&text[end + 1..close]) {
+            if question == Question::Costs && copies_a_payload(&text[end + 1..close]) {
                 function.costs.add(Operation::Copy, always);
             }
         } else if name == "ops" && text[..start].ends_with("->meta.") {
@@ -812,6 +915,8 @@ fn scan_body(
         } else if bodies.contains_key(name) || PRIMITIVES.iter().any(|(known, _)| *known == name) {
             if !Runtime::starts_panic(name) {
                 called.push((name.to_string(), always));
+            } else if question != Question::Costs && Runtime::counts_as_panic(name) {
+                function.costs.add(Operation::Panic, always);
             }
         } else if is_call && is_function_pointer(name, body) {
             call_pointer(name, function);
@@ -822,11 +927,12 @@ fn scan_body(
                 .any(|it| name.starts_with(it))
         {
             let name = name.to_string();
-            function.costs.unknown.insert(if name.starts_with("aic_") {
-                Unknown::Runtime(name)
-            } else {
-                Unknown::Library(name)
-            });
+            if name.starts_with("aic_") {
+                function.costs.unknown.insert(Unknown::Runtime(name));
+            } else if question == Question::Costs {
+                // It knows nothing of a panic.
+                function.costs.unknown.insert(Unknown::Library(name));
+            }
         }
     }
     for (end, _) in text.match_indices("](") {

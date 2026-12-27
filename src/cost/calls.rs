@@ -10,10 +10,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
+use crate::codegen::PANIC_OF_EMPTY_PLACE;
+
 use super::llvm::{
     called_type, callee_and_arguments, names, operands, split_type, Call, Callee, Module,
 };
-use super::model::{Costs, Unknown};
+use super::model::{Costs, Operation, Unknown};
 use super::releases::Depths;
 use super::runtime::{Runtime, RuntimeFunction, CONTENTS};
 use super::values::{Origins, Parameter, Part, Values};
@@ -33,6 +35,8 @@ pub struct Target {
     pub ty: String,
     /// Whether it runs inside of a release.
     pub in_release: bool,
+    /// Whether the call says that the `requires` clauses of the function are proved.
+    pub is_proved: bool,
 }
 
 /// What one call can do, up to the next functions of the module.
@@ -83,6 +87,21 @@ const KEPT: &[(&str, &str)] = &[("init_fn", "i64 (i8*)")];
 /// The runtime calls these with functions of its own, which its code names.
 const OF_RUNTIME: &[&str] = &["body", "change", "run", "run_block"];
 
+/// What an analysis looks for in the code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    Costs,
+    /// The panics that the compiler cannot rule out. The code is that of a build that checks
+    /// the proofs, so each check says whether it is proved.
+    Panics {
+        /// Whether a panic that is over can leave a place without a value for this code.
+        has_empty_places: bool,
+    },
+}
+
+/// A panic with a last argument that says whether the check is proved.
+const CHECKED_PANIC: &str = "aic_rt_checked_panic";
+
 /// The functions whose address the program can have, by type and by routine.
 #[derive(Default)]
 struct Addresses {
@@ -94,6 +113,7 @@ pub struct Calls<'a> {
     module: &'a Module,
     runtime: &'a Runtime,
     text: &'a str,
+    subject: Subject,
     values: Values<'a>,
     addresses: Addresses,
     /// Whether the module has all code that can call its functions and make its
@@ -109,11 +129,18 @@ type OriginKey = (usize, usize, Vec<Part>);
 
 impl<'a> Calls<'a> {
     /// `text` is the text of `module`.
-    pub fn new(module: &'a Module, text: &'a str, runtime: &'a Runtime, is_whole: bool) -> Self {
+    pub fn new(
+        module: &'a Module,
+        text: &'a str,
+        runtime: &'a Runtime,
+        subject: Subject,
+        is_whole: bool,
+    ) -> Self {
         let mut calls = Self {
             module,
             runtime,
             text,
+            subject,
             values: Values::new(module, text),
             addresses: Addresses::default(),
             is_whole,
@@ -227,6 +254,7 @@ impl<'a> Calls<'a> {
                             let target = Target {
                                 ty: ty.unwrap_or_default().to_string(),
                                 in_release: function.nests_releases,
+                                is_proved: false,
                             };
                             found.extend(callbacks(&origins, &target));
                         }
@@ -299,6 +327,7 @@ impl<'a> Calls<'a> {
         let target = Target {
             ty: called_type(instruction).unwrap_or_default(),
             in_release: false,
+            is_proved: call.is_proved,
         };
         (origins, target)
     }
@@ -325,7 +354,13 @@ impl<'a> Calls<'a> {
             Callee::Name(callee) => callee.as_str(),
         };
         let is_of_llvm = callee.starts_with("llvm.") && !callee.contains(".mem");
-        if is_of_llvm || Runtime::starts_panic(callee) {
+        if is_of_llvm || Runtime::starts_panic(callee) || callee == CHECKED_PANIC {
+            if self.is_open_panic(call, callee) {
+                reached.costs.add(Operation::Panic, true);
+            }
+            return reached;
+        }
+        if callee == PANIC_OF_EMPTY_PLACE && !self.has_empty_places() {
             return reached;
         }
         if self.module.functions.contains_key(callee) {
@@ -351,6 +386,7 @@ impl<'a> Calls<'a> {
                     let target = Target {
                         ty: ty.to_string(),
                         in_release: of_runtime.nests_releases,
+                        is_proved: false,
                     };
                     self.join_origins(&origins, &target, &mut reached);
                 }
@@ -368,6 +404,36 @@ impl<'a> Calls<'a> {
             self.join_kept(of_runtime, &mut reached);
         }
         reached
+    }
+
+    fn has_empty_places(&self) -> bool {
+        match self.subject {
+            Subject::Costs => true,
+            Subject::Panics { has_empty_places } => has_empty_places,
+        }
+    }
+
+    /// Whether `call` is a panic that no proof rules out. One that depends on the call of the
+    /// function with it belongs to that call.
+    fn is_open_panic(&self, call: &Call, callee: &str) -> bool {
+        self.subject != Subject::Costs
+            && match callee {
+                CHECKED_PANIC => self.proof_of(call) == Some("0"),
+                _ => Runtime::counts_as_panic(callee),
+            }
+    }
+
+    /// Whether `call` is the panic of a `requires` clause of the function with it. Its last
+    /// argument is what the caller says about the proof.
+    pub fn is_panic_of_caller(&self, call: &Call) -> bool {
+        matches!(&call.callee, Callee::Name(name) if name == CHECKED_PANIC)
+            && self
+                .proof_of(call)
+                .is_none_or(|proof| proof.starts_with('%'))
+    }
+
+    fn proof_of(&self, call: &Call) -> Option<&str> {
+        Some(split_type(self.arguments(call).last()?).1)
     }
 
     /// Joins the routines of the table that the runtime gets as an argument.

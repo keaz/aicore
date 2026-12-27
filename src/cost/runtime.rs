@@ -68,6 +68,11 @@ impl Runtime {
         PANICS.contains(&name)
     }
 
+    /// The same, without the end of the memory. That does not count for `#[no_panic]`.
+    pub fn counts_as_panic(name: &str) -> bool {
+        Self::starts_panic(name) && name != "aic_rt_out_of_memory"
+    }
+
     /// One line for each function and each table, with a tab between the fields.
     /// [`Runtime::from_text`] reads it.
     pub fn to_text(&self) -> String {
@@ -120,9 +125,10 @@ impl Runtime {
                     };
                     for operation in operations {
                         let name = operation.trim_end_matches('!');
-                        let known = Operation::ALL.iter().find(|it| it.name() == name);
+                        let mut known = Operation::ALL.into_iter().chain([Operation::Panic]);
+                        let known = known.find(|it| it.name() == name);
                         let known = known.expect("an operation");
-                        function.costs.add(*known, operation.ends_with('!'));
+                        function.costs.add(known, operation.ends_with('!'));
                     }
                     let reasons = unknown.iter().map(|it| Unknown::from_text(it));
                     function.costs.unknown = reasons.collect();

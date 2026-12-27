@@ -6,21 +6,20 @@ use crate::contracts::INVARIANT_HELPER_PREFIX;
 
 /// Says that the call which comes next is proved. The check is in the called function, and
 /// each function takes the mark at its start. Each thread has its own.
-const PROVED_CALL: &str = "@aic_proved_call";
+pub(crate) const PROVED_CALL: &str = "@aic_proved_call";
 
 /// Why the program checks something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CheckOf {
     Place(Check),
-    /// A normal build leaves the check out, because the code generator itself proves it.
+    /// The compiler itself knows that this never happens. A normal build leaves most of these
+    /// checks out.
     LeftOut,
     /// A clause. The proof of a `requires` clause and of the condition of a new value is at
     /// the call.
     Clause {
         is_of_call: bool,
     },
-    /// No place of the list.
-    Other,
 }
 
 impl CheckOf {
@@ -78,7 +77,6 @@ impl<'a> Generator<'a> {
         let known = |is_proved: bool| Some(i64::from(is_proved).to_string());
         match of {
             CheckOf::LeftOut => known(true),
-            CheckOf::Other => known(false),
             CheckOf::Place(check) => known(self.is_proved(span, check)),
             CheckOf::Clause { .. } if self.is_proved(span, Check::Clause) => known(true),
             CheckOf::Clause { is_of_call: false } => known(false),

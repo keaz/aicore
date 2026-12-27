@@ -1210,6 +1210,13 @@
     "examples.verify.newtypes::Cents::text": {"division": "1 2 3 4 of 4"},
     "examples.verify.newtypes::to_pay": {"division": "1 of 1", "overflow": "of 2"}
   },
+  "examples/verify/no_panic.aic": {
+    "main": {"invariant": "1 2 of 2"},
+    "mean": {"division": "1 of 1"},
+    "mean_of": {"requires": "1 of 1"},
+    "parse_or_stop": {"panic": "of 1"},
+    "reduced": {"division": "1 of 1", "overflow": "1 2 of 2"}
+  },
   "examples/verify/old_and_quantifiers.aic": {
     "examples.verify.old_and_quantifiers::Scores::add": {"ensures": "of 2", "index": "1 2 of 2", "overflow": "of 1"},
     "examples.verify.old_and_quantifiers::first": {"ensures": "of 1", "index": "1 of 1"},

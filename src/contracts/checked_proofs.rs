@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::places::places_of;
+use super::places::{places_of, Place};
 use super::{prove_invariant, prove_requires, ProofState};
 use crate::codegen::env_flag_enabled;
 use crate::driver::FrontendOutput;
@@ -55,11 +55,18 @@ impl CheckedProofs {
     pub(crate) fn from_env(front: &FrontendOutput) -> Option<Self> {
         env_flag_enabled(VARIABLE).then(|| {
             let trusts_each = std::env::var(VARIABLE).is_ok_and(|value| value.trim() == "wrong");
-            Self::of(front, trusts_each)
+            let is_proved = |place: &Place| trusts_each || place.state.is_claimed();
+            Self::of(front, is_proved, |_, _| {})
         })
     }
 
-    fn of(front: &FrontendOutput, trusts_each: bool) -> Self {
+    /// The checks of the places for which `is_proved` is true. `open` gets each other place
+    /// with its file.
+    pub(crate) fn of(
+        front: &FrontendOutput,
+        is_proved: impl Fn(&Place) -> bool,
+        mut open_place: impl FnMut(&str, Place),
+    ) -> Self {
         let program = &front.ir;
         let mut files = BTreeMap::new();
         let mut functions = Vec::new();
@@ -96,7 +103,7 @@ impl CheckedProofs {
         for found in places_of(program, &all, functions.iter().copied()) {
             let file = files[&found.function];
             for place in found.places {
-                let is_proved = trusts_each || place.state.is_claimed();
+                let is_proved = is_proved(&place);
                 let to = if is_proved { &mut proved } else { &mut open };
                 match place.check {
                     Some((Check::Measure(callee), _)) => {
@@ -110,6 +117,9 @@ impl CheckedProofs {
                         to.insert(key(file, span, check));
                     }
                     None => {}
+                }
+                if !is_proved {
+                    open_place(file, place);
                 }
             }
         }

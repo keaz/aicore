@@ -1,12 +1,14 @@
-//! `#[no_alloc]`, `#[no_copy]` and `#[no_rc]`: promises about a function and everything
-//! that it calls, see `docs/adr/0004-cost-model.md`.
+//! `#[no_alloc]`, `#[no_copy]`, `#[no_rc]` and `#[no_panic]`: promises about a function and
+//! everything that it calls, see `docs/adr/0004-cost-model.md`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::codegen::{ArtifactKind, LinkOptions};
+use aicore::codegen::{
+    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, LinkOptions,
+};
 use aicore::cost::Settings;
 use aicore::diagnostics::{Diagnostic, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
@@ -73,7 +75,11 @@ fn shown(diagnostic: &Diagnostic) -> String {
 }
 
 fn found(text: &str) -> Vec<String> {
-    check(text).iter().map(shown).collect()
+    // A note about a `requires` clause that is a check at run time is no answer.
+    let found = check(text)
+        .into_iter()
+        .filter(|it| it.severity != Severity::Note);
+    found.map(|it| shown(&it)).collect()
 }
 
 #[test]
@@ -140,7 +146,12 @@ async fn later(n: Int) -> Int { n }
 
 /// What the check says about a function with `attribute`.
 fn found_in(attribute: &str, function: &str) -> Vec<String> {
-    let text = format!("{DECLARATIONS}#[{attribute}]\n{function}\nfn main() -> Int {{ 0 }}\n");
+    found_after(DECLARATIONS, attribute, function)
+}
+
+/// The same, after other declarations with 11 lines.
+fn found_after(declarations: &str, attribute: &str, function: &str) -> Vec<String> {
+    let text = format!("{declarations}#[{attribute}]\n{function}\nfn main() -> Int {{ 0 }}\n");
     let without_promise = |spans: String| match spans.strip_suffix(" | 12:1 this is the promise") {
         Some(steps) => steps.to_string(),
         None => panic!("the promise is last: {spans}"),
@@ -640,4 +651,599 @@ fn the_tools_show_the_promise() {
     let kind = "cost_contracts_changed".to_string();
     assert_eq!(kinds(&old, &new), [(kind.clone(), true)]);
     assert_eq!(kinds(&new, &old), [(kind, false)]);
+}
+
+#[test]
+fn a_function_without_a_panic_keeps_its_promise() {
+    let text = r#"import std.box;
+import std.map;
+import std.panic;
+import std.string;
+import std.vec;
+
+type Percent = Int where 0 <= self && self <= 100;
+struct Range { low: Int, high: Int } invariant low <= high
+enum Tree { Leaf, Node(Box[Tree]) }
+
+#[no_panic]
+fn sum(points: Vec[Int]) -> Int {
+    let mut sum = 0;
+    for i in 0..points.len() { sum = sum.wrapping_add(points[i]); };
+    sum
+}
+
+// A caller has to prove the clause, so it is no way to a panic of this function.
+#[no_panic]
+fn part(n: Int) -> Int requires n > 0 { 10 / n }
+
+#[no_panic]
+fn guarded(n: Int) -> Int { if n > 0 { part(n) } else { 0 } }
+
+#[no_panic]
+fn text(n: Int, words: Vec[String]) -> String { f"{n}: {string.join(words, ", ")}".trim() }
+
+#[no_panic]
+fn grow(words: Vec[String], stock: Map[String, Int]) -> Int {
+    vec.push(words, "end").len() - map.size(stock) / 2
+}
+
+#[no_panic]
+fn half(p: Percent) -> Int { p / 2 }
+
+// The whole program is known, and nothing in it leaves a false invariant.
+#[no_panic]
+fn width(r: Range) -> Int { if r.low < 0 { 0 } else { r.high - r.low } }
+
+#[no_panic]
+fn is_leaf(tree: Tree) -> Bool { match tree { Leaf => true, Node(_) => false } }
+
+fn divide(a: Int, b: Int) -> Int { a / b }
+
+#[no_panic]
+fn caught(n: Int) -> Int {
+    match panic.catch(|| -> Int { divide(1, n) }) { Ok(value) => value, Err(_) => 0 }
+}
+
+#[no_panic]
+fn main() -> Int {
+    let sizes = [sum([1]), guarded(3), text(1, ["a"]).len(), grow([], map.new_map())];
+    let others = [half(Percent(3)), width(Range { low: 1, high: 2 }), caught(0)];
+    if is_leaf(Leaf()) && sizes.len() == others.len() { 0 } else { 1 }
+}
+"#;
+    assert_eq!(found(text), Vec::<String>::new());
+}
+
+/// The declarations of the cases below, 11 lines. The function of a case is in line 13.
+const DECLARATIONS_FOR_PANICS: &str = r#"import std.vec; import std.string; import std.map;
+import std.box; import std.io; import std.panic;
+fn half(n: Int) -> Int { 100 / n }
+fn twice(n: Int) -> Int { half(n) }
+fn needs(n: Int) -> Int requires n > 0 { n }
+trait Drop[T] { fn drop(self: T) -> (); }
+struct Loud { id: Int }
+impl Drop[Loud] { fn drop(self: Loud) -> () { let n = half(self.id); () } }
+struct Range { low: Int, high: Int } invariant low <= high
+fn apply(change: Fn(Int) -> Int, n: Int) -> Int { change(n) }
+#[may_panic(division, reason = "a test")] fn accepted(n: Int) -> Int { 1 / n }
+"#;
+
+#[test]
+fn each_place_that_can_panic_breaks_the_promise() {
+    let clause = "can break a `requires` clause, and this stops the program";
+    let unproved = |column: usize| {
+        format!(
+            "E1390 13:{column} this runs a function with a `requires` clause, and nothing proves \
+             the clause here"
+        )
+    };
+    let cases = [
+        (
+            "fn f(a: Int, b: Int) -> Int { a + b }",
+            vec!["E1390 13:31 `a + b` can overflow, and this stops the program".to_string()],
+        ),
+        (
+            "fn f(v: Vec[Int], i: Int) -> Int { v[i] }",
+            vec![
+                "E1390 13:36 the index in `v[i]` can be outside, and this stops the program"
+                    .to_string(),
+            ],
+        ),
+        // The way goes through the functions in between.
+        (
+            "fn f(n: Int) -> Int { twice(n) }",
+            vec![
+                "E1390 13:23 this can run `twice` | 4:27 this can run `half` | \
+                 3:26 `100 / n` can divide by 0, and this stops the program"
+                    .to_string(),
+            ],
+        ),
+        (
+            "fn f(n: Int) -> Int { needs(n) }",
+            vec![format!("E1390 13:23 the call `needs(n)` {clause}")],
+        ),
+        // The own `ensures` clause is a check of this function.
+        (
+            "fn f(n: Int) -> Int ensures result > 0 { n }",
+            vec![
+                "E1390 13:29 the clause `ensures result > 0` can be false, and this stops the \
+                 program"
+                    .to_string(),
+            ],
+        ),
+        (
+            "fn f(n: Int) -> Range { Range { low: n, high: 0 } }",
+            vec![
+                "E1390 13:25 `Range { low: n, high: 0 }` can break a condition, and this stops \
+                 the program"
+                    .to_string(),
+            ],
+        ),
+        (
+            "fn f(n: Int) -> Int effects { panic } { panic(\"no\") }",
+            vec!["E1390 13:47 `\"no\"` stops the program".to_string()],
+        ),
+        (
+            "fn f(n: Int) -> Int { let loud = Loud { id: n }; loud.id }",
+            vec![
+                "E1390 13:58 a value goes away here, and that runs `Loud::drop` | \
+                 8:55 this can run `half` | \
+                 3:26 `100 / n` can divide by 0, and this stops the program"
+                    .to_string(),
+            ],
+        ),
+        // A closure counts where it is called.
+        (
+            "fn f(n: Int) -> Int { apply(|x: Int| -> Int { half(x) }, n) }",
+            vec![
+                "E1390 13:23 this can run a closure | 13:47 this can run `half` | \
+                 3:26 `100 / n` can divide by 0, and this stops the program"
+                    .to_string(),
+            ],
+        ),
+        (
+            "fn f(n: Int) -> Fn(Int) -> Int { |x: Int| -> Int { half(x) } }",
+            vec![],
+        ),
+        // Nobody checks the clause before the call of such a value.
+        (
+            "fn f(n: Int) -> Int { apply(needs, n) }",
+            vec![
+                "E1390 13:23 this runs a function with a `requires` clause, and nothing proves \
+                 the clause here"
+                    .to_string(),
+            ],
+        ),
+        (
+            "fn f(n: Int) -> Int { let change = needs; change(n) }",
+            vec![unproved(43)],
+        ),
+        (
+            "fn f(v: Vec[Int]) -> Vec[Int] { vec.map_vec(v, needs) }",
+            vec![unproved(33)],
+        ),
+        (
+            "fn f(n: Int) -> Int { let all = [needs]; let change = all[0]; change(n) }",
+            vec![unproved(63)],
+        ),
+        (
+            "fn f(n: Int) -> Int { let change = |x: Int| -> Int { needs(x) }; change(n) }",
+            vec![format!(
+                "E1390 13:66 this can run a closure | 13:54 the call `needs(x)` {clause}"
+            )],
+        ),
+        // A closure can prove the clause.
+        (
+            "fn f(n: Int) -> Int {\n\
+             let change = |x: Int| -> Int { if x > 0 { needs(x) } else { 0 } }; change(n) }",
+            vec![],
+        ),
+        // Without a call there is no check.
+        ("fn f() -> Fn(Int) -> Int { needs }", vec![]),
+        // `#[may_panic(..)]` accepts a place. It does not say that the place never panics.
+        (
+            "fn f(n: Int) -> Int { accepted(n) }",
+            vec!["E1390 13:23 this can run `accepted` | \
+                 11:72 `1 / n` can divide by 0, and this stops the program"
+                .to_string()],
+        ),
+    ];
+    for (function, expected) in cases {
+        let found = found_after(DECLARATIONS_FOR_PANICS, "no_panic", function);
+        assert_eq!(found, expected, "{function}");
+    }
+}
+
+/// Without these rules each function with a `Box` or a struct with an invariant would break
+/// its promise, or a panic that is over could break one that the compiler accepted.
+#[test]
+fn a_program_that_can_see_what_a_panic_left_proves_less() {
+    let text = |rest: &str| {
+        format!(
+            "import std.box; import std.concurrent;\n\
+             trait Drop[T] {{ fn drop(self: T) -> (); }}\n\
+             struct Range {{ low: Int, high: Int }} invariant 0 <= low && low <= high\n\
+             #[no_panic]\n\
+             fn width(r: Range) -> Int {{ r.high - r.low }}\n\
+             #[no_panic]\n\
+             fn inside(b: Box[Int]) -> Int {{ *b }}\n\
+             {rest}\n"
+        )
+    };
+    let main = "fn main() -> Int { width(Range { low: 0, high: inside(box.new_box(1)) }) }";
+    let empty = "E1390 7:33 an earlier panic can leave this `Box`, closure or `dyn` value empty, \
+                 and this stops the program | 6:1 this is the promise";
+    let overflow = "E1390 5:29 `r.high - r.low` can overflow, and this stops the program | \
+                    4:1 this is the promise";
+    assert_eq!(found(&text(main)), Vec::<String>::new());
+
+    // The values in a `drop` method can be those that a panic left.
+    let boxes = "struct Loud { inner: Box[Int] }\n\
+                 impl Drop[Loud] { fn drop(self: Loud) -> () { let n = inside(self.inner); () } }";
+    assert_eq!(found(&text(&format!("{boxes}\n{main}"))), [empty]);
+    let ranges = "struct Loud { inner: Range }\n\
+                  impl Drop[Loud] { fn drop(self: Loud) -> () { let n = width(self.inner); () } }";
+    assert_eq!(found(&text(&format!("{ranges}\n{main}"))), [overflow]);
+
+    // A program that uses this package can have such a method.
+    let without_main = Program::new(&text(""));
+    let mut found = without_main.check();
+    found.retain(|it| it.severity == Severity::Error);
+    assert_eq!(found.iter().map(shown).collect::<Vec<_>>(), [overflow]);
+    assert!(
+        found[0].help[0].starts_with("the proof counts on the invariant of `Range`"),
+        "{found:#?}"
+    );
+}
+
+/// A package that is checked alone has only its own code. When this code can see an empty value,
+/// it counts. Other code is left to the program that uses the package.
+#[test]
+fn an_empty_value_counts_in_a_package_that_shows_it_itself() {
+    let text = "import std.box; import std.concurrent;\n\
+                trait Drop[T] { fn drop(self: T) -> (); }\n\
+                #[no_panic]\n\
+                fn inside(b: Box[Int]) -> Int { *b }\n";
+    let empty = "E1390 4:33 an earlier panic can leave this `Box`, closure or `dyn` value empty, \
+                 and this stops the program | 3:1 this is the promise";
+    assert_eq!(found(text), Vec::<String>::new());
+    for own in [
+        "struct Loud { inner: Box[Int] }\n\
+         impl Drop[Loud] { fn drop(self: Loud) -> () { let n = inside(self.inner); () } }\n",
+        "fn again(m: Mutex[Box[Int]]) -> Bool effects { concurrency } {\n\
+         concurrent.clear_panic(m).is_ok()\n}\n",
+        "fn again(m: RwLock[Box[Int]]) -> Bool effects { concurrency } {\n\
+         concurrent.clear_rwlock_panic(m).is_ok()\n}\n",
+    ] {
+        assert_eq!(found(&format!("{text}{own}")), [empty], "{own}");
+    }
+}
+
+/// Each function that waits for a task returns an error for a panic in it. A function that
+/// `std` runs in the task of the caller is no task.
+#[test]
+fn a_panic_in_a_task_does_not_reach_the_caller() {
+    let program = |attribute: &str, body: &str| {
+        format!(
+            "import std.concurrent; import std.vec;\n\
+             fn bad(n: Int) -> Int {{ 1 / n }}\n\
+             {attribute}\n\
+             fn f(n: Int) -> Bool effects {{ concurrency }} capabilities {{ concurrency }} {{\n\
+             {body}\n\
+             }}\n\
+             fn main() -> Int effects {{ concurrency }} capabilities {{ concurrency }} {{\n\
+             if f(0) {{ 1 }} else {{ 0 }}\n\
+             }}\n"
+        )
+    };
+    let start = "let Ok(t) = concurrent.try_spawn(|| -> Int { bad(n) }) else { return false; };";
+    let scoped = |rest: &str| {
+        format!(
+            "concurrent.try_scoped(|s: Scope| -> Bool {{\n\
+             let Ok(t) = concurrent.try_scope_spawn(s, || -> Int {{ bad(n) }}) else {{ return false; }};\n\
+             {rest} }}).unwrap_or(false)"
+        )
+    };
+    let of_tasks = [
+        format!("{start} concurrent.join(t).is_ok()"),
+        format!("{start} concurrent.join_value(t).is_ok()"),
+        format!("{start} concurrent.join_task(t).is_ok()"),
+        format!("{start} concurrent.timeout_task(t, 10_000).is_ok()"),
+        format!(
+            "{start} let copy = t; let _ = concurrent.poll_value_task(t);\n\
+             concurrent.join(copy).is_ok()"
+        ),
+        format!(
+            "{start} let copy = t; let _ = concurrent.cancel_task(t);\n\
+             concurrent.join(copy).is_ok()"
+        ),
+        format!(
+            "{start} let copy = t; let _ = concurrent.cancel_value_task(t);\n\
+             concurrent.join(copy).is_ok()"
+        ),
+        "let Ok(t) = concurrent.try_spawn_named(\"name\", || -> Int { bad(n) }) else {\n\
+         return false; };\n\
+         concurrent.join(t).is_ok()"
+            .to_string(),
+        scoped("concurrent.join(t).is_ok()"),
+        scoped("concurrent.scope_join_all(s).is_ok()"),
+        scoped("let _ = concurrent.scope_cancel(s); false"),
+        // The end of the scope waits for the task.
+        scoped("false"),
+    ];
+    for body in of_tasks {
+        assert_eq!(
+            found(&program("#[no_panic]", &body)),
+            Vec::<String>::new(),
+            "{body}"
+        );
+        // The run shows the same: the panic of the task does not end the program.
+        let program = Program::new(&program("", &body));
+        let output = program.folder.path().join("run");
+        let build = Command::new(support::aic())
+            .arg("build")
+            .arg(program.file())
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .expect("run aic");
+        assert!(build.status.success(), "{body}: {build:?}");
+        let run = Command::new(&output).output().expect("run the program");
+        assert_eq!(run.status.code(), Some(0), "{body}: {run:?}");
+    }
+    for body in [
+        "concurrent.try_scoped(|_s: Scope| -> Bool { bad(n) > 0 }).unwrap_or(false)",
+        "let Ok(local) = concurrent.try_thread_local(|| -> Int { bad(n) }) else {\n\
+         return false; };\n\
+         concurrent.tl_get(local) > 0",
+    ] {
+        let found = found(&program("#[no_panic]", body));
+        assert!(
+            found
+                .iter()
+                .any(|it| it.contains("2:25 `1 / n` can divide by 0")),
+            "{body}: {found:#?}"
+        );
+    }
+}
+
+/// Nothing changes without the attribute, and with it only the answer of the check.
+#[test]
+fn the_attribute_changes_no_code() {
+    let text = |attribute: &str| {
+        format!(
+            "import std.box; import std.vec;\n\
+             fn needs(n: Int) -> Int requires n > 0 {{ 10 / n }}\n\
+             {attribute}\n\
+             fn f(v: Vec[Int], b: Box[Int]) -> Int {{\n\
+             if v.len() > 1 {{ needs(3).wrapping_add(v[1] / 2) }} else {{ *b }}\n\
+             }}\n\
+             fn main() -> Int {{ f([1, 2], box.new_box(1)) }}\n"
+        )
+    };
+    let code = |attribute: &str, debug_info: bool| {
+        let program = Program::new(&text(attribute));
+        let front = run_frontend(&program.file()).expect("check");
+        assert_eq!(
+            front.diagnostics.iter().filter(|it| it.is_error()).count(),
+            0
+        );
+        let options = CodegenOptions {
+            debug_info,
+            ..CodegenOptions::default()
+        };
+        let output = emit_llvm_with_resolution_and_options(
+            &front.lowered(),
+            Some(&front.resolution),
+            "main.aic",
+            options,
+        );
+        let folder = program.folder.path().canonicalize().expect("the folder");
+        let code = output.expect("the code").llvm_ir;
+        code.replace(&*folder.to_string_lossy(), "")
+    };
+    for debug_info in [false, true] {
+        let with = code("#[no_panic]", debug_info);
+        assert_eq!(code("", debug_info), with);
+        assert!(!with.contains("aic_proved_call") && !with.contains("aic_rt_checked_panic"));
+    }
+}
+
+/// A second panic during the first one ends the program, so `panic.catch` does not help.
+#[test]
+fn a_panic_in_a_drop_method_counts_behind_panic_catch() {
+    let text = |drop: &str| {
+        format!(
+            "import std.io; import std.panic;\n\
+             trait Drop[T] {{ fn drop(self: T) -> (); }}\n\
+             struct Loud {{ id: Int }}\n\
+             impl Drop[Loud] {{ fn drop(self: Loud) -> () {{ {drop} }} }}\n\
+             fn work(n: Int) -> Int {{ let loud = Loud {{ id: n }}; 10 / n }}\n\
+             #[no_panic]\n\
+             fn f(n: Int) -> Int {{\n\
+             match panic.catch(|| -> Int {{ work(n) }}) {{ Ok(n) => n, Err(_) => 0 }}\n\
+             }}\n\
+             fn main() -> Int {{ f(1) }}\n"
+        )
+    };
+    assert_eq!(found(&text("()")), Vec::<String>::new());
+    let found = check(&text("let n = 1 / self.id; ()"));
+    let found: Vec<_> = found.iter().filter(|it| it.code == "E1390").collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let help = found[0].help.last().expect("a help");
+    assert!(help.starts_with("`Loud::drop` can panic."), "{help}");
+}
+
+#[test]
+fn a_panic_that_the_compiler_does_not_know_is_not_proven() {
+    let text = "import std.fs; extern \"C\" fn checksum(value: Int) -> Int effects { };\n\
+                fn inner(value: Int) -> Int { unsafe { checksum(value) } }\n\
+                #[no_panic]\n\
+                fn of_c(value: Int) -> Int { inner(value) }\n\
+                #[no_panic]\n\
+                fn each(change: Fn(Int) -> Int, n: Int) -> Int { change(n) }\n";
+    let of_c = "E1385 4:30 this can run `inner` | 2:40 this calls the C function `checksum` | \
+                3:1 this is the promise";
+    let without_main = found(text);
+    assert_eq!(without_main.len(), 2, "{without_main:#?}");
+    assert_eq!(without_main[0], of_c);
+    assert!(without_main[1].starts_with("E1385 6:50 "));
+    // A function value is known in a whole program. Reading a file cannot panic.
+    let main = "#[no_panic]\n\
+                fn read(path: String) -> Bool effects { fs } capabilities { fs } {\n\
+                match fs.read_text(path) { Ok(_) => true, Err(_) => false }\n\
+                }\n\
+                fn main() -> Int { each(|n: Int| -> Int { n / 2 }, of_c(1)) }\n";
+    assert_eq!(found(&format!("{text}{main}")), [of_c]);
+}
+
+/// A caller proves the clause, also through a trait, a `dyn` value and a recursive call.
+#[test]
+fn a_call_has_to_prove_the_clause_of_the_called_function() {
+    let text = "import std.io;\n\
+                trait Shape { fn part(self: Self, by: Int) -> Int requires by > 0; }\n\
+                struct Bar { size: Int }\n\
+                impl Shape[Bar] { fn part(self: Bar, by: Int) -> Int { self.size / by } }\n\
+                #[no_panic]\n\
+                fn half(s: dyn Shape) -> Int { s.part(2) }\n\
+                #[no_panic]\n\
+                fn part(s: dyn Shape, n: Int) -> Int { s.part(n) }\n\
+                #[no_panic]\n\
+                fn ends(n: Int) -> Int requires n >= 0 { if n == 0 { 0 } else { ends(n - 1) } }\n\
+                #[no_panic]\n\
+                fn goes_on(n: Int) -> Int requires n >= 0 { goes_on(n - 1) }\n\
+                async fn later(n: Int) -> Int requires n > 0 { 100 / n }\n\
+                #[no_panic]\n\
+                async fn waits() -> Int { await later(3) }\n\
+                async fn main() -> Int { half(Bar { size: 2 }) + part(Bar { size: 2 }, 1) + await waits() }\n";
+    let clause = "can break a `requires` clause, and this stops the program";
+    assert_eq!(
+        found(text),
+        [
+            format!("E1390 8:40 the call `s.part(n)` {clause} | 7:1 this is the promise"),
+            format!("E1390 12:45 the call `goes_on(n - 1)` {clause} | 11:1 this is the promise"),
+            "E1390 15:27 this can run `later` | 13:40 the `requires` clause of an `async fn` is a \
+             check when the call runs, and no call has a proof for it | 14:1 this is the promise"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn an_async_fn_can_promise_not_to_panic() {
+    let text = "import std.io;\n\
+                async fn half(n: Int) -> Int { 100 / n }\n\
+                #[no_panic]\n\
+                async fn good(n: Int) -> Int { n / 2 }\n\
+                #[no_panic]\n\
+                async fn bad(n: Int) -> Int { await half(n) }\n\
+                async fn main() -> Int { await good(1) + await bad(1) }\n";
+    let found = found(text);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].ends_with(
+            "2:32 `100 / n` can divide by 0, and this stops the program | 5:1 this is the promise"
+        ),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn each_instance_of_a_generic_function_promises_not_to_panic() {
+    let text = r#"trait Size[T] { fn size(self: T) -> Int; }
+struct Small { n: Int }
+struct Large { n: Int }
+impl Size[Small] { fn size(self: Small) -> Int { 1 } }
+impl Size[Large] { fn size(self: Large) -> Int { 100 / self.n } }
+#[no_panic]
+fn size_of[T: Size](value: T) -> Int { value.size() }
+#[no_panic]
+fn nobody_calls[T](value: T) -> Int { 1 }
+"#;
+    let warning = "E1385 8:1 ";
+    let small = found(&format!(
+        "{text}fn main() -> Int {{ size_of(Small {{ n: 1 }}) }}"
+    ));
+    assert_eq!(small, [warning]);
+    let found = check(&format!(
+        "{text}fn main() -> Int {{ size_of(Small {{ n: 1 }}) + size_of(Large {{ n: 1 }}) }}"
+    ));
+    assert_eq!(
+        found[0].message,
+        "`size_of` is marked `#[no_panic]`, and it can panic when `T` is `Large`"
+    );
+    assert_eq!(
+        found.iter().map(shown).collect::<Vec<_>>(),
+        [
+            "E1390 7:40 this can run `Large::size` | 5:50 `100 / self.n` can divide by 0, and \
+             this stops the program | 6:1 this is the promise",
+            warning
+        ]
+    );
+}
+
+#[test]
+fn a_method_promises_not_to_panic_for_its_own_body() {
+    let text = r#"import std.vec; trait Size[T] {
+    #[no_panic]
+    fn size(self: T) -> Int { let v = [1]; v[v.len()] }
+}
+trait Shape { fn area(self: Self) -> Int; }
+struct A { n: Int }
+struct B { n: Int }
+impl Size[A] { }
+impl Size[B] { fn size(self: B) -> Int { 1 / self.n } }
+impl A {
+    #[no_panic]
+    fn part(self: A) -> Int { 1 / self.n }
+}
+impl Shape[A] { fn area(self: A) -> Int { 1 } }
+impl Shape[B] { fn area(self: B) -> Int { 1 % self.n } }
+#[no_panic]
+fn area_of(shape: dyn Shape) -> Int { shape.area() }
+fn main() -> Int { A { n: 1 }.size() + B { n: 1 }.size() + area_of(A { n: 1 }) + area_of(B { n: 1 }) }
+"#;
+    let found = found(text);
+    let starts = found
+        .iter()
+        .map(|text| text.split(" | ").next().unwrap_or_default());
+    assert_eq!(
+        starts.collect::<Vec<_>>(),
+        [
+            "E1390 3:44 the index in `v[v.len()]` can be outside, and this stops the program",
+            "E1390 12:31 `1 / self.n` can divide by 0, and this stops the program",
+            "E1390 17:39 this can run `B::area`",
+        ]
+    );
+}
+
+/// The others are in `the_attribute_stands_once_before_a_body`. The table of the promises
+/// makes no difference between them.
+#[test]
+fn the_tools_know_no_panic() {
+    let old = Program::new(
+        "/// Halves.\n#[no_panic]\n#[no_alloc]\npub fn half(a: Int) -> Int {\n    a / 2\n}\n",
+    );
+    let front = run_frontend(&old.file()).expect("check");
+    assert_eq!(front.diagnostics, Vec::<Diagnostic>::new());
+    let formatted = format_program(&front.ir);
+    assert!(
+        formatted.contains("#[no_panic]\n#[no_alloc]\npub fn half("),
+        "{formatted}"
+    );
+    let new =
+        Program::new("/// Halves.\n#[no_alloc]\npub fn half(a: Int) -> Int {\n    a / 2\n}\n");
+    let kinds = |old: &Program, new: &Program| {
+        let report = diff_files(&old.file(), &new.file()).expect("compare");
+        let changes = report.changes.into_iter();
+        changes
+            .map(|change| (change.kind, change.breaking))
+            .collect::<Vec<_>>()
+    };
+    let kind = "cost_contracts_changed".to_string();
+    assert_eq!(kinds(&old, &new), [(kind.clone(), true)]);
+    assert_eq!(kinds(&new, &old), [(kind, false)]);
+
+    let twice = check("#[no_panic(1)]\nfn main() -> Int { 0 }\n");
+    assert_eq!(twice[0].message, "`#[no_panic]` takes no arguments");
 }

@@ -838,6 +838,73 @@ The program does not change: each check stays, also at a place with a proof. The
 
 Example: `examples/verify/strict_package/`.
 
+## A function that never panics
+
+`#[no_panic]` before a function or method with a body is a promise: no panic leaves a call of it. The compiler checks this for the function and for everything that it calls, also in other packages, in `std` and in the C code of the runtime. It needs no setting in `aic.toml`.
+
+The promise is for arguments that keep the function's own `requires` clause. **A call with a wrong argument still stops the program.** Only a caller that also has `#[no_panic]` has to prove the clause. The function's own `ensures` clause is different: when the compiler does not prove it, the promise is broken.
+
+```aic
+import std.vec;
+
+fn mean(sum: Int, count: Int) -> Int requires count > 0 {
+    sum / count
+}
+
+#[no_panic]
+fn mean_of(values: Vec[Int]) -> Option[Int] {
+    let mut sum = 0;
+    for value in values { sum = sum.saturating_add(value); };
+    if values.len() > 0 { Some(mean(sum, values.len())) } else { None }
+}
+
+fn main() -> Int { mean_of([20, 64]).unwrap_or(0) }
+```
+
+The comparison with 0 proves the clause of `mean`. Without it, the promise is broken, also when another function has the call. The first span is the place in the function, and the next ones are the calls that lead to the panic:
+
+```text
+error[E1390]: `report` is marked `#[no_panic]`, and it can panic
+  --> main.aic:20:5
+      = this can run `mean_of`
+  --> main.aic:14:5
+      = the call `mean(sum, values.len())` can break a `requires` clause, and this stops the program
+  --> main.aic:18:1
+      = this is the promise
+      help: not proved: count > 0
+      help: the compiler knows: count is from 0 to 72057594037927936
+```
+
+| In a `#[no_panic]` function | |
+|---|---|
+| A [place that can stop a program](#the-places-that-can-stop-a-program) with a proof | allowed |
+| Such a place without a proof, also in a function that it calls | `E1390` |
+| A call of `panic`, and of functions such as `assert` that call it | `E1390` |
+| Its own `requires` clause | allowed |
+| Its own `ensures` clause without a proof | `E1390` |
+| The `requires` clause of an `async fn`, also its own: it is a check when the call runs, and no call can have a proof for it | `E1390` |
+| A call that can break the `requires` clause of the called function | `E1390` |
+| A function with a `requires` clause as a value: nothing proves the clause where the value is called | `E1390` |
+| A panic inside of `panic.catch`, or in a task that it starts: `join` and the other functions that wait return an error value | allowed |
+| A panic in the function that `try_scoped` gets, or in the start function of a `ThreadLocal`, which `tl_get` runs: both run in the thread of the caller | `E1390` |
+| A `drop` method that runs there and can panic | `E1390` |
+| A C function, or a function value that code outside of the program can make | `E1385`, not proven |
+
+- **What does not count.** The end of the memory and of the stack ends the program, and no analysis of the source knows when. The same is true for a text that is too long for any computer. A [counter](#the-places-that-can-stop-a-program) that needs more than 100 years to overflow does not count either. A function that never returns keeps the promise.
+- **An accepted place counts.** `#[may_panic(..)]` says that somebody takes the responsibility for a place. It is no proof, so the place breaks the promise.
+- **Checks stay.** The program does not change: a function with the attribute has the same checks as one without it.
+- **Generic functions, traits and closures** follow the rules of [`#[no_alloc]`](./memory.md#no_alloc): each type that the program uses counts, a call through a trait bound or a `dyn` value counts what the methods of the program can do, and a closure counts where it is called. When nothing uses a generic function, there is the warning `E1385`.
+- **A panic in a `drop` method.** The end of a value during a panic runs its `drop` method. A second panic there ends the program, and `panic.catch` does not stop it. So when a `drop` method of the program can panic, a panic inside of `panic.catch` and in a task counts too. The help names the method.
+- **What an earlier panic left.** A proof can [count on the invariant of a struct](#an-invariant-of-a-value-from-other-code) in a program with a `main` function. The answer is for this program then. In a package without `main`, and in a build of a library, such a proof is not enough. A `Box`, a closure and a `dyn` value can be empty after a panic. This counts where a `drop` method can get such a value, or where the code uses `clear_panic` or `clear_rwlock_panic`, also in a package that is checked alone.
+
+Each program checks the promise of a dependency again, with all of its code. When a `drop` method or a `clear_panic` of your program breaks it, the error names the function of the dependency.
+
+`#[no_panic]` and `panic = "deny"` answer two questions. The setting is about each place in your own package, and allows a call of `panic`. The attribute is about one function with everything below it, and allows no panic at all. A strict package has more proofs, so it is easier to write such functions there.
+
+The compiler makes the code of the whole program with all checks for this answer, and only when a function has the attribute. Then a check of a large program takes a few seconds longer. `aic diff --semantic` reports a promise that is gone as a breaking change. On anything else than a function with a body, with arguments or twice, the attribute is `E1386`.
+
+Examples: [`no_panic.aic`](../../examples/verify/no_panic.aic) and [`no_panic_invalid.aic`](../../examples/verify/no_panic_invalid.aic).
+
 ## Clauses that say nothing
 
 A clause is a promise only when some value would break it. `aic check` warns about one that is true for each value (`E4018`):
@@ -863,6 +930,8 @@ warning[E4018]: ensures contract for 'half' is true for each result, so it says 
 
 ## Diagnostic mapping
 
+- `E1385`: a promise such as `#[no_panic]` is not proven, because the compiler does not know the code at a place
+- `E1390`: a function marked `#[no_panic]` can panic
 - `E2002`: a contract with an effect, or one that changes a value
 - `E4001`: statically false `requires`, or several `requires` clauses that are never true together
 - `E4002`: statically false `ensures`, or a call that returns a value which breaks it

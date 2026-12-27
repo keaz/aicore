@@ -57,7 +57,7 @@ Common `changes[].kind` values:
 - `parameter_mode_changed`: the function takes a parameter that it borrowed before
 - `share_added`: a value gets a second owner in the function, and did not before
 - `effects_changed`, `capabilities_changed`
-- `cost_contracts_changed`: a promise about costs (`#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]`) is new or gone
+- `cost_contracts_changed`: a promise about costs or panics (`#[no_share]`, `#[no_alloc]`, `#[no_copy]`, `#[no_rc]` or `#[no_panic]`) is new or gone
 - `accepted_places_changed`: a [`#[may_panic(..)]`](../../reference/contracts.md#a-package-that-cannot-stop-by-mistake) is new, gone or has another reason. `detail.added` and `detail.removed` have the kind and the reason, such as `overflow: a page has 8 KiB`
 - `requires_changed`
 - `ensures_changed`

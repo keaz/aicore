@@ -53,6 +53,14 @@ pub(super) fn trusted_structs<'p>(scope: &Scope<'p>) -> BTreeSet<&'p str> {
         .collect()
 }
 
+/// Whether a panic that is over can leave a place without a value where the program can read
+/// it: a `Box`, a closure or a `dyn` value in a `drop` method or behind a lock.
+pub(crate) fn has_empty_places(program: &ir::Program) -> bool {
+    // A type with a function or a `dyn` value in it is `None`.
+    let dropped = || types_in_drop_methods(&Scope::of_program(program));
+    opens_a_lock(program) || dropped().is_none_or(|names| names.contains("Box"))
+}
+
 /// Whether code of the program names a function that opens a lock after a panic.
 fn opens_a_lock(program: &ir::Program) -> bool {
     let functions = program.items.iter().flat_map(|item| item.functions());

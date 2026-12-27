@@ -9661,7 +9661,7 @@ async fn show_user(
             assert_eq!(found.code, "E1376", "{src}");
             assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
             let known = "the known attributes are `test`, `should_panic`, `property`, \
-                         `allocation_limit`, `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`, `may_panic`";
+                         `allocation_limit`, `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`, `no_panic`, `may_panic`";
             assert_eq!(found.help, [known], "{src}");
         }
     }

@@ -1,5 +1,6 @@
 //! The attributes that promise what a function never does, together with everything
-//! that it calls: `#[no_alloc]` (`E1382`), `#[no_copy]` (`E1383`) and `#[no_rc]` (`E1384`).
+//! that it calls: `#[no_alloc]` (`E1382`), `#[no_copy]` (`E1383`), `#[no_rc]` (`E1384`)
+//! and `#[no_panic]` (`E1390`).
 //!
 //! A place that can do the work breaks the promise. A place whose work the compiler
 //! does not know breaks it too, as "not proven" (`E1385`). The rules are in
@@ -10,17 +11,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::Serialize;
 
 use crate::ast::Attribute;
-use crate::codegen::{ArtifactKind, Instance};
-use crate::diagnostics::{Diagnostic, DiagnosticSpan};
+use crate::checks::{entry, PlaceEntry};
+use crate::codegen::{ArtifactKind, Instance, PANIC_IF_EMPTY, PANIC_OF_EMPTY_PLACE};
+use crate::contracts::places::Kind;
+use crate::diagnostics::{Diagnostic, DiagnosticSpan, Lines};
 use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::ownership::NO_SHARE;
 use crate::package_loader::{source_text, Sources};
+use crate::panic_setting;
 use crate::span::Span;
 use crate::type_names::{shown, written};
 
 use super::llvm::{Place, Source};
 use super::model::{Operation, Unknown};
+use super::panics::{self, Panics};
 use super::summary::{Fact, Step, Summaries, Witness};
 use super::Settings;
 
@@ -77,7 +82,22 @@ pub const CONTRACTS: &[Contract] = &[
         frame: Some("each call of an `async fn` makes a frame, which goes away at the end"),
         repair: "let the caller keep the value and only read it here, or take the attribute away",
     },
+    Contract {
+        attribute: "no_panic",
+        code: "E1390",
+        forbidden: &[Operation::Panic],
+        work: "panic",
+        frame: None,
+        repair: "use a function that returns an error, call it inside of `panic.catch`, or take \
+                 the attribute away",
+    },
 ];
+
+impl Contract {
+    fn is_about_panics(&self) -> bool {
+        self.forbidden == [Operation::Panic]
+    }
+}
 
 /// An attribute about costs, and whether the program keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -228,21 +248,50 @@ pub fn is_used(program: &ir::Program) -> bool {
 /// checked its promise. The program must have no errors. The files in `sources` have the
 /// text there.
 pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> Vec<Diagnostic> {
-    if !is_used(&front.ir) {
-        return Vec::new();
-    }
-    let summaries = match super::analyze_with_sources(front, settings, sources) {
-        Ok(summaries) => summaries,
-        // The code generator refuses the program, so a build fails with these errors.
-        Err(diagnostics) => return diagnostics,
+    let functions = || front.ir.items.iter().flat_map(functions);
+    let has = |is_about_panics: bool| {
+        let mut contracts = functions().flat_map(|function| contracts_of(&function.attrs));
+        contracts.any(|(contract, _)| contract.is_about_panics() == is_about_panics)
     };
+    // The code generator can refuse the program. Then a build fails with these errors.
+    let mut found = Vec::new();
+    if has(false) {
+        match super::analyze_with_sources(front, settings, sources) {
+            Ok(summaries) => found.extend(judge(front, settings, sources, &summaries, None)),
+            Err(diagnostics) => return diagnostics,
+        }
+    }
+    if has(true) {
+        match panics::analyze(front, settings, sources) {
+            Ok(panics) => {
+                let summaries = &panics.summaries;
+                found.extend(judge(front, settings, sources, summaries, Some(&panics)));
+            }
+            Err(diagnostics) => return diagnostics,
+        }
+    }
+    found
+}
+
+/// The answers for the promises about panics when there are `panics`, or for all others.
+fn judge(
+    front: &FrontendOutput,
+    settings: &Settings,
+    sources: &Sources,
+    summaries: &Summaries,
+    panics: Option<&Panics>,
+) -> Vec<Diagnostic> {
     let modules = front.module_files.iter();
+    let own_files = front.package_items();
+    let own_files = own_files.map(|(at, _)| front.file_of_item(at));
     let mut report = Report {
-        summaries: &summaries,
+        summaries,
+        panics,
         is_library: settings.artifact != ArtifactKind::Exe,
         modules: modules
             .map(|(module, file)| (file.as_str(), module.as_str()))
             .collect(),
+        own_files: own_files.collect(),
         sources,
         texts: HashMap::new(),
         diagnostics: Vec::new(),
@@ -253,7 +302,10 @@ pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> 
     let own: BTreeSet<ir::SymbolId> = own.map(|function| function.symbol).collect();
     for (at, item) in front.ir.items.iter().enumerate() {
         for function in functions(item) {
-            for (contract, attr) in contracts_of(&function.attrs) {
+            let contracts = contracts_of(&function.attrs);
+            for (contract, attr) in
+                contracts.filter(|(contract, _)| contract.is_about_panics() == panics.is_some())
+            {
                 let marked = Marked {
                     contract,
                     attr: attr.span,
@@ -330,9 +382,12 @@ impl Marked<'_> {
 
 struct Report<'a> {
     summaries: &'a Summaries,
+    panics: Option<&'a Panics>,
     is_library: bool,
     /// The module of each file, without the file of the program.
     modules: BTreeMap<&'a str, &'a str>,
+    /// The files of the package of the program.
+    own_files: BTreeSet<&'a str>,
     sources: &'a Sources,
     texts: HashMap<String, Option<String>>,
     diagnostics: Vec<Diagnostic>,
@@ -348,17 +403,25 @@ impl Report<'_> {
         let unknown = summaries.reasons().cloned().map(Fact::Unknown);
         let unknown: Vec<Fact> = unknown.collect();
         for facts in [does, unknown] {
-            let mut found: BTreeMap<Option<Place>, (Fact, Witness, &Instance)> = BTreeMap::new();
+            type Found<'f> = (Fact, Witness, &'f str, &'f Instance);
+            let mut found: BTreeMap<Option<Place>, Found> = BTreeMap::new();
             for (symbol, instance) in summaries.code_of(function) {
                 for fact in &facts {
                     for (place, witness) in summaries.places(symbol, fact) {
-                        let first = || (fact.clone(), witness, instance);
+                        let first = || (fact.clone(), witness, symbol, instance);
                         found.entry(place).or_insert_with(first);
                     }
                 }
             }
-            for (fact, witness, instance) in found.into_values() {
-                let diagnostic = self.diagnostic(marked, &fact, &witness, instance);
+            for (fact, witness, symbol, instance) in found.into_values() {
+                let mut diagnostic = self.diagnostic(marked, &fact, &witness, instance);
+                let because_of = self.panics.and_then(|panics| panics.because_of(symbol));
+                if let Some(method) = because_of {
+                    diagnostic = diagnostic.with_help(format!(
+                        "`{method}` can panic. Two panics at the same time end the program, so \
+                         `panic.catch` and a task do not stop this one"
+                    ));
+                }
                 self.diagnostics.push(diagnostic);
             }
         }
@@ -395,11 +458,20 @@ impl Report<'_> {
         let mut diagnostic = Diagnostic::error(code, message, &first.file, Span::new(0, 0));
         diagnostic.spans = std::iter::once(first).chain(spans).collect();
         diagnostic.spans.push(marked.promise());
-        diagnostic = diagnostic.with_help(match fact {
-            Fact::Does(_) => contract.repair,
-            Fact::Unknown(reason) => repair(reason),
-        });
-        if self.is_library {
+        let last = witness.steps.last().expect("a way has a step");
+        diagnostic = match (fact, self.open_place(last)) {
+            (Fact::Unknown(reason), _) => diagnostic.with_help(repair(reason)),
+            (Fact::Does(_), Some((kind, place))) => {
+                let is_own = self.own_files.contains(last.source.file.as_str());
+                with_place(diagnostic, kind, &place).with_help(match is_own {
+                    true => panic_setting::repair(kind, place.detail),
+                    false => contract.repair,
+                })
+            }
+            (Fact::Does(Operation::Panic), None) => diagnostic.with_help(self.panic_at(last).1),
+            (Fact::Does(_), None) => diagnostic.with_help(contract.repair),
+        };
+        if self.is_library && self.panics.is_none() {
             diagnostic = diagnostic.with_help(
                 "this is the answer for an object file or a library: C code can call each `pub` \
                  function, so it owns its parameters. `aic check` judges an executable",
@@ -426,8 +498,62 @@ impl Report<'_> {
         }
     }
 
+    /// The place without a proof where a panic starts.
+    fn open_place(&mut self, step: &Step) -> Option<(Kind, PlaceEntry)> {
+        let panics = self.panics?;
+        let file = &step.source.file;
+        let (start, _) = self.at(step)?;
+        let place = panics.open_place(file, start)?.clone();
+        let module = self.modules.get(file.as_str()).copied();
+        let text = self.text(file)?;
+        let kind = place.kind;
+        Some((kind, entry(place, 0, None, text, &Lines::new(text), module)))
+    }
+
+    /// The label and the help for a panic that starts at no place of the list of `contracts::places`.
+    fn panic_at(&mut self, step: &Step) -> (&'static str, &'static str) {
+        if [PANIC_IF_EMPTY, PANIC_OF_EMPTY_PLACE].contains(&step.callee.as_str()) {
+            (
+                "an earlier panic can leave this `Box`, closure or `dyn` value empty, and this stops \
+                 the program",
+                "a `drop` method, or a lock after `clear_panic`, can show a value that a panic left in \
+                 the middle of a change; keep a value without a `Box`, a closure and `dyn` there",
+            )
+        } else if self.is_clause_of_async(step) {
+            (
+                "the `requires` clause of an `async fn` is a check when the call runs, and no call \
+                 has a proof for it",
+                "move the clause to a function without `async`, and let the `async fn` call it with \
+                 a value that it compared",
+            )
+        } else if step.callee.starts_with(RUNTIME) {
+            (
+                "the runtime can panic here",
+                "use a function that returns an error, or take the attribute away",
+            )
+        } else {
+            (
+                "this runs a function with a `requires` clause, and nothing proves the clause here",
+                "write a closure with the call, which checks the clause: `|n| f(n)`",
+            )
+        }
+    }
+
+    fn is_clause_of_async(&mut self, step: &Step) -> bool {
+        let start = self.at(step).map(|(start, _)| start);
+        start
+            .zip(self.panics)
+            .is_some_and(|(start, panics)| panics.is_clause_of_async(&step.source.file, start))
+    }
+
     /// The label of the place that does the work, or that nobody knows.
     fn label_of_work(&mut self, step: &Step, fact: &Fact) -> String {
+        if let (Fact::Does(Operation::Panic), Some((kind, place))) = (fact, self.open_place(step)) {
+            return panic_setting::message(kind, &place);
+        }
+        if *fact == Fact::Does(Operation::Panic) {
+            return self.panic_at(step).0.to_string();
+        }
         let what = match fact {
             Fact::Does(operation) => {
                 let events = self.summaries.events(&step.symbol);
@@ -495,6 +621,28 @@ impl Report<'_> {
     }
 }
 
+/// What the compiler does not know at the place of a panic, and what helps.
+fn with_place(mut diagnostic: Diagnostic, kind: Kind, place: &PlaceEntry) -> Diagnostic {
+    for (what, texts) in [
+        ("not proved", &place.missing),
+        ("the compiler knows", &place.known),
+    ] {
+        // For `panic("..")` there is nothing to prove.
+        if !texts.is_empty() && kind != Kind::Panic {
+            diagnostic = diagnostic.with_help(format!("{what}: {}", texts.join("; ")));
+        }
+    }
+    if !place.relies_on.is_empty() {
+        let names = place.relies_on.iter().map(|name| format!("`{name}`"));
+        let names = names.collect::<Vec<_>>().join(", ");
+        diagnostic = diagnostic.with_help(format!(
+            "the proof counts on the invariant of {names}, and a program that uses this package \
+             can break it"
+        ));
+    }
+    diagnostic
+}
+
 /// ` when `T` is `String``, for an instance of a generic function.
 fn when(instance: &Instance) -> String {
     let types = instance.type_arguments.iter();
@@ -531,6 +679,7 @@ fn text_of(operation: Operation, all: &BTreeSet<Operation>, is_release: bool) ->
         Operation::Retain => "this can give a value one more owner",
         Operation::Release => "a value loses an owner here",
         Operation::CrossThread => "another thread gets a value here",
+        Operation::Panic => "this can panic",
         // No promise forbids the others.
         Operation::Free | Operation::CheckUnique | Operation::Bookkeeping => operation.name(),
     };

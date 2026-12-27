@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::codegen::PUT_OFF_LABEL;
+use crate::codegen::{PROVED_CALL, PUT_OFF_LABEL};
 
 /// A line and a column.
 pub type Place = (usize, usize);
@@ -24,6 +24,9 @@ pub struct Call {
     pub place: Option<Place>,
     /// Where the instruction is in the text.
     pub at: Range<usize>,
+    /// The code says that the `requires` clauses of the called function are proved here. Only
+    /// a build that checks the proofs has this.
+    pub is_proved: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -60,6 +63,8 @@ pub struct Function {
     pub parameters: Vec<String>,
     /// Where the lines between the braces are in the text.
     pub body: Range<usize>,
+    /// It reads whether its call is proved, so no function that it calls can read that.
+    pub takes_proof: bool,
 }
 
 #[derive(Debug, Default)]
@@ -164,10 +169,20 @@ impl Function {
         };
         for (at, lines) in blocks.into_iter().enumerate() {
             let mut block = Block::default();
+            // The mark is for the next function of the program. The runtime does not read it.
+            let mut is_proved = false;
             for line in lines {
                 let names = names(line);
+                if names.first().is_some_and(|name| PROVED_CALL[1..] == **name) {
+                    is_proved |= line.starts_with("store i64 1,");
+                    function.takes_proof |= line.starts_with("store i64 0,");
+                }
                 match Call::read(line, nodes, text) {
-                    Some(call) => {
+                    Some(mut call) => {
+                        let is_outside = matches!(&call.callee, Callee::Name(name)
+                            if name.starts_with("aic_rt_") || name.starts_with("llvm."));
+                        call.is_proved = is_proved && !is_outside;
+                        is_proved &= is_outside;
                         function.addresses.extend(call.arguments.iter().cloned());
                         // The outermost release has the costs of what it puts off.
                         if !put_off.contains(&at) {
@@ -243,6 +258,7 @@ impl Call {
             arguments: names(arguments),
             place: debug_node(line).and_then(|node| nodes.places.get(&node).copied()),
             at: start..start + instruction.len(),
+            is_proved: false,
         })
     }
 }

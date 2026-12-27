@@ -1,10 +1,13 @@
 //! Puts the files of `std/` into the compiler, so that it can install the
 //! standard library that belongs to it, the path of the build folder, so that
-//! it knows whether it is installed (see `src/toolchain.rs`), and a table with
-//! what the functions of the runtime cost (see `src/cost/runtime.rs`).
+//! it knows whether it is installed (see `src/toolchain.rs`), and tables with
+//! what the functions of the runtime cost and which panics leave them (see
+//! `src/cost/runtime.rs`).
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
+
+use c_source::Question;
 
 #[allow(dead_code)]
 #[path = "cost/c_source.rs"]
@@ -38,7 +41,13 @@ fn main() -> io::Result<()> {
     fs::write(out.join("std_files.rs"), format!("&[\n{files}]\n"))?;
 
     // The C files are a part of this program, so `cargo` runs it again after a change.
-    fs::write(out.join("runtime_costs.txt"), c_source::read().to_text())?;
+    for (name, question) in [
+        ("runtime_costs.txt", Question::Costs),
+        ("runtime_panics.txt", Question::Panics),
+        ("runtime_caught_panics.txt", Question::CaughtPanics),
+    ] {
+        fs::write(out.join(name), c_source::read(question).to_text())?;
+    }
 
     let target = env::var("TARGET").expect("set by cargo");
     let build_folder = build_folder(&out, &target).unwrap_or(&out);

@@ -1811,6 +1811,7 @@ fi
     expect_run_value "examples/verify/range_proofs.aic" "5"
     expect_run_value "examples/verify/show_checks.aic" "2"
     expect_run_value "examples/verify/strict_package" "2"
+    expect_run_value "examples/verify/no_panic.aic" "42"
     expect_run_value "examples/verify/known_lengths.aic" "2"
     expect_run_value "examples/verify/known_limits.aic" "33"
     expect_run_value "examples/verify/qv_contract_proof_fixed.aic" "7"

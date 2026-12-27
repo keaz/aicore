@@ -1,0 +1,49 @@
+// Each function marked `#[no_panic]` here can panic. The error names the calls that lead to
+// the place, and says what is not proved.
+
+import std.io;
+import std.vec;
+
+fn mean(sum: Int, count: Int) -> Int requires count > 0 {
+    sum / count
+}
+
+fn mean_of(values: Vec[Int]) -> Int {
+    let mut sum = 0;
+    for value in values { sum = sum.saturating_add(value); };
+    mean(sum, values.len())
+}
+
+// An empty list breaks the `requires` clause of `mean`, two calls away.
+#[no_panic]
+fn report(values: Vec[Int]) -> Int {
+    mean_of(values)
+}
+
+trait Shape { fn area(self: Self) -> Int; }
+struct Dot { size: Int }
+struct Square { side: Int }
+impl Shape[Dot] { fn area(self: Dot) -> Int { 1 } }
+impl Shape[Square] { fn area(self: Square) -> Int { self.side * self.side } }
+
+// The program calls this with a `Square`, and its area can overflow.
+#[no_panic]
+fn area_of(shape: dyn Shape) -> Int {
+    shape.area()
+}
+
+extern "C" fn labs(value: Int) -> Int effects { };
+
+// The compiler does not know what C code does (E1385).
+#[no_panic]
+fn size_of(value: Int) -> Int {
+    unsafe { labs(value) }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(report([1, 2]));
+    println_int(area_of(Dot { size: 1 }));
+    println_int(area_of(Square { side: 2 }));
+    println_int(size_of(-3));
+    0
+}

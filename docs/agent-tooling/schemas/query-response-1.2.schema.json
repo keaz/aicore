@@ -414,6 +414,7 @@
           "enum": [
             "no_alloc",
             "no_copy",
+            "no_panic",
             "no_rc",
             "no_share"
           ]

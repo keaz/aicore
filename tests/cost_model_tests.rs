@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aicore::codegen::ArtifactKind;
 use aicore::cost;
-use aicore::cost::calls::unknown_callbacks;
+use aicore::cost::calls::{unknown_callbacks, Subject};
 use aicore::ownership::{KeptValue, Mode};
+use c_source::Question;
 use cost_model::events::{Event, Origin, Trace};
 use cost_model::llvm::{Module, Place};
 use cost_model::model::{Costs, Operation, Unknown};
@@ -53,7 +54,7 @@ fn trace_of(file: &Path, artifact: ArtifactKind, runtime: &Runtime) -> Traced {
 fn trace_of_compiled(compiled: Compiled, artifact: ArtifactKind, runtime: &Runtime) -> Traced {
     let module = Module::read(&compiled.llvm);
     let is_whole = artifact == ArtifactKind::Exe;
-    let trace = Trace::read(&module, &compiled.llvm, runtime, is_whole);
+    let trace = Trace::read(&module, &compiled.llvm, runtime, Subject::Costs, is_whole);
     assert_eq!(
         trace.problems,
         Vec::<String>::new(),
@@ -383,7 +384,7 @@ int64_t nothing(const char* text) {
     return (int64_t)strlen(text);
 }
 "#;
-    let runtime = c_source::read_source(source);
+    let runtime = c_source::read_source(source, Question::Costs);
     let answer = |name: &str| {
         let function = runtime.get(name).expect("a function");
         let reasons = function.costs.unknown.iter().map(ToString::to_string);
@@ -441,6 +442,96 @@ fn a_function_of_the_runtime_that_calls_the_system_is_unknown() {
     }
 }
 
+/// Which functions of the runtime can panic, for `#[no_panic]`.
+#[test]
+fn the_c_source_says_which_functions_can_panic() {
+    let source = r#"
+void aic_rt_panic(const char* ptr, int64_t len) {
+    aic_rt_missing_too();
+}
+static void aic_rt_string_runtime_panic(const char* api) {
+    aic_rt_panic(api, 1);
+}
+static void aic_rt_out_of_memory(size_t count, size_t size) {
+    aic_rt_missing_too();
+}
+int aic_rt_catch(AicRtBodyFn run, void* value) {
+    run(value);
+    return 0;
+}
+void direct(void) {
+    aic_rt_panic("a panic", 7, 7, 0, 0, NULL);
+}
+void behind_a_helper(int64_t value) {
+    if (value < 0) {
+        direct();
+    }
+}
+void about_a_text(void) {
+    aic_rt_string_runtime_panic("api", "INVALID_INPUT", "a-new-reason");
+}
+void with_broken_memory(const char* text) {
+    if (text == NULL) { aic_rt_string_runtime_panic("api", "INVALID_INPUT", "invalid-string-slice"); }
+}
+void* without_memory(size_t size) {
+    aic_rt_out_of_memory(1, size);
+}
+void behind_a_boundary(void* value) {
+    (void)aic_rt_catch(direct, value);
+}
+void beside_a_boundary(void* value) {
+    (void)aic_rt_catch(direct, value);
+    direct();
+}
+void in_the_library(const char* path) {
+    fopen(path, "r");
+}
+void in_a_missing_function(void) {
+    aic_rt_missing();
+}
+"#;
+    let answers = |question: Question| {
+        let runtime = c_source::read_source(source, question);
+        let answer = move |name: &str| {
+            let costs = &runtime.get(name).expect("a function").costs;
+            assert!(costs.operations.keys().all(|it| *it == Operation::Panic));
+            match (costs.operations.is_empty(), costs.unknown.is_empty()) {
+                (false, _) => "panics",
+                (true, false) => "unknown",
+                (true, true) => "absent",
+            }
+        };
+        answer
+    };
+    let (panics, caught) = (answers(Question::Panics), answers(Question::CaughtPanics));
+    for (name, expected, with_caught) in [
+        ("direct", "panics", "panics"),
+        ("behind_a_helper", "panics", "panics"),
+        ("about_a_text", "panics", "panics"),
+        ("with_broken_memory", "absent", "absent"),
+        ("without_memory", "absent", "absent"),
+        ("behind_a_boundary", "absent", "panics"),
+        ("beside_a_boundary", "panics", "panics"),
+        ("in_the_library", "absent", "absent"),
+        ("in_a_missing_function", "unknown", "unknown"),
+    ] {
+        assert_eq!(panics(name), expected, "{name}");
+        assert_eq!(caught(name), with_caught, "{name}");
+    }
+    // Only a value of another type than a byte gives this one a reason to panic.
+    let read = c_source::read(Question::Panics);
+    let can_panic = |costs: &Costs| costs.operations.contains_key(&Operation::Panic);
+    assert!(can_panic(
+        &read
+            .get("aic_rt_bytes_from_byte_values")
+            .expect("a function")
+            .costs
+    ));
+    assert!(!can_panic(
+        &read.get("aic_rt_string_concat").expect("a function").costs
+    ));
+}
+
 #[test]
 fn the_tables_for_the_runtime_are_up_to_date() {
     assert_eq!(c_source::out_of_date(), Vec::<String>::new());
@@ -450,7 +541,7 @@ fn the_tables_for_the_runtime_are_up_to_date() {
 /// The build script writes the table, and the compiler reads it.
 #[test]
 fn the_compiler_has_what_the_c_source_says() {
-    let read = c_source::read();
+    let read = c_source::read(Question::Costs);
     assert_eq!(*cost::runtime(), read);
     assert!(read.nested_releases > 0);
     for (name, nests) in [

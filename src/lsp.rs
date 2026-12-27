@@ -262,6 +262,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Reports `E1384` for each place in the function where a value can get or lose an owner, also at the end of a block and in the functions that it calls, and `E1385` for each place that the compiler does not know. Use `#[no_rc]` before a function or method with a body.",
     },
     AttributeCompletion {
+        name: "no_panic",
+        snippet: "no_panic]",
+        detail: "promise that no panic leaves a function",
+        documentation: "Reports `E1390` for each place in the function that can panic and has no proof, also in the functions that it calls, and `E1385` for each place that the compiler does not know. The own `requires` clause does not count: the caller proves it. Use `#[no_panic]` before a function or method with a body.",
+    },
+    AttributeCompletion {
         name: "may_panic",
         snippet: "may_panic(${1:overflow}, reason = \"${2:why}\")]",
         detail: "accepts places in a function that can stop the program",

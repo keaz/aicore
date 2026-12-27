@@ -1,0 +1,65 @@
+// `#[no_panic]` promises that no panic leaves a call. The compiler checks the function and
+// everything that it calls. Each function here shows one way to keep the promise.
+
+import std.io;
+import std.map;
+import std.panic;
+import std.string;
+import std.vec;
+
+// The caller proves the clause, so this function needs no comparison.
+fn mean(sum: Int, count: Int) -> Int requires count > 0 {
+    sum / count
+}
+
+// A comparison proves the clause of `mean`, and `saturating_add` cannot overflow.
+#[no_panic]
+fn mean_of(values: Vec[Int]) -> Option[Int] {
+    let mut sum = 0;
+    for value in values { sum = sum.saturating_add(value); };
+    if values.len() > 0 { Some(mean(sum, values.len())) } else { None }
+}
+
+// The type says that a percentage is small, so the product fits.
+type Percent = Int where 0 <= self && self <= 100;
+type Price = Int where 0 <= self && self <= 1_000_000;
+
+#[no_panic]
+fn reduced(price: Price, by: Percent) -> Int {
+    price - price * by / 100
+}
+
+// `map.get` has `None` for a missing key, and `stock[name]` would stop the program.
+#[no_panic]
+fn line_for(stock: Map[String, Int], name: String) -> String {
+    match map.get(stock, name) {
+        Some(count) => f"{name}: {count}",
+        None => f"{name}: none",
+    }
+}
+
+fn parse_or_stop(text: String) -> Int effects { panic } {
+    match string.parse_int(text) {
+        Ok(number) => number,
+        Err(_) => panic(f"`{text}` is no number"),
+    }
+}
+
+// `panic.catch` turns a panic into an error value.
+#[no_panic]
+fn parse_or(text: String, other: Int) -> Int {
+    match panic.catch(|| -> Int { parse_or_stop(text) }) {
+        Ok(number) => number,
+        Err(_) => other,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let stock = map.insert(map.new_map(), "tea", 3);
+    println_str(line_for(stock, "tea"));
+    println_str(line_for(stock, "salt"));
+    println_int(reduced(Price(250), Percent(20)));
+    println_int(parse_or("seven", 0));
+    println_int(mean_of([20, 64]).unwrap_or(0));
+    0
+}

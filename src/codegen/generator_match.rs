@@ -395,7 +395,7 @@ impl<'a> Generator<'a> {
         // that invariant was broken, so fail loudly instead of continuing.
         self.emit_static_panic(
             "match_failure: no match arm matched the value",
-            (span, CheckOf::Other),
+            (span, CheckOf::LeftOut),
             fctx,
         );
 

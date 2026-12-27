@@ -11,6 +11,7 @@ pub mod events;
 pub mod evidence;
 pub mod llvm;
 pub mod model;
+pub mod panics;
 pub mod places;
 mod releases;
 pub mod report;
@@ -27,6 +28,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::FrontendOutput;
 use crate::package_loader::{Sources, ON_DISK};
 
+use calls::Subject;
 use events::Trace;
 use llvm::Module;
 use runtime::Runtime;
@@ -118,6 +120,6 @@ pub fn analyze_with_sources(
         && lowered.ownership.exported.is_empty();
     let of_host = settings.is_wasm.then(|| runtime().of_host());
     let runtime = of_host.as_ref().unwrap_or_else(|| runtime());
-    let trace = Trace::read(&module, &text, runtime, is_whole);
+    let trace = Trace::read(&module, &text, runtime, Subject::Costs, is_whole);
     Ok(Summaries::new(trace).with_instances(instances))
 }

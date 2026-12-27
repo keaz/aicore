@@ -34,6 +34,7 @@ mod places;
 mod promises;
 mod results;
 mod trust;
+pub(crate) use trust::has_empty_places;
 mod types;
 mod variants;
 

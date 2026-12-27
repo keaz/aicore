@@ -240,6 +240,43 @@ impl FrontendOutput {
         self.lowered_with(artifact, link, BTreeSet::new(), proofs)
     }
 
+    /// The functions that C code can call.
+    pub(crate) fn exported(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+    ) -> BTreeSet<ir::SymbolId> {
+        let c_code = (artifact == ArtifactKind::Exe).then(|| CCode::of(link));
+        let mut exported = BTreeSet::new();
+        for (index, _) in self.package_items() {
+            match &self.ir.items[index] {
+                ir::Item::Function(func)
+                    if func.visibility == ast::Visibility::Public
+                        && !func.is_extern
+                        && !func.is_intrinsic
+                        && func.generics.is_empty()
+                        && c_code.as_ref().is_none_or(|code| code.calls(&func.name)) =>
+                {
+                    exported.insert(func.symbol);
+                }
+                _ => {}
+            }
+        }
+        exported
+    }
+
+    /// Like `lowered_with_code`, for the analysis of `#[no_panic]`: each check is there, and
+    /// says whether `proofs` has it.
+    pub(crate) fn lowered_with_proofs(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+        with_code: BTreeSet<ir::SymbolId>,
+        proofs: CheckedProofs,
+    ) -> ir::Program {
+        self.lowered_with(artifact, link, with_code, Some(proofs))
+    }
+
     /// Like `lowered_for`. The functions in `with_code` get code also when nothing calls
     /// them.
     pub fn lowered_with_code(
@@ -258,22 +295,7 @@ impl FrontendOutput {
         with_code: BTreeSet<ir::SymbolId>,
         proofs: Option<CheckedProofs>,
     ) -> ir::Program {
-        let c_code = (artifact == ArtifactKind::Exe).then(|| CCode::of(link));
-        let mut exported = BTreeSet::new();
-        for (index, _) in self.package_items() {
-            match &self.ir.items[index] {
-                ir::Item::Function(func)
-                    if func.visibility == ast::Visibility::Public
-                        && !func.is_extern
-                        && !func.is_intrinsic
-                        && func.generics.is_empty()
-                        && c_code.as_ref().is_none_or(|code| code.calls(&func.name)) =>
-                {
-                    exported.insert(func.symbol);
-                }
-                _ => {}
-            }
-        }
+        let exported = self.exported(artifact, link);
         let mut lowered = lower_with_proofs(&self.ir, proofs);
         (lowered.ownership.calls, lowered.ownership.borrows) =
             ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code);

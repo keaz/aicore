@@ -120,6 +120,7 @@
         "src/cost/evidence.rs",
         "src/cost/llvm.rs",
         "src/cost/model.rs",
+        "src/cost/panics.rs",
         "src/cost/places.rs",
         "src/cost/releases.rs",
         "src/cost/report.rs",

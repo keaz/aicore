@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::codegen::BOX_OWN;
 
-use super::calls::{Callback, Calls, Reached, Target};
+use super::calls::{Callback, Calls, Reached, Subject, Target};
 use super::llvm::{Call, Callee, Function, Module, Place, Source};
 use super::model::{Costs, Operation};
 use super::runtime::Runtime;
@@ -110,18 +110,27 @@ struct Reader<'a> {
     module: &'a Module,
     calls: Calls<'a>,
     helpers: BTreeMap<&'a str, Part>,
+    /// The functions that panic when a call breaks their `requires` clauses, and the helpers
+    /// that call one and say nothing about a proof. Empty in an analysis of costs.
+    with_clause: BTreeSet<&'a str>,
 }
 
 impl Trace {
     /// `text` is the text that `module` was read from. `is_whole` says that no other code
     /// calls the functions of the module or makes values for them.
-    pub fn read(module: &Module, text: &str, runtime: &Runtime, is_whole: bool) -> Self {
+    pub fn read(
+        module: &Module,
+        text: &str,
+        runtime: &Runtime,
+        subject: Subject,
+        is_whole: bool,
+    ) -> Self {
         // A helper that no code uses does not count.
         let entries = module.functions.iter().filter(|(name, function)| {
             function.source.is_some() || synthetic_origin(name).is_some()
         });
         let names = module.reachable(entries.map(|(name, _)| name.as_str()));
-        let calls = Calls::new(module, text, runtime, is_whole);
+        let calls = Calls::new(module, text, runtime, subject, is_whole);
         let reader = Reader::new(module, calls);
         let mut trace = Trace {
             events: Vec::new(),
@@ -206,9 +215,16 @@ impl<'a> Reader<'a> {
             module,
             calls,
             helpers: BTreeMap::new(),
+            with_clause: BTreeSet::new(),
         };
-        // Which calls run each time, and what they reach.
-        type Known = (bool, Reached);
+        for (name, function) in &module.functions {
+            let mut calls = function.blocks.iter().flat_map(|block| &block.calls);
+            if calls.any(|call| reader.calls.is_panic_of_caller(call)) {
+                reader.with_clause.insert(name);
+            }
+        }
+        // Which calls run each time and which are proved, and what they reach.
+        type Known = (bool, bool, Reached);
         let mut open: Vec<(&str, Vec<Known>)> = Vec::new();
         for (name, function) in &module.functions {
             if function.source.is_some() {
@@ -219,7 +235,7 @@ impl<'a> Reader<'a> {
             for (at, block) in function.blocks.iter().enumerate() {
                 let always = !block.calls.is_empty() && function.is_on_each_way(0, at);
                 for call in &block.calls {
-                    known.push((always, reader.calls.reached(name, call)));
+                    known.push((always, call.is_proved, reader.calls.reached(name, call)));
                 }
             }
             open.push((name, known));
@@ -228,8 +244,11 @@ impl<'a> Reader<'a> {
             let mut changed = false;
             for (name, known) in &open {
                 let mut next = Part::without_call(name);
-                for (always, reached) in known {
-                    next.join(&reader.part(reached), *always);
+                let takes_proof = module.functions[*name].takes_proof;
+                for (always, is_proved, reached) in known {
+                    next.join(&reader.part(reached, *is_proved || !takes_proof), *always);
+                    let passes_on = !takes_proof && !is_proved && reader.has_clause(reached);
+                    changed |= passes_on && reader.with_clause.insert(name);
                 }
                 // A helper that calls its parameter is only the target of an address
                 // when the type says so.
@@ -249,12 +268,21 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Whether a call can break a `requires` clause of what it runs.
+    fn has_clause(&self, reached: &Reached) -> bool {
+        let mut functions = reached.callee.iter().chain(&reached.by_address);
+        functions.any(|function| self.with_clause.contains(function.as_str()))
+    }
+
     /// Follows a call through the functions that the compiler adds.
-    fn part(&self, reached: &Reached) -> Part {
+    fn part(&self, reached: &Reached, is_proved: bool) -> Part {
         let mut part = Part {
             costs: reached.costs.clone(),
             ..Part::default()
         };
+        if !is_proved && self.has_clause(reached) {
+            part.costs.add(Operation::Panic, false);
+        }
         if let Some(callee) = &reached.callee {
             match self.helpers.get(callee.as_str()) {
                 Some(helper) => part.join(helper, true),
@@ -275,7 +303,7 @@ impl<'a> Reader<'a> {
     }
 
     fn with_target(&self, target: &Target) -> Part {
-        self.part(&self.calls.with_target(target))
+        self.part(&self.calls.with_target(target), target.is_proved)
     }
 
     /// Notes the helpers that a function uses.
@@ -325,7 +353,7 @@ impl<'a> Reader<'a> {
         trace: &mut Trace,
     ) {
         let reached = self.calls.reached(name, call);
-        let part = self.part(&reached);
+        let part = self.part(&reached, call.is_proved);
         if part.is_empty() && reached.callbacks.is_empty() {
             return;
         }

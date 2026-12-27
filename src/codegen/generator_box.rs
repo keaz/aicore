@@ -22,6 +22,10 @@ use super::generator_memory::{llvm_size_of, BOX_STEP};
 use super::*;
 use crate::ast::BOX_CELL_FIELD;
 
+/// The function that panics for an empty place, see `panic_if_empty`.
+pub(crate) const PANIC_OF_EMPTY_PLACE: &str = "aic_mem_panic_empty";
+/// Looks at a place, and calls it.
+pub(crate) const PANIC_IF_EMPTY: &str = "aic_mem_panic_if_empty";
 /// What the read of a place says whose value a panic took away.
 const EMPTY_PLACE: &str = "empty_place: an earlier panic left this place without a value";
 

@@ -129,6 +129,7 @@ Recent core-language additions:
 - `E1308`: a loop label that an enclosing loop already uses.
 - `E1309`: a range pattern that matches no value (`5..=1`, `3..3`).
 - `E1310` (parser): a malformed range pattern or range expression (`..5` in a pattern, `..=` without an end, mixed int/char bounds, float bounds).
+- `E1390`: a function marked `#[no_panic]` can panic (see [Contracts](reference/contracts.md#a-function-that-never-panics)). Each place in the function is reported, with the calls that lead to the panic.
 - `E1393` (warning): a new variable in a pattern has the name of a constant (`limit => ..` next to `const limit`).
 - `E1394`: a constant that cannot be the pattern: another type than the matched value, a float or a value with parts, a value that depends on a type parameter, or an unknown name at the end of a range.
 - `E1395`: two fields have one name in written data, because of `#[name("..")]`.
@@ -458,6 +459,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1387` | A limit for the memory of a test is in a wrong place, has a wrong number, or is there twice. | Write it once next to `#[test]`: `#[allocation_limit(1_000)]`. For a promise about a function, write `#[no_alloc]`. |
 | `E1388` | A test requested more memory than its limit. | Request less at the places in the message, or write a larger number. |
 | `E1389` | Nobody knows how much memory a test with a limit requested. | Wait for all threads and tasks in the test. |
+| `E1390` | A `#[no_panic]` function can panic. | Prove the place with a comparison, a `requires` clause or a type with a condition, or return an error. `panic.catch` stops a panic inside. |
 | `E1393` | A new variable in a pattern has the name of a constant (warning). | Compare in a guard, `value if value == limit`, or write the name of the constant with capital letters. |
 | `E1394` | A constant cannot be the pattern. | Use a constant of the type of the matched value, or compare in a guard: `value if value == LIMIT`. |
 | `E1395` | Two fields have one name in written data. | Give one of them another name with `#[name("..")]`. |

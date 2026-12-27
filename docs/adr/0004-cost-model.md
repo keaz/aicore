@@ -249,6 +249,9 @@ So the limit is a test. It gives an exact answer for the arguments of the test, 
 
 - The three attributes are there since [#579], with `E1382`, `E1383` and `E1384`. The
   [reference](../reference/memory.md#no_alloc) has the rules for users.
+- `#[no_panic]` (`E1390`, [#613]) is a fourth row of the same table, but it is no promise about costs. It uses the way
+  through the calls of this analysis, with other code and other tables. The
+  [reference](../reference/contracts.md#a-function-that-never-panics) has its rules.
 - `no_instance` is only a warning, and only in `aic check`: no program can break the promise of code that does not exist,
   and a build without the tests must not fail when the check passes.
 
@@ -348,3 +351,4 @@ runs in any case. The other columns are what the analysis adds.
 [#580]: https://github.com/keaz/aicore/issues/580
 [#581]: https://github.com/keaz/aicore/issues/581
 [#583]: https://github.com/keaz/aicore/issues/583
+[#613]: https://github.com/keaz/aicore/issues/613

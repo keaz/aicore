@@ -15,9 +15,12 @@ pub enum Operation {
     CheckUnique,
     CrossThread,
     Bookkeeping,
+    /// A panic starts. Only the analysis for `#[no_panic]` has it, and nothing else.
+    Panic,
 }
 
 impl Operation {
+    /// All operations that cost something.
     pub const ALL: [Operation; 10] = [
         Operation::Allocate,
         Operation::Reallocate,
@@ -43,6 +46,7 @@ impl Operation {
             Operation::CheckUnique => "check_unique",
             Operation::CrossThread => "cross_thread",
             Operation::Bookkeeping => "bookkeeping",
+            Operation::Panic => "panic",
         }
     }
 }

@@ -538,6 +538,28 @@ fn the_reference_shows_the_real_output() {
     assert!(page.contains(&shown), "the page does not have:\n{shown}");
 }
 
+/// Nobody can prove the clause where the value is called, so the place where the function
+/// becomes a value stays open.
+#[test]
+fn a_function_with_a_clause_that_becomes_a_value_is_an_open_place() {
+    let folder = program(
+        "import std.vec;\n\
+         struct Holder { change: Fn(Int) -> Int }\n\
+         fn needs(n: Int) -> Int requires n > 0 { n }\n\
+         fn local(n: Int) -> Int { let change = needs; change(n) }\n\
+         fn argument(v: Vec[Int]) -> Vec[Int] { vec.map_vec(v, needs) }\n\
+         fn field() -> Holder { Holder { change: needs } }\n\
+         fn result() -> Fn(Int) -> Int { needs }\n\
+         fn main() -> Int { 0 }\n",
+    );
+    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let open = ["requires", "function value", "open"].map(str::to_string);
+    let open: (String, String, String) = open.into();
+    for name in ["local", "argument", "field", "result"] {
+        assert_eq!(places(&report, name), [open.clone()], "{name}");
+    }
+}
+
 /// `tl_get` stops for the result of a `thread_local` that failed. `try_thread_local` says that
 /// its result has a value.
 #[test]

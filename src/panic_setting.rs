@@ -408,7 +408,7 @@ fn open_place(
 }
 
 /// What can happen at the place.
-fn message(kind: Kind, place: &PlaceEntry) -> String {
+pub(crate) fn message(kind: Kind, place: &PlaceEntry) -> String {
     let source = &place.source;
     match kind {
         Kind::Overflow => format!("`{source}` can overflow, and this stops the program"),
@@ -440,7 +440,7 @@ fn message(kind: Kind, place: &PlaceEntry) -> String {
 
 /// What to write, with the best way first. `saturating_` functions can hide a mistake, so only
 /// the text about times names one. `wrapping_` functions are never here.
-fn repair(kind: Kind, detail: &str) -> &'static str {
+pub(crate) fn repair(kind: Kind, detail: &str) -> &'static str {
     match (kind, detail) {
         (Kind::Overflow, _) => {
             "limit the values where they come in, with a `requires` clause or a type such as \
