@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one ([#610]). This page has the measurement after them, and [a proposal for the next steps](#the-next-steps). The proposal waits for a decision: it has no issues, and nothing of it is implemented.
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [a proposal for the next steps](#the-next-steps). The proposal waits for a decision: it has no issues, and nothing of it is implemented.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -122,14 +122,14 @@ A, B and C together: 1.28 to about 1.17. With D and E: about 1.15.
 | `filter_vec` and `map_vec` make a list | 36 million cycles in `closures`. Rust without lists needs 14, or 29 with overflow checks. | Rust with `collect` between the steps. The lazy `iter()` of AICore avoids the list and has [a cost of its own](ownership-optimizations.md#5-closures-that-move). |
 | `string.split` gives texts and not views | about 25 million cycles in `files`, and its memory | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
 
-- **[#610] will not change the first line much.** A proved range needs no check, but these two programs have none: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. [#610] helps loops with counters, such as `sieve`: 56 to 45 at most. That is less than the first plan said.
+- **Leaving out proved checks will not change the first line much.** The compiler has the proofs since [#610], and it uses them only for reports. A proved range needs no check, but these two programs have none: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It would help loops with counters, such as `sieve`: 56 to 45 at most. That is less than the first plan said.
 - **`sort` stays at about 2.** Rust uses years of work with `unsafe` code, and finds parts that are sorted already.
 - **`bodies` stays at 1.5.** I know no change that is worth it for a list with a fixed length.
 
 ## What Is Faster Than Rust
 
 - **Programs with many small texts, boxes and trees:** `strings` 0.65, `trees` 0.66, `json` 0.71, `calc` 0.85, `maps` 0.87. The reason is the allocator for small blocks ([#618]). A Rust programmer can choose another allocator too and then gets a similar gain. The advantage of AICore is that every program has it.
-- **An idea that is not in the compiler:** sums that check for overflow only once for a block. In a loop without effects, the compiler can add a block of numbers without checks, and compute it again step by step when one of them is large enough to overflow. The result and the panic are the same. A trial in C needed 108 million cycles instead of 217 with a check at each step, and 49 without any check. Rust with overflow checks does not do this. It belongs to [#610], because it needs the same knowledge about loops.
+- **An idea that is not in the compiler:** sums that check for overflow only once for a block. In a loop without effects, the compiler can add a block of numbers without checks, and compute it again step by step when one of them is large enough to overflow. The result and the panic are the same. A trial in C needed 108 million cycles instead of 217 with a check at each step, and 49 without any check. Rust with overflow checks does not do this. It needs the same knowledge about loops as step 13.
 
 ## The Steps
 
@@ -149,7 +149,7 @@ The first plan. The gain is what its trial had measured before the work. Cycles 
 | 10 | A local remembers that it is the only owner | [#622] | done | −2.5 % | `updates` 67 to 53, `bodies` 178 to 139 |
 | 11 | `min` and `max` are instructions | [#566] | done | −0.3 % | `grid` 158 to 142 |
 | 12 | JSON is read in one pass | [#571], third part | done | −2 %, *estimate* | `orders` 601 to 95, together with step 1 |
-| 13 | A proved range needs no check | [#610] | open | at most −5.5 % | – |
+| 13 | A proved range needs no check | the proofs are done ([#610]); leaving the checks out has no issue | open | at most −5.5 % | – |
 | 14 | An enum is as large as its largest variant | [#568] | done | −0.3 % | for memory more than for speed |
 
 Two decisions belong to these steps:
