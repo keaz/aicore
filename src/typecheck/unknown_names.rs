@@ -173,7 +173,7 @@ impl Checker<'_> {
             return fits;
         }
         let args = call.args.to_vec();
-        let expr = self.synthetic_module_call(alias, &function.name, args, call.span);
+        let expr = self.synthetic_module_call(function.module, &function.name, args, call.span);
         self.is_right(&expr, call)
     }
 

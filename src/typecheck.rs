@@ -15190,22 +15190,24 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `alias.name(args)`: a call of the std module function `name`.
+    /// `module.name(args)`: a call of the function `name` in the module `module` of `std`.
     fn synthetic_module_call(
         &mut self,
-        alias: &str,
+        module: &str,
         name: &str,
         args: Vec<ir::Expr>,
         span: crate::span::Span,
     ) -> ir::Expr {
-        let module = self.synthetic_expr(ir::ExprKind::Var(alias.to_string()), span);
-        let callee = self.synthetic_expr(
-            ir::ExprKind::FieldAccess {
-                base: Box::new(module),
-                field: name.to_string(),
-            },
-            span,
-        );
+        // The full path, because the last part of it can be the name of a local or the end
+        // of another import too.
+        let mut path = module.split('.').chain([name]);
+        let root = path.next().unwrap_or_default().to_string();
+        let mut callee = self.synthetic_expr(ir::ExprKind::Var(root), span);
+        for part in path {
+            let base = Box::new(callee);
+            let field = part.to_string();
+            callee = self.synthetic_expr(ir::ExprKind::FieldAccess { base, field }, span);
+        }
         self.synthetic_expr(
             ir::ExprKind::Call {
                 is_path: false,
@@ -15320,9 +15322,8 @@ impl<'a> Checker<'a> {
         if module == "std.vec" {
             self.vec_elements.insert(expr.node);
         }
-        let alias = module.rsplit('.').next().unwrap_or(module);
         let lookup = self.synthetic_module_call(
-            alias,
+            module,
             function,
             vec![base.clone(), index.clone()],
             expr.span,
@@ -15505,7 +15506,7 @@ impl<'a> Checker<'a> {
         }
         if by_value {
             return Some(Some(self.synthetic_module_call(
-                "range",
+                "std.range",
                 &format!("slice_{suffix}_by"),
                 vec![base.clone(), index.clone()],
                 span,
@@ -15535,7 +15536,7 @@ impl<'a> Checker<'a> {
         };
         let inclusive = self.synthetic_expr(ir::ExprKind::Bool(inclusive), span);
         Some(Some(self.synthetic_module_call(
-            "range",
+            "std.range",
             &format!("slice_{suffix}"),
             vec![base.clone(), start, end, inclusive],
             span,
@@ -15604,7 +15605,7 @@ impl<'a> Checker<'a> {
         }
         let inclusive_flag = self.synthetic_expr(ir::ExprKind::Bool(inclusive), expr.span);
         let call = self.synthetic_module_call(
-            "range",
+            "std.range",
             "new_range",
             vec![lo.clone(), hi.clone(), inclusive_flag],
             expr.span,
@@ -15654,12 +15655,14 @@ impl<'a> Checker<'a> {
         );
         let span = expr.span;
         let mut built = match args.first() {
-            None => self.synthetic_module_call("vec", "new_vec", Vec::new(), span),
-            Some(first) => self.synthetic_module_call("vec", "vec_of", vec![first.clone()], span),
+            None => self.synthetic_module_call("std.vec", "new_vec", Vec::new(), span),
+            Some(first) => {
+                self.synthetic_module_call("std.vec", "vec_of", vec![first.clone()], span)
+            }
         };
         for arg in args.iter().skip(1) {
             self.list_calls.insert(built.node);
-            built = self.synthetic_module_call("vec", "push", vec![built, arg.clone()], span);
+            built = self.synthetic_module_call("std.vec", "push", vec![built, arg.clone()], span);
         }
         built.node = expr.node;
         self.list_calls.insert(built.node);
@@ -15718,7 +15721,7 @@ impl<'a> Checker<'a> {
         let mut call_args = Vec::with_capacity(args.len() + 1);
         call_args.push(base.clone());
         call_args.extend(args.iter().cloned());
-        let mut rewritten = self.synthetic_module_call(alias, field, call_args, call_expr.span);
+        let mut rewritten = self.synthetic_module_call(module, field, call_args, call_expr.span);
         rewritten.node = call_expr.node;
         let ty = self.check_expr_with_expected(
             &rewritten,
