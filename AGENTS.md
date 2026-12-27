@@ -5,11 +5,12 @@ This file defines mandatory execution rules for autonomous agents working in thi
 ## Scope
 
 - Applies to the entire repository.
-- Applies to all epics/issues and all GitHub projects, including Project 6: `AICore Complete IO Runtime`.
+- Applies to all epics and issues.
 
 ## Language Roadmap Work Queue
 
-- Before you start a language roadmap issue (label `lang-prod-readiness`, tracking epic `#420`), read `docs/prod-readiness/execution-plan.md`. It sets the order of work (Wave 0 integration blocks everything else), how to claim an issue, the diagnostic code block each issue owns, and how to land the work.
+- Before you start a language roadmap issue (label `lang-prod-readiness`, tracking epic `#420`), read the head of `docs/prod-readiness/execution-plan.md`. It has the present state, the order of the work, the block of diagnostic codes of each issue, and how to land the work. The short public page is `docs/roadmap.md`.
+- Claim an issue before you start: `help wanted` is free, `in-progress` or an assignee means that somebody works on it, and after 14 days without news an issue is free again. Add `in-progress` and a comment that names the branch. Remove the label when the work stops. `CONTRIBUTING.md` has the same rule for everybody.
 
 ## Non-Negotiable Rule: No Placeholder Completions
 
@@ -53,7 +54,7 @@ An issue can be closed and moved to Done only when all of the following are true
 3. Code compiles/builds successfully for the changed components.
 4. New unit tests are added/updated to cover behavior, including edge cases and negative/failure paths.
 5. Both new and existing tests pass locally (`make ci` plus targeted tests).
-6. Documentation is updated (user-facing docs + AI-agent implementation docs when relevant); new docs are added when required.
+6. Documentation is updated (user-facing docs, and the implementation notes in `docs/maintainer/ai-agent-implementation.md` when relevant); new docs are added when required.
 7. Examples are added/updated (when applicable) and compile/run as expected.
 8. Changes are committed and pushed.
 9. GitHub issue is updated with implementation evidence (commit hash, tests run, docs/examples added) and then set to Done.
@@ -71,14 +72,13 @@ And verify no obvious placeholder markers were introduced in touched files:
 
 - `rg -n "TODO|dummy|stub|unimplemented|panic\(\"todo|FIXME" <touched paths>`
 
-## Project 6 / IO-Specific Guardrails
+## Rules For IO
 
-For IO-runtime issues (including `[IO-T1] Filesystem API completion`):
+For changes of the parts of `std` for input and output:
 
 - All public API methods in `std/fs.aic` must have real behavior, not placeholders.
 - Cross-platform limitations must be explicit and documented.
 - Error paths must be intentional and test-covered.
-- Do not mark IO issues Done if any exported API remains dummy-implemented.
 
 ## Status Update Policy
 
