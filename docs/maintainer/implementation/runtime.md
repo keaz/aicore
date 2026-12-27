@@ -327,6 +327,7 @@ User-facing rules: "When a write reaches the file" in `docs/io-filesystem.md`.
 - **`aic_rt_fs_choose_way`** decides at the first write: only a regular file has a buffer.
 - **The end of the program.** `aic_rt_fs_send_all` runs from `atexit`, and sets `aic_rt_fs_is_ending`, after which no text waits. It takes no lock of a pipe, because another thread could hold it for ever. `aic_rt_fs_send_before_stop` is for `aic_rt_stop`.
 - **A new function that moves the position, or that reads and writes one handle,** has to call `aic_rt_fs_file_send` first.
+- Functions that read characters hold the lock of the file (`aic_rt_file_lock`) and call `aic_rt_file_next`. `fgetc` takes the lock again for each character, which was half of the time of a program that reads lines.
 
 Verification: `tests/file_buffer_tests.rs` (each end of a program, late errors, a pipe, two handles). Example: `examples/io/file_flush.aic` (prints 42).
 

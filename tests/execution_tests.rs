@@ -6435,6 +6435,51 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
     assert_eq!(stdout, "42\n");
 }
 
+/// A line ends with `\n`, `\r\n` or `\r`, and the last one needs no end. Tasks that read the
+/// standard input at the same time get whole lines.
+#[test]
+fn exec_read_line_knows_all_ends_and_gives_whole_lines_to_tasks() {
+    let src = r##"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.string;
+
+// The number of lines that this task reads, or a negative number after a broken line.
+fn whole_lines() -> Int effects { io } capabilities { io } {
+    let mut count = 0;
+    while let Ok(line) = io.read_line() {
+        if line != "one line with some text in it" { return -100000; };
+        count += 1;
+    };
+    count
+}
+
+fn main() -> Int effects { concurrency, fs, io } capabilities { concurrency, fs, io } {
+    for _ in 0..8 { print_str(f"<{io.read_line().unwrap_or("no line")}>"); };
+    println_str("");
+
+    let _ = fs.write_text("ends.txt", "a\nb\r\nc\rd\n\r\n\n\re");
+    let Ok(ends) = fs.open_read("ends.txt") else { return 1; };
+    while let Ok(Some(line)) = fs.file_read_line(ends) { print_str(f"<{line}>"); };
+    println_str("");
+
+    let Ok(first) = try_spawn(|| -> Int { whole_lines() }) else { return 1; };
+    let Ok(second) = try_spawn(|| -> Int { whole_lines() }) else { return 1; };
+    let here = whole_lines();
+    println_int(here + join_value(first).unwrap_or(-1) + join_value(second).unwrap_or(-1));
+    0
+}
+"##;
+    let mut input = "a\nb\r\nc\rd\n\r\n\n\re\n".to_string();
+    input += &"one line with some text in it\n".repeat(6000);
+    let (code, stdout, stderr) =
+        compile_and_run_with_setup_and_args_and_input(src, &[], &input, |_| {});
+    assert_eq!(code, 0, "stderr={stderr}");
+    let ends = "<a><b><c><d><><><><e>";
+    assert_eq!(stdout, format!("{ends}\n{ends}\n6000\n"));
+}
+
 #[test]
 fn exec_fs_file_read_line_and_close() {
     let src = r#"

@@ -2018,6 +2018,15 @@ static void aic_rt_file_unlock(FILE* file) {
 #endif
 }
 
+/* The next character for a caller that holds the lock. `fgetc` takes the lock for each one. */
+static int aic_rt_file_next(FILE* file) {
+#ifdef _WIN32
+    return _fgetc_nolock(file);
+#else
+    return getc_unlocked(file);
+#endif
+}
+
 /* The allocator for blocks of a few hundred bytes is in small_blocks.c. In builds that
  * check something and on other systems, the allocator of the system has all blocks, and
  * also without AIC_RT_SMALL_BLOCKS: the self-host compiler uses the runtime without that
@@ -4416,18 +4425,19 @@ static size_t aic_rt_io_utf8_char_width(unsigned char lead) {
     return 0;
 }
 
+/* The caller holds the lock of `stdin`. */
 static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
     size_t cap = 128;
     char* line = (char*)malloc(cap + 1);
 
     size_t len = 0;
     int ch = EOF;
-    while ((ch = fgetc(stdin)) != EOF) {
+    while ((ch = aic_rt_file_next(stdin)) != EOF) {
         if (ch == '\n') {
             break;
         }
         if (ch == '\r') {
-            int next = fgetc(stdin);
+            int next = aic_rt_file_next(stdin);
             if (next != '\n' && next != EOF) {
                 ungetc(next, stdin);
             }

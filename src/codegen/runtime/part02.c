@@ -363,6 +363,7 @@ int64_t aic_rt_fs_open_append(const char* path_ptr, int64_t path_len, int64_t pa
     return aic_rt_fs_open_file_mode(path_ptr, path_len, path_cap, "ab", out_handle);
 }
 
+/* The caller holds the lock of `file`. */
 static int64_t aic_rt_fs_read_line_from(
     FILE* file,
     char** out_ptr,
@@ -373,12 +374,12 @@ static int64_t aic_rt_fs_read_line_from(
     char* line = (char*)malloc(cap + 1);
     size_t len = 0;
     int ch = EOF;
-    while ((ch = fgetc(file)) != EOF) {
+    while ((ch = aic_rt_file_next(file)) != EOF) {
         if (ch == '\n') {
             break;
         }
         if (ch == '\r') {
-            int next = fgetc(file);
+            int next = aic_rt_file_next(file);
             if (next != '\n' && next != EOF) {
                 ungetc(next, file);
             }
@@ -483,7 +484,7 @@ int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
     } else {
         /* A person or a pipe can stop after a line, so a line does not wait for more. */
         int ch = EOF;
-        while (len < CHUNK && (ch = fgetc(stream)) != EOF) {
+        while (len < CHUNK && (ch = aic_rt_file_next(stream)) != EOF) {
             bytes[len++] = (char)ch;
             if (ch == '\n') {
                 break;
