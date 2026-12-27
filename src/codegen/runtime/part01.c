@@ -2014,10 +2014,12 @@ static void aic_rt_file_unlock(FILE* file) {
 }
 
 /* The allocator for blocks of a few hundred bytes is in small_blocks.c. In builds that
- * check something and on other systems, the allocator of the system has all blocks. */
+ * check something and on other systems, the allocator of the system has all blocks, and
+ * also without AIC_RT_SMALL_BLOCKS: the self-host compiler uses the runtime without that
+ * file. */
 #if !defined(AIC_RT_HAS_SMALL_BLOCKS) && (defined(__APPLE__) || defined(__linux__)) && \
     !defined(AIC_RT_CHECK_LEAKS) && !defined(AIC_RT_HAS_SANITIZER) && \
-    !defined(AIC_RT_SYSTEM_ALLOCATOR)
+    defined(AIC_RT_SMALL_BLOCKS)
 #define AIC_RT_HAS_SMALL_BLOCKS 1
 #endif
 

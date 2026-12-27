@@ -709,6 +709,21 @@ fn runtime_compile_flags_include_asan_and_leak_switches() {
 }
 
 #[test]
+fn only_the_system_allocator_leaves_out_the_one_for_small_blocks() {
+    for system_allocator in [false, true] {
+        let options = RuntimeInstrumentationOptions {
+            system_allocator,
+            ..RuntimeInstrumentationOptions::default()
+        };
+        let flags = runtime_compile_flags(options, true);
+        assert_eq!(
+            flags.contains(&"-DAIC_RT_SMALL_BLOCKS=1"),
+            !system_allocator
+        );
+    }
+}
+
+#[test]
 fn runtime_compile_flags_include_the_thread_sanitizer() {
     let options = RuntimeInstrumentationOptions {
         tsan: true,

@@ -1226,7 +1226,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 **Small blocks (#618).** `src/codegen/runtime/small_blocks.c` allocates blocks of up to 512 bytes with their header. Its first comment has the design: pages of 4 KB with blocks of one size, a pool of pages for each thread, a list for blocks that another thread ends, and chunks of pages that go back to the system.
 
 - Only the macros for counted blocks use it (`aic_rt_small_*` in `aic_rt_block_try_alloc`, `_calloc`, `_realloc` and `aic_rt_block_free`). `aic_rt_sys_*`, the memory of the runtime for itself, stays with the system.
-- `AIC_RT_HAS_SMALL_BLOCKS` is not set with `--check-leaks`, a sanitizer or `--system-allocator` (`AIC_RT_SYSTEM_ALLOCATOR`), on Windows and on WebAssembly. Then the same names are macros for `aic_rt_sys_*`.
+- The compiler passes `AIC_RT_SMALL_BLOCKS`, but not with `--system-allocator`. The self-host compiler does not pass it, because it uses the runtime without this file. `AIC_RT_HAS_SMALL_BLOCKS` is also not set with `--check-leaks` or a sanitizer, on Windows and on WebAssembly. Then the same names are macros for `aic_rt_sys_*`.
 - About a page of another pool, a thread reads only `pool` and the size of the blocks, and only while it has a block of that page. Everything without a pool, and the list of pools, belongs to `aic_rt_pages_lock`. No code of a program runs while a thread has this lock.
 - A child after `fork` runs no code that allocates before its `exec`, so no lock stays closed in it.
 - `tests/runtime/small_blocks.c` tests it alone, also with ThreadSanitizer. `make memory-soak` and the normal builds of `make memory-fuzz` test it in programs.

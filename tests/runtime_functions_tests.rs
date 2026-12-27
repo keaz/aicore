@@ -71,7 +71,7 @@ fn small_blocks_have_one_owner_and_go_back() {
         (&[], "fine\n"),
         (&["without pages"], "fine without pages\n"),
     ];
-    assert_prints("small_blocks", &[], runs);
+    assert_prints("small_blocks", &["-DAIC_RT_SMALL_BLOCKS=1"], runs);
     assert_prints(
         "small_blocks",
         &["-fsanitize=thread", "-DAIC_RT_HAS_SMALL_BLOCKS=1"],
