@@ -6494,6 +6494,149 @@ fn main() -> Int effects { concurrency, fs, io } capabilities { concurrency, fs,
     assert_eq!(stdout, format!("{ends}\n{ends}\n6000\n"));
 }
 
+/// Three tasks take turns with one file, and then with the standard input. Each line has its
+/// number, so a line that is lost, read twice or mixed with another one changes the result.
+/// `make test-tsan` runs this test too.
+#[test]
+fn exec_tasks_get_each_line_of_one_stream_exactly_once() {
+    let src = r##"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Seen { lines: Int, sum: Int, broken: Int }
+
+// Each third line is longer than the first buffer of the runtime.
+fn line_of(n: Int) -> String { f"{n}: é {string.repeat("ab", if n % 3 == 0 { 200 } else { 2 })}" }
+
+fn add(seen: Seen, line: String) -> Seen {
+    let n = match string.split_first(line, ":") {
+        Some(parts) => string.parse_int(parts[0]).unwrap_or(-1),
+        None => -1,
+    };
+    if n < 0 || line != line_of(n) {
+        return Seen { lines: seen.lines, sum: seen.sum, broken: seen.broken + 1 };
+    };
+    Seen { lines: seen.lines + 1, sum: seen.sum + n, broken: seen.broken }
+}
+
+fn from_file(shared: Arc[FileHandle]) -> Seen effects { concurrency, fs } {
+    let mut seen = Seen { lines: 0, sum: 0, broken: 0 };
+    let Ok(file) = arc_get(shared) else { return seen; };
+    while let Ok(Some(line)) = fs.file_read_line(file) { seen = add(seen, line); };
+    seen
+}
+
+fn from_input() -> Seen effects { io } capabilities { io } {
+    let mut seen = Seen { lines: 0, sum: 0, broken: 0 };
+    while let Ok(line) = io.read_line() { seen = add(seen, line); };
+    seen
+}
+
+fn show(all: Vec[Seen]) -> () effects { io } capabilities { io } {
+    let mut total = Seen { lines: 0, sum: 0, broken: 0 };
+    for it in all {
+        total = Seen { lines: total.lines + it.lines, sum: total.sum + it.sum, broken: total.broken + it.broken };
+    };
+    println_str(f"{total.lines} lines, sum {total.sum}, {total.broken} broken");
+}
+
+fn main() -> Int effects { concurrency, fs, io } capabilities { concurrency, fs, io } {
+    let Ok(file) = fs.open_read("lines.txt") else { return 1; };
+    let Ok(shared) = try_arc_new(file) else { return 1; };
+    let Ok(one) = try_arc_clone(shared) else { return 1; };
+    let Ok(two) = try_arc_clone(shared) else { return 1; };
+    let Ok(first) = try_spawn(|| -> Seen { from_file(one) }) else { return 1; };
+    let Ok(second) = try_spawn(|| -> Seen { from_file(two) }) else { return 1; };
+    let here = from_file(shared);
+    let nothing = Seen { lines: 0, sum: 0, broken: 1 };
+    show([here, join_value(first).unwrap_or(nothing), join_value(second).unwrap_or(nothing)]);
+
+    let Ok(third) = try_spawn(|| -> Seen { from_input() }) else { return 1; };
+    let Ok(fourth) = try_spawn(|| -> Seen { from_input() }) else { return 1; };
+    let main_task = from_input();
+    show([main_task, join_value(third).unwrap_or(nothing), join_value(fourth).unwrap_or(nothing)]);
+    0
+}
+"##;
+    let count = 5000;
+    let mut input = String::new();
+    for n in 0..count {
+        let text = "ab".repeat(if n % 3 == 0 { 200 } else { 2 });
+        // The last line has no end.
+        let end = if n == count - 1 {
+            ""
+        } else {
+            ["\n", "\r\n", "\r"][n % 7 % 3]
+        };
+        input += &format!("{n}: é {text}{end}");
+    }
+    let (code, stdout, stderr) =
+        compile_and_run_with_setup_and_args_and_input(src, &[], &input, |folder| {
+            fs::write(folder.join("lines.txt"), &input).expect("write the lines");
+        });
+    assert_eq!(code, 0, "stderr={stderr}");
+    let all = format!("{count} lines, sum {}, 0 broken\n", count * (count - 1) / 2);
+    assert_eq!(stdout, all.repeat(2));
+}
+
+/// A read that fails gives an error and lets go of the stream: another task can use it.
+#[cfg(unix)]
+#[test]
+fn exec_tasks_go_on_after_a_failed_read_of_their_stream() {
+    let program = BuiltProgram::new(
+        r##"
+import std.concurrent;
+import std.fs;
+import std.io;
+
+fn write(shared: Arc[FileHandle]) -> Bool effects { concurrency, fs } {
+    let Ok(file) = arc_get(shared) else { return false; };
+    fs.file_write_str(file, "written\n").is_ok()
+}
+
+fn say() -> () effects { io } capabilities { io } {
+    match io.read_line() {
+        Ok(_) => println_str("a line"),
+        Err(EndOfInput) => println_str("the end"),
+        Err(_) => println_str("no line"),
+    };
+}
+
+fn main() -> Int effects { concurrency, fs, io } capabilities { concurrency, fs, io } {
+    // This file is open for writing only.
+    let Ok(file) = fs.open_append("log.txt") else { return 1; };
+    let Ok(shared) = try_arc_new(file) else { return 1; };
+    let Ok(other) = try_arc_clone(shared) else { return 1; };
+    let Ok(log) = arc_get(shared) else { return 1; };
+    println_str(f"{fs.file_read_line(log).is_err()}");
+    let Ok(writer) = try_spawn(|| -> Bool { write(other) }) else { return 1; };
+    println_str(f"{join_value(writer).unwrap_or(false)}");
+
+    // The standard input is a folder.
+    say();
+    let Ok(reader) = try_spawn(|| -> () { say(); }) else { return 1; };
+    let _ = join_value(reader);
+    0
+}
+"##,
+    );
+    let folder = tempdir().expect("tempdir");
+    let output = Command::new(&program.exe)
+        .current_dir(folder.path())
+        .stdin(fs::File::open(folder.path()).expect("open the folder"))
+        .output()
+        .expect("run exe");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout, "true\ntrue\nno line\nno line\n");
+    let log = fs::read_to_string(folder.path().join("log.txt")).expect("read the log");
+    assert_eq!(log, "written\n");
+}
+
 #[test]
 fn exec_fs_file_read_line_and_close() {
     let src = r#"
