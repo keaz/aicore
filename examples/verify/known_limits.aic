@@ -3,7 +3,8 @@
 //     aic check examples/verify/known_limits.aic --show-checks
 //
 // says that all places have a proof. No loop here needs an `invariant` clause for it. The
-// checks stay in the program.
+// proof in `part_of` counts on the invariant of `Volume`, and the list names it. The checks
+// stay in the program.
 module verify.known_limits;
 
 import std.io;
@@ -97,6 +98,12 @@ fn turned_up(steps: Vec[Int]) -> Int {
     volume.most - volume.level
 }
 
+// This function did not make the value. The program has no `drop` method and no `clear_panic`,
+// so no code gets a `Volume` whose invariant is false.
+fn part_of(volume: Volume) -> Int {
+    100 / (volume.most - volume.level + 1)
+}
+
 fn main() -> Int effects { io } capabilities { io } {
     let sorted = [1, 3, 5, 7];
     print_int(first_not_below(sorted, 4));
@@ -105,5 +112,6 @@ fn main() -> Int effects { io } capabilities { io } {
     print_int(before(sorted, 5));
     print_int(digit(-1));
     print_int(turned_up(sorted));
+    print_int(part_of(Volume {level: 9, most: 11}));
     0
 }

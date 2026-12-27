@@ -70,6 +70,9 @@ pub struct Counts {
     pub proved: usize,
     /// The program never gets there, so the place cannot stop it.
     pub not_reached: usize,
+    /// Proved when the invariants of structs from other code are true, see
+    /// [`PlaceEntry::relies_on`]. They are not in `proved`.
+    pub proved_with_invariant: usize,
     /// Counters that need more than 100 years to overflow. This is no proof.
     pub counter: usize,
     pub open: usize,
@@ -79,12 +82,13 @@ impl Counts {
     fn add(&mut self, other: Counts) {
         self.proved += other.proved;
         self.not_reached += other.not_reached;
+        self.proved_with_invariant += other.proved_with_invariant;
         self.counter += other.counter;
         self.open += other.open;
     }
 
     fn all(self) -> usize {
-        self.proved + self.not_reached + self.counter + self.open
+        self.proved + self.not_reached + self.proved_with_invariant + self.counter + self.open
     }
 }
 
@@ -125,6 +129,10 @@ pub struct PlaceEntry {
     pub column: usize,
     /// The first line of the place in the source.
     pub source: String,
+    /// The structs whose invariants the proof counts on, although the function did not make
+    /// or change the value itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub relies_on: Vec<String>,
     /// The conditions that the compiler does not prove.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
@@ -275,6 +283,7 @@ impl State {
         match self {
             State::Proved => "proved",
             State::NotReached => "not_reached",
+            State::WithInvariant => "proved_with_invariant",
             State::Counter => "counter",
             State::Open => "open",
         }
@@ -285,6 +294,7 @@ impl State {
         Counts {
             proved: is(State::Proved),
             not_reached: is(State::NotReached),
+            proved_with_invariant: is(State::WithInvariant),
             counter: is(State::Counter),
             open: is(State::Open),
         }
@@ -314,6 +324,7 @@ fn entry(
         line,
         column,
         source: one_line(source.unwrap_or_default()),
+        relies_on: shown(place.relies_on),
         missing: shown(place.missing),
         known: shown(place.known),
     }
@@ -371,6 +382,13 @@ fn written_counts(counts: Counts) -> String {
         all => format!("{all} places"),
     };
     let mut text = format!("{places}, {} proved", counts.proved + counts.not_reached);
+    if counts.proved_with_invariant > 0 {
+        let _ = write!(
+            text,
+            ", {} proved with an invariant",
+            counts.proved_with_invariant
+        );
+    }
     let _ = match counts.counter {
         0 => Ok(()),
         1 => write!(text, ", 1 needs more than 100 years"),
@@ -381,6 +399,17 @@ fn written_counts(counts: Counts) -> String {
         let _ = write!(text, " ({} never reached)", counts.not_reached);
     }
     text
+}
+
+/// `the invariants of `A` and `B``.
+fn invariants_of(structs: &[String]) -> String {
+    let names = structs.iter().map(|it| format!("`{it}`"));
+    let names = names.collect::<Vec<_>>();
+    match names.split_last() {
+        Some((last, [])) => format!("the invariant of {last}"),
+        Some((last, before)) => format!("the invariants of {} and {last}", before.join(", ")),
+        None => String::new(),
+    }
 }
 
 fn write_function(out: &mut String, function: &FunctionChecks, form: Form) {
@@ -398,9 +427,13 @@ fn write_function(out: &mut String, function: &FunctionChecks, form: Form) {
             let answer = match place.answer {
                 "not_reached" => "never reached",
                 "counter" => "needs more than 100 years",
+                "proved_with_invariant" => "proved",
                 answer => answer,
             };
             let _ = write!(out, " {answer}");
+            if !place.relies_on.is_empty() {
+                let _ = write!(out, ", with {}", invariants_of(&place.relies_on));
+            }
         }
         let _ = writeln!(out, ": `{}` in {}", place.source, function.key);
         for (index, missing) in place.missing.iter().enumerate() {

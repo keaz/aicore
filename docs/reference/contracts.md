@@ -461,7 +461,7 @@ error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance
 
 - After a call, the solver knows the `requires` and `ensures` clauses of the function. It also looks into the body when this is short and has no loop, no closure and no recursion. An `ensures` clause says what callers can count on when the body is longer.
 - After a loop, the solver knows its invariants and that its condition is false. So `while i < n invariant sum == i * i && i <= n { .. }` proves `ensures result == n * n`, when the function returns `sum`. A value that the loop changes and that no invariant names is unknown.
-- An invariant of a struct is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact. The condition of a [refinement type](./types.md#refinement-types) or a newtype is a fact, because no code changes such a value: `fn f(port: Port)` counts on `1 <= port`.
+- An invariant of a struct is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". The list of places [counts on it in some programs](#an-invariant-of-a-value-from-other-code), and names the struct. Write a `requires` clause when the function needs the fact. The condition of a [refinement type](./types.md#refinement-types) or a newtype is a fact, because no code changes such a value: `fn f(port: Port)` counts on `1 <= port`.
 - A part of an argument that has no role in an example is `..` or `_`: `Account { balance: -1, .. }`.
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
@@ -564,9 +564,10 @@ To close an open place, make the missing condition true on each way to it: with 
 | `invariant` | an `invariant` or `decreases` clause of a loop, a new or changed value with an `invariant`, and the condition of a type |
 | `panic` | a call of `panic` |
 
-There are four answers:
+There are five answers:
 
 - **proved**: this place cannot stop the program. `--show-checks=all` lists these places too.
+- **proved, with the invariant of `Cursor`**: the same, when each `Cursor` that the function gets fulfills its `invariant`. The numbers at the end keep these places apart ([when it counts](#an-invariant-of-a-value-from-other-code)).
 - **never reached**: no way through the function leads to the place. It counts as proved.
 - **needs more than 100 years**: a counter such as `found += 1`. It can overflow, but not in the life of the program. The compiler says this for a local name with 64 bits or more that starts with a constant and that each pass of a loop changes by 1. A pass cannot be faster than a nanosecond, except when the optimizer replaces a loop without other work by its result. So this is no proof. It does not hold for a field, or for a name that a closure or a `&mut` can change, because the compiler does not see all changes of it.
 - **open**: the compiler has no proof. The place can be right.
@@ -672,11 +673,41 @@ fn main() -> Int effects { io } capabilities { io } {
 - When a function has very many ways, the compiler puts them together and keeps what is true on each of them.
 - `ensures !result || at < v.len()` says something about a `Bool` result, and the caller knows it where the result is `true`. `ensures match result { Some(n) => n >= 0, None => true }` says something about the value inside, and the caller knows it in the arm for `Some`.
 - The results of operators have limits: `n % 8` is from -7 to 7, `n & 7` is from 0 to 7, also for a negative `n`, and `a | b` is not below `a` when both are 0 or more. A product of two values with limits has limits too.
-- The `invariant` of a struct is true for a value that the function itself made or changed, because the program checked it there. It is no fact about an argument, or about a value from another function: a panic can leave a struct whose invariant is false. Write a `requires` clause when the function needs it.
+- The `invariant` of a struct is true for a value that the function itself made or changed, because the program checked it there. For a value from other code, see the [next section](#an-invariant-of-a-value-from-other-code).
 
 The work for one function has a limit here too. It counts steps and is 15 times as high as in a normal check, so a normal check does not need more time.
 
 Example: `examples/verify/known_limits.aic`.
+
+### An invariant of a value from other code
+
+An argument, an element of a list or the result of a call can be a struct with an `invariant` that this function did not check. The list counts on the invariant then, and says so:
+
+```aic
+import std.vec;
+
+struct Cursor {
+    items: Vec[Int],
+    at: Int,
+} invariant 0 <= at && at < items.len()
+
+fn current(cursor: Cursor) -> Int {
+    cursor.items[cursor.at]
+}
+
+fn main() -> Int { current(Cursor { items: [7], at: 0 }) }
+```
+
+```text
+main.aic:9:5: index (element) proved, with the invariant of `Cursor`: `cursor.items[cursor.at]` in current
+```
+
+The program checks an invariant after each change, and a panic stops the code when it is false. So other code does not see a broken struct, with two exceptions. The list does not count on the invariant there, and the place is open:
+
+- **A `drop` method.** The panic runs it, and it can read the broken struct, or give it to other code with a lock or a channel. So the list does not count on the invariant of a struct that can be in the value of a `drop` method of the program. A type parameter, a function and a `dyn` value can have each struct in them.
+- **`clear_panic` and `clear_rwlock_panic`.** They open a lock again after a panic, and its value can be broken. The list counts on no such invariant in a program that uses one of them.
+
+**A package that you check alone** does not see the programs that use it. Such a program can have a `drop` method or a `clear_panic` of its own, and then the places with "with the invariant of" have no proof there. To get a proof for each program, compare the values in the function, or write a `requires` clause.
 
 ## Clauses that say nothing
 

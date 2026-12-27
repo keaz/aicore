@@ -52,18 +52,21 @@
         "index": {
           "proved": 2,
           "not_reached": 0,
+          "proved_with_invariant": 0,
           "counter": 0,
           "open": 1
         },
         "overflow": {
           "proved": 1,
           "not_reached": 0,
+          "proved_with_invariant": 0,
           "counter": 1,
           "open": 0
         },
         "requires": {
           "proved": 2,
           "not_reached": 0,
+          "proved_with_invariant": 0,
           "counter": 0,
           "open": 0
         }

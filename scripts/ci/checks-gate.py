@@ -73,10 +73,10 @@ def main() -> int:
     if options.update:
         REVIEWED.parent.mkdir(parents=True, exist_ok=True)
         REVIEWED.write_text(written(found), encoding="utf-8")
-    proved, count = all_places(found)
+    proved, with_invariant, count = all_places(found)
     print(
         f"checks-gate: {len(names)} programs in {time.monotonic() - started:.0f} s: "
-        f"{proved} of {count} places proved"
+        f"{proved} of {count} places proved, and {with_invariant} with an invariant"
     )
     for note in notes:
         print(f"checks-gate: {note}")

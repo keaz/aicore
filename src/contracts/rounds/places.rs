@@ -117,18 +117,30 @@ impl Note {
     }
 }
 
+/// The places to ask about, and the structs whose invariants the walk counts on, also when
+/// the function got the value from somewhere else.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::contracts) struct Asked<'c> {
+    pub(in crate::contracts) wanted: &'c Wanted,
+    pub(in crate::contracts) counts_on: &'c BTreeSet<String>,
+}
+
 /// What the walk found out about all places of a function.
 pub(in crate::contracts) struct Findings {
     pub(in crate::contracts) answers: Answers,
     pub(in crate::contracts) notes: BTreeMap<Question, Note>,
     /// The work for one function was used up, so the rest of it has no proof.
     pub(in crate::contracts) is_cut: bool,
+    /// The structs with an invariant that the walk met and could count on.
+    pub(in crate::contracts) met: BTreeSet<String>,
 }
 
 /// What the walk needs to write notes.
 #[derive(Debug)]
 pub(super) struct Talk<'c> {
     pub(super) wanted: &'c Wanted,
+    pub(super) counts_on: &'c BTreeSet<String>,
+    pub(super) met: BTreeSet<String>,
     pub(super) notes: BTreeMap<Question, Note>,
     /// Whether the lists of a type have a limit for their length.
     pub(super) limited: BTreeMap<String, bool>,
@@ -138,9 +150,11 @@ pub(super) struct Talk<'c> {
 }
 
 impl<'c> Talk<'c> {
-    pub(super) fn about(wanted: &'c Wanted) -> Self {
+    pub(super) fn about(asked: Asked<'c>) -> Self {
         Self {
-            wanted,
+            wanted: asked.wanted,
+            counts_on: asked.counts_on,
+            met: BTreeSet::new(),
             notes: BTreeMap::new(),
             limited: BTreeMap::new(),
             sources: Vec::new(),
@@ -159,14 +173,19 @@ pub(in crate::contracts) fn examine_places<'p>(
     scope: &Scope<'p>,
     func: &'p ir::Function,
     cycle: &BTreeSet<ir::SymbolId>,
-    wanted: &Wanted,
+    asked: Asked,
 ) -> Findings {
-    let walk = walked(scope, func, cycle, &wanted.operations, Some(wanted));
+    let walk = walked(scope, func, cycle, &asked.wanted.operations, Some(asked));
     let is_cut = walk.effort.is_used_up();
+    let (notes, met) = walk
+        .talk
+        .map(|talk| (talk.notes, talk.met))
+        .unwrap_or_default();
     Findings {
-        is_cut,
-        notes: walk.talk.map(|talk| talk.notes).unwrap_or_default(),
         answers: walk.answers,
+        notes,
+        is_cut,
+        met,
     }
 }
 

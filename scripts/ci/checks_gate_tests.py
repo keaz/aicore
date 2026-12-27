@@ -20,10 +20,11 @@ class ProvedPlaces(unittest.TestCase):
             place("index", 2, "open"),
             place("index", 3, "not_reached"),
             place("overflow", 1, "counter"),
+            place("overflow", 2, "proved_with_invariant"),
         ]
         function = {"key": "shop::total", "places": places}
         report = {"programs": [{"functions": [function, function]}]}
-        kinds = {"index": "1 3 of 3", "overflow": "of 1"}
+        kinds = {"index": "1 3 of 3", "overflow": "+ 2 of 2"}
         expected = {"shop::total": kinds, "shop::total (2)": kinds}
         self.assertEqual(proved_places.functions_of(report), expected)
 
@@ -32,6 +33,19 @@ class ProvedPlaces(unittest.TestCase):
         lost, new = proved_places.compared("p", before, {"f": {"index": "1 3 of 3"}})
         self.assertEqual(lost, ["p: f: index: number 2 is not proved any more"])
         self.assertEqual(new, ["p: f: index: number 3 is proved now"])
+
+    def test_a_proof_with_an_invariant_is_less_than_one_without(self) -> None:
+        before = {"f": {"index": "1 + 2 of 3"}}
+        lost, new = proved_places.compared("p", before, {"f": {"index": "2 + 1 3 of 3"}})
+        self.assertEqual(lost, ["p: f: index: the proof of number 1 needs an invariant now"])
+        texts = ["number 2 is proved now", "number 3 is proved with an invariant now"]
+        self.assertEqual(new, [f"p: f: index: {text}" for text in texts])
+        lost, new = proved_places.compared("p", before, {"f": {"index": "1 of 3"}})
+        self.assertEqual((lost, new), (["p: f: index: number 2 is not proved any more"], []))
+        lost, new = proved_places.compared("p", before, {"f": {"index": "+ 1 2 of 4"}})
+        self.assertEqual((len(lost), new), (1, []))
+        found = proved_places.all_places({"p": before, "q": before})
+        self.assertEqual(found, (2, 2, 6))
 
     def test_another_number_of_places_compares_only_how_many_are_proved(self) -> None:
         before = {"f": {"index": "1 2 of 3"}}

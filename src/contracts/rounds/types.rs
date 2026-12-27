@@ -79,6 +79,10 @@ impl<'p> Types<'p> {
         self.parameters.contains(name)
     }
 
+    pub(super) fn variants_of(&self, name: &str) -> Option<&'p [ir::VariantDef]> {
+        Some(&self.enums.get(name)?.variants)
+    }
+
     pub(super) fn is_variant(&self, name: &str) -> bool {
         self.variants.contains(name)
     }

@@ -182,7 +182,11 @@ fn an_open_place_has_its_condition_and_what_is_known() {
             "known": ["i is 3 or more (a parameter)", "v.len() is from 0 to 72057594037927936"],
         })
     );
-    let counts = json!({"index": {"proved": 0, "not_reached": 0, "counter": 0, "open": 1}});
+    let counts = json!({
+        "index": {
+            "proved": 0, "not_reached": 0, "proved_with_invariant": 0, "counter": 0, "open": 1,
+        }
+    });
     assert_eq!(program["counts"], counts);
 }
 

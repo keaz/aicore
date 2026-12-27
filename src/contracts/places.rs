@@ -14,8 +14,8 @@ use super::checked_proofs::Check;
 use super::counters::steps_of_counters;
 use super::inherit::TraitContracts;
 use super::operations::methods_with_clauses_of_traits;
-use super::rounds::{examine_places, Answer, Lookup, LookupForm, Question, Scope, Wanted};
-use super::rounds::{Fact, Note, Source};
+use super::rounds::{examine_places, Answer, Asked, Findings, Question, Scope, Wanted};
+use super::rounds::{Fact, Lookup, LookupForm, Note, Source};
 use super::solver::in_parallel;
 use super::{foreign, head_of, measures, prove_ensures, requires_checked_at_runtime, text};
 use crate::ast::{BinOp, UnaryOp, INDEX_VALUE_BINDING};
@@ -71,15 +71,24 @@ pub(crate) enum State {
     Proved,
     /// No way of the function leads to the place.
     NotReached,
+    /// Proved, or never reached, when the invariants of [`Place::relies_on`] are true for the
+    /// values that the function got from somewhere else. Code that the compiler does not see,
+    /// such as a program with this package, can make them false.
+    WithInvariant,
     /// A counter that needs more than 100 years to get there, see [`counters`](super::counters).
     Counter,
     Open,
 }
 
 impl State {
-    /// Nothing can stop the program here, not even after a long time.
-    pub(crate) fn is_proved(self) -> bool {
-        matches!(self, State::Proved | State::NotReached)
+    /// The list says that nothing can stop the program here, not even after a long time. This
+    /// is what a build that checks the proofs compares with the run. It is not enough to leave
+    /// a check out, see [`State::WithInvariant`].
+    pub(crate) fn is_claimed(self) -> bool {
+        matches!(
+            self,
+            State::Proved | State::NotReached | State::WithInvariant
+        )
     }
 }
 
@@ -91,6 +100,8 @@ pub(crate) struct Place {
     pub(crate) detail: &'static str,
     pub(crate) span: Span,
     pub(crate) state: State,
+    /// The structs of [`State::WithInvariant`].
+    pub(crate) relies_on: Vec<String>,
     /// The conditions that are not proved.
     pub(crate) missing: Vec<String>,
     /// What the compiler knows about the values in these conditions.
@@ -180,13 +191,63 @@ struct OpenFunction<'s, 'p> {
     wanted: Wanted,
 }
 
+/// What the walk found out when it counted on the invariants of some structs.
+type Reliant = (BTreeSet<String>, Findings);
+
+/// With more structs than this in one function, a proof names all of them.
+const MAX_STRUCTS_ONE_BY_ONE: usize = 4;
+
+impl Found {
+    fn has_answers(&self, findings: &Findings) -> bool {
+        let mut questions = self.questions.iter();
+        !self.questions.is_empty() && questions.all(|it| findings.answers.to(*it) == Answer::Yes)
+    }
+}
+
 impl<'p> OpenFunction<'_, 'p> {
+    fn examine(&self, scope: &Scope<'p>, counts_on: &BTreeSet<String>) -> Findings {
+        let asked = Asked {
+            wanted: &self.wanted,
+            counts_on,
+        };
+        examine_places(scope, self.func, self.cycle, asked)
+    }
+
+    /// Looks again at the places that `findings` leaves open, with the invariants of the
+    /// structs that the function got from somewhere else. Those that need only one struct
+    /// are first.
+    fn reliant(&self, scope: &Scope<'p>, findings: &Findings) -> Vec<Reliant> {
+        let mut open = self.found.iter().filter(|it| !it.has_answers(findings));
+        let has_open = open.any(|it| !it.is_without_check && !it.questions.is_empty());
+        if findings.met.is_empty() || !has_open {
+            return Vec::new();
+        }
+        let trusted = scope.trusted().iter().map(|it| it.to_string()).collect();
+        let all = self.examine(scope, &trusted);
+        let mut gains = self.found.iter().filter(|it| !it.has_answers(findings));
+        if !gains.any(|it| it.has_answers(&all)) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        if (2..=MAX_STRUCTS_ONE_BY_ONE).contains(&all.met.len()) {
+            for name in &all.met {
+                let one = BTreeSet::from([name.clone()]);
+                let findings = self.examine(scope, &one);
+                found.push((one, findings));
+            }
+        }
+        found.push((all.met.clone(), all));
+        found
+    }
+
     fn answered(&self, scope: &Scope<'p>) -> PlacesOfFunction {
         let func = self.func;
         let findings = match self.found.is_empty() {
             true => None,
-            false => Some(examine_places(scope, func, self.cycle, &self.wanted)),
+            false => Some(self.examine(scope, &BTreeSet::new())),
         };
+        let reliant = findings.as_ref().map(|it| self.reliant(scope, it));
+        let reliant = reliant.unwrap_or_default();
         // Most functions have no open place, or no counter.
         let mut counters = None;
         let is_cut = findings.as_ref().is_some_and(|it| it.is_cut);
@@ -215,11 +276,21 @@ impl<'p> OpenFunction<'_, 'p> {
                     }
                 }
             };
+            let with_invariant = match state {
+                State::Counter | State::Open => {
+                    let mut reliant = reliant.iter();
+                    reliant.find(|(_, findings)| it.has_answers(findings))
+                }
+                _ => None,
+            };
+            let state = with_invariant.map_or(state, |_| State::WithInvariant);
+            let relies_on = with_invariant.map(|(names, _)| names.iter().cloned().collect());
             let mut place = Place {
                 kind: it.kind,
                 detail: it.detail,
                 span: it.span,
                 state,
+                relies_on: relies_on.unwrap_or_default(),
                 missing: Vec::new(),
                 known: Vec::new(),
                 check: it.check.map(|check| (check, it.check_at)),

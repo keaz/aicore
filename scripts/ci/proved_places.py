@@ -1,7 +1,8 @@
 """The list of the places that the compiler proves, for `checks-gate.py` and `packages.py`.
 
 For each function of a program and each kind of place, a list has the numbers of the proved
-places and how many places there are: `1 3 of 4`.
+places and how many places there are: `1 3 of 4`. A proof that counts on the invariant of a
+struct from other code is less, so its number is behind a `+`: `1 3 + 2 of 4`.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 PROVED = ("proved", "not_reached")
+WITH_INVARIANT = "proved_with_invariant"
 
 # The functions of a program, each with its kinds of places: `{"main": {"index": "1 of 2"}}`.
 Functions = dict[str, dict[str, str]]
@@ -18,15 +20,22 @@ Functions = dict[str, dict[str, str]]
 
 class Places(NamedTuple):
     proved: set[int]
+    with_invariant: set[int]
     count: int
 
     @staticmethod
     def read(text: str) -> Places:
         numbers, count = text.split("of")
-        return Places({int(number) for number in numbers.split()}, int(count))
+        proved, _, others = numbers.partition("+")
+        numbers = [{int(number) for number in part.split()} for part in (proved, others)]
+        return Places(*numbers, int(count))
 
     def __str__(self) -> str:
-        return " ".join([*map(str, sorted(self.proved)), "of", str(self.count)])
+        others = ["+", *map(str, sorted(self.with_invariant))] if self.with_invariant else []
+        return " ".join([*map(str, sorted(self.proved)), *others, "of", str(self.count)])
+
+    def claimed(self) -> set[int]:
+        return self.proved | self.with_invariant
 
 
 def functions_of(report: dict) -> Functions:
@@ -35,10 +44,12 @@ def functions_of(report: dict) -> Functions:
         for function in program["functions"]:
             kinds: dict[str, Places] = {}
             for place in function["places"]:
-                places = kinds.get(place["kind"], Places(set(), 0))
-                is_proved = place["answer"] in PROVED
-                numbers = places.proved | ({place["number"]} if is_proved else set())
-                kinds[place["kind"]] = Places(numbers, places.count + 1)
+                places = kinds.get(place["kind"], Places(set(), set(), 0))
+                if place["answer"] in PROVED:
+                    places.proved.add(place["number"])
+                elif place["answer"] == WITH_INVARIANT:
+                    places.with_invariant.add(place["number"])
+                kinds[place["kind"]] = places._replace(count=places.count + 1)
             # Two functions can have one name, such as a method in two `impl` blocks.
             key = function["key"]
             copies = 2
@@ -63,14 +74,19 @@ def compared(name: str, before: Functions, now: Functions) -> tuple[list[str], l
                 continue
             old, places = Places.read(text), Places.read(now[function][kind])
             if old.count != places.count:
-                difference = len(places.proved) - len(old.proved)
+                is_less = len(places.proved) < len(old.proved)
+                is_less |= len(places.claimed()) < len(old.claimed())
                 what = f"{where}: {places} places are proved, and {old} before"
-                (lost if difference < 0 else notes).append(what)
+                (lost if is_less else notes).append(what)
                 continue
-            for number in sorted(old.proved - places.proved):
+            for number in sorted(old.claimed() - places.claimed()):
                 lost.append(f"{where}: number {number} is not proved any more")
+            for number in sorted(old.proved & places.with_invariant):
+                lost.append(f"{where}: the proof of number {number} needs an invariant now")
             for number in sorted(places.proved - old.proved):
                 notes.append(f"{where}: number {number} is proved now")
+            for number in sorted(places.with_invariant - old.claimed()):
+                notes.append(f"{where}: number {number} is proved with an invariant now")
     return lost, notes
 
 
@@ -86,15 +102,16 @@ def report_of(output: str | bytes, code: int) -> Functions | str:
     return functions_of(report)
 
 
-def all_places(programs: dict[str, Functions]) -> tuple[int, int]:
-    """How many places are proved, and how many there are."""
+def all_places(programs: dict[str, Functions]) -> tuple[int, int, int]:
+    """How many places are proved, how many more with an invariant, and how many there are."""
     places = [
         Places.read(text)
         for functions in programs.values()
         for kinds in functions.values()
         for text in kinds.values()
     ]
-    return sum(len(it.proved) for it in places), sum(it.count for it in places)
+    proved = sum(len(it.proved) for it in places)
+    return proved, sum(len(it.with_invariant) for it in places), sum(it.count for it in places)
 
 
 def read_programs(file: Path) -> dict[str, Functions]:

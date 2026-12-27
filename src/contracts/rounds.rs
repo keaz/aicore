@@ -32,6 +32,7 @@ mod lengths;
 mod loops;
 mod places;
 mod results;
+mod trust;
 mod types;
 mod variants;
 
@@ -54,7 +55,8 @@ use crate::ir;
 use crate::loop_clauses::{condition, measure, Measure};
 use crate::totality::{for_each_child, Child, Operation};
 use loops::{Changes, Limit, Term};
-pub(super) use places::{examine_places, Fact, Lookup, LookupForm, Note, Source, Wanted};
+pub(super) use places::{examine_places, Asked, Findings, Wanted};
+pub(super) use places::{Fact, Lookup, LookupForm, Note, Source};
 use places::{Operand, Talk};
 use types::{Arguments, Types};
 
@@ -174,6 +176,8 @@ pub(super) struct Scope<'p> {
     one_value: BTreeMap<&'p str, Option<Allowed>>,
     /// Only a list of all places needs them.
     names: OnceLock<Types<'p>>,
+    /// The same, see [`trust`].
+    trusted: OnceLock<BTreeSet<&'p str>>,
     /// The integer types of the program by the numbers of their nodes, for a list of all
     /// places, which asks for each of them many times.
     kinds: HashMap<ir::NodeId, IntKind, QuickHash>,
@@ -226,6 +230,7 @@ impl<'p> Scope<'p> {
             constants,
             paths: paths.collect(),
             names: OnceLock::new(),
+            trusted: OnceLock::new(),
             kinds: HashMap::default(),
             program,
         }
@@ -315,7 +320,7 @@ fn walked<'p, 'c>(
     func: &'p ir::Function,
     cycle: &'c BTreeSet<ir::SymbolId>,
     operations: &'c BTreeMap<Operation, Option<IntKind>>,
-    wanted: Option<&'c Wanted>,
+    wanted: Option<Asked<'c>>,
 ) -> Walk<'p, 'c> {
     let mut changed = BTreeSet::new();
     changes_in_closures(&func.body, scope, &mut changed);
@@ -650,12 +655,17 @@ impl<'p> Walk<'p, '_> {
         // What is behind a `RefMut` changes without a change of its name.
         match ty.contains("RefMut[") || ty.contains('?') {
             true => Known::Nothing,
-            false => Known::Data(self.atom(Some(ty))),
+            false => {
+                let value = Known::Data(self.atom(Some(ty)));
+                self.rely_on_invariant(way, &value, ty);
+                value
+            }
         }
     }
 
-    /// Any value with the type of `value`. It can come from anywhere, so its invariant is no
-    /// fact, also when the program checked the one of `value`.
+    /// Any value with the type of `value`. It can come from anywhere, so its invariant is a
+    /// fact only when the walk may count on it, also when the program checked the one of
+    /// `value`.
     fn any_like(&mut self, way: &mut Way, value: &Known) -> Known {
         match value {
             Known::Int(_, kind) => self.any_int(way, *kind),

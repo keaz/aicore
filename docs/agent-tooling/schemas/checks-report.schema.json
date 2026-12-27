@@ -262,6 +262,7 @@
       "required": [
         "proved",
         "not_reached",
+        "proved_with_invariant",
         "counter",
         "open"
       ],
@@ -274,6 +275,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "The program never gets there, so the place cannot stop it."
+        },
+        "proved_with_invariant": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Proved, when the invariants of the structs in `relies_on` are true. These places are not in `proved`."
         },
         "counter": {
           "type": "integer",
@@ -359,6 +365,7 @@
           "enum": [
             "proved",
             "not_reached",
+            "proved_with_invariant",
             "counter",
             "open"
           ]
@@ -374,6 +381,13 @@
         "source": {
           "type": "string",
           "description": "The first line of the place in the source."
+        },
+        "relies_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only with the answer `proved_with_invariant`: the structs whose invariants the proof counts on, for values that the function got from other code."
         },
         "missing": {
           "type": "array",

@@ -1306,7 +1306,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 - `--show-checks=all` also lists the places with a proof.
 - Text: some lines for each place, and at the end the numbers for each kind.
-- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `missing` and `known`. The `answer` is `proved`, `not_reached`, `counter` or `open`. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
+- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `relies_on`, `missing` and `known`. The `answer` is `proved`, `not_reached`, `proved_with_invariant`, `counter` or `open`. A place with `proved_with_invariant` has the structs of the proof in `relies_on`, and `counts` keeps it apart from `proved`. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
 - The exit code is `1` when the program has errors (`programs` is `null`). An open place is no error.
 - With `--report-shares`, `--report-ownership`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 

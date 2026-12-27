@@ -47,6 +47,7 @@ pub fn functions(folder: &TempDir) -> Vec<(String, Vec<Value>)> {
 }
 
 /// The names of the functions tell the answers.
+#[allow(dead_code)] // Not each test file has such a program.
 pub fn assert_answers(text: &str) {
     let mut seen = [0, 0];
     let mut wrong = Vec::new();
@@ -73,6 +74,7 @@ pub fn assert_answers(text: &str) {
 
 /// The program prints the same when it checks each proof, and some of its functions panic.
 /// Gives what it prints.
+#[allow(dead_code)] // The same.
 pub fn assert_right_in_a_run(text: &str) -> String {
     let folder = program(text);
     let [normal, checked] = [None, Some("1")].map(|mode| {

@@ -28,6 +28,35 @@ impl Zone {
     }
 }
 
+struct Zones {
+    zone: Zone,
+    other: Option[Zone],
+}
+
+fn zone_of(n: Int) -> Zone {
+    let mut zone = Zone { low: 0, high: 1, tag: n };
+    for i in 0..8 {
+        if i < n {
+            zone.grow();
+            zone.move_low(i);
+        };
+    };
+    zone
+}
+
+fn zones_of(n: Int) -> Vec[Zone] {
+    [zone_of(n), zone_of(7), Zone { low: 7, high: 8, tag: 0 }]
+}
+
+fn width_of(zone: Zone) -> Int {
+    100 / (zone.high - zone.low)
+}
+
+fn width_in(pair: Zones) -> Int {
+    let second = match pair.other { Some(zone) => 100 / zone.high, None => 0 };
+    second + 100 / (pair.zone.high - pair.zone.low)
+}
+
 fn within(n: Int, limit: Int) -> Bool ensures !result || (0 <= n && n < limit) {
     let mut found = false;
     for i in 0..(if limit < 9 { limit } else { 9 }) {
@@ -272,6 +301,8 @@ class Limits:
             f"{name}.tag = b;",
             f"{name}.low = a;",
             f"{name} = Zone {{ low: 1, high: 2, tag: 0 }};",
+            f"{name} = zone_of(b);",
+            f"{name} = {self.zone()};",
         ]
         uses = [
             f"let {self.fresh('x')} = 100 / ({name}.high - {name}.low);",
@@ -293,9 +324,31 @@ class Limits:
             self.lines_at(depth, [line for line in body if line not in ("continue;", "break;")])
         self.write(depth, self.choice.choice(uses))
 
+    def zone(self) -> str:
+        """A struct that this function did not make."""
+        return self.one_of("zone_of(a)", "zones_of(b)[1]", "zones_of(a)[2]", "Some(zone_of(b)).unwrap_or(zone_of(1))")
+
+    def other_struct(self, depth: int) -> None:
+        """A struct from other code: its invariant is true, and nothing more."""
+        name, x = self.fresh("s"), self.fresh("x")
+        self.write(depth, f"let {name} = {self.zone()};")
+        uses = [
+            f"let {x} = 100 / ({name}.high - {name}.low);",
+            f"let {x} = 100 / ({name}.high - {name}.low - 1);",
+            f"let {x} = [1, 2, 3, 4, 5, 6, 7, 8][{name}.low];",
+            f"let {x} = [1, 2, 3, 4, 5, 6, 7, 8][{name}.high];",
+            f"let {x} = [1, 2, 3, 4, 5, 6, 7, 8][{name}.high - 1];",
+            f"let {x} = 100 / {name}.tag;",
+            f"let {x} = width_of({name});",
+            f"let {x} = width_in(Zones {{ zone: {name}, other: Some({self.zone()}) }});",
+        ]
+        self.choice.shuffle(uses)
+        self.write(depth, uses[0])
+        self.lines_at(depth, [f"if {name}.low {self.one_of('<', '==', '>=')} b {{", uses[1], "};"])
+
     def tested_limits(self) -> None:
         self.one_of(
             self.limited_names, self.limited_names, self.limited_list, self.limited_field,
             self.limited_ways, self.limited_result, self.limited_result, self.limited_bits,
-            self.limited_bits, self.limited_struct,
+            self.limited_bits, self.limited_struct, self.other_struct,
         )(1)  # fmt: skip

@@ -200,6 +200,7 @@ STD_AND_CLI_TESTS := \
 	checked_proof_tests \
 	known_length_tests \
 	loop_limit_proof_tests \
+	invariant_proof_tests \
 	contract_condition_proof_tests \
 	testgen_tests \
 	test_time_limit_tests \

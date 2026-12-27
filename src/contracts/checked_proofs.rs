@@ -95,7 +95,7 @@ impl CheckedProofs {
         for found in places_of(program, functions.iter().copied()) {
             let file = files[&found.function];
             for place in found.places {
-                let is_proved = trusts_each || place.state.is_proved();
+                let is_proved = trusts_each || place.state.is_claimed();
                 let to = if is_proved { &mut proved } else { &mut open };
                 match place.check {
                     Some((Check::Measure(callee), _)) => {

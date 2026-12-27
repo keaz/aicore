@@ -165,6 +165,7 @@ def main() -> int:
         for of_kind in counts.values():
             places += sum(of_kind.values())
             proved += of_kind["proved"] + of_kind["not_reached"]
+            proved += of_kind["proved_with_invariant"]
         if not message:
             continue
         with tempfile.TemporaryDirectory(prefix="aic-proofs.") as name:
