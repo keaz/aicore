@@ -4616,6 +4616,18 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        self.gen_expr_by(expr, fctx, |this, fctx| {
+            this.lower_expr_with_expected(expr, expected_ty, fctx)
+        })
+    }
+
+    /// The value of `expr`, whose own code comes from `lower`.
+    pub(super) fn gen_expr_by(
+        &mut self,
+        expr: &ir::Expr,
+        fctx: &mut FnCtx,
+        lower: impl FnOnce(&mut Self, &mut FnCtx) -> Option<Value>,
+    ) -> Option<Value> {
         let inherited_hazard = fctx.mem.operand_hazard;
         fctx.mem.operand_hazard = self.operand_hazard(expr);
         // Only these can end with a part that is in tail position too.
@@ -4650,7 +4662,7 @@ impl<'a> Generator<'a> {
         }
         let value = match refilled {
             Some(refilled) => self.gen_refilled(refilled, fctx),
-            None => self.lower_expr_with_expected(expr, expected_ty, fctx),
+            None => lower(self, fctx),
         };
         if is_call {
             self.call_type_args.pop();

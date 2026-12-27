@@ -1,5 +1,9 @@
 use super::*;
 
+/// The room on the stack for the text of a number, `AIC_RT_NUMBER_ROOM` in the runtime.
+const NUMBER_ROOM: &str = "[40 x i8]";
+const NUMBER_ROOM_BYTES: usize = 40;
+
 impl<'a> Generator<'a> {
     pub(super) fn gen_string_builtin_call(
         &mut self,
@@ -2470,6 +2474,131 @@ impl<'a> Generator<'a> {
         self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
     }
 
+    /// `$template_format(...)`, see `gen_template_text`. The texts of numbers on the
+    /// stack end with it.
+    pub(super) fn gen_template_format_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let used_rooms = fctx.mem.used_number_rooms;
+        let text = self.gen_template_text(args, span, fctx);
+        fctx.mem.used_number_rooms = used_rooms;
+        text
+    }
+
+    /// The text of one `part` of an f-string. A number or `Bool` needs no block for it:
+    /// only the f-string reads this text, and it copies the bytes.
+    fn gen_template_part(&mut self, part: &ir::Expr, fctx: &mut FnCtx) -> Option<Value> {
+        let shown = match &part.kind {
+            ir::ExprKind::Call {
+                callee,
+                args,
+                symbol: None,
+                ..
+            } => match (&callee.kind, args.as_slice()) {
+                (ir::ExprKind::Var(name), [shown]) if name == crate::ast::DISPLAY_BUILTIN => shown,
+                _ => return self.gen_expr_with_expected(part, Some(&LType::String), fctx),
+            },
+            _ => return self.gen_expr_with_expected(part, Some(&LType::String), fctx),
+        };
+        self.gen_expr_by(part, fctx, |this, fctx| {
+            let value = this.gen_expr(shown, fctx)?;
+            if let Some(text) = this.gen_text_without_block(&value, fctx) {
+                return Some(text);
+            }
+            let text = this.gen_display_of(value, part.span, fctx)?;
+            Some(this.temp_value(text, fctx))
+        })
+    }
+
+    /// The text of a number or `Bool`, which nobody owns. `None` for other values. The
+    /// bytes of a number are in a room on the stack, which the f-string has to give back.
+    fn gen_text_without_block(&mut self, value: &Value, fctx: &mut FnCtx) -> Option<Value> {
+        let ty = llvm_type(&value.ty);
+        let repr = value
+            .repr
+            .clone()
+            .unwrap_or_else(|| default_value(&value.ty));
+        if value.ty == LType::Bool {
+            let [yes, no] = ["true", "false"].map(|text| {
+                let text = self.string_literal(text, fctx);
+                coerce_repr(&text, &LType::String)
+            });
+            let text = self.new_temp();
+            let text_ty = llvm_type(&LType::String);
+            fctx.lines.push(format!(
+                "  {text} = select i1 {repr}, {text_ty} {yes}, {text_ty} {no}"
+            ));
+            fctx.mem.literals.insert(text.clone());
+            return Some(Value {
+                ty: LType::String,
+                repr: Some(text),
+            });
+        }
+        let integer_bits = integer_width_bits(&value.ty);
+        let float_bits = float_width_bits(&value.ty);
+        if integer_bits.is_none() && float_bits.is_none() {
+            return None;
+        }
+        let room = self.take_number_room(fctx);
+        let mut start = self.new_temp();
+        fctx.lines.push(format!(
+            "  {start} = getelementptr inbounds {NUMBER_ROOM}, {NUMBER_ROOM}* {room}, i64 0, i64 0"
+        ));
+        let len = self.new_temp();
+        if let Some(bits) = integer_bits {
+            let is_unsigned = is_unsigned_integer_type(&value.ty);
+            let mut wide = repr;
+            if bits != 128 {
+                let extended = self.new_temp();
+                let extend = if is_unsigned { "zext" } else { "sext" };
+                fctx.lines
+                    .push(format!("  {extended} = {extend} {ty} {wide} to i128"));
+                wide = extended;
+            }
+            self.declare_runtime("declare i64 @aic_rt_int_text_to(i128, i64, i8*)");
+            fctx.lines.push(format!(
+                "  {len} = call i64 @aic_rt_int_text_to(i128 {wide}, i64 {}, i8* {start})",
+                i64::from(is_unsigned)
+            ));
+            // The digits are at the end of the room. Not a pointer from the runtime: an
+            // `async` function has to see that the text is in the room, see `async_keep`.
+            let [offset, digits] = [(); 2].map(|()| self.new_temp());
+            fctx.lines.extend([
+                format!("  {offset} = sub i64 {NUMBER_ROOM_BYTES}, {len}"),
+                format!("  {digits} = getelementptr inbounds i8, i8* {start}, i64 {offset}"),
+            ]);
+            start = digits;
+        } else {
+            let mut double = repr;
+            if float_bits == Some(32) {
+                let extended = self.new_temp();
+                fctx.lines
+                    .push(format!("  {extended} = fpext float {double} to double"));
+                double = extended;
+            }
+            self.declare_runtime("declare i64 @aic_rt_float_text_to(double, i64, i8*)");
+            fctx.lines.push(format!(
+                "  {len} = call i64 @aic_rt_float_text_to(double {double}, i64 {}, i8* {start})",
+                i64::from(float_bits == Some(32))
+            ));
+        }
+        Some(self.build_string_value(&start, &len, &len, fctx))
+    }
+
+    /// The next free room for the text of a number.
+    fn take_number_room(&mut self, fctx: &mut FnCtx) -> String {
+        let index = fctx.mem.used_number_rooms;
+        fctx.mem.used_number_rooms += 1;
+        if index == fctx.mem.number_rooms.len() {
+            let room = self.alloc_entry_slot_llvm(NUMBER_ROOM, fctx);
+            fctx.mem.number_rooms.push(room);
+        }
+        fctx.mem.number_rooms[index].clone()
+    }
+
     /// `$template_format(template, arg0, arg1, ...)`, the lowering of an
     /// interpolated template literal (`f"a {x}"`, see
     /// `src/template_lowering.rs`). The checker has already wrapped every
@@ -2477,7 +2606,7 @@ impl<'a> Generator<'a> {
     /// `String`. The arguments go to `aic_rt_string_format` as a stack array
     /// of strings, so this needs no std declaration (`Vec`, `format`) and an
     /// f-string builds whatever the file imports (#507).
-    pub(super) fn gen_template_format_call(
+    fn gen_template_text(
         &mut self,
         args: &[ir::Expr],
         span: crate::span::Span,
@@ -2493,9 +2622,15 @@ impl<'a> Generator<'a> {
             return None;
         };
         let template = self.gen_expr(template_expr, fctx)?;
+        // `f"{n}"` keeps the block that the text of `n` gets.
+        let is_only_part =
+            matches!(&template_expr.kind, ir::ExprKind::String(text) if text == "{0}");
         let mut values = Vec::with_capacity(parts.len());
         for part in parts {
-            let value = self.gen_expr_with_expected(part, Some(&LType::String), fctx)?;
+            let value = match is_only_part {
+                true => self.gen_expr_with_expected(part, Some(&LType::String), fctx)?,
+                false => self.gen_template_part(part, fctx)?,
+            };
             if value.ty != LType::String {
                 self.diagnostics.push(Diagnostic::error(
                     "E5011",

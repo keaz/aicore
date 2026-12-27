@@ -265,6 +265,12 @@ pub(super) struct MemCtx {
     pub(super) list_len: Option<usize>,
     /// The slots of the hidden owners of the values of `let (a, b) = value;`.
     pub(super) destructured: BTreeSet<String>,
+    /// The places on the stack for the texts of numbers in f-strings. An f-string takes
+    /// the next free ones and gives them back when its text is complete, so all f-strings
+    /// of a function share as many as one of them needs.
+    pub(super) number_rooms: Vec<String>,
+    /// How many of `number_rooms` have a text that is still needed.
+    pub(super) used_number_rooms: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

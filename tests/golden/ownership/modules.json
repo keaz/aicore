@@ -190,7 +190,6 @@
           "possible": [
             "allocate",
             "copy",
-            "release",
             "free"
           ],
           "share_count": 0,

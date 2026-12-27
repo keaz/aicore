@@ -150,6 +150,21 @@ static size_t old_string_format_into(
     return total;
 }
 
+/* The room for a number in an f-string, between bytes that nobody may change. */
+typedef struct { char before[8]; char bytes[AIC_RT_NUMBER_ROOM]; char behind[8]; } TestRoom;
+
+static TestRoom test_room(void) {
+    TestRoom room;
+    memset(&room, '#', sizeof(room));
+    return room;
+}
+
+static void test_room_edges(const TestRoom* room, TestText expected) {
+    if (memcmp(room->before, "########", 8) != 0 || memcmp(room->behind, "########", 8) != 0) {
+        test_fail("a number outside of its room", expected);
+    }
+}
+
 static void test_one_int(__int128 value) {
     for (int64_t is_unsigned = 0; is_unsigned < 2; ++is_unsigned) {
         char old[48];
@@ -163,6 +178,13 @@ static void test_one_int(__int128 value) {
             test_fail("the text of an integer", expected);
         }
         free(text);
+        TestRoom room = test_room();
+        len = aic_rt_int_text_to(value, is_unsigned, room.bytes);
+        if ((size_t)len != old_len
+            || memcmp(room.bytes + AIC_RT_NUMBER_ROOM - len, old, old_len) != 0) {
+            test_fail("the text of an integer in a room", expected);
+        }
+        test_room_edges(&room, expected);
         AicRtText built = { NULL, 0, 0 };
         aic_rt_text_add_int(&built, value, is_unsigned);
         if ((size_t)built.len != old_len || memcmp(built.data, old, old_len) != 0) {
@@ -193,6 +215,13 @@ static void test_one_float(double value) {
             test_fail("the text of a float", (TestText) { old, old_len });
         }
         free(text);
+        TestRoom room = test_room();
+        len = aic_rt_float_text_to(shown, is_single, room.bytes);
+        /* The sign, 17 digits, the point and `e-308`. */
+        if ((size_t)len != old_len || len > 24 || memcmp(room.bytes, old, old_len) != 0) {
+            test_fail("the text of a float in a room", (TestText) { old, old_len });
+        }
+        test_room_edges(&room, (TestText) { old, old_len });
     }
 }
 

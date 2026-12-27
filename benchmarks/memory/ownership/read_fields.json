@@ -43,8 +43,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "name:i#1",
-                  "at": {"file": "read_fields.aic", "line": 27, "column": 54},
+                  "site": "template#1",
+                  "at": {"file": "read_fields.aic", "line": 27, "column": 46},
                   "in_loop": true
                 }
               ]
@@ -73,8 +73,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "name:i#1",
-                  "at": {"file": "read_fields.aic", "line": 27, "column": 54},
+                  "site": "template#1",
+                  "at": {"file": "read_fields.aic", "line": 27, "column": 46},
                   "in_loop": true
                 }
               ]
@@ -93,8 +93,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "name:i#1",
-                  "at": {"file": "read_fields.aic", "line": 27, "column": 54},
+                  "site": "template#1",
+                  "at": {"file": "read_fields.aic", "line": 27, "column": 46},
                   "in_loop": true
                 }
               ]
@@ -181,14 +181,6 @@
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
             },
             {
-              "key": "name:i#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 27, "column": 54, "end_line": 27, "end_column": 55},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
               "key": "list#1",
               "kind": "operation",
               "origin": "source",
@@ -214,28 +206,12 @@
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
             },
             {
-              "key": "name:i#2",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 27, "column": 70, "end_line": 27, "end_column": 71},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
               "key": "template#3",
               "kind": "operation",
               "origin": "source",
               "span": {"line": 27, "column": 75, "end_line": 27, "end_column": 82},
               "in_loop": true,
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "name:i#3",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 27, "column": 79, "end_line": 27, "end_column": 80},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             },
             {
               "key": "call:count#1",

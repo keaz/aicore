@@ -210,8 +210,8 @@
               "steps": [
                 {
                   "function": "make_row",
-                  "site": "name:i#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 31},
+                  "site": "template#1",
+                  "at": {"file": "structs.aic", "line": 14, "column": 24},
                   "in_loop": false
                 }
               ]
@@ -230,8 +230,8 @@
               "steps": [
                 {
                   "function": "make_row",
-                  "site": "name:i#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 31},
+                  "site": "template#1",
+                  "at": {"file": "structs.aic", "line": 14, "column": 24},
                   "in_loop": false
                 }
               ]
@@ -250,8 +250,8 @@
               "steps": [
                 {
                   "function": "make_row",
-                  "site": "name:i#1",
-                  "at": {"file": "structs.aic", "line": 14, "column": 31},
+                  "site": "template#1",
+                  "at": {"file": "structs.aic", "line": 14, "column": 24},
                   "in_loop": false
                 }
               ]
@@ -298,14 +298,6 @@
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
             },
             {
-              "key": "name:i#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 14, "column": 31, "end_line": 14, "end_column": 32},
-              "in_loop": false,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
               "key": "list#1",
               "kind": "operation",
               "origin": "source",
@@ -329,22 +321,6 @@
               "span": {"line": 14, "column": 43, "end_line": 14, "end_column": 53},
               "in_loop": false,
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "name:i#2",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 14, "column": 50, "end_line": 14, "end_column": 51},
-              "in_loop": false,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "scope_end#1",
-              "kind": "operation",
-              "origin": "scope_end",
-              "span": {"line": 15, "column": 1, "end_line": 15, "end_column": 2},
-              "in_loop": false,
-              "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
           "shares": [],

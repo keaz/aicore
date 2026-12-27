@@ -18,12 +18,8 @@ twice (aic_fn_twice_SString)
 main (aic_main)
   in all: allocate, reallocate, copy, detach, retain, release, free, check_unique
   9:28 move of 'name'
-  8:5 source
-    release?, free?
   8:16 source
     allocate?, copy?, free?
-  8:20 source
-    allocate, copy?, free?
   9:5 source
     calls twice: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?
     calls vec_len: nothing

@@ -1307,3 +1307,65 @@ fn main() -> Int {{
     }
     assert_eq!(before.stdout(), "23999994000000\n4000000\n");
 }
+
+/// #658: the text of a number or `Bool` in an f-string has no block of its own.
+#[test]
+fn a_number_in_an_f_string_asks_for_no_block() {
+    let one_block = |bytes: usize, copied: usize, copies: usize| {
+        format!(
+            "allocate.bytes={bytes} allocate.count=1 copy.bytes={copied} copy.count={copies} \
+             free.count=1 release.last=1 release.local=1"
+        )
+    };
+    check(
+        r#"fn main() -> Int { let n = 7; let t = f"n {n}"; t.len() - 3 }"#,
+        &one_block(4, 1, 1),
+    );
+    check(
+        r#"fn main() -> Int { let t = f"{1}{2u8}{3i128}{true}{1.5}{false}"; t.len() - 15 }"#,
+        &one_block(16, 16, 7),
+    );
+    // The text that is there already grows as before.
+    check(
+        r#"fn main() -> Int {
+             let mut t = "ab";
+             for i in 0..4 { t = f"{t}{i}"; };
+             t.len() - 6
+         }"#,
+        "allocate.bytes=20 allocate.count=2 check_unique.count=4 check_unique.unique=3 \
+         copy.bytes=9 copy.count=6 free.count=2 release.last=2 release.local=2 \
+         static_data.release=1",
+    );
+}
+
+/// An f-string that is only one number has one block, the same as before #658.
+#[test]
+fn an_f_string_that_is_one_number_keeps_its_block() {
+    check(
+        r#"fn main() -> Int {
+             let mut n = 0;
+             for i in 0..10 { let t = f"{i}"; n += t.len(); };
+             n - 10
+         }"#,
+        "allocate.bytes=20 allocate.count=10 copy.bytes=10 copy.count=10 free.count=10 \
+         release.last=10 release.local=10",
+    );
+    check(
+        r#"fn main() -> Int { let t = f"{true}"; let u = f"{1.5}"; t.len() + u.len() - 7 }"#,
+        "allocate.bytes=9 allocate.count=2 copy.bytes=8 copy.count=3 free.count=2 \
+         release.last=2 release.local=2",
+    );
+}
+
+/// The text from a `display` method belongs to the f-string, also when it shows a number.
+#[test]
+fn the_text_of_a_type_of_the_program_keeps_its_block() {
+    check(
+        r#"import std.traits;
+         struct Id { n: Int }
+         impl Display[Id] { fn display(self: Id) -> String { f"id {self.n}" } }
+         fn main() -> Int { let t = f"{Id { n: 1 }}{2}"; t.len() - 5 }"#,
+        "allocate.bytes=21 allocate.count=2 check_unique.count=1 check_unique.unique=1 \
+         copy.bytes=6 copy.count=3 free.count=2 release.last=2 release.local=2",
+    );
+}

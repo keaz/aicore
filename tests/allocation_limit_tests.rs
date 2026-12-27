@@ -186,7 +186,7 @@ fn e_error() -> Result[Int, String] {{ Err(f\"no {{numbers(10).len()}}\") }}
             ("b_both", false, "assert_eq failed", Some(80)),
             ("c_stack", false, "stack overflow", None),
             ("d_time", false, "did not end within 3s", None),
-            ("e_error", false, "no 10", Some(89)),
+            ("e_error", false, "no 10", Some(86)),
             (
                 "f_not_built",
                 false,
@@ -328,7 +328,7 @@ fn d_text() -> () effects {{ panic }} {{ assert_eq(string.join(\"a,b,c\".split(\
         .iter()
         .map(|it| it["requested_bytes"].clone())
         .collect();
-    assert_eq!(bytes, [42, 16368, 25708, 90]);
+    assert_eq!(bytes, [40, 16363, 25018, 90]);
     for args in [&[][..], &["-O2"], &["--release"]] {
         assert_eq!(allocations(args), expected, "{args:?}");
     }

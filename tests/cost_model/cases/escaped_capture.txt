@@ -9,12 +9,8 @@ closure (__aic_closure_)
 main (aic_main)
   in all: allocate, copy, retain, release, free
   11:25 share of 'name' (read_again): retain? at 11:17
-  10:5 source
-    release?, free?
   10:16 source
     allocate?, copy?, free?
-  10:20 source
-    allocate, copy?, free?
   11:17 source
     retain?
     calls greeter: allocate?

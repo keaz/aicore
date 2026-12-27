@@ -29,8 +29,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "operator:add#2",
-                  "at": {"file": "text.aic", "line": 10, "column": 26},
+                  "site": "template#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 23},
                   "in_loop": true
                 }
               ]
@@ -39,8 +39,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "site": "operator:add#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -49,8 +49,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "operator:add#2",
-                  "at": {"file": "text.aic", "line": 10, "column": 26},
+                  "site": "template#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 23},
                   "in_loop": true
                 }
               ]
@@ -59,8 +59,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "site": "operator:add#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -69,8 +69,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "operator:add#2",
-                  "at": {"file": "text.aic", "line": 10, "column": 26},
+                  "site": "template#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 23},
                   "in_loop": true
                 }
               ]
@@ -79,8 +79,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "site": "operator:add#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -89,8 +89,8 @@
               "steps": [
                 {
                   "function": "line",
-                  "site": "template#1",
-                  "at": {"file": "text.aic", "line": 10, "column": 23},
+                  "site": "operator:add#1",
+                  "at": {"file": "text.aic", "line": 10, "column": 16},
                   "in_loop": true
                 }
               ]
@@ -128,23 +128,7 @@
               "origin": "source",
               "span": {"line": 10, "column": 23, "end_line": 10, "end_column": 34},
               "in_loop": true,
-              "operations": {
-                "allocate": "sometimes",
-                "check_unique": "sometimes",
-                "copy": "sometimes",
-                "detach": "sometimes",
-                "free": "sometimes",
-                "reallocate": "sometimes",
-                "release": "sometimes"
-              }
-            },
-            {
-              "key": "operator:add#2",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 10, "column": 26, "end_line": 10, "end_column": 31},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
+              "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
             }
           ],
           "shares": [],

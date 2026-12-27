@@ -408,14 +408,6 @@
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
             },
             {
-              "key": "literal#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 18, "column": 49, "end_line": 18, "end_column": 50},
-              "in_loop": false,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
               "key": "return#1",
               "kind": "operation",
               "origin": "source",
@@ -507,14 +499,6 @@
               "unknown": ["library"]
             },
             {
-              "key": "let:_#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 38, "column": 13, "end_line": 38, "end_column": 57},
-              "in_loop": true,
-              "operations": {"free": "sometimes", "release": "sometimes"}
-            },
-            {
               "key": "call:send#1",
               "kind": "call",
               "origin": "source",
@@ -548,14 +532,6 @@
               "span": {"line": 38, "column": 35, "end_line": 38, "end_column": 49},
               "in_loop": true,
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "name:i#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 38, "column": 46, "end_line": 38, "end_column": 47},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             },
             {
               "key": "assign:total#1",

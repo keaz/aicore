@@ -608,6 +608,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
         "@aic_rt_box_alloc(",
         "@aic_rt_heap_alloc(",
         "@aic_rt_string_concat(",
+        "@aic_rt_string_format(",
         "@aic_rt_vec_of(",
         "@aic_rt_vec_push_counted(",
     ];

@@ -4,8 +4,6 @@ checked (aic_checked)
   in all: allocate, copy, free
   9:15 source
     allocate?, copy?, free?
-  9:29 source
-    allocate, copy?, free?
   11:5 source
     calls next: nothing
 main (aic_main)

@@ -29,8 +29,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "literal#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 24},
+                  "site": "template#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -49,8 +49,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "literal#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 24},
+                  "site": "template#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -59,8 +59,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "literal#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 24},
+                  "site": "template#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 16},
                   "in_loop": false
                 }
               ]
@@ -69,8 +69,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "let:text#1",
-                  "at": {"file": "pass_string.aic", "line": 11, "column": 5},
+                  "site": "scope_end#1",
+                  "at": {"file": "pass_string.aic", "line": 20, "column": 1},
                   "in_loop": false
                 }
               ]
@@ -94,28 +94,12 @@
           ],
           "sites": [
             {
-              "key": "let:text#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 11, "column": 5, "end_line": 11, "end_column": 28},
-              "in_loop": false,
-              "operations": {"free": "sometimes", "release": "sometimes"}
-            },
-            {
               "key": "template#1",
               "kind": "operation",
               "origin": "source",
               "span": {"line": 11, "column": 16, "end_line": 11, "end_column": 27},
               "in_loop": false,
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "literal#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 11, "column": 24, "end_line": 11, "end_column": 25},
-              "in_loop": false,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             },
             {
               "key": "call:small#1",

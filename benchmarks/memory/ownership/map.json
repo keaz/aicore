@@ -59,8 +59,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "operator:mod#1",
-                  "at": {"file": "map.aic", "line": 11, "column": 28},
+                  "site": "template#1",
+                  "at": {"file": "map.aic", "line": 11, "column": 20},
                   "in_loop": true
                 }
               ]
@@ -89,8 +89,8 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "let:word#1",
-                  "at": {"file": "map.aic", "line": 11, "column": 9},
+                  "site": "call:map.insert#1",
+                  "at": {"file": "map.aic", "line": 16, "column": 17},
                   "in_loop": true
                 }
               ]
@@ -147,28 +147,12 @@
               "unknown": ["library"]
             },
             {
-              "key": "let:word#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 11, "column": 9, "end_line": 11, "end_column": 38},
-              "in_loop": true,
-              "operations": {"free": "sometimes", "release": "sometimes"}
-            },
-            {
               "key": "template#1",
               "kind": "operation",
               "origin": "source",
               "span": {"line": 11, "column": 20, "end_line": 11, "end_column": 37},
               "in_loop": true,
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "operator:mod#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 11, "column": 28, "end_line": 11, "end_column": 35},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             },
             {
               "key": "call:map.get#1",
@@ -233,14 +217,6 @@
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
             },
             {
-              "key": "name:round#1",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 20, "column": 44, "end_line": 20, "end_column": 49},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
               "key": "assign:words#3",
               "kind": "operation",
               "origin": "source",
@@ -263,14 +239,6 @@
               "span": {"line": 21, "column": 35, "end_line": 21, "end_column": 50},
               "in_loop": true,
               "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
-            },
-            {
-              "key": "name:round#2",
-              "kind": "operation",
-              "origin": "source",
-              "span": {"line": 21, "column": 43, "end_line": 21, "end_column": 48},
-              "in_loop": true,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             },
             {
               "key": "call:map.entries#1",

@@ -3452,6 +3452,36 @@ fn main() -> Int { 0 }
     assert!(!block.contains("@aic_rt_vec_of"), "{block}");
 }
 
+/// #658: all f-strings of a function share the rooms for the texts of numbers, and the
+/// rooms are in the entry block. So neither a loop nor many f-strings need more stack.
+#[test]
+fn f_strings_share_the_rooms_for_their_numbers() {
+    let src = r#"
+fn many(n: Int) -> String {
+    let mut t = f"{n} {n + 1}";
+    for i in 0..n {
+        t = f"{t}{i}/{f"<{i}{i * 2}>"}{i + 1}";
+        if i == 3 { return f"{i}{t}{n}"; };
+    };
+    f"{n}{t}{f"{n}"}{n > 1} {n}"
+}
+fn alone(n: Int) -> String { f"{n}" }
+fn truth(b: Bool) -> String { f"is {b}" }
+fn main() -> Int { 0 }
+"#;
+    let llvm = emit_checked(src);
+    let many = find_define_block(&llvm, "@aic_many(");
+    // The number `i`, and the two of the f-string between it and the last one.
+    assert_eq!(many.matches("alloca [40 x i8]").count(), 3, "{many}");
+    let entry_end = many.find("\n  br ").expect("a loop has blocks");
+    let last_room = many.rfind("alloca [40 x i8]").expect("a room");
+    assert!(last_room < entry_end, "{many}");
+    for name in ["@aic_alone(", "@aic_truth("] {
+        let block = find_define_block(&llvm, name);
+        assert!(!block.contains("[40 x i8]"), "{block}");
+    }
+}
+
 #[test]
 fn let_whose_initializer_fails_silently_reports_e5038_at_the_let() {
     // Without `std.vec` loaded, `aic_vec_of_intrinsic` cannot name its

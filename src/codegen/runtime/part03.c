@@ -303,6 +303,24 @@ void aic_rt_string_i128_to_string(__int128 value, int64_t is_unsigned, char** ou
     aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(text, len), len);
 }
 
+/* The room on the stack for the text of a number in an f-string. The compiler has the
+ * same number in `NUMBER_ROOM`. */
+#define AIC_RT_NUMBER_ROOM 40
+_Static_assert(AIC_RT_NUMBER_ROOM >= AIC_RT_FLOAT_TEXT_MAX, "a float has to fit");
+/* AIC_RT_INT_TEXT_MAX has one more byte, for the end of a line. */
+_Static_assert(AIC_RT_NUMBER_ROOM == AIC_RT_INT_TEXT_MAX - 1, "an integer has to fit");
+
+/* Writes the text of an integer to the end of `room` and returns its length. */
+int64_t aic_rt_int_text_to(__int128 value, int64_t is_unsigned, char* room) {
+    char* end = room + AIC_RT_NUMBER_ROOM;
+    return (int64_t)(end - aic_rt_int_text(value, is_unsigned != 0, end));
+}
+
+/* Writes the text of a float to the start of `room` and returns its length. */
+int64_t aic_rt_float_text_to(double value, int64_t is_single, char* room) {
+    return (int64_t)aic_rt_float_text(value, is_single != 0, room);
+}
+
 void aic_rt_string_from_char(int32_t code, char** out_ptr, int64_t* out_len) {
     char buffer[4];
     size_t n = 0;
