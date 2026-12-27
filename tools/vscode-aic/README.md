@@ -50,6 +50,8 @@ aic lsp
 
 ```bash
 cd tools/vscode-aic
+npm ci
+npm run build
 npx -y @vscode/vsce package
 code --install-extension aic-language-tools-*.vsix
 ```
@@ -133,11 +135,14 @@ Runtime behavior:
 
 ## Packaging
 
-Package without `--no-dependencies`, otherwise runtime modules (including
-`vscode-languageclient`) are excluded from the VSIX and activation fails.
+The extension needs `vscode-languageclient` when it runs. So package without
+`--no-dependencies`, and never put `node_modules/` into `.vscodeignore`. Otherwise the VSIX
+installs, but the language server does not start.
 
 ```bash
 cd tools/vscode-aic
+npm ci
+npm run build
 npx -y @vscode/vsce package
 ```
 

@@ -15,6 +15,7 @@ All notable changes to the AICore VS Code extension are documented in this file.
 ### Fixed
 
 - The settings `aic.inlayHints.*` reach the language server. Before, they had no effect.
+- The package has the modules that the extension needs. Before, the language server did not start after an install from the file.
 
 ## [0.1.3] - 2026-03-01
 

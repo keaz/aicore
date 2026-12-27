@@ -1,7 +1,12 @@
+# Leave `node_modules/` out of this list: the extension needs `vscode-languageclient` when it
+# runs. `vsce` packs only `dependencies` and what they need, and no `devDependencies`.
+.github/
+.gitignore
+.vscode/
+.vscode-test/
 src/
+dist/test/
 *.vsix
 **/*.map
-.gitignore
-.github/
+pnpm-lock.yaml
 tsconfig.json
-node_modules/

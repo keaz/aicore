@@ -1626,14 +1626,24 @@ fn vscode_marketplace_metadata_docs_and_publish_workflow_are_wired() {
     let ignore_path = vscode_extension_ignore_path();
     let ignore_raw = fs::read_to_string(&ignore_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", ignore_path.display()));
-    for marker in ["src/", "node_modules/", "*.vsix"] {
+    let ignored: Vec<_> = ignore_raw.lines().map(str::trim).collect();
+    for marker in ["src/", "dist/test/", "*.vsix"] {
         assert!(
-            ignore_raw.contains(marker),
+            ignored.contains(&marker),
             "{} must exclude {}",
             ignore_path.display(),
             marker
         );
     }
+    // The extension loads `vscode-languageclient` when it starts. Without it, the package
+    // installs and then does nothing.
+    let excludes_modules = |line: &&str| !line.starts_with('#') && line.contains("node_modules");
+    assert_eq!(
+        ignored.iter().copied().find(excludes_modules),
+        None,
+        "{} must keep the modules that the extension needs",
+        ignore_path.display()
+    );
 
     let changelog_path = vscode_extension_changelog_path();
     let changelog = fs::read_to_string(&changelog_path)
