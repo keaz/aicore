@@ -185,6 +185,8 @@ impl Shop {
         let output = Command::new("git")
             .args(user)
             .args(["-c", "commit.gpgsign=false"])
+            // A commit can start `git maintenance`, which changes files of `.git` later.
+            .args(["-c", "maintenance.auto=false"])
             .args(args)
             .current_dir(self.root())
             .output()
