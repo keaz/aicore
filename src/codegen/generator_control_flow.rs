@@ -1544,6 +1544,17 @@ impl<'a> Generator<'a> {
             return None;
         }
 
+        let cond_repr = cond.repr.unwrap_or_else(|| "0".to_string());
+        if !is_tail
+            && !fctx.terminated
+            && self.gen_conditional_step(&cond_repr, then_block, else_block, fctx)
+        {
+            return Some(Value {
+                ty: LType::Unit,
+                repr: None,
+            });
+        }
+
         let then_label = self.new_label("if_then");
         let else_label = self.new_label("if_else");
         let cont_label = self.new_label("if_cont");
@@ -1552,7 +1563,6 @@ impl<'a> Generator<'a> {
         let mut result_slot: Option<String> = None;
         let mut branches = self.open_branches(node, fctx);
 
-        let cond_repr = cond.repr.unwrap_or_else(|| "0".to_string());
         fctx.lines.push(format!(
             "  br i1 {}, label %{}, label %{}",
             cond_repr, then_label, else_label

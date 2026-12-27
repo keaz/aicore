@@ -8,6 +8,8 @@
 //!   lower to `llvm.{s,u}{add,sub,mul}.with.overflow` and a branch to the
 //!   panic; the check is skipped when `overflow_facts` proves the result
 //!   fits. (`/` traps on `MIN / -1` in `emit_integer_division_guards`.)
+//! - `if cond { n += 1 }` with a check adds 1 or 0 and has no branch on `cond`
+//!   (`gen_conditional_step`).
 //! - `<<`, `>>` and `>>>` panic when the amount is negative or not smaller than the bit
 //!   width, with `shift_out_of_range{op:<op>,type:<T>}: <T> shift amount is not in 0..<bits>`.
 //!   The check is skipped in the same way.
@@ -17,6 +19,7 @@
 //! - `saturating_add/sub/mul/neg` clamp to the type's bounds
 //!   (`llvm.{s,u}{add,sub}.sat` for `+` and `-`).
 
+use super::divisor_facts::plain_int_literal;
 use super::overflow_facts::{self, Range};
 use super::*;
 
@@ -29,6 +32,61 @@ pub(super) enum ArithOp {
     Div,
     Rem,
     Neg,
+}
+
+/// The parts of `if cond { target += amount }`, where `amount` is a literal.
+struct ConditionalStep<'a> {
+    target: &'a str,
+    op: BinOp,
+    amount: &'a ir::Expr,
+    /// The operation, for the text of the panic.
+    span: crate::span::Span,
+    /// The start of the statement.
+    place: usize,
+}
+
+impl<'a> ConditionalStep<'a> {
+    /// `None` when the block does anything else, or when there is an `else` with code.
+    fn of(then_block: &'a ir::Block, else_block: &ir::Block) -> Option<Self> {
+        let has_no_value = |block: &ir::Block| {
+            let tail = block.tail.as_ref();
+            tail.is_none_or(|tail| matches!(tail.kind, ir::ExprKind::Unit))
+        };
+        let [ir::Stmt::Assign {
+            target,
+            path,
+            op,
+            expr,
+            span,
+        }] = then_block.stmts.as_slice()
+        else {
+            return None;
+        };
+        let is_step = path.is_empty()
+            && else_block.stmts.is_empty()
+            && has_no_value(then_block)
+            && has_no_value(else_block);
+        if !is_step {
+            return None;
+        }
+        let (op, amount, operation) = match (op, &expr.kind) {
+            (Some(op), _) => (*op, expr, *span),
+            // `n = n + 1`
+            (None, ir::ExprKind::Binary { op, lhs, rhs }) => {
+                let is_target = matches!(&lhs.kind, ir::ExprKind::Var(name) if name == target);
+                is_target.then_some((*op, rhs.as_ref(), expr.span))?
+            }
+            _ => return None,
+        };
+        let is_counted = matches!(op, BinOp::Add | BinOp::Sub);
+        (is_counted && plain_int_literal(amount).is_some()).then_some(ConditionalStep {
+            target,
+            op,
+            amount,
+            span: operation,
+            place: span.start,
+        })
+    }
 }
 
 impl ArithOp {
@@ -202,6 +260,57 @@ impl<'a> Generator<'a> {
         let lookup = |place: &ir::Expr| self.place_range(place, fctx);
         let range = overflow_facts::expr_range(operand, ty_range, &lookup);
         overflow_facts::proves_negation(range, ty_range)
+    }
+
+    /// `if cond { n += 1 }`, when the addition needs its check: adds 1 or 0 without a branch.
+    /// LLVM does this itself for an addition without a check, but not across the branch of the
+    /// check. The processor cannot guess a branch on data, so it loses time at each wrong guess.
+    ///
+    /// `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out
+    /// of the block: a larger expression can cost more than the branch. Returns `false` for
+    /// every other block, and for code that a debugger looks at, which shows each line that
+    /// runs.
+    pub(super) fn gen_conditional_step(
+        &mut self,
+        cond: &str,
+        then_block: &ir::Block,
+        else_block: &ir::Block,
+        fctx: &mut FnCtx,
+    ) -> bool {
+        let Some(step) = ConditionalStep::of(then_block, else_block) else {
+            return false;
+        };
+        if self.debug.as_ref().is_some_and(|debug| debug.has_variables) {
+            return false;
+        }
+        let Some(local) = find_local(&fctx.vars, step.target) else {
+            return false;
+        };
+        let lhs = OverflowOperand::Local(step.target);
+        if int_shape(&local.ty).is_none()
+            || self.arith_overflow_proven(step.op, lhs, step.amount, &local.ty, fctx)
+        {
+            return false;
+        }
+        let outer = self.note_place(step.place, fctx);
+        let current = self.read_place(&local, &[], fctx);
+        let amount = self.gen_expr_with_expected(step.amount, Some(&local.ty), fctx);
+        if let (Some(current), Some(mut amount)) = (current, amount) {
+            let ty = llvm_type(&amount.ty);
+            let literal = amount.repr.unwrap_or_else(|| "0".to_string());
+            let chosen = self.new_temp();
+            fctx.lines.push(format!(
+                "  {chosen} = select i1 {cond}, {ty} {literal}, {ty} 0"
+            ));
+            amount.repr = Some(chosen);
+            let unknown = DivisorFact::Unknown;
+            let sum = self.gen_binary(step.op, current, amount, unknown, false, fctx, step.span);
+            if let Some(sum) = sum {
+                self.assign_local(&local, &sum, fctx);
+            }
+        }
+        fctx.set_place(outer);
+        true
     }
 
     /// Emits `llvm.<s|u><op>.with.overflow` and returns the wrapped result

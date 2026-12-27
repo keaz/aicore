@@ -14502,6 +14502,34 @@ impl BuiltProgram {
     }
 }
 
+/// `if by { count += 1 }` adds 0 when `by` is false, so the largest number stays and does not
+/// panic. When it panics, the text names the statement.
+#[test]
+fn exec_a_conditional_step_overflows_only_when_it_runs() {
+    let src = r#"
+import std.io;
+fn grow(n: UInt8, by: Bool) -> UInt8 {
+    let mut count = n;
+    if by { count += 1; };
+    if by { count = count + 0; };
+    count
+}
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{grow(255, false)} {grow(254, true)}");
+    let mut low = 0u8;
+    if low > 0 { low -= 1; };
+    println_str(f"{low}");
+    println_str(f"{grow(255, true)}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert_eq!(stdout, "255 255\n0\n");
+    let message = "main.aic:5:13: integer_overflow{op:add,type:UInt8}: UInt8 addition overflows";
+    assert!(stderr.contains(message), "stderr={stderr}");
+}
+
 #[test]
 fn exec_integer_overflow_traps_for_every_width_and_operator() {
     let mut types: Vec<(&str, Option<u32>)> = DIVISION_SIGNED_TYPES

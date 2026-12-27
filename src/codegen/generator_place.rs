@@ -594,7 +594,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Current value of the place `local.path`.
-    fn read_place(
+    pub(super) fn read_place(
         &mut self,
         local: &Local,
         path: &[ir::PlaceProjection],

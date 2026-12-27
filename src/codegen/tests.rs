@@ -3073,6 +3073,52 @@ fn main() -> Int { 0 }
     assert!(var.contains("@llvm.ssub.with.overflow.i8(i8 0, "), "{var}");
 }
 
+/// `if cond { n += 1 }` has no branch on `cond`: the overflow check would keep it in the code.
+#[test]
+fn a_literal_in_a_condition_is_added_without_a_branch() {
+    let src = r#"
+import std.vec;
+
+fn compound(by: Bool, start: Int) -> Int { let mut n = start; if by { n += 1; }; n }
+fn plain(by: Bool, start: Int) -> Int { let mut n = start; if by { n = n - 2; }; n }
+fn small(by: Bool, start: UInt8) -> UInt8 { let mut n = start; if by { n += 1; }; n }
+fn computed(by: Bool, start: Int) -> Int { let mut n = start; if by { n += start; }; n }
+fn both(by: Bool, start: Int) -> Int { let mut n = start; if by { n += 1; } else { n = 5; }; n }
+fn more(by: Bool, start: Int) -> Int { let mut n = start; if by { n += 1; n += 2; }; n }
+fn element(by: Bool, start: Int) -> Int { let mut n = [start]; if by { n[0] += 1; }; n[0] }
+fn float(by: Bool, start: Float) -> Float { let mut n = start; if by { n = n - 2.0; }; n }
+fn other(by: Bool, start: Int) -> Int { let mut n = start; if by { n = start + 1; }; n }
+fn main() -> Int { 0 }
+"#;
+    let llvm = emit_checked(src);
+    for (name, step) in [
+        ("aic_compound", Some("i64 1, i64 0")),
+        ("aic_plain", Some("i64 2, i64 0")),
+        ("aic_small", Some("i8 1, i8 0")),
+        ("aic_computed", None),
+        ("aic_both", None),
+        ("aic_more", None),
+        ("aic_element", None),
+        ("aic_float", None),
+        ("aic_other", None),
+    ] {
+        let body = llvm_function_body(&llvm, name);
+        assert_eq!(!body.contains("if_then"), step.is_some(), "{name}: {body}");
+        if let Some(step) = step {
+            let is_chosen = |line: &str| line.contains("select i1 ") && line.ends_with(step);
+            assert!(body.lines().any(is_chosen), "{name}: {body}");
+        }
+    }
+    // A debugger shows each line that runs, so the block stays there.
+    let options = CodegenOptions {
+        debug_info: true,
+        debug_variables: true,
+        ..ALL_FUNCTIONS
+    };
+    let llvm = emit_checked_with(src, options);
+    assert!(llvm_function_body(&llvm, "aic_compound").contains("if_then"));
+}
+
 /// The operations with a value of a type with a condition whose guards are not needed.
 #[test]
 fn the_condition_of_a_type_leaves_out_guards() {

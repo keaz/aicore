@@ -160,7 +160,10 @@ checks of these operations. See
 ## Cost
 
 A check is one `llvm.{s,u}{add,sub,mul}.with.overflow` intrinsic, or one
-comparison for a shift, and a branch to a cold panic block. The REST runtime soak gate
+comparison for a shift, and a branch to a cold panic block. For a counter in a
+condition, such as `if found { count += 1; }`, the program adds 1 or 0 and has no
+branch on the condition. `count + 0` never overflows, so the check stops the program
+in the same cases. The REST runtime soak gate
 (`scripts/ci/rest-runtime-soak-gate.py`, budgets in
 `benchmarks/service_baseline/rest-runtime-soak-gate.v1.json`) runs with
 checked arithmetic and must stay within its existing budgets; overflow checks
