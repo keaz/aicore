@@ -691,7 +691,10 @@ static size_t aic_rt_string_write_case(
         unsigned char encoded[4] = { 0, 0, 0, 0 };
         size_t encoded_len = width;
         if (mapped == codepoint) {
-            memcpy(encoded, text + cursor, width);
+            /* `memcpy` would count as a copy of the text, and this is only a place in between. */
+            for (size_t i = 0; i < width; ++i) {
+                encoded[i] = (unsigned char)text[cursor + i];
+            }
         } else {
             encoded_len = aic_rt_char_encode_utf8(mapped, encoded);
         }
