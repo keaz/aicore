@@ -172,7 +172,7 @@ def self_test(options: argparse.Namespace) -> int:
     ]
     problems += [
         f"{pair.name}, {name}: {text}, and the task does not name it"
-        for pair in {case.pair.name: case.pair for case in cases}.values()
+        for pair in pairs.read_pairs()  # Needs no build, so it looks at all pairs.
         for name, side in pair.sides.items()
         for text in pairs.unnamed_parts(pair, side)
     ]

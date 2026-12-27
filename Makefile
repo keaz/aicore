@@ -11,6 +11,8 @@ MEMORY_FUZZ_COUNT ?= 100000
 # The programs of `make proofs-check-nightly`.
 PROOF_FUZZ_COUNT ?= 2000
 PROOF_FUZZ_FIRST_SEED ?= 1
+# The pair of `make agent-pairs-check`. This one has the change of another person.
+AGENT_PAIR ?= edit-by-another
 # The requests of `make memory-soak-nightly`.
 MEMORY_SOAK_REQUESTS ?= 1000000
 
@@ -27,7 +29,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update cached-builds cached-builds-all ownership-check ownership-update proofs-check proofs-check-nightly checks-gate checks-update cost-summary program-speed agent-tasks-check agent-pairs-check packages-check packages-update last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update cached-builds cached-builds-all ownership-check ownership-update proofs-check proofs-check-nightly checks-gate checks-update cost-summary program-speed agent-tasks-check agent-pairs-check agent-pairs-check-nightly packages-check packages-update last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -89,7 +91,8 @@ help:
 	@echo "  make cost-summary  One table with the last results of the four gates about cost"
 	@echo "  make program-speed Compare the speed of whole programs with the baseline and with Rust (nightly)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
-	@echo "  make agent-pairs-check  Test the pairs of projects in AICore and Rust, without an agent"
+	@echo "  make agent-pairs-check  Test a pair of projects in AICore and Rust (AGENT_PAIR), without an agent"
+	@echo "  make agent-pairs-check-nightly The same with all pairs and with recorded runs"
 	@echo "  make packages-check  Build the packages of scripts/ci/packages.txt with this compiler (network)"
 	@echo "  make last-release-check Check and build the examples of the last release with this compiler"
 	@echo "  make packages-update The same, and write the list of their proved places"
@@ -568,7 +571,12 @@ agent-tasks-check:
 	python3 scripts/ci/agent-tasks.py self-test
 	python3 scripts/ci/test_agent_tasks.py
 
+# Builds one pair. The other tests of the scripts build many projects, so they run each night.
 agent-pairs-check:
+	python3 scripts/ci/agent-pairs.py self-test --pair $(AGENT_PAIR)
+	python3 scripts/ci/test_agent_pairs.py Parts
+
+agent-pairs-check-nightly:
 	python3 scripts/ci/agent-pairs.py self-test
 	python3 scripts/ci/test_agent_pairs.py
 

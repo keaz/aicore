@@ -37,7 +37,7 @@ The first nine are part of `make ci`.
 | `make ownership-check` | yes, also compared with the commit before | no | `make ci` |
 | `make cached-builds` | yes | every example | `make ci`, and every example each night |
 | `make agent-tasks-check` | yes | no | `make ci` |
-| `make agent-pairs-check` | yes | no | `make ci` |
+| `make agent-pairs-check` | one pair | all six pairs | one pair in `make ci`, all six each night |
 
 - `memory-linux` is a job of its own, and each gate in it runs also when another one fails. Before, the gates were the last steps of `tests-linux-full`, and one failing test skipped all of them.
 - GitHub starts the nightly workflow only for the files on `main`. `gh workflow run nightly-fuzz.yml` starts it at once. Each run has new random programs, because the first seed depends on the number of the run.
@@ -411,7 +411,7 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 
 `scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
 
-`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in AICore and in Rust. `make agent-pairs-check`, also part of `make ci`, tests the six pairs of projects, the judge and the report without an agent, in about one minute. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
+`scripts/ci/agent-pairs.py` compares two languages: an agent makes the same change in the same project in AICore and in Rust. `make agent-pairs-check`, also part of `make ci`, tests one of the six pairs of projects (`AGENT_PAIR`), the judge and the report without an agent. `make agent-pairs-check-nightly` tests all six pairs and complete runs with recorded steps, in about one minute. Run it after a change to a pair or to the scripts. The [README of the pairs](../../benchmarks/agent-tasks/pairs/README.md) says how to run and how to read a comparison.
 
 ## Sanitizers
 

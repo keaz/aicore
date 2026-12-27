@@ -135,6 +135,10 @@ jobs:
         if: always()
         run: make cached-builds-all
 
+      - name: All pairs of projects in AICore and Rust
+        if: always()
+        run: make agent-pairs-check-nightly
+
       - name: HTTP server with 1,000,000 requests
         if: always()
         run: make memory-soak-nightly
