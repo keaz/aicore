@@ -20,32 +20,32 @@
       "clang": "Homebrew clang version 23.1.7",
       "programs": {
         "change_element": {
-          "instructions": 158054075,
-          "cycles": 19186332
+          "instructions": 159187970,
+          "cycles": 18812446
         },
         "closure": {
-          "instructions": 163873281,
-          "cycles": 26866958
+          "instructions": 165128135,
+          "cycles": 26477176
         },
         "for_in": {
-          "instructions": 795387557,
-          "cycles": 127872858
+          "instructions": 796832830,
+          "cycles": 129011886
         },
         "pass_string": {
-          "instructions": 613800377,
-          "cycles": 97572681
+          "instructions": 615399033,
+          "cycles": 97775855
         },
         "push": {
-          "instructions": 230323617,
-          "cycles": 40816559
+          "instructions": 231934471,
+          "cycles": 42959102
         },
         "read_fields": {
-          "instructions": 498458017,
-          "cycles": 96623722
+          "instructions": 496945215,
+          "cycles": 73439700
         },
         "structs": {
-          "instructions": 1308904702,
-          "cycles": 205886979
+          "instructions": 770136423,
+          "cycles": 99876467
         }
       }
     },

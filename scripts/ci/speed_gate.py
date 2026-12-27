@@ -94,7 +94,10 @@ def this_host() -> Host:
             "instructions": TIME_COUNTS.format("instructions retired"),
             "cycles": TIME_COUNTS.format("cycles elapsed"),
         }
-        name, counter, rounds = result.stdout.strip(), ("/usr/bin/time", "-l"), (12, 80)
+        name, rounds = result.stdout.strip(), (12, 80)
+        # Some applications set this variable for all that they start. `malloc` then has
+        # no zone for small blocks, and a program needs more instructions.
+        counter = ("/usr/bin/env", "-u", "MallocNanoZone", "/usr/bin/time", "-l")
     elif sys.platform == "linux":
         if not shutil.which("valgrind"):
             raise Result("unmeasured", "Linux needs `valgrind`")
