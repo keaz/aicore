@@ -13,6 +13,7 @@ mod support;
 
 const MAIN: &str = r#"import std.box;
 import std.io;
+import std.string;
 import std.vec;
 
 struct Point { x: Int, tall: Bool, y: Int }
@@ -20,6 +21,7 @@ struct Plant { variant: Int, leaves: Int }
 struct Part { ptr: Int, len: Int, cap: Int }
 struct Wide { small: Int8, big: Int128, tail: Char }
 struct Node { value: Int, next: Option[Box[Node]] }
+struct Long { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, text: String }
 enum Shape { Circle(Int), Named(String), Corner(Point), Empty }
 
 impl Point {
@@ -41,6 +43,8 @@ fn values(n: Int, name: String, p: Point, s: Shape) -> Int effects { io } capabi
     let _none = Shape::Empty;
     let _plant = Plant { variant: 4, leaves: 6 };
     let _part = Part { ptr: 8, len: 7, cap: 6 };
+    let long = Long { a: n, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, text: int_to_string(n) };
+    println_str(long.text);
     println_int(stop(twice)); // values
     let n = "hidden";
     println_int(stop(1)); // shadow
@@ -383,7 +387,7 @@ fn an_optimized_program_shows_no_wrong_value() {
         ("two", &["8"]),
     ];
     let whole = [
-        "name", "p", "s", "self", "_names", "_wide", "_pair", "_node", "_none",
+        "name", "p", "s", "self", "_names", "_wide", "_pair", "_node", "_none", "long",
     ];
     let is_removed = |value: &str| {
         let words = ["optimized out", "not available", "unavailable"];

@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{escape_llvm_string, SourceMap};
+use super::{escape_llvm_string, type_names, SourceMap};
 use crate::package_loader::{source_text, Sources};
 
 const MARK: &str = "  ; at ";
@@ -480,6 +480,7 @@ pub(super) fn without_partial_values(llvm_ir: &str) -> String {
             .and_then(|(_, it)| it.strip_prefix("(metadata "));
         let is_partial = |value: &str| {
             value.starts_with(['{', '['])
+                || type_names::has_name(value)
                 || value.starts_with("i128*")
                 || value.contains(DEREF)
                 || value.trim_end().ends_with(HIDDEN)
