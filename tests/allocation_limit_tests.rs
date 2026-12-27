@@ -131,14 +131,22 @@ fn four_places() {{
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, message) = stdout.split_once("-> ").expect("a message");
     let (message, _) = message.split_once("\nreplay").expect("a replay");
+    // The line in `std` moves with each change of the file, so look it up.
+    let line = include_str!("../std/string.aic")
+        .lines()
+        .position(|line| line.contains("aic_string_repeat_intrinsic(s, count)"))
+        .expect("the body of `repeat`")
+        + 1;
     assert_eq!(
         message,
-        "error[E1388]: the test requested 300 bytes of memory, and its limit is 100
+        format!(
+            "error[E1388]: the test requested 300 bytes of memory, and its limit is 100
   --> ./limits.aic:16:1
       = most of them come from:
         240 bytes: limits.aic:9:22 in `numbers`
-        41 bytes: std/string.aic:433:5 in `repeat`
+        41 bytes: std/string.aic:{line}:5 in `repeat`
         16 bytes: limits.aic:18:17 in `four_places`"
+        )
     );
 
     let report = report(project.path(), &[]);
