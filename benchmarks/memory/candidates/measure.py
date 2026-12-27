@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures the workloads of docs/prod-readiness/ownership-optimizations.md.
 
-    measure.py AIC LABEL [--runs N] [--raw FILE] [PROGRAM[:ARGUMENT,ARGUMENT...]]...
+    measure.py AIC LABEL [--runs N] [--raw FILE] [--system-allocator] [PROGRAM[:ARGUMENT,ARGUMENT...]]...
 
 Builds each program in this folder with `--release` and with `--count-memory`, runs it
 with each argument of its header, and prints one line for each argument. The time comes
@@ -45,8 +45,8 @@ def arguments_of(program: Path) -> list[str]:
     return re.findall(r"`(\w+)`", text.split(".", 1)[0])
 
 
-def build(aic: str, program: Path, binary: Path, option: str) -> None:
-    command = [aic, "build", str(program), "-o", str(binary), option]
+def build(aic: str, program: Path, binary: Path, *options: str) -> None:
+    command = [aic, "build", str(program), "-o", str(binary), *options]
     done = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if done.returncode != 0:
         sys.exit(f"{program.name} does not build:\n{done.stdout}{done.stderr}")
@@ -89,6 +89,8 @@ def main() -> None:
     parser.add_argument("programs", nargs="*")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--raw", type=Path)
+    parser.add_argument("--system-allocator", action="store_true",
+                        help="build the release programs with this option of `aic build`")
     options = parser.parse_args()
     os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
     aic = str(Path(options.aic).resolve())
@@ -101,7 +103,8 @@ def main() -> None:
             name, _, chosen = item.partition(":")
             program = FOLDER / f"{name}.aic"
             timed, counting = Path(folder) / name, Path(folder) / f"{name}_counts"
-            build(aic, program, timed, "--release")
+            build(aic, program, timed, "--release",
+                  *(["--system-allocator"] if options.system_allocator else []))
             build(aic, program, counting, "--count-memory")
             for argument in chosen.split(",") if chosen else arguments_of(program):
                 printed, _ = run(timed, argument)

@@ -1233,6 +1233,15 @@ Texts, lists, boxes, closures and all other values with storage have a block of 
 
 **`--system-allocator`.** `aic build --system-allocator` and `aic run --system-allocator` take every block from the system. The program does the same. Use it for a tool that looks at each block, such as `leaks` and `heap` on macOS or Valgrind on Linux, and to replace the allocator of the system, for example with `LD_PRELOAD`. A build with `--check-leaks`, `--asan` or `--tsan`, and one for WebAssembly, always takes all blocks from the system.
 
+**What a short text costs.** A `String` has one form for every length. There is no special form for short texts.
+
+- The value has 24 bytes: where the bytes are, how many there are, and how much room there is. The bytes are in a block of their own, which has 17 bytes more than the text and a multiple of 16 in all. So a text of 7 bytes needs 32 bytes, and one of 23 or 24 bytes needs 48.
+- Text in the source is static data and needs no block. This is also so for `""`.
+- An assignment, a parameter, a field, an element of a list and an entry of a map hold the value. They ask for no block for the text and copy no bytes, whatever its length is. A list or a map asks for one when it grows.
+- An operation that makes a new text asks for one block for it. An f-string asks for one more block for each value in it that is not a text, and gives it back when the text is complete. An f-string that is only one number asks for one block in all.
+
+You can rely on the third point, because it is what a [value](#ownership-of-data) is. The sizes and the number of blocks for an operation are how it is today, and a later version can need less. `aic run --count-memory` counts them for [each place](memory-counts.md). [The measurements](../prod-readiness/ownership-optimizations.md#16-short-texts-inside-of-the-value) say why there is no form for short texts.
+
 ## Running out of memory
 
 An allocation never fails silently. When there is no memory for a value, the program ends at once with exit code **71** and a message that names the size:

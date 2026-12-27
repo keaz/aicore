@@ -1,0 +1,230 @@
+// What short texts cost, one step at a time: 1,000 texts, each step 1,000 times.
+//
+// The first part of the argument is the step, the second one the kind of text. `none` makes
+// the texts and the maps once, as each step does, so take its numbers away from the others.
+// 7, 22, 23, 24 and 64 are bytes, `utf8` has characters of two and three bytes, `mixed` has
+// four lengths from 6 to 40 bytes, `empty` and `literal` are text of the program itself.
+//
+// Argument: `none_7`, `none_23`, `none_24`, `none_64`, `none_utf8`, `none_mixed`, `none_literal`,
+// `none_empty`, `plain_7`, `plain_23`, `plain_24`, `plain_64`, `plain_utf8`, `join_7`, `join_23`,
+// `join_24`, `join_64`, `join_utf8`, `digits_7`, `build_mixed`, `build_literal`, `build_empty`,
+// `store_23`, `keep_7`, `keep_23`, `keep_24`, `keep_literal`, `hash_7`, `hash_23`, `hash_24`,
+// `hash_64`, `hash_utf8`, `numbers_7`, `values_7`, `values_23`, `values_24`, `values_64`,
+// `values_literal`, `keys_7`, `keys_23`, `keys_24`, `keys_64`, `keys_utf8`, `keys_mixed`,
+// `keys_literal`, `lookup_7`, `lookup_23`, `lookup_24`, `lookup_64`, `read_7`, `read_23`,
+// `read_24`, `change_7`, `change_23`, `change_24`, `change_64`.
+
+import std.env;
+import std.io;
+import std.map;
+import std.string;
+import std.traits;
+import std.vec;
+
+fn prefix_of(kind: String) -> String {
+    match kind {
+        "7" => "a",
+        "16" => "aaaaaaaaaa",
+        "22" => "aaaaaaaaaaaaaaaa",
+        "23" => "aaaaaaaaaaaaaaaaa",
+        "24" => "aaaaaaaaaaaaaaaaaa",
+        "64" => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "utf8" => "grüße→日本",
+        _ => "",
+    }
+}
+
+fn text_of(kind: String, prefix: String, i: Int) -> String {
+    if kind == "empty" {
+        ""
+    } else if kind == "literal" {
+        "aaaaaaaaaaaaaaaaa100000"
+    } else if kind == "mixed" {
+        if i % 4 == 0 {
+            f"{100000 + i}"
+        } else if i % 4 == 1 {
+            f"item number {100000 + i}"
+        } else if i % 4 == 2 {
+            f"a somewhat longer text with {100000 + i}"
+        } else {
+            f"{100000 + i}/{i}"
+        }
+    } else {
+        f"{prefix}{100000 + i}"
+    }
+}
+
+fn texts(kind: String, n: Int) -> Vec[String] {
+    let prefix = prefix_of(kind);
+    let mut all: Vec[String] = [];
+    all = all.reserve(n);
+    for i in 0..n {
+        all = all.push(text_of(kind, prefix, i));
+    };
+    all
+}
+
+// Only the text: nothing keeps it.
+fn build(kind: String, n: Int) -> Int {
+    let prefix = prefix_of(kind);
+    let mut sum = 0;
+    for i in 0..n {
+        let text = text_of(kind, prefix, i);
+        sum += text.byte_length();
+    };
+    sum
+}
+
+// Like `build`, when each number is a text already.
+fn join(kind: String, digits: Vec[String]) -> Int {
+    let prefix = prefix_of(kind);
+    let mut sum = 0;
+    for number in digits {
+        let text = f"{prefix}{number}";
+        sum += text.byte_length();
+    };
+    sum
+}
+
+// The text of a number.
+fn number_texts(n: Int) -> Int {
+    let mut sum = 0;
+    for i in 0..n {
+        let text = f"{100000 + i}";
+        sum += text.byte_length();
+    };
+    sum
+}
+
+// The text without the choice of its kind.
+fn plain(kind: String, n: Int) -> Int {
+    let prefix = prefix_of(kind);
+    let mut sum = 0;
+    for i in 0..n {
+        let text = f"{prefix}{100000 + i}";
+        sum += text.byte_length();
+    };
+    sum
+}
+
+// A second owner of each text.
+fn keep(all: Vec[String]) -> Int {
+    let mut second: Vec[String] = [];
+    second = second.reserve(all.len());
+    for text in all {
+        second = second.push(text);
+    };
+    second.len()
+}
+
+fn hash_all(all: Vec[String]) -> Int {
+    let mut sum = 0;
+    for text in all {
+        if text.hash() % 2u64 == 0u64 {
+            sum += 1;
+        };
+    };
+    sum
+}
+
+fn as_values(all: Vec[String]) -> Map[Int, String] {
+    let m: Map[Int, String] = map.new_map();
+    let mut i = 0;
+    for text in all {
+        map.insert(m, i, text);
+        i += 1;
+    };
+    m
+}
+
+fn as_keys(all: Vec[String]) -> Map[String, Int] {
+    let m: Map[String, Int] = map.new_map();
+    let mut i = 0;
+    for text in all {
+        map.insert(m, text, i);
+        i += 1;
+    };
+    m
+}
+
+fn numbers(n: Int) -> Map[Int, Int] {
+    let m: Map[Int, Int] = map.new_map();
+    for i in 0..n {
+        map.insert(m, i, i);
+    };
+    m
+}
+
+fn look_up(m: Map[String, Int], all: Vec[String]) -> Int {
+    let mut sum = 0;
+    for text in all {
+        sum += match map.get(m, text) {
+            Some(at) => at,
+            None => 0,
+        };
+    };
+    sum
+}
+
+fn read_values(m: Map[Int, String], n: Int) -> Int {
+    let mut sum = 0;
+    for i in 0..n {
+        sum += match map.get(m, i) {
+            Some(text) => text.byte_length(),
+            None => 0,
+        };
+    };
+    sum
+}
+
+// The first change of a text with two owners copies it.
+fn change(all: Vec[String]) -> Int {
+    let mut sum = 0;
+    for text in all {
+        let mut mine = text;
+        mine += "!";
+        sum += mine.byte_length();
+    };
+    sum
+}
+
+fn argument(at: Int) -> String effects { env } capabilities { env } {
+    match env.arg_at(at) {
+        Some(text) => text,
+        None => "",
+    }
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let parts = string.split(argument(1), "_");
+    let work = parts[0];
+    let kind = parts[1];
+    let n = 1000;
+    let rounds = 1000;
+    let all = texts(kind, n);
+    let digits = texts("6", n);
+    let by_key = as_keys(all);
+    let by_number = as_values(all);
+    let mut sum = 0;
+    for _ in 0..rounds {
+        sum += match work {
+            "none" => 0,
+            "build" => build(kind, n),
+            "join" => join(kind, digits),
+            "digits" => number_texts(n),
+            "plain" => plain(kind, n),
+            "store" => texts(kind, n).len(),
+            "keep" => keep(all),
+            "hash" => hash_all(all),
+            "numbers" => map.size(numbers(n)),
+            "values" => map.size(as_values(all)),
+            "keys" => map.size(as_keys(all)),
+            "lookup" => look_up(by_key, all),
+            "read" => read_values(by_number, n),
+            "change" => change(all),
+            _ => 0,
+        };
+    };
+    print_int(sum);
+    0
+}

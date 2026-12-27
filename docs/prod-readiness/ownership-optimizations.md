@@ -16,7 +16,7 @@ The candidates, the largest gain in usual programs first. "Now" is the compiler 
 | 4 | [A callback borrows what its result cannot hold](#4-callbacks-that-only-read) | `vec.count` with a closure | 86 M | 28 M | M | **yes**, an issue for Wave 6 |
 | 5 | [A closure moves at its last use](#5-closures-that-move) | `iter().filter().map()` | 1,049 M | 343 M | M | **yes**, the same issue |
 | 6 | [A loop that keeps its items takes them out in place](#6-a-loop-that-keeps-all-its-items) | a new vector of the same items | 363 M | 87 M | M | **yes**, an issue for Wave 6 |
-| 7 | [A number is written into the f-string](#7-numbers-in-an-f-string) | `f"item {n}"` | 3,859 M | about 2,664 M | S | **yes**, with [#571] |
+| 7 | [A number is written into the f-string](#7-numbers-in-an-f-string) | `f"item {n}"` | 3,859 M | about 2,664 M | S | **yes**, still open, see [the new numbers](#7-numbers-in-an-f-string) |
 | 8 | [A list on the stack](#8-a-list-on-the-stack) | list of three numbers | 1,364 M | 326 M | L | **no** for now |
 | 9 | [Reuse of `Box` cells](#9-reuse-of-box-cells-mem-t12) | insert into a tree | 821 M | 156 M | M | **no**: the program can do it today |
 | 10 | [Fewer uniqueness checks](#10-fewer-uniqueness-checks) | writes to a vector | 546 M | 427 M | M | **no** |
@@ -25,6 +25,7 @@ The candidates, the largest gain in usual programs first. "Now" is the compiler 
 | 13 | [A cheaper way to another thread](#13-the-way-to-another-thread) | 100,000 texts, 200 times | 791 M | – | L | **no** |
 | 14 | [A later end of large values](#14-the-end-of-large-values) | 1,000,000 values | up to 38 ms | – | M | **no** |
 | 15 | [Room for a list before a loop](#15-room-for-a-list-before-a-loop) | lists of 5 to 2,000 numbers | – | 25 to 67 % fewer cycles | M | advice in the report: **yes, done** ([#596]); by the compiler itself: **no** |
+| 16 | [Short texts inside of the value](#16-short-texts-inside-of-the-value) | `f"{prefix}{n}"`, 7 to 23 bytes | 67 to 70 cycles | about 49 to 52 at best | L | **no** |
 
 "Size" is the work in the compiler, as in the execution plan. No candidate costs a program anything that does not use it, except where the text says so.
 
@@ -150,6 +151,8 @@ Other issues own these: the size of an enum ([#568]), sort, JSON and the text of
 
 **Proposal.** The runtime writes the number into the block of the text. An integer of 64 bits has at most 20 characters, so the room is known. **Safe** because nothing can see the block between. **Go** with [#571], which writes numbers with 64 bits at the same place. Blocks of f-strings are 30 % of all blocks of the examples.
 
+**Asked again for [#658], 2026-12-28.** [#571] was closed without this change. A trial wrote the text of an integer to the stack. In the program of #658, 2,005 allocations become 1,005. `f"{prefix}{n}"` needs 24 to 29 % fewer cycles with the pool of small blocks. In [`benchmarks/speed/`](../../benchmarks/speed), `strings` needs 25 % less time, `calc`, `groups` and `words` 6 to 8 % less, and no program more. One form gets worse, so it has to stay as it is: a text that is only one number, `f"{n}"`, has one block already. **Still go.**
+
 ### 8. A list on the stack
 
 **Today.** `let all = [a, b, c];` in a function that only reads the list needs one block: 1,364 M, and 326 M without a list. About 520 instructions of each call are for the list.
@@ -226,6 +229,30 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 **No** for a compiler that does it itself. It could only reserve up to 16 KB, because `n` can come from outside, and only in a loop without effects. The report finds 4 such loops outside of `benchmarks/`: 3 in the 594 files of `examples/`, 1 in `tests/`, and none in `std` and in three larger projects outside of this repository. `benchmarks/` has 32. Most lists grow in a `while`, in a loop that can end early, or by a condition. That is too little for a change that every program carries, and which moves the place where a program without memory ends. Ask again when loops over a list (`for x in xs`) and `while` with a counter have a known number too.
 
+### 16. Short texts inside of the value
+
+Before maps with any key type (#483), a map kept texts of up to 23 bytes in its own entry. [#658] asked whether short texts need such a form again. [`texts.aic`](../../benchmarks/memory/candidates/texts.aic) does each step alone, with compiler `28b60612` in two rounds. The raw results have the names `text pool`, `text system` and, for the trial of candidate 7, `text stack`. The table has cycles for one text and one step, without the loop that makes the texts. "System" is a build with `--system-allocator`, so without the pool of small blocks (#618).
+
+| Step | 7 bytes | 23 bytes | 24 bytes | 64 bytes | 7, system | 23, system |
+|---|---|---|---|---|---|---|
+| build it from a text and a number | 67 | 70 | 71 | 76 | 136 | 141 |
+| build it from two texts | 44 | 47 | 48 | 53 | 77 | 82 |
+| add one byte to a text with a second owner | 60 | 63 | 58 | 61 | 98 | 100 |
+| put it into a list too | 47 | 47 | 47 | – | 47 | 46 |
+| hash it | 9 | 21 | 21 | 58 | 9 | 21 |
+| insert it as a value, `Map[Int, String]` | 103 | 105 | 106 | 107 | 106 | 105 |
+| the same with a number, `Map[Int, Int]` | 52 | – | – | – | 53 | – |
+| insert it as a key, `Map[String, Int]` | 128 | 134 | 119 | 144 | 123 | 129 |
+| find it as a key | 66 | 69 | 57 | 85 | 66 | 66 |
+| read it as a value | 37 | 38 | 36 | – | 36 | 37 |
+
+- **Only making a text asks for a block.** All other steps have the same number of instructions with and without the pool, within 2 %. A map stores the value of 24 bytes and counts one more owner. It asks for blocks only when it grows.
+- **Nothing special happens at 23 bytes.** UTF-8 costs the same as other text with as many bytes.
+- **The pool did the largest part.** Without it, a text from a text and a number costs twice as much. The [map with a text that is replaced](../../examples/core/map_string_workload.aic) makes no text, so the pool does not help there: 5 million turns for each of two lengths need 2,657 M instructions with it, and 2,566 M without.
+- **The peak of memory** is 102 MB with the pool and 98 MB without it, for 900,000 texts of 6 and 7 bytes in three lists, of which two maps have 300,000. With 23 bytes in place of 7 it is 109 and 111 MB.
+
+**No.** A form inside of the value could save one block for each new text of up to 23 bytes. That is about 18 cycles of 67, and candidate 7 saves the same for every length. Each read of a text would have to ask which form it has. A view of the bytes could not stay when a list or a map moves its values, and a C function gets a pointer to them. That is a new ABI for one block. Ask again when a real program spends its time on blocks of short texts after candidate 7.
+
 ## Values With a Second Owner, a Capture or a `drop` Method
 
 `owners.aic` makes 2,000 changes of one element in a vector of 1,000 rows.
@@ -253,3 +280,4 @@ The prototypes for the candidates 4 and 5 were not measured here, because they a
 [#585]: https://github.com/keaz/aicore/issues/585
 [#595]: https://github.com/keaz/aicore/issues/595
 [#596]: https://github.com/keaz/aicore/issues/596
+[#658]: https://github.com/keaz/aicore/issues/658
