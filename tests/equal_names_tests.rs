@@ -684,3 +684,54 @@ async fn main() -> Int effects { io } capabilities { io } {
 "#;
     assert_lines(&[("a.tool", imported), ("main", does_not)], &["entry"]);
 }
+
+#[test]
+fn the_syntax_for_lists_works_beside_other_things_with_the_name_vec() {
+    // `v[i]`, `[1, 2]`, `v[1..]` and `v.len()` are calls of functions in `std`. A local with
+    // the name `vec` hid the module, and the checker did not come to an end. With two modules
+    // of this name, the calls were ambiguous.
+    assert_lines(
+        &[
+            ("a.vec", "pub fn twice(n: Int) -> Int { n * 2 }\n"),
+            (
+                "main",
+                r#"
+import a.vec;
+import std.bytes;
+import std.io;
+import std.map;
+import std.range;
+import std.string;
+import std.vec;
+
+struct Shelf { vec: Vec[Int] }
+
+fn of_params(vec: Vec[Int], string: String) -> Int { vec[0] + vec.len() + string.len() }
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    println_int(a.vec.twice(4));
+    let std = 1;
+    let vec = [1, 2, 3];
+    let more = [vec[0], vec[1] + std, 7];
+    println_int(vec.len() + more[2] + vec[1..].len());
+    let map: Map[String, Int] = map.new_map();
+    let map = map.insert("a", 5);
+    println_int(map["a"] + map.size());
+    let string = "abc";
+    println_str(string[0..2]);
+    let bytes = bytes.from_string(string);
+    println_int(bytes[1] + bytes.byte_len());
+    let add = |range: Int| -> Int { vec[range] + more.len() + std };
+    println_int(add(1));
+    for range in 0..vec.len() { println_int(vec[range] * 10); };
+    println_int(of_params([4, 5], string));
+    let shelf = Shelf { vec: vec };
+    println_int(shelf.vec[2] + shelf.vec.len());
+    0
+}
+"#,
+            ),
+        ],
+        &["8", "12", "6", "ab", "101", "6", "10", "20", "30", "9", "6"],
+    );
+}
