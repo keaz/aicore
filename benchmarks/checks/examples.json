@@ -447,6 +447,11 @@
     "examples.core.repeated_contract_clauses::main": {"requires": "1 2 of 2"},
     "examples.core.repeated_contract_clauses::percent": {"division": "1 of 1", "ensures": "1 of 2", "overflow": "of 1"}
   },
+  "examples/core/reserve_before_loop.aic": {
+    "main": {"overflow": "1 of 1"},
+    "with_room": {"overflow": "of 1"},
+    "without_room": {"overflow": "of 1"}
+  },
   "examples/core/result_propagation.aic": {
     "double_checked": {"overflow": "of 1"},
     "parse_positive": {"overflow": "of 1"},

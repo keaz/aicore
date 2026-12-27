@@ -233,6 +233,8 @@ examples/core/repeated_contract_clause_violation.aic formatted
 examples/core/repeated_contract_clause_violation.aic stops AICore panic at repeated_contract_clause_violation.aic:11:14: contract_violation{kind:requires,owner:percent}
 examples/core/repeated_contract_clauses.aic formatted
 examples/core/repeated_contract_clauses.aic prints 7
+examples/core/reserve_before_loop.aic fmt
+examples/core/reserve_before_loop.aic prints true
 examples/core/result_propagation.aic prints 42
 examples/core/shared_import_tails prints 42
 examples/core/shared_import_tails/src/main.aic fmt

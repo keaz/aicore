@@ -8,19 +8,26 @@
 //! The proof only looks at the names of one function. `v` is a local variable, so nothing
 //! else can change it: a closure and another thread have a value of their own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 
-use crate::ast::{BinOp, UnaryOp};
+use crate::ast::{decode_internal_const, BinOp, UnaryOp};
 use crate::const_eval::IntKind;
 use crate::driver::FrontendOutput;
 use crate::ir;
+use crate::lexer;
 use crate::span::Span;
 use crate::totality::{for_each_child, range_for_loop, Child, RangeForLoop};
 
 /// The first `push` makes room for so many elements.
 const FIRST_ROOM: i128 = 4;
+
+/// No `Vec` has room for more elements: `AIC_RT_VEC_CAP_BITS` in the runtime.
+const MOST_ROOM: i128 = (1 << 40) - 1;
+
+/// How many constants can stand for each other. The checker refuses a cycle.
+const MAX_CONSTANTS: usize = 64;
 
 /// How sure the number of elements is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,6 +70,10 @@ pub enum Reason {
     BoundHasWork,
     /// `b - a` can be too large for an `Int`, and the loop would have no turn.
     CountCanOverflow,
+    /// No `Vec` can have as many elements.
+    CountTooLarge,
+    /// The statement needs `std.vec.reserve`, and `std` is a variable here.
+    NameTaken,
 }
 
 impl Reason {
@@ -81,6 +92,8 @@ impl Reason {
             Reason::BoundNotInt => "bound_not_int",
             Reason::BoundHasWork => "bound_has_work",
             Reason::CountCanOverflow => "count_can_overflow",
+            Reason::CountTooLarge => "count_too_large",
+            Reason::NameTaken => "name_taken",
         }
     }
 }
@@ -94,7 +107,8 @@ pub struct FilledList {
     /// The first `push` for the list.
     pub push_span: Span,
     pub count: Count,
-    /// The number of turns, as the source can write it before the loop.
+    /// The number of turns, as the source can write it before the loop. `None` when it
+    /// has no such form, or when an `Int` cannot have the number.
     pub bound: Option<String>,
     /// The number of turns when both ends are constants.
     pub elements: Option<u128>,
@@ -117,13 +131,28 @@ struct VecFunctions {
 pub struct Finder<'a> {
     front: &'a FrontendOutput,
     vec: VecFunctions,
+    /// The constants of the modules.
+    constants: HashMap<&'a str, &'a ir::Expr>,
+    /// The program has a method `reserve` of its own. `v.reserve(n)` can mean that one.
+    has_other_reserve: bool,
 }
 
 impl<'a> Finder<'a> {
     pub fn new(front: &'a FrontendOutput) -> Self {
         let mut vec = VecFunctions::default();
+        let mut constants = HashMap::new();
+        let mut has_other_reserve = false;
         for (item, module) in front.ir.items.iter().zip(&front.item_modules) {
             let is_vec = module.as_ref().is_some_and(|it| it == &["std", "vec"]);
+            for function in item.functions() {
+                has_other_reserve |= function.name.ends_with("::reserve");
+                if let Some(name) = decode_internal_const(&function.name) {
+                    constants.extend(function.body.tail.as_deref().map(|value| (name, value)));
+                }
+            }
+            if let ir::Item::Trait(it) = item {
+                has_other_reserve |= it.methods.iter().any(|it| it.name.ends_with("reserve"));
+            }
             for function in item.functions().iter().filter(|_| is_vec) {
                 match function.name.as_str() {
                     "push" => vec.push = Some(function.symbol),
@@ -135,7 +164,12 @@ impl<'a> Finder<'a> {
                 }
             }
         }
-        Self { front, vec }
+        Self {
+            front,
+            vec,
+            constants,
+            has_other_reserve,
+        }
     }
 
     /// The lists that the loops of `function` fill, in the order of the loops. `text` is
@@ -465,7 +499,7 @@ impl<'a> Walk<'a, '_> {
             self.turns(&range, &mut filled);
         }
         if filled.count == Count::Exact && !filled.reasons.contains(&Reason::InnerLoop) {
-            filled.suggestion = self.suggestion(&filled);
+            self.suggest(push.call, &mut filled);
         }
         filled
     }
@@ -478,13 +512,19 @@ impl<'a> Walk<'a, '_> {
         };
         let last = i128::from(range.is_inclusive);
         let reasons = &mut filled.reasons;
-        if let (Some(from), Some(to)) = (constant(start), constant(end)) {
-            let count = to.saturating_sub(from).saturating_add(last).max(0);
-            filled.elements = u128::try_from(count).ok();
+        let known = self.value(start).zip(self.value(end));
+        let known = known.map(|(from, to)| (to - from + last).max(0));
+        filled.elements = known.and_then(|count| u128::try_from(count).ok());
+        match known {
+            Some(..=FIRST_ROOM) => drop(reasons.insert(Reason::FewElements)),
+            Some(..=MOST_ROOM) | None => {}
+            Some(_) => drop(reasons.insert(Reason::CountTooLarge)),
+        }
+        if known.is_some_and(|count| i64::try_from(count).is_err()) {
+            return;
+        }
+        if let (Some(count), Some(_), Some(_)) = (known, constant(start), constant(end)) {
             filled.bound = Some(count.to_string());
-            if count <= FIRST_ROOM {
-                reasons.insert(Reason::FewElements);
-            }
             return;
         }
         if !self.finder.is_int(end) {
@@ -507,50 +547,150 @@ impl<'a> Walk<'a, '_> {
         };
         let Some(from_number) = constant(start) else {
             // Both ends can be far from each other, in the wrong order.
-            reasons.insert(Reason::CountCanOverflow);
+            if known.is_none() {
+                reasons.insert(Reason::CountCanOverflow);
+            }
             let one = if range.is_inclusive { " + 1" } else { "" };
             filled.bound = Some(format!("{to} - {from}{one}"));
             return;
         };
         let more = last - from_number;
-        filled.bound = Some(match more {
+        // A sum that is too large belongs to a loop that no memory is enough for.
+        let can_overflow = more < 0 && !self.finder.is_length(end) && known.is_none();
+        let is_number = i64::try_from(more.unsigned_abs()).is_ok();
+        if can_overflow || !is_number {
+            reasons.insert(Reason::CountCanOverflow);
+        }
+        filled.bound = is_number.then(|| match more {
             0 => self.one_line(end.span).unwrap_or(to),
             1.. => format!("{to} + {more}"),
             _ => format!("{to} - {}", more.unsigned_abs()),
         });
-        // A sum that is too large belongs to a loop that no memory is enough for.
-        if more < 0 && !self.finder.is_length(end) {
-            reasons.insert(Reason::CountCanOverflow);
-        }
     }
 
-    /// The source at `span` in one line. `None` when a comment is in it.
+    /// The value of a number or of constants, when an `Int` can have it and each part.
+    fn value(&self, expr: &ir::Expr) -> Option<i128> {
+        self.value_through(expr, 0)
+    }
+
+    /// `depth` counts the constants around `expr`. In the value of a constant, no name
+    /// is a local one.
+    fn value_through(&self, expr: &ir::Expr, depth: usize) -> Option<i128> {
+        let value = |expr: &ir::Expr| self.value_through(expr, depth);
+        let number = match &expr.kind {
+            ir::ExprKind::Int(number, _) => i128::try_from(*number).ok()?,
+            ir::ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr,
+            } => match constant(expr) {
+                // `-9223372036854775808` is an `Int`, and the number in it is not.
+                Some(number) => number.checked_neg()?,
+                None => value(expr)?.checked_neg()?,
+            },
+            ir::ExprKind::Binary { op, lhs, rhs } => {
+                let (left, right) = (value(lhs)?, value(rhs)?);
+                match op {
+                    BinOp::Add => left.checked_add(right)?,
+                    BinOp::Sub => left.checked_sub(right)?,
+                    BinOp::Mul => left.checked_mul(right)?,
+                    _ => return None,
+                }
+            }
+            ir::ExprKind::Var(name) if depth < MAX_CONSTANTS => {
+                if depth == 0 && self.local(name).is_some() {
+                    return None;
+                }
+                self.value_through(self.finder.constants.get(name.as_str())?, depth + 1)?
+            }
+            _ => return None,
+        };
+        i64::try_from(number).ok().map(i128::from)
+    }
+
+    /// The source at `span` in one line and without comments.
     fn one_line(&self, span: Span) -> Option<String> {
         let text = self.text.get(span.start..span.end)?;
-        let words: Vec<&str> = text.split_whitespace().collect();
-        (!text.contains("//")).then(|| words.join(" "))
+        let (tokens, _) = lexer::lex(text, "");
+        let mut line = String::new();
+        let mut last = 0;
+        for token in tokens.iter().filter(|it| it.span.start < it.span.end) {
+            if last > 0 && token.span.start > last {
+                line.push(' ');
+            }
+            line.push_str(text.get(token.span.start..token.span.end)?);
+            last = token.span.end;
+        }
+        Some(line)
     }
 
-    /// The statement with `reserve`, in the form that the `push` has.
-    fn suggestion(&self, filled: &FilledList) -> Option<String> {
+    /// Finds the statement with `reserve`, or the reason why there is none.
+    fn suggest(&self, call: &ir::Expr, filled: &mut FilledList) {
         let useless = [
             Reason::HasRoom,
             Reason::FewElements,
             Reason::CountCanOverflow,
+            Reason::CountTooLarge,
         ];
+        let Some(bound) = &filled.bound else {
+            return;
+        };
         if useless.iter().any(|it| filled.reasons.contains(it)) {
-            return None;
+            return;
         }
-        let bound = filled.bound.as_ref()?;
-        let FilledList { list, .. } = filled;
-        let push = self
-            .text
-            .get(filled.push_span.start..filled.push_span.end)?;
-        let (before, _) = push.split_once("push")?;
-        Some(match before.trim_end().trim_end_matches('.') == list {
-            true => format!("{list} = {list}.reserve({bound});"),
-            false => format!("{list} = {before}reserve({list}, {bound});"),
-        })
+        let list = &filled.list;
+        match self.reserve(call) {
+            Some(Reserve::Method) => {
+                filled.suggestion = Some(format!("{list} = {list}.reserve({bound});"));
+            }
+            Some(Reserve::Of(module)) => {
+                filled.suggestion = Some(format!("{list} = {module}.reserve({list}, {bound});"));
+            }
+            None => drop(filled.reasons.insert(Reason::NameTaken)),
+        }
+    }
+
+    /// How the program can call `reserve` before the loop. It has the form of `call`,
+    /// which is a `push`, when `reserve` means the function of `std.vec` in that form.
+    fn reserve(&self, call: &ir::Expr) -> Option<Reserve> {
+        let ir::ExprKind::Call { callee, args, .. } = &call.kind else {
+            return None;
+        };
+        // The receiver is in front of the name of a method.
+        let is_method = args
+            .first()
+            .is_some_and(|list| list.span.start <= callee.span.start);
+        match &callee.kind {
+            ir::ExprKind::FieldAccess { .. } if is_method && !self.finder.has_other_reserve => {
+                Some(Reserve::Method)
+            }
+            ir::ExprKind::FieldAccess { base, .. } if !is_method => {
+                module_path(base).map(Reserve::Of)
+            }
+            // A name such as `reserve` can belong to another function of the program.
+            _ => {
+                let is_free = self.local("std").is_none();
+                is_free.then(|| Reserve::Of("std.vec".to_string()))
+            }
+        }
+    }
+}
+
+/// The two forms of a call of `reserve`.
+enum Reserve {
+    /// `list.reserve(n)`
+    Method,
+    /// `module.reserve(list, n)`
+    Of(String),
+}
+
+/// `std.vec` in `std.vec.push`.
+fn module_path(expr: &ir::Expr) -> Option<String> {
+    match &expr.kind {
+        ir::ExprKind::Var(name) => Some(name.clone()),
+        ir::ExprKind::FieldAccess { base, field } => {
+            Some(format!("{}.{field}", module_path(base)?))
+        }
+        _ => None,
     }
 }
 
@@ -870,5 +1010,18 @@ impl<'a> Exits<'a> {
                 self.labels.pop();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MOST_ROOM;
+
+    #[test]
+    fn the_runtime_has_the_same_limit() {
+        let runtime = include_str!("codegen/runtime/part01.c");
+        let line = "#define AIC_RT_VEC_CAP_BITS 40\n";
+        assert!(runtime.contains(line));
+        assert_eq!(MOST_ROOM, (1 << 40) - 1);
     }
 }

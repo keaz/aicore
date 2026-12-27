@@ -1,0 +1,37 @@
+// A list that a loop fills grows several times. When the number of elements is known
+// before the loop, one request for memory is enough. The compiler finds these loops and
+// writes the statement:
+//
+//   aic check examples/core/reserve_before_loop.aic --report-ownership=full
+//
+//   a loop fills 'outpush' with exactly n; before the loop: outpush = outpush.reserve(n);
+//
+// `with_room` has that statement, and `without_room` does not. `aic run --count-memory`
+// shows the difference.
+import std.io;
+import std.vec;
+
+fn without_room(n: Int) -> Vec[Int] {
+    let mut outpush: Vec[Int] = [];
+    for i in 0..n {
+        outpush = outpush.push(i * i);
+    };
+    outpush
+}
+
+fn with_room(n: Int) -> Vec[Int] {
+    let mut outpush: Vec[Int] = [];
+    outpush = outpush.reserve(n);
+    for i in 0..n {
+        outpush = outpush.push(i * i);
+    };
+    outpush
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let slow = without_room(1000);
+    let fast = with_room(1000);
+    println_int(slow.len() + fast.len());
+    println_bool(slow == fast);
+    0
+}

@@ -795,7 +795,7 @@
             "string",
             "null"
           ],
-          "description": "The number of turns as an expression before the loop. A number that is not above 0 stands for no turn."
+          "description": "The number of turns as an expression before the loop. A number that is not above 0 stands for no turn. `null` when it is not known, has no such form, or does not fit an `Int`."
         },
         "elements": {
           "type": [
@@ -803,14 +803,14 @@
             "null"
           ],
           "minimum": 0,
-          "description": "The number of turns when both ends of the range are numbers."
+          "description": "The number of turns when both ends of the range are numbers or constants. It can be larger than an `Int`."
         },
         "suggestion": {
           "type": [
             "string",
             "null"
           ],
-          "description": "A statement for the place before the loop. Only when `count` is `exact`, the list belongs to the same turn of each loop around it, and `bound` fits an `Int` in each program that has memory for the list."
+          "description": "A statement for the place before the loop. Only when `count` is `exact`, the list belongs to the same turn of each loop around it, and `bound` fits an `Int` in each program that has memory for the list. It has the form of the `push`, or `std.vec.reserve` when the program has another `reserve`."
         },
         "reasons": {
           "type": "array",
@@ -829,7 +829,9 @@
               "few_elements",
               "bound_not_int",
               "bound_has_work",
-              "count_can_overflow"
+              "count_can_overflow",
+              "count_too_large",
+              "name_taken"
             ]
           },
           "uniqueItems": true,

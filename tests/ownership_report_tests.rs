@@ -648,7 +648,35 @@ const FILLED: &[Filled] = &[
         .suggests("v = vec.reserve(v, n);"),
     filled("own_return", "n: Int", "for i in 0..n { let f = |x: Int| -> Int { return x; }; v = vec.push(v, f(i)); }", "exact", Some("n"))
         .suggests("v = vec.reserve(v, n);"),
+    // The statement has the form of the call, and not of the text around it.
+    filled("outpush", "", "let mut outpush: Vec[Int] = vec.new_vec(); for i in 0..8 { outpush = outpush.push(i); }; v = outpush;", "exact", Some("8"))
+        .suggests("outpush = outpush.reserve(8);"),
+    filled("pushed", "", "let mut pushed: Vec[Int] = []; for i in 0..8 { pushed = vec.push(pushed, i); }; v = pushed;", "exact", Some("8"))
+        .suggests("pushed = vec.reserve(pushed, 8);"),
+    filled("named_vec", "", "let mut vec: Vec[Int] = []; for i in 0..8 { vec = vec.push(i); }; v = vec;", "exact", Some("8"))
+        .suggests("vec = vec.reserve(8);"),
+    filled("other_type_name", "", "let mut w: Numbers = []; for i in 0..8 { w = w.push(i); }; v = w;", "exact", Some("8"))
+        .suggests("w = w.reserve(8);"),
+    filled("whole_path", "n: Int", "for i in 0..n { v = std.vec.push(v, i); }", "exact", Some("n"))
+        .suggests("v = std.vec.reserve(v, n);"),
+    // The program has a function `reserve` of its own.
+    filled("only_the_name", "n: Int", "for i in 0..n { v = push(v, i); }", "exact", Some("n"))
+        .suggests("v = std.vec.reserve(v, n);"),
+    filled("own_line", "n: Int", "for i in 0..n { v = v // push it\n        .push(i); }", "exact", Some("n"))
+        .suggests("v = v.reserve(n);"),
+    filled("comments", "n: Int, m: Int", "for i in 0..n /* all */ + // and more\n        m { v = vec.push(v, i); }", "exact", Some("n + m"))
+        .suggests("v = vec.reserve(v, n + m);"),
+    filled("two_constants", "", "for i in LOWEST..=LIMIT { v = vec.push(v, i); }", "exact", Some("LIMIT - LOWEST + 1"))
+        .suggests("v = vec.reserve(v, LIMIT - LOWEST + 1);"),
+    filled("less_a_constant", "", "for i in 1..DOUBLE { v = vec.push(v, i); }", "exact", Some("DOUBLE - 1"))
+        .suggests("v = vec.reserve(v, DOUBLE - 1);"),
+    filled("hidden_constant", "n: Int", "let FEW = n; for i in 0..FEW { v = vec.push(v, i); }", "exact", Some("FEW"))
+        .suggests("v = vec.reserve(v, FEW);"),
+    filled("no_std", "n: Int", "let std = n; for i in 0..std { v = push(v, i); }", "exact", Some("std"))
+        .because(&["name_taken"]),
     // The room makes no difference.
+    filled("few_of_a_constant", "", "for i in 0..FEW { v = vec.push(v, i); }", "exact", Some("FEW"))
+        .because(&["few_elements"]),
     filled("few", "", "for i in 0..4 { v = vec.push(v, i); }", "exact", Some("4"))
         .because(&["few_elements"]),
     filled("empty", "", "for i in 3..3 { v = vec.push(v, i); }", "exact", Some("0"))
@@ -667,9 +695,24 @@ const FILLED: &[Filled] = &[
         .because(&["count_can_overflow"]),
     filled("less_one", "n: Int", "for i in 1..n { v = vec.push(v, i); }", "exact", Some("n - 1"))
         .because(&["count_can_overflow"]),
+    filled("from_the_lowest", "n: Int", "for i in -9223372036854775808..=n { v = vec.push(v, i); }", "exact", None)
+        .because(&["count_can_overflow"]),
+    // No `Vec` has room for so many elements, and the last three are no `Int`.
+    filled("one_too_many", "", "for i in 0..1099511627776 { v = vec.push(v, i); }", "exact", Some("1099511627776"))
+        .because(&["count_too_large"]),
+    filled("largest_int", "", "for i in 0..LARGEST { v = vec.push(v, i); }", "exact", Some("LARGEST"))
+        .because(&["count_too_large"]),
+    filled("above_the_largest", "", "for i in 0..=9223372036854775807 { v = vec.push(v, i); }", "exact", None)
+        .because(&["count_too_large"]),
+    filled("above_a_constant", "", "for i in 0..=LARGEST { v = vec.push(v, i); }", "exact", None)
+        .because(&["count_too_large"]),
+    filled("each_int", "", "for i in -9223372036854775808..=9223372036854775807 { v = vec.push(v, i); }", "exact", None)
+        .because(&["count_too_large"]),
     // The end of the range has no text for the place before the loop.
     filled("called", "n: Int", "for i in 0..twice(n) { v = vec.push(v, i); }", "exact", None)
         .because(&["bound_has_work"]),
+    filled("small_constant", "", "for i in 0u8..SMALL { v = vec.push(v, i as Int); }", "exact", None)
+        .because(&["bound_not_int"]),
     filled("small_type", "n: UInt8", "for i in 0..n { v = vec.push(v, i as Int); }", "exact", None)
         .because(&["bound_not_int"]),
     // The list is not a new one.
@@ -789,6 +832,13 @@ import std.io;
 import std.vec;
 struct Size {{ width: Int }}
 const LIMIT: Int = 100;
+const DOUBLE: Int = LIMIT * 2;
+const LOWEST: Int = -7;
+const FEW: Int = 3;
+const LARGEST: Int = 9223372036854775807;
+const SMALL: UInt8 = 9;
+type Numbers = Vec[Int];
+fn reserve(v: Vec[Int], n: Int) -> Vec[Int] {{ vec.push(v, n) }}
 fn twice(n: Int) -> Int {{ n * 2 }}
 fn some(n: Int) -> Vec[Int] {{
     let mut v: Vec[Int] = [];
@@ -844,6 +894,50 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
         before.lines().count(),
         10 * shown.matches("println_str").count()
     );
+}
+
+#[test]
+fn a_method_reserve_of_the_program_is_not_the_one_to_call() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = |statement: &str| {
+        format!(
+            "import std.io;\nimport std.vec;\n\n\
+             trait Room[T] {{ fn reserve(self: T, more: Int) -> T; }}\n\
+             impl Room[Vec[Int]] {{\n    \
+             fn reserve(self: Vec[Int], more: Int) -> Vec[Int] {{ self.push(more) }}\n}}\n\n\
+             fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n    \
+             let mut v: Vec[Int] = [];\n{statement}    \
+             for i in 0..8 {{ v = v.push(i); }};\n    print_int(v.len());\n    0\n}}\n"
+        )
+    };
+    write(folder.path(), "lists.aic", &source(""));
+    let (full, _) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    let list = &function(&full, "main")["lists"][0];
+    assert_eq!(list["suggestion"], "v = std.vec.reserve(v, 8);");
+    let advised = source("    v = std.vec.reserve(v, 8);\n");
+    assert_eq!(output_of(folder.path(), &advised), "8\n");
+    // The method adds an element.
+    let wrong = source("    v = v.reserve(8);\n");
+    assert_eq!(output_of(folder.path(), &wrong), "9\n");
+}
+
+#[test]
+fn the_largest_advice_compiles() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = |statement: &str| {
+        format!(
+            "import std.vec;\n\nfn main() -> Int {{\n    let mut v: Vec[Int] = [];\n    \
+             {statement}\n    for i in 0..1099511627775 {{ v = v.push(i); }};\n    v.len()\n}}\n"
+        )
+    };
+    write(folder.path(), "lists.aic", &source(""));
+    let (full, _) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    let list = &function(&full, "main")["lists"][0];
+    let suggestion = "v = v.reserve(1099511627775);";
+    assert_eq!(list["suggestion"], suggestion);
+    assert_eq!(list["elements"], 1_099_511_627_775_u64);
+    write(folder.path(), "lists.aic", &source(suggestion));
+    assert_eq!(check(folder.path(), &["lists.aic"]).status.code(), Some(0));
 }
 
 #[test]

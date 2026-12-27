@@ -121,7 +121,9 @@ squares.aic:3: squares: allocate, reallocate, copy, detach, retain, release, fre
 | `at_most` | The loop can add fewer, because a turn can leave the `push` out or end the loop. |
 | `unknown` | The loop can add more, or nobody knows how many turns it has. |
 
-`bound` is an expression for the place directly before the loop. A value that is not above 0 stands for a loop without a turn, and `reserve` then does nothing. `elements` has the number when both ends of the range are numbers.
+`bound` is an expression for the place directly before the loop. A value that is not above 0 stands for a loop without a turn, and `reserve` then does nothing. `elements` has the number when both ends of the range are numbers or constants. When an `Int` cannot have the number, `bound` is `null` and `elements` still has it.
+
+`suggestion` compiles as it is. It has the form of the `push`: `all.push(x)` gives `all = all.reserve(n);`, and `vec.push(all, x)` gives `all = vec.reserve(all, n);`. When `reserve` can mean something else, such as a method of a trait in the program, it has the whole path: `all = std.vec.reserve(all, n);`. It is `null` when a reason says that there is no statement or that it is of no use. The compiler never adds the statement itself. [`examples/core/reserve_before_loop.aic`](../../examples/core/reserve_before_loop.aic) has a loop without and with it.
 
 | Reason | What the compiler found |
 |---|---|
@@ -137,7 +139,9 @@ squares.aic:3: squares: allocate, reallocate, copy, detach, retain, release, fre
 | `few_elements` | At most 4 elements: the first `push` makes room for them. |
 | `bound_not_int` | The ends of the range have another type than `Int`. |
 | `bound_has_work` | An end of the range is a call. Give the result a name before the loop, and use the name in the range. |
-| `count_can_overflow` | `b - a` can be too large for an `Int` when the loop has no turn. The statement would then stop a program that ran before. |
+| `count_can_overflow` | `b - a` can be too large for an `Int` when the loop has no turn. The statement would then stop a program that ran before. The same for a start such as `-9223372036854775808`, whose distance to 0 is no `Int`. |
+| `count_too_large` | The loop adds more elements than a `Vec` can have, which are 1,099,511,627,775. |
+| `name_taken` | The statement needs `std.vec.reserve`, and `std` is a variable at this place. |
 
 `suggestion` is there when `count` is `exact` and no reason speaks against the statement. With `not_empty` and `used_before` it is still right, because `reserve` makes room for the elements that come.
 
@@ -183,7 +187,7 @@ A tool that compares reports itself can only do it when these fields are equal i
 `aic contract --json` names the schema for the surface `cli.check --report-ownership --json`. It is [`ownership-report.schema.json`](schemas/ownership-report.schema.json).
 
 - `schema_version` is `<first>.<second>`. A new field, a new hint or a new reason raises the second number. A reader ignores fields that it does not know, and takes a new reason as "unknown". A change that breaks a reader raises the first number, and a reader has to refuse a number that it does not know.
-- Version `2.0` changed the keys of closures and methods. A report of version `1` can have one entry for two closures on one line, or for two methods with one name, so `aic diff --ownership` refuses it. Make both reports again.
+- Version `2.0` changed the keys of closures and methods. A report of version `1` can have one entry for two closures on one line, or for two methods with one name, so `aic diff --ownership` refuses it. Make both reports again. It also has the reasons `count_too_large` and `name_taken`.
 - `model_version` is the version of the cost model. With another one, the same source can have other answers.
 
 ## Limits
