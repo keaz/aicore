@@ -7646,7 +7646,13 @@ impl<'a> Checker<'a> {
                         name = builtin.to_string();
                     }
                 }
-                let rendered_path = associated::without_type_args(&call_path.join("."));
+                let mut rendered_path = associated::without_type_args(&call_path.join("."));
+                if callee.node.is_synthetic() {
+                    // The program has `v.push(x)`, and a message names `vec.push`.
+                    if let Some(short) = rendered_path.strip_prefix("std.") {
+                        rendered_path = short.to_string();
+                    }
+                }
 
                 if self.is_user_written_intrinsic_use(&name, callee.span) {
                     self.diagnostics.push(
