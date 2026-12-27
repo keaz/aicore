@@ -472,3 +472,28 @@ fn main() -> Int { 0 }
     }
     assert_eq!(format(), first);
 }
+
+/// The type of a function value does not say that a call of it is unsafe, so the program needs
+/// `unsafe` where it makes the value.
+#[test]
+fn an_unsafe_function_is_a_value_only_in_unsafe() {
+    let source = |a: &str, b: &str| {
+        format!(
+            "extern \"C\" fn c(x: Int) -> Int effects {{ }};
+unsafe fn raw(x: Int) -> Int {{ x }}
+unsafe fn inner() -> Int {{ let f = raw; f(1) }}
+fn apply(f: Fn(Int) -> Int) -> Int {{ f(1) }}
+fn main() -> Int {{ let f = {a}; apply({b}) + f(2) }}
+"
+        )
+    };
+    assert_eq!(
+        findings(&source("c", "raw")),
+        [
+            "E2122 use of extern \"C\" function 'c' as a value requires an explicit unsafe boundary",
+            "E2122 use of unsafe function 'raw' as a value requires an explicit unsafe boundary",
+        ]
+    );
+    let allowed = source("unsafe { c }", "|x: Int| -> Int { unsafe { raw(x) } }");
+    assert!(findings(&allowed).is_empty());
+}

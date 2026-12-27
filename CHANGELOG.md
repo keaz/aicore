@@ -36,6 +36,7 @@ This file has a section for each release. The newest is at the top. Each section
 |---|---|
 | Writes to an open file wait in a buffer. A program that reads its own file through the path can miss the newest texts, one that is killed can lose the last 8 KiB of each file, and an error can come later. | Call `fs.file_flush` where this matters, and look at the result of `file_close` ([guide](docs/io-migration.md#17-writes-to-a-file-wait-in-a-buffer)). |
 | Six variants of `JsonError` have the path of the error as a value. | `aic check` names each place and says what to write. `aic diag apply-fixes` corrects most patterns ([guide](docs/json-migration.md#an-error-says-where-it-is)). |
+| An `extern` function or an `unsafe fn` is a function value only in `unsafe`. | Write `let f = unsafe { raw };` ([rules](docs/reference/expressions.md)). |
 | `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error. | Correct the function, or say in a `requires` which values it does not take ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)). |
 
 ## 0.1.0 (2026-12-27)

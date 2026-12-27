@@ -7408,6 +7408,10 @@ impl<'a> Checker<'a> {
                         return "<?>".to_string();
                     }
 
+                    // The type of the value does not say that a call of it is unsafe.
+                    if !internal_intrinsic_use {
+                        self.require_unsafe(&sig, "use of", "as a value ", name, expr.span);
+                    }
                     let key = self.resolved_function_key(name, value_module.as_deref());
                     self.record_indirect_use(key, IndirectUseKind::Value);
                     self.use_capabilities(name, &sig, capabilities::Way::Value, expr.span);
@@ -8394,27 +8398,7 @@ impl<'a> Checker<'a> {
                         self.diagnostics.push(diagnostic);
                     }
 
-                    if (sig.is_extern || sig.is_unsafe)
-                        && !(self.current_function_is_unsafe || self.unsafe_depth > 0)
-                    {
-                        let target = if sig.is_extern {
-                            let abi = sig.extern_abi.as_deref().unwrap_or("<?>");
-                            format!("extern \"{}\" function '{}'", abi, rendered_path)
-                        } else {
-                            format!("unsafe function '{}'", rendered_path)
-                        };
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E2122",
-                                format!("call to {} requires an explicit unsafe boundary", target),
-                                self.file,
-                                expr.span,
-                            )
-                            .with_help(
-                                "wrap this call in `unsafe { ... }` or use an `unsafe fn` wrapper",
-                            ),
-                        );
-                    }
+                    self.require_unsafe(&sig, "call to", "", &rendered_path, expr.span);
 
                     let (param_to_arg, arg_to_param) = self.build_call_arg_plan(
                         &rendered_path,
@@ -11246,6 +11230,41 @@ impl<'a> Checker<'a> {
         let error = self.with_method_for_field(error, &base_ty_norm, field, span);
         self.diagnostics.push(error);
         "<?>".to_string()
+    }
+
+    /// Reports an `extern` or `unsafe` function that the program uses outside of `unsafe`.
+    fn require_unsafe(
+        &mut self,
+        sig: &FnSig,
+        usage: &str,
+        how: &str,
+        name: &str,
+        span: crate::span::Span,
+    ) {
+        let is_allowed = self.current_function_is_unsafe || self.unsafe_depth > 0;
+        if is_allowed || !(sig.is_extern || sig.is_unsafe) {
+            return;
+        }
+        let target = match sig.is_extern {
+            true => {
+                let abi = sig.extern_abi.as_deref().unwrap_or("<?>");
+                format!("extern \"{abi}\" function '{name}'")
+            }
+            false => format!("unsafe function '{name}'"),
+        };
+        let help = match how.is_empty() {
+            true => "wrap this call in `unsafe { ... }` or use an `unsafe fn` wrapper",
+            false => "write `unsafe { ... }` around the function, or use a closure with an `unsafe` block",
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E2122",
+                format!("{usage} {target} {how}requires an explicit unsafe boundary"),
+                self.file,
+                span,
+            )
+            .with_help(help),
+        );
     }
 
     fn check_fn_value_call(

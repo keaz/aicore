@@ -187,7 +187,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - unknown named arguments report `E1213` and include nearest-name suggestions
 - Method calls are parsed as postfix field access followed by `(...)` and resolve during type checking.
 - Call resolution rejects ambiguous unqualified names when multiple modules export the same symbol (`E2104`; see [Modules](./modules.md)).
-- Calls to `unsafe fn` or `extern` declarations require an explicit unsafe boundary (`unsafe fn` context or `unsafe { ... }`); a call without one is `E2122`.
+- Calls to `unsafe fn` or `extern` declarations require an explicit unsafe boundary (`unsafe fn` context or `unsafe { ... }`); a call without one is `E2122`. The same holds for such a function as a value (`let f = unsafe { raw };`), because the type of the value does not say it.
 - `await` is valid only inside `async fn` (`E1256`) and requires `Async[T]` (`E1257`).
 - Postfix `?` works on `Result[T, E]` (the enclosing function or closure returns a `Result`) and on `Option[T]` (it returns `Option[_]`); on `Err`/`None` it returns that value early. An error of another type than the function returns needs an `impl IntoError` that converts it (`E1262` otherwise; see [Error conversion](./core-traits.md#error-conversion)). Using `?` in a function or closure with another return type is `E1261`. See [Option and Result](../std-api/option-result.md).
 - Struct literals set every field exactly once, except fields declared with a default (`port: Int = 80`), which may be left out: a missing field is `E1227`, a duplicate field `E1254`, an unknown field `E1225`. Every field is written `name: expr`; there is no shorthand `P { x }` and no `..base` update syntax.
