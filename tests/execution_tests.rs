@@ -5026,6 +5026,126 @@ fn main() -> Int effects { io, rand, panic } capabilities { io, rand } {
     assert_eq!(stdout, "even\neven\neven\neven\neven\n600 -5 38\n");
 }
 
+/// A thread that changes a channel or a lock wakes somebody only when there is one who waits.
+/// Nobody is left behind, and the time limits hold.
+#[test]
+fn exec_concurrency_everybody_who_waits_wakes_up() {
+    let src = r#"
+import std.concurrent;
+import std.io;
+import std.string;
+import std.time;
+import std.vec;
+
+fn six(run: Fn() -> String effects { concurrency, time }) -> Vec[Task[String]] effects { concurrency, time } capabilities { concurrency, time } {
+    let mut tasks: Vec[Task[String]] = [];
+    for _ in 0..6 {
+        if let Ok(task) = try_spawn(run) { tasks = tasks.push(task); };
+    };
+    // Now all of them wait.
+    sleep_ms(100);
+    tasks
+}
+
+fn show(tasks: Vec[Task[String]]) -> () effects { concurrency, io, time } capabilities { concurrency, io, time } {
+    let started = monotonic_ms();
+    let mut found: Vec[String] = [];
+    for task in tasks { found = found.push(concurrent.join(task).unwrap_or("no result")); };
+    println_str(string.join(found, " "));
+    if monotonic_ms() - started > 20000 { println_str("late"); };
+}
+
+fn add(count: Mutex[Int]) -> String effects { concurrency, time } capabilities { time } {
+    match lock_timeout(count, 60000) {
+        Ok(held) => { let mut guard = held; sleep_ms(2); guard.value += 1; "added" },
+        Err(Panic) => "panic",
+        Err(Closed) => "closed",
+        Err(_) => "another error",
+    }
+}
+
+fn spoil(count: Mutex[Int]) -> Int effects { concurrency, time, panic } capabilities { time } {
+    let Ok(guard) = lock(count) else { return 0; };
+    sleep_ms(200);
+    if guard.value == 6 { panic("spoiled"); };
+    guard.value
+}
+
+fn get(values: Receiver[Int]) -> String effects { concurrency } {
+    match recv_timeout(values, 60000) { Ok(value) => f"{value}", Err(Closed) => "closed", Err(_) => "another error" }
+}
+
+fn put(values: Sender[Int]) -> String effects { concurrency } {
+    match send(values, 7) { Ok(_) => "sent", Err(Closed) => "closed", Err(_) => "another error" }
+}
+
+fn read(value: RwLock[Int]) -> String effects { concurrency } {
+    match read_lock(value) { Ok(found) => f"{found}", Err(_) => "another error" }
+}
+
+fn main() -> Int effects { concurrency, io, time } capabilities { concurrency, io, time } {
+    // Each owner of a lock wakes the next one.
+    let Ok(count) = try_new_mutex(0) else { return 1; };
+    let Ok(guard) = lock(count) else { return 1; };
+    let adds = six(|| -> String { add(count) });
+    unlock_guard(guard);
+    show(adds);
+    // A panic wakes all of them, because nobody gets the value.
+    let Ok(spoils) = try_spawn(|| -> Int { spoil(count) }) else { return 1; };
+    sleep_ms(50);
+    let fails = six(|| -> String { add(count) });
+    println_bool(concurrent.join(spoils).is_err());
+    show(fails);
+    // A writer wakes all readers.
+    let Ok(shared) = try_new_rwlock(1) else { return 1; };
+    let Ok(held) = write_lock(shared) else { return 1; };
+    let mut writer = held;
+    let reads = six(|| -> String { read(shared) });
+    writer.value = 5;
+    unlock_guard(writer);
+    show(reads);
+    // Six values that come at once wake six receivers.
+    let Ok((tx, rx)) = try_buffered_channel::[Int](6) else { return 1; };
+    let gets = six(|| -> String { get(rx) });
+    for _ in 0..6 { let _ = try_send(tx, 3); };
+    show(gets);
+    // The end of a channel wakes both sides.
+    let waits = six(|| -> String { get(rx) });
+    let _ = close_receiver(rx);
+    show(waits);
+    let Ok((full, never)) = try_buffered_channel::[Int](1) else { return 1; };
+    let _ = send(full, 0);
+    let puts = six(|| -> String { put(full) });
+    let _ = close_receiver(never);
+    show(puts);
+
+    // The time limits do not get shorter, and not much longer.
+    let Ok(taken) = try_new_mutex(1) else { return 1; };
+    let Ok(owner) = lock(taken) else { return 1; };
+    let Ok((silent, empty)) = try_channel::[Int]() else { return 1; };
+    for limit_ms in [0, 30, 250] {
+        let started = monotonic_ms();
+        println_bool(recv_timeout(empty, limit_ms).is_err());
+        let between = monotonic_ms();
+        println_bool(lock_timeout(taken, limit_ms).is_err());
+        println_bool(in_time(between - started, limit_ms) && in_time(monotonic_ms() - between, limit_ms));
+    };
+    println_int(owner.value + if try_send(silent, 1).is_ok() { 1 } else { 0 });
+    0
+}
+
+fn in_time(took: Int, limit_ms: Int) -> Bool { took >= limit_ms && took < limit_ms + 5000 }
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let six = |word: &str| [word; 6].join(" ");
+    let mut expected = vec![six("added"), "true".to_string(), six("panic")];
+    expected.extend(["5", "3", "closed", "closed"].map(six));
+    expected.extend(["true"; 9].map(str::to_string));
+    expected.push("2".to_string());
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
 /// A closed receiver took a part of the time without waiting.
 #[test]
 fn select_any_waits_the_whole_time_when_some_channels_are_closed() {

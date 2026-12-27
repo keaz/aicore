@@ -1228,6 +1228,74 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     );
 }
 
+/// A read waits inside of the read of the system, which knows nothing of the time limit of the
+/// call, of bytes that go back into the stream, and of a second reader.
+#[test]
+fn a_read_that_waits_keeps_the_limit_and_the_order_of_the_stream() {
+    assert_net_output(
+        &format!(
+            "{FORGOTTEN}{}",
+            r#"
+fn times_out(kind: Int, s: TcpStream, packets: UdpSocket, limit_ms: Int) -> Bool effects { net, time } capabilities { net, time } {
+    match kind {
+        0 => match tcp_recv(s, 10, limit_ms) { Err(Timeout) => true, _ => false },
+        1 => match tcp_stream_recv_exact(s, 10, limit_ms) { Err(Timeout) => true, _ => false },
+        _ => match udp_recv_from(packets, 10, limit_ms) { Err(Timeout) => true, _ => false },
+    }
+}
+fn all(s: TcpStream, count: Int) -> String effects { net } capabilities { net } {
+    let mut text = "";
+    while string.len(text) < count { text += read(s, count); };
+    text
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let packets = udp();
+    for kind in 0..3 {
+        for limit_ms in [0, 30, 99, 100, 101, 260] {
+            let started = monotonic_ms();
+            let is_over = times_out(kind, server, packets, limit_ms);
+            let took = monotonic_ms() - started;
+            println_str(if is_over && took >= limit_ms && took < limit_ms + 5000 { "in time" } else { f"{is_over} after {took} ms" });
+        };
+    };
+
+    // "first" goes back while the task waits in its read, and "second" arrives then.
+    let mut good = 0;
+    for round in 0..20 {
+        let other = server.second();
+        let task = {
+            let forgotten = receive(server, 10);
+            let _sent = tcp_send(client, bytes.from_string("first"));
+            sleep_ms(20);
+            let started = try_spawn(|| -> String { all(other, 11) });
+            sleep_ms(round % 10);
+            started
+        };
+        let _sent = tcp_send(client, bytes.from_string("second"));
+        good += one(joined(task) == "firstsecond");
+    };
+    print_int(good);
+
+    // Two readers at the same time get each byte once.
+    let one_name = server.second();
+    let other_name = server.second();
+    let task = try_spawn(|| -> String { f"{string.len(exact(one_name, 3000, 20000))}" });
+    let half = try_spawn(|| -> String { f"{string.len(exact(other_name, 3000, 20000))}" });
+    for _ in 0..600 { let _sent = tcp_send(client, bytes.from_string("0123456789")); };
+    println_str(f"{joined(task)} {joined(half)}");
+    let _closed = tcp_close(server);
+    let _end = async_shutdown();
+    0
+}
+"#
+        ),
+        &format!("{}20; 3000 3000", "in time; ".repeat(18)),
+    );
+}
+
 /// A read of a record that is not complete gives its bytes back. They belong to the next
 /// read of the connection, whatever reads it, and never to another connection.
 #[test]

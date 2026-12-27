@@ -4180,6 +4180,13 @@ struct AicConcScopeSlot {
     pthread_mutex_t mutex;
 };
 
+/* A condition, and how many threads wait for it. The mutex of its slot guards both. A thread
+ * that changes the slot wakes somebody only when there is one. */
+typedef struct {
+    pthread_cond_t cond;
+    int64_t waiting;
+} AicConcSignal;
+
 /*
  * Channels and locks.
  *
@@ -4206,8 +4213,8 @@ typedef struct {
     int64_t head;
     int64_t tail;
     pthread_mutex_t mutex;
-    pthread_cond_t not_empty;
-    pthread_cond_t not_full;
+    AicConcSignal not_empty;
+    AicConcSignal not_full;
 } AicConcChannelSlot;
 
 /* A mutex or a reader-writer lock. A reader gets a second owner of the value, so
@@ -4225,7 +4232,7 @@ typedef struct {
     int is_from_cleanup;
     int64_t value;
     pthread_mutex_t mutex;
-    pthread_cond_t unlocked;
+    AicConcSignal unlocked;
 } AicConcLockSlot;
 
 /* A value of a program that a table owns. It lies in `bytes`, so that storing it
@@ -4434,6 +4441,19 @@ static int64_t aic_rt_conc_gone_status(AicSlotTable* table, int64_t handle) {
     return aic_rt_slot_was_used(table, handle) ? 6 : 1;
 }
 
+/* Both need the mutex of the slot. */
+static void aic_rt_conc_wake_one(AicConcSignal* signal) {
+    if (signal->waiting > 0) {
+        pthread_cond_signal(&signal->cond);
+    }
+}
+
+static void aic_rt_conc_wake_all(AicConcSignal* signal) {
+    if (signal->waiting > 0) {
+        pthread_cond_broadcast(&signal->cond);
+    }
+}
+
 static int aic_rt_conc_channel_prepare(AicConcChannelSlot* slot) {
     if (slot->ready) {
         return 1;
@@ -4441,12 +4461,12 @@ static int aic_rt_conc_channel_prepare(AicConcChannelSlot* slot) {
     if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
         return 0;
     }
-    if (pthread_cond_init(&slot->not_empty, NULL) != 0) {
+    if (pthread_cond_init(&slot->not_empty.cond, NULL) != 0) {
         pthread_mutex_destroy(&slot->mutex);
         return 0;
     }
-    if (pthread_cond_init(&slot->not_full, NULL) != 0) {
-        pthread_cond_destroy(&slot->not_empty);
+    if (pthread_cond_init(&slot->not_full.cond, NULL) != 0) {
+        pthread_cond_destroy(&slot->not_empty.cond);
         pthread_mutex_destroy(&slot->mutex);
         return 0;
     }
@@ -4527,14 +4547,32 @@ static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
     }
 }
 
-/* Waits for a signal of `cond`, whose mutex is `mutex`. Returns 0 or the status
- * of the operation that has to stop. */
+/* The time limit of an operation. The clock is read before the first wait, because most
+ * operations do not wait. */
+typedef struct {
+    int64_t timeout_ms;
+    int has_deadline;
+    struct timespec deadline;
+} AicConcLimit;
+
+/* Waits for `signal`, which `mutex` guards. Returns 0 or the status of the operation that
+ * has to stop. The caller looks at the slot once more before it stops: when the time ends
+ * together with a signal, nobody else gets that signal. */
 static int64_t aic_rt_conc_wait(
-    pthread_cond_t* cond,
+    AicConcSignal* signal,
     pthread_mutex_t* mutex,
-    const struct timespec* deadline
+    AicConcLimit* limit
 ) {
-    int rc = pthread_cond_timedwait(cond, mutex, deadline);
+    if (!limit->has_deadline) {
+        int error = aic_rt_conc_make_deadline(limit->timeout_ms, &limit->deadline);
+        if (error != 0) {
+            return aic_rt_conc_map_errno(error);
+        }
+        limit->has_deadline = 1;
+    }
+    signal->waiting += 1;
+    int rc = pthread_cond_timedwait(&signal->cond, mutex, &limit->deadline);
+    signal->waiting -= 1;
 #ifdef ETIMEDOUT
     if (rc == ETIMEDOUT) {
         return 2;
@@ -5554,14 +5592,14 @@ static void aic_rt_conc_channel_put(AicConcChannelSlot* slot, int64_t value) {
     slot->values[slot->tail] = value;
     slot->tail = (slot->tail + 1) % slot->cap;
     slot->len += 1;
-    pthread_cond_signal(&slot->not_empty);
+    aic_rt_conc_wake_one(&slot->not_empty);
 }
 
 static int64_t aic_rt_conc_channel_take(AicConcChannelSlot* slot) {
     int64_t value = slot->values[slot->head];
     slot->head = (slot->head + 1) % slot->cap;
     slot->len -= 1;
-    pthread_cond_signal(&slot->not_full);
+    aic_rt_conc_wake_one(&slot->not_full);
     return value;
 }
 
@@ -5574,20 +5612,15 @@ int64_t aic_rt_conc_send_int(int64_t handle, int64_t value, int64_t timeout_ms) 
     if (slot == NULL) {
         return status;
     }
-    struct timespec deadline;
-    status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-    if (status != 0) {
-        status = aic_rt_conc_map_errno((int)status);
-    }
+    AicConcLimit limit = {timeout_ms, 0, {0, 0}};
     while (status == 0 && !slot->closed && slot->len >= slot->cap) {
-        status = aic_rt_conc_wait(&slot->not_full, &slot->mutex, &deadline);
+        status = aic_rt_conc_wait(&slot->not_full, &slot->mutex, &limit);
     }
-    if (status == 0) {
-        if (slot->closed) {
-            status = 6;
-        } else {
-            aic_rt_conc_channel_put(slot, value);
-        }
+    if (!slot->closed && slot->len < slot->cap) {
+        aic_rt_conc_channel_put(slot, value);
+        status = 0;
+    } else if (status == 0) {
+        status = 6;
     }
     aic_rt_conc_channel_leave(slot);
     return status;
@@ -5620,21 +5653,16 @@ int64_t aic_rt_conc_recv_int(int64_t handle, int64_t timeout_ms, int64_t* out_va
         slot = aic_rt_conc_channel_enter(handle, &status);
     }
     if (slot != NULL) {
-        struct timespec deadline;
-        status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-        if (status != 0) {
-            status = aic_rt_conc_map_errno((int)status);
-        }
+        AicConcLimit limit = {timeout_ms, 0, {0, 0}};
         while (status == 0 && !slot->closed && slot->len == 0) {
-            status = aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &deadline);
+            status = aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &limit);
         }
-        if (status == 0) {
-            /* A closed channel first gives out what is still in it. */
-            if (slot->len > 0) {
-                value = aic_rt_conc_channel_take(slot);
-            } else {
-                status = 6;
-            }
+        /* A closed channel first gives out what is still in it. */
+        if (slot->len > 0) {
+            value = aic_rt_conc_channel_take(slot);
+            status = 0;
+        } else if (status == 0) {
+            status = 6;
         }
         aic_rt_conc_channel_leave(slot);
     }
@@ -5745,8 +5773,8 @@ int64_t aic_rt_conc_select_recv_int(
 
 static void aic_rt_conc_channel_set_closed(AicConcChannelSlot* slot) {
     slot->closed = 1;
-    pthread_cond_broadcast(&slot->not_empty);
-    pthread_cond_broadcast(&slot->not_full);
+    aic_rt_conc_wake_all(&slot->not_empty);
+    aic_rt_conc_wake_all(&slot->not_full);
 }
 
 int64_t aic_rt_conc_close_channel(int64_t handle) {
@@ -5829,7 +5857,7 @@ static int64_t aic_rt_conc_lock_new(
             aic_rt_slot_put(table, slot);
             return 7;
         }
-        if (pthread_cond_init(&slot->unlocked, NULL) != 0) {
+        if (pthread_cond_init(&slot->unlocked.cond, NULL) != 0) {
             pthread_mutex_destroy(&slot->mutex);
             aic_rt_slot_put(table, slot);
             return 7;
@@ -5893,15 +5921,12 @@ static int64_t aic_rt_conc_lock_wait(
         slot = aic_rt_conc_lock_enter(table, handle, &status);
     }
     if (slot != NULL) {
-        struct timespec deadline;
-        status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-        if (status != 0) {
-            status = aic_rt_conc_map_errno((int)status);
-        }
+        AicConcLimit limit = {timeout_ms, 0, {0, 0}};
         while (status == 0 && slot->locked && !slot->closed) {
-            status = aic_rt_conc_wait(&slot->unlocked, &slot->mutex, &deadline);
+            status = aic_rt_conc_wait(&slot->unlocked, &slot->mutex, &limit);
         }
-        if (status == 0) {
+        if (!slot->locked) {
+            status = 0;
             if (slot->closed) {
                 status = 6;
             } else if (slot->has_panic) {
@@ -5940,8 +5965,14 @@ static int64_t aic_rt_conc_lock_give_back(AicSlotTable* table, int64_t handle, i
         slot->locked = 0;
         /* Without `counted` it is an `IntMutex`, which has no guard. */
         slot->has_panic = slot->counted && !slot->is_from_cleanup && aic_rt_is_unwinding();
-        /* Readers and writers wait for the same signal. */
-        pthread_cond_broadcast(&slot->unlocked);
+        if (table == &aic_rt_conc_mutexes && !slot->has_panic) {
+            /* The next owner wakes the one after it. */
+            aic_rt_conc_wake_one(&slot->unlocked);
+        } else {
+            /* Readers and writers wait for the same signal, and nobody takes a value that a
+             * panic left half changed. */
+            aic_rt_conc_wake_all(&slot->unlocked);
+        }
     }
     aic_rt_conc_lock_leave(table, slot);
     return status;
@@ -5978,7 +6009,7 @@ static int64_t aic_rt_conc_lock_close(AicSlotTable* table, int64_t handle) {
     slot->value = 0;
     slot->closed = 1;
     slot->locked = 0;
-    pthread_cond_broadcast(&slot->unlocked);
+    aic_rt_conc_wake_all(&slot->unlocked);
     aic_rt_conc_lock_leave(table, slot);
     if (payload_id != 0) {
         /* This can run a `drop` method, so the slot is not locked any more. */

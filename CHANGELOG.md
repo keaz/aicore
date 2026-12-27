@@ -11,6 +11,7 @@ This file has a section for each release. The newest is at the top. Each section
 - A small program is about five times as fast without `--release`, because a debug build of it has `-O1` now. Stack traces still have a line for each call. Large programs, `--debug-info` and builds with a check such as `--asan` keep `-O0` ([levels](docs/llvm-backend.md#optimization-levels-perf-t1)). The report of `aic test` has `"opt_level": "debug"` when no option chose a level.
 - `vec.sort` needs about half of the time and less memory. Equal elements keep their order, as before.
 - Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.
+- Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.
 - A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.
 - `aic check --show-checks` knows the length of a `Vec`, a `String` and `Bytes`, so it proves more indexes ([what it knows](docs/reference/contracts.md#what-the-list-knows-about-lengths)).
 - A package can say in which version of the language it is written: `language = 1` in `aic.toml`. It does not need the line before version 1.0 ([key](docs/package-workflow.md#the-version-of-the-language)). A package with the line names the unstable parts of `std` that it uses.

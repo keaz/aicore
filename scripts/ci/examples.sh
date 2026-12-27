@@ -94,6 +94,7 @@ check_pass=(
   "examples/io/async_runtime_pressure_gating.aic"
   "examples/io/tls_policy_defaults.aic"
   "examples/io/worker_pool.aic"
+  "examples/io/many_senders_and_receivers.aic"
   "examples/io/maps_in_threads.aic"
   "examples/io/maps_between_threads.aic"
   "examples/io/shared_values.aic"
@@ -727,6 +728,7 @@ run_pass=(
   "examples/io/async_runtime_pressure_gating.aic"
   "examples/io/tls_policy_defaults.aic"
   "examples/io/worker_pool.aic"
+  "examples/io/many_senders_and_receivers.aic"
   "examples/io/maps_in_threads.aic"
   "examples/io/maps_between_threads.aic"
   "examples/io/shared_values.aic"
@@ -1850,6 +1852,7 @@ if [[ "$optimized_out" != "42" ]]; then
   exit 1
 fi
     expect_run_value "examples/io/worker_pool.aic" "42"
+    expect_run_value "examples/io/many_senders_and_receivers.aic" "4000 sent, 4000 received, sum 7998000"
     expect_run_value "examples/io/maps_in_threads.aic" "2042000"
     expect_run_value "examples/io/maps_between_threads.aic" "500 500 1000 500"
     expect_run_value "examples/io/shared_values.aic" "130 52188 400"

@@ -905,8 +905,11 @@ typedef struct {
     int nonblocking_users;
     int nonblocking_before;
     /* `read_mutex` guards the reads of a TCP stream and `kept`. No thread holds it
-     * while it waits for the peer. */
+     * while it waits for the peer. A thread that waits inside of its read sets `reading`:
+     * until it is back, nobody knows the position of the next byte, so nobody else reads. */
     pthread_mutex_t read_mutex;
+    int reading;
+    _Atomic int read_limit; /* see aic_rt_net_read_can_wait */
     AicKeptBytes kept;
 } AicNetSlot;
 
@@ -1107,6 +1110,8 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
     aic_rt_net_no_sigpipe(fd);
     slot->fd = fd;
     slot->kind = kind;
+    slot->reading = 0;
+    atomic_store(&slot->read_limit, 0);
     slot->nonblocking_users = 0;
     slot->nonblocking_before = 0;
     aic_rt_kept_init(&slot->kept);
@@ -1277,6 +1282,10 @@ static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t tim
 /* Reads the next bytes from the peer. Returns their number, 0 at the end of the stream, or
  * -1 with the reason in `*out_error`. The caller holds `read_mutex`. */
 static ssize_t aic_rt_net_read_new(AicNetSlot* slot, char* buffer, size_t cap, int* out_error) {
+    if (slot->reading) {
+        *out_error = EAGAIN;
+        return -1;
+    }
     ssize_t n = recv(slot->fd, buffer, cap, AIC_RT_NET_RECV_FLAGS);
     if (n > 0) {
         slot->kept.next_pos += (int64_t)n;
@@ -1332,6 +1341,73 @@ static int64_t aic_rt_net_wait_open(
             return waited;
         }
     }
+}
+
+/* Whether a read of the socket can wait for the data itself, which saves the call of
+ * aic_rt_net_wait_open before it. The system ends such a read after
+ * AIC_RT_NET_CLOSE_CHECK_MS, and that is not exact, so the call must have more time `left`. */
+static int aic_rt_net_read_can_wait(AicNetSlot* slot, int64_t left) {
+#ifdef MSG_DONTWAIT
+    if (left < 2 * AIC_RT_NET_CLOSE_CHECK_MS) {
+        return 0;
+    }
+    int limit = atomic_load(&slot->read_limit);
+    if (limit == 0) {
+        struct timeval time = {0, AIC_RT_NET_CLOSE_CHECK_MS * 1000};
+        int rc = setsockopt(slot->fd, SOL_SOCKET, SO_RCVTIMEO, &time, sizeof(time));
+        limit = rc == 0 ? 1 : -1;
+        atomic_store(&slot->read_limit, limit);
+    }
+    return limit > 0;
+#else
+    (void)slot;
+    (void)left;
+    return 0;
+#endif
+}
+
+/* Reads the next bytes of a TCP stream like aic_rt_net_read_now, and waits for them for a
+ * short time. The error is EAGAIN when none came, or when the read cannot wait: the caller
+ * then waits with aic_rt_net_wait_open. With `keeps`, the bytes stay in the stream. */
+static ssize_t aic_rt_net_read_waiting(
+    AicNetSlot* slot,
+    char* buffer,
+    size_t cap,
+    int64_t left,
+    int keeps,
+    int64_t* out_pos,
+    int* out_error
+) {
+    *out_error = EAGAIN;
+    if (!aic_rt_net_read_can_wait(slot, left)) {
+        return -1;
+    }
+    pthread_mutex_lock(&slot->read_mutex);
+    int is_free = !slot->reading && atomic_load(&slot->kept.len) == 0;
+    int64_t pos = slot->kept.next_pos;
+    slot->reading |= is_free;
+    pthread_mutex_unlock(&slot->read_mutex);
+    if (!is_free) {
+        return -1;
+    }
+    /* The socket is in non-blocking mode while another thread sends. Then this does not wait. */
+    ssize_t n = recv(slot->fd, buffer, cap, 0);
+    int err = n < 0 ? aic_rt_net_last_socket_error() : 0;
+    *out_error = err == EINTR ? EAGAIN : err;
+    pthread_mutex_lock(&slot->read_mutex);
+    slot->reading = 0;
+    size_t len = n > 0 ? (size_t)n : 0;
+    slot->kept.next_pos += (int64_t)len;
+    if (keeps) {
+        aic_rt_kept_put(&slot->kept, pos, buffer, len);
+    } else if (atomic_load(&slot->kept.len) > 0) {
+        /* Bytes from before these went back into the stream during the wait. */
+        aic_rt_kept_put(&slot->kept, pos, buffer, len);
+        n = (ssize_t)aic_rt_kept_take(&slot->kept, buffer, cap, &pos);
+    }
+    pthread_mutex_unlock(&slot->read_mutex);
+    *out_pos = pos;
+    return n;
 }
 
 static int64_t aic_rt_net_split_host_port(const char* addr, char** out_host, char** out_port) {
@@ -3274,15 +3350,18 @@ int64_t aic_rt_net_tcp_send_timeout(
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     size_t len = (size_t)payload_len;
     size_t total = 0;
+    int is_full = 0;
     while (total < len) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
-        result = left == 0 ? 4 : aic_rt_net_wait_open(slot, slot->fd, 0, left);
+        /* The first part goes out without a wait: the system mostly has room for it. */
+        result = left == 0 ? 4 : is_full ? aic_rt_net_wait_open(slot, slot->fd, 0, left) : 0;
         if (result != 0) {
             break;
         }
         ssize_t n = send(slot->fd, payload_ptr + total, len - total, flags);
         if (n > 0) {
             total += (size_t)n;
+            is_full = 1;
             continue;
         }
         int err = n == 0 ? 0 : aic_rt_net_last_socket_error();
@@ -3290,6 +3369,7 @@ int64_t aic_rt_net_tcp_send_timeout(
             result = n == 0 ? 8 : aic_rt_net_call_error(slot, err);
             break;
         }
+        is_full = 1;
     }
     aic_rt_net_nonblocking_end(slot);
     if (out_sent != NULL) {
@@ -3324,9 +3404,17 @@ int64_t aic_rt_net_tcp_recv(
     }
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     size_t cap = aic_rt_net_read_size(max_bytes);
-    char* buffer = NULL;
-    ssize_t n = -1;
+    char* buffer = (char*)malloc(cap + 1);
     int64_t pos = 0;
+    int err = 0;
+    ssize_t n = aic_rt_net_read_waiting(slot, buffer, cap, timeout_ms, 0, &pos, &err);
+    if (n < 0) {
+        free(buffer);
+        buffer = NULL;
+        if (!aic_rt_net_is_would_block(err)) {
+            return aic_rt_net_call_error(slot, err);
+        }
+    }
     while (n < 0) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
         if (atomic_load(&slot->kept.len) == 0) {
@@ -3343,7 +3431,6 @@ int64_t aic_rt_net_tcp_recv(
         if (buffer == NULL) {
             buffer = (char*)malloc(cap + 1);
         }
-        int err = 0;
         n = aic_rt_net_read_now(slot, buffer, cap, &pos, &err);
         if (n < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
             free(buffer);
@@ -3398,6 +3485,7 @@ int64_t aic_rt_net_tcp_recv_exact(
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     AicExactLate late = {0, 0};
     int is_ready = 0;
+    int waits_in_read = 1;
     for (;;) {
         char bytes[AIC_RT_EXACT_READ_MAX];
         ssize_t n = 0;
@@ -3428,6 +3516,20 @@ int64_t aic_rt_net_tcp_recv_exact(
         int64_t left = aic_rt_net_time_left(deadline_ms);
         if (left == 0 && aic_rt_exact_is_late(&late, n, aic_rt_net_available(slot->fd))) {
             return 4;
+        }
+        if (waits_in_read) {
+            size_t cap = missing < sizeof(bytes) ? (size_t)missing : sizeof(bytes);
+            int64_t pos = 0;
+            n = aic_rt_net_read_waiting(slot, bytes, cap, left, 1, &pos, &err);
+            waits_in_read = n > 0;
+            is_ready = n == 0;
+            if (n >= 0) {
+                continue;
+            }
+            if (!aic_rt_net_is_would_block(err)) {
+                return aic_rt_net_call_error(slot, err);
+            }
+            left = aic_rt_net_time_left(deadline_ms);
         }
         int64_t slice = left > AIC_RT_NET_CLOSE_CHECK_MS ? AIC_RT_NET_CLOSE_CHECK_MS : left;
         int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, slice);
@@ -4057,9 +4159,10 @@ int64_t aic_rt_net_udp_recv_from(
     struct sockaddr_storage from;
     socklen_t from_len = (socklen_t)sizeof(from);
     ssize_t got = -1;
+    int waits_in_read = aic_rt_net_read_can_wait(slot, timeout_ms);
     while (got < 0) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
-        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, left);
+        int64_t waited = waits_in_read ? 0 : aic_rt_net_wait_open(slot, slot->fd, 1, left);
         if (waited != 0) {
             free(payload);
             return waited;
@@ -4072,12 +4175,13 @@ int64_t aic_rt_net_udp_recv_from(
             slot->fd,
             payload,
             cap,
-            AIC_RT_NET_RECV_FLAGS,
+            waits_in_read ? 0 : AIC_RT_NET_RECV_FLAGS,
             (struct sockaddr*)&from,
             &from_len
         );
+        waits_in_read = 0;
         int err = got < 0 ? aic_rt_net_last_socket_error() : 0;
-        if (got < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
+        if (got < 0 && err != EINTR && (!aic_rt_net_is_would_block(err) || left == 0)) {
             free(payload);
             return aic_rt_net_call_error(slot, err);
         }
