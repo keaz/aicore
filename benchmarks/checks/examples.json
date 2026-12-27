@@ -761,6 +761,18 @@
     "agent_commands.main::main": {"requires": "1 of 1"},
     "agent_commands.users::older": {"overflow": "of 1"}
   },
+  "examples/e7/behavior_diff_v1.aic": {
+    "examples.e7.behavior_diff::main": {"requires": "1 of 1"},
+    "examples.e7.behavior_diff::share": {"division": "1 2 of 2", "overflow": "of 1"},
+    "examples.e7.behavior_diff::sum": {"overflow": "of 2"},
+    "examples.e7.behavior_diff::to_pay": {"overflow": "1 of 1"}
+  },
+  "examples/e7/behavior_diff_v2.aic": {
+    "examples.e7.behavior_diff::main": {"requires": "1 of 1"},
+    "examples.e7.behavior_diff::share": {"division": "2 of 2", "overflow": "of 1"},
+    "examples.e7.behavior_diff::sum": {"overflow": "of 2"},
+    "examples.e7.behavior_diff::to_pay": {"overflow": "1 of 1"}
+  },
   "examples/e7/context_query/src/main.aic": {
     "demo.context.app::orchestrate": {"invariant": "1 of 1", "requires": "1 of 1"},
     "demo.context.validators::normalize_age": {"ensures": "1 of 1"},
@@ -1367,7 +1379,7 @@
     "std.vec::map_vec": {"overflow": "1 of 1"},
     "std.vec::merge_sorted": {"overflow": "of 3"},
     "std.vec::range": {"overflow": "1 of 1"},
-    "std.vec::sort": {"division": "1 of 1"},
+    "std.vec::sort": {"index": "of 15", "overflow": "2 3 4 5 6 7 9 11 12 13 15 17 of 19"},
     "std.vec::zip": {"overflow": "1 of 1"}
   }
 }

@@ -73,8 +73,8 @@
           "cycles": 57621057
         },
         "sort": {
-          "instructions": 2065212173,
-          "cycles": 546724740
+          "instructions": 650399564,
+          "cycles": 294393900
         },
         "strings": {
           "instructions": 1351343657,
