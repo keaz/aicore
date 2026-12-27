@@ -99,7 +99,9 @@ fn main() -> Int effects {{ concurrency, fs, io, net, panic, time }} capabilitie
             line => line,
         })
         .collect();
-    let lines: Vec<&str> = stdout.lines().collect();
+    // The condition of a type gives a note, with its place in the next line.
+    let is_note = |line: &&str| line.starts_with("note[E4003]") || line.starts_with("  --> ");
+    let lines: Vec<&str> = stdout.lines().filter(|line| !is_note(line)).collect();
     assert_eq!(lines, expected, "stderr={stderr}");
     assert_eq!(output.status.code(), Some(code), "stderr={stderr}");
     assert!(!stderr.contains("_detected"), "{stderr}");
@@ -543,6 +545,130 @@ fn show(m: Mutex[Names]) -> () effects { concurrency, io } capabilities { concur
         show(changed);
         "#,
         &["-7", "0 0", "1 -8"],
+        0,
+    );
+}
+
+/// The compiler leaves out checks that follow from the condition of a type: `share` has
+/// none for 0. So a place that waits for its new value keeps such parts, and only the
+/// rest of it is empty. `gone` shows it after a panic, and `back` after no panic.
+#[test]
+fn a_place_without_its_value_keeps_the_conditions_of_its_types() {
+    assert_output_with(
+        r#"
+type Port = Int where 1 <= self && self <= 65535;
+newtype Odd = Int where self % 2 == 1;
+type Name = String where self.len() > 0;
+struct Entry { all: Vec[Int], port: Port, odd: Odd, name: Name }
+struct Pair[T] { left: T, all: Vec[Int] }
+enum Step { One(Entry), Two(Port, Vec[Int]), Three(Name) }
+enum Way { Known(Entry), Open(Int, Vec[Int]) }
+
+fn entry() -> Entry { Entry { all: [1], port: Port(80), odd: Odd(3), name: Name(f"n{1}") } }
+fn share(port: Port) -> Int { 100 / port }
+fn show(e: Entry) -> String { f"{e.all.len()} {e.port as Int} {share(e.port)} {e.odd.0} {e.name.len()}" }
+fn next(e: Entry, n: Int) -> Entry {
+    let more = 10 / n;
+    Entry { all: vec.push(e.all, more), port: e.port, odd: e.odd, name: e.name }
+}
+
+trait Part[T] {
+    fn text(self: T) -> String;
+}
+struct Owner[T: Part] { part: T }
+impl[T: Part] Drop[Owner[T]] {
+    fn drop(self: Owner[T]) -> () effects { concurrency, io } capabilities { concurrency, io } { println_str(self.part.text()); }
+}
+
+struct Inner { entry: Entry }
+impl Inner { fn change(&mut self, n: Int) -> () { self.entry = next(self.entry, n); } }
+impl Part[Inner] { fn text(self: Inner) -> String { show(self.entry) } }
+impl Part[Entry] { fn text(self: Entry) -> String { show(self) } }
+impl Part[Vec[Entry]] { fn text(self: Vec[Entry]) -> String { show(self[0]) } }
+impl Part[Box[Entry]] { fn text(self: Box[Entry]) -> String { show(*self) } }
+impl Part[Pair[Port]] { fn text(self: Pair[Port]) -> String { f"{self.all.len()} {self.left as Int}" } }
+impl Part[Step] {
+    fn text(self: Step) -> String {
+        match self { One(e) => show(e), Two(p, v) => f"two {p as Int} {v.len()}", Three(name) => f"three {name.len()}" }
+    }
+}
+impl Part[Way] {
+    fn text(self: Way) -> String { match self { Known(e) => show(e), Open(n, v) => f"open {n} {v.len()}" } }
+}
+
+fn next_step(step: Step, n: Int) -> Step {
+    match step {
+        One(e) => One(next(e, n)),
+        Two(p, v) => Two(p, vec.push(v, 10 / n)),
+        Three(name) => if n == 0 { Three(Name(f"{10 / n}")) } else { Three(name) },
+    }
+}
+fn next_way(way: Way, n: Int) -> Way {
+    match way { Known(e) => Known(next(e, n)), Open(m, v) => Open(m, vec.push(v, 10 / n)) }
+}
+fn next_pair(pair: Pair[Port], n: Int) -> Pair[Port] { Pair { left: pair.left, all: vec.push(pair.all, 10 / n) } }
+
+fn change(e: RefMut[Entry], n: Int) -> () { *e = next(*e, n); }
+fn change_first(all: RefMut[Vec[Entry]], n: Int) -> () { (*all)[0] = next((*all)[0], n); }
+fn change_box(b: RefMut[Box[Entry]], n: Int) -> () { **b = next(**b, n); }
+fn change_step(step: RefMut[Step], n: Int) -> () { *step = next_step(*step, n); }
+fn change_way(way: RefMut[Way], n: Int) -> () { *way = next_way(*way, n); }
+fn change_pair(pair: RefMut[Pair[Port]], n: Int) -> () { *pair = next_pair(*pair, n); }
+
+fn all(n: Int) -> () effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let _ = panic.catch(|| -> () { let mut o = Owner { part: entry() }; change(&mut o.part, n); });
+    let _ = panic.catch(|| -> () { let mut o = Owner { part: Inner { entry: entry() } }; o.part.change(n); });
+    let _ = panic.catch(|| -> () { let mut o = Owner { part: [entry()] }; change_first(&mut o.part, n); });
+    let _ = panic.catch(|| -> () { let mut o = Owner { part: box.new_box(entry()) }; change_box(&mut o.part, n); });
+    let _ = panic.catch(|| -> () { let mut o = Owner { part: Pair { left: Port(5), all: [1] } }; change_pair(&mut o.part, n); });
+    for step in [One(entry()), Two(Port(9), [1]), Three(Name(f"n{2}"))] {
+        let _ = panic.catch(|| -> () { let mut o = Owner { part: step }; change_step(&mut o.part, n); });
+    };
+    let _ = panic.catch(|| -> () { let mut o = Owner { part: Known(entry()) }; change_way(&mut o.part, n); });
+}
+fn in_a_lock(n: Int) -> () effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let m = new_mutex(entry());
+    let _ = panic.catch(|| -> () {
+        let Ok(guard) = lock(m) else { return };
+        let mut g = guard;
+        change(&mut g.value, n);
+    });
+    let _ = clear_panic(m);
+    match lock(m) { Ok(guard) => println_str(show(guard.value)), Err(_) => println_str("wrong") };
+}
+"#,
+        r#"
+        println_str("gone");
+        all(0);
+        in_a_lock(0);
+        println_str("back");
+        all(1);
+        in_a_lock(1);
+        "#,
+        &[
+            "gone",
+            "0 80 1 3 2",
+            "0 80 1 3 2",
+            "0 80 1 3 2",
+            "0 80 1 3 2",
+            "0 5",
+            "0 80 1 3 2",
+            "two 9 0",
+            "three 2",
+            "open 0 0",
+            "0 80 1 3 2",
+            "back",
+            "2 80 1 3 2",
+            "2 80 1 3 2",
+            "2 80 1 3 2",
+            "2 80 1 3 2",
+            "2 5",
+            "2 80 1 3 2",
+            "two 9 2",
+            "three 2",
+            "2 80 1 3 2",
+            "2 80 1 3 2",
+        ],
         0,
     );
 }

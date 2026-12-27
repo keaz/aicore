@@ -2424,7 +2424,7 @@ impl<'a> Generator<'a> {
     fn take_place(&mut self, place: &ValuePlace, ty: &LType, fctx: &mut FnCtx) -> Value {
         if self.type_is_unique(ty) || !Self::is_boxed(place, fctx) {
             let ptr = self.place_ptr(place, fctx);
-            let taken = self.take_slot(&ptr, ty, fctx);
+            let taken = self.take_part_of(place, &ptr, ty, fctx);
             self.note_moved(place, fctx);
             self.note_guards_emptied(place, fctx);
             return taken;
@@ -2452,6 +2452,31 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  {taken} = load {llvm_ty}, {llvm_ty}* {ptr}"));
         self.clear_slot(ptr, ty, fctx);
+        Value {
+            ty: ty.clone(),
+            repr: Some(taken),
+        }
+    }
+
+    /// `take_slot` for `ptr` in `place`. Behind a pointer from the caller, the owner of
+    /// the place can read what is left there after a panic. Nobody reads a local that
+    /// gave its value away, and one with a `drop` method keeps its parts.
+    fn take_part_of(
+        &mut self,
+        place: &ValuePlace,
+        ptr: &str,
+        ty: &LType,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        if !place.root.indirect && place.root.ptr != BY_REF_RECEIVER {
+            return self.take_slot(ptr, ty, fctx);
+        }
+        let llvm_ty = llvm_type(ty);
+        let taken = self.new_temp();
+        let mut lines = vec![format!("  {taken} = load {llvm_ty}, {llvm_ty}* {ptr}")];
+        let emptied = self.push_emptied(ty, &taken, &mut lines);
+        lines.push(format!("  store {llvm_ty} {emptied}, {llvm_ty}* {ptr}"));
+        fctx.lines.extend(lines);
         Value {
             ty: ty.clone(),
             repr: Some(taken),
@@ -2488,7 +2513,7 @@ impl<'a> Generator<'a> {
             let mut part_place = place.clone();
             part_place.path.extend(&indices);
             let ptr = self.place_ptr(&part_place, fctx);
-            let part = self.take_slot(&ptr, &ty, fctx);
+            let part = self.take_part_of(&part_place, &ptr, &ty, fctx);
             self.note_guards_emptied(&part_place, fctx);
             let indices = indices
                 .iter()

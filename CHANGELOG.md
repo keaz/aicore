@@ -22,6 +22,7 @@ This file has a section for each release. The newest is at the top. Each section
 - Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.
 - A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.
 - `aic check --show-checks` knows the length of a `Vec`, a `String` and `Bytes`, so it proves more indexes ([what it knows](docs/reference/contracts.md#what-the-list-knows-about-lengths)).
+- After a panic, a place that lost its value keeps the parts of a [refinement type](docs/reference/types.md#refinement-types) or a newtype with a condition. A `drop` method and the code after `clear_panic` could read a `Port` of 0 there before, also in 0.1.0 ([rules](docs/reference/memory.md#panics)).
 - A package can say in which version of the language it is written: `language = 1` in `aic.toml`. It does not need the line before version 1.0 ([key](docs/package-workflow.md#the-version-of-the-language)). A package with the line names the unstable parts of `std` that it uses.
 - An error of `std.json` says where it is, such as `notes[2].title` ([errors](docs/reference/json.md#reading)).
 - `#[name("userId")]` gives a field another name in written data ([names of fields](docs/reference/json.md#names-of-fields)).

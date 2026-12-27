@@ -394,7 +394,7 @@ impl<'a> Generator<'a> {
     }
 
     /// `define T @take(T* %slot, i1 %is_own)`: what the slot has when
-    /// `%is_own`, which leaves it empty, and a second owner of it otherwise.
+    /// `%is_own`, which leaves it empty ([`Self::push_emptied`]), and a second owner of it otherwise.
     fn take_fn(&mut self, ty: &LType) -> String {
         let key = format!("take {ty:?}");
         if let Some(name) = self.memory_ops_globals.get(&key) {
@@ -409,10 +409,13 @@ impl<'a> Generator<'a> {
             format!("  %v = load {llvm_ty}, {llvm_ty}* %slot"),
             "  br i1 %is_own, label %own, label %shared".to_string(),
             "own:".to_string(),
-            format!("  store {llvm_ty} zeroinitializer, {llvm_ty}* %slot"),
+        ];
+        let emptied = self.push_emptied(ty, "%v", &mut lines);
+        lines.extend([
+            format!("  store {llvm_ty} {emptied}, {llvm_ty}* %slot"),
             format!("  ret {llvm_ty} %v"),
             "shared:".to_string(),
-        ];
+        ]);
         let copy = self.push_retain(ty, "%v", &mut lines);
         lines.extend([format!("  ret {llvm_ty} {copy}"), "}".to_string()]);
         self.deferred_fn_defs.push(lines);

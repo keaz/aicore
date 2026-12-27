@@ -2246,6 +2246,8 @@ struct StructTemplate {
     /// The names of the fields in written data.
     written_names: Vec<String>,
     field_defaults: BTreeMap<String, ir::Expr>,
+    /// The invariant of a struct, or the condition of a newtype or a refinement type.
+    has_condition: bool,
     /// See `ir::Program::allowed_values`.
     allowed: Option<Vec<crate::condition_ranges::Range>>,
 }
@@ -4337,6 +4339,7 @@ fn collect_type_templates(
                         .map(|field| field_names::written(&field.name, &field.attrs).to_string())
                         .collect(),
                     field_defaults,
+                    has_condition: strukt.invariant.is_some(),
                     allowed: program.allowed_values.get(&strukt.symbol).cloned(),
                 };
                 if let Some(module) = struct_modules_by_symbol.get(&strukt.symbol) {
