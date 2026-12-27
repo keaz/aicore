@@ -433,7 +433,8 @@ struct Square { side: Int }
 impl Shape[Square] { fn area(self: Square) -> Int { self.side * self.side } }
 
 enum Chain { Node(Int, Box[Chain]), End }
-struct State { cell: Box[Int], chain: Chain, text: String, items: Vec[Int] }
+enum Link { Next(Box[Int]), End }
+struct State { cell: Box[Int], chain: Chain, text: String, items: Vec[Int], link: Link }
 struct Job { names: Map[String, Int], call: Fn(Int) -> Int, shape: dyn Shape, n: Int }
 
 fn next_cell(cell: Box[Int], n: Int) -> Box[Int] { let more = fail(n); let mut c = cell; *c = *c + more; c }
@@ -441,6 +442,7 @@ fn next_chain(chain: Chain, n: Int) -> Chain { let more = fail(n); Node(more, bo
 fn next_text(text: String, n: Int) -> String { let more = fail(n); f"{text}{more}" }
 fn next_items(items: Vec[Int], n: Int) -> Vec[Int] { let more = fail(n); vec.push(items, more) }
 fn next_job(job: Job, n: Int) -> Job { let more = fail(n); let mut j = job; j.n = more; j }
+fn next_link(link: Link, n: Int) -> Link { let more = fail(n); match link { Next(cell) => Next(next_cell(cell, more)), End => link } }
 fn total(chain: Chain) -> Int { match chain { Node(n, rest) => n + total(*rest), End => 0 } }
 fn first(chain: Chain) -> Int { match chain { Node(n, _) => n, End => -1 } }
 
@@ -450,16 +452,17 @@ impl State {
         if part == 1 { self.chain = next_chain(self.chain, 1); };
         if part == 2 { self.text = next_text(self.text, 1); };
         if part == 3 { self.items = next_items(self.items, 1); };
+        if part == 4 { self.link = next_link(self.link, 1); };
     }
 }
 fn change_job(job: RefMut[Job]) -> () { *job = next_job(*job, 1); }
 fn new_state() -> State {
-    State { cell: box.new_box(9), chain: Node(5, box.new_box(End())), text: "text", items: [1, 2] }
+    State { cell: box.new_box(9), chain: Node(5, box.new_box(End())), text: "text", items: [1, 2], link: Next(box.new_box(3)) }
 }
 "#,
         r#"
         let m = new_mutex(new_state());
-        for part in 0..4 {
+        for part in 0..5 {
             say(panic.catch(|| -> Int {
                 let Ok(guard) = lock(m) else { return 0; };
                 let mut g = guard;
@@ -478,7 +481,9 @@ fn new_state() -> State {
         say(panic.catch(|| -> Int { string.len(s.cell.debug()) }));
         say(panic.catch(|| -> Int { string.len(s.cell.clone().debug()) }));
         say(panic.catch(|| -> Int { match json.encode(s.cell) { Ok(_) => 1, Err(_) => 2 } }));
+        say(panic.catch(|| -> Int { match Some(s.cell) { Some(_) => 1, None => 2 } }));
         say(panic.catch(|| -> Int { total(s.chain) }));
+        say(panic.catch(|| -> Int { match s.link { Next(cell) => *cell, End => 0 } }));
         println_str(f"{first(s.chain)} '{s.text}' {s.items.len}");
         g.value = new_state();
         println_int(*g.value.cell + total(g.value.chain));
@@ -505,8 +510,9 @@ fn new_state() -> State {
         };
         "#,
         &[
-            "PANIC", "PANIC", "PANIC", "PANIC", "EMPTY", "EMPTY", "EMPTY", "EMPTY", "EMPTY",
-            "EMPTY", "EMPTY", "EMPTY", "0 '' 0", "14", "PANIC", "EMPTY", "EMPTY", "value 0",
+            "PANIC", "PANIC", "PANIC", "PANIC", "PANIC", "EMPTY", "EMPTY", "EMPTY", "EMPTY",
+            "EMPTY", "EMPTY", "EMPTY", "EMPTY", "EMPTY", "value 0", "0 '' 0", "14", "PANIC",
+            "EMPTY", "EMPTY", "value 0",
         ],
         0,
     );

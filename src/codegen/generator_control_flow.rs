@@ -857,6 +857,9 @@ impl<'a> Generator<'a> {
         };
         let payload = (payload.as_ref()).map(|(index, ty, repr)| (*index, *ty, repr.as_str()));
         let ty = LType::Enum(layout.clone());
+        if let Some((_, payload_ty, payload)) = payload {
+            self.panic_if_empty_payload(&ty, (payload_ty, payload), None, span, fctx);
+        }
         let repr = self.push_enum(&ty, &variant_index.to_string(), payload, &mut fctx.lines);
         let value = Value {
             ty,

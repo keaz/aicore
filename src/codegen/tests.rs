@@ -4693,3 +4693,31 @@ fn main() -> Int { 0 }
         }
     }
 }
+
+#[test]
+fn an_option_without_a_number_chooses_each_field_of_its_payload() {
+    let llvm = emit_checked(
+        r#"
+import std.box;
+import std.vec;
+
+trait Shape { fn area(self: Self) -> Int; }
+
+fn total(shapes: Vec[dyn Shape], cells: Vec[Box[Int]]) -> Int {
+    let mut sum = 0;
+    for one in shapes { sum += one.area(); };
+    for one in cells { sum += *one; };
+    match cells.get(1) { Some(one) => sum + *one, None => sum }
+}
+"#,
+    );
+    // LLVM 18 does not see through `select i1 %found, { i8*, i8* } %item, ...`.
+    for ty in ["{ i8*, i8* }", "{ i64 }"] {
+        let whole = format!(", {ty} ");
+        let mut selects = llvm.lines().filter(|line| line.contains(" = select i1 "));
+        assert!(!selects.any(|line| line.contains(&whole)), "{ty}: {llvm}");
+    }
+    let body = function_body(&llvm, "aic_total");
+    let checks = body.matches("@aic_mem_panic_if_empty(").count();
+    assert!(checks >= 3, "{checks} checks: {body}");
+}

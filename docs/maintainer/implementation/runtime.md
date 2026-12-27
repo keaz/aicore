@@ -17,6 +17,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 - No code may take the address of the number. Load the enum, or store a whole one.
 - Every enum has a name (`%type.<checksum>`), also a small one, because the translation finds enums by it. The checksum covers the whole layout, not only the fields: `Option[Int8]` and `Result[Int8, ()]` have the same fields and different places.
 - An access has a line of its own, with two spaces in front. `translate` stops with an internal error when it cannot follow the path to a field of an enum.
+- An enum such as `Option[Box[T]]` has no number: the address in its payload shows the variant. Only a place that a panic left empty has no address, so call `panic_if_empty_payload` before such a payload goes into an enum. When a condition decides whether there is a payload, choose each field with a `select` of its own (`payload_or_empty`): LLVM 18 does not look through a `select` of the whole value, and a loop then asks twice at each step if there is another element.
 - `aic cost` and the cost model read the code with a field for each variant (`EnumStorage::FieldPerVariant`), because they follow the parts of a payload.
 - A payload moves together with the enum around it (`path_of_fields` in `src/ownership.rs`), or out of the address that a pattern has in its own arm. So `take_from_place` never takes a part out of an enum, and `part_at` stops with an internal error when a path goes into one.
 

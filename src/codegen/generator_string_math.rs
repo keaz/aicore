@@ -3022,6 +3022,14 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        let payload = coerce_repr(&some_payload, &payload_ty);
+        self.panic_if_empty_payload(
+            option_ty,
+            (&payload_ty, &payload),
+            Some(has_value),
+            span,
+            fctx,
+        );
         let unused = some_payload.clone();
         let some_value =
             self.build_enum_variant(&layout, some_index, Some(some_payload), span, fctx)?;
@@ -3070,6 +3078,13 @@ impl<'a> Generator<'a> {
             "  {tag} = select i1 {has_value}, i32 {some_index}, i32 {none_index}"
         ));
         let payload_repr = coerce_repr(&payload, &payload.ty);
+        self.panic_if_empty_payload(
+            option_ty,
+            (&payload.ty, &payload_repr),
+            Some(has_value),
+            span,
+            fctx,
+        );
         let payload = Some((some_index, &payload.ty, payload_repr.as_str()));
         let repr = self.push_enum(option_ty, &tag, payload, &mut fctx.lines);
         Some(Value {
@@ -3088,12 +3103,32 @@ impl<'a> Generator<'a> {
             repr: Some(default_value(&payload.ty)),
         };
         let llvm_ty = llvm_type(&payload.ty);
-        let chosen = self.new_temp();
-        fctx.lines.push(format!(
-            "  {chosen} = select i1 {has_value}, {llvm_ty} {}, {llvm_ty} {}",
-            coerce_repr(&payload, &zero.ty),
-            coerce_repr(&zero, &zero.ty)
-        ));
+        let from = coerce_repr(&payload, &zero.ty);
+        let chosen = if address_in(&payload.ty).is_some() {
+            // The address can show the variant. LLVM 18 does not see that it comes from
+            // `has_value` when one `select` chooses the whole value.
+            let mut made = "undef".to_string();
+            for index in 0.. {
+                let Some(field_ty) = async_keep::part_type(&llvm_ty, index) else {
+                    break;
+                };
+                let [field, kept, with_field] = [(); 3].map(|()| self.new_temp());
+                fctx.lines.extend([
+                    format!("  {field} = extractvalue {llvm_ty} {from}, {index}"),
+                    format!("  {kept} = select i1 {has_value}, {field_ty} {field}, {field_ty} zeroinitializer"),
+                    format!("  {with_field} = insertvalue {llvm_ty} {made}, {field_ty} {kept}, {index}"),
+                ]);
+                made = with_field;
+            }
+            made
+        } else {
+            let chosen = self.new_temp();
+            fctx.lines.push(format!(
+                "  {chosen} = select i1 {has_value}, {llvm_ty} {from}, {llvm_ty} {}",
+                coerce_repr(&zero, &zero.ty)
+            ));
+            chosen
+        };
         Value {
             ty: zero.ty,
             repr: Some(chosen),

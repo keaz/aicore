@@ -250,6 +250,42 @@ impl<'a> Generator<'a> {
         self.push_panic_if_empty(ptr, &place, &mut fctx.lines);
     }
 
+    /// Panics when `payload` comes from an empty place and the address in it shows the
+    /// variant of the enum `ty`: the enum would have the other variant. `has_payload` tells
+    /// whether the enum gets this payload at all; without it, the enum always does.
+    pub(super) fn panic_if_empty_payload(
+        &mut self,
+        ty: &LType,
+        (payload_ty, payload): (&LType, &str),
+        has_payload: Option<&str>,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) {
+        if enum_layout::variant_without_address(&llvm_type(ty)).is_none() {
+            return;
+        }
+        let Some(index) = address_in(payload_ty) else {
+            return;
+        };
+        let mut address = self.new_temp();
+        fctx.lines.push(format!(
+            "  {address} = extractvalue {} {payload}, {index}",
+            llvm_type(payload_ty)
+        ));
+        if is_box_type(payload_ty) {
+            let cell = std::mem::replace(&mut address, self.new_temp());
+            fctx.lines
+                .push(format!("  {address} = inttoptr i64 {cell} to i8*"));
+        }
+        if let Some(has_payload) = has_payload {
+            let found = std::mem::replace(&mut address, self.new_temp());
+            fctx.lines.push(format!(
+                "  {address} = select i1 {has_payload}, i8* {found}, i8* inttoptr (i64 1 to i8*)"
+            ));
+        }
+        self.panic_if_empty(&address, span, fctx);
+    }
+
     /// `panic_if_empty` for a function that the compiler makes, which has no
     /// place in the program.
     pub(super) fn push_panic_if_empty(
