@@ -16,6 +16,9 @@
           { "$ref": "#/$defs/add_function_operation" },
           { "$ref": "#/$defs/add_item_operation" },
           { "$ref": "#/$defs/add_doc_comment_operation" },
+          { "$ref": "#/$defs/replace_signature_operation" },
+          { "$ref": "#/$defs/replace_item_operation" },
+          { "$ref": "#/$defs/remove_item_operation" },
           { "$ref": "#/$defs/replace_function_body_operation" },
           { "$ref": "#/$defs/add_match_arm_operation" },
           { "$ref": "#/$defs/modify_match_arm_operation" },
@@ -91,12 +94,89 @@
     "add_doc_comment_operation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "symbol", "text"],
+      "required": ["kind", "symbol"],
       "properties": {
         "kind": { "const": "add_doc_comment" },
         "target_file": { "type": "string" },
         "symbol": { "type": "string", "minLength": 1 },
-        "text": { "type": "string", "minLength": 1 }
+        "text": { "type": "string" },
+        "replace": {
+          "description": "The text takes the place of the old comment. An empty text removes the comment.",
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "required": ["replace"],
+        "properties": { "replace": { "const": true } }
+      },
+      "else": {
+        "required": ["text"],
+        "properties": { "text": { "minLength": 1 } }
+      }
+    },
+    "replace_signature_operation": {
+      "description": "A part that is left out stays. An empty list or an empty text removes a clause.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_function"],
+      "anyOf": [
+        { "required": ["params"] },
+        { "required": ["return_type"] },
+        { "required": ["effects"] },
+        { "required": ["capabilities"] },
+        { "required": ["requires"] },
+        { "required": ["ensures"] }
+      ],
+      "properties": {
+        "kind": { "const": "replace_signature" },
+        "target_file": { "type": "string" },
+        "target_function": { "type": "string", "minLength": 1 },
+        "params": {
+          "description": "All parameters without the receiver of a method, which stays.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/field_spec" }
+        },
+        "return_type": { "type": "string", "minLength": 1 },
+        "effects": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "requires": { "type": "string" },
+        "ensures": { "type": "string" }
+      }
+    },
+    "replace_item_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "symbol", "source"],
+      "properties": {
+        "kind": { "const": "replace_item" },
+        "target_file": { "type": "string" },
+        "symbol": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1 }
+      }
+    },
+    "remove_item_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "oneOf": [
+        { "required": ["symbol"] },
+        { "required": ["import"] }
+      ],
+      "properties": {
+        "kind": { "const": "remove_item" },
+        "target_file": { "type": "string" },
+        "symbol": { "type": "string", "minLength": 1 },
+        "import": {
+          "description": "The module of an import.",
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "replace_function_body_operation": {
@@ -183,11 +263,18 @@
     "param_spec": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "ty"],
+      "required": ["name"],
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "ty": { "type": "string", "minLength": 1 }
-      }
+      },
+      "anyOf": [
+        { "required": ["ty"] },
+        {
+          "description": "The receiver of a method.",
+          "properties": { "name": { "enum": ["self", "&self", "&mut self"] } }
+        }
+      ]
     },
     "field_spec": {
       "type": "object",

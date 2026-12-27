@@ -7,7 +7,16 @@ use crate::lexer::{self, Token, TokenKind};
 use crate::parser;
 use crate::span::Span;
 
-use super::{summarize_error_diagnostics, PatchFieldSpec, PatchFunctionSpec, PatchVisibility};
+use super::{
+    summarize_error_diagnostics, PatchFieldSpec, PatchFunctionSpec, PatchParamSpec, PatchVisibility,
+};
+
+mod places;
+mod signature;
+
+use places::new_members;
+pub(super) use places::new_methods;
+pub(super) use signature::NewSignature;
 
 /// What earlier operations put after each anchor, such as an `after_symbol`. The next
 /// operation with that anchor puts its text after it, so the order of the document stays.
@@ -26,14 +35,18 @@ impl Tails {
     /// Follows the edits of an operation.
     pub fn update(&mut self, plan: &Plan) {
         let moved = |offset: usize, is_end: bool| {
-            let is_before = |edit: &&TextEdit| {
+            let mut new = offset;
+            for edit in &plan.edits {
                 let is_insertion = edit.start == edit.end;
-                edit.end < offset || edit.end == offset && !(is_end && is_insertion)
-            };
-            let edits = plan.edits.iter().filter(is_before);
-            edits.fold(offset, |offset, edit| {
-                offset + edit.replacement.len() - (edit.end - edit.start)
-            })
+                let new_len = edit.replacement.len();
+                if edit.end < offset || edit.end == offset && !(is_end && is_insertion) {
+                    new = new + new_len - (edit.end - edit.start);
+                } else if edit.start < offset && offset < edit.end {
+                    // The text around the place is another one now.
+                    new = new - (offset - edit.start) + if is_end { new_len } else { 0 };
+                }
+            }
+            new
         };
         for tail in self.0.values_mut() {
             let end = match &plan.tail {
@@ -174,8 +187,16 @@ impl<'a> SourceFile<'a> {
         self.ranges.get(index).copied()
     }
 
+    /// Whether an operation can name a declaration of this file with `name`.
     pub fn has_item(&self, name: &str) -> bool {
-        self.range_of_item(name).is_some()
+        self.range_of_anchor(name).ok().flatten().is_some()
+    }
+
+    /// The range of a declaration that new text goes above or after.
+    fn range_of_anchor(&self, name: &str) -> Result<Option<Span>, String> {
+        let place = self.place(name)?.map(|it| it.range);
+        // The type of the only `impl` block in a file can stand for it.
+        Ok(place.or_else(|| self.range_of_item(name)))
     }
 
     pub fn has_struct(&self, name: &str) -> bool {
@@ -187,24 +208,16 @@ impl<'a> SourceFile<'a> {
     }
 
     fn functions_by_name(&self, target: &str) -> Vec<&ast::Function> {
-        let is_qualified = target.contains("::");
-        let mut found = Vec::new();
-        for item in self.items() {
-            let is_method = !matches!(item, ast::Item::Function(_));
-            for function in item.functions() {
-                let is_target = match is_qualified {
-                    true => is_method && format!("{}::{}", item.name(), function.name) == target,
-                    false => function.name == target,
-                };
-                if is_target {
-                    found.push(function);
-                }
-            }
+        if target.contains("::") {
+            return self.members_by_name(target);
         }
-        found
+        let functions = self.items().iter().flat_map(|item| item.functions());
+        functions
+            .filter(|function| function.name == target)
+            .collect()
     }
 
-    /// `Trait::method` for a method, however `target` names it.
+    /// The one name for a function in this file, however `target` names it.
     pub fn full_name(&self, target: &str) -> String {
         let owner = match self.functions_by_name(target)[..] {
             [found] => self.items().iter().find(|item| {
@@ -215,8 +228,11 @@ impl<'a> SourceFile<'a> {
             _ => None,
         };
         match owner {
-            Some(owner) if !target.contains("::") => format!("{}::{target}", owner.name()),
-            _ => target.to_string(),
+            Some(owner) => {
+                let name = target.rsplit("::").next().unwrap_or(target).trim();
+                format!("{}::{name}", self.key_of_item(owner))
+            }
+            None => target.to_string(),
         }
     }
 
@@ -228,7 +244,7 @@ impl<'a> SourceFile<'a> {
             )),
             [function] => Ok(function),
             _ => Err(format!(
-                "function `{target}` resolved to multiple declarations in {}; disambiguate with `target_file`",
+                "function `{target}` resolved to multiple declarations in {}; write it with the head of its block, such as `impl Show[Point]::show`",
                 self.label
             )),
         }
@@ -276,14 +292,17 @@ impl<'a> SourceFile<'a> {
             }
         }
         let name = function.name.trim();
+        let text = render_function_spec(function)?;
         let is_same = |item: &ast::Item| matches!(item, ast::Item::Function(it) if it.name == name);
-        if self.items().iter().any(is_same) {
+        if let Some(block) = self.block_of_member(after_symbol) {
+            new_members(&text, block, "add_function")?;
+            self.refuse_member(block, name)?;
+        } else if self.items().iter().any(is_same) {
             return Err(format!(
                 "function `{name}` already exists in {}",
                 self.label
             ));
         }
-        let text = render_function_spec(function);
         self.add_after(tails, after_symbol, &text, format!("add function `{name}`"))
     }
 
@@ -294,7 +313,16 @@ impl<'a> SourceFile<'a> {
         source: &str,
     ) -> Result<Plan, String> {
         let source = source.trim();
-        let new = new_items(source)?;
+        if let Some(block) = self.block_of_member(after_symbol) {
+            let names = new_members(source, block, "add_item")?;
+            for name in &names {
+                self.refuse_member(block, name)?;
+            }
+            let names: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
+            let message = format!("add {} to `{}`", names.join(", "), self.key_of_item(block));
+            return self.add_after(tails, after_symbol, source, message);
+        }
+        let new = new_items(source, "add_item")?;
         for item in new.items() {
             let is_same = |it: &ast::Item| {
                 std::mem::discriminant(it) == std::mem::discriminant(item)
@@ -318,7 +346,18 @@ impl<'a> SourceFile<'a> {
         self.add_after(tails, after_symbol, source, message)
     }
 
-    /// Puts `new` after an item, or at the end of the file.
+    fn refuse_member(&self, block: &ast::Item, name: &str) -> Result<(), String> {
+        match block.functions().iter().any(|it| it.name == name) {
+            true => Err(format!(
+                "`{}::{name}` already exists in {}",
+                self.key_of_item(block),
+                self.label
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Puts `new` after an item or a member, or at the end of the file.
     fn add_after(
         &self,
         tails: &Tails,
@@ -333,7 +372,7 @@ impl<'a> SourceFile<'a> {
             return Ok(Plan::one(end, self.text.len(), text, message));
         };
         let key = format!("item {symbol}");
-        let Tail { start, end } = match (tails.0.get(&key), self.range_of_item(symbol)) {
+        let Tail { start, end } = match (tails.0.get(&key), self.range_of_anchor(symbol)?) {
             (Some(tail), _) => *tail,
             (None, Some(Span { start, end })) => Tail { start, end },
             (None, None) => {
@@ -343,11 +382,12 @@ impl<'a> SourceFile<'a> {
                 ))
             }
         };
+        let indent = self.indent_at(start);
         let (at, gap) = match self.free_line_end(end) {
-            Some(at) => (at, ""),
-            None => (end, "\n\n"),
+            Some(at) => (at, String::new()),
+            None => (end, format!("\n\n{indent}")),
         };
-        let text = format!("\n\n{new}{gap}");
+        let text = format!("\n\n{}{gap}", indent_lines(new, indent, true));
         let end = at + text.len() - gap.len();
         let tail = Some((key, Tail { start, end }));
         Ok(Plan {
@@ -390,18 +430,36 @@ impl<'a> SourceFile<'a> {
         Ok(Plan::one(at, at, text, message))
     }
 
-    pub fn add_doc_comment(&self, symbol: &str, comment: &str) -> Result<Plan, String> {
-        if comment.trim().is_empty() {
+    /// With `replace`, the item gets `comment` in the place of its old one, or none when
+    /// `comment` is empty.
+    pub fn add_doc_comment(
+        &self,
+        symbol: &str,
+        comment: &str,
+        replace: bool,
+    ) -> Result<Plan, String> {
+        if comment.trim().is_empty() && !replace {
             return Err("add_doc_comment requires non-empty `text`".to_string());
         }
-        let Some(item) = self.range_of_item(symbol) else {
+        let Some(item) = self.range_of_anchor(symbol)? else {
             return Err(format!("`{symbol}` was not found in {}", self.label));
         };
-        let before = self.text[..item.start].trim_end_matches([' ', '\t']);
-        let line_before = before.strip_suffix('\n').and_then(|it| it.lines().last());
-        if line_before.is_some_and(|line| line.trim_start().starts_with("///")) {
-            return Err(format!("`{symbol}` has a `///` comment already"));
+        let start = self.comment_start(item.start);
+        if start != item.start && !replace {
+            return Err(format!(
+                "`{symbol}` has a `///` comment already; `\"replace\": true` replaces it"
+            ));
         }
+        if comment.trim().is_empty() {
+            return match start == item.start {
+                true => Err(format!("`{symbol}` has no `///` comment")),
+                false => {
+                    let message = format!("remove the comment of `{symbol}`");
+                    Ok(Plan::one(start, item.start, String::new(), message))
+                }
+            };
+        }
+        let before = self.text[..start].trim_end_matches([' ', '\t']);
         let indent = self.indent_at(item.start);
         let is_first = before.is_empty() || before.ends_with('\n');
         let mut text = if is_first { "" } else { "\n" }.to_string();
@@ -410,8 +468,11 @@ impl<'a> SourceFile<'a> {
             text.push('\n');
             text.push_str(indent);
         }
-        let message = format!("add a comment to `{symbol}`");
-        Ok(Plan::one(item.start, item.start, text, message))
+        let message = match start == item.start {
+            true => format!("add a comment to `{symbol}`"),
+            false => format!("replace the comment of `{symbol}`"),
+        };
+        Ok(Plan::one(start, item.start, text, message))
     }
 
     pub fn replace_function_body(&self, target: &str, body: &str) -> Result<Plan, String> {
@@ -785,17 +846,37 @@ impl ArmText {
     }
 }
 
-/// The items in the `source` of `add_item`.
-pub(super) fn new_items(source: &str) -> Result<SourceFile<'_>, String> {
+/// The items in the `source` of an operation.
+pub(super) fn new_items<'a>(source: &'a str, operation: &str) -> Result<SourceFile<'a>, String> {
     let new = SourceFile::parse("source", source)
-        .map_err(|error| format!("`source` of add_item has errors: {error}"))?;
+        .map_err(|error| format!("`source` of {operation} has errors: {error}"))?;
     if new.program.module.is_some() || !new.program.imports.is_empty() {
-        return Err("`source` of add_item can have no `module` and no `import`".to_string());
+        return Err(format!(
+            "`source` of {operation} can have no `module` and no `import`"
+        ));
     }
     if new.items().is_empty() {
-        return Err("`source` of add_item has no item, such as a `const` or a struct".to_string());
+        return Err(format!(
+            "`source` of {operation} has no item, such as a `const` or a struct"
+        ));
     }
     Ok(new)
+}
+
+impl PatchParamSpec {
+    fn is_receiver(&self) -> bool {
+        matches!(self.name.trim(), "self" | "&self" | "&mut self")
+    }
+
+    /// The parameter as a program writes it. Only a receiver can be without a type.
+    fn text(&self) -> Result<String, String> {
+        match (self.name.trim(), self.ty.trim()) {
+            ("", _) => Err("each parameter needs a `name`".to_string()),
+            (name, "") if self.is_receiver() => Ok(name.to_string()),
+            (name, "") => Err(format!("the parameter `{name}` needs a `ty`")),
+            (name, ty) => Ok(format!("{name}: {ty}")),
+        }
+    }
 }
 
 fn require(operation: &str, field: &str, text: Option<&str>) -> Result<(), String> {
@@ -816,10 +897,9 @@ fn is_catch_all(pattern: &Pattern) -> bool {
     }
 }
 
-fn render_function_spec(function: &PatchFunctionSpec) -> String {
-    let params: Vec<_> = (function.params.iter())
-        .map(|param| format!("{}: {}", param.name.trim(), param.ty.trim()))
-        .collect();
+fn render_function_spec(function: &PatchFunctionSpec) -> Result<String, String> {
+    let params = function.params.iter().map(PatchParamSpec::text);
+    let params = params.collect::<Result<Vec<_>, _>>()?;
     let visibility = match function.visibility {
         PatchVisibility::Private => "",
         PatchVisibility::Public => "pub ",
@@ -851,7 +931,7 @@ fn render_function_spec(function: &PatchFunctionSpec) -> String {
         }
     }
     let body = indent_lines(&function.body, "    ", true);
-    format!("{signature} {{\n{body}\n}}")
+    Ok(format!("{signature} {{\n{body}\n}}"))
 }
 
 /// Puts `indent` before each line, or before each one but the first. A line that starts

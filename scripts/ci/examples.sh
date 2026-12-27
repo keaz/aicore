@@ -1954,6 +1954,23 @@ PY
     "${AIC[@]}" patch --apply "$new_file_project/patches/new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_new_file.json"
     "${AIC[@]}" check "$new_file_project" >/dev/null
     test "$("${AIC[@]}" run "$new_file_project")" = "$(printf '100\n-7\n2')"
+    # New signatures of functions that call each other, with all callers and a test.
+    signature_project="$ARTIFACT_DIR/patch_signatures_project"
+    cp -R "examples/e7/patch_signatures" "$signature_project"
+    for refused in used_item:STEP forgotten_test:parity_test.aic; do
+      if "${AIC[@]}" patch --apply "$signature_project/patches/${refused%%:*}_patch.json" --project "$signature_project" --json >"$ARTIFACT_DIR/patch_refused.json"; then
+        echo "expected the patch ${refused%%:*} to fail but passed" >&2
+        exit 1
+      fi
+      grep -q "\"message\": .*${refused#*:}" "$ARTIFACT_DIR/patch_refused.json"
+    done
+    "${AIC[@]}" patch --preview "$signature_project/patches/contract_patch.json" --project "$signature_project" --json >/dev/null
+    diff -r "examples/e7/patch_signatures" "$signature_project"
+    "${AIC[@]}" patch --apply "$signature_project/patches/add_parameter_patch.json" --project "$signature_project" --json >/dev/null
+    "${AIC[@]}" check "$signature_project" >/dev/null
+    test "$("${AIC[@]}" run "$signature_project")" = "$(printf '1\n0')"
+    "${AIC[@]}" test "$signature_project" --json >"$ARTIFACT_DIR/patch_signatures_test_report.json"
+    grep -q '"passed": 1' "$ARTIFACT_DIR/patch_signatures_test_report.json"
     invalid_patch_project="$ARTIFACT_DIR/patch_protocol_invalid_project"
     cp -R "examples/e7/patch_protocol" "$invalid_patch_project"
     if "${AIC[@]}" patch --apply "$invalid_patch_project/patches/invalid_semantic_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_invalid.json"; then

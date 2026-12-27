@@ -934,9 +934,10 @@ fn touched_symbols_for_document(
             operation,
             PatchOperation::AddFunction { .. } | PatchOperation::AddItem { .. }
         );
+        let is_in_block = is_new && target.symbol.is_some_and(|name| name.contains("::"));
         let symbol = match target.symbol {
             // The anchor of a new item only says which file it goes to.
-            Some(_) if is_new && file.is_some() => None,
+            Some(_) if is_new && file.is_some() && !is_in_block => None,
             Some(name) => {
                 let earlier = added.iter().find(|symbol| {
                     symbol.name == name
@@ -964,6 +965,8 @@ fn touched_symbols_for_document(
         match operation {
             PatchOperation::AddFunction { .. } | PatchOperation::AddItem { .. } => {
                 touched.extend(new_items.iter().cloned());
+                // Another session can replace the block that the new method goes to.
+                touched.extend(symbol.filter(|_| is_in_block));
             }
             PatchOperation::CreateFile { .. } => touched.push(pending_symbol("file", &file, &file)),
             // Two sessions can add the same import.
@@ -972,7 +975,17 @@ fn touched_symbols_for_document(
             | PatchOperation::ReplaceFunctionBody { .. }
             | PatchOperation::AddMatchArm { .. }
             | PatchOperation::ModifyMatchArm { .. }
-            | PatchOperation::AddField { .. } => touched.extend(symbol),
+            | PatchOperation::AddField { .. }
+            | PatchOperation::ReplaceSignature { .. } => touched.extend(symbol),
+            // The members of a block go with it.
+            PatchOperation::RemoveItem { .. } | PatchOperation::ReplaceItem { .. } => {
+                let to_session = |it| symbol_to_session_symbol(project_root, it);
+                let key = symbol.as_ref().map(|it| it.key.clone());
+                let block = symbols.iter().find(|it| Some(to_session(it).key) == key);
+                let members = block.map(|block| symbols.iter().filter(|it| it.is_in(block)));
+                touched.extend(members.into_iter().flatten().map(to_session));
+                touched.extend(symbol);
+            }
         }
         added.extend(new_items);
     }
@@ -1018,7 +1031,7 @@ fn resolve_named_symbol(
         .map(|value| relativize_path(project_root, &resolve_support_path(project_root, value)));
     let mut candidates = symbols
         .iter()
-        .filter(|symbol| kinds.contains(&symbol.kind) && symbol.name == target_name)
+        .filter(|symbol| symbol.is_named(kinds, target_name))
         .filter(|symbol| {
             expected_file.as_ref().is_none_or(|file| {
                 relativize_path(project_root, Path::new(&symbol.location.file)) == file.as_str()
@@ -1909,5 +1922,37 @@ mod tests {
         assert!(conflict
             .message
             .ends_with("pending:const:src/main.aic:LIMIT"));
+    }
+
+    #[test]
+    fn a_block_overlaps_with_its_methods() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        write_session_fixture(root);
+        let main = "module app.main;\nstruct P {\n    x: Int,\n}\nimpl P {\n    fn a(self) -> Int {\n        1\n    }\n    fn b(self) -> Int {\n        2\n    }\n}\nfn main() -> Int {\n    0\n}\n";
+        fs::write(root.join("src/main.aic"), main).expect("write main");
+        let remove = |symbol: &str| json!([{ "kind": "remove_item", "symbol": symbol }]);
+        let method = |name: &str| {
+            json!([{
+                "kind": "add_function",
+                "after_symbol": "P::a",
+                "function": { "name": name, "params": [{ "name": "self" }], "return_type": "Int", "body": "3" }
+            }])
+        };
+        let conflicts = |left: &serde_json::Value, right: &serde_json::Value| {
+            let plan = write_plan(root, &[left.clone(), right.clone()]);
+            let found = detect_conflicts(root, &plan).expect("conflicts").conflicts;
+            found
+                .iter()
+                .map(|it| it.kind.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let overlap = BTreeSet::from(["symbol_overlap".to_string()]);
+        let signature = json!([{ "kind": "replace_signature", "target_function": "P::a", "requires": "self.x > 0" }]);
+        assert_eq!(conflicts(&remove("impl P"), &signature), overlap);
+        assert_eq!(conflicts(&remove("impl P"), &method("c")), overlap);
+        assert_eq!(conflicts(&method("c"), &method("c")), overlap);
+        assert_eq!(conflicts(&remove("P::b"), &signature), BTreeSet::new());
+        assert_eq!(conflicts(&remove("P"), &remove("P::b")), BTreeSet::new());
     }
 }

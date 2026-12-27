@@ -1,0 +1,38 @@
+module demo.parity;
+
+/// How far one step goes.
+const STEP: Int = 1;
+
+/// A number and how often it was asked for.
+pub struct Counter {
+    pub value: Int,
+    pub asked: Int,
+}
+
+impl Counter {
+    /// Whether the number is even.
+    pub fn is_even(self) -> Bool {
+        even(self.value)
+    }
+}
+
+/// Whether `n` is even.
+pub fn even(n: Int) -> Bool requires n >= 0 {
+    if n == 0 {
+        true
+    } else {
+        odd(n - STEP)
+    }
+}
+
+pub fn odd(n: Int) -> Bool requires n >= 0 {
+    if n == 0 {
+        false
+    } else {
+        even(n - STEP)
+    }
+}
+
+fn never_called() -> Int {
+    0
+}

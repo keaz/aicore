@@ -1,0 +1,88 @@
+{
+  "operations": [
+    {
+      "kind": "replace_signature",
+      "target_function": "even",
+      "params": [
+        {
+          "name": "n",
+          "ty": "Int"
+        },
+        {
+          "name": "steps",
+          "ty": "Int"
+        }
+      ],
+      "requires": "n >= 0 && steps >= 0"
+    },
+    {
+      "kind": "replace_signature",
+      "target_function": "odd",
+      "params": [
+        {
+          "name": "n",
+          "ty": "Int"
+        },
+        {
+          "name": "steps",
+          "ty": "Int"
+        }
+      ],
+      "requires": "n >= 0 && steps >= 0"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "even",
+      "new_body": "if n == 0 { true } else { odd(n - 1, steps + 1) }"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "odd",
+      "new_body": "if n == 0 { false } else { even(n - 1, steps + 1) }"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "Counter::is_even",
+      "new_body": "even(self.value, 0)"
+    },
+    {
+      "kind": "add_function",
+      "after_symbol": "Counter::is_even",
+      "function": {
+        "name": "is_odd",
+        "visibility": "pub",
+        "params": [
+          {
+            "name": "self"
+          }
+        ],
+        "return_type": "Bool",
+        "body": "odd(self.value, 0)"
+      }
+    },
+    {
+      "kind": "replace_item",
+      "symbol": "Counter",
+      "source": "/// A number.\npub struct Counter {\n    pub value: Int,\n}"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "main",
+      "new_body": "let counter = Counter { value: 4 };\nprintln_int(if counter.is_even() { 1 } else { 0 });\nprintln_int(if counter.is_odd() { 1 } else { 0 });\n0"
+    },
+    {
+      "kind": "replace_function_body",
+      "target_file": "tests/parity_test.aic",
+      "target_function": "three_is_odd",
+      "new_body": "assert_eq(odd(3, 0), true);"
+    },
+    {
+      "kind": "remove_item",
+      "symbol": "never_called"
+    },
+    {
+      "kind": "remove_item",
+      "symbol": "STEP"
+    }
+  ]
+}

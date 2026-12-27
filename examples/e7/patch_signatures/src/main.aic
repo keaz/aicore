@@ -1,0 +1,19 @@
+module demo.main;
+
+import demo.parity;
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let counter = Counter {value: 4, asked: 1};
+    println_int(if counter.is_even() {
+        1
+    } else {
+        0
+    });
+    println_int(if odd(4) {
+        1
+    } else {
+        0
+    });
+    0
+}

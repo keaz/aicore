@@ -12,8 +12,9 @@ use crate::driver::{run_frontend_with_sources, FrontendOptions};
 use crate::full_check::{complete_check, Steps};
 use crate::machine_paths;
 use crate::package_check::{check_package, packages_of};
-use crate::package_loader::Sources;
-use crate::package_workflow::read_manifest;
+use crate::package_loader::{source_text, Sources};
+use crate::package_workflow::{collect_project_sources, read_manifest};
+use crate::project_root::find_manifest_root;
 use crate::spec_files::is_spec_file;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use crate::synthesize;
@@ -22,7 +23,7 @@ mod edits;
 mod receipt;
 mod write;
 
-use edits::{item_name, normalize_ws, NewArm, Plan, SourceFile, Tails, TextEdit};
+use edits::{item_name, normalize_ws, NewArm, NewSignature, Plan, SourceFile, Tails, TextEdit};
 use receipt::MalformedReceipt;
 pub use receipt::{PatchReceipt, Recovery, StalePreview, StaleReason};
 
@@ -81,7 +82,46 @@ pub enum PatchOperation {
         #[serde(default)]
         target_file: Option<String>,
         symbol: String,
+        #[serde(default)]
         text: String,
+        /// The text takes the place of the old comment. An empty one removes the comment.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replace: bool,
+    },
+    /// Changes the parts of a function before its body. A part that is left out stays, and
+    /// an empty list or text removes a clause.
+    ReplaceSignature {
+        #[serde(default)]
+        target_file: Option<String>,
+        target_function: String,
+        #[serde(default)]
+        params: Option<Vec<PatchParamSpec>>,
+        #[serde(default)]
+        return_type: Option<String>,
+        #[serde(default)]
+        effects: Option<Vec<String>>,
+        #[serde(default)]
+        capabilities: Option<Vec<String>>,
+        #[serde(default)]
+        requires: Option<String>,
+        #[serde(default)]
+        ensures: Option<String>,
+    },
+    /// Gives an item or a method the text in `source`.
+    ReplaceItem {
+        #[serde(default)]
+        target_file: Option<String>,
+        symbol: String,
+        source: String,
+    },
+    /// Removes an item or a method with its attributes and its comment, or an import.
+    RemoveItem {
+        #[serde(default)]
+        target_file: Option<String>,
+        #[serde(default)]
+        symbol: Option<String>,
+        #[serde(default)]
+        import: Option<String>,
     },
     ReplaceFunctionBody {
         #[serde(default)]
@@ -125,7 +165,8 @@ pub enum PatchOperation {
     },
 }
 
-/// The kinds of the items of a file that have a name of their own.
+/// The kinds that an operation can name: `impl` blocks by their head, methods as
+/// `Type::method`, and the others by their name.
 const ITEM_KINDS: &[SymbolKind] = &[
     SymbolKind::Function,
     SymbolKind::Struct,
@@ -134,6 +175,7 @@ const ITEM_KINDS: &[SymbolKind] = &[
     SymbolKind::Effect,
     SymbolKind::Type,
     SymbolKind::Const,
+    SymbolKind::Impl,
 ];
 
 /// The file and the symbol that an operation names.
@@ -152,6 +194,9 @@ impl PatchOperation {
             Self::AddImport { .. } => "add_import",
             Self::AddDocComment { .. } => "add_doc_comment",
             Self::ReplaceFunctionBody { .. } => "replace_function_body",
+            Self::ReplaceSignature { .. } => "replace_signature",
+            Self::ReplaceItem { .. } => "replace_item",
+            Self::RemoveItem { .. } => "remove_item",
             Self::AddMatchArm { .. } => "add_match_arm",
             Self::ModifyMatchArm { .. } => "modify_match_arm",
             Self::AddField { .. } => "add_field",
@@ -161,15 +206,26 @@ impl PatchOperation {
 
     /// The kinds and the names of the items that the operation adds.
     pub(crate) fn new_items(&self) -> Result<Vec<(SymbolKind, String)>, String> {
+        let owner = self.target().symbol.and_then(|it| it.rsplit_once("::"));
+        let owner = owner.map(|(owner, _)| owner.trim());
         let file = match self {
             Self::AddFunction { function, .. } => {
-                let name = function.name.trim().to_string();
+                let name = function.name.trim();
                 if name.is_empty() {
                     return Err("add_function requires non-empty `function.name`".to_string());
                 }
+                let name = owner.map_or(name.to_string(), |owner| format!("{owner}::{name}"));
                 return Ok(vec![(SymbolKind::Function, name)]);
             }
-            Self::AddItem { source, .. } => edits::new_items(source)?,
+            Self::AddItem { source, .. } => match owner {
+                Some(owner) => {
+                    let names = edits::new_methods(source, "add_item")?.into_iter();
+                    let names =
+                        names.map(|name| (SymbolKind::Function, format!("{owner}::{name}")));
+                    return Ok(names.collect());
+                }
+                None => edits::new_items(source, "add_item")?,
+            },
             Self::CreateFile { content, .. } if is_spec_file(content) => return Ok(Vec::new()),
             Self::CreateFile { content, .. } => SourceFile::parse("content", content)?,
             _ => return Ok(Vec::new()),
@@ -212,8 +268,23 @@ impl PatchOperation {
                 target_file,
                 symbol,
                 ..
+            }
+            | Self::ReplaceItem {
+                target_file,
+                symbol,
+                ..
             } => (target_file.as_ref(), Some(symbol), ITEM_KINDS),
-            Self::ReplaceFunctionBody {
+            Self::RemoveItem {
+                target_file,
+                symbol,
+                ..
+            } => (target_file.as_ref(), symbol.as_ref(), ITEM_KINDS),
+            Self::ReplaceSignature {
+                target_file,
+                target_function,
+                ..
+            }
+            | Self::ReplaceFunctionBody {
                 target_file,
                 target_function,
                 ..
@@ -282,6 +353,8 @@ pub struct PatchFunctionSpec {
 #[serde(deny_unknown_fields)]
 pub struct PatchParamSpec {
     pub name: String,
+    /// Only a receiver (`self`, `&self`, `&mut self`) can be without it.
+    #[serde(default)]
     pub ty: String,
 }
 
@@ -366,6 +439,11 @@ struct Progress {
     targets: BTreeMap<String, usize>,
     /// The last operation that changed an arm in each function.
     changed_arms: BTreeMap<String, usize>,
+    /// The last operation that changed or added each declaration or a part of it.
+    changed: BTreeMap<String, usize>,
+    /// The names of the declarations that are gone or have another form now. A program that
+    /// the patch does not change can use them.
+    names: BTreeSet<String>,
     /// The texts after each operation.
     steps: Vec<Sources>,
 }
@@ -543,7 +621,7 @@ impl PatchedProject {
         let changed: Vec<PathBuf> = changed.map(|(path, _)| path.clone()).collect();
         // Without one of the operations, an error says little about the others.
         if response.conflicts.is_empty() {
-            match self.check(&changed, &before, &progress.steps) {
+            match self.check(&changed, &before, &progress) {
                 Ok(files) => self.checked.extend(files),
                 Err((operation_index, message)) => {
                     let edits = &mut response.applied_edits.iter();
@@ -613,6 +691,9 @@ impl PatchedProject {
         progress
             .claim(operation_index, operation, &file, &label)
             .map_err(|message| conflict("overlap", message))?;
+        progress
+            .names
+            .extend(names_with_a_new_form(operation, &file));
 
         let tails = progress.tails.entry(path.clone()).or_default();
         let plan =
@@ -698,7 +779,7 @@ impl PatchedProject {
         }
         let on_disk = self.symbols.iter().flatten();
         let mut found: BTreeSet<PathBuf> = on_disk
-            .filter(|symbol| kinds.contains(&symbol.kind) && symbol.name == name)
+            .filter(|symbol| symbol.is_named(kinds, name))
             .map(|symbol| {
                 machine_paths::canonical_machine_path_buf(Path::new(&symbol.location.file))
             })
@@ -752,21 +833,23 @@ impl PatchedProject {
         &self,
         changed: &[PathBuf],
         before: &Sources,
-        steps: &[Sources],
+        progress: &Progress,
     ) -> Result<BTreeSet<String>, (usize, String)> {
+        let steps = &progress.steps;
         let (Some(after), false) = (steps.last(), changed.is_empty()) else {
             return Ok(BTreeSet::new());
         };
         let broken = |error: anyhow::Error| (0, format!("semantic validation failed: {error:#}"));
         let main = self.main_file().map_err(broken)?;
         let main = main.map(|path| display_path(&path));
+        let users = self.other_users(&progress.names, after).map_err(broken)?;
         let changed_files: Vec<String> = changed.iter().map(|path| display_path(path)).collect();
         // The patch is not guilty of an old error in a program that it does not change.
         let is_refused = |check: &Check| {
             let mut errors = check.errors.clone();
             let is_part = Some(&check.program) == main.as_ref();
             if !errors.is_empty() && !is_part && !changed_files.contains(&check.program) {
-                let old = check_program(Path::new(&check.program), before, &mut Vec::new());
+                let old = check_program(Path::new(&check.program), before, Some(&mut Vec::new()));
                 for old in old.errors {
                     let same = errors.iter().position(|error| error.key == old.key);
                     same.map(|index| errors.remove(index));
@@ -774,7 +857,10 @@ impl PatchedProject {
             }
             errors
         };
-        let found = match self.search(changed, after, is_refused).map_err(broken)? {
+        let found = match self
+            .search(changed, &users, after, is_refused)
+            .map_err(broken)?
+        {
             Ok(files) => return Ok(files),
             Err(found) => found,
         };
@@ -783,7 +869,7 @@ impl PatchedProject {
                 let same = |error: &&ProjectError| error.key == found.errors[0].key;
                 check.errors.iter().filter(same).cloned().collect()
             };
-            matches!(self.search(changed, sources, is_there), Ok(Err(_)))
+            matches!(self.search(changed, &users, sources, is_there), Ok(Err(_)))
         };
         let mut since = steps.len() - 1;
         while since > 0 && has_error(&steps[since - 1]) {
@@ -804,12 +890,47 @@ impl PatchedProject {
         ))
     }
 
+    /// The files outside of `src`, such as tests, that have one of `names`. `aic check` for
+    /// the project does not read them, and a new signature can break them.
+    fn other_users(
+        &self,
+        names: &BTreeSet<String>,
+        sources: &Sources,
+    ) -> anyhow::Result<Vec<PathBuf>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut files = Vec::new();
+        collect_project_sources(&self.root, &mut files)?;
+        let packages = packages_of(&self.root)
+            .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
+        let is_user = |file: &PathBuf| {
+            // These fixtures of `aic test` have errors that they expect. A folder with an
+            // own `aic.toml` is another package.
+            let mut folders = file.ancestors().skip(1).filter_map(|it| it.file_name());
+            if folders.any(|name| name == "compile-fail" || name == "golden") {
+                return false;
+            }
+            let package = find_manifest_root(file).unwrap_or_else(|| self.root.clone());
+            let Some(text) = source_text(sources, &display_path(file)) else {
+                return false;
+            };
+            let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+            packages.contains(&package)
+                && words.any(|word| names.contains(word))
+                && !is_spec_file(&text)
+        };
+        files.retain(is_user);
+        Ok(files)
+    }
+
     /// Checks the programs of `aic check`, and then each file of `changed` that none of them
-    /// has. Stops at the first program for which `wanted` gives errors, and otherwise gives
-    /// the files that the checks read.
+    /// has. Each of `users` only has to pass the type check. Stops at the first program for
+    /// which `wanted` gives errors, and otherwise gives the files that the checks read.
     fn search(
         &self,
         changed: &[PathBuf],
+        users: &[PathBuf],
         sources: &Sources,
         wanted: impl Fn(&Check) -> Vec<ProjectError>,
     ) -> anyhow::Result<Result<BTreeSet<String>, FoundErrors>> {
@@ -817,14 +938,14 @@ impl PatchedProject {
         let mut trials = Vec::new();
         let mut files = BTreeSet::new();
         let mut covered = BTreeSet::new();
-        let mut visit = |input: &Path| {
+        let mut visit = |input: &Path, is_full: bool| {
             if found.is_some() || covered.contains(&display_path(input)) {
                 return Ok(BTreeMap::new());
             }
             let text = sources.get(input).filter(|text| is_spec_file(text));
             let check = match text {
                 Some(text) => check_spec_file(&self.root, input, text, sources),
-                None => check_program(input, sources, &mut trials),
+                None => check_program(input, sources, is_full.then_some(&mut trials)),
             };
             let errors = wanted(&check);
             files.extend(check.files);
@@ -849,11 +970,14 @@ impl PatchedProject {
                 main.exists() || sources.contains_key(&main)
             };
             if package.join("aic.toml").exists() || has_main() {
-                check_package(&package, sources, &mut visit)?;
+                check_package(&package, sources, |input| visit(input, true))?;
             }
         }
         for path in changed {
-            visit(path)?;
+            visit(path, true)?;
+        }
+        for path in users {
+            visit(path, false)?;
         }
         Ok(match found {
             Some(found) => Err(found),
@@ -894,12 +1018,30 @@ impl Progress {
             let name = file.full_name(target.trim());
             format!("{label}::{name}")
         };
+        let item_key = |name: &str| {
+            let place = file.place(name).ok().flatten();
+            let key = place.map_or(name.trim().to_string(), |it| it.key);
+            format!("{label}::{key}")
+        };
+        let new_key = |anchor: &Option<String>, name: &str| {
+            let key = file.key_of_new(anchor.as_deref(), name);
+            format!("{label}::{key}")
+        };
+        // The names of what these add show whether a later operation replaces it.
+        if let PatchOperation::AddItem { after_symbol, .. } = operation {
+            for (_, name) in operation.new_items().unwrap_or_default() {
+                let name = name.rsplit("::").next().unwrap_or(&name);
+                (self.changed).insert(new_key(after_symbol, name), operation_index);
+            }
+        }
         let kind = operation.kind();
         let mut earlier = None;
         let target = match operation {
-            PatchOperation::AddFunction { function, .. } => {
-                format!("{label}::{}", function.name.trim())
-            }
+            PatchOperation::AddFunction {
+                after_symbol,
+                function,
+                ..
+            } => new_key(after_symbol, function.name.trim()),
             PatchOperation::AddMatchArm {
                 target_function,
                 match_index,
@@ -914,6 +1056,7 @@ impl Progress {
             } => {
                 let function = function_key(target_function);
                 self.changed_arms.insert(function.clone(), operation_index);
+                self.changed.insert(function.clone(), operation_index);
                 format!("{function}::{match_index}::{}", normalize_ws(arm_pattern))
             }
             PatchOperation::ReplaceFunctionBody {
@@ -928,12 +1071,29 @@ impl Progress {
                 field,
                 ..
             } => format!("{label}::{}::{}", target_struct.trim(), field.name.trim()),
-            PatchOperation::AddDocComment { symbol, .. } => format!("{label}::{}", symbol.trim()),
+            PatchOperation::AddDocComment { symbol, .. } => item_key(symbol),
+            PatchOperation::ReplaceSignature {
+                target_function, ..
+            } => function_key(target_function),
+            PatchOperation::ReplaceItem { symbol, .. }
+            | PatchOperation::RemoveItem {
+                symbol: Some(symbol),
+                ..
+            } => {
+                let item = item_key(symbol);
+                let part = format!("{item}::");
+                let changed = self.changed.iter();
+                let parts = changed.filter(|(key, _)| **key == item || key.starts_with(&part));
+                earlier = parts.map(|(_, index)| *index).max();
+                item
+            }
             // Two of these never change the same text.
             PatchOperation::AddItem { .. }
             | PatchOperation::AddImport { .. }
+            | PatchOperation::RemoveItem { .. }
             | PatchOperation::CreateFile { .. } => return Ok(()),
         };
+        self.changed.insert(target.clone(), operation_index);
         let target = format!("{kind}::{target}");
         let same = self.targets.insert(target.clone(), operation_index);
         match same.or(earlier) {
@@ -962,9 +1122,40 @@ fn plan_operation(
             ..
         } => file.add_item(tails, after_symbol.as_deref().map(str::trim), source),
         PatchOperation::AddImport { module, .. } => file.add_import(module),
-        PatchOperation::AddDocComment { symbol, text, .. } => {
-            file.add_doc_comment(symbol.trim(), text)
+        PatchOperation::AddDocComment {
+            symbol,
+            text,
+            replace,
+            ..
+        } => file.add_doc_comment(symbol.trim(), text, *replace),
+        PatchOperation::ReplaceSignature {
+            target_function,
+            params,
+            return_type,
+            effects,
+            capabilities,
+            requires,
+            ensures,
+            ..
+        } => {
+            let signature = NewSignature {
+                params: params.as_deref(),
+                return_type: return_type.as_deref(),
+                effects: effects.as_deref(),
+                capabilities: capabilities.as_deref(),
+                requires: requires.as_deref(),
+                ensures: ensures.as_deref(),
+            };
+            file.replace_signature(target_function.trim(), &signature)
         }
+        PatchOperation::ReplaceItem { symbol, source, .. } => {
+            file.replace_item(symbol.trim(), source)
+        }
+        PatchOperation::RemoveItem { symbol, import, .. } => match (symbol, import) {
+            (Some(symbol), None) => file.remove_item(symbol.trim()),
+            (None, Some(module)) => file.remove_import(module),
+            _ => Err("remove_item requires `symbol` or `import`, and not both".to_string()),
+        },
         PatchOperation::ReplaceFunctionBody {
             target_function,
             new_body,
@@ -1010,11 +1201,37 @@ fn plan_operation(
     }
 }
 
+/// The names of what the operation removes or gives another form.
+fn names_with_a_new_form(operation: &PatchOperation, file: &SourceFile) -> BTreeSet<String> {
+    match operation {
+        PatchOperation::ReplaceSignature {
+            target_function: name,
+            ..
+        } => {
+            let name = name.trim();
+            BTreeSet::from([name.rsplit("::").next().unwrap_or(name).to_string()])
+        }
+        PatchOperation::AddField {
+            target_struct: name,
+            ..
+        }
+        | PatchOperation::ReplaceItem { symbol: name, .. }
+        | PatchOperation::RemoveItem {
+            symbol: Some(name), ..
+        } => file.names_of(name),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// Checks the program of `input` as `aic check` does. `trials` has the functions that ran for
-/// another program with the same texts, and gets those of this one.
-fn check_program(input: &Path, sources: &Sources, trials: &mut Vec<Trial>) -> Check {
-    let run = || {
+/// another program with the same texts, and gets those of this one. Without it, only the
+/// frontend checks the program.
+fn check_program(input: &Path, sources: &Sources, trials: Option<&mut Vec<Trial>>) -> Check {
+    let run = |trials: Option<&Vec<Trial>>| {
         let mut front = run_frontend_with_sources(input, FrontendOptions::default(), sources)?;
+        let Some(trials) = trials else {
+            return Ok((front, None));
+        };
         let steps = Steps {
             known: trials,
             ..Steps::default()
@@ -1022,7 +1239,7 @@ fn check_program(input: &Path, sources: &Sources, trials: &mut Vec<Trial>) -> Ch
         let new = complete_check(&mut front, steps, sources, |_| Vec::new())?;
         anyhow::Ok((front, new))
     };
-    let (output, new) = match run() {
+    let (output, new) = match run(trials.as_deref()) {
         Ok(result) => result,
         Err(error) => {
             let text = format!("{error:#}");
@@ -1035,7 +1252,9 @@ fn check_program(input: &Path, sources: &Sources, trials: &mut Vec<Trial>) -> Ch
             };
         }
     };
-    trials.extend(new.into_iter().flatten());
+    if let Some(trials) = trials {
+        trials.extend(new.into_iter().flatten());
+    }
     let packages = output.module_files.iter().filter_map(|(module, file)| {
         let folders = Path::new(file).ancestors().skip(1);
         let mut manifests = folders.map(|folder| folder.join("aic.toml"));

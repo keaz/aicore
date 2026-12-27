@@ -1,0 +1,9 @@
+{
+  "operations": [
+    {
+      "kind": "replace_signature",
+      "target_function": "odd",
+      "requires": "n >= 0 && n <= 1000"
+    }
+  ]
+}

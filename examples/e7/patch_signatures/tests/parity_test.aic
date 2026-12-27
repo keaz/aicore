@@ -1,0 +1,6 @@
+import demo.parity;
+
+#[test]
+fn three_is_odd() -> () {
+    assert_eq(odd(3), true);
+}

@@ -433,8 +433,16 @@ fn daemon_parse_check_build_outputs_validate_against_advertised_schemas() {
 fn patch_request_fixture_validates_against_published_schema() {
     let schema = read_json("docs/agent-tooling/schemas/patch-request.schema.json");
     let compiled = JSONSchema::compile(&schema).expect("compile patch request schema");
-    for name in ["valid_patch", "new_file_patch", "failing_new_file_patch"] {
-        let fixture = read_json(&format!("examples/e7/patch_protocol/patches/{name}.json"));
+    for name in [
+        "patch_protocol/patches/valid_patch",
+        "patch_protocol/patches/new_file_patch",
+        "patch_protocol/patches/failing_new_file_patch",
+        "patch_signatures/patches/add_parameter_patch",
+        "patch_signatures/patches/contract_patch",
+        "patch_signatures/patches/used_item_patch",
+        "patch_signatures/patches/forgotten_test_patch",
+    ] {
+        let fixture = read_json(&format!("examples/e7/{name}.json"));
         let result = compiled.validate(&fixture);
         assert!(
             result.is_ok(),
@@ -485,6 +493,30 @@ fn patch_request_schema_agrees_with_the_reader() {
             true,
         ),
         (json!({ "kind": "create_file", "content": "" }), false),
+        (
+            json!({ "kind": "add_doc_comment", "symbol": "f", "replace": true }),
+            true,
+        ),
+        (
+            json!({ "kind": "replace_signature", "target_function": "f", "requires": "" }),
+            true,
+        ),
+        (
+            json!({ "kind": "replace_signature", "requires": "" }),
+            false,
+        ),
+        (
+            json!({ "kind": "replace_signature", "target_function": "f", "body": "1" }),
+            false,
+        ),
+        (
+            json!({ "kind": "replace_item", "symbol": "A", "source": "const A: Int = 1;" }),
+            true,
+        ),
+        (json!({ "kind": "replace_item", "symbol": "A" }), false),
+        (json!({ "kind": "remove_item", "symbol": "A" }), true),
+        (json!({ "kind": "remove_item", "import": "std.io" }), true),
+        (json!({ "kind": "remove_item", "name": "A" }), false),
         (
             json!({ "kind": "remove_function", "target_function": "f" }),
             false,

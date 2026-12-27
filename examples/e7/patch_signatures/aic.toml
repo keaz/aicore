@@ -1,0 +1,3 @@
+[package]
+name = "patch_signatures"
+main = "src/main.aic"

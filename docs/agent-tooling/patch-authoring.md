@@ -9,7 +9,7 @@ Use `aic patch` for deterministic symbol-aware edits that can be previewed befor
 - Request schema: `docs/agent-tooling/schemas/patch-request.schema.json`
 - Response schema: `docs/agent-tooling/schemas/patch-response.schema.json`
 - With `--protocol 1.1`: `docs/agent-tooling/schemas/patch-request-1.1.schema.json` and `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
-- Example project: `examples/e7/patch_protocol`
+- Example projects: `examples/e7/patch_protocol` and `examples/e7/patch_signatures`
 
 ## Workflow
 
@@ -100,25 +100,42 @@ A preview reads the files one after the other. When a program writes during the 
 | --- | --- |
 | [`create_file`](#create_file) | Creates a file. Later operations of the document can use it. |
 | [`add_import`](#add_import) | Adds an `import` after the others. |
-| [`add_function`](#add_function) | Adds a function, private or `pub`. |
-| [`add_item`](#add_item) | Adds a `const`, a type alias, a struct, an enum, a trait or an `impl`. |
-| [`add_doc_comment`](#add_doc_comment) | Puts a `///` comment above an item. |
+| [`add_function`](#add_function) | Adds a function, private or `pub`, also a method to an `impl` block. |
+| [`add_item`](#add_item) | Adds a `const`, a type alias, a struct, an enum, a trait, an `impl`, or members of a block. |
+| [`add_doc_comment`](#add_doc_comment) | Puts a `///` comment above an item, or replaces the one there. |
 | [`replace_function_body`](#replace_function_body) | Gives a function a new body. |
+| [`replace_signature`](#replace_signature) | Changes parameters, result, effects, capabilities or contracts of a function. The body stays. |
+| [`replace_item`](#replace_item) | Gives an item or a method a new text, such as an enum with one more variant. |
+| [`remove_item`](#remove_item) | Removes an item, a method or an import. |
 | [`add_match_arm`](#add_match_arm) | Adds an arm to a `match`. |
 | [`modify_match_arm`](#modify_match_arm) | Changes the pattern of an arm, its body, or both. |
 | [`add_field`](#add_field) | Adds a field to a struct. |
 
-No operation adds a variant to an enum, and none removes or renames something. Edit the text of the file for these.
+No operation renames something everywhere. Replace the item and its uses in one document, or edit the text of the files.
+
+### Names of items
+
+An operation names what it changes in one of these ways:
+
+| Name | What it means |
+| --- | --- |
+| `parse` | An item with this name. For `target_function`, also a method when only one has this name. |
+| `Point::sum` | A method of the type `Point`, in an `impl` block of the type or of a trait. |
+| `Show::show` | The method in the trait `Show`. In a file without the trait: the one in the `impl` block. |
+| `impl Point`, `impl Show[Point]` | A whole `impl` block, by its text before the `{`. Spaces do not matter. |
+| `impl Show[Point]::show` | A method of this block. |
+
+A name that stands for more than one declaration of a file is a conflict, which lists the longer names.
 
 ### The file of an operation
 
-Each operation can have a `target_file`, relative to the project. Without it, the file is the one that has the named symbol (`after_symbol`, `symbol`, `target_function` or `target_struct`). When more than one file has the symbol, the conflict lists them. An operation that names no symbol changes `src/main.aic`.
+Each operation can have a `target_file`, relative to the project. Without it, the file is the one that has the named symbol (`after_symbol`, `symbol`, `target_function` or `target_struct`), also in `tests`. When more than one file has the symbol, the conflict lists them. An operation that names no symbol changes `src/main.aic`.
 
 An operation sees the changes of the operations before it: it can name a file, a function or an arm that an earlier operation of the document added.
 
 ### The order of new items
 
-`after_symbol` is the name of a function, a `const`, a type alias, a struct, an enum, a trait or an effect. The new item goes after it. Without `after_symbol`, the new item goes to the end of the file.
+`after_symbol` is the name of a function, a `const`, a type alias, a struct, an enum, a trait or an effect, or one of [the longer names](#names-of-items). The new item goes after it. After a method, it goes into the block of the method. Without `after_symbol`, the new item goes to the end of the file.
 
 Operations with the same anchor keep the order of the document. In this document, `first` comes before `second`:
 
@@ -204,7 +221,7 @@ Optional fields:
 - `target_file`
 - `after_symbol`
 - `function.visibility`: `"priv"` (the default), `"pub"` or `"pub(crate)"`
-- `function.params[]`
+- `function.params[]`: each with `name` and `ty`. The first one of a method is the receiver: `{ "name": "self" }`, `"&self"` or `"&mut self"`, without `ty`
 - `function.effects[]`
 - `function.capabilities[]`
 - `function.requires`
@@ -227,14 +244,29 @@ Example:
 }
 ```
 
-Use `add_item` for a function that needs more than these fields, such as a generic one.
+With the name of a method in `after_symbol`, the new function goes into the same `impl` block:
+
+```json
+{
+  "kind": "add_function",
+  "after_symbol": "Point::sum",
+  "function": {
+    "name": "product",
+    "params": [{ "name": "self" }],
+    "return_type": "Int",
+    "body": "self.x * self.y"
+  }
+}
+```
+
+Use `add_item` for a function that needs more than these fields, such as a generic one. To put the first method into a block, use `replace_item` for the block.
 
 ### `add_item`
 
 Required fields:
 
 - `kind: "add_item"`
-- `source`: the text of one or more items, without a `module` line and without an `import`
+- `source`: the text of one or more items, without a `module` line and without an `import`. After a method, the text of one or more members of the block
 
 Optional fields:
 
@@ -256,14 +288,16 @@ Example:
 Required fields:
 
 - `kind: "add_doc_comment"`
-- `symbol`: an item of the file. A method has no name here.
+- `symbol`: an item or a method ([names](#names-of-items))
 - `text`: the lines of the comment without `///`
 
 Optional fields:
 
 - `target_file`
 
-The comment goes above the whole item, also above its `pub`. An item that has a `///` comment already is a conflict.
+- `replace`: with `true`, the text takes the place of the comment that the item has. An empty text removes the comment
+
+The comment goes above the whole item, also above its `pub` and its attributes. Without `replace`, an item that has a `///` comment already is a conflict.
 
 Example:
 
@@ -276,7 +310,7 @@ Example:
 Required fields:
 
 - `kind: "replace_function_body"`
-- `target_function`: a function, or a method as `Trait::method` together with `target_file`
+- `target_function`: a function or a method ([names](#names-of-items))
 - `new_body`: the text between the braces
 
 Optional fields:
@@ -294,6 +328,84 @@ Example:
   "new_body": "println_int(second());\n0"
 }
 ```
+
+### `replace_signature`
+
+Required fields:
+
+- `kind: "replace_signature"`
+- `target_function`: a function or a method ([names](#names-of-items))
+- at least one of the optional fields that change something
+
+Optional fields:
+
+- `target_file`
+- `params[]`: all parameters, each with `name` and `ty`. The receiver of a method (`self`) stays and is not in the list
+- `return_type`
+- `effects[]`, `capabilities[]`
+- `requires`, `ensures`
+
+What the document leaves out stays: the other clauses, `where` and `decreases`, the attributes, the comment and the body. An empty list or an empty text removes a clause. A function with several `requires` clauses gets one in their place, and the same is true for `ensures`. A parameter that keeps its name and its type keeps its text.
+
+Example, which changes only a contract:
+
+```json
+{ "kind": "replace_signature", "target_function": "odd", "requires": "n >= 0 && n <= 1000" }
+```
+
+A new parameter needs changes in the callers too. Put them into the same document: [a new parameter for functions that call each other](#a-new-parameter).
+
+### `replace_item`
+
+Required fields:
+
+- `kind: "replace_item"`
+- `symbol`: an item, a method or a whole `impl` block ([names](#names-of-items))
+- `source`: the new text, with exactly one declaration that has the same name. A struct can become an enum. A method needs no indentation
+
+Optional fields:
+
+- `target_file`
+
+The new text takes the place of the old one with its attributes and its `pub`. The `///` comment stays, unless `source` starts with one.
+
+Example, which adds the variant `Blue`:
+
+```json
+{
+  "kind": "replace_item",
+  "symbol": "Color",
+  "source": "enum Color {\n    Red,\n    Green,\n    Blue,\n}"
+}
+```
+
+A `match` without a branch for the new variant is an error of the check, so the document needs an `add_match_arm` for each of them. For one more field of a struct, `add_field` is shorter.
+
+### `remove_item`
+
+Required fields:
+
+- `kind: "remove_item"`
+- `symbol`: an item, a method or a whole `impl` block ([names](#names-of-items)), or
+- `import`: the module of an import
+
+Optional fields:
+
+- `target_file`. An operation with `import` and without a file changes `src/main.aic`
+
+Attributes and the `///` comment go with the item. An ordinary `//` comment above it stays, because it can be about more than one item. One empty line is left between the items around it.
+
+Examples:
+
+```json
+{ "kind": "remove_item", "symbol": "never_called" }
+```
+
+```json
+{ "kind": "remove_item", "target_file": "src/main.aic", "import": "std.fs" }
+```
+
+A use that is left behind refuses the patch, and the message has its name and its place. This is also true for a test that the patch does not change ([the check](#the-check-of-a-patch)).
 
 ### `add_match_arm`
 
@@ -386,10 +498,20 @@ The expressions that make the struct need the new field too. Change them in the 
 
 `examples/e7/patch_protocol/patches/new_file_patch.json` creates a module with a `pub fn`, adds its import, and adds the arm that calls it. `failing_new_file_patch.json` has an operation with an error, so it creates no file and changes none.
 
+## A new parameter
+
+`examples/e7/patch_signatures/patches/add_parameter_patch.json` gives two functions that call each other one more parameter. No order of the changes is correct in between, so all of them are in one document: the two signatures and their contracts, the two bodies, a method that calls one of them, the caller in another file, and a test. It also gives a type another form, adds a method to an `impl` block, and removes a function and a constant that nothing uses any more. A project has the state before the document or the one after it, and nothing in between.
+
+The other patches of this example:
+
+- `contract_patch.json` changes a `requires` clause and nothing else.
+- `used_item_patch.json` removes a constant that is still in use, and is refused with the name and the place of the use.
+- `forgotten_test_patch.json` leaves out the change of the test, and is refused because of it.
+
 ## Authoring rules
 
 - Keep `target_file` project-relative whenever possible.
-- Do not queue two operations against the same semantic target in one document. Overlaps are rejected deterministically.
+- Do not queue two operations against the same semantic target in one document. Overlaps are rejected deterministically. A `replace_item` or `remove_item` after an operation that changed the same item, or a part of it, is an overlap too, because it would drop that change. The other order is fine: an operation can change what an earlier `replace_item` wrote, and `add_item` can put a removed item at another place.
 - Keep operation ordering intentional. `operation_index` in conflicts maps directly to array position.
 - Treat preview output as the authoritative diff plan. Do not assume source spans yourself. The offsets of an edit are those of the file after the operations before it.
 - Unknown fields are rejected by the parser.
@@ -435,6 +557,8 @@ A preview and an apply refuse a patch when `aic check` without options would ref
 - errors of syntax, names, types, effects and contracts;
 - with [`[checks] panic = "deny"`](../reference/contracts.md#a-package-that-cannot-stop-by-mistake) in `aic.toml`, each place that can stop the program (`E4021`);
 - functions that fail when the check runs them (`E4026` to `E4028`), such as a function that breaks its own `ensures`.
+
+`aic check <project>` does not read the files outside of `src`, such as tests. A document that changes a signature or a type, or that replaces or removes something, can break them. So the patch also gets the errors of syntax, names, types, effects and contracts in each such file of the package that has the name. An error that the file had before does not matter. The files in the folders `compile-fail` and `golden` are left out, because their errors are what they test. In the example [above](#a-new-parameter), the patch is refused when it forgets the test.
 
 Warnings are not in the answer, and the check does not use `z3`. Run `aic check --solver` for its answers.
 

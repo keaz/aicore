@@ -263,7 +263,7 @@ aic patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project 
 Behavior:
 
 - patch documents follow `docs/agent-tooling/schemas/patch-request.schema.json`
-- supported operation kinds are `create_file`, `add_import`, `add_function`, `add_item`, `add_doc_comment`, `replace_function_body`, `add_match_arm`, `modify_match_arm`, and `add_field`
+- supported operation kinds are `create_file`, `add_import`, `add_function`, `add_item`, `add_doc_comment`, `replace_function_body`, `replace_signature`, `replace_item`, `remove_item`, `add_match_arm`, `modify_match_arm`, and `add_field`
 - `preview` computes deterministic `applied_edits[]` and `previews[]` without filesystem writes
 - `apply` stages temporary outputs and uses atomic rename commit per touched file
 - apply precondition/prepare failures (`precondition`, `write_prepare`) abort before commit, and commit failures (`commit`) trigger rollback

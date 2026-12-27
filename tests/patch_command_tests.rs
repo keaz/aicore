@@ -472,3 +472,60 @@ fn a_patch_with_a_spec_that_synthesize_refuses_names_the_place() {
     assert!(message.starts_with("E1003"), "{message}");
     assert_eq!(project.files(), before);
 }
+
+/// The project of `examples/e7/patch_signatures` (#634).
+#[test]
+fn a_new_parameter_changes_all_callers_or_nothing() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/e7/patch_signatures");
+    let project = Project::new(&[]);
+    for name in [
+        "aic.toml",
+        "src/main.aic",
+        "src/demo/parity.aic",
+        "tests/parity_test.aic",
+    ] {
+        let text = fs::read_to_string(folder.join(name)).expect("read example");
+        project.write(name, &text);
+    }
+    let operations = |name: &str| {
+        let text = fs::read_to_string(folder.join("patches").join(name)).expect("read patch");
+        let document: Value = serde_json::from_str(&text).expect("a document");
+        document["operations"].clone()
+    };
+    let before = project.files();
+    let refused = |operations: &Value| {
+        let response = project.patch("--apply", operations);
+        assert_eq!(response["ok"], false, "{response:#}");
+        assert_eq!(project.files(), before);
+        let message = response["conflicts"][0]["message"].as_str();
+        message.expect("text").to_string()
+    };
+    assert!(refused(&operations("used_item_patch.json")).contains("STEP"));
+    let message = refused(&operations("forgotten_test_patch.json"));
+    assert!(message.contains("tests/parity_test.aic:5:"), "{message}");
+
+    // Without any one of its operations, the document changes nothing.
+    let all = operations("add_parameter_patch.json");
+    let all = all.as_array().expect("operations");
+    for (left_out, operation) in all.iter().enumerate() {
+        // These do not need each other.
+        let is_free = operation["kind"] == "remove_item"
+            || operation["symbol"] == "Counter"
+            || operation["target_function"] == "main";
+        if !is_free {
+            let mut part = all.clone();
+            part.remove(left_out);
+            refused(&Value::from(part));
+        }
+    }
+    let preview = project.patch("--preview", &Value::from(all.clone()));
+    assert_eq!(preview["ok"], true, "{preview:#}");
+    assert_eq!(project.files(), before);
+    let response = project.patch("--apply", &Value::from(all.clone()));
+    assert_eq!(response["ok"], true, "{response:#}");
+    assert_eq!(response["previews"], preview["previews"]);
+    assert_eq!(project.errors(), []);
+    let run = project.aic(&["run", "."]);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "1\n0\n");
+    assert!(project.aic(&["test", "."]).status.success());
+}

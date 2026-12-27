@@ -122,7 +122,7 @@ Reasoning metadata notes:
 | `aic testgen --strategy <strategy> --for <selector> [--emit-dir <dir>] [--json]` | Deterministic harness fixture generation from contracts/types/effects | Text/JSON artifact bundle |
 | `aic checkpoint create/list/restore/diff ...` | Deterministic workspace snapshot, diff, and rollback protocol | Text/JSON checkpoint responses |
 | `aic session create/list/lock/conflicts/merge ...` | Collaboration session registry, symbol lock leasing, overlap detection, and validation-only merge protocol | Text/JSON session responses |
-| `aic patch --preview|--apply <patch.json>` | Structured add/modify edits by symbol intent; request schema lives in `docs/agent-tooling/patch-authoring.md` | Text/JSON patch response |
+| `aic patch --preview|--apply <patch.json>` | Structured edits by symbol intent: add, replace and remove items, change signatures and bodies; request schema lives in `docs/agent-tooling/patch-authoring.md` | Text/JSON patch response |
 | `aic metrics <input> [--check]` | Complexity/perf guardrails in CI | JSON metrics/check status |
 | `aic ir-migrate <ir.json>` | Upgrading legacy IR snapshots | Migrated IR JSON |
 | `aic migrate [path] [--json]` | Source/IR migration planning | Migration summary/JSON |

@@ -7,6 +7,8 @@ use tempfile::{tempdir, TempDir};
 use super::write::{with_fault, Fault};
 use super::*;
 
+mod items;
+
 struct Project(TempDir);
 
 const MAIN: &str = "src/main.aic";

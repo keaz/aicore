@@ -122,6 +122,41 @@ pub struct SymbolRecord {
     pub ownership: Option<Evidence>,
 }
 
+/// Whether `name` is the head of an `impl` block, such as `impl Show[Point]`.
+pub(crate) fn is_impl_head(name: &str) -> bool {
+    let rest = name.trim_start().strip_prefix("impl");
+    rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_whitespace() || c == '['))
+}
+
+/// Whether two heads of `impl` blocks differ only in their spaces.
+pub(crate) fn is_same_head(left: &str, right: &str) -> bool {
+    let words = |text: &str| -> String { text.split_whitespace().collect() };
+    words(left) == words(right)
+}
+
+/// `Show` for `Show` and for `impl[T] Show[Stack[T]]`.
+fn trait_or_type_of(head: &str) -> &str {
+    let mut rest = head.trim();
+    if is_impl_head(rest) {
+        rest = rest["impl".len()..].trim_start();
+        if rest.starts_with('[') {
+            let mut depth = 0usize;
+            let end = rest.char_indices().find_map(|(at, c)| {
+                match c {
+                    '[' => depth += 1,
+                    ']' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(at + 1)
+            });
+            rest = rest[end.unwrap_or(rest.len())..].trim_start();
+        }
+    }
+    rest.split(|c: char| c == '[' || c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+}
+
 impl SymbolRecord {
     /// The name as a program writes it: `near`, or `Acc::near`.
     pub(crate) fn full_name(&self) -> String {
@@ -129,6 +164,44 @@ impl SymbolRecord {
             Some(owner) => format!("{owner}::{}", self.name),
             None => self.name.clone(),
         }
+    }
+
+    /// Whether an operation of a patch that takes one of `kinds` can mean this symbol with
+    /// `name`: `near`, `Acc::near`, the head `impl Show[Acc]`, or `impl Show[Acc]::near`.
+    pub(crate) fn is_named(&self, kinds: &[SymbolKind], name: &str) -> bool {
+        let name = name.trim();
+        let is_of_kind = kinds.contains(&self.kind);
+        let Some((owner, member)) = name.rsplit_once("::") else {
+            if is_impl_head(name) {
+                return is_of_kind && self.kind == SymbolKind::Impl && {
+                    let head = self.signature.split('{').next().unwrap_or_default();
+                    is_same_head(name, head)
+                };
+            }
+            // Only an operation for functions finds a method by its name alone.
+            let is_item = self.container.is_none() || kinds == [SymbolKind::Function];
+            return is_of_kind && is_item && self.kind != SymbolKind::Impl && self.name == name;
+        };
+        let is_owner = |container: &String| {
+            let head = container.split('{').next().unwrap_or_default();
+            match is_impl_head(owner) {
+                true => is_same_head(owner, head),
+                false => trait_or_type_of(head) == owner.trim(),
+            }
+        };
+        let is_member = self.container.as_ref().is_some_and(is_owner)
+            || self.container.is_some() && self.owner.as_deref() == Some(owner.trim());
+        is_of_kind && is_member && self.name == member.trim()
+    }
+
+    /// Whether the symbol is a member of the `impl` block or the trait `block`.
+    pub(crate) fn is_in(&self, block: &SymbolRecord) -> bool {
+        let head = match block.kind {
+            SymbolKind::Impl => &block.signature,
+            SymbolKind::Trait => &block.name,
+            _ => return false,
+        };
+        self.location.file == block.location.file && self.container.as_ref() == Some(head)
     }
 
     /// The place of a function in the ownership report.
