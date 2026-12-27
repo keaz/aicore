@@ -600,31 +600,54 @@ fn fold_vec[T, S, effect E](v: Vec[T], init: S, reducer: Fn(S, T) -> S effects {
 /// assert(by_length == ["tea", "milk", "rice"]);
 /// ```
 fn sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
-    // First, each 8 elements get in order. Then two neighbors at a time are merged from one
+    // First, each 4 elements get in order. Then two neighbors at a time are merged from one
     // vector into the other, which takes turns, so a step needs no new vector.
+    //
+    // The processor cannot guess what `less` says about elements in any order, and a wrong guess
+    // costs more than a comparison. So no branch asks for its result: the result chooses an index.
     let n = v.len;
     if n <= 1 {
         return v;
     };
     let mut from = aic_vec_slice_intrinsic(v, 0, n);
-    let mut width = 8;
+    let mut width = 4;
     let mut start = 0;
-    while start < n {
-        let stop = if start + width < n { start + width } else { n };
-        let mut i = start + 1;
-        while i < stop {
-            let value = from[i];
-            let mut j = i;
-            while j > start && less(value, from[j - 1]) {
-                from[j] = from[j - 1];
-                j = j - 1;
-            };
-            if j < i {
-                from[j] = value;
-            };
-            i = i + 1;
+    while start + 4 <= n {
+        // Each half of the four in order: `a` before `b`, and `c` before `d`.
+        let is_first_swapped = less(v[start + 1], v[start]);
+        let is_second_swapped = less(v[start + 3], v[start + 2]);
+        let a = if is_first_swapped { start + 1 } else { start };
+        let b = if is_first_swapped { start } else { start + 1 };
+        let c = if is_second_swapped { start + 3 } else { start + 2 };
+        let d = if is_second_swapped { start + 2 } else { start + 3 };
+        // Two comparisons find the first and the last of the four. The other two are `x` and
+        // `y`, and `x` was before `y`.
+        let is_c_first = less(v[c], v[a]);
+        let is_b_last = less(v[d], v[b]);
+        let first = if is_c_first { c } else { a };
+        let last = if is_b_last { b } else { d };
+        let x = if is_c_first { a } else { if is_b_last { c } else { b } };
+        let y = if is_b_last { d } else { if is_c_first { b } else { c } };
+        let is_middle_swapped = less(v[y], v[x]);
+        from[start] = v[first];
+        from[start + 1] = v[if is_middle_swapped { y } else { x }];
+        from[start + 2] = v[if is_middle_swapped { x } else { y }];
+        from[start + 3] = v[last];
+        start = start + 4;
+    };
+    // The last 1 to 3 elements: each one goes to its place before those that are in order.
+    let mut next = start + 1;
+    while next < n {
+        let value = from[next];
+        let mut at = next;
+        while at > start && less(value, from[at - 1]) {
+            from[at] = from[at - 1];
+            at = at - 1;
         };
-        start = stop;
+        if at < next {
+            from[at] = value;
+        };
+        next = next + 1;
     };
     if n > width {
         let mut into = aic_vec_slice_intrinsic(from, 0, n);
@@ -633,17 +656,54 @@ fn sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] 
             while left < n {
                 let middle = if left + width < n { left + width } else { n };
                 let stop = if middle + width < n { middle + width } else { n };
+                if middle == stop || !less(from[middle], from[middle - 1]) {
+                    // Both are in order already, one after the other.
+                    while left < stop {
+                        into[left] = from[left];
+                        left = left + 1;
+                    };
+                    continue;
+                };
+                if stop - left == width * 2 {
+                    // Two of the same length: a step takes the next element from the start and
+                    // one from the end. After `width` steps both sides meet. No index leaves its
+                    // half in these steps, whatever `less` says.
+                    let mut i = left;
+                    let mut j = middle;
+                    let mut k = left;
+                    let mut i_end = middle - 1;
+                    let mut j_end = stop - 1;
+                    let mut k_end = stop - 1;
+                    for _ in 0..width {
+                        let is_right = less(from[j], from[i]);
+                        into[k] = from[if is_right { j } else { i }];
+                        let step = if is_right { 1 } else { 0 };
+                        j = j + step;
+                        i = i + 1 - step;
+                        k = k + 1;
+                        let is_left_last = less(from[j_end], from[i_end]);
+                        into[k_end] = from[if is_left_last { i_end } else { j_end }];
+                        let back = if is_left_last { 1 } else { 0 };
+                        i_end = i_end - back;
+                        j_end = j_end - 1 + back;
+                        k_end = k_end - 1;
+                    };
+                    if i == i_end + 1 && j == j_end + 1 {
+                        left = stop;
+                        continue;
+                    };
+                    // `less` contradicts itself, so an element can be there twice. The merge
+                    // from one side starts again and takes each element once.
+                };
                 let mut i = left;
                 let mut j = middle;
                 let mut k = left;
                 while i < middle && j < stop {
-                    if less(from[j], from[i]) {
-                        into[k] = from[j];
-                        j = j + 1;
-                    } else {
-                        into[k] = from[i];
-                        i = i + 1;
-                    };
+                    let is_right = less(from[j], from[i]);
+                    into[k] = from[if is_right { j } else { i }];
+                    let step = if is_right { 1 } else { 0 };
+                    j = j + step;
+                    i = i + 1 - step;
                     k = k + 1;
                 };
                 while i < middle {
