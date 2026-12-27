@@ -58,6 +58,33 @@ fn shows(function: &StdFunction) -> String {
 }
 
 impl Checker<'_> {
+    /// Notes the result type of the function that the call of an unknown one means, before
+    /// `check_args_of_unknown` checks the arguments of this call. The correction must be a
+    /// sure one: then the call has this type in the corrected program.
+    pub(super) fn note_meant_result(&mut self, ty: &str) {
+        let ty = self.normalize_type(ty);
+        let is_simple = parse_integer_kind(&ty).is_some()
+            || parse_float_kind(&ty).is_some()
+            || matches!(ty.as_str(), "Bool" | "Char" | "String");
+        // Another type can need an import of its own.
+        self.meant_result = is_simple.then_some(ty);
+    }
+
+    fn note_meant_function(&mut self, (answer, takes): (Answer, bool)) {
+        if answer.is_same && takes {
+            self.note_meant_result(&answer.function.result);
+        }
+    }
+
+    /// The same for a function of a module that is not imported.
+    pub(super) fn note_function_without_import(&mut self, module: &str, name: &str) {
+        let key = (module.to_string(), name.to_string());
+        if let Some(sig) = self.module_functions.get(&key) {
+            let ret = sig.ret.clone();
+            self.note_meant_result(&ret);
+        }
+    }
+
     /// Checks the arguments of a call whose function is not known, and gives the type of
     /// the call. The error about the function must not hide the ones of the arguments.
     pub(super) fn check_args_of_unknown(
@@ -68,17 +95,22 @@ impl Checker<'_> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) -> String {
+        let result = self.meant_result.take();
+        let errors_aside = self.errors_aside;
+        // A value in the arguments can have failed because of one of these.
+        self.errors_aside = self.error_count();
         let others = std::mem::take(&mut self.diagnostics);
         let open_calls = self.open_calls.clone();
         for arg in args {
             self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
         }
         let mut of_args = std::mem::replace(&mut self.diagnostics, others);
+        self.errors_aside = errors_aside;
         // The parameters of the function can say the types that an argument leaves open.
         self.open_calls = open_calls;
         of_args.retain(|error| !error.message.starts_with("cannot infer"));
         self.diagnostics.append(&mut of_args);
-        "<?>".to_string()
+        result.unwrap_or_else(|| "<?>".to_string())
     }
 
     /// The errors of a check whose other results are not kept.
@@ -86,7 +118,11 @@ impl Checker<'_> {
         &mut self,
         check: impl FnOnce(&mut Self) -> T,
     ) -> (T, Vec<Diagnostic>) {
+        let errors_before_trial = self.errors_before_trial;
+        self.errors_before_trial += self.error_count();
         let known = std::mem::take(&mut self.diagnostics);
+        // Only the errors of the check itself count.
+        let errors_aside = std::mem::take(&mut self.errors_aside);
         let is_trial = std::mem::replace(&mut self.is_trial, true);
         let holes = self.typed_holes.len();
         let wrong = self.wrong_arguments.len();
@@ -96,6 +132,8 @@ impl Checker<'_> {
         self.typed_holes.truncate(holes);
         self.wrong_arguments.truncate(wrong);
         self.is_trial = is_trial;
+        self.errors_aside = errors_aside;
+        self.errors_before_trial = errors_before_trial;
         let mut errors = std::mem::replace(&mut self.diagnostics, known);
         errors.retain(Diagnostic::is_error);
         (value, errors)
@@ -265,6 +303,7 @@ impl Checker<'_> {
             true => format!("{}.{}", std_names::alias_of(function.module), function.name),
             false => function.name.clone(),
         };
+        self.note_meant_function((answer, takes));
         Ok(self.with_answer(error, path, place, &new, (answer, takes)))
     }
 
@@ -491,6 +530,7 @@ impl Checker<'_> {
         if let Some(answer) = chosen.first() {
             let new = &answer.function.name;
             let place = place.map(|(start, end)| Span::new(start, end));
+            self.note_meant_function((*answer, takes));
             return self.with_answer(error, name, place, new, (*answer, takes));
         }
         let names = self.resolution.module_functions.get(module);
@@ -614,6 +654,7 @@ impl Checker<'_> {
             (Some(answer), _) => {
                 let function = answer.function;
                 let new = format!("{}.{}", std_names::alias_of(function.module), function.name);
+                self.note_meant_function((*answer, takes));
                 self.with_answer(error, &path, place, &new, (*answer, takes))
             }
             // The import shows the functions that the module has.
@@ -829,6 +870,7 @@ impl Checker<'_> {
             if let Some(answer) = chosen.first() {
                 let new = method_name(answer.function);
                 let place = place.map(|(start, end)| Span::new(start, end));
+                self.note_meant_function((*answer, takes));
                 let error = self.with_answer(error, field, place, new, (*answer, takes));
                 self.diagnostics.push(error);
                 return;

@@ -19,6 +19,8 @@ pub struct StdFunction {
     pub params: Vec<String>,
     /// Its type parameters.
     pub generics: Vec<String>,
+    /// The type of its result.
+    pub result: String,
     /// `contains_key[K, V](m: Map[K, V], key: K) -> Bool`
     pub signature: String,
 }
@@ -358,6 +360,7 @@ fn parse(module: &'static str, source: &str) -> Vec<StdFunction> {
             .map(|it| std_policy::render_type(&it.ty))
             .collect(),
         generics: it.generics.iter().map(|it| it.name.clone()).collect(),
+        result: std_policy::render_type(&it.ret_type),
         signature: std_policy::render_function_signature(it),
     });
     functions.collect()

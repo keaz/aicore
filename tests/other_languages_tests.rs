@@ -339,6 +339,166 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
     );
 }
 
+/// A program with an unknown function, and `println` of a value that comes from it.
+fn printing(items: &str, value: &str, printed: &str) -> String {
+    format!(
+        "import std.io;
+{items}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    let n = 7;
+    let big: Int64 = 7;
+    let v = {value};
+    println({printed});
+    0
+}}
+"
+    )
+}
+
+/// A sure correction of a call says what type its value has, so one run is enough for the
+/// function and for `println`.
+#[test]
+fn a_sure_correction_gives_the_type_of_the_call() {
+    let min = "min(n, 3)";
+    let rows = [
+        (min, "v", "println_int(v)"),
+        (min, "v * 2", "println_int(v * 2)"),
+        (min, "2 * v", "println_int(2 * v)"),
+        (min, "-v", "println_int(-v)"),
+        (min, "~v << 1", "println_int(~v << 1)"),
+        (min, "v % 2 + n", "println_int(v % 2 + n)"),
+        ("math.min(n, 3)", "v * 2", "println_int(v * 2)"),
+        (min, "v > 2", "println_bool(v > 2)"),
+        ("sqrt(2.0)", "v * 2.0 > 1.5", "println_bool(v * 2.0 > 1.5)"),
+    ];
+    let rows =
+        rows.map(|(value, printed, fixed)| (printed, printing("", value, printed), Fix(fixed)));
+    check(rows.into_iter());
+}
+
+/// The same for a function of a module that another file of the program imports.
+#[test]
+fn a_missing_import_gives_the_type_of_the_call() {
+    let dir = tempdir().expect("tempdir");
+    let helper = "module helper;
+import std.math;
+pub fn low(a: Int) -> Int { math.min(a, 1) }
+";
+    let other = "module other;
+import helper;
+pub fn two() -> Int { helper.low(2) }
+";
+    fs::write(dir.path().join("helper.aic"), helper).expect("write a module");
+    fs::write(dir.path().join("other.aic"), other).expect("write a module");
+    for (import, value) in [("helper", "min(7, 3)"), ("other", "low(7)")] {
+        let source = printing(&format!("import {import};"), value, "v * 2");
+        let source = format!("module main;\n{source}");
+        let problem = problem(&dir, &source, Fix("println_int(v * 2)"));
+        assert!(problem.is_none(), "{}", problem.unwrap_or_default());
+    }
+}
+
+/// The function has no sure correction, so nobody knows the type of `v`. An operator needs
+/// two operands of one type: `n` says it, and a literal does not.
+#[test]
+fn the_other_operand_gives_the_type_when_it_has_one() {
+    let dir = tempdir().expect("tempdir");
+    let has_sure_fix = |printed: &str, new: &str| {
+        let found = errors(&dir, &printing("", "no_such_function(1)", printed));
+        let operand = found.iter().any(|it| it.message.contains("<?>"));
+        assert!(!operand, "{printed}\n{}", shown(&found));
+        let codes: Vec<_> = found.iter().map(|it| it.code.as_str()).collect();
+        assert_eq!(codes, ["E1218", "E1218"], "{printed}\n{}", shown(&found));
+        let mut fixes = found[1].suggested_fixes.iter();
+        fixes.any(|fix| {
+            let is_new = fix.replacement.as_deref() == Some(new);
+            is_new && fix.confidence == Confidence::Certain
+        })
+    };
+    for (printed, new) in [
+        ("v * n", "println_int"),
+        ("n - v", "println_int"),
+        ("v << n", "println_int"),
+        ("n & v", "println_int"),
+        ("v + \"a\" + v", "println_str"),
+        ("v > 2", "println_bool"),
+        ("!v", "println_bool"),
+        ("v || n > 1", "println_bool"),
+    ] {
+        assert!(has_sure_fix(printed, new), "{printed}");
+    }
+    for printed in [
+        "v",
+        "-v",
+        "~v",
+        "v * 2",
+        "2 * v",
+        "v * 2.0",
+        "v * (1 + 2)",
+        "v * -2",
+        "v % 2",
+        "1 << v",
+        "v ^ 1",
+        "v * v",
+        "v * big",
+        "big - v",
+    ] {
+        for new in ["println_int", "println_str", "println_bool"] {
+            assert!(!has_sure_fix(printed, new), "{printed}: {new}");
+        }
+    }
+}
+
+/// No operator gives a second error for a value that has one already, also in the arguments
+/// of an unknown function.
+#[test]
+fn an_operator_with_a_failed_value_gives_no_second_error() {
+    let dir = tempdir().expect("tempdir");
+    let operators = "+ - * / % & | ^ << >> >>> == != < <= > >= && ||";
+    for op in operators.split(' ') {
+        let other = if matches!(op, "&&" | "||") {
+            "yes"
+        } else {
+            "n"
+        };
+        for form in [
+            format!("v {op} {other}"),
+            format!("{other} {op} v"),
+            format!("v {op} v"),
+            format!("no_such_function(2) {op} {other}"),
+        ] {
+            for body in [format!("let _ = {form};"), format!("no_such_call({form});")] {
+                refuse_second_errors(&dir, &body);
+            }
+        }
+    }
+    for form in ["-v", "~v", "!v", "-(v * 2)", "!(v > 1)", "f\"{v * n}\""] {
+        refuse_second_errors(&dir, &format!("no_such_call({form});"));
+    }
+    for op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"] {
+        refuse_second_errors(&dir, &format!("let mut i = 1; i {op}= v;"));
+        refuse_second_errors(&dir, &format!("let mut w = v; w {op}= 1;"));
+        let in_argument = format!("no_such_call({{ let mut i = 1; i {op}= v; i }});");
+        refuse_second_errors(&dir, &in_argument);
+    }
+}
+
+fn refuse_second_errors(dir: &TempDir, body: &str) {
+    let source = format!(
+        "fn main() -> Int {{
+    let n = 7;
+    let yes = true;
+    let v = no_such_function(1);
+    {body}
+    0
+}}
+"
+    );
+    let found = errors(dir, &source);
+    let is_first = |it: &Diagnostic| it.message.starts_with("unknown callable 'no_such_");
+    assert!(found.iter().all(is_first), "{body}\n{}", shown(&found));
+}
+
 /// The first run changes the syntax, and the second one the names.
 #[test]
 fn two_runs_make_the_example_right() {

@@ -915,6 +915,14 @@ struct Checker<'a> {
     /// nothing new. Compare the counts before and after the check of a part
     /// to know whether the part has such a value.
     failed_values: usize,
+    /// How many errors are known, but not in `diagnostics` during the check of the
+    /// arguments of an unknown function.
+    errors_aside: usize,
+    /// How many errors the program had before the present trial check.
+    errors_before_trial: usize,
+    /// The type of the next call for `check_args_of_unknown`, when a sure correction of its
+    /// function says it.
+    meant_result: Option<String>,
     /// The local names around the current place whose missing type has a known reason.
     open_names: OpenNames,
     text_types: text_types::TextTypes,
@@ -1756,6 +1764,9 @@ impl<'a> Checker<'a> {
             expr_type_hints: BTreeMap::new(),
             call_type_args: BTreeMap::new(),
             failed_values: 0,
+            errors_aside: 0,
+            errors_before_trial: 0,
+            meant_result: None,
             open_names: OpenNames::default(),
             text_types: text_types::TextTypes::default(),
             failed_sources: 0,
@@ -3346,12 +3357,19 @@ impl<'a> Checker<'a> {
     }
 
     fn error_count(&self) -> usize {
-        self.diagnostics.iter().filter(|d| is_error(d)).count()
+        self.errors_aside + self.diagnostics.iter().filter(|d| is_error(d)).count()
     }
 
     /// Whether `ty` is the type of a value whose own error is reported already.
     fn has_failed(&self, ty: &str) -> bool {
         ty == "<?>" && self.error_count() > 0
+    }
+
+    /// As `has_failed`, also in a trial check. That one counts only its own errors, but the
+    /// program can have failed values from before. Use it when the type of the value makes no
+    /// difference for the result: a trial must not take it for a right one.
+    fn has_failed_before(&self, ty: &str) -> bool {
+        ty == "<?>" && self.error_count() + self.errors_before_trial > 0
     }
 
     /// Evaluates every const initializer and struct field default that type
@@ -8087,6 +8105,7 @@ impl<'a> Checker<'a> {
                         .with_help(format!("add `import {};`", module));
                         let diagnostic = self.with_missing_import_fix(diagnostic, &module);
                         self.diagnostics.push(diagnostic);
+                        self.note_function_without_import(&module, &name);
                         return self.check_args_of_unknown(
                             args,
                             locals,
@@ -8215,7 +8234,10 @@ impl<'a> Checker<'a> {
                                 // module is the fix. With several, the choice
                                 // is the author's.
                                 match modules.as_slice() {
-                                    [module] => self.with_missing_import_fix(error, module),
+                                    [module] => {
+                                        self.note_function_without_import(module, &name);
+                                        self.with_missing_import_fix(error, module)
+                                    }
                                     _ => error,
                                 }
                             });
@@ -10435,7 +10457,10 @@ impl<'a> Checker<'a> {
                     self.record_operand_hints([(lhs, &left_ty), (rhs, &right_ty)]);
                 }
                 let known = self.diagnostics.len();
-                let ty = self.check_binary(*op, &left_ty, &right_ty, contract_mode, expr.span);
+                let ty = match self.type_beside_failed(*op, (lhs, &left_ty), (rhs, &right_ty)) {
+                    Some(ty) => ty,
+                    None => self.check_binary(*op, &left_ty, &right_ty, contract_mode, expr.span),
+                };
                 let operands = number_types::Operands {
                     op: *op,
                     lhs: Some(lhs),
@@ -10476,11 +10501,11 @@ impl<'a> Checker<'a> {
                 );
                 let ty = self.operand_type(inner, ty);
                 let ty_norm = self.normalize_type(&ty);
+                if matches!(op, crate::ast::UnaryOp::Not) && self.has_failed_before(&ty_norm) {
+                    return "Bool".to_string();
+                }
                 if self.has_failed(&ty_norm) {
-                    return match op {
-                        crate::ast::UnaryOp::Not => "Bool".to_string(),
-                        _ => ty_norm,
-                    };
+                    return ty_norm;
                 }
                 match op {
                     crate::ast::UnaryOp::Neg => {
@@ -13362,6 +13387,45 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    /// The type of an operation with one operand that failed. Both operands need one type, so
+    /// the other one says it. A literal says nothing: `2` in `v * 2` is an `Int64` beside one.
+    fn type_beside_failed(
+        &self,
+        op: BinOp,
+        lhs: (&ir::Expr, &str),
+        rhs: (&ir::Expr, &str),
+    ) -> Option<String> {
+        let (operand, operand_ty) = match (lhs.1 == "<?>", rhs.1 == "<?>") {
+            (true, false) => rhs,
+            (false, true) => lhs,
+            _ => return None,
+        };
+        if !self.has_failed_before("<?>") {
+            return None;
+        }
+        let is_open = takes_type_of_context(operand)
+            || matches!(
+                operand.kind,
+                ir::ExprKind::If { .. } | ir::ExprKind::Match { .. } | ir::ExprKind::Loop { .. }
+            );
+        let operand_ty = self.normalize_type(operand_ty);
+        let is_integer = parse_integer_kind(&operand_ty).is_some();
+        let is_float = parse_float_kind(&operand_ty).is_some();
+        let fits = match op {
+            BinOp::Add => is_integer || is_float || operand_ty == "String",
+            BinOp::Sub | BinOp::Mul | BinOp::Div => is_integer || is_float,
+            BinOp::Mod
+            | BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor
+            | BinOp::Shl
+            | BinOp::Shr
+            | BinOp::Ushr => is_integer,
+            _ => false,
+        };
+        (fits && !is_open).then_some(operand_ty)
+    }
+
     fn check_operand_types(
         &mut self,
         op: BinOp,
@@ -13372,18 +13436,13 @@ impl<'a> Checker<'a> {
     ) -> String {
         // An operand whose own error was already reported has type `<?>`;
         // a second error here would only repeat it.
-        if (lhs == "<?>" || rhs == "<?>") && self.error_count() > 0 {
-            return match op {
-                BinOp::Eq
-                | BinOp::Ne
-                | BinOp::Lt
-                | BinOp::Le
-                | BinOp::Gt
-                | BinOp::Ge
-                | BinOp::And
-                | BinOp::Or => "Bool".to_string(),
-                _ => "<?>".to_string(),
-            };
+        if self.has_failed_before(lhs) || self.has_failed_before(rhs) {
+            if op.is_comparison() || matches!(op, BinOp::And | BinOp::Or) {
+                return "Bool".to_string();
+            }
+            if self.error_count() > 0 {
+                return "<?>".to_string();
+            }
         }
         let lhs_norm = self.normalize_type(lhs);
         let rhs_norm = self.normalize_type(rhs);
