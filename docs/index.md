@@ -10,7 +10,7 @@ Find the part for you. The first line of a page outside of `reference/`, `std-ap
 ## I want to write programs
 
 - Start: [README](../README.md), [setup](local-machine-setup.md), [tutorial](tutorial/01-hello-world.md), [examples](../examples/README.md)
-- What works today: [status matrix](../README.md#status)
+- What works today: [status matrix](../README.md#status). What comes next: [roadmap](roadmap.md)
 - Rules of the language: [syntax](reference/syntax.md) and the full [grammar](grammar.ebnf), [types](reference/types.md), [expressions](reference/expressions.md), [integer arithmetic](reference/integer-arithmetic.md), [statements](reference/statements.md), [pattern matching](reference/pattern-matching.md), [modules](reference/modules.md), [generics](reference/generics.md), [core traits](reference/core-traits.md), [`dyn` objects](reference/dyn-trait-objects.md), [iterators](reference/iterators.md), [effects](reference/effects.md), [contracts](reference/contracts.md), [memory](reference/memory.md), [maps and sets](reference/maps-and-sets.md), [JSON forms](reference/json.md) ([migration](json-migration.md))
 - What AICore guarantees as a whole: [specification](spec.md)
 - Standard library: [Std API index](std-api/index.md), [IO API reference](io-api-reference.md), [IO cookbook](io-cookbook.md), [IO runtime](io-runtime/README.md), [data and text](data-text/README.md)

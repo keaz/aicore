@@ -2,16 +2,23 @@
 
 *For the maintainer of AICore.*
 
-Tracking epic: [#420]. Scope, phases and the full issue list: [language-production-roadmap.md](language-production-roadmap.md). Memory model: `docs/adr/0001-memory-model.md` (lands with Wave 0).
+Tracking epic: [#420]. Scope, phases and the full issue list: [language-production-roadmap.md](language-production-roadmap.md). Memory model: [ADR 0002](../adr/0002-ownership-memory-model.md). The short public page is the [roadmap](../roadmap.md).
 
-This file is the work queue for the roadmap. It records the state the work starts from, the order of the remaining work, and the rules that keep parallel agent work mergeable. Snapshot: 2026-11-15; Wave 0 and Wave 1 are done (updated 2026-11-17), so new work starts at Wave 2.
+This file is the work queue for the roadmap. It records the state the work starts from, the order of the remaining work, and the rules that keep parallel work mergeable.
+
+**Present state (2026-12-27):** Version 0.1.0 is tagged, and Waves 0 to 5 are done. The work that is left is:
+
+- the open issues of [Wave 6](#wave-6-before-version-10) (speed) and [Wave 7](#wave-7-programs-that-cannot-stop) (proofs)
+- the seven nightly runs for the memory, [#591](https://github.com/keaz/aicore/issues/591)
+- the issues about contributors, [#602](https://github.com/keaz/aicore/issues/602) to [#606](https://github.com/keaz/aicore/issues/606)
+
+Windows waits ([#429]). The sections of Waves 0 to 5 are a record of finished work.
 
 ## How to use this plan
 
 - GitHub issues are the source of truth for status. This file sets the order. Update it in the same change when you finish a wave, reorder work, or find work that belongs in a wave.
-- **Wave 0 blocks everything.** Do not start any other item until Wave 0 is on `origin/main`. Every branch must start from the integrated `main`.
-- After Wave 0, waves set priority. Take the first unclaimed item in the lowest wave whose dependencies are closed. If every item in that wave is claimed or blocked, take an unblocked item from a later wave.
-- Claim an item before you start: add the `in-progress` label to its issue and comment `Claimed by <agent>, branch <branch>`. Remove the label if you stop.
+- Waves set the priority. Take the first unclaimed item in the lowest wave whose dependencies are closed. If every item in that wave is claimed or blocked, take an unblocked item from a later wave.
+- Claim an item before you start. The rule is the one of [CONTRIBUTING.md](../../CONTRIBUTING.md#take-an-issue): `help wanted` is free, `in-progress` or an assignee means that somebody works on it, and after 14 days without news an issue is free again. Work of the maintainer has the label `in-progress` too, with a comment that names the branch. Remove the label when the work stops.
 - Items marked **needs issue** have no GitHub issue yet. Create one first from the "Language roadmap task" template (`.github/ISSUE_TEMPLATE/roadmap-task.md`) with the labels `lang-prod-readiness` and `story`, and add its link here.
 - One issue per branch, created from `origin/main` and named after the issue key (for example `verify-t1-checked-arithmetic`). Do not build on another unmerged branch. If you need its work, wait until it lands.
 

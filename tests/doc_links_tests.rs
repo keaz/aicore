@@ -26,6 +26,7 @@ const PAGES: &[&str] = &[
     "docs/contributing.md",
     "docs/index.md",
     "docs/local-machine-setup.md",
+    "docs/roadmap.md",
     "docs/release/lts-policy.md",
     "docs/release/verify-download.md",
 ];

@@ -58,9 +58,26 @@ The first of these tests builds for some minutes and needs about 8 GB of memory.
 
 [The detailed guide](docs/contributing.md) explains the tests and the rules for code in documents, and [the architecture](docs/architecture.md) shows where each part of the compiler is.
 
+## Take an issue
+
+The labels of an issue say who can take it:
+
+| Label | Meaning |
+|---|---|
+| `help wanted` | [Free](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22): you can take it. `good first issue` marks the easy ones |
+| `in-progress`, or a person is assigned | Somebody works on it |
+| `epic` | A list of other issues |
+| None of these | For the maintainer. Ask in the issue before you start |
+
+- To take a free issue, write a comment that you want to do it. That is enough. The maintainer then assigns it to you.
+- An issue without news for 14 days is free again. A short comment, such as "I still work on it", is news.
+- If you stop, say so in the issue. This is no problem.
+
+The [roadmap](docs/roadmap.md) says what comes next.
+
 ## Send your change
 
-1. Look for [an issue](https://github.com/keaz/aicore/issues), or open one, and write there that you want to do it. For a wrong word or a broken link, you need no issue.
+1. [Take an issue](#take-an-issue), or open one, and write there that you want to do it. For a wrong word or a broken link, you need no issue.
 2. Fork the repository, and make a branch from the newest `main`. A change of a package goes to the repository of the package.
 3. Make one change for one purpose, and run the check for it.
 4. Open a pull request against `main`. Say what changes and why, and which checks you ran.
