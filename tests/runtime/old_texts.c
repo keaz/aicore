@@ -140,7 +140,25 @@ static void test_split_and_replace(TestText text, TestText delimiter, TestText w
     aic_rt_sys_free(old);
 }
 
+static void test_copy(TestText text) {
+    char* old = (char*)aic_rt_sys_malloc(text.len + 1);
+    char* copy = (char*)aic_rt_sys_malloc(text.len + 1);
+    /* The byte behind the copy stays. */
+    old[text.len] = 'q';
+    copy[text.len] = 'q';
+    if (text.len > 0) {
+        memcpy(old, text.ptr, text.len);
+        aic_rt_copy_text(copy, text.ptr, text.len);
+    }
+    if (memcmp(old, copy, text.len + 1) != 0) {
+        test_fail("a copy", text);
+    }
+    aic_rt_sys_free(old);
+    aic_rt_sys_free(copy);
+}
+
 static void test_one_text(TestText text) {
+    test_copy(text);
     int64_t len = (int64_t)text.len;
     int is_utf8 = old_string_utf8_is_valid(text.ptr, text.len);
     if (aic_rt_string_utf8_is_valid(text.ptr, text.len) != is_utf8

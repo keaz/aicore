@@ -1681,11 +1681,11 @@ void aic_rt_string_join(
     for (size_t i = 0; i < count; ++i) {
         size_t part_len = (size_t)parts[i].len;
         if (part_len > 0) {
-            memcpy(out + pos, parts[i].ptr, part_len);
+            aic_rt_copy_text(out + pos, parts[i].ptr, part_len);
             pos += part_len;
         }
         if (i + 1 < count && sep_len > 0) {
-            memcpy(out + pos, separator_ptr, sep_len);
+            aic_rt_copy_text(out + pos, separator_ptr, sep_len);
             pos += sep_len;
         }
     }
@@ -1737,7 +1737,7 @@ static size_t aic_rt_string_format_into(
                     return SIZE_MAX;
                 }
                 if (arg_len > 0 && total + arg_len <= room) {
-                    memcpy(out + total, args[index].ptr, arg_len);
+                    aic_rt_copy_text(out + total, args[index].ptr, arg_len);
                 }
                 total += arg_len;
                 at = end;

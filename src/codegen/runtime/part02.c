@@ -1697,10 +1697,36 @@ int64_t aic_rt_env_set_cwd(const char* path_ptr, int64_t path_len, int64_t path_
     return 0;
 }
 
+/* `memcpy` for parts of texts. Most of them are so short that a call needs longer than the
+ * copy: two loads that can overlap cover each length up to 16. */
+static AIC_RT_INLINE void aic_rt_copy_text(char* out, const char* src, size_t len) {
+    if (len > 16) {
+        memcpy(out, src, len);
+    } else if (len >= 8) {
+        char first[8];
+        char last[8];
+        memcpy(first, src, 8);
+        memcpy(last, src + len - 8, 8);
+        memcpy(out, first, 8);
+        memcpy(out + len - 8, last, 8);
+    } else if (len >= 4) {
+        char first[4];
+        char last[4];
+        memcpy(first, src, 4);
+        memcpy(last, src + len - 4, 4);
+        memcpy(out, first, 4);
+        memcpy(out + len - 4, last, 4);
+    } else if (len > 0) {
+        out[0] = src[0];
+        out[len / 2] = src[len / 2];
+        out[len - 1] = src[len - 1];
+    }
+}
+
 static char* aic_rt_copy_bytes(const char* src, size_t len) {
     char* out = (char*)malloc(len + 1);
-    if (len > 0 && src != NULL) {
-        memcpy(out, src, len);
+    if (src != NULL) {
+        aic_rt_copy_text(out, src, len);
     }
     out[len] = '\0';
     return out;
