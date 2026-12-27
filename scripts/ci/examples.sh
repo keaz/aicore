@@ -448,6 +448,7 @@ fmt_check_pass=(
   "examples/verify/refinement_values_invalid.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/solver_operations.aic"
   "examples/verify/extern_contracts.aic"
   "examples/verify/extern_contract_violation.aic"
   "examples/verify/tried_calls.aic"
@@ -1817,6 +1818,7 @@ fi
     expect_run_value "examples/verify/newtypes.aic" "[1,3]"
     expect_run_value "examples/verify/refinement_types.aic" "a value breaks its condition"
     expect_run_value "examples/verify/refinement_facts.aic" "43"
+    expect_run_value "examples/verify/solver_operations.aic" "75"
     if [[ "${#wave1_numeric_run_smoke[@]}" -gt 0 ]]; then
       for f in "${wave1_numeric_run_smoke[@]}"; do
         expect_run_success "$f"

@@ -26,4 +26,4 @@ fi
   --test contract_data_proof_tests --test contract_loop_proof_tests \
   --test contract_condition_proof_tests --test newtype_tests \
   --test testgen_tests --test behavior_diff_tests \
-  --test review_tests -- --ignored
+  --test review_tests --test solver_operations_tests -- --ignored

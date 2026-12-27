@@ -184,14 +184,11 @@ impl ProgramChecks {
     }
 }
 
-/// Looks for the places in the functions of the package. The program must have no errors.
-/// The files have names from the folder `root`.
-pub fn program_checks(
+/// The functions of the package that the report is about, each with the number of its item, and
+/// how many tests it leaves out.
+pub(crate) fn functions_with_places(
     front: &FrontendOutput,
-    root: &Path,
-    reported: &mut Reported,
-) -> ProgramChecks {
-    let files = Files::new(front, root);
+) -> (Vec<(&ir::Function, usize)>, usize) {
     let mut tests_left_out = 0;
     let mut functions: Vec<(&ir::Function, usize)> = Vec::new();
     for (index, _) in front.package_items() {
@@ -219,6 +216,18 @@ pub fn program_checks(
         let own = own.filter(|func| of_traits.contains(&func.symbol));
         functions.extend(own.map(|func| (func, index)));
     }
+    (functions, tests_left_out)
+}
+
+/// Looks for the places in the functions of the package. The program must have no errors.
+/// The files have names from the folder `root`.
+pub fn program_checks(
+    front: &FrontendOutput,
+    root: &Path,
+    reported: &mut Reported,
+) -> ProgramChecks {
+    let files = Files::new(front, root);
+    let (mut functions, tests_left_out) = functions_with_places(front);
     let declared_at = |func: &ir::Function, item| {
         let file = front.file_of_item(item).to_string();
         (file, func.span.start, written(&func.name).into_owned())
@@ -331,7 +340,7 @@ fn entry(
 }
 
 /// The first line of `source`, or its start when it is long.
-fn one_line(source: &str) -> String {
+pub(crate) fn one_line(source: &str) -> String {
     let first = source.lines().next().unwrap_or_default().trim_end();
     let mut short: String = first.chars().take(MAX_SOURCE).collect();
     if short.len() < source.trim_end().len() {

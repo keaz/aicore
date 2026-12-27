@@ -682,7 +682,7 @@ For the full surface, use `aic --help` and `aic <command> --help`. The commands 
 aic init <project>          # Initialize a new project (no local std copy)
 aic setup [--std-root <p>]  # Install std into global toolchain location
 aic check <file> [--json]   # Type/effect check with structured diagnostics
-aic check <file> --solver   # Prove contracts with z3
+aic check <file> --solver   # Ask z3 about contracts and operations
 aic check <file> --report-ownership # Report what each function can cost
 aic check <file> --show-checks # List the places that can stop the program
 aic check <file> --report-shares # List where a value gets a second owner

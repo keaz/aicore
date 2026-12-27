@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use self::evaluate::{first_broken, Broken};
-use self::program::{Data, TypedProgram};
+use self::program::{Data, DataName, TypedProgram};
 use self::terms::{Answer, Example, Term};
 use self::walk::{Obligation, Questions};
 use self::z3::Solver;
@@ -32,6 +32,8 @@ use crate::typecheck::TypecheckOutput;
 pub(super) mod arguments;
 pub(crate) mod evaluate;
 pub(crate) mod floats;
+pub(super) mod limits;
+pub(super) mod operations;
 pub(crate) mod program;
 mod same;
 pub(super) mod search;
@@ -276,7 +278,8 @@ impl<'p> Job<'p, '_> {
                     Answer::Unknown => gave_up = true,
                     Answer::Example(example) => {
                         let args = self.params.iter();
-                        let args = args.map(|(_, value)| concrete(program, value, &example, true));
+                        let args = args
+                            .map(|(_, value)| concrete(program, value, &example, true, &no_list));
                         let args = args.collect::<Vec<_>>();
                         let shown = self.shown(program, &example);
                         if let Some(broken) = self.run(program, args.clone()) {
@@ -309,7 +312,7 @@ impl<'p> Job<'p, '_> {
     fn shown(&self, program: &TypedProgram, example: &Example) -> Vec<(String, String)> {
         let shown = self.params.iter().filter_map(|(param, value)| {
             let is_simple = !matches!(value, walk::Value::Struct { .. } | walk::Value::Enum { .. });
-            let value = concrete(program, value, example, is_simple);
+            let value = concrete(program, value, example, is_simple, &no_list);
             Some((param.name.clone(), value.text()?))
         });
         shown.collect()
@@ -347,12 +350,14 @@ impl<'p> Job<'p, '_> {
 }
 
 /// The `value` of a parameter in `example`. A part that does not matter there is
-/// zero with `is_whole`, else it is not known.
+/// zero with `is_whole`, else it is not known. `list` makes a list from its type and its
+/// length, which is `None` when it does not matter or is too large.
 fn concrete(
     program: &TypedProgram,
     value: &walk::Value,
     example: &Example,
     is_whole: bool,
+    list: &dyn Fn(&DataName, Option<usize>) -> evaluate::Value,
 ) -> evaluate::Value {
     let known = |term: &Term| match term {
         Term::Name(name) => example.get(name).copied(),
@@ -377,7 +382,7 @@ fn concrete(
         walk::Value::Unit => evaluate::Value::Unit,
         walk::Value::Struct { ty, fields } => {
             let fields = fields.iter().map(|(name, field)| {
-                let field = concrete(program, field, example, is_whole);
+                let field = concrete(program, field, example, is_whole, list);
                 (name.clone(), field)
             });
             evaluate::Value::Struct {
@@ -402,7 +407,7 @@ fn concrete(
                 return evaluate::Value::Any;
             };
             let payload = payloads[index].as_ref();
-            let payload = payload.map(|it| concrete(program, it, example, is_whole));
+            let payload = payload.map(|it| concrete(program, it, example, is_whole, list));
             evaluate::Value::Enum {
                 ty: ty.clone(),
                 name: name.to_string(),
@@ -410,8 +415,17 @@ fn concrete(
                 payload: payload.map(Box::new),
             }
         }
+        walk::Value::List { ty, length } => match known(length) {
+            Some(Term::Int(length)) => list(ty, usize::try_from(length.magnitude()).ok()),
+            _ => list(ty, Some(0)),
+        },
         walk::Value::Other => evaluate::Value::Any,
     }
+}
+
+/// The walk for clauses knows nothing about lists.
+fn no_list(_: &DataName, _: Option<usize>) -> evaluate::Value {
+    evaluate::Value::Any
 }
 
 /// "`x = 1`, `y = 2` and `z = 3`".

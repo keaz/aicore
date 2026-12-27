@@ -183,7 +183,7 @@ pub struct Diagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Box<DiagnosticReasoning>>,
     /// The call that shows the error, when the compiler ran the function (`E4026` to
-    /// `E4028`).
+    /// `E4029`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried_call: Option<Box<TriedCall>>,
     /// What a note about a clause says, for `aic review`. No other command shows it.

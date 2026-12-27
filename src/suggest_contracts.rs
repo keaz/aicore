@@ -198,34 +198,45 @@ fn errors_with(
     options: FrontendOptions,
     candidates: &[Candidate],
 ) -> anyhow::Result<(ClausePlaces, Vec<Diagnostic>)> {
-    let mut order: Vec<usize> = (0..candidates.len()).collect();
-    order.sort_by_key(|index| candidates[*index].offset);
-    let mut places = vec![(0, 0); candidates.len()];
-    let mut texts: BTreeMap<&str, String> = BTreeMap::new();
-    let mut added: BTreeMap<&str, usize> = BTreeMap::new();
-    for index in order {
-        let candidate = &candidates[index];
-        if !texts.contains_key(candidate.file.as_str()) {
-            let text = fs::read_to_string(&candidate.file)
-                .with_context(|| format!("failed to read {}", candidate.file))?;
-            texts.insert(&candidate.file, text);
-        }
-        let text = texts.get_mut(candidate.file.as_str()).expect("inserted");
-        let added = added.entry(&candidate.file).or_default();
-        let clause = candidate.text();
-        let start = candidate.offset + *added;
-        text.insert_str(start, &clause);
-        *added += clause.len();
-        places[index] = (start, start + clause.len());
-    }
-    let texts = texts.into_iter();
-    let sources: Sources = texts
-        .map(|(file, text)| (canonical_machine_path_buf(Path::new(file)), text))
-        .collect();
+    let clauses = candidates
+        .iter()
+        .map(|it| (it.file.as_str(), it.offset, it.text()));
+    let (places, sources) = sources_with(&clauses.collect::<Vec<_>>())?;
     let changed = run_frontend_with_sources(Path::new(&front.file), options, &sources)?;
     let mut errors = changed.diagnostics;
     errors.retain(|diagnostic| has_errors(std::slice::from_ref(diagnostic)));
     Ok((places, errors))
+}
+
+/// The text of the changed files with `clauses`. Each clause comes with its file and with
+/// its place in the text on the disk.
+pub(crate) fn sources_with(
+    clauses: &[(&str, usize, String)],
+) -> anyhow::Result<(ClausePlaces, Sources)> {
+    let mut order: Vec<usize> = (0..clauses.len()).collect();
+    order.sort_by_key(|index| clauses[*index].1);
+    let mut places = vec![(0, 0); clauses.len()];
+    let mut texts: BTreeMap<&str, String> = BTreeMap::new();
+    let mut added: BTreeMap<&str, usize> = BTreeMap::new();
+    for index in order {
+        let (file, offset, clause) = &clauses[index];
+        if !texts.contains_key(file) {
+            let text =
+                fs::read_to_string(file).with_context(|| format!("failed to read {file}"))?;
+            texts.insert(file, text);
+        }
+        let text = texts.get_mut(file).expect("inserted");
+        let added = added.entry(file).or_default();
+        let start = offset + *added;
+        text.insert_str(start, clause);
+        *added += clause.len();
+        places[index] = (start, start + clause.len());
+    }
+    let texts = texts.into_iter();
+    let sources = texts
+        .map(|(file, text)| (canonical_machine_path_buf(Path::new(file)), text))
+        .collect();
+    Ok((places, sources))
 }
 
 pub fn format_text(response: &SuggestContractsResponse) -> String {

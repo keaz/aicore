@@ -19,6 +19,7 @@ use crate::ast::{
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::all_args;
 use crate::contracts::old::{old_value, old_values};
+use crate::contracts::places::Kind;
 use crate::contracts::rounds::Question;
 use crate::contracts::text;
 use crate::ir;
@@ -28,8 +29,10 @@ use crate::quantifiers::{quantifier, Domain as Values, Quantifier};
 use crate::span::Span;
 use crate::totality::{for_each_child, range_for_loop, Child};
 
+mod operations;
 mod values;
 
+pub(super) use self::operations::{operations, returned, Operation, Operations, Returned};
 pub(super) use self::values::Value;
 
 /// A longer expression is cut in a message.
@@ -183,6 +186,8 @@ struct Walk<'p, 'c> {
     returns: Vec<Exit>,
     loops: Vec<LoopExits<'p>>,
     obligations: Vec<Obligation<'p>>,
+    /// The operations that can stop the program. `None` when nobody asks about them.
+    operations: Option<Vec<Operation>>,
     /// The operand of the last `await`.
     awaited: Option<ir::NodeId>,
     return_type: Type,
@@ -221,6 +226,7 @@ impl<'p, 'c> Walk<'p, 'c> {
             returns: Vec::new(),
             loops: Vec::new(),
             obligations: Vec::new(),
+            operations: None,
             awaited: None,
             return_type: program.type_with_id(func.ret_type, &TypeArgs::new()),
             type_args: TypeArgs::new(),
@@ -590,6 +596,7 @@ impl<'p, 'c> Walk<'p, 'c> {
     ) {
         let new = self.value(expr);
         let writes_target = names_written(self.program, expr).contains(target);
+        self.check_stores(target, path);
         let path = path.iter().map(|step| match step {
             ir::PlaceProjection::Field { name, .. } => name.clone(),
             // The walk knows nothing about elements.
@@ -599,12 +606,17 @@ impl<'p, 'c> Walk<'p, 'c> {
         let place = [&[target.to_string()], path.as_slice()].concat().join(".");
         let old = self.local(target).and_then(|local| local.value.part(&path));
         let Some(old) = old.cloned() else {
+            // An element. Nothing keeps its new value.
+            let old = op.and_then(|op| Some((op, self.changed_element(&new, &place)?)));
+            if let Some((op, old)) = old {
+                self.operation(op, old, new, expr, span);
+            }
             return;
         };
         let ty = old.ty();
         let value = match (op, old) {
             (_, Value::Other) => return,
-            (Some(op), old @ Value::Int { .. }) => match self.operation(op, old, new, expr) {
+            (Some(op), old @ Value::Int { .. }) => match self.operation(op, old, new, expr, span) {
                 Some(value) if !writes_target => value,
                 _ => self.any(&ty, &place),
             },
@@ -723,6 +735,9 @@ impl<'p, 'c> Walk<'p, 'c> {
             Some(ConstValue::Bool(value)) => return Value::Bool(Term::Bool(*value)),
             _ => {}
         }
+        if let Some(element) = self.element(expr) {
+            return element;
+        }
         match &expr.kind {
             ir::ExprKind::Int(value, _) => match self.type_of(expr) {
                 Type::Int(kind) => Value::Int {
@@ -745,7 +760,7 @@ impl<'p, 'c> Walk<'p, 'c> {
                     if self.state.is_none() {
                         return Value::Other;
                     }
-                    match self.operation(*op, a, b, expr) {
+                    match self.operation(*op, a, b, expr, expr.span) {
                         Some(value) => value,
                         None => self.unknown_code(expr),
                     }
@@ -845,6 +860,9 @@ impl<'p, 'c> Walk<'p, 'c> {
             ir::ExprKind::StructInit { fields, .. } => self.struct_literal(expr, fields),
             ir::ExprKind::FieldAccess { base, field } => {
                 let base = self.value(base);
+                if let Some(part) = self.field_of_list(&base, field) {
+                    return part;
+                }
                 let part = match field.as_str() {
                     // The value of a `Ref` stands for the value behind it.
                     REFERENCE_FIELD => Some(&base),
@@ -874,6 +892,17 @@ impl<'p, 'c> Walk<'p, 'c> {
         let (state, value) = self.join(exits);
         self.state = state;
         value
+    }
+
+    /// Whether `base` in `base.name(..)` is the path of a module and not a value.
+    fn is_module(&mut self, base: &ir::Expr) -> bool {
+        match &base.kind {
+            ir::ExprKind::Var(name) => {
+                self.local(name).is_none() && self.program.constant(name).is_none()
+            }
+            ir::ExprKind::FieldAccess { base, .. } => self.is_module(base),
+            _ => false,
+        }
     }
 
     fn name(&mut self, name: &str, expr: &ir::Expr) -> Value {
@@ -998,15 +1027,22 @@ impl<'p, 'c> Walk<'p, 'c> {
             (UnaryOp::Neg, Value::Int { term, kind }) => {
                 let zero = Term::Int(ExactInt::from(0u128));
                 let term = self.terms.arithmetic(BinOp::Sub, zero, term);
-                self.fitting(term, kind)
+                self.fitting(term, kind, Some((Kind::Overflow, expr.span)))
             }
             _ => self.unknown_code(expr),
         }
     }
 
     /// `a op b`, or `None` when the solver does not know the operation. `&&` and
-    /// `||` are not among them.
-    fn operation(&mut self, op: BinOp, a: Value, b: Value, expr: &ir::Expr) -> Option<Value> {
+    /// `||` are not among them. The program names `span` when the operation stops it.
+    fn operation(
+        &mut self,
+        op: BinOp,
+        a: Value,
+        b: Value,
+        expr: &ir::Expr,
+        span: Span,
+    ) -> Option<Value> {
         match (a, b) {
             (a, b) if matches!(op, BinOp::Eq | BinOp::Ne) => {
                 let equal = self.equal(&a, &b, Equality::OfProgram)?;
@@ -1025,29 +1061,38 @@ impl<'p, 'c> Walk<'p, 'c> {
                     kind: other,
                 },
             ) if kind == other => {
-                match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul => {}
+                let what = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => Kind::Overflow,
                     BinOp::Div | BinOp::Mod => {
                         let zero = Term::Int(ExactInt::from(0u128));
                         let can_divide = self.terms.compare(BinOp::Ne, b, zero);
-                        self.assume(can_divide);
+                        self.check_operation(Kind::Division, span, can_divide);
                         if self.state.is_none() {
                             return Some(self.unknown(expr));
                         }
+                        Kind::Division
+                    }
+                    _ if op.is_shift() => {
+                        self.check_shift(span, b, kind.bits);
+                        return None;
                     }
                     _ => return None,
-                }
+                };
                 let term = self.terms.arithmetic(op, a, b);
-                Some(self.fitting(term, kind))
+                Some(self.fitting(term, kind, Some((what, span))))
             }
             _ => None,
         }
     }
 
-    /// The result `term` of an operation, which panics when it does not fit.
-    fn fitting(&mut self, term: Term, kind: IntKind) -> Value {
+    /// The result `term` of an operation, which panics when it does not fit. `place` is an
+    /// operation of the program, and not one that the compiler added.
+    fn fitting(&mut self, term: Term, kind: IntKind, place: Option<(Kind, Span)>) -> Value {
         let fits = self.terms.fits(term, kind);
-        self.assume(fits);
+        match place {
+            Some((what, span)) => self.check_operation(what, span, fits),
+            None => self.assume(fits),
+        }
         Value::Int { term, kind }
     }
 
@@ -1401,7 +1446,9 @@ impl<'p, 'c> Walk<'p, 'c> {
         let mut values = Vec::new();
         match &name.kind {
             ir::ExprKind::FieldAccess { base, .. } if symbol.is_some() => {
-                values.push(self.value(base));
+                if !self.is_module(base) {
+                    values.push(self.value(base));
+                }
             }
             ir::ExprKind::Var(_) => {}
             _ => {
@@ -1417,6 +1464,11 @@ impl<'p, 'c> Walk<'p, 'c> {
         if let (ir::ExprKind::Var(name), None) = (&name.kind, symbol) {
             if let Some(value) = self.variant_or_builtin(expr, name, args, &values) {
                 return value;
+            }
+        }
+        if let ir::ExprKind::Var(name) = &name.kind {
+            if let Some(list) = self.list_of_call(expr, name, &values) {
+                return list;
             }
         }
         let receiver = written_receiver(self.program, expr, name, args);
@@ -1673,7 +1725,7 @@ impl<'p, 'c> Walk<'p, 'c> {
         if name == FOR_RANGE_STEP_BUILTIN {
             let one = Term::Int(ExactInt::from(1u128));
             let term = self.terms.arithmetic(BinOp::Add, term, one);
-            return Some(self.fitting(term, kind));
+            return Some(self.fitting(term, kind, None));
         }
         None
     }

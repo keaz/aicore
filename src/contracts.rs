@@ -24,6 +24,7 @@ mod measures;
 mod names;
 mod of_trait;
 pub(crate) mod old;
+mod open_operations;
 pub(crate) mod operations;
 pub(crate) mod places;
 mod rounds;
@@ -43,6 +44,8 @@ use intervals::{
     contradicting_requires, prove_ensures, prove_invariant, prove_requires, EnsuresProof,
     ProofState,
 };
+
+pub use open_operations::ask_about_operations;
 
 pub(crate) use names::{free_paths, rename_in_block, rename_params};
 use of_trait::OfTrait;
@@ -369,12 +372,7 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
             }
         }
         Err(message) => {
-            let message = format!("`aic check --solver` cannot use the solver: {message}");
-            diagnostics.push(
-                Diagnostic::error("E4009", message, &front.file, Span::new(0, 0)).with_help(
-                    "put the right version in `PATH`, or run `aic check` without `--solver`",
-                ),
-            );
+            diagnostics.push(no_solver_error(&message, &front.file));
         }
     }
     front.diagnostics.retain(|it| {
@@ -383,6 +381,13 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
     });
     front.diagnostics.extend(diagnostics);
     sort_diagnostics(&mut front.diagnostics);
+}
+
+/// `z3` is not there, or it gives no answers. `message` says why.
+fn no_solver_error(message: &str, file: &str) -> Diagnostic {
+    let message = format!("`aic check --solver` cannot use the solver: {message}");
+    Diagnostic::error("E4009", message, file, Span::new(0, 0))
+        .with_help("put the right version in `PATH`, or run `aic check` without `--solver`")
 }
 
 /// What the solver says about an own `requires` clause of a method of an `impl`.

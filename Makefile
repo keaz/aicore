@@ -189,6 +189,7 @@ STD_AND_CLI_TESTS := \
 	contract_proof_tests \
 	contract_call_tests \
 	contract_solver_tests \
+	solver_operations_tests \
 	debugger_tests \
 	evaluator_comparison_tests \
 	tried_call_tests \

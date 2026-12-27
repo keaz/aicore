@@ -1253,6 +1253,12 @@
     "examples.solver_counterexamples::main": {"requires": "1 of 1"},
     "examples.solver_counterexamples::share": {"requires": "of 1"}
   },
+  "examples/verify/solver_operations.aic": {
+    "examples.solver_operations::clamp": {"overflow": "1 of 1"},
+    "examples.solver_operations::main": {"requires": "1 2 of 2"},
+    "examples.solver_operations::name_at": {"index": "of 1", "requires": "1 of 1"},
+    "examples.solver_operations::percent": {"division": "1 of 1", "overflow": "of 1"}
+  },
   "examples/verify/solver_proofs.aic": {
     "examples.solver_proofs::average": {"division": "1 of 1"},
     "examples.solver_proofs::average_or_zero": {"requires": "1 of 1"},

@@ -10,7 +10,7 @@ use super::program::TypedProgram;
 use super::terms::{Answer, Term, Terms};
 use super::walk::{both, Both};
 use super::z3::Solver;
-use super::{concrete, LIMITS};
+use super::{concrete, no_list, LIMITS};
 use crate::ir;
 
 /// The program `z3`, for questions about two versions.
@@ -54,7 +54,7 @@ impl Prover {
             }
             if let Some(example) = self.example(&mut terms, condition, invariants)? {
                 let args = params.iter();
-                let args = args.map(|(_, value)| concrete(new.0, value, &example, true));
+                let args = args.map(|(_, value)| concrete(new.0, value, &example, true, &no_list));
                 examples.push(args.collect::<Vec<_>>());
             }
             Ok::<_, String>(false)

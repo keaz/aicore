@@ -264,7 +264,7 @@ Recent core-language additions:
 - `E2136`: warning, from version 1.0 of `aic`: `aic.toml` has no `language`. The fix adds the line.
 - `E2137`: warning: a name in `unstable = [..]` of `[package]` is no unstable part of `std`; it does nothing.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
-- `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
+- `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted. With `aic check --solver` also a contract or an operation that only `z3` proves: its check stays.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.
 - `E4007`: with `aic check --solver`, a call that can break a `requires` clause, or a constructor that can break the condition of its type, with arguments that lead to it. `E4008`: with `--solver`, an `ensures` clause that can be false, with arguments and the result, or an invariant that a struct can break, with arguments.
 - `E4009`: `aic check --solver` finds no `z3`, or one with another version than 5.5.0.
@@ -276,6 +276,7 @@ Recent core-language additions:
 - `E4019` (warning): a `#[test]` or `#[property]` function that checks nothing: no assertion, no contract, no `panic` and no returned `Result`, also not in the functions that it calls.
 - `E4020` (warning): an assertion that is always true: about constants only (`assert(true)`), a comparison of a value with itself (`assert_eq(x, x)`), or one that is true for each value of its type. Not in an arm of a `match` or a branch of an `if` when another one can fail.
 - `E4026`: a function without parameters and without effects that always stops the program. `E4027`: a function whose result breaks its own `ensures` clause, with the arguments and the result. `E4028`: a function that stops for each argument that `aic check` tried. `aic check` and `aic diag` run the functions for these errors; `aic build` does not (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)).
+- `E4029` (note): with `aic check --solver`, an overflow, a division, a shift or an index that stops the program, with arguments that lead to it (see [Input that breaks an operation](reference/contracts.md#input-that-breaks-an-operation)).
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.
 - `E5022`: backend lowering failure for incompatible function `Result` return layout.
 - `E5023`: backstop for a const initializer the backend could not evaluate; the checker reports cycles (`E1316`), missing initializers (`E1288`), unsupported forms (`E1287`) and operand failures (`E1317`) first.

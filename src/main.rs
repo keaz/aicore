@@ -179,7 +179,7 @@ enum Command {
             conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership", "show_panics"]
         )]
         show_checks: Option<ChecksForm>,
-        /// Prove contracts with the program z3, and show arguments that break them
+        /// Ask the program z3 about contracts and operations, and show arguments that break them
         #[arg(long)]
         solver: bool,
         #[arg(long)]
@@ -5751,6 +5751,7 @@ fn finalize_frontend_output(
     let has_no_errors = !has_errors(&front.diagnostics);
     if options.solver && has_no_errors {
         aicore::contracts::check_with_solver(&mut front);
+        aicore::contracts::ask_about_operations(&mut front, frontend)?;
     }
     // The list of the places has them all, also in a function that always fails. An error for
     // this function would leave the list empty.

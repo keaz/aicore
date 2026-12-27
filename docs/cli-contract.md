@@ -1256,7 +1256,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 `--json`, `--sarif`, and `--show-holes` are mutually exclusive for `aic check`.
 
-`aic check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `aic check` refuses. In a project it keeps the answers of `z3` in `.aic-cache/solver/`; this changes no output.
+`aic check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `aic check` refuses. It also asks about each operation that `--show-checks` calls open, and answers with notes only: `E4029` has arguments that stop the program there, and `E4005` can have a proposed `ensures` clause (see "Input that breaks an operation" there). In a project it keeps the answers of `z3` in `.aic-cache/solver/`; this changes no output.
 
 `aic check` and `aic diag` also run the functions of the package that have no effects, with a few small arguments (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)). They report the errors `E4026`, `E4027` and `E4028`. `aic build`, `aic run` and the editor do not do this. The limits are numbers of steps, so the result is the same on each computer.
 
@@ -1314,7 +1314,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 Diagnostic JSON versioning notes:
 
-- `diagnostics[*].tried_call` is optional. `E4026`, `E4027` and `E4028` have it: `function`, `arguments` (each with `name` and `value`), `result` when the function returns, and `reason`.
+- `diagnostics[*].tried_call` is optional. `E4026`, `E4027`, `E4028` and `E4029` have it: `function`, `arguments` (each with `name` and `value`), `result` when the function returns, and `reason`.
 - `diagnostics[*].reasoning` is optional. Omission means no reasoning strategy pack is published for that diagnostic/code path yet.
 - When present, `reasoning.schema_version` is currently `1.0`.
 - Additive reasoning fields remain compatible within `schema_version: 1.x`; a breaking reasoning-shape change must bump `reasoning.schema_version` and update the published schemas/examples.

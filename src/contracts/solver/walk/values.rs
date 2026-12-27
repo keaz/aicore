@@ -52,6 +52,11 @@ pub(in crate::contracts::solver) enum Value {
         /// for a variant that the value certainly is not.
         payloads: Vec<Option<Value>>,
     },
+    /// A `Vec`. Only the walk for operations knows its length.
+    List {
+        ty: DataName,
+        length: Term,
+    },
     Other,
 }
 
@@ -62,6 +67,7 @@ impl Value {
             Value::Bool(_) => Type::Bool,
             Value::Unit => Type::Unit,
             Value::Struct { ty, .. } | Value::Enum { ty, .. } => Type::Data(ty.clone()),
+            Value::List { ty, .. } => Type::Other(ty.clone()),
             Value::Other => Type::unknown(),
         }
     }
@@ -166,7 +172,11 @@ impl<'p> Walk<'p, '_> {
             Type::Bool => return Value::Bool(self.terms.free(Domain::Bool, source.unknown())),
             Type::Unit => return Value::Unit,
             Type::Data(ty) if depth < MAX_DEPTH => ty,
-            Type::Data(_) | Type::Never | Type::Other(_) => return Value::Other,
+            Type::Other(ty) => {
+                let list = self.any_list(ty, source.unknown());
+                return list.unwrap_or(Value::Other);
+            }
+            Type::Data(_) | Type::Never => return Value::Other,
         };
         match self.program.data(ty) {
             Data::Struct { def, fields } => {
@@ -261,6 +271,10 @@ impl<'p> Walk<'p, '_> {
                     payloads,
                 }
             }
+            (Value::List { ty, length }, Value::List { length: other, .. }) => Value::List {
+                ty,
+                length: self.terms.choose(cond, length, other),
+            },
             _ => Value::Other,
         }
     }
@@ -273,6 +287,11 @@ impl<'p> Walk<'p, '_> {
         }
         match (value, ty) {
             (Value::Int { term, .. }, Type::Int(kind)) => Value::Int { term, kind: *kind },
+            // The elements of a literal can get their type from the place.
+            (Value::List { length, .. }, Type::Other(ty)) if base_of(ty) == "Vec" => Value::List {
+                ty: ty.clone(),
+                length,
+            },
             // The same type, but the type checker chose a type for a number in it.
             (Value::Struct { ty: old, fields }, Type::Data(new))
                 if base_of(&old) == base_of(new) =>

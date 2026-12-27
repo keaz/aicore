@@ -13,7 +13,7 @@ Options:
       --function <NAME>            Only this function in the ownership report, with all that is known about it
       --profile <PROFILE>          The build that the ownership report is for: an executable (the default) or a library for C code [possible values: program, library]
       --show-checks[=<FORM>]       List the places that can stop the program and that the compiler does not prove; `all` also has the proved ones. This option lists what is not proved, and `--show-panics` lists what a run has shown [possible values: open, all]
-      --solver                     Prove contracts with the program z3, and show arguments that break them
+      --solver                     Ask the program z3 about contracts and operations, and show arguments that break them
       --offline                    
       --warn-unused                
       --max-errors <N>             [default: 20]

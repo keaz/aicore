@@ -50,7 +50,7 @@ These are the command outputs automation should parse directly:
 
 | Command | Machine-oriented output contract |
 |---|---|
-| `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`, and `tried_call` with the arguments that show the error for `E4026` to `E4028`) |
+| `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`, and `tried_call` with the arguments that show the error for `E4026` to `E4029`) |
 | `aic check --sarif` | SARIF 2.1.0 JSON document |
 | `aic check --report-shares --json` | Check result JSON with `shares[]`: where a value gets a second owner, what keeps it, and its later use |
 | `aic check --show-panics --json` | Check result JSON with `panics[]`: which functions without effects stop, for which arguments, and which functions did not run |

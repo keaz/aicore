@@ -472,6 +472,48 @@ The answers do not depend on the computer or on time: the questions have fixed s
 
 Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `aic check`; with `--solver`, the first one has only proofs, and the second one has two errors.
 
+### Input that breaks an operation
+
+`aic check --solver` also asks about the operations that [`--show-checks`](#the-places-that-can-stop-a-program) calls open: an overflow, a division, a shift, and the index of an element of a `Vec`.
+
+```aic
+import std.vec;
+
+fn percent(part: Int, whole: Int) -> Int requires whole > 0 { part * 100 / whole }
+
+fn clamp(at: Int, count: Int) -> Int requires count > 0 {
+    if at < 0 { 0 } else if at >= count { count - 1 } else { at }
+}
+
+fn name_at(names: Vec[String], at: Int) -> String requires names.len() > 0 {
+    names[clamp(at, names.len())]
+}
+
+fn main() -> Int { percent(1, 2) }
+```
+
+```text
+note[E4029]: 'percent' stops the program here for `part = 92233720368547759` and `whole = 1`: `92233720368547759 * 100` is not in -9223372036854775808..=9223372036854775807
+      help: limit the values where they come in, with a `requires` clause or a type with a condition, or use a method such as `checked_add`, which returns an `Option`
+note[E4005]: `names[clamp(at, names.len())]` never stops the program; the solver proved it, the compiler does not, and the check at run time stays
+      help: add `ensures result >= 0 && result < count` to 'clamp': then the compiler proves this place too, without `z3`
+```
+
+- **`E4029`** has arguments with which the program stops at this place. The compiler runs the function with them first, and reports only what the run confirms. The function accepts these arguments, but your program can be one that never uses them.
+- **`E4005`** says that `z3` proves the operation and the compiler does not. This is so when the reason is in a called function: `z3` looks into its body, and the compiler counts on its clauses.
+- **The proposed clause.** `aic` looks for the smallest limits of the result of each called function in the package, compiles the program with them and without `z3`, and proposes a clause only when the compiler proves it and the operation too. Read the clause: it is a promise to all callers from then on. No command writes it into the source. `aic check --json` has it in `suggested_fixes` with the confidence `guess`, when the function is in the same file.
+- Both are notes. A program is accepted or refused in the same way without them, and it is the same program.
+
+An open place without a note is one where `z3` gave no answer, where no run confirmed the input, or that these questions leave out:
+
+- a slice, the key of a `Map` and a character of a text;
+- a place after an effect, such as a call of `print_int`, and a function with a parameter that has a `drop` method, because the compiler does not run them;
+- a place in a test.
+
+About a list, `z3` knows only the length. The run gets lists with this length and with simple elements, so input that needs one certain element is not found, and neither is input that needs more than 64 elements. There is no proposal for a clause of a loop or a `requires` clause: whether a caller has to fulfill a condition is your decision.
+
+Example: `examples/verify/solver_operations.aic`.
+
 ## Functions that fail when they run
 
 `aic check` runs the functions of your package that have no effects, with a few small arguments: `0`, `1`, `-1`, the numbers in the function and their neighbours, the ends of the type, short texts and short lists. It passes only arguments that `requires` allows. It reports what it sees:
@@ -739,7 +781,7 @@ warning[E4018]: ensures contract for 'half' is true for each result, so it says 
 - `E4002`: statically false `ensures`, or a call that returns a value which breaks it
 - `E4003`: residual runtime obligation (note)
 - `E4004`: statically false struct invariant, or condition of a refinement type
-- `E4005`: statically discharged obligation (note)
+- `E4005`: statically discharged obligation, or an operation that only `z3` proves (note)
 - `E4006`: a call that always breaks a `requires` clause
 - `E4007`: a call that can break a `requires` clause, with an example (`--solver`)
 - `E4008`: an `ensures` clause or an invariant that can be false, with an example (`--solver`)
@@ -755,3 +797,4 @@ warning[E4018]: ensures contract for 'half' is true for each result, so it says 
 - `E4018`: a clause that no value breaks, so it says nothing (warning)
 - `E4019`: a test that checks nothing (warning)
 - `E4020`: an assertion that is always true (warning)
+- `E4029`: an operation that stops the program, with an example (note, `--solver`)
