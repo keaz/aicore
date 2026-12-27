@@ -14,6 +14,7 @@ This file has a section for each release. The newest is at the top. Each section
 - `aic check --report-ownership=full` names each loop that fills a list with `push`, says how many elements it adds, and gives the `vec.reserve` for the place before the loop ([guide](docs/agent-tooling/ownership-report.md#lists-that-a-loop-fills)).
 - `vec.sort` needs about half of the time and less memory. Equal elements keep their order, as before.
 - A call through a closure or function value borrows its arguments when the result cannot hold them, as in `vec.count`, `vec.find` and `vec.filter_vec` ([rule](docs/reference/memory.md#ownership-of-data)). A program that goes through lists of structs with closures needs about half of the instructions.
+- A loop that changes the elements of a list is faster, for example a third fewer instructions for a list of structs with numbers: the program asks only once if the list has one owner.
 - Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.
 - Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.
 - A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.

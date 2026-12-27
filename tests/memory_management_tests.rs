@@ -7640,3 +7640,191 @@ fn main() -> Int effects { io } capabilities { io } {
     // No list is wrong, 41 comparisons panicked, and still no list is wrong.
     assert_clean_output(source, &["0", "41", "0"]);
 }
+
+/// A local list remembers in a loop that it has one owner. Each way to make another
+/// owner between two writes has to end that. The program shows the other owners at the
+/// end, and a build that checks stops at a write with a wrong answer.
+#[test]
+fn a_write_in_a_loop_never_changes_another_owner() {
+    assert_clean_output(
+        r#"import std.box;
+import std.io;
+import std.vec;
+
+struct Row { name: String, items: Vec[Int] }
+
+fn show(name: String, v: Vec[Int]) -> () effects { io } capabilities { io } {
+    let mut out = name;
+    for x in v { out = f"{out} {x}"; };
+    println_str(out);
+}
+fn same(v: Vec[Int]) -> Vec[Int] { v }
+fn pair(v: Vec[Int]) -> (Vec[Int], Int) { (v, v.len) }
+fn add_to(all: RefMut[Vec[Vec[Int]]], v: Vec[Int]) -> () { *all = vec.push(*all, v); }
+fn raise(v: RefMut[Vec[Int]], all: RefMut[Vec[Vec[Int]]]) -> () { v[0] = v[0] + 1; *all = vec.push(*all, *v); }
+fn small(n: Int) -> Result[Int, String] { if n < 2 { Ok(n) } else { Err("large") } }
+
+fn direct() -> Vec[Vec[Int]] {
+    let mut v = [0, 0];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 1..4 { v[0] = i; all = vec.push(all, v); v[1] = i; };
+    vec.push(all, v)
+}
+fn through_calls() -> Vec[Vec[Int]] {
+    let mut v = [0, 0];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 1..3 {
+        v[0] = i;
+        let a = same(v);
+        v[1] = i;
+        let (b, n) = pair(v);
+        v[0] = 10 * n;
+        add_to(&mut all, v);
+        v[1] = 7;
+        raise(&mut v, &mut all);
+        v[1] = 8;
+        all = vec.push(vec.push(all, a), b);
+    };
+    vec.push(all, v)
+}
+fn in_other_values() -> Vec[Vec[Int]] {
+    let mut v = [0, 0];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 1..3 {
+        v[0] = i;
+        let row = Row { name: "row", items: v };
+        v[0] = 10 + i;
+        let some = Some(v);
+        v[0] = 20 + i;
+        let cell = box.new_box(v);
+        v[0] = 30 + i;
+        let get = || -> Vec[Int] { v };
+        v[0] = 40 + i;
+        let sum = |x: Int| -> Int { v[0] + x };
+        v[0] = 50 + i;
+        all = vec.push(vec.push(all, row.items), match some { Some(w) => w, None => [] });
+        all = vec.push(vec.push(vec.push(all, *cell), get()), [sum(1)]);
+    };
+    vec.push(all, v)
+}
+fn with_jumps() -> Result[Vec[Vec[Int]], String] {
+    let mut v = [0, 0];
+    let mut all: Vec[Vec[Int]] = [];
+    let mut i = 0;
+    loop {
+        i = i + 1;
+        v[0] = i;
+        if i == 2 { all = vec.push(all, v); continue; } else { () };
+        v[1] = v[1] + small(i - 3 * (i / 3))?;
+        if i == 4 { all = vec.push(all, v); break; } else { () };
+    };
+    v[1] = 9;
+    for x in v { v[0] = x; v[1] = v[1] + x; };
+    Ok(vec.push(all, v))
+}
+fn nested() -> Vec[Vec[Int]] {
+    let mut grid = [[0, 0], [0, 0]];
+    let mut row = [5, 5];
+    let mut old = grid;
+    for i in 0..2 {
+        for j in 0..2 {
+            grid[i][j] = grid[i][j] + i + j;
+            row[j] = i;
+            if j == 0 { grid[i] = row; } else { () };
+            row[j] = 9;
+        };
+        if i == 0 { old = grid; } else { row = grid[0]; };
+        row[0] = 3;
+    };
+    vec.push(vec.append(grid, old), row)
+}
+fn traded() -> Vec[Vec[Int]] {
+    let mut a = [1, 1];
+    let mut b = [2, 2];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 0..3 {
+        a[0] = a[0] + 10;
+        b[0] = b[0] + 20;
+        let c = a;
+        a = b;
+        b = c;
+        a[1] = i;
+        let d = if i == 1 { a } else { b };
+        a[0] = a[0] + 100;
+        b[0] = b[0] + 200;
+        all = vec.push(all, d);
+    };
+    vec.push(vec.push(all, a), b)
+}
+fn texts() -> Vec[String] {
+    let mut v = ["a", "b"];
+    let mut kept: Vec[Vec[String]] = [];
+    for i in 0..3 {
+        v[0] = f"{v[0]}{i}";
+        v[1] += "x";
+        kept = vec.push(kept, v);
+        v[1] += "y";
+    };
+    [kept[0][0], kept[0][1], kept[2][1], v[0], v[1]]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for v in direct() { show("direct", v); };
+    for v in through_calls() { show("calls", v); };
+    for v in in_other_values() { show("values", v); };
+    match with_jumps() {
+        Ok(all) => for v in all { show("jumps", v); },
+        Err(e) => println_str(e),
+    };
+    for v in nested() { show("nested", v); };
+    for v in traded() { show("traded", v); };
+    for s in texts() { println_str(s); };
+    0
+}
+"#,
+        &[
+            "direct 1 0",
+            "direct 2 1",
+            "direct 3 2",
+            "direct 3 3",
+            "calls 20 1",
+            "calls 21 7",
+            "calls 1 0",
+            "calls 1 1",
+            "calls 20 2",
+            "calls 21 7",
+            "calls 2 8",
+            "calls 2 2",
+            "calls 21 8",
+            "values 1 0",
+            "values 11 0",
+            "values 21 0",
+            "values 31 0",
+            "values 42",
+            "values 2 0",
+            "values 12 0",
+            "values 22 0",
+            "values 32 0",
+            "values 43",
+            "values 52 0",
+            "jumps 2 1",
+            "jumps 4 2",
+            "jumps 9 22",
+            "nested 0 6",
+            "nested 1 11",
+            "nested 0 6",
+            "nested 0 0",
+            "nested 3 6",
+            "traded 11 1",
+            "traded 231 1",
+            "traded 341 1",
+            "traded 452 2",
+            "traded 541 1",
+            "a0",
+            "bx",
+            "bxyxyx",
+            "a012",
+            "bxyxyxy",
+        ],
+    );
+}

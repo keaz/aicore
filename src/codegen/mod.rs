@@ -90,6 +90,7 @@ mod generator_text;
 mod generator_traits;
 mod memory_counts;
 mod objects;
+mod owner_marks;
 mod panic_place;
 mod parts;
 mod reach;
@@ -4723,6 +4724,9 @@ struct Generator<'a> {
     null_checked_fns: BTreeSet<&'static str>,
     /// Element and box operation records the runtime calls back through.
     memory_ops_globals: BTreeMap<String, String>,
+    /// The type of the elements and their operations, for each function for a write that
+    /// has no version with a mark yet, see `owner_marks`.
+    unmarked_writes: BTreeMap<String, (String, String)>,
     /// Expressions known to contain (or not) an assignment to a local.
     assigning_exprs: BTreeMap<ir::NodeId, bool>,
     last_uses: crate::last_use::LastUses,

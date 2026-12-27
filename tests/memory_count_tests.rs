@@ -288,6 +288,42 @@ fn a_write_copies_a_shared_block_once() {
     );
 }
 
+/// The local remembers the answer of the first question, until its list gets another owner.
+#[test]
+fn a_loop_that_writes_asks_once_for_an_owner() {
+    let writes = "fn main() -> Int {
+        let mut v = [0, 0, 0, 0];
+        for i in 0..100 { v[i % 4] = v[i % 4] + 1; };
+        v[0] - 25
+    }";
+    // Three questions belong to the list with four elements.
+    check(
+        writes,
+        "allocate.bytes=32 allocate.count=1 check_unique.count=4 check_unique.unique=4 \
+         free.count=1 release.last=1 release.local=1",
+    );
+    // Four more owners: each one costs a copy at the next write, with two questions as above.
+    // The other four questions belong to `push`.
+    let shares = "fn main() -> Int {
+        let mut v = [0, 0, 0, 0];
+        let mut kept = vec.new_vec_with_capacity(4);
+        for i in 0..100 {
+            if i % 25 == 24 { kept = vec.push(kept, v); };
+            v[i % 4] = v[i % 4] + 1;
+        };
+        v[0] + kept[3][3] - 25 - 24
+    }";
+    check(
+        shares,
+        "allocate.bytes=256 allocate.count=6 check_unique.count=16 check_unique.unique=8 \
+         copy.bytes=128 copy.count=4 detach.count=4 free.count=6 release.last=6 \
+         release.local=10 retain.local=4",
+    );
+    // The build that counts every copy asks at each write.
+    let counted = count_with(writes, &["--count-every-copy"], &[]);
+    assert_eq!(counted.number("check_unique.count"), 103);
+}
+
 #[test]
 fn texts_and_growing_vectors_count_their_bytes() {
     // The two literals are static data. A text with one owner would grow in place, so `+`

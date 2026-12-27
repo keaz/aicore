@@ -5735,6 +5735,48 @@ unsigned char* aic_rt_vec_element_mut(
     return value.ptr + (size_t)index * value.elem;
 }
 
+/* Whether a write finds the buffer of the value ready: it has one owner, elements with
+ * parts end where the value ends, and no mark asks for more work. */
+static int aic_rt_vec_is_ready(const AicVecParts* value, const AicRtElemOps* ops) {
+    const AicRtBlock* block = aic_rt_block_of(value->base);
+    return aic_rt_block_count(block) == 1 &&
+        (ops == NULL || block->meta.committed == (int64_t)(value->offset + value->len));
+}
+
+/* aic_rt_vec_element_mut for a local that remembers an earlier answer (`owner_marks.rs`).
+ * `*io_mark` tells whether the last write found the buffer ready and nothing changed
+ * that since, and then whether the next write can rely on it. Generated code comes here
+ * with a mark only in a build that checks, so a wrong mark ends the program. */
+unsigned char* aic_rt_vec_element_marked(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t index,
+    int64_t elem_size,
+    const AicRtElemOps* ops,
+    int8_t* io_mark
+) {
+    AicVecParts value;
+    if (*io_mark == 0) {
+        unsigned char* element =
+            aic_rt_vec_element_mut(io_ptr, io_len, io_cap, index, elem_size, ops);
+        *io_mark = element != NULL &&
+            aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) &&
+            aic_rt_vec_is_ready(&value, ops);
+        return element;
+    }
+    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || index < 0 ||
+        (size_t)index >= value.len) {
+        return NULL;
+    }
+    if (!aic_rt_vec_is_ready(&value, ops)) {
+        fflush(stdout);
+        fputs("{\"code\":\"memory_error_detected\",\"kind\":\"wrong_owner_mark\"}\n", stderr);
+        abort();
+    }
+    return value.ptr + (size_t)index * value.elem;
+}
+
 int64_t aic_rt_vec_set(
     unsigned char** io_ptr,
     int64_t* io_len,

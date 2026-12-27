@@ -38,6 +38,8 @@ struct User { name: String, tags: Vec[String], best: Option[String] }
 
 struct Home { one: Box[User], two: Box[User] }
 
+struct Ints { items: Vec[Int], label: String }
+
 struct Quiet { text: String }
 
 struct Noisy { name: String, tags: Vec[String] }
@@ -155,6 +157,16 @@ fn take_out[T](r: RefMut[T], new: T) -> T { let mut old = new; *r = { let next =
 fn held(o: Ref[Option[Noisy]]) -> Int { match *o { Some(d) => d.tags.len, None => 0 } }
 
 fn lots(v: Ref[Vec[Noisy]]) -> Int { let mut n = 0; for i in 0..v.len { n = n + v[i].tags.len; }; n }
+
+fn sn(v: Vec[Int]) -> String { let mut r = f"{v.len}"; for n in v { r = both(r, f"{n}"); }; r }
+
+fn sm(v: Vec[Vec[Int]]) -> String { let mut r = f"{v.len}"; for w in v { r = both(r, sn(w)); }; r }
+
+fn sum(v: Vec[Int]) -> Int { let mut n = 0; for k in v { n = (n + k) % 1000003; }; n }
+
+fn ints(v: Vec[Int]) -> Vec[Int] { v }
+
+fn raise(v: RefMut[Vec[Int]], kept: RefMut[Vec[Vec[Int]]]) -> () { v[0] = v[0] + 1; *kept = vec.push(*kept, *v); }
 
 fn show(r: Result[String, String]) -> () effects { io } capabilities { io } { match r { Ok(s) => println_str(both("ok", s)), Err(s) => println_str(both("err", s)) } }
 '''
@@ -1151,10 +1163,12 @@ class Generator:
                 Node("stmt", f"let mut s = u; let mut v = w; show(l{self.seed}(e, &u, &mut s, &mut v));"),
                 Node("stmt", "println_str(su(s)); println_str(sv(v));"),
                 Node("stmt", "println_str(su(u)); println_str(sv(w)); println_str(se(e));"),
+                Node("stmt", f"let k = [4, 5, 6]; show(w{self.seed}(k, {self.seed % 5})); println_str(sn(k));"),
             ),
             "}\n",
         ))
         nodes.insert(-1, lender)
+        nodes.insert(-1, Writer(self.seed).function())
         return nodes
 
 
@@ -1497,6 +1511,146 @@ class Boxer(Lender):
             trade = f"trade(&mut {box}, &mut {self.random.choice(others)});"
             options.append((1, lambda: Node("stmt", trade)))
         return [self.choose(options)]
+
+
+class Writer:
+    """Makes the function of a case that changes elements of local lists in loops.
+
+    Such a write asks whether the list has one owner, and the local can remember the
+    answer (`src/codegen/owner_marks.rs`). So the loops also make new owners between
+    the writes, in each way that a program has, and the function prints all owners at
+    the end. A write that did not ask changes one that it should not. The function has
+    its own random numbers, so the other functions of the case do not depend on it."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+        self.random = random.Random(f"writes {seed}")
+        self.names = 0
+
+    def name(self, prefix: str) -> str:
+        self.names += 1
+        return f"{prefix}{self.names}"
+
+    def function(self) -> Node:
+        block = Node("block", *(part for _ in range(self.random.randrange(2, 4))
+                                for part in self.loop(["n"], 0)))
+        return Node(
+            "function",
+            f"fn w{self.seed}(start: Vec[Int], n: Int) -> Result[String, String] {EFFECTS} {{\n",
+            "let mut a = start; let mut b = [n, 2, 3]; let mut t = [cut(\"t\"), cut(\"u\")];\n",
+            "let mut g = [a, b, [4, n]]; let mut kept = [b]; let mut texts = [t];\n",
+            "let mut h = Ints { items: a, label: \"h\" }; let mut turns = 0;",
+            block,
+            "println_str(both(sn(a), sn(b))); println_str(sv(t)); println_str(both(sm(g), sn(h.items)));\n",
+            "println_str(sm(kept)); for v in texts { println_str(sv(v)); };\n",
+            "Ok(sn(start))\n}\n",
+        )
+
+    def number(self, indexes: list[str]) -> str:
+        index = self.random.choice(indexes)
+        return self.random.choice([
+            index, f"{index} + {self.random.randrange(9)}", f"{index} * 3 % 7",
+            f"{self.list()}[0]", f"sum({self.list()}) % 100",
+        ])
+
+    def list(self) -> str:
+        return self.random.choice(["a", "a", "a", "b"])
+
+    def at(self, place: str, indexes: list[str]) -> str:
+        """An element of the list `place`. No list is empty."""
+        index = self.random.choice(indexes)
+        return self.random.choice([f"{place}[0]", f"{place}[{index} % {place}.len]"])
+
+    def loop(self, indexes: list[str], depth: int) -> list[Node]:
+        index = self.name("i")
+        inner = [*indexes, index]
+        parts = [self.write(inner)]
+        for _ in range(self.random.randrange(2, 6)):
+            parts.append(self.statement(inner, depth + 1))
+        self.random.shuffle(parts)
+        turns = self.random.randrange(2, 5)
+        limit = Node("stmt", f"turns = turns + 1; if turns > {TURNS} {{ break; }} else {{ () }};")
+        body = Node("block", limit, *parts)
+        kind = self.random.randrange(3)
+        if kind == 0:
+            return [Node("stmt", f"for {index} in 0..{turns} {{", body, "};")]
+        if kind == 1:
+            return [
+                Node("code", f"let mut {index} = 0;"),
+                Node("stmt", f"while {index} < {turns} {{ {index} = {index} + 1;", body, "};"),
+            ]
+        # The loop has an owner of its list, which the writes in it do not change.
+        return [Node("stmt", f"for {index} in {self.list()} {{", body, "};")]
+
+    def statement(self, indexes: list[str], depth: int) -> Node:
+        share = self.random.random()
+        if share < 0.35:
+            return self.write(indexes)
+        if share < 0.75:
+            return self.new_owner(indexes)
+        if share < 0.85 and depth < 3:
+            return Node("stmt", f"if {self.condition(indexes)} {{",
+                        Node("block", *self.loop(indexes, depth)), "} else { () };")
+        return self.leave(indexes, depth)
+
+    def condition(self, indexes: list[str]) -> str:
+        index = self.random.choice(indexes)
+        return self.random.choice([f"flag({index})", f"flag({self.at(self.list(), indexes)})",
+                                   f"{index} % 2 == 0"])
+
+    def write(self, indexes: list[str]) -> Node:
+        """A change of an element of a local list, or of a list in it."""
+        place, number = self.at(self.list(), indexes), self.number(indexes)
+        row = self.at("g", indexes)
+        return Node("stmt", self.random.choice([
+            f"{place} = {number};",
+            f"{place} = {number};",
+            f"{place} += 1;",
+            f"{self.at('t', indexes)} = both(t[0], f\"{{{number}}}\");",
+            f"{self.at('t', indexes)} += \"x\";",
+            f"{self.at(row, indexes)} = {number};",
+            f"{self.at('h.items', indexes)} = {number};",
+            f"{self.at('kept', indexes)} = {self.list()};",
+        ]))
+
+    def new_owner(self, indexes: list[str]) -> Node:
+        """Gives the value of a list to another owner, or a new value to the list."""
+        v, x, number = self.list(), self.name("x"), self.number(indexes)
+        write = self.write(indexes).text()
+        look = f"println_str(sn({x}));"
+        return Node("stmt", self.random.choice([
+            f"kept = vec.push(kept, {v});",
+            f"texts = vec.push(texts, t); {self.at('t', indexes)} = \"new\";",
+            f"g[{self.random.randrange(3)}] = {v};",
+            f"{v} = {self.at('g', indexes)};",
+            f"{v} = vec.push({v}, {number});",
+            f"h.items = {v};",
+            f"h = Ints {{ items: {v}, label: \"i\" }};",
+            f"{v} = h.items;",
+            f"let {x} = a; a = b; b = {x};",
+            f"let {x} = {v}; {write} {look}",
+            f"let {x} = ints({v}); {write} {look}",
+            f"let {x} = pick(a, b, {self.condition(indexes)}); {write} {look}",
+            f"let {x} = ({v}, {number}); {write} println_str(sn({x}.0));",
+            f"let {x} = Some({v}); {write} match {x} {{ Some(v) => println_str(sn(v)), None => () }};",
+            f"let {x} = box.new_box({v}); {write} println_str(sn(*{x}));",
+            f"let {x} = Ints {{ items: {v}, label: \"x\" }}; {write} println_str(sn({x}.items));",
+            f"let {x} = |z: Int| -> Int {{ sum({v}) + z }}; {write} println_str(f\"{{{x}(1)}}\");",
+            f"let {x} = |z: Int| -> Vec[Int] {{ vec.push({v}, z) }}; {write} kept = vec.push(kept, {x}(2));",
+            f"let {x} = if {self.condition(indexes)} {{ {v} }} else {{ [7] }}; {write} {look}",
+            f"{{ let r = &mut {v}; r[0] = {self.random.choice(indexes)}; kept = vec.push(kept, *r); r[0] = 8; }};",
+            f"raise(&mut {v}, &mut kept);",
+            f"for y in {v} {{ {write} println_str(f\"{{y}}\"); }};",
+        ]))
+
+    def leave(self, indexes: list[str], depth: int) -> Node:
+        condition = self.condition(indexes)
+        return Node("stmt", self.random.choice([
+            f"if {condition} {{ break; }} else {{ () }};",
+            f"if {condition} {{ kept = vec.push(kept, a); continue; }} else {{ () }};",
+            f"if {condition} {{ continue; }} else {{ () }};",
+            f"println_str(check(f\"{{{self.at(self.list(), indexes)}}}\")?);",
+        ]))
 
 
 @dataclass

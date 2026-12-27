@@ -268,6 +268,8 @@ impl Generator<'_> {
         if !is_new {
             return name;
         }
+        self.unmarked_writes
+            .insert(name.clone(), (llvm_ty.clone(), ops.clone()));
         self.define_own();
         self.declare_runtime(
             "declare i8* @aic_rt_vec_element_mut(i8**, i64*, i64*, i64, i64, i8*)",
@@ -327,6 +329,109 @@ impl Generator<'_> {
         ]);
         self.deferred_fn_defs.push(lines);
         name
+    }
+
+    /// Lets the local lists of a finished function remember that they have one owner, see
+    /// `owner_marks`.
+    pub(super) fn mark_owners(&mut self, lines: &mut Vec<String>) {
+        // The reference build asks at every write.
+        if self.program.ownership.counts_every_copy {
+            return;
+        }
+        for name in owner_marks::add_marks(lines) {
+            if let Some((llvm_ty, ops)) = self.unmarked_writes.remove(&name) {
+                let name = owner_marks::marked_name(&name);
+                self.define_marked_write(&name, &llvm_ty, &ops);
+            }
+        }
+    }
+
+    /// `define T* @marked(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, i64 %index, i1* %mark)`
+    ///
+    /// Like the function of `vec_own_element_fn`. With `%mark` set, the buffer has one
+    /// owner and no element behind the value, so nothing changes the slots.
+    fn define_marked_write(&mut self, name: &str, llvm_ty: &str, ops: &str) {
+        self.declare_runtime(
+            "declare i8* @aic_rt_vec_element_marked(i8**, i64*, i64*, i64, i64, i8*, i8*)",
+        );
+        let slow = SlowCall::new(ops);
+        let mut lines = vec![
+            format!(
+                "define internal {llvm_ty}* @{name}(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, i64 %index, i1* %mark) {{"
+            ),
+            "entry:".to_string(),
+            "  %mark_copy = alloca i8".to_string(),
+        ];
+        lines.extend(slow.allocas());
+        lines.push("  %known = load i1, i1* %mark".to_string());
+        lines.extend(CHOOSE_PART.map(str::to_string));
+        lines.extend(
+            [
+                "check:",
+                "  %len = load i64, i64* %len_slot",
+                "  %found = icmp ult i64 %index, %len",
+                "  br i1 %found, label %read, label %missing",
+                "read:",
+                "  %ptr = load i8*, i8** %ptr_slot",
+                "  br i1 %known, label %own, label %ask",
+                "ask:",
+                "  %cap = load i64, i64* %cap_slot",
+            ]
+            .map(str::to_string),
+        );
+        push_owner_check(llvm_ty, &mut lines);
+        if ops == "null" {
+            lines.push("  br i1 %is_own, label %set, label %call".to_string());
+        } else {
+            // A buffer with a mark of the runtime gets none here, because the runtime has
+            // to know each change of it.
+            lines.extend([
+                "  br i1 %is_own, label %tail, label %call".to_string(),
+                "tail:".to_string(),
+            ]);
+            push_end_check(&mut lines);
+            lines.push("  br i1 %is_end, label %set, label %call".to_string());
+        }
+        lines.extend([
+            "set:".to_string(),
+            "  store i1 true, i1* %mark".to_string(),
+            "  br label %own".to_string(),
+            "own:".to_string(),
+            format!("  %start = bitcast i8* %ptr to {llvm_ty}*"),
+            format!("  %item = getelementptr inbounds {llvm_ty}, {llvm_ty}* %start, i64 %index"),
+            format!("  ret {llvm_ty}* %item"),
+            "missing:".to_string(),
+            format!("  ret {llvm_ty}* null"),
+            "call:".to_string(),
+        ]);
+        let operands = slow.operands();
+        lines.extend(slow.before);
+        lines.extend([
+            "  %known_byte = zext i1 %known to i8".to_string(),
+            "  store i8 %known_byte, i8* %mark_copy".to_string(),
+            format!(
+                "  %element = call i8* @aic_rt_vec_element_marked({operands}, i64 %index, i64 {}, i8* {ops}, i8* %mark_copy) cold",
+                llvm_size_of(llvm_ty)
+            ),
+        ]);
+        lines.extend(slow.after);
+        if ops == "null" {
+            // The runtime makes each buffer ready, as long as the index is right. So LLVM
+            // sees that the mark stays after the first write of a loop.
+            lines.push("  %is_marked = icmp ne i8* %element, null".to_string());
+        } else {
+            lines.extend([
+                "  %mark_byte = load i8, i8* %mark_copy".to_string(),
+                "  %is_marked = icmp ne i8 %mark_byte, 0".to_string(),
+            ]);
+        }
+        lines.extend([
+            "  store i1 %is_marked, i1* %mark".to_string(),
+            format!("  %typed = bitcast i8* %element to {llvm_ty}*"),
+            format!("  ret {llvm_ty}* %typed"),
+            "}".to_string(),
+        ]);
+        self.deferred_fn_defs.push(lines);
     }
 
     /// `define void @push(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, T %value)`

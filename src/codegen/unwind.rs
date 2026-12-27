@@ -265,6 +265,7 @@ const RUNS_OPERANDS: &[&str] = &[
     "vec_append",
     "vec_clear",
     "vec_clone",
+    "vec_element_marked",
     "vec_element_mut",
     "vec_hand_over",
     "vec_insert",

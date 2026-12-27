@@ -132,6 +132,7 @@ impl<'a> Generator<'a> {
             vec_contents: BTreeMap::new(),
             null_checked_fns: BTreeSet::new(),
             memory_ops_globals: BTreeMap::new(),
+            unmarked_writes: BTreeMap::new(),
             assigning_exprs: BTreeMap::new(),
             last_uses: crate::last_use::LastUses::of_program(program),
         }
@@ -1470,6 +1471,7 @@ impl<'a> Generator<'a> {
         }
 
         generator_memory::hoist_allocas(&mut fctx.lines);
+        self.mark_owners(&mut fctx.lines);
         self.out.extend(fctx.lines);
         self.out.push("}".to_string());
         self.out.push(String::new());
@@ -9068,6 +9070,7 @@ impl<'a> Generator<'a> {
             attachment(fctx.debug_scope)
         ));
         generator_memory::hoist_allocas(&mut fctx.lines);
+        self.mark_owners(&mut fctx.lines);
         lines.extend(fctx.lines);
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);

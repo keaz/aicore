@@ -215,11 +215,11 @@
         "reallocate.count": 10,
         "reallocate.bytes": 65472,
         "release.local": 1,
-        "check_unique.count": 9003009,
+        "check_unique.count": 3010,
         "bookkeeping.count": 1
       },
       "places": [
-        {"file": "change_element.aic", "function": "main", "code": "items[i] = items[i] + 1;", "counts": {"check_unique.count": 9000000}},
+        {"file": "change_element.aic", "function": "main", "code": "items[i] = items[i] + 1;", "counts": {"check_unique.count": 1}},
         {"file": "change_element.aic", "function": "main", "code": "vec.push(items, i);", "counts": {"blocks.count": 1, "blocks.bytes": 32, "reallocate.count": 10, "reallocate.bytes": 65472, "check_unique.count": 3009}},
         {"file": "change_element.aic", "function": "main", "code": "}", "counts": {"release.local": 1}}
       ]
