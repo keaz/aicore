@@ -12,7 +12,7 @@ use super::pairs::Pairs;
 use super::version::{tokens, Version};
 use super::{Check, Found, Item, Options};
 use crate::behavior_diff::{self, CallEnd, FunctionReport, FunctionResult};
-use crate::checks::{program_checks, FunctionChecks, PlaceEntry};
+use crate::checks::{program_checks, FunctionChecks, PlaceEntry, Reported};
 use crate::contracts::trial::{check_by_running, Trial, TrialResult};
 use crate::contracts::{check_with_solver, is_about_weak_checks};
 use crate::diagnostics::{
@@ -125,6 +125,8 @@ struct State {
     /// The functions whose places are in `new_places` already.
     seen: BTreeSet<(String, String)>,
     old_seen: BTreeSet<(String, String)>,
+    reported: Reported,
+    old_reported: Reported,
     new_places: Vec<FunctionChecks>,
     /// How often the base has an open place: the function, the kind and the text.
     old_places: BTreeMap<(String, String), usize>,
@@ -314,7 +316,7 @@ impl Review<'_> {
         }
         if !has_errors(&front.diagnostics) {
             let root = self.new.root();
-            for function in program_checks(&front, &root).functions {
+            for function in program_checks(&front, &root, &mut state.reported).functions {
                 if state
                     .seen
                     .insert((function.file.clone(), function.key.clone()))
@@ -405,7 +407,7 @@ impl Review<'_> {
     }
 
     fn add_old_places(&self, front: &FrontendOutput, state: &mut State) {
-        for function in program_checks(front, &self.old.root()).functions {
+        for function in program_checks(front, &self.old.root(), &mut state.old_reported).functions {
             let label = self.pairs.old_label(self.old, self.new, &function.file);
             let name = name_of(self.old, &function);
             if !state.old_seen.insert((label.clone(), name.to_string())) {

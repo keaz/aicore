@@ -5,6 +5,7 @@
 //! knows them. A name that stays a type parameter can be any type.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::{Known, Scope, Walk};
 use crate::const_eval::IntKind;
@@ -153,6 +154,10 @@ impl<'p> Scope<'p> {
         self.names.get_or_init(|| Types::of_program(self.program))
     }
 
+    pub(super) fn fields_of(&self, name: &str) -> Option<&'p [ir::Field]> {
+        Some(&self.names().structs.get(name)?.fields)
+    }
+
     /// The type of the field `field` of a value of the type `ty`.
     pub(super) fn type_of_field(&self, ty: &str, field: &str) -> Option<String> {
         let (name, args) = split(ty);
@@ -180,7 +185,7 @@ impl<'p> Scope<'p> {
         args: &[&str],
     ) -> Option<String> {
         let ty = self.type_name(ty)?;
-        if generics.len() != args.len() {
+        if generics.is_empty() || generics.len() != args.len() {
             return Some(ty.to_string());
         }
         let args = args.iter().map(|it| it.to_string());
@@ -224,11 +229,20 @@ impl<'p> Scope<'p> {
 
 impl<'p> Walk<'p, '_> {
     /// The name of a type in the code that the walk reads.
-    pub(super) fn type_at(&self, id: ir::TypeId) -> Option<String> {
-        let name = self.scope.type_name(id)?;
-        Some(match self.arguments.is_empty() {
-            true => name.to_string(),
-            false => with_arguments(name, &self.arguments),
+    pub(super) fn type_at(&self, id: ir::TypeId) -> Option<Rc<str>> {
+        let known = self.type_names.borrow().get(&id).cloned();
+        let name = match known {
+            Some(name) => name,
+            None => {
+                let name = Rc::<str>::from(self.scope.type_name(id)?);
+                self.type_names.borrow_mut().insert(id, name.clone());
+                name
+            }
+        };
+        let mut arguments = self.arguments.keys();
+        Some(match arguments.any(|it| name.contains(it.as_str())) {
+            true => with_arguments(&name, &self.arguments).into(),
+            false => name,
         })
     }
 
@@ -260,7 +274,7 @@ impl<'p> Walk<'p, '_> {
         };
         let known = &mut self.atoms[*atom as usize];
         if known.as_deref() == Some(UNKNOWN) && !ty.contains(UNKNOWN) {
-            *known = Some(ty.to_string());
+            *known = Some(ty.into());
         }
     }
 }

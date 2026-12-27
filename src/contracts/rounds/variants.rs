@@ -11,11 +11,6 @@ use crate::ir;
 /// The part with the number of the variant. No field has such a name.
 const VARIANT: &str = "$variant";
 
-/// The part with the value in `variant`.
-fn inside(variant: &str) -> String {
-    format!("$in {variant}")
-}
-
 fn last_name(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
@@ -59,7 +54,7 @@ impl<'p> Walk<'p, '_> {
         let made = self.atom(Some(TUPLE));
         for (index, value) in values.into_iter().enumerate() {
             let value = value.with_kind(None);
-            self.parts.insert((made, index.to_string()), value);
+            self.parts.insert(made, index.to_string(), value);
         }
         Known::Data(made)
     }
@@ -67,7 +62,7 @@ impl<'p> Walk<'p, '_> {
     /// The value `atom` has the variant `variant`, with the value `inner` in it.
     pub(super) fn set_variant(&mut self, atom: Atom, variant: &str, inner: Option<Known>) {
         let number = self.number_of(variant);
-        self.parts.insert((atom, VARIANT.to_string()), number);
+        self.parts.insert(atom, VARIANT, number);
         if let Some(inner) = inner {
             self.set_inside(atom, variant, inner);
         }
@@ -77,8 +72,8 @@ impl<'p> Walk<'p, '_> {
     pub(super) fn set_inside(&mut self, atom: Atom, variant: &str, inner: Known) {
         // A smaller type fits into the place, so the number does not say its type.
         if inner != Known::Nothing {
-            let key = (atom, inside(variant));
-            self.parts.insert(key, inner.with_kind(None));
+            let variant = variant.to_string();
+            self.insides.insert(atom, variant, inner.with_kind(None));
         }
     }
 
@@ -89,9 +84,9 @@ impl<'p> Walk<'p, '_> {
         variant: &str,
         facts: impl IntoIterator<Item = Option<Sum>>,
     ) {
-        let key = (atom, variant.to_string());
-        let facts = facts.into_iter().flatten();
-        self.promises.entry(key).or_default().extend(facts);
+        let known = self.promises.get(atom, variant).into_iter().flatten();
+        let facts = known.cloned().chain(facts.into_iter().flatten()).collect();
+        self.promises.insert(atom, variant.to_string(), facts);
     }
 
     /// The value in the variant `variant` of `value`.
@@ -99,14 +94,14 @@ impl<'p> Walk<'p, '_> {
         let Known::Data(atom) = value else {
             return Known::Nothing;
         };
-        let key = (*atom, inside(variant));
-        if let Some(known) = self.parts.get(&key) {
+        if let Some(known) = self.insides.get(*atom, variant) {
             return known.clone();
         }
         let ty = self.atoms[*atom as usize].clone().unwrap_or_default();
         let ty = self.scope.type_in_variant(&ty, variant);
         let inner = self.from(Source::Pattern, |walk| walk.any(way, ty.as_deref()));
-        self.parts.insert(key, inner.clone());
+        let variant = variant.to_string();
+        self.insides.insert(*atom, variant, inner.clone());
         inner
     }
 
@@ -116,20 +111,18 @@ impl<'p> Walk<'p, '_> {
         let Known::Data(atom) = value else {
             return [way.clone(), way.clone()];
         };
-        let number = match self.parts.get(&(*atom, VARIANT.to_string())) {
+        let number = match self.parts.get(*atom, VARIANT) {
             Some(number) => number.clone(),
             None => {
                 let number = Known::Int(Sum::atom(self.atom(None)), None);
-                self.parts
-                    .insert((*atom, VARIANT.to_string()), number.clone());
+                self.parts.insert(*atom, VARIANT, number.clone());
                 number
             }
         };
         let wanted = self.number_of(variant);
         let [mut is_it, is_other] =
             [true, false].map(|truth| compared(way, BinOp::Eq, &number, &wanted, truth));
-        let key = (*atom, variant.to_string());
-        for fact in self.promises.get(&key).into_iter().flatten() {
+        for fact in self.promises.get(*atom, variant).into_iter().flatten() {
             is_it.facts.add(fact.clone());
         }
         [is_it, is_other]
@@ -195,7 +188,7 @@ impl<'p> Walk<'p, '_> {
             return (way, Known::Nothing);
         };
         let ty = self.atoms[*atom as usize].clone().unwrap_or_default();
-        let has = |variant: &str| self.parts.contains_key(&(*atom, inside(variant)));
+        let has = |variant: &str| self.insides.get(*atom, variant).is_some();
         let variant = match split(&ty).0 {
             "Option" => "Some",
             "Result" => "Ok",

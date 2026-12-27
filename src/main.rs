@@ -5705,11 +5705,12 @@ fn collect_check_data_unpositioned(
         offline: options.offline,
     };
     let mut all = CheckData::default();
+    let mut reported = checks::Reported::default();
     let mut check = |file: &Path| {
         let front = run_frontend_with_options(file, frontend)?;
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();
-        let new = finalize_frontend_output(front, frontend, options, trials)?;
+        let new = finalize_frontend_output(front, frontend, options, trials, &mut reported)?;
         all.add(new);
         Ok(files)
     };
@@ -5734,6 +5735,7 @@ fn finalize_frontend_output(
     frontend: FrontendOptions,
     options: CheckOptions,
     trials: &[Trial],
+    reported: &mut checks::Reported,
 ) -> anyhow::Result<CheckData> {
     if options.warn_unused {
         if let Ok(source) = fs::read_to_string(&front.file) {
@@ -5759,7 +5761,7 @@ fn finalize_frontend_output(
     let checks = options
         .show_checks
         .filter(|_| !has_errors(&front.diagnostics))
-        .map(|root| checks::program_checks(&front, root));
+        .map(|root| checks::program_checks(&front, root, reported));
     let mut costs = Vec::new();
     if let Some(request) = options.report_ownership {
         if !has_errors(&front.diagnostics) {

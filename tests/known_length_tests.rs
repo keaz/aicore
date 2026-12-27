@@ -4,13 +4,12 @@
 //! function `no_..` is open. `the_proofs_are_right_in_a_run` runs the program with
 //! `AIC_CHECK_PROOFS=1`, so a wrong proof in it stops the program.
 
-use std::fs;
-use std::process::{Command, Output};
-
-use serde_json::Value;
-use tempfile::{tempdir, TempDir};
-
 mod support;
+
+#[path = "support/proofs.rs"]
+mod proofs;
+
+use proofs::{aic, assert_answers, assert_right_in_a_run, functions, program, stdout};
 
 const LENGTHS: &str = r#"import std.bytes;
 import std.char;
@@ -618,63 +617,9 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 }
 "#;
 
-fn program(text: &str) -> TempDir {
-    let folder = tempdir().expect("a folder");
-    fs::write(folder.path().join("main.aic"), text).expect("write the program");
-    folder
-}
-
-fn aic(folder: &TempDir, args: &[&str], mode: Option<&str>) -> Output {
-    let mut command = Command::new(support::aic());
-    command
-        .args(args)
-        .current_dir(folder.path())
-        .env("AIC_BACKTRACE", "0")
-        .env_remove("AIC_CHECK_PROOFS");
-    if let Some(mode) = mode {
-        command.env("AIC_CHECK_PROOFS", mode);
-    }
-    command.output().expect("run aic")
-}
-
-fn stdout(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-/// The functions of the program with their places.
-fn functions(folder: &TempDir) -> Vec<(String, Vec<Value>)> {
-    let args = ["check", "main.aic", "--show-checks=all", "--json"];
-    let out = aic(folder, &args, None);
-    let report: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
-    let functions = report["programs"][0]["functions"].as_array();
-    let functions = functions.unwrap_or_else(|| panic!("no functions: {report}"));
-    let functions = functions.iter().map(|function| {
-        let name = function["key"].as_str().expect("a key").to_string();
-        (name, function["places"].as_array().expect("places").clone())
-    });
-    functions.collect()
-}
-
 #[test]
 fn the_length_of_a_list_is_known_as_long_as_it_does_not_change() {
-    let folder = program(LENGTHS);
-    let mut seen = [0, 0];
-    for (name, places) in functions(&folder) {
-        let answers = places.iter().map(|it| it["answer"].as_str());
-        let answers = answers.collect::<Option<Vec<_>>>().expect("answers");
-        if name.starts_with("yes_") {
-            seen[0] += 1;
-            assert!(
-                answers.iter().all(|answer| *answer == "proved"),
-                "{name}: {places:#?}"
-            );
-        } else if name.starts_with("no_") {
-            seen[1] += 1;
-            assert!(answers.contains(&"open"), "{name}: {places:#?}");
-        }
-    }
-    let written = |start: &str| LENGTHS.matches(&format!("\nfn {start}_")).count();
-    assert_eq!(seen, [written("yes"), written("no")]);
+    assert_answers(LENGTHS);
 }
 
 /// A check that did not stop the program makes the same one after it a proved place.
@@ -697,15 +642,7 @@ fn a_check_that_did_not_stop_the_program_is_a_fact() {
 
 #[test]
 fn the_proofs_are_right_in_a_run() {
-    let folder = program(LENGTHS);
-    let [normal, checked] = [None, Some("1")].map(|mode| {
-        let out = aic(&folder, &["run", "main.aic"], mode);
-        let errors = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "{mode:?}: {errors}");
-        stdout(&out)
-    });
-    assert_eq!(normal, checked);
-    assert!(!normal.contains(" 0 panics"), "{normal}");
+    assert_right_in_a_run(LENGTHS);
 }
 
 /// Lists that functions of `std` make from the list `v` and the indexes `i` and `j`.

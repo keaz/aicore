@@ -99,10 +99,18 @@ pub struct FunctionChecks {
     pub is_too_large: bool,
     pub places: Vec<PlaceEntry>,
     #[serde(skip)]
-    declared_at: (String, usize, String),
+    declared_at: DeclaredAt,
     #[serde(skip)]
     counts: BTreeMap<Kind, Counts>,
 }
+
+/// The file of a function, its start there, and its name.
+type DeclaredAt = (String, usize, String);
+
+/// The functions that a report has already. The programs of a package share most of their
+/// functions, and the first program of a function has its places.
+#[derive(Debug, Default)]
+pub struct Reported(BTreeSet<DeclaredAt>);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PlaceEntry {
@@ -132,7 +140,6 @@ impl Report {
         programs: Option<Vec<ProgramChecks>>,
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
-        let programs = programs.map(without_repeated);
         Self {
             schema_version: SCHEMA_VERSION,
             phase: "show-checks",
@@ -150,15 +157,6 @@ impl Report {
     pub fn to_json(&self) -> serde_json::Result<String> {
         one_line_from(PLACE_DEPTH, self)
     }
-}
-
-fn without_repeated(mut programs: Vec<ProgramChecks>) -> Vec<ProgramChecks> {
-    let mut seen = BTreeSet::new();
-    for program in &mut programs {
-        let functions = &mut program.functions;
-        functions.retain(|it| seen.insert(it.declared_at.clone()));
-    }
-    programs
 }
 
 impl ProgramChecks {
@@ -180,7 +178,11 @@ impl ProgramChecks {
 
 /// Looks for the places in the functions of the package. The program must have no errors.
 /// The files have names from the folder `root`.
-pub fn program_checks(front: &FrontendOutput, root: &Path) -> ProgramChecks {
+pub fn program_checks(
+    front: &FrontendOutput,
+    root: &Path,
+    reported: &mut Reported,
+) -> ProgramChecks {
     let files = Files::new(front, root);
     let mut tests_left_out = 0;
     let mut functions: Vec<(&ir::Function, usize)> = Vec::new();
@@ -209,6 +211,11 @@ pub fn program_checks(front: &FrontendOutput, root: &Path) -> ProgramChecks {
         let own = own.filter(|func| of_traits.contains(&func.symbol));
         functions.extend(own.map(|func| (func, index)));
     }
+    let declared_at = |func: &ir::Function, item| {
+        let file = front.file_of_item(item).to_string();
+        (file, func.span.start, written(&func.name).into_owned())
+    };
+    functions.retain(|(func, item)| reported.0.insert(declared_at(func, *item)));
     let items: BTreeMap<_, _> = functions.iter().map(|(it, at)| (it.symbol, *at)).collect();
     let by_symbol: BTreeMap<_, _> = functions.iter().map(|(it, _)| (it.symbol, *it)).collect();
     let mut texts: BTreeMap<&str, String> = BTreeMap::new();
@@ -246,7 +253,7 @@ pub fn program_checks(front: &FrontendOutput, root: &Path) -> ProgramChecks {
             line: lines.position(func.span.start).0,
             is_too_large: checks.is_cut,
             places,
-            declared_at: (file.to_string(), func.span.start, name),
+            declared_at: declared_at(func, item),
             counts,
         });
     }

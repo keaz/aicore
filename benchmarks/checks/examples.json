@@ -20,7 +20,7 @@
     "examples.core.associated_type_owners::Leases::open": {"overflow": "of 1"}
   },
   "examples/core/associated_types.aic": {
-    "examples.core.associated_types::Numbered::items": {"overflow": "of 1"},
+    "examples.core.associated_types::Numbered::items": {"overflow": "1 of 1"},
     "examples.core.associated_types::main": {"overflow": "of 4"},
     "examples.core.associated_types::sum": {"overflow": "of 1"}
   },
@@ -49,7 +49,7 @@
   },
   "examples/core/borrowed_parameters.aic": {
     "examples.core.borrowed_parameters::first": {"index": "of 1"},
-    "examples.core.borrowed_parameters::main": {"division": "1 of 1", "index": "2 of 2", "overflow": "of 3"},
+    "examples.core.borrowed_parameters::main": {"division": "1 of 1", "index": "1 2 of 2", "overflow": "of 3"},
     "examples.core.borrowed_parameters::weight": {"overflow": "1 of 1"}
   },
   "examples/core/borrowing_loops.aic": {
@@ -94,7 +94,7 @@
     "examples.core.capability_clause::twice": {"overflow": "of 1"}
   },
   "examples/core/catch_many_panics.aic": {
-    "examples.core.catch_many_panics::main": {"overflow": "of 1"},
+    "examples.core.catch_many_panics::main": {"overflow": "1 of 1"},
     "examples.core.catch_many_panics::work": {"division": "1 of 2", "index": "of 2", "overflow": "of 3", "panic": "of 1"}
   },
   "examples/core/catch_panic.aic": {
@@ -151,7 +151,7 @@
   },
   "examples/core/constant_memory.aic": {
     "examples.core.constant_memory::event": {"division": "1 2 of 2"},
-    "examples.core.constant_memory::main": {"index": "1 of 2", "overflow": "2 4 of 4"}
+    "examples.core.constant_memory::main": {"index": "1 of 2", "overflow": "1 2 4 of 4"}
   },
   "examples/core/constant_patterns.aic": {
     "examples.core.constant_patterns::next": {"overflow": "of 1"}
@@ -182,14 +182,14 @@
   },
   "examples/core/discard_bindings.aic": {
     "examples.core.discard_bindings::Counter::next": {"overflow": "1 of 1"},
-    "examples.core.discard_bindings::main": {"overflow": "of 2"}
+    "examples.core.discard_bindings::main": {"overflow": "1 of 2"}
   },
   "examples/core/drop_effects.aic": {
     "examples.core.drop_effects::renew": {"overflow": "of 1"},
     "examples.core.drop_effects::work": {"overflow": "1 of 2"}
   },
   "examples/core/drop_on_panic.aic": {
-    "examples.core.drop_on_panic::main": {"overflow": "of 2"},
+    "examples.core.drop_on_panic::main": {"overflow": "1 of 2"},
     "examples.core.drop_on_panic::read": {"index": "of 1", "overflow": "of 1"},
     "examples.core.drop_on_panic::work": {"overflow": "1 of 1"}
   },
@@ -286,7 +286,7 @@
   "examples/core/growing_text.aic": {
     "Report::add": {"overflow": "of 1"},
     "half": {"division": "1 2 of 2"},
-    "main": {"overflow": "1 of 2"}
+    "main": {"overflow": "1 2 of 2"}
   },
   "examples/core/handle_ownership.aic": {
     "examples.core.handle_ownership::work": {"overflow": "of 11"}
@@ -328,7 +328,7 @@
     "main": {"overflow": "of 1"}
   },
   "examples/core/let_typed_by_later_use.aic": {
-    "examples.core.let_typed_by_later_use::main": {"overflow": "of 5"}
+    "examples.core.let_typed_by_later_use::main": {"overflow": "1 of 5"}
   },
   "examples/core/line_layout.aic": {
     "main": {"overflow": "1 2 of 3", "requires": "1 2 of 2"},
@@ -342,7 +342,7 @@
   },
   "examples/core/loop_labels.aic": {
     "examples.core.loop_labels::first_pair_with_product": {"overflow": "1 of 4"},
-    "examples.core.loop_labels::main": {"division": "1 of 1", "overflow": "of 3"}
+    "examples.core.loop_labels::main": {"division": "1 of 1", "overflow": "1 of 3"}
   },
   "examples/core/map_string_workload.aic": {
     "stress_headers": {"overflow": "1 of 1"}
@@ -506,7 +506,7 @@
   },
   "examples/core/take_from_vec.aic": {
     "examples.core.take_from_vec::names": {"index": "1 of 1", "overflow": "1 of 1"},
-    "examples.core.take_from_vec::queue_shrinks": {"index": "of 1"}
+    "examples.core.take_from_vec::queue_shrinks": {"index": "1 of 1"}
   },
   "examples/core/total_functions.aic": {
     "examples.core.total_functions::average": {"division": "1 2 of 2", "overflow": "1 of 1"},
@@ -649,7 +649,7 @@
     "example.data.map_bool_values::main": {"overflow": "1 2 3 4 5 6 7 8 9 10 11 12 of 12"}
   },
   "examples/data/map_bytes_and_u64_keys_values.aic": {
-    "main": {"overflow": "1 2 3 4 5 6 of 30"}
+    "main": {"overflow": "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 of 30"}
   },
   "examples/data/map_headers.aic": {
     "example.data.map_headers::main": {"overflow": "1 2 3 4 5 6 of 6"}
@@ -670,7 +670,7 @@
     "main": {"overflow": "1 2 3 of 3"}
   },
   "examples/data/regex_capture_groups.aic": {
-    "example.data.regex_capture_groups::main": {"overflow": "of 2"}
+    "example.data.regex_capture_groups::main": {"overflow": "1 2 of 2"}
   },
   "examples/data/serde_models.aic": {
     "main": {"overflow": "1 2 of 2"}
@@ -698,7 +698,7 @@
   },
   "examples/data/vec_algorithms.aic": {
     "is_even": {"division": "1 of 1"},
-    "main": {"overflow": "1 2 3 4 5 6 of 13"}
+    "main": {"overflow": "1 2 3 4 5 6 7 8 9 10 11 12 13 of 13"}
   },
   "examples/data/vec_ops.aic": {
     "main": {"overflow": "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 of 15"}
@@ -875,7 +875,7 @@
     "run": {"overflow": "of 1"}
   },
   "examples/io/async_lifecycle_controls.aic": {
-    "main": {"overflow": "1 of 4"}
+    "main": {"overflow": "1 2 3 4 of 4"}
   },
   "examples/io/async_nested_futures.aic": {
     "example.io.async_nested_futures::main": {"overflow": "of 2"},
@@ -892,7 +892,7 @@
     "serve": {"overflow": "of 2"}
   },
   "examples/io/async_runtime_pressure_gating.aic": {
-    "main": {"overflow": "2 of 2"},
+    "main": {"overflow": "1 2 of 2"},
     "should_throttle": {"overflow": "of 3"}
   },
   "examples/io/async_wait_many_orchestration.aic": {
@@ -908,13 +908,13 @@
     "copy_and_verify": {"overflow": "1 2 3 4 of 4"}
   },
   "examples/io/channel_slot_reuse.aic": {
-    "asks_a_task": {"overflow": "of 4"},
-    "churn_channels": {"overflow": "2 of 2"}
+    "asks_a_task": {"overflow": "4 of 4"},
+    "churn_channels": {"overflow": "1 2 of 2"}
   },
   "examples/io/channels_close_themselves.aic": {
     "consumer": {"overflow": "of 1"},
     "many": {"overflow": "1 2 of 2"},
-    "producer": {"overflow": "of 1"},
+    "producer": {"overflow": "1 of 1"},
     "share_one_channel": {"overflow": "of 1"}
   },
   "examples/io/cli_args.aic": {
@@ -952,23 +952,23 @@
     "example.io.fs_async_runtime_controls::main": {"overflow": "1 2 of 2"}
   },
   "examples/io/fs_async_tasks.aic": {
-    "example.io.fs_async_tasks::main": {"overflow": "1 2 3 of 10"}
+    "example.io.fs_async_tasks::main": {"overflow": "1 2 3 4 5 6 7 8 9 10 of 10"}
   },
   "examples/io/generic_channel_types.aic": {
-    "bytes_values_ok": {"overflow": "of 4"},
+    "bytes_values_ok": {"overflow": "1 2 3 of 4"},
     "channel_bytes_ok": {"overflow": "of 3"},
     "channel_string_ok": {"overflow": "1 2 3 of 3"},
     "channel_struct_ok": {"overflow": "1 2 3 of 3"},
     "channel_vec_ok": {"overflow": "of 3"},
     "main": {"overflow": "of 3"},
-    "vec_values_ok": {"overflow": "of 4"}
+    "vec_values_ok": {"overflow": "1 2 3 of 4"}
   },
   "examples/io/http_exchange.aic": {
     "example.io.http_exchange::answer": {"index": "1 2 3 of 3"},
     "example.io.http_exchange::exchange": {"index": "1 of 2"}
   },
   "examples/io/line_reader.aic": {
-    "main": {"overflow": "1 of 7"}
+    "main": {"overflow": "1 2 3 4 5 6 7 of 7"}
   },
   "examples/io/log_tee.aic": {
     "example.io.log_tee::main": {"overflow": "1 2 3 4 of 4"}
@@ -1029,7 +1029,7 @@
     "serve": {"overflow": "of 1"}
   },
   "examples/io/stream_copy.aic": {
-    "example.io.stream_copy::main": {"overflow": "1 4 5 6 7 8 of 11"}
+    "example.io.stream_copy::main": {"overflow": "1 2 3 4 5 6 7 8 9 10 11 of 11"}
   },
   "examples/io/structured_concurrency.aic": {
     "sum_of_doubles": {"overflow": "of 2"},
@@ -1113,7 +1113,7 @@
     "examples.verify.contract_not_a_number::main": {"requires": "of 2"}
   },
   "examples/verify/generated_tests/src/main.aic": {
-    "generated_tests.booking::Hall::sell": {"ensures": "of 1", "invariant": "of 1", "overflow": "1 of 2"},
+    "generated_tests.booking::Hall::sell": {"ensures": "1 of 1", "invariant": "of 1", "overflow": "1 2 of 2"},
     "generated_tests.booking::free_percent": {"ensures": "of 1"},
     "generated_tests.booking::price": {"ensures": "of 1", "overflow": "of 1"},
     "generated_tests.booking::print_free": {"ensures": "1 of 1"},
@@ -1121,7 +1121,7 @@
   },
   "examples/verify/generated_tests/tests/generated/run-pass/effect_print_free_declared.aic": {
     "generated.testgen.effect_coverage.print_free_declared::main": {"requires": "1 of 1"},
-    "generated_tests.booking::Hall::sell": {"ensures": "of 1", "invariant": "of 1", "overflow": "1 of 2"},
+    "generated_tests.booking::Hall::sell": {"ensures": "1 of 1", "invariant": "of 1", "overflow": "1 2 of 2"},
     "generated_tests.booking::free_percent": {"ensures": "of 1"},
     "generated_tests.booking::price": {"ensures": "of 1", "overflow": "of 1"},
     "generated_tests.booking::print_free": {"ensures": "1 of 1"}
@@ -1132,6 +1132,16 @@
     "verify.known_lengths::last_space": {"index": "1 of 1"},
     "verify.known_lengths::value_of": {"overflow": "1 of 1"},
     "verify.known_lengths::with_total": {"index": "1 of 1"}
+  },
+  "examples/verify/known_limits.aic": {
+    "verify.known_limits::at_or_zero": {"index": "1 of 1"},
+    "verify.known_limits::before": {"index": "1 2 of 2", "overflow": "1 of 1"},
+    "verify.known_limits::digit": {"index": "1 of 1"},
+    "verify.known_limits::first_not_below": {"division": "1 of 1", "index": "1 of 1", "overflow": "1 2 3 of 3"},
+    "verify.known_limits::is_index": {"ensures": "1 of 1"},
+    "verify.known_limits::numbers_of": {"index": "1 2 3 of 3"},
+    "verify.known_limits::place_of": {"ensures": "1 of 1", "index": "1 of 1"},
+    "verify.known_limits::turned_up": {"invariant": "1 2 of 2", "overflow": "1 2 of 2"}
   },
   "examples/verify/loops_and_recursion.aic": {
     "examples.verify.loops_and_recursion::collatz_steps": {"division": "1 2 of 2", "invariant": "of 1", "overflow": "2 of 3"},
@@ -1227,7 +1237,7 @@
   "examples/verify/trait_contracts.aic": {
     "examples.verify.trait_contracts::Shape::scaled": {"ensures": "of 1"},
     "examples.verify.trait_contracts::Shelf::take": {"ensures": "1 2 of 2"},
-    "examples.verify.trait_contracts::Square::scaled": {"ensures": "of 1", "overflow": "of 1"},
+    "examples.verify.trait_contracts::Square::scaled": {"ensures": "1 of 1", "overflow": "of 1"},
     "examples.verify.trait_contracts::Store::take": {"ensures": "of 2"},
     "examples.verify.trait_contracts::Store::take_one": {"ensures": "1 of 1", "requires": "1 of 1"},
     "examples.verify.trait_contracts::Well::take": {"ensures": "1 2 3 of 3"},
@@ -1291,7 +1301,7 @@
     "std.bytes::compare_bytes": {"overflow": "1 of 1"}
   },
   "std/concurrent.aic": {
-    "std.concurrent::select_any": {"division": "1 2 of 2", "overflow": "2 of 2"}
+    "std.concurrent::select_any": {"division": "1 2 of 2", "overflow": "1 2 of 2"}
   },
   "std/deque.aic": {
     "std.deque::deque_len": {"overflow": "of 1"},
@@ -1341,7 +1351,7 @@
     "std.testing::aic_arbitrary_step": {"overflow": "of 1"},
     "std.testing::aic_arbitrary_string": {"overflow": "of 1"},
     "std.testing::aic_arbitrary_wide": {"overflow": "of 3", "shift": "1 of 1"},
-    "std.testing::aic_arbitrary_wide_in": {"overflow": "1 of 3", "shift": "1 3 4 of 5"},
+    "std.testing::aic_arbitrary_wide_in": {"overflow": "1 of 3", "shift": "1 3 4 5 of 5"},
     "std.testing::aic_gen_edge": {"division": "1 2 3 4 of 4", "overflow": "2 3 of 5", "shift": "1 3 of 3"},
     "std.testing::aic_gen_is_rare": {"overflow": "of 1"},
     "std.testing::aic_gen_one_more": {"division": "of 1", "overflow": "of 3"},
@@ -1388,7 +1398,7 @@
   "std/vec.aic": {
     "std.vec::all": {"overflow": "1 of 1"},
     "std.vec::any": {"overflow": "1 of 1"},
-    "std.vec::count": {"overflow": "2 of 2"},
+    "std.vec::count": {"overflow": "1 2 of 2"},
     "std.vec::enumerate": {"overflow": "1 of 1"},
     "std.vec::filter_vec": {"overflow": "1 of 1"},
     "std.vec::find": {"overflow": "1 of 1"},
@@ -1396,7 +1406,7 @@
     "std.vec::map_vec": {"overflow": "1 of 1"},
     "std.vec::merge_sorted": {"overflow": "2 3 of 3"},
     "std.vec::range": {"overflow": "1 of 1"},
-    "std.vec::sort": {"index": "4 9 11 of 15", "overflow": "2 3 4 5 6 7 9 11 12 13 14 15 16 17 18 of 19"},
+    "std.vec::sort": {"index": "1 4 9 11 of 15", "overflow": "2 3 4 5 6 7 9 11 12 13 14 15 16 17 18 of 19"},
     "std.vec::zip": {"overflow": "1 of 1"}
   }
 }

@@ -7,6 +7,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
+import proof_limit_programs as limits
 import proof_list_programs as lists
 
 EDGES = [
@@ -143,7 +144,7 @@ class Scope:
         return Scope(**{**vars(self), **lists, **changes})
 
 
-class Writer(lists.Lists):
+class Writer(lists.Lists, limits.Limits):
     """Writes one function."""
 
     def __init__(self, choice: random.Random, name: str, earlier: list[str]):
@@ -735,7 +736,7 @@ class Writer(lists.Lists):
     def function(self) -> str:
         if self.odds(60):
             for _ in range(self.one_of(1, 1, 2)):
-                self.one_of(self.tested, self.tested_all_lengths)()
+                self.one_of(self.tested, self.tested_all_lengths, self.tested_limits)()
             clauses = ""
             result = "1"
             if self.odds(30):
@@ -768,7 +769,7 @@ def program(seed: int, functions: int) -> str:
     after a panic."""
     choice = random.Random(seed)
     names: list[str] = []
-    parts = [PRELUDE, lists.PRELUDE]
+    parts = [PRELUDE, lists.PRELUDE, limits.PRELUDE]
     for number in range(functions):
         name = f"f{number}"
         parts.append(Writer(choice, name, names[-3:]).function())

@@ -16,6 +16,7 @@ use super::inherit::TraitContracts;
 use super::operations::methods_with_clauses_of_traits;
 use super::rounds::{examine_places, Answer, Lookup, LookupForm, Question, Scope, Wanted};
 use super::rounds::{Fact, Note, Source};
+use super::solver::in_parallel;
 use super::{foreign, head_of, measures, prove_ensures, requires_checked_at_runtime, text};
 use crate::ast::{BinOp, UnaryOp, INDEX_VALUE_BINDING};
 use crate::codegen::overflow_facts::{self, Range};
@@ -114,7 +115,7 @@ pub(crate) fn places_of<'p>(
 ) -> Vec<PlacesOfFunction> {
     let contracts = TraitContracts::of(program).of_methods();
     let of_traits = methods_with_clauses_of_traits(program, &contracts);
-    let scope = Scope::of_program(program).with(&of_traits);
+    let scope = Scope::of_program(program).with(&of_traits).for_places();
     let cycles = measures::cycles(program);
     let mut requires = BTreeMap::new();
     let mut has_requires = |symbol: ir::SymbolId| {
@@ -136,7 +137,8 @@ pub(crate) fn places_of<'p>(
         };
         has_code && !is_const && !crate::ir_builder::is_generated_try_new(func, program)
     });
-    let found = functions.map(|func| {
+    let mut open = Vec::new();
+    for func in functions {
         // The way in knows the clauses that a method has from its trait.
         let func = match scope.function(func.symbol) {
             Some(known) if func.requires.is_none() => known,
@@ -159,14 +161,36 @@ pub(crate) fn places_of<'p>(
         finder.function(func);
         let (mut found, wanted) = (finder.found, finder.wanted);
         found.sort_by_key(|it| (it.span.start, it.span.end, it.kind));
-        let findings = match found.is_empty() {
+        open.push(OpenFunction {
+            func,
+            cycle,
+            found,
+            wanted,
+        });
+    }
+    // The functions of a program have nothing to do with each other.
+    in_parallel(&open, |it| it.answered(&scope))
+}
+
+/// The places of a function without their answers.
+struct OpenFunction<'s, 'p> {
+    func: &'p ir::Function,
+    cycle: &'s BTreeSet<ir::SymbolId>,
+    found: Vec<Found>,
+    wanted: Wanted,
+}
+
+impl<'p> OpenFunction<'_, 'p> {
+    fn answered(&self, scope: &Scope<'p>) -> PlacesOfFunction {
+        let func = self.func;
+        let findings = match self.found.is_empty() {
             true => None,
-            false => Some(examine_places(&scope, func, cycle, &wanted)),
+            false => Some(examine_places(scope, func, self.cycle, &self.wanted)),
         };
         // Most functions have no open place, or no counter.
         let mut counters = None;
         let is_cut = findings.as_ref().is_some_and(|it| it.is_cut);
-        let places = found.into_iter().map(|it| {
+        let places = self.found.iter().map(|it| {
             let (answers, notes) = match &findings {
                 Some(findings) => (&findings.answers, &findings.notes),
                 None => unreachable!("a place has an answer"),
@@ -180,7 +204,7 @@ pub(crate) fn places_of<'p>(
                 _ if is_never_reached => State::NotReached,
                 true => State::Proved,
                 false => {
-                    let steps = counters.get_or_insert_with(|| steps_of_counters(func, &scope));
+                    let steps = counters.get_or_insert_with(|| steps_of_counters(func, scope));
                     let is_step = it.kind == Kind::Overflow
                         && it.questions.iter().any(|question| {
                             matches!(question, Question::Fits(step) if steps.contains(step))
@@ -204,7 +228,7 @@ pub(crate) fn places_of<'p>(
                 let open = it.questions.iter();
                 let open = open.filter(|it| answers.to(**it) != Answer::Yes);
                 let notes = open.filter_map(|it| notes.get(it));
-                explain(&mut place, notes, it.condition, &scope);
+                explain(&mut place, notes, &it.condition, scope);
             }
             place
         });
@@ -213,15 +237,14 @@ pub(crate) fn places_of<'p>(
             places: places.collect(),
             is_cut,
         }
-    });
-    found.collect()
+    }
 }
 
 /// Writes what the notes say into `place`, or its general condition.
 fn explain<'n>(
     place: &mut Place,
     notes: impl Iterator<Item = &'n Note>,
-    condition: String,
+    condition: &str,
     scope: &Scope,
 ) {
     for note in notes {
@@ -238,7 +261,7 @@ fn explain<'n>(
         }
     }
     if place.missing.is_empty() {
-        place.missing.push(condition);
+        place.missing.push(condition.to_string());
     }
 }
 

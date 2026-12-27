@@ -199,6 +199,7 @@ STD_AND_CLI_TESTS := \
 	show_checks_tests \
 	checked_proof_tests \
 	known_length_tests \
+	loop_limit_proof_tests \
 	contract_condition_proof_tests \
 	testgen_tests \
 	test_time_limit_tests \

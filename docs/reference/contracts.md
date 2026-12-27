@@ -248,6 +248,7 @@ error[E4013]: the measure `n - i` does not get smaller in this loop
 
 - After the first pass, the compiler knows about a name that the loop changes only what the invariants say, and simple limits that it finds itself: `i` that starts at 0 and only grows is 0 or more.
 - A clause that can panic is never proved. `decreases 10 - i` needs a lower limit for `i`, because `10 - i` does not fit into an `Int` for each `i`. Add `invariant i >= 0`, or a `requires` clause.
+- `aic check --show-checks` finds more limits than a normal check, see [what the list knows](#what-the-list-knows-about-loops-and-results).
 - What needs a product of two names, a value from a vector or the result of a longer function stays a check at run time, with the note `E4003`. `aic check --solver` proves more of them.
 - The work for the proofs of one function has a limit. It counts steps and no time, so a program has the same proofs on each computer. A function gets there only with very many conditions inside of each other; its clauses can stay checks.
 
@@ -576,7 +577,7 @@ What the list does not have:
 - A call of a function of `std` that can stop the program itself. For example, `string.substring` stops for a text that is no UTF-8. The list has only the `requires` clauses of such a function.
 - What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
 
-The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
+The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths) and [more limits of loops and results](#what-the-list-knows-about-loops-and-results). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
@@ -637,6 +638,45 @@ fn main() -> Int effects { io } capabilities { io } {
 A normal `aic check` or `aic build` does not follow the lengths, because this needs more time. It leaves out the same checks as without this section.
 
 Example: `examples/verify/known_lengths.aic`.
+
+### What the list knows about loops and results
+
+After the first pass, a name that a loop changes can have many values. For the list, the compiler looks for limits that are true before the loop and stay true in each pass. So this search has a proof for each place, without an `invariant` clause:
+
+```aic
+import std.io;
+import std.vec;
+
+fn first_not_below(sorted: Vec[Int], x: Int) -> Int {
+    let mut low = 0;
+    let mut high = sorted.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if sorted[middle] < x {
+            low = middle + 1;
+        } else {
+            high = middle;
+        };
+    };
+    low
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(first_not_below([1, 3, 5, 7], 4));
+    0
+}
+```
+
+- It compares a changed name with a number, with a name that the loop does not change, with the length of a list, and with another changed name. A list that gets one more element in each pass has the length of the counter. This also works for a field such as `reader.at`, and `v[i] = x` does not change the length of `v`.
+- A limit with a product or with a factor, such as `at <= 2 * i`, needs an `invariant` clause.
+- When a function has very many ways, the compiler puts them together and keeps what is true on each of them.
+- `ensures !result || at < v.len()` says something about a `Bool` result, and the caller knows it where the result is `true`. `ensures match result { Some(n) => n >= 0, None => true }` says something about the value inside, and the caller knows it in the arm for `Some`.
+- The results of operators have limits: `n % 8` is from -7 to 7, `n & 7` is from 0 to 7, also for a negative `n`, and `a | b` is not below `a` when both are 0 or more. A product of two values with limits has limits too.
+- The `invariant` of a struct is true for a value that the function itself made or changed, because the program checked it there. It is no fact about an argument, or about a value from another function: a panic can leave a struct whose invariant is false. Write a `requires` clause when the function needs it.
+
+The work for one function has a limit here too. It counts steps and is 15 times as high as in a normal check, so a normal check does not need more time.
+
+Example: `examples/verify/known_limits.aic`.
 
 ## Clauses that say nothing
 

@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{limits_of_shift, place, walked, within, Known, Question, Scope, Walk, Way, LEN};
-use super::{Answers, Atom, Effort, Local, Sum};
+use super::{Answers, Effort, Local, Sum};
 use crate::ast::{BinOp, INDEX_BUILTIN, REFERENCE_FIELD};
 use crate::const_eval::IntKind;
 use crate::contracts::old::old_values;
@@ -132,7 +132,8 @@ pub(super) struct Talk<'c> {
     pub(super) notes: BTreeMap<Question, Note>,
     /// Whether the lists of a type have a limit for their length.
     pub(super) limited: BTreeMap<String, bool>,
-    sources: BTreeMap<Atom, Source>,
+    /// Where each value comes from, by its number.
+    sources: Vec<Source>,
     effort: Effort,
 }
 
@@ -142,13 +143,14 @@ impl<'c> Talk<'c> {
             wanted,
             notes: BTreeMap::new(),
             limited: BTreeMap::new(),
-            sources: BTreeMap::new(),
-            effort: Effort::new(MAX_TALK),
+            sources: Vec::new(),
+            effort: Effort::focused(MAX_TALK),
         }
     }
 
-    pub(super) fn note_source(&mut self, atom: Atom, source: Source) {
-        self.sources.insert(atom, source);
+    /// Notes where the next new value comes from.
+    pub(super) fn note_source(&mut self, source: Source) {
+        self.sources.push(source);
     }
 }
 
@@ -223,7 +225,9 @@ impl<'p> Walk<'p, '_> {
             None => way.facts.clone(),
         };
         let (low, high) = facts.limits_of(sum, &talk.effort);
-        let sources = sum.atoms().filter_map(|atom| talk.sources.get(&atom));
+        let sources = sum
+            .atoms()
+            .filter_map(|atom| talk.sources.get(atom as usize));
         Some(Fact {
             text: name,
             low,
@@ -323,8 +327,18 @@ impl<'p> Walk<'p, '_> {
                     [Known::Int(a, _), Known::Int(b, _)] => super::exact(op, a, b),
                     _ => None,
                 };
-                let limits = match result {
-                    Some(sum) if kind.bits <= 64 => within(&sum, kind),
+                let product = match values {
+                    [Known::Int(a, _), Known::Int(b, _)] if op == BinOp::Mul => {
+                        self.limits_of_product(way, kind, a, b)
+                    }
+                    _ => None,
+                };
+                let limits = match (result, product) {
+                    (Some(sum), _) if kind.bits <= 64 => within(&sum, kind),
+                    (None, Some((low, high))) if kind.bits <= 64 => {
+                        let limits = [(low, kind.min()), (kind.max(), high)];
+                        limits.map(|(high, low)| Sum::number(high).plus(-1, &Sum::number(low)))
+                    }
                     _ => [None, None],
                 };
                 // The sum and the product of two numbers from 0 on are never below 0.
@@ -432,7 +446,7 @@ impl<'p> Walk<'p, '_> {
             return None;
         };
         let ty = self.atoms[*atom as usize].clone()?;
-        let list = match ty.as_str() {
+        let list = match &*ty {
             "Bytes" => self.part(way, list, "data"),
             _ if ty.starts_with("Vec[") => list.clone(),
             _ if ty.starts_with("Ref[") => {
@@ -617,11 +631,12 @@ impl<'p> Walk<'p, '_> {
             .talk
             .as_ref()
             .is_some_and(|it| it.wanted.changes.contains(&change));
-        if !is_wanted || !self.is_asking() {
+        if !is_wanted {
             return;
         }
         let question = Question::Kept(change);
-        if way.facts.has_conflict(&self.effort) {
+        let is_asking = self.is_asking();
+        if is_asking && way.facts.has_conflict(&self.effort) {
             self.answers.0.entry(question).or_default();
             return;
         }
@@ -639,14 +654,19 @@ impl<'p> Walk<'p, '_> {
         for owner in around.into_iter().rev() {
             let Known::Data(atom) = owner else {
                 // Somebody else can change the struct, or the walk does not know it.
-                self.answers.0.entry(question).or_default().unknown = true;
-                self.note(question, Vec::new(), Vec::new());
+                if is_asking {
+                    self.answers.0.entry(question).or_default().unknown = true;
+                    self.note(question, Vec::new(), Vec::new());
+                }
                 continue;
             };
             let ty = self.atoms[atom as usize].clone().unwrap_or_default();
             let name = ty.split('[').next().unwrap_or(&ty);
             if let Some(def) = self.scope.with_invariant.get(name).copied() {
-                self.fulfills(way.clone(), question, def, Known::Data(atom), false);
+                if is_asking {
+                    self.fulfills(way.clone(), question, def, Known::Data(atom), false);
+                }
+                self.keep_invariant(way, &Known::Data(atom));
             }
         }
     }
@@ -662,7 +682,7 @@ impl<'p> Walk<'p, '_> {
         }
         // The clauses name the parameters, and no local of the body.
         let mut entry = Way {
-            locals: way.locals[..func.params.len()].to_vec(),
+            locals: way.locals.iter().take(func.params.len()).cloned().collect(),
             facts: way.facts.clone(),
         };
         let ty = self.type_at(func.ret_type);
@@ -671,7 +691,7 @@ impl<'p> Walk<'p, '_> {
             value => value.with_kind(ty.as_deref().and_then(IntKind::from_type_name)),
         };
         entry.locals.push(Local {
-            name: Some("result".to_string()),
+            name: Some(std::rc::Rc::from("result")),
             value,
             can_change: false,
         });

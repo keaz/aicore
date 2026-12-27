@@ -6,6 +6,7 @@
 //! here is true before the check.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use super::types::UNKNOWN;
 use super::{each_expr, each_expr_of_block, Known, Local, Question};
@@ -100,7 +101,7 @@ impl<'p> Walk<'p, '_> {
         if part == Known::Nothing && allowed.is_integer() {
             part = self.any_int(way, allowed.integer());
             if let Known::Data(atom) = value {
-                self.parts.insert((atom, VALUE.to_string()), part.clone());
+                self.parts.insert(atom, VALUE, part.clone());
             }
         }
         self.allow(way, &part, allowed);
@@ -174,7 +175,7 @@ impl<'p> Walk<'p, '_> {
             self.add_defaults(def, &made);
         }
         let locals = def.fields.iter().map(|field| Local {
-            name: Some(field.name.clone()),
+            name: Some(Rc::from(field.name.as_str())),
             value: self.part(&mut way, &made, &field.name),
             can_change: false,
         });
@@ -217,7 +218,55 @@ impl<'p> Walk<'p, '_> {
             (way, made.clone())
         });
         let ends = ends.collect();
+        if let (Known::Data(made), Some(_)) = (made, &self.talk) {
+            self.guarded.insert(made);
+        }
         self.joined(ends)
+    }
+
+    pub(super) fn is_guarded(&self, value: &Known) -> bool {
+        matches!(value, Known::Data(atom) if self.guarded.contains(atom))
+    }
+
+    /// Knows that the program checked the invariant of the struct `value`.
+    pub(super) fn keep_invariant(&mut self, way: &mut Way, value: &Known) {
+        let Known::Data(atom) = value else {
+            return;
+        };
+        let ty = self.atoms[*atom as usize].clone().unwrap_or_default();
+        let def = self.scope.with_invariant.get(super::types::split(&ty).0);
+        let Some(def) = def.copied().filter(|_| self.talk.is_some()) else {
+            return;
+        };
+        self.guarded.insert(*atom);
+        let Some(invariant) = &def.invariant else {
+            return;
+        };
+        if self.inlined >= MAX_INLINED || self.is_brief() {
+            return;
+        }
+        let locals = def.fields.iter().map(|field| Local {
+            name: Some(Rc::from(field.name.as_str())),
+            value: self.part(way, value, &field.name),
+            can_change: false,
+        });
+        let locals = locals.collect();
+        let facts = way.facts.clone();
+        self.silent += 1;
+        self.inlined += 1;
+        let loops = std::mem::take(&mut self.loops);
+        let arguments = std::mem::take(&mut self.arguments);
+        let can_panic = self.can_panic;
+        let ways = self.when(vec![Way { locals, facts }], invariant, true);
+        self.can_panic = can_panic;
+        self.arguments = arguments;
+        self.loops = loops;
+        self.silent -= 1;
+        self.inlined -= 1;
+        let facts = ways.into_iter().map(|way| way.facts);
+        if let Some(facts) = facts.reduce(|all, facts| all.common(&facts, &self.effort)) {
+            way.facts = facts;
+        }
     }
 
     /// The integers of the fields that the literal leaves out.
@@ -226,9 +275,9 @@ impl<'p> Walk<'p, '_> {
             return;
         };
         for field in &def.fields {
-            let key = (*made, field.name.clone());
             let default = field.default_value.as_ref();
-            let Some(default) = default.filter(|_| !self.parts.contains_key(&key)) else {
+            let is_known = self.parts.get(*made, &field.name).is_some();
+            let Some(default) = default.filter(|_| !is_known) else {
                 continue;
             };
             self.silent += 1;
@@ -238,7 +287,7 @@ impl<'p> Walk<'p, '_> {
             self.silent -= 1;
             let value = values.pop().filter(|_| values.is_empty());
             if let Some((_, value @ Known::Int(..))) = value {
-                self.parts.insert(key, value);
+                self.parts.insert(*made, field.name.clone(), value);
             }
         }
     }

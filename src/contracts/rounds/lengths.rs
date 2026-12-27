@@ -79,7 +79,7 @@ impl<'p> Walk<'p, '_> {
         let made = self.atom(Some(ty));
         if let Some(length) = length {
             let length = Known::Int(length, IntKind::from_type_name("Int"));
-            self.parts.insert((made, LEN.to_string()), length);
+            self.parts.insert(made, LEN, length);
         }
         Known::Data(made)
     }
@@ -105,7 +105,7 @@ impl<'p> Walk<'p, '_> {
         let made = self.with_length(TEXT, Some(Sum::number(text.len() as i128)));
         if let Known::Data(atom) = made {
             let count = Known::Int(Sum::number(text.chars().count() as i128), None);
-            self.parts.insert((atom, CHARACTERS.to_string()), count);
+            self.parts.insert(atom, CHARACTERS, count);
         }
         made
     }
@@ -151,12 +151,12 @@ impl<'p> Walk<'p, '_> {
         if !self.is_text(value) {
             return None;
         }
-        let key = (*atom, CHARACTERS.to_string());
-        let count = match self.parts.get(&key) {
+        let count = match self.parts.get(*atom, CHARACTERS) {
             Some(count) => number(Some(count))?,
             None => {
                 let count = Sum::atom(self.atom(None));
-                self.parts.insert(key, Known::Int(count.clone(), None));
+                let known = Known::Int(count.clone(), None);
+                self.parts.insert(*atom, CHARACTERS, known);
                 count
             }
         };
