@@ -260,7 +260,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - Parser/IR preserve template literals as explicit expression nodes.
 - A dedicated template-lowering compiler phase (`src/template_lowering.rs`, run by `codegen::emit_llvm_with_resolution_and_options`) rewrites each interpolated template literal to `$template_format(template, arg0, arg1, ...)` (`ast::TEMPLATE_FORMAT_BUILTIN`), keeping the literal's node id. A literal without interpolations becomes a plain string.
 - Typechecking accepts `String`, integer, float, `Bool` and `Char` values; it wraps each non-`String` one in `$display` (`ast::DISPLAY_BUILTIN`, an `expr_rewrites` entry), so every `$template_format` argument after the template is a `String`. A type of the program needs an `impl Display`; other types are `E1204`.
-- Reference example: `examples/data/template_literals.aic` (wired into `scripts/ci/examples.sh` check/run sets).
+- Reference example: `examples/data/template_literals.aic` (with a line in `scripts/ci/example-results.txt`).
 
 ## f-strings Without `std.string` (PARITY-T6, #507)
 

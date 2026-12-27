@@ -15,6 +15,8 @@ use aicore::typecheck::check;
 use aicore::{driver::has_errors, driver::run_frontend};
 use tempfile::tempdir;
 
+#[path = "support/example_checks.rs"]
+mod example_checks;
 mod support;
 
 fn lower(source: &str) -> aicore::ir::Program {
@@ -6104,8 +6106,6 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         .expect("read tls async example");
     let execution_tests =
         fs::read_to_string("tests/execution_tests.rs").expect("read tests/execution_tests.rs");
-    let examples_ci =
-        fs::read_to_string("scripts/ci/examples.sh").expect("read scripts/ci/examples.sh");
     let boundary = fs::read_to_string("docs/prod-readiness/service-and-p2p-capability-boundary.md")
         .expect("read docs/prod-readiness/service-and-p2p-capability-boundary.md");
 
@@ -6144,10 +6144,9 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         "execution coverage must include the live TLS async poll/wait-any/wait-many lifecycle test"
     );
     assert!(
-        examples_ci.contains("\"examples/io/tls_async_submit_wait.aic\"")
-            && examples_ci
-                .contains("expect_run_value \"examples/io/tls_async_submit_wait.aic\" \"42\""),
-        "examples CI must keep the TLS async example in both check and run gates"
+        example_checks::checks_of_example("examples/io/tls_async_submit_wait.aic")
+            .contains(&"prints 42".to_string()),
+        "scripts/ci/example-results.txt must run the TLS async example"
     );
     assert!(
         !boundary.contains("`#385` `[ASYNC-READY-T5] Complete TLS async runtime parity and production diagnostics`"),
@@ -6223,8 +6222,6 @@ fn unit_wave2a_size_integer_docs_and_ci_contracts_are_wired() {
     let llvm_doc = fs::read_to_string("docs/llvm-backend.md").expect("read docs/llvm-backend.md");
     let migration_doc = fs::read_to_string("docs/fixed-width-primitives-migration.md")
         .expect("read docs/fixed-width-primitives-migration.md");
-    let ci_script =
-        fs::read_to_string("scripts/ci/examples.sh").expect("read scripts/ci/examples.sh");
 
     assert!(
         types_doc.contains("`UInt` is an alias of `USize`")
@@ -6247,18 +6244,12 @@ fn unit_wave2a_size_integer_docs_and_ci_contracts_are_wired() {
             "migration guide must reference wave2a example contract path: {rel}"
         );
         assert!(
-            ci_script.contains(&format!("\"{rel}\"")),
-            "examples.sh must include wave2a candidate path: {rel}"
+            example_checks::checks_of_example(rel)
+                .iter()
+                .any(|check| check == "runs"),
+            "scripts/ci/example-results.txt does not run the example {rel}"
         );
     }
-
-    assert!(
-        ci_script.contains("wave2a_size_check_candidates")
-            && ci_script.contains("wave2a_size_run_candidates")
-            && ci_script.contains("wave2a_size_run_smoke")
-            && ci_script.contains("for f in \"${wave2a_size_run_smoke[@]}\"; do"),
-        "examples.sh must wire wave2a size integer smoke execution"
-    );
 }
 
 #[test]
@@ -11693,8 +11684,6 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
         fs::read_to_string("docs/io-api-reference.md").expect("read docs/io-api-reference.md");
     let implementation_doc = fs::read_to_string("docs/maintainer/ai-agent-implementation.md")
         .expect("read docs/maintainer/ai-agent-implementation.md");
-    let examples_ci =
-        fs::read_to_string("scripts/ci/examples.sh").expect("read scripts/ci/examples.sh");
 
     for marker in [
         "## Wave 5D command-style contract (`#333`)",
@@ -11763,19 +11752,10 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
         "examples/data/wave5_numeric_end_to_end.aic",
         "examples/data/wave5_migration_buffer_u32.aic",
     ] {
-        assert!(
-            examples_ci.contains(&format!("\"{example}\"")),
-            "scripts/ci/examples.sh must include Wave 5D example path: {example}"
-        );
-    }
-
-    for run_marker in [
-        "expect_run_value \"examples/data/wave5_numeric_end_to_end.aic\" \"42\"",
-        "expect_run_value \"examples/data/wave5_migration_buffer_u32.aic\" \"42\"",
-    ] {
-        assert!(
-            examples_ci.contains(run_marker),
-            "scripts/ci/examples.sh must include deterministic Wave 5D run assertion: {run_marker}"
+        assert_eq!(
+            example_checks::checks_of_example(example),
+            ["prints 42"],
+            "the Wave 5D example {example} needs its line in scripts/ci/example-results.txt"
         );
     }
 }

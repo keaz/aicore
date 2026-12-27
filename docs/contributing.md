@@ -73,7 +73,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 ### Examples
 
 - `make examples-check` checks each `*.aic` file under `examples/`. An example that fails on purpose needs a line in `scripts/ci/example-check-failures.txt`, with its codes and the reason.
-- An example that runs gets a line with its output in `scripts/ci/examples.sh`. It must not write a file, or listen on a port, that another example uses. `make examples-run` runs all of them.
+- An example that runs gets a line with its output in `scripts/ci/example-results.txt`, such as `examples/core/associated_types.aic prints 42`, at its place in alphabetical order. The head of that file has the other kinds of lines. The example must not write a file, or listen on a port, that another example uses. `make examples-run` runs all of them.
 - It must close the handles that it opens: `aic run <file> --check-leaks`.
 
 ## Run The Checks
@@ -223,10 +223,12 @@ other codes, or no longer exists fails the gate.
 
 `make examples-check` and `make examples-run` run up to 8 checks at the same
 time, all with one copy of the compiler. `AIC_GATE_JOBS` sets another number,
-also for the memory gates. In `scripts/ci/examples.sh`, `expect_...` starts a
-check with `in_parallel`, and `finish_jobs` waits for all of them and prints
-what failed. An example must not write a file, or listen on a port, that
-another example uses.
+also for the memory gates. `scripts/ci/examples.sh` starts a check for each line
+of `scripts/ci/example-results.txt`, and `finish_jobs` waits for all of them and
+prints what failed. A line in the wrong order, a second line of one kind for one
+example, or a path that does not exist fails the gate. A check of several
+commands goes into `scripts/ci/examples.sh` itself. An example must not write a
+file, or listen on a port, that another example uses.
 
 `make solver-check` runs the tests of `aic check --solver` that need the program
 `z3` in the version that `src/contracts/solver/z3.rs` names. Without it, the last

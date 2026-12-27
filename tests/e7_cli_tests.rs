@@ -9,6 +9,8 @@ use aicore::telemetry::read_events;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+#[path = "support/example_checks.rs"]
+mod example_checks;
 mod support;
 
 fn repo_root() -> PathBuf {
@@ -9368,8 +9370,9 @@ fn intrinsic_declaration_examples_are_ci_wired_and_checkable() {
     ] {
         assert!(root.join(rel).is_file(), "missing intrinsic example: {rel}");
         assert!(
-            examples_ci.contains(&format!("\"{rel}\"")),
-            "examples.sh missing intrinsic example wiring: {rel}"
+            examples_ci.contains(&format!("\"{rel}\""))
+                || !example_checks::checks_of_example(rel).is_empty(),
+            "no gate checks the intrinsic example {rel}"
         );
     }
 
@@ -9405,13 +9408,11 @@ fn intrinsic_declaration_examples_are_ci_wired_and_checkable() {
 #[test]
 fn template_literal_example_supports_double_braces_and_is_ci_wired() {
     let root = repo_root();
-    let examples_ci = fs::read_to_string(root.join("scripts/ci/examples.sh"))
-        .expect("read scripts/ci/examples.sh");
     let rel = "examples/data/template_literals.aic";
     assert!(root.join(rel).is_file(), "missing template literal example");
     assert!(
-        examples_ci.contains(&format!("\"{rel}\"")),
-        "examples.sh missing template literal example wiring"
+        example_checks::checks_of_example(rel).contains(&"prints 42".to_string()),
+        "scripts/ci/example-results.txt must run {rel}"
     );
 
     let check = run_aic(&["check", rel]);
@@ -9467,8 +9468,6 @@ fn template_literals_work_in_directory_mode_projects() {
 #[test]
 fn prod_t3_t7_t9_examples_are_ci_wired_and_run_with_expected_outputs() {
     let root = repo_root();
-    let examples_ci = fs::read_to_string(root.join("scripts/ci/examples.sh"))
-        .expect("read scripts/ci/examples.sh");
 
     for (rel, expected) in [
         ("examples/io/raii_file_cleanup.aic", "42\n"),
@@ -9479,8 +9478,8 @@ fn prod_t3_t7_t9_examples_are_ci_wired_and_run_with_expected_outputs() {
     ] {
         assert!(root.join(rel).is_file(), "missing example: {rel}");
         assert!(
-            examples_ci.contains(&format!("\"{rel}\"")),
-            "examples.sh missing wiring for {rel}"
+            !example_checks::checks_of_example(rel).is_empty(),
+            "no gate checks {rel}"
         );
         let run = run_aic(&["run", rel]);
         assert_eq!(

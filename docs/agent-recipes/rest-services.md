@@ -39,7 +39,7 @@ Machine-checkable file reference set:
 <!-- rest-guide:paths:start -->
 AGENTS.md
 docs/maintainer/ai-agent-implementation.md
-scripts/ci/examples.sh
+scripts/ci/example-results.txt
 src/codegen/generator_json_regex.rs
 src/codegen/generator_net_tls_buffer.rs
 src/codegen/generator_panic.rs
@@ -92,7 +92,7 @@ For a change in this repository:
 2. Check that the feature is general. If it is about HTTP or routes, it belongs to a package.
 3. Add/adjust tests first, in `tests/execution_tests.rs` or the test file of the feature. They use `std.net` and no package.
 4. Implement frontend/backend/runtime changes.
-5. Add or update runnable examples and wire them into `scripts/ci/examples.sh` (check + run paths).
+5. Add or update runnable examples and give each one a line in `scripts/ci/example-results.txt`.
 6. Update documentation (`README.md` and relevant `docs/*.md`).
 7. Run `make ci` and the tests of the changed subsystem.
 
@@ -122,7 +122,7 @@ async_event_loop examples/io/async_net_event_loop.aic
 async_submit_bridge examples/io/async_await_submit_bridge.aic
 <!-- rest-guide:examples:end -->
 
-These are already exercised by CI (`scripts/ci/examples.sh`), and should remain there.
+These are already exercised by CI (`scripts/ci/example-results.txt`), and should remain there.
 
 <!-- docs-test:start -->
 aic check examples/io/sockets_close_themselves.aic

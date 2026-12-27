@@ -5,7 +5,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/example_checks.rs"]
+mod example_checks;
 mod support;
+
+use example_checks::checks_of_example;
+
+/// If `make examples-run` starts the example.
+fn example_runs(path: &str) -> bool {
+    checks_of_example(path).iter().any(|check| {
+        ["prints ", "exits ", "stops "]
+            .iter()
+            .any(|kind| check.starts_with(kind))
+            || check == "runs"
+    })
+}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -552,8 +566,6 @@ fn rest_guide_references_existing_paths_and_ci_examples() {
         doc_path.display()
     );
 
-    let ci_script = fs::read_to_string(root.join("scripts/ci/examples.sh"))
-        .expect("read scripts/ci/examples.sh");
     let mut categories = Vec::new();
     for entry in examples {
         let mut parts = entry.split_whitespace();
@@ -571,17 +583,8 @@ fn rest_guide_references_existing_paths_and_ci_examples() {
             path
         );
         assert!(
-            ci_script.contains(&format!("\"{path}\"")),
-            "example missing from examples.sh lists: {}",
-            path
-        );
-        let run_wired = ci_script.contains(&format!("expect_run_value \"{path}\""))
-            || ci_script.contains(&format!("expect_run_exit_code \"{path}\""))
-            || ci_script.contains(&format!("{path}:"));
-        assert!(
-            run_wired,
-            "example missing from runnable CI validations in examples.sh: {}",
-            path
+            example_runs(path),
+            "scripts/ci/example-results.txt does not run the example {path}"
         );
     }
 
@@ -604,8 +607,6 @@ fn wave1_numeric_example_contracts_are_ci_wired() {
     let root = repo_root();
     let migration_doc = fs::read_to_string(root.join("docs/fixed-width-primitives-migration.md"))
         .expect("read docs/fixed-width-primitives-migration.md");
-    let ci_script = fs::read_to_string(root.join("scripts/ci/examples.sh"))
-        .expect("read scripts/ci/examples.sh");
 
     let expected_paths = [
         "examples/types/int128_counter.aic",
@@ -624,15 +625,10 @@ fn wave1_numeric_example_contracts_are_ci_wired() {
             "fixed-width migration guide must reference wave1 example contract path: {rel}"
         );
         assert!(
-            ci_script.contains(&format!("\"{rel}\"")),
-            "examples.sh must include wave1 numeric candidate path: {rel}"
+            example_runs(rel),
+            "scripts/ci/example-results.txt does not run the example {rel}"
         );
     }
-
-    assert!(
-        ci_script.contains("for f in \"${wave1_numeric_run_smoke[@]}\"; do"),
-        "examples.sh must run wave1 numeric smoke examples in run mode when present"
-    );
 }
 
 #[test]
@@ -640,8 +636,6 @@ fn wave2a_size_integer_example_contracts_are_ci_wired() {
     let root = repo_root();
     let migration_doc = fs::read_to_string(root.join("docs/fixed-width-primitives-migration.md"))
         .expect("read docs/fixed-width-primitives-migration.md");
-    let ci_script = fs::read_to_string(root.join("scripts/ci/examples.sh"))
-        .expect("read scripts/ci/examples.sh");
 
     let expected_paths = [
         "examples/types/uint_counter_policy.aic",
@@ -658,15 +652,10 @@ fn wave2a_size_integer_example_contracts_are_ci_wired() {
             "fixed-width migration guide must reference wave2a example contract path: {rel}"
         );
         assert!(
-            ci_script.contains(&format!("\"{rel}\"")),
-            "examples.sh must include wave2a size-integer candidate path: {rel}"
+            example_runs(rel),
+            "scripts/ci/example-results.txt does not run the example {rel}"
         );
     }
-
-    assert!(
-        ci_script.contains("for f in \"${wave2a_size_run_smoke[@]}\"; do"),
-        "examples.sh must run wave2a size-integer smoke examples in run mode when present"
-    );
 }
 
 #[test]
@@ -678,8 +667,6 @@ fn wave2b_float_example_contracts_are_ci_wired() {
         fs::read_to_string(root.join("docs/llvm-backend.md")).expect("read docs/llvm-backend.md");
     let migration_doc = fs::read_to_string(root.join("docs/fixed-width-primitives-migration.md"))
         .expect("read docs/fixed-width-primitives-migration.md");
-    let ci_script = fs::read_to_string(root.join("scripts/ci/examples.sh"))
-        .expect("read scripts/ci/examples.sh");
 
     let expected_paths = [
         "examples/types/float32_float64_precision.aic",
@@ -696,15 +683,10 @@ fn wave2b_float_example_contracts_are_ci_wired() {
             "fixed-width migration guide must reference wave2b example contract path: {rel}"
         );
         assert!(
-            ci_script.contains(&format!("\"{rel}\"")),
-            "examples.sh must include wave2b float candidate path: {rel}"
+            example_runs(rel),
+            "scripts/ci/example-results.txt does not run the example {rel}"
         );
     }
-
-    assert!(
-        ci_script.contains("for f in \"${wave2b_float_run_smoke[@]}\"; do"),
-        "examples.sh must run wave2b float smoke examples in run mode when present"
-    );
 
     for required in [
         "| `Float32` | floating point with 32 bits | `f32` |",
@@ -1121,14 +1103,9 @@ fn vscode_snippets_example_is_listed_in_ci_and_checks() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1189,14 +1166,9 @@ fn vscode_status_bar_example_is_listed_in_ci_and_checks() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1294,14 +1266,9 @@ fn vscode_error_lens_example_is_listed_in_ci_check_fail_matrix() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI examples matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1415,14 +1382,9 @@ fn vscode_semantic_highlighting_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1738,14 +1700,9 @@ fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1782,14 +1739,9 @@ fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1826,14 +1778,9 @@ fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1870,14 +1817,9 @@ fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1914,14 +1856,9 @@ fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -1958,14 +1895,9 @@ fn vscode_folding_selection_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -2002,14 +1934,9 @@ fn vscode_auto_import_workspace_example_is_listed_in_ci_and_runs() {
         example_path.display()
     );
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     assert!(
-        examples_ci.contains(example_rel),
-        "{} must include {} in the CI example matrix",
-        examples_ci_path.display(),
-        example_rel
+        !checks_of_example(example_rel).is_empty(),
+        "{example_rel} needs a line in scripts/ci/example-results.txt"
     );
 
     let output = Command::new(support::aic())
@@ -2234,9 +2161,6 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
         );
     }
 
-    let examples_ci_path = root.join("scripts/ci/examples.sh");
-    let examples_ci = fs::read_to_string(&examples_ci_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", examples_ci_path.display()));
     for example_rel in [
         "examples/data/wave5_numeric_end_to_end.aic",
         "examples/data/wave5_migration_buffer_u32.aic",
@@ -2246,22 +2170,10 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
             "wave5d agent example missing: {}",
             example_rel
         );
-        assert!(
-            examples_ci.contains(&format!("\"{example_rel}\"")),
-            "{} must include Wave 5D example path '{}'",
-            examples_ci_path.display(),
-            example_rel
-        );
-    }
-    for run_marker in [
-        "expect_run_value \"examples/data/wave5_numeric_end_to_end.aic\" \"42\"",
-        "expect_run_value \"examples/data/wave5_migration_buffer_u32.aic\" \"42\"",
-    ] {
-        assert!(
-            examples_ci.contains(run_marker),
-            "{} missing Wave 5D deterministic run assertion '{}'",
-            examples_ci_path.display(),
-            run_marker
+        assert_eq!(
+            checks_of_example(example_rel).first().map(String::as_str),
+            Some("prints 42"),
+            "the Wave 5D example {example_rel} needs its line in scripts/ci/example-results.txt"
         );
     }
 

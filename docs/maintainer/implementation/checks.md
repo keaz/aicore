@@ -274,15 +274,19 @@ Verifier-focused examples:
 - `examples/data/template_literals.aic`
 - `examples/io/tcp_echo_client.aic`
 
-Examples are integrated into `scripts/ci/examples.sh`. The script writes all
+What an example does has a line in `scripts/ci/example-results.txt`, in
+alphabetical order: its last line of output, its exit code, or that `aic fmt`
+keeps it. `scripts/ci/example_results.py` reads the list and refuses a wrong
+line. `scripts/ci/examples.sh` starts a check for each line, and has the checks
+that need several commands. It writes all
 scratch output (including captured stdout/stderr of each example) under its
 per-run `ARTIFACT_DIR` (`mktemp -d`, removed by an `EXIT` trap); use
 `"$EXAMPLE_OUT"`, `"$EXAMPLE_ERR"`, or a path under `"$ARTIFACT_DIR"` for new
 checks, never a fixed `/tmp/...` path, so concurrent runs from different
 worktrees stay isolated.
 
-The `expect_...` functions run their check with `in_parallel`, next to the
-others: a process group with its own `TMPDIR`, `EXAMPLE_OUT` and `EXAMPLE_ERR`.
+`each_result` and the `expect_...` functions run their checks with
+`in_parallel`, next to the others: a process group with its own `TMPDIR`, `EXAMPLE_OUT` and `EXAMPLE_ERR`.
 `finish_jobs` waits for them and fails when one failed. A command that changes
 an example folder, or reads what another check wrote, comes after
 `finish_jobs`. Bash 3.2 does not stop at a `[[ ... ]]` that is false, so a check

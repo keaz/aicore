@@ -11,9 +11,8 @@ The gate works with a copy of the compiler: every `cargo` command that runs at
 the same time, as in `make -j ci`, puts a new file in the place of
 `target/debug/aic`, and a program that starts in that moment is not found.
 
-With `--pass` and `--fail`, the gate also compares its results with the lists of
-`examples.sh`, so nothing is checked twice. A project directory in these lists
-is one more thing to check.
+The gate also compares its results with `scripts/ci/example-results.txt`. A project
+directory in that list is one more thing to check.
 """
 
 from __future__ import annotations
@@ -27,6 +26,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from example_results import PASSING, RESULTS, read_results
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EXPECTATIONS = ROOT / "scripts" / "ci" / "example-check-failures.txt"
@@ -77,14 +78,14 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("aic", help="path of the compiler")
     jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 1)
     parser.add_argument("--jobs", type=int, default=jobs)
-    parser.add_argument("--pass", dest="passing", nargs="*", default=[], metavar="PATH")
-    parser.add_argument("--fail", dest="failing", nargs="*", default=[], metavar="PATH")
     return parser.parse_args()
 
 
 def main() -> int:
     options = parse_arguments()
     expected, errors = load_expectations()
+    results_of_list, problems = read_results()
+    errors += problems
     # `.aic-cache/` holds generated test harness sources (gitignored); they
     # are build output, not examples.
     files = sorted(
@@ -92,8 +93,8 @@ def main() -> int:
         for path in (ROOT / "examples").rglob("*.aic")
         if ".aic-cache" not in path.relative_to(ROOT).parts
     )
-    listed = [(path, True) for path in options.passing]
-    listed += [(path, False) for path in options.failing]
+    listed = [(it.path, True) for it in results_of_list if it.kind in PASSING]
+    listed += [(it.path, False) for it in results_of_list if it.kind == "fails"]
     projects = sorted({path for path, _ in listed}.difference(files))
     with (
         tempfile.TemporaryDirectory(prefix="aic-compiler.") as folder,
@@ -107,12 +108,10 @@ def main() -> int:
     outcomes = {path: (passed, output) for path, passed, _, output in results}
     for path, passes in listed:
         passed, output = outcomes[path]
-        if not (ROOT / path).exists():
-            errors.append(f"{path}: examples.sh lists it, but it does not exist")
-        elif passed != passes:
+        if (ROOT / path).exists() and passed != passes:
             errors.append(
                 f"{path}: aic check {'passed' if passed else 'failed'}, "
-                f"examples.sh expects the opposite\n{output.rstrip()}"
+                f"{RESULTS.name} expects the opposite\n{output.rstrip()}"
             )
 
     for path, passed, codes, output in results:
@@ -143,7 +142,7 @@ def main() -> int:
     failing = sum(1 for path in files if path in expected)
     print(
         f"examples-check-all: ok ({len(files)} files, {len(files) - failing} pass, "
-        f"{failing} fail as expected; {len(projects)} projects of examples.sh)"
+        f"{failing} fail as expected; {len(projects)} projects of {RESULTS.name})"
     )
     return 0
 

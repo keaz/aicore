@@ -199,7 +199,7 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Resolver stores per-module visibility metadata and exports only non-private symbols for imported-module lookup.
 - Typechecker rejects cross-module access to private symbols and emits `E2102` with actionable `pub` guidance.
 - User-authored direct intrinsic calls (`aic_*`) are rejected as private runtime implementation details; compiler-generated intrinsic lowering paths remain valid.
-- Reference example: `examples/core/visibility_modifiers_demo` (wired into `scripts/ci/examples.sh` check/run sets).
+- Reference example: `examples/core/visibility_modifiers_demo` (with a line in `scripts/ci/example-results.txt`).
 
 ## `pub(crate)` Package Boundary (CORR-T15, #505)
 

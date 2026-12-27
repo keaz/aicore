@@ -170,7 +170,7 @@ Diagnostics:
   - `make verify-intrinsics`
 - Example and CI integration:
   - `examples/data/binary_protocol.aic`
-  - `scripts/ci/examples.sh` includes the example in both `check` and `run` gates
+  - `scripts/ci/example-results.txt` has a line for the example, which the `check` and `run` gates read
 
 ## Char Type and std.char (ERGO-T3 #169)
 
@@ -185,7 +185,7 @@ Diagnostics:
   - `chars(s: String) -> Vec[Char]`
   - `from_chars(cs: Vec[Char]) -> String`
 - JSON serde support encodes `Char` as integer codepoints and rejects invalid scalar values on decode.
-- Reference example: `examples/data/char_ops.aic` (wired into `scripts/ci/examples.sh` check/run sets).
+- Reference example: `examples/data/char_ops.aic` (with a line in `scripts/ci/example-results.txt`).
 
 
 ## Functions of `std.math` (CALC-T5, #527, #639)
