@@ -59,7 +59,13 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
             ..
         } => render_expr(callee),
         ir::ExprKind::Call { callee, args, .. } => {
-            let name = render_expr(callee);
+            let mut name = render_expr(callee);
+            if callee.node.is_synthetic() {
+                // The program has `v.len()`, and a message names `vec.vec_len`.
+                if let Some(short) = name.strip_prefix("std.") {
+                    name = short.to_string();
+                }
+            }
             if let Some(text) = number_method(&name, args) {
                 return text;
             }
