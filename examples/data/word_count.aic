@@ -1,0 +1,57 @@
+// Counts how often each word is in a text. The word that is there most often comes first,
+// and words with the same number are in the order of the alphabet.
+
+import std.io;
+import std.map;
+import std.string;
+import std.testing;
+import std.vec;
+
+// A word ends at a space or at the end of a line. `The` and `the` are the same word.
+fn words_of(text: String) -> Vec[String] {
+    let one_line = string.replace(string.to_lower(text), "\n", " ");
+    vec.filter_vec(string.split(one_line, " "), |word: String| -> Bool {
+        word != ""
+    })
+}
+
+fn count_words(text: String) -> Vec[MapEntry[String, Int]] {
+    let mut counts: Map[String, Int] = map.new_map();
+    for word in words_of(text) {
+        let before = match map.get(counts, word) {
+            Some(count) => count,
+            None => 0,
+        };
+        counts = map.insert(counts, word, before + 1);
+    };
+    // `map.entries` has the words in the order of the alphabet. `vec.sort` does not change
+    // the order of two words with the same number.
+    vec.sort(map.entries(counts), |a: MapEntry[String, Int], b: MapEntry[String, Int]| -> Bool {
+        a.value > b.value
+    })
+}
+
+#[test]
+fn the_most_frequent_word_comes_first() -> () {
+    let counts = count_words("tea milk Tea\n bread  milk tea");
+    let mut lines: Vec[String] = [];
+    for entry in counts {
+        lines = vec.push(lines, f"{entry.key} {entry.value}");
+    };
+    assert_eq(string.join(lines, ", "), "tea 3, milk 2, bread 1");
+}
+
+#[test]
+fn an_empty_text_has_no_words() -> () {
+    assert_eq(vec.vec_len(count_words("")), 0);
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let text = "The cat sees the dog\nand the dog sees a bird";
+    let counts = count_words(text);
+    for entry in counts {
+        println_str(f"{entry.value} {entry.key}");
+    };
+    println_int(vec.vec_len(counts));
+    0
+}

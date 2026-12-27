@@ -138,6 +138,7 @@ check_pass=(
   "examples/data/map_bool_values.aic"
   "examples/data/map_u64_values.aic"
   "examples/data/generic_map_keys.aic"
+  "examples/data/word_count.aic"
   "examples/data/map_bytes_and_u64_keys_values.aic"
   "examples/data/deque_workloads.aic"
   "examples/data/float_ops.aic"
@@ -1802,6 +1803,7 @@ fi
     expect_run_value "examples/core/unused_result.aic" "6 numbers, 2 lines"
     expect_run_value "examples/data/map_u64_values.aic" "42"
     expect_run_value "examples/data/generic_map_keys.aic" "42"
+    expect_run_value "examples/data/word_count.aic" "7"
     expect_run_value "examples/data/map_bytes_and_u64_keys_values.aic" "42"
     if command -v clang >/dev/null 2>&1; then
       clang -O0 -c "examples/io/ffi_string_view_demo/native/ffi_string_view.c" -o "examples/io/ffi_string_view_demo/native/ffi_string_view.o"

@@ -18,6 +18,7 @@ Use these as the canonical entrypoint when checking `std.regex`, `std.json`, `st
 - Maps with other types: `map_bool_values.aic`, `map_u64_values.aic`, `map_bytes_and_u64_keys_values.aic`
 - `generic_map_keys.aic`: struct and enum keys, `Vec`, function and `dyn` values, and the order of the entries; `generic_map_keys_invalid.aic` shows the errors
 - Errors at run time: `data_stack_negative_cases.aic` gives wrong text to `std.regex`, `std.json` and `std.time`, and reads the error of each. The program itself has no errors
+- A small program from the beginning to the end: `word_count.aic` counts how often each word is in a text, with two tests in the same file
 - End-to-end demonstrations: `binary_protocol.aic`, `bitwise_protocol.aic`, `wave5_numeric_end_to_end.aic`, `wave5_migration_buffer_u32.aic`
 
 ## Validation
