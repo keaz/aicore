@@ -177,19 +177,28 @@ impl<'a> Objects<'a> {
             let of_flags = known.entry((is_c, source.flags.clone())).or_default();
             Arc::clone(of_flags)
         };
-        let surroundings = surroundings.get_or_init(|| self.surroundings_of(source));
-        let mut key = surroundings.clone()?;
-
         let input = self.folder.join(source.file);
-        key.add(match is_c {
-            false => fs::read(&input).ok()?,
+        let text = || match is_c {
+            false => fs::read(&input).ok(),
             true => {
                 // The headers are in this text.
                 let mut run = self.command(source);
                 let run = run.arg("-E").arg(&input).output().ok()?;
-                self.without_folder(&run.status.success().then_some(run.stdout)?)
+                let text = run.status.success().then_some(run.stdout)?;
+                Some(self.without_folder(&text))
             }
+        };
+        // Each of the two starts `clang`, so a small program would wait for both.
+        let (surroundings, text) = std::thread::scope(|scope| {
+            let text = scope.spawn(text);
+            let surroundings = surroundings.get_or_init(|| self.surroundings_of(source));
+            (
+                surroundings,
+                text.join().expect("a thread that reads a source"),
+            )
         });
+        let mut key = surroundings.clone()?;
+        key.add(text?);
         Some(key.finish())
     }
 

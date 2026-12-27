@@ -4514,8 +4514,7 @@ fn main() -> Int { 0 }
             functions: FunctionSet::All,
         },
     );
-    let clang = super::resolve_clang_binary().expect("clang");
-    let toolchain = super::probe_toolchain(&clang).expect("version of clang");
+    let (clang, toolchain) = super::resolve_clang_binary().expect("clang");
     let dir = tempdir().expect("tempdir");
     let architecture = std::env::consts::ARCH;
     let targets = [

@@ -2727,8 +2727,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         );
     }
     let started = Instant::now();
-    let clang_bin = resolve_clang_binary()?;
-    let toolchain = probe_toolchain(&clang_bin)?;
+    let (clang_bin, toolchain) = resolve_clang_binary()?;
     ensure_supported_toolchain(&toolchain)?;
 
     fs::create_dir_all(work_dir)?;
@@ -3813,31 +3812,21 @@ fn probe_toolchain(clang_bin: &str) -> anyhow::Result<ToolchainInfo> {
     })
 }
 
-fn resolve_clang_binary() -> anyhow::Result<String> {
-    if let Ok(explicit) = std::env::var("AIC_CLANG") {
-        if !explicit.trim().is_empty() && probe_toolchain(&explicit).is_ok() {
-            return Ok(explicit);
-        }
-    }
-
-    if probe_toolchain("clang").is_ok() {
-        return Ok("clang".to_string());
-    }
-
+/// The `clang` for this build and its version.
+fn resolve_clang_binary() -> anyhow::Result<(String, ToolchainInfo)> {
+    let working = |path: String| probe_toolchain(&path).ok().map(|info| (path, info));
+    let explicit = std::env::var("AIC_CLANG").ok();
+    let explicit = explicit.filter(|path| !path.trim().is_empty());
+    let mut found = explicit.and_then(working);
+    found = found.or_else(|| working("clang".to_string()));
     if cfg!(target_os = "macos") {
-        if probe_toolchain("/usr/bin/clang").is_ok() {
-            return Ok("/usr/bin/clang".to_string());
-        }
-        if let Some(path) = resolve_xcrun_clang_path() {
-            if probe_toolchain(&path).is_ok() {
-                return Ok(path);
-            }
-        }
+        found = found
+            .or_else(|| working("/usr/bin/clang".to_string()))
+            .or_else(|| resolve_xcrun_clang_path().and_then(working));
     }
-
-    anyhow::bail!(
-        "failed to locate a working clang toolchain. Set AIC_CLANG to a valid clang binary"
-    );
+    found.context(
+        "failed to locate a working clang toolchain. Set AIC_CLANG to a valid clang binary",
+    )
 }
 
 fn resolve_xcrun_clang_path() -> Option<String> {
