@@ -730,7 +730,15 @@ fn runtime_compile_flags_include_the_thread_sanitizer() {
         ..RuntimeInstrumentationOptions::default()
     };
     let flags = runtime_compile_flags(options, false);
-    assert_eq!(flags, ["-fsanitize=thread", "-fno-omit-frame-pointer"]);
+    // The runtime itself leaves its allocator out of a build with a sanitizer.
+    assert_eq!(
+        flags,
+        [
+            "-DAIC_RT_SMALL_BLOCKS=1",
+            "-fsanitize=thread",
+            "-fno-omit-frame-pointer"
+        ]
+    );
 }
 
 #[test]
