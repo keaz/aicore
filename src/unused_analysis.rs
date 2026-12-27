@@ -1,52 +1,44 @@
-//! Warnings for imports, functions, effects, capabilities and variables that nothing uses.
-//! The variables are reported always, and the others with `--warn-unused`.
+//! Warnings for imports, functions, constants, types, effects, capabilities and variables that
+//! nothing uses. The variables are reported always, and the others with `--warn-unused`.
 //!
 //! The rule of the compiler (`crate::type_names`) says what a name stands for,
 //! and the type checker says which function a call reaches. In doubt, a name
 //! counts as used. The fix for an import removes it from the file, so the
 //! compiler has to accept the file without the import too.
 
+mod items;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use crate::ast::{self, decode_internal_const, decode_internal_type_alias};
 use crate::diagnostics::{attach_line_columns_with_source, Confidence, Diagnostic, SuggestedFix};
-use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::driver::{has_errors, FrontendOptions, FrontendOutput};
 use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
 use crate::lsp_names::{item_with_code_of, struct_let, written_functions, FunctionAt};
-use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
-use crate::package_loader::Sources;
-use crate::parser::{self, STRUCT_LET_TMP_PREFIX};
+use crate::parser::STRUCT_LET_TMP_PREFIX;
 use crate::span::Span;
-use crate::type_names::{dotted_path, Group, Modules, Names};
+use crate::type_names::{dotted_path, is_known_trait, is_std, Group, Modules, Names};
 
-const UNUSED_IMPORT_CODE: &str = "E6004";
-const UNUSED_FUNCTION_CODE: &str = "E6005";
+pub use items::PackageItems;
+
 const UNUSED_VARIABLE_CODE: &str = "E6006";
 const UNUSED_EFFECT_CODE: &str = "E2024";
 const UNUSED_CAPABILITY_CODE: &str = "E2030";
 
-/// The warnings for the entry file of a program, whose text is `source`. A
-/// program with errors has none, because an error can hide a use. `options` are
-/// the ones that `front` was made with.
+/// The warnings for one program, as `aic check --warn-unused` gives them for its entry file.
+/// `source` is the text of this file, and `options` are the ones that `front` was made with.
+/// A program with errors has no warnings, because an error can hide a use.
 pub fn analyze_unused_warnings(
     front: &FrontendOutput,
     options: FrontendOptions,
     source: &str,
 ) -> Vec<Diagnostic> {
-    let (written, _) = parser::parse(source, &front.file);
-    let Some(written) = written.filter(|_| !has_errors(&front.diagnostics)) else {
-        return Vec::new();
-    };
-    let modules = modules_of(front);
-    let uses = Uses::collect(front, &modules);
-    let mut diagnostics = unused_imports(front, options, &written, &uses, source);
-    diagnostics.extend(unused_functions(front, &uses));
-    diagnostics.extend(unused_effects(front, &uses));
-    diagnostics.extend(unused_capabilities(front, &uses, source));
-    diagnostics.extend(variables(front, &uses, source));
+    let mut items = PackageItems::default();
+    let of_entry = items.add(front, options, source);
+    let mut diagnostics = items.warnings();
+    diagnostics.extend(of_entry);
     diagnostics
 }
 
@@ -111,70 +103,6 @@ fn variables(front: &FrontendOutput, uses: &Uses, source: &str) -> Vec<Diagnosti
     diagnostics
 }
 
-fn unused_imports(
-    front: &FrontendOutput,
-    options: FrontendOptions,
-    written: &ast::Program,
-    uses: &Uses,
-    source: &str,
-) -> Vec<Diagnostic> {
-    let imports = written.imports.iter().filter_map(|import| {
-        let path = import.path.join(".");
-        let is_used = uses.modules.contains(&path) || !uses.names.has_module(&path);
-        let place = unused_import_fix_span(source, import.span)?;
-        (!is_used).then_some((path, import.span, place))
-    });
-    let mut unused: Vec<_> = imports.collect();
-    if !compiles_without(front, options, source, &unused) {
-        let candidates = std::mem::take(&mut unused);
-        for import in candidates {
-            unused.push(import);
-            if !compiles_without(front, options, source, &unused) {
-                unused.pop();
-            }
-        }
-    }
-    let warnings = unused.into_iter().map(|(path, span, place)| {
-        Diagnostic::warning(
-            UNUSED_IMPORT_CODE,
-            format!("unused import '{path}'"),
-            &front.file,
-            span,
-        )
-        .with_help("remove the import or use a symbol from that module")
-        .with_fix(SuggestedFix {
-            message: format!("remove unused import '{path}'"),
-            replacement: Some(String::new()),
-            start: Some(place.start),
-            end: Some(place.end),
-            confidence: Confidence::Certain,
-        })
-    });
-    warnings.collect()
-}
-
-/// Whether the program still has no errors without these imports. Syntax such as
-/// `[1, 2]`, `v[0]` or `1..3`, and the methods of the core traits, need an import
-/// that no name shows.
-fn compiles_without(
-    front: &FrontendOutput,
-    options: FrontendOptions,
-    source: &str,
-    imports: &[(String, Span, Span)],
-) -> bool {
-    if imports.is_empty() {
-        return true;
-    }
-    let mut text = source.to_string();
-    for (_, _, place) in imports.iter().rev() {
-        text.replace_range(place.start..place.end, "");
-    }
-    let file = Path::new(&front.file);
-    let sources = Sources::from([(canonical_machine_path_buf(file), text)]);
-    run_frontend_with_sources(file, options, &sources)
-        .is_ok_and(|front| !has_errors(&front.diagnostics))
-}
-
 fn is_main(item: &ast::Item) -> bool {
     matches!(item, ast::Item::Function(it) if it.name == "main")
 }
@@ -195,7 +123,10 @@ fn is_library(front: &FrontendOutput, uses: &Uses) -> bool {
 /// The effects of the entry file that no function of it has.
 fn unused_effects(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
     let is_library = is_library(front, uses);
-    let is_used = |index: usize| uses.of_items.values().any(|used| used.contains(&index));
+    let is_used = |index: usize| {
+        let mut used = uses.of_items.values();
+        used.any(|used| used.contains(&(index, None)))
+    };
     let mut diagnostics = Vec::new();
     for (index, item) in front.ast.items.iter().enumerate() {
         let ast::Item::Effect(def) = item else {
@@ -295,70 +226,6 @@ fn clause_without(source: &str, func: &ir::Function, unused: &[&String]) -> Opti
     })
 }
 
-fn unused_functions(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
-    let module = uses.names.module();
-    let own = front.ast.items.iter().enumerate();
-    let own: Vec<_> = own
-        .filter(|(index, _)| uses.names.module_of(*index) == module)
-        .collect();
-    let has_main = own.iter().any(|(_, item)| is_main(item));
-    let is_library = is_library(front, uses);
-    // Something else than this file can call a function with an attribute, for
-    // example `#[test]`, and the public functions of a library.
-    let is_root = |item: &ast::Item| match item {
-        ast::Item::Function(func) => {
-            is_internal_function(func)
-                || is_main(item)
-                || !func.attrs.is_empty()
-                || is_library && func.visibility != ast::Visibility::Private
-        }
-        _ => true,
-    };
-    let roots = own.iter().filter(|(_, item)| is_root(item));
-    let mut open: Vec<usize> = roots.map(|(index, _)| *index).collect();
-    let mut reached: BTreeSet<usize> = open.iter().copied().collect();
-    while let Some(index) = open.pop() {
-        for next in uses.of_items.get(&index).into_iter().flatten() {
-            if reached.insert(*next) {
-                open.push(*next);
-            }
-        }
-    }
-    let mut diagnostics = Vec::new();
-    for (index, item) in own {
-        let ast::Item::Function(func) = item else {
-            continue;
-        };
-        if reached.contains(&index) || func.is_extern || func.is_intrinsic {
-            continue;
-        }
-        let name = match &front.ast.module {
-            Some(_) => format!("{module}.{}", func.name),
-            None => func.name.clone(),
-        };
-        let (what, help) = match has_main {
-            true => (
-                "is unreachable from entrypoint",
-                "remove the function or invoke it from reachable code",
-            ),
-            false => (
-                "is never called",
-                "remove the function or invoke it from live code paths",
-            ),
-        };
-        diagnostics.push(
-            Diagnostic::warning(
-                UNUSED_FUNCTION_CODE,
-                format!("function '{name}' {what}"),
-                &front.file,
-                func.span,
-            )
-            .with_help(help),
-        );
-    }
-    diagnostics
-}
-
 /// The names in front of arguments, `f(name: value)`. A parameter with such a
 /// name cannot get another one without a change of the call.
 fn labels_of_arguments(front: &FrontendOutput, functions: &Functions) -> BTreeSet<String> {
@@ -373,43 +240,53 @@ fn labels_of_arguments(front: &FrontendOutput, functions: &Functions) -> BTreeSe
 
 type Functions = BTreeMap<ir::SymbolId, FunctionAt>;
 
-/// Visits the expressions of the program with the item that each one is in.
+/// An item of the program, or with a number the method of an `impl` without a trait.
+type Node = (usize, Option<usize>);
+
+/// Visits the expressions of the program with the place that each one is in.
 fn visit_calls(
     front: &FrontendOutput,
     functions: &Functions,
-    mut visit: impl FnMut(usize, &ir::Expr),
+    mut visit: impl FnMut(Node, &ir::Expr),
 ) {
     for (index, item) in front.ir.items.iter().enumerate() {
         for func in item.functions() {
             let Some(index) = item_with_code_of(front, functions, index, func) else {
                 continue;
             };
+            let at = functions.get(&func.symbol).filter(|at| at.item == index);
+            let at = (index, at.and_then(|at| at.method));
             let contracts = front.ir.own_clauses(func);
-            contracts.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(index, it)));
-            ownership::visit_block(&func.body, &mut |expr| visit(index, expr));
+            contracts.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(at, it)));
+            ownership::visit_block(&func.body, &mut |expr| visit(at, expr));
         }
         if let ir::Item::Struct(def) = item {
             let defaults = def.fields.iter().flat_map(|field| &field.default_value);
             let exprs = defaults.chain(&def.invariant);
-            exprs.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(index, it)));
+            exprs.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit((index, None), it)));
         }
     }
 }
 
-/// What the entry file uses.
+/// What the files of the program outside of `std` use.
 struct Uses<'a> {
     program: &'a ast::Program,
+    /// In the module of the entry file, after the uses are collected.
     names: Names<'a>,
     /// The enums with a variant of this name.
     variants: BTreeMap<&'a str, Vec<usize>>,
-    /// The modules that declare something the file uses.
-    modules: BTreeSet<String>,
+    /// The methods of each `impl` and of each trait by name: the item, the number of the
+    /// method there, and the type of the `impl`.
+    methods: BTreeMap<&'a str, Vec<((usize, usize), Vec<usize>)>>,
+    /// For each module, the modules that declare something it uses.
+    modules: BTreeMap<String, BTreeSet<String>>,
+    /// The modules with an `impl` for a type of another one.
+    with_impls: BTreeSet<String>,
     /// Where the functions that a call can name are written.
     functions: Functions,
-    /// The items that each item of the file uses.
-    of_items: BTreeMap<usize, BTreeSet<usize>>,
-    /// The item of the use.
-    item: usize,
+    of_items: BTreeMap<Node, BTreeSet<Node>>,
+    /// The place of the use.
+    at: Node,
 }
 
 impl<'a> Uses<'a> {
@@ -423,30 +300,44 @@ impl<'a> Uses<'a> {
                 }
             }
         }
-        let mut names = Names::collect(program, modules);
-        names.enter_entry();
-        let entry = names.module().to_string();
         let mut uses = Uses {
             program,
-            names,
+            names: Names::collect(program, modules),
             variants,
-            modules: BTreeSet::new(),
+            methods: BTreeMap::new(),
+            modules: BTreeMap::new(),
+            with_impls: BTreeSet::new(),
             functions: BTreeMap::new(),
             of_items: BTreeMap::new(),
-            item: 0,
+            at: (0, None),
         };
-        for (index, item) in program.items.iter().enumerate() {
-            if uses.names.module_of(index) == entry {
-                uses.item = index;
-                uses.visit_item(item);
-            } else if let ast::Item::Impl(def) = item {
-                uses.implementation(index, def);
-            }
-        }
-        // Methods, and calls that the compiler adds.
         let modules_of_items: Vec<_> = (0..program.items.len())
             .map(|index| uses.names.module_of(index))
             .collect();
+        for (index, item) in program.items.iter().enumerate() {
+            let types = match item {
+                ast::Item::Impl(def) => {
+                    uses.implementation(index, def);
+                    uses.types_of_impl(index, def)
+                }
+                ast::Item::Trait(_) => Vec::new(),
+                _ => continue,
+            };
+            if !is_std(&modules_of_items[index]) {
+                for (method, func) in item.functions().iter().enumerate() {
+                    let found = ((index, method), types.clone());
+                    uses.methods.entry(&func.name).or_default().push(found);
+                }
+            }
+        }
+        for (index, item) in program.items.iter().enumerate() {
+            if !is_std(&modules_of_items[index]) {
+                uses.names.enter(modules_of_items[index].clone());
+                uses.at = (index, None);
+                uses.visit_item(item);
+            }
+        }
+        // Methods, and calls that the compiler adds.
         let functions = written_functions(front, &modules_of_items);
         // The methods that an `impl` takes from its trait.
         let inherited: BTreeMap<_, _> = (front.ir.items.iter().enumerate())
@@ -454,37 +345,110 @@ impl<'a> Uses<'a> {
             .filter(|(_, func)| func.default_method == ir::DefaultMethod::Inherited)
             .map(|(index, func)| (func.symbol, index))
             .collect();
-        visit_calls(front, &functions, |index, expr| {
-            let ir::ExprKind::Call { symbol, .. } = &expr.kind else {
+        visit_calls(front, &functions, |(item, method), expr| {
+            let ir::ExprKind::Call { callee, symbol, .. } = &expr.kind else {
                 return;
             };
+            if is_std(&modules_of_items[item]) {
+                return;
+            }
+            uses.names.enter(modules_of_items[item].clone());
+            uses.at = uses.node(item, method);
             let symbol = symbol.or_else(|| front.typecheck.call_symbols.get(&expr.node).copied());
-            let Some(symbol) = symbol.filter(|_| modules_of_items[index] == entry) else {
+            let Some(symbol) = symbol else {
+                if let ir::ExprKind::FieldAccess { field, .. } = &callee.kind {
+                    uses.method(field, &[]);
+                }
                 return;
             };
-            uses.item = index;
-            let written = functions.get(&symbol).map(|at| at.item);
-            for item in written.into_iter().chain(inherited.get(&symbol).copied()) {
-                uses.function(item);
+            if let Some(at) = functions.get(&symbol) {
+                uses.function(at.item, at.method);
+            }
+            if let Some(item) = inherited.get(&symbol) {
+                uses.function(*item, None);
             }
         });
         uses.functions = functions;
+        uses.names.enter_entry();
         uses
     }
 
+    /// The place of a function. The methods of a trait, and those of an `impl` of one, count
+    /// as one.
+    fn node(&self, item: usize, method: Option<usize>) -> Node {
+        let is_inherent =
+            matches!(&self.program.items[item], ast::Item::Impl(def) if def.is_inherent);
+        (item, method.filter(|_| is_inherent))
+    }
+
     fn mark(&mut self, item: usize) {
-        self.modules.insert(self.names.module_of(item));
-        self.of_items.entry(self.item).or_default().insert(item);
+        self.mark_node((item, None));
+    }
+
+    fn mark_node(&mut self, node: Node) {
+        let of_module = self.names.module().to_string();
+        let module = self.names.module_of(node.0);
+        self.modules.entry(of_module).or_default().insert(module);
+        self.of_items.entry(self.at).or_default().insert(node);
     }
 
     /// A function or a method in `item`. The call of a method needs its trait.
-    fn function(&mut self, item: usize) {
-        self.mark(item);
+    fn function(&mut self, item: usize, method: Option<usize>) {
+        self.mark_node(self.node(item, method));
         if let ast::Item::Impl(def) = &self.program.items[item] {
             for item in self.found_from(item, &def.trait_name, Group::Traits) {
                 self.mark(item);
             }
         }
+    }
+
+    /// The method `name` of one of the types `owners`, or of any type when none of these
+    /// has it.
+    fn method(&mut self, name: &str, owners: &[usize]) {
+        let named = self.methods.get(name).cloned().unwrap_or_default();
+        let is_of_owner = |types: &[usize]| types.iter().any(|it| owners.contains(it));
+        let has_owner = named.iter().any(|(_, types)| is_of_owner(types));
+        for ((item, method), types) in named {
+            if !has_owner || is_of_owner(&types) {
+                self.function(item, Some(method));
+            }
+        }
+    }
+
+    /// The type of the `impl` in `item`. None for a type of the language and for `impl[T]`.
+    fn types_of_impl(&mut self, item: usize, def: &ast::ImplDef) -> Vec<usize> {
+        if def.is_inherent {
+            return self.found_from(item, &def.trait_name, Group::Types);
+        }
+        let head = def.target.as_ref().or(def.trait_args.first());
+        match head.map(|ty| &ty.kind) {
+            Some(ast::TypeKind::Named { name, .. })
+                if !def.generics.iter().any(|it| it.name == *name) =>
+            {
+                self.found_from(item, name, Group::Types)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The trait and the type that have to be used for an `impl` of a trait to matter, without
+    /// those of `std` and of the language.
+    fn needs_of_impl(&mut self, item: usize, def: &ast::ImplDef) -> Vec<Node> {
+        let mut found = vec![self.types_of_impl(item, def)];
+        // The compiler itself calls the methods of these traits.
+        if !is_known_trait(&def.trait_name) {
+            found.push(self.found_from(item, &def.trait_name, Group::Traits));
+        }
+        let needs = found.into_iter().filter_map(|found| match found[..] {
+            [one] if !is_std(&self.names.module_of(one)) => Some(one),
+            _ => None,
+        });
+        // The type behind an alias can be used without the alias.
+        let is_alias = |item: &usize| matches!(self.program.items[*item], ast::Item::Function(_));
+        needs
+            .filter(|item| !is_alias(item))
+            .map(|item| (item, None))
+            .collect()
     }
 
     fn found(&self, path: &str, group: Group) -> Vec<usize> {
@@ -515,14 +479,16 @@ impl<'a> Uses<'a> {
         for head in heads {
             let found = self.found_from(item, head, Group::Types);
             if found.iter().any(|it| self.names.module_of(*it) != module) {
-                self.modules.insert(module.clone());
+                self.with_impls.insert(module.clone());
             }
         }
     }
 
     fn visit_name(&mut self, path: &str, group: Group) {
         if let Some((module, _)) = path.rsplit_once('.') {
-            self.modules.extend(self.names.modules_named(module));
+            let named = self.names.modules_named(module);
+            let of_module = self.names.module().to_string();
+            self.modules.entry(of_module).or_default().extend(named);
         }
         for item in self.found(path, group) {
             self.mark(item);
@@ -538,9 +504,11 @@ impl<'a> Uses<'a> {
 
     /// A function, a constant, a constructor or `Owner::member`.
     fn visit_value(&mut self, path: &str) {
-        if let Some((owner, _)) = path.split_once("::") {
+        if let Some((owner, member)) = path.split_once("::") {
             self.visit_name(owner, Group::Types);
-            return self.visit_name(owner, Group::Traits);
+            self.visit_name(owner, Group::Traits);
+            let owners = self.found(owner, Group::Types);
+            return self.method(member, &owners);
         }
         self.visit_name(path, Group::Values);
         self.visit_name(path, Group::Types);
@@ -551,6 +519,7 @@ impl<'a> Uses<'a> {
         match item {
             ast::Item::Function(func) => self.visit_function(func),
             ast::Item::Struct(def) => {
+                self.visit_attributes(&def.attrs);
                 self.visit_generics(&def.generics);
                 for field in &def.fields {
                     self.visit_type_expr(&field.ty);
@@ -562,6 +531,7 @@ impl<'a> Uses<'a> {
                 def.invariant.iter().for_each(|it| self.visit_expr(it));
             }
             ast::Item::Enum(def) => {
+                self.visit_attributes(&def.attrs);
                 self.visit_generics(&def.generics);
                 for variant in &def.variants {
                     variant
@@ -587,13 +557,33 @@ impl<'a> Uses<'a> {
                 let types = def.trait_args.iter().chain(&def.target);
                 types.for_each(|ty| self.visit_type_expr(ty));
                 self.visit_associated_types(&def.types);
-                def.methods.iter().for_each(|it| self.visit_function(it));
+                let item = self.at.0;
+                for (method, func) in def.methods.iter().enumerate() {
+                    self.at = self.node(item, Some(method));
+                    self.visit_function(func);
+                    if self.at.1.is_some() {
+                        self.mark(item);
+                    }
+                }
             }
             ast::Item::Effect(_) => {}
         }
     }
 
+    /// The names in `#[attribute(name)]`.
+    fn visit_attributes(&mut self, attrs: &[ast::Attribute]) {
+        for arg in attrs.iter().flat_map(|attr| &attr.args) {
+            let (ast::AttributeArg::Positional(value) | ast::AttributeArg::Named { value, .. }) =
+                arg;
+            if let ast::AttributeValueKind::Ident(name) = &value.kind {
+                self.visit_value(name);
+                self.visit_name(name, Group::Traits);
+            }
+        }
+    }
+
     fn visit_function(&mut self, func: &ast::Function) {
+        self.visit_attributes(&func.attrs);
         self.visit_generics(&func.generics);
         let types = func.params.iter().map(|it| &it.ty).chain([&func.ret_type]);
         types.for_each(|ty| self.visit_type_expr(ty));
@@ -1293,10 +1283,9 @@ mod tests {
             .collect();
         assert!(errors.is_empty(), "{errors:#?}");
         let source = fs::read_to_string(&front.file).expect("source");
-        let found = analyze_unused_warnings(&front, FrontendOptions::default(), &source);
-        for diagnostic in &found {
-            assert!(diagnostic.spans.iter().all(|span| span.file == front.file));
-        }
+        let mut found = analyze_unused_warnings(&front, FrontendOptions::default(), &source);
+        // `tests/unused_items_tests.rs` has the tests for the other files.
+        found.retain(|it| it.spans.iter().all(|span| span.file == front.file));
         found
     }
 
@@ -1367,7 +1356,13 @@ mod tests {
         let messages = analyze_files(&[("main.aic", source)]).into_iter();
         let mut messages: Vec<_> = messages.map(|it| it.message).collect();
         messages.sort();
-        assert_eq!(messages, ["unused variable 'gone'"]);
+        assert_eq!(
+            messages,
+            [
+                "trait 'demo.main.Shape' is not used in reachable code",
+                "unused variable 'gone'"
+            ]
+        );
     }
 
     #[test]
@@ -1392,7 +1387,8 @@ mod tests {
                  trait Half[T] {{ fn half(self: T) -> Int {{ helper() }} }}\n\
                  fn helper() -> Int {{ 1 }}\n\
                  fn dead() -> Int {{ 2 }}\n\
-                 fn main() -> Int {{ kinds.room().size() }}\n"
+                 impl Half[Room] {{ }}\n\
+                 fn main() -> Int {{ kinds.room().size() + kinds.room().half() }}\n"
             );
             let dead = match module {
                 "" => "function dead",

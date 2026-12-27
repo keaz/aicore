@@ -1,0 +1,11 @@
+module unused_items.main;
+
+import std.io;
+import unused_items.prices;
+
+// `aic check examples/e7/unused_items --warn-unused` names the five things in the files of this
+// package that nothing uses. All of them are in `src/prices.aic`.
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(prices.with_tax(200));
+    0
+}

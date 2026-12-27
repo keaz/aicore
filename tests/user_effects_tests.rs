@@ -429,6 +429,7 @@ fn unused_effects_and_imports_that_only_an_effect_needs() {
     assert_eq!(
         warnings(main),
         [
+            "E6005 function 'app.storage.orders' is unreachable from entrypoint",
             "E2024 no function has the effect 'cache'",
             "E2024 no function has the effect 'log'",
         ]

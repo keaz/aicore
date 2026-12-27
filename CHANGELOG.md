@@ -52,6 +52,7 @@ This file has a section for each release. The newest is at the top. Each section
 - A declaration of a C function can have `requires` and `ensures` clauses. The program checks them before and after each call of the C code, and the proofs of the caller use `ensures` ([rules](docs/reference/contracts.md#contracts-of-c-functions)).
 - `aic synthesize` writes tests for a contract that compares parameters with each other, such as `k <= n`, and names each part of a clause that has no test ([rules](docs/cli-contract.md#aic-synthesize-output-modes)).
 - `aic patch` refuses a patch for each error that `aic check` would have afterwards, also for a function that breaks its own `ensures`, an open place in a package with `panic = "deny"`, and a file that the main program does not use. The message has the place of the error ([rules](docs/agent-tooling/patch-authoring.md#the-check-of-a-patch)).
+- `aic check --warn-unused` looks at all modules of a package, and also names unused methods, constants and types ([what counts as used](docs/examples/unused-warnings-workflow.md#what-counts-as-used)).
 
 ### Changes that break older programs
 

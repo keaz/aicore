@@ -219,6 +219,7 @@ STD_AND_CLI_TESTS := \
 	impact_tests \
 	internal_names_tests \
 	skeleton_tests \
+	unused_items_tests \
 	map_backend_expansion_tests \
 	metrics_tests \
 	semantic_diff_cli_tests \

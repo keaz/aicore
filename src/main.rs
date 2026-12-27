@@ -97,6 +97,7 @@ use aicore::testgen;
 use aicore::toolchain::install_std;
 use aicore::trust;
 use aicore::type_names::shown_string;
+use aicore::unused_analysis::PackageItems;
 use aicore::work_dir::WorkDir;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -5727,7 +5728,12 @@ fn fingerprint_of(input: &Path, offline: bool, has_errors: bool) -> anyhow::Resu
 }
 
 fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<CheckData> {
-    let mut data = collect_check_data_unpositioned(input, options)?;
+    let mut unused = options.warn_unused.then(PackageItems::default);
+    let mut data = collect_check_data_unpositioned(input, options, &mut unused)?;
+    if let Some(unused) = unused {
+        data.diagnostics.extend(unused.warnings());
+        sort_diagnostics(&mut data.diagnostics);
+    }
     aicore::diagnostics::dedup_diagnostics(&mut data.diagnostics);
     aicore::diagnostics::attach_line_columns(&mut data.diagnostics);
     if let Some(trials) = &mut data.trials {
@@ -5741,6 +5747,7 @@ fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<Che
 fn collect_check_data_unpositioned(
     input: &Path,
     options: CheckOptions,
+    unused: &mut Option<PackageItems>,
 ) -> anyhow::Result<CheckData> {
     let frontend = FrontendOptions {
         offline: options.offline,
@@ -5751,7 +5758,9 @@ fn collect_check_data_unpositioned(
         let front = run_frontend_with_options(file, frontend)?;
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();
-        let new = finalize_frontend_output(front, frontend, options, trials, &mut reported)?;
+        let unused = unused.as_mut();
+        let new =
+            finalize_frontend_output(front, frontend, options, trials, &mut reported, unused)?;
         all.add(new);
         Ok(files)
     };
@@ -5776,6 +5785,7 @@ fn finalize_frontend_output(
     options: CheckOptions,
     trials: &[Trial],
     reported: &mut checks::Reported,
+    unused: Option<&mut PackageItems>,
 ) -> anyhow::Result<CheckData> {
     let steps = Steps {
         panics: !options.is_report(),
@@ -5786,13 +5796,11 @@ fn finalize_frontend_output(
         solver: options.solver.then_some(frontend),
     };
     let trials = complete_check(&mut front, steps, &ON_DISK, |front| {
-        if !options.warn_unused {
+        let Some(unused) = unused else {
             return aicore::unused_analysis::unused_variables(front);
-        }
+        };
         let source = fs::read_to_string(&front.file);
-        let warnings = source.map(|source| {
-            aicore::unused_analysis::analyze_unused_warnings(front, frontend, &source)
-        });
+        let warnings = source.map(|source| unused.add(front, frontend, &source));
         warnings.unwrap_or_default()
     })?;
     let shares =

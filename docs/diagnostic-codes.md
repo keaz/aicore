@@ -299,7 +299,7 @@ Recent core-language additions:
 - `E5041`: the sandbox policy of `aic run` denies something, and the program has C code, which the runtime cannot stop.
 - `E6003`: typed hole (`_`) warning with inferred type/context.
 - `E6004`: unused import warning with safe remove-import autofix.
-- `E6005`: unreachable/unused function warning.
+- `E6005`: warning for a function, a method, a constant or a type that no code can reach.
 - `E6006`: unused variable warning with safe underscore-prefix autofix; reported without a flag.
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
@@ -465,7 +465,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1395` | Two fields have one name in written data. | Give one of them another name with `#[name("..")]`. |
 | `E1396` | `#[name(..)]` has wrong arguments, or it is there twice. | Write one text: `#[name("userId")]`. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
-| `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
+| `E6005` | Function, method, constant or type is unreachable from entrypoint or otherwise unused. | Remove it, or use it in code that can run. |
 | `E6006` | Nothing reads or assigns a variable, a parameter or a name in a pattern. | Prefix with `_` to mark intentional non-use, or remove the binding. |
 | `E6007` | Historical compatibility code for the retired Windows net/TLS build guard. Current builds should not emit it after Windows parity landed. | If it appears, you are likely using stale tooling or stale generated artifacts; rebuild with the current compiler/runtime. |
 | `E6008` | The result of a call that does nothing else is not used. | Keep the new value (`v = vec.push(v, x);`), or write `let _ = f(x);`. |

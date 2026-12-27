@@ -1,0 +1,9 @@
+module unused_items.prices_test;
+
+import unused_items.prices;
+
+#[test]
+fn a_price_of_zero_is_free() -> () {
+    assert(prices.is_free(0));
+    assert(!prices.is_free(prices.with_tax(1)));
+}

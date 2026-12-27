@@ -306,7 +306,8 @@
         "src/typecheck/unknown_names.rs",
         "src/typecheck/unused_results.rs",
         "src/unstable.rs",
-        "src/unused_analysis.rs"
+        "src/unused_analysis.rs",
+        "src/unused_analysis/items.rs"
       ],
       "removal_allowed": false,
       "replacement_owner": "compiler/aic/libs/{source,diagnostics,syntax,lexer,parser,ast,ir,frontend,semantics,typecheck}",

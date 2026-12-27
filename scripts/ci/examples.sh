@@ -189,6 +189,7 @@ check_pass=(
   "examples/e7/agent_commands"
   "examples/e7/patch_protocol"
   "examples/e7/spec_first"
+  "examples/e7/unused_items"
   "examples/vscode/snippets_showcase.aic"
   "examples/vscode/inlay_hints_demo.aic"
   "examples/vscode/semantic_highlighting_showcase.aic"
@@ -1619,6 +1620,7 @@ fi
     expect_run_value "examples/e7/agent_commands" "42"
     expect_run_value "examples/e7/patch_protocol" "42"
     expect_run_value "examples/e7/spec_first" "70"
+    expect_run_value "examples/e7/unused_items" "220"
     expect_run_value "examples/vscode/snippets_showcase.aic" "42"
     expect_run_value "examples/vscode/inlay_hints_demo.aic" "42"
     expect_run_value "examples/vscode/semantic_highlighting_showcase.aic" "42"
@@ -1985,6 +1987,11 @@ PY
     "${AIC[@]}" test "$spec_project" --json >"$ARTIFACT_DIR/spec_first_test_report.json"
     grep -q '"passed": 5' "$ARTIFACT_DIR/spec_first_test_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/spec_first_test_report.json"
+
+    # The warnings are about the module that `main.aic` imports.
+    "${AIC[@]}" check "examples/e7/unused_items" --warn-unused >"$ARTIFACT_DIR/unused_items.txt"
+    [[ "$(grep -c '^warning' "$ARTIFACT_DIR/unused_items.txt")" == 5 ]]
+    grep -q "constant 'unused_items.prices.REDUCED_PERCENT' is not used in reachable code" "$ARTIFACT_DIR/unused_items.txt"
 
     "${AIC[@]}" test "examples/e7/test_framework" --json >"$ARTIFACT_DIR/test_framework_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/test_framework_report.json" >/dev/null

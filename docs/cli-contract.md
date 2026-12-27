@@ -1255,7 +1255,12 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 - text (default)
 - `--json` (conforms to `docs/diagnostics.schema.json`)
 - `--sarif` (SARIF 2.1.0 structure)
-- `--warn-unused` (opt-in warnings for unused imports, unreachable/unused functions, effects that no function has and `capabilities` clauses that are too large, in the entry file; see `docs/examples/unused-warnings-workflow.md`). Unused variables of the entry file (`E6006`) are a warning without the flag.
+- `--warn-unused` (opt-in, see [the workflow](examples/unused-warnings-workflow.md)):
+  - For all modules of the package: unused imports (`E6004`), and functions, methods, constants and types that no code can reach (`E6005`). For a file, these are the modules of its program. For a directory, these are all files under `src`. Each item has one warning.
+  - With a `main` function in the package, a `pub` item that the program cannot reach has a warning too. Without one, a `pub` item, a constant and a type alias count as used, because another package can use them.
+  - What a test, another program of the package or another package of the workspace uses has no warning. Other packages and `std` have none.
+  - For the entry file: effects that no function has (`E2024`), and `capabilities` clauses that are too large (`E2030`).
+  - Unused variables of the entry file (`E6006`) are a warning without the flag.
 - `aic check --show-holes` emits typed-hole inference JSON:
   - `{"holes":[{"line":<line>,"inferred":"<type>","context":"..."}]}`
 

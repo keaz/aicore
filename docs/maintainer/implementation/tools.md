@@ -137,7 +137,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 
 - Runnable modes hold single-file programs (one line, `|` written as `\|`):
   - `check`: `aic check` reports the code for the trigger. This includes `E6006`, which `unused_analysis::unused_variables` adds after the front end in `aic check`, `aic diag`, the daemon and the language server.
-  - `warn-unused`: only `aic check --warn-unused` reports it (unused-analysis warnings). `src/unused_analysis.rs` finds the uses through `src/type_names.rs` and the calls that the checker resolved, and an import is reported only when the program compiles without it.
+  - `warn-unused`: only `aic check --warn-unused` reports it (unused-analysis warnings). `src/unused_analysis.rs` finds the uses through `src/type_names.rs` and the calls that the checker resolved, and an import is reported only when the program and the file compile without it. `src/unused_analysis/items.rs` has the warnings for the imports and items of a package (CALC-T22, #637): `PackageItems::add` takes each checked program and joins their uses by file and place, and `warnings` goes from the roots (`main`, functions with an attribute, what a library offers) through these uses. An `impl` of a trait counts when its type and its trait are reached; `Drop`, `Send` and `Sync` are always. The names in files outside of the checked programs are roots too. Tests: `tests/unused_items_tests.rs`. Example: `examples/e7/unused_items`.
   - `build`: the trigger passes the checker and code generation reports the code.
   - The fix must not report the code and must have no error diagnostics at all.
 - Described modes are not run; their trigger/fix cells say how the code is produced and resolved:
