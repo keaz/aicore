@@ -8093,8 +8093,20 @@ impl<'a> Checker<'a> {
                     && !self.own_variant_hides_structs(&name)
                 {
                     let strukt = self.struct_meant_by(&name, callee.span);
-                    if let Some(shape) = self.visible_struct_info(&strukt).map(|info| info.shape) {
+                    if let Some(info) = self.visible_struct_info(&strukt) {
+                        let (shape, generics) = (info.shape, info.generics.clone());
                         if shape != crate::ast::StructShape::Named {
+                            let shown = crate::type_names::written(&strukt);
+                            let known = self.explicit_type_args(expr, &generics, &shown);
+                            let types = generics.iter().filter_map(|it| known.get(it));
+                            let types: Vec<_> = types.cloned().collect();
+                            // `Wrap::[Int](value)` says the type of the value.
+                            let written_ty = (!types.is_empty())
+                                .then(|| format!("{strukt}[{}]", types.join(", ")));
+                            let expected_ty = written_ty.as_deref().or(expected_ty);
+                            if let Some(ty) = written_ty.as_ref() {
+                                self.expr_type_hints.insert(expr.node, ty.clone());
+                            }
                             return self.check_tuple_struct_ctor(
                                 expr,
                                 &strukt,

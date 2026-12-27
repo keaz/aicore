@@ -225,6 +225,56 @@ fn a_newtype_needs_a_name_a_type_and_a_semicolon() {
     assert!(errors[0].help[0].contains("`Box[Rec]`"), "{errors:#?}");
 }
 
+/// The type arguments in `Wrap::[Int](value)` were ignored (defect 214).
+#[test]
+fn written_type_arguments_say_the_type_of_a_tuple_struct() {
+    let types = "import std.io;\nstruct Wrap[T](T);\nnewtype Tag[T] = Int;\nstruct Port(Int);\n";
+    let main = "fn main() -> Int effects { io } capabilities { io } {\n";
+    let body = r#"
+    let small: UInt8 = 4;
+    let a = Wrap::[Int](small);
+    let b: Wrap[Int] = a;
+    let c = Wrap::[Option[Int]](None());
+    let d = Tag::[String](5);
+    let e: Tag[String] = d;
+    println_int(b.0 + c.0.unwrap_or(3) + e.0);
+    0
+}
+"#;
+    assert_lines(&format!("{types}{main}{body}"), &["12"]);
+    let body = r#"
+    let a = Wrap::[Int]("x");
+    let b = Wrap::[Int, Int](1);
+    let c = Port::[Int](3);
+    let d: Wrap[String] = Wrap::[Int](1);
+    0
+}
+"#;
+    let expected = [
+        (
+            "E1226",
+            "\"x\");",
+            "field 'Wrap.0' expects 'Int', found 'String'",
+        ),
+        (
+            "E1312",
+            "Wrap::[Int, Int]",
+            "'Wrap' takes 1 type argument(s), found 2",
+        ),
+        (
+            "E1312",
+            "Port::[Int]",
+            "'Port' takes 0 type argument(s), found 1",
+        ),
+        (
+            "E1204",
+            "let d",
+            "expected type 'Wrap[String]', found 'Wrap[Int]'",
+        ),
+    ];
+    assert_errors_of(&[("main", &format!("{types}{main}{body}"))], &expected);
+}
+
 #[test]
 fn a_let_takes_tuple_structs_apart() {
     assert_lines(
