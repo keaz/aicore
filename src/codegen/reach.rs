@@ -9,6 +9,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// before a global that C code reads.
 pub(super) const EXPORTED: &str = "; exported";
 
+/// The line before each other function that the generator made for a function or closure
+/// of the source, and not as a helper.
+const OF_SOURCE_LINE: &str = "; of the source\n";
+
 /// The names that the functions and globals of a module use.
 #[derive(Default)]
 struct Uses<'ir> {
@@ -94,6 +98,9 @@ pub(super) fn only_reached(llvm_ir: &str) -> String {
     for line in llvm_ir.split_inclusive('\n') {
         if line.starts_with("define ") {
             is_in_unused = !is_reached(line);
+            if is_in_unused && text.ends_with(OF_SOURCE_LINE) {
+                text.truncate(text.len() - OF_SOURCE_LINE.len());
+            }
         }
         if !is_in_unused && (!line.starts_with('@') || is_reached(line)) {
             text.push_str(line);
@@ -114,12 +121,34 @@ pub(super) fn push_with_linkage(lines: &[String], text: &mut String) {
             !has_linkage && !is_visible && names_in(rest).next() != Some("main")
         });
         match definition {
-            Some(rest) => text.extend(["define internal ", rest]),
+            Some(rest) => text.extend([OF_SOURCE_LINE, "define internal ", rest]),
             None => text.push_str(line),
         }
         text.push('\n');
         is_visible = line == EXPORTED;
     }
+}
+
+/// Lets `clang` optimize the module, but not across the calls between functions of the
+/// source. So a stack trace has a line for each of them. Helpers still go into their
+/// callers. A `musttail` call stays one.
+pub(super) fn keep_calls(llvm_ir: &str) -> String {
+    const ATTRIBUTES: &str = r#" noinline "disable-tail-calls"="true""#;
+    let mut text = String::with_capacity(llvm_ir.len() + llvm_ir.len() / 32);
+    let mut is_of_source = false;
+    for line in llvm_ir.split_inclusive('\n') {
+        if !line.starts_with("define ") {
+            is_of_source = line == OF_SOURCE_LINE || line.trim_end() == EXPORTED;
+            text.push_str(line);
+            continue;
+        }
+        let end = line.find(" personality ").or_else(|| line.rfind(" {"));
+        match end.filter(|_| is_of_source) {
+            Some(end) => text.extend([&line[..end], ATTRIBUTES, &line[end..]]),
+            None => text.push_str(line),
+        }
+    }
+    text
 }
 
 /// The names of functions and globals in a text, without the `@`. The text of a
@@ -152,7 +181,7 @@ pub(super) fn names_in(line: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_user_of, names_in, only_reached, push_with_linkage};
+    use super::{first_user_of, keep_calls, names_in, only_reached, push_with_linkage};
 
     #[test]
     fn names_are_not_taken_from_the_text_of_constants() {
@@ -217,6 +246,13 @@ define void @other() {
         // A declaration is no code.
         assert!(kept.contains("declare void @wanted()"));
 
+        // The mark of a function that goes away does not stay for the next one.
+        let marked = text.replace("define void", "; of the source\ndefine void");
+        assert_eq!(
+            only_reached(&marked).matches("; of the source\n").count(),
+            1
+        );
+
         let marked = MODULE.replace("define void @other", "; exported\ndefine void @other");
         let kept = only_reached(&marked);
         assert!(kept.contains("define void @other()") && !kept.contains("@entry"));
@@ -240,6 +276,11 @@ define void @other() {
         ];
         let mut text = String::new();
         push_with_linkage(&lines.map(str::to_string), &mut text);
+        // The two functions of the source stay functions of their own at each level.
+        let kept = keep_calls(&text);
+        let kept = kept.lines().filter(|line| line.contains(" noinline "));
+        let kept = kept.map(|line| names_in(line).next().expect("a name"));
+        assert_eq!(kept.collect::<Vec<_>>(), ["helper", "api"]);
         let defined = text.lines().filter(|line| line.starts_with("define "));
         assert_eq!(
             defined.collect::<Vec<_>>(),

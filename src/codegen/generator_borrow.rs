@@ -297,6 +297,7 @@ impl<'a> Generator<'a> {
         let slot = self.alloc_binding_slot(&value.ty, fctx);
         self.store_in_slot(&value, &slot, fctx);
         self.bind_owned_slot(name, value.ty, slot, fctx);
+        self.note_variable(name, None, fctx);
     }
 
     /// Puts `value` into a block in the frame, for a closure that ends before
@@ -308,7 +309,8 @@ impl<'a> Generator<'a> {
             ("ops", LType::Int),
             ("value", value.ty.clone()),
         ];
-        let block_ty = LType::Struct(StructLayoutType {
+        let block_ty = LType::from(StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: "__BorrowedBox".to_string(),
             fields: fields
@@ -798,7 +800,8 @@ impl<'a> Generator<'a> {
         let option =
             self.element_option(&option_ty, element, &has_value, owners.clone(), span, fctx)?;
         // Only the item: the view itself went on to the next element.
-        let step_ty = LType::Struct(StructLayoutType {
+        let step_ty = LType::from(StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: VEC_LOOP_STEP.to_string(),
             fields: vec![StructFieldType {

@@ -160,6 +160,10 @@ pub struct Program {
     /// contracts become checks at run time; not part of the serialized IR.
     #[serde(skip)]
     pub measured_calls: BTreeMap<NodeId, String>,
+    /// The proofs that the program checks when it runs. Only for the tests of the compiler;
+    /// not part of the serialized IR.
+    #[serde(skip)]
+    pub checked_proofs: Option<Box<crate::contracts::checked_proofs::CheckedProofs>>,
     /// The function with the contract of each trait method that has one (see
     /// `ir_builder::default_methods`). Not part of the serialized IR.
     #[serde(skip)]
@@ -313,6 +317,15 @@ impl Item {
             Item::Trait(def) => &def.methods,
             Item::Impl(def) => &def.methods,
             Item::Struct(_) | Item::Enum(_) | Item::Effect(_) => &[],
+        }
+    }
+
+    /// The function, or the methods of an `impl`. In a loaded program no method of a trait
+    /// has code: a default body is in a function of its own (see [`DefaultMethod`]).
+    pub(crate) fn functions_with_code(&self) -> &[Function] {
+        match self {
+            Item::Trait(_) => &[],
+            _ => self.functions(),
         }
     }
 

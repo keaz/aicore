@@ -467,6 +467,8 @@ fn result_type(line: &str) -> Option<String> {
 
 /// The type of part `index` of a value of type `ty`.
 fn part_type(ty: &str, index: usize) -> Option<String> {
+    let in_full = super::type_names::text_of(ty);
+    let ty = in_full.as_deref().unwrap_or(ty);
     if let Some(fields) = ty.strip_prefix('{').and_then(|ty| ty.strip_suffix('}')) {
         return Some(split_parts(fields.trim()).get(index)?.to_string());
     }

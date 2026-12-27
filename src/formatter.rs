@@ -1729,7 +1729,11 @@ impl<'a> Printer<'a> {
         let base = repr.split('[').next().unwrap_or("");
         if let Some(payload) = self.payload_structs.get(base) {
             let fields = payload.fields.iter().map(|field| {
-                let text = format!("{}: {}", field.name, self.display_type(&field.ty));
+                let attrs = match field.attrs.is_empty() {
+                    true => String::new(),
+                    false => format_attributes_inline(&field.attrs, self.source.as_ref()),
+                };
+                let text = format!("{attrs}{}: {}", field.name, self.display_type(&field.ty));
                 ListItem::Text(text, Some(field.span))
             });
             return Payload {

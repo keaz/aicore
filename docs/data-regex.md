@@ -123,10 +123,10 @@ Notes:
 
 ### Versioning diagnostics
 
-`decode_with` emits stable `JsonError` values for common wire/schema drift:
+`decode_with` emits stable `JsonError` values for common wire/schema drift. Each has the path of the wrong part, such as `notes[2].title`:
 
 - `MissingField` when required struct fields or enum keys are absent.
-- `UnknownVariant` for a tag that names no variant. Its text names the variants.
+- `UnknownVariant` for a tag that names no variant. Its second text names the variants.
 - `InvalidType` for incompatible payload kinds, and for a tag that is a number without a variant.
 - `InvalidInput` for a struct whose `invariant` is false, for a key that is in an object twice, and for a value that is nested too deep.
 

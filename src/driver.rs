@@ -13,7 +13,8 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
+use crate::contracts::checked_proofs::CheckedProofs;
+use crate::contracts::{self, lower_with_proofs, verify_static_with_context};
 use crate::cost;
 use crate::diagnostics::{
     attach_line_columns, attach_positions, Diagnostic, DiagnosticError, Severity, SuggestedFix,
@@ -31,6 +32,7 @@ use crate::resolver::{self, Resolution};
 use crate::telemetry;
 use crate::type_names;
 use crate::typecheck::{self, TypecheckOutput};
+use crate::unstable;
 use crate::work_dir::WorkDir;
 
 pub struct FrontendOutput {
@@ -199,7 +201,10 @@ impl FrontendOutput {
     /// hands its arguments over: all of them in an object file or a library, and those
     /// that the C code in `link` names in an executable.
     pub fn lowered_for(&self, artifact: ArtifactKind, link: &LinkOptions) -> ir::Program {
-        self.lowered_with_code(artifact, link, BTreeSet::new())
+        // Only a program that runs can check the proofs.
+        let is_program = artifact == ArtifactKind::Exe;
+        let proofs = is_program.then(|| CheckedProofs::from_env(self)).flatten();
+        self.lowered_with(artifact, link, BTreeSet::new(), proofs)
     }
 
     /// Like `lowered_for`. The functions in `with_code` get code also when nothing calls
@@ -209,6 +214,16 @@ impl FrontendOutput {
         artifact: ArtifactKind,
         link: &LinkOptions,
         with_code: BTreeSet<ir::SymbolId>,
+    ) -> ir::Program {
+        self.lowered_with(artifact, link, with_code, None)
+    }
+
+    fn lowered_with(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+        with_code: BTreeSet<ir::SymbolId>,
+        proofs: Option<CheckedProofs>,
     ) -> ir::Program {
         let c_code = (artifact == ArtifactKind::Exe).then(|| CCode::of(link));
         let mut exported = BTreeSet::new();
@@ -226,7 +241,7 @@ impl FrontendOutput {
                 _ => {}
             }
         }
-        let mut lowered = lower_runtime_asserts(&self.ir);
+        let mut lowered = lower_with_proofs(&self.ir, proofs);
         (lowered.ownership.calls, lowered.ownership.borrows) =
             ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code);
         lowered.ownership.exported = exported;
@@ -353,6 +368,12 @@ fn run_frontend_with_tests(
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
     let mut front = run_frontend_passes(path, options, sources, tests)?;
+    if !has_errors(&front.diagnostics) {
+        let started = Instant::now();
+        front = unstable::check(front, sources);
+        sort_diagnostics(&mut front.diagnostics);
+        front.timings.typecheck_ms += elapsed_ms(started);
+    }
     if !has_errors(&front.diagnostics) && cost::contracts::is_used(&front.ir) {
         let started = Instant::now();
         let link = resolve_native_link_options(&find_project_root(path))?;
@@ -431,6 +452,7 @@ fn run_frontend_passes(
                 trait_method_impls: Default::default(),
                 dyn_supertraits: Default::default(),
                 measured_calls: Default::default(),
+                checked_proofs: None,
                 projections: Default::default(),
                 trait_contracts: Default::default(),
                 inherited_contracts: Default::default(),
@@ -2027,6 +2049,7 @@ pub fn build_with_artifact_options(
         &path.to_string_lossy(),
         CodegenOptions {
             debug_info,
+            debug_variables: debug_info,
             ..CodegenOptions::default()
         },
     )
@@ -2040,7 +2063,7 @@ pub fn build_with_artifact_options(
         artifact.to_codegen(),
         CompileOptions {
             debug_info,
-            opt_level: OptimizationLevel::O0,
+            opt_level: OptimizationLevel::Debug,
             target_triple: None,
             static_link: false,
             link,

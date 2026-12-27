@@ -35,6 +35,7 @@ impl<'a> Generator<'a> {
     /// Hands the measure of the present function over, when the call that is lowered now
     /// needs it and calls `callee`. Nothing runs between this and the call.
     pub(super) fn hand_measure_over(&mut self, callee: Option<ir::SymbolId>, fctx: &mut FnCtx) {
+        self.mark_proved_call(callee, fctx);
         let handed = self.call_measures.last().and_then(Option::as_ref);
         let Some(handed) = handed.filter(|it| callee == Some(it.callee)) else {
             return;

@@ -347,6 +347,26 @@ fn a_place_keeps_its_name_when_lines_move() {
     );
 }
 
+/// The compiler makes `std.vec.push(items, 1)` out of `items.push(1)`.
+#[test]
+fn a_method_of_a_list_has_the_name_of_its_module() {
+    let package = package(&[(
+        "src/main.aic",
+        "module shop.main;\n\nimport std.vec;\n\n\
+         fn more(items: Vec[Int]) -> Vec[Int] { items.push(1) }\n\
+         fn main() -> Int { more([]).len() }\n",
+    )]);
+    let (report, code) = report(
+        package.path(),
+        &["--report-ownership", "--function", "more"],
+    );
+    assert_eq!(code, Some(0));
+    let more = function(&report, "shop.main::more");
+    let sites = more["sites"].as_array().expect("sites").iter();
+    let keys: Vec<_> = sites.map(|it| &it["key"]).collect();
+    assert_eq!(keys, ["name:vec#1"]);
+}
+
 #[test]
 fn a_program_with_errors_has_no_answers() {
     let package = package(&[(

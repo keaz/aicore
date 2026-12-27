@@ -96,6 +96,7 @@ impl<'a> Generator<'a> {
             if let Some(local) = self.borrow_as_local(&value, scope, fctx) {
                 let names = fctx.vars.last_mut().expect("scope");
                 names.insert(name.to_string(), local.clone());
+                self.note_variable(name, None, fctx);
                 let name = name.to_string();
                 return (!borrows).then_some(GuardedName { node, name, local });
             }
@@ -108,6 +109,7 @@ impl<'a> Generator<'a> {
             slot_repr(&value, &value.ty)
         ));
         self.bind_owned_slot(name, value.ty, ptr, fctx);
+        self.note_variable(name, None, fctx);
         None
     }
 
@@ -179,7 +181,7 @@ impl<'a> Generator<'a> {
     /// payload.
     pub(super) fn build_no_payload_enum_with_tag(
         &mut self,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         tag: &str,
         fctx: &mut FnCtx,
     ) -> Value {
@@ -524,11 +526,12 @@ impl<'a> Generator<'a> {
                     ty: item.clone(),
                 })
                 .collect::<Vec<_>>();
-            let layout = StructLayoutType {
+            let layout = Rc::new(StructLayoutType {
+                llvm: Default::default(),
                 drop_flag: false,
                 repr: render_applied_type(TUPLE_INTERNAL_NAME, &items),
                 fields,
-            };
+            });
             (LType::Struct(layout.clone()), layout)
         };
 
@@ -759,7 +762,7 @@ impl<'a> Generator<'a> {
             None
         };
 
-        let mut chosen: Option<(EnumLayoutType, usize)> = None;
+        let mut chosen: Option<(Rc<EnumLayoutType>, usize)> = None;
         for candidate in candidates {
             if let Some(layout) = expected_layout.as_ref() {
                 if base_type_name(&layout.repr) != candidate.enum_name {
@@ -1111,7 +1114,7 @@ impl<'a> Generator<'a> {
     fn gen_option_try(
         &mut self,
         option: Value,
-        option_layout: &EnumLayoutType,
+        option_layout: &Rc<EnumLayoutType>,
         node: ir::NodeId,
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -1206,7 +1209,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn build_enum_variant_value(
         &mut self,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         variant_index: usize,
         payload: Option<&Value>,
         span: crate::span::Span,
@@ -1990,7 +1993,7 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_match_tuple(
         &mut self,
         scrutinee: Value,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
         branches: &mut BranchValue,
@@ -2099,7 +2102,7 @@ impl<'a> Generator<'a> {
     fn gen_match_tuple_with_guards(
         &mut self,
         scrutinee: Value,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
         branches: &mut BranchValue,
@@ -2916,7 +2919,21 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// The type that `repr` names in the module of the present function.
     pub(super) fn parse_type_repr(&mut self, repr: &str, span: crate::span::Span) -> Option<LType> {
+        let module = self.current_type_module().unwrap_or_default();
+        let known = self.known_types.get(module);
+        if let Some(ty) = known.and_then(|known| known.get(repr)) {
+            return Some(ty.clone());
+        }
+        let module = module.to_string();
+        let ty = self.read_type_repr(repr, span)?;
+        let known = self.known_types.entry(module).or_default();
+        known.insert(repr.to_string(), ty.clone());
+        Some(ty)
+    }
+
+    fn read_type_repr(&mut self, repr: &str, span: crate::span::Span) -> Option<LType> {
         let normalized = self.normalize_type_repr(repr, span)?;
         let repr = normalized.trim();
         if let Some(numeric) = numeric_primitive_type(repr) {
@@ -2996,7 +3013,8 @@ impl<'a> Generator<'a> {
                     ty: ty.clone(),
                 })
                 .collect::<Vec<_>>();
-            return Some(LType::Struct(StructLayoutType {
+            return Some(LType::from(StructLayoutType {
+                llvm: Default::default(),
                 drop_flag: false,
                 repr: render_applied_type(base, &args),
                 fields,
@@ -3040,11 +3058,12 @@ impl<'a> Generator<'a> {
             }
 
             let layout = StructLayoutType {
+                llvm: Default::default(),
                 drop_flag: false,
                 repr: render_applied_type_from_parts(base, &args),
                 fields,
             };
-            return Some(self.with_drop_flag(LType::Struct(layout)));
+            return Some(self.with_drop_flag(layout.into()));
         }
 
         if let Some(template) = self.visible_enum_template(base).cloned() {
@@ -3091,11 +3110,12 @@ impl<'a> Generator<'a> {
             }
 
             let layout = EnumLayoutType {
+                llvm: Default::default(),
                 drop_flag: false,
                 repr: render_applied_type_from_parts(base, &args),
                 variants,
             };
-            return Some(self.with_drop_flag(LType::Enum(layout)));
+            return Some(self.with_drop_flag(layout.into()));
         }
 
         None
@@ -3382,11 +3402,22 @@ impl<'a> Generator<'a> {
         ptr: &str,
         len: &str,
         cap: &str,
-        span: crate::span::Span,
+        (span, of): (crate::span::Span, CheckOf),
         fctx: &mut FnCtx,
     ) {
-        let place = self.panic_place(span, fctx);
         let outer = self.note_place(span.start, fctx);
+        if let Some(proof) = self.proof_of(span, of, fctx) {
+            let place = self.check_place(span, fctx);
+            self.declare_runtime(
+                "declare void @aic_rt_checked_panic(i8*, i64, i64, i64, i64, i8*, i8*, i64, i64)",
+            );
+            fctx.lines.push(format!(
+                "  call void @aic_rt_checked_panic(i8* {ptr}, i64 {len}, i64 {cap}, {place}, i64 {proof})"
+            ));
+            fctx.set_place(outer);
+            return;
+        }
+        let place = self.panic_place(span, fctx);
         fctx.lines.push(format!(
             "  call void @aic_rt_panic(i8* {ptr}, i64 {len}, i64 {cap}, {place})"
         ));

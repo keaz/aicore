@@ -757,15 +757,14 @@ impl<'a> Uses<'a> {
     fn visit_pattern(&mut self, pattern: &ast::Pattern) {
         use ast::PatternKind::*;
         match &pattern.kind {
-            Wildcard
-            | Var(_)
-            | Int(..)
-            | Bool(_)
-            | Char(_)
-            | String(_)
-            | Unit
-            | Float(_)
-            | Range { .. } => {}
+            Wildcard | Var(_) | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) => {}
+            Range { start, end, .. } => {
+                for bound in start.iter().chain(end) {
+                    if let ast::RangeBound::Const { name, .. } = bound {
+                        self.visit_value(name);
+                    }
+                }
+            }
             Or { patterns } => patterns.iter().for_each(|it| self.visit_pattern(it)),
             Variant { name, args } => {
                 self.visit_value(name);

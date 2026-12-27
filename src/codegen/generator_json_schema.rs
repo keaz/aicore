@@ -2,7 +2,7 @@
 
 use super::generator_box::is_box_type;
 use super::generator_derives::has_named_fields;
-use super::generator_json_write::{is_json_value, json_field_order};
+use super::generator_json_write::is_json_value;
 use super::generator_memory::is_vec_type;
 use super::generator_traits::is_named;
 use super::*;
@@ -105,16 +105,16 @@ impl Generator<'_> {
     }
     fn json_schema_for_struct(
         &mut self,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         name: &str,
         open: &mut Vec<String>,
     ) -> Option<String> {
         let mut fields = Vec::new();
-        for index in json_field_order(layout) {
+        for (index, written) in self.json_fields(layout) {
             let field = &layout.fields[index];
             fields.push(format!(
                 "{{\"name\":\"{}\",\"type\":{}}}",
-                json_escape_string(&field.name),
+                json_escape_string(&written),
                 self.json_schema_for_type(&field.ty, open)?
             ));
         }

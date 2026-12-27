@@ -46,13 +46,13 @@ pub fn offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {
 }
 
 /// A source text with the starts of its lines, for many lookups.
-struct Lines<'a> {
+pub(crate) struct Lines<'a> {
     source: &'a str,
     starts: Vec<usize>,
 }
 
 impl<'a> Lines<'a> {
-    fn new(source: &'a str) -> Self {
+    pub(crate) fn new(source: &'a str) -> Self {
         let breaks = source.match_indices('\n').map(|(index, _)| index + 1);
         Lines {
             source,
@@ -61,7 +61,7 @@ impl<'a> Lines<'a> {
     }
 
     /// See [`offset_to_line_col`].
-    fn position(&self, offset: usize) -> (usize, usize) {
+    pub(crate) fn position(&self, offset: usize) -> (usize, usize) {
         let mut offset = offset.min(self.source.len());
         while !self.source.is_char_boundary(offset) {
             offset -= 1;
@@ -182,6 +182,69 @@ pub struct Diagnostic {
     pub suggested_fixes: Vec<SuggestedFix>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Box<DiagnosticReasoning>>,
+    /// The call that shows the error, when the compiler ran the function (`E4026` to
+    /// `E4028`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_call: Option<Box<TriedCall>>,
+    /// What a note about a clause says, for `aic review`. No other command shows it.
+    #[serde(skip)]
+    pub clause: Option<ClauseProof>,
+}
+
+/// Who proved a clause, and whether the program still checks it. The two do not depend on
+/// each other: the program checks a clause that only the solver proved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ClauseProof {
+    pub about: ClauseKind,
+    pub proof: ProofMethod,
+    pub runtime_check: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClauseKind {
+    Requires,
+    Ensures,
+    /// The condition of a type.
+    Invariant,
+    /// The `requires` clause of a function, at a call of it.
+    Call,
+    /// The condition of a type, where the program makes a value.
+    Value,
+    /// `invariant` of a loop.
+    LoopInvariant,
+    /// `decreases` of a loop or of a function.
+    Measure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofMethod {
+    /// The compiler, in each check and each build.
+    Compiler,
+    /// `z3`, in `aic check --solver`.
+    Solver,
+    None,
+}
+
+/// A call that the compiler ran to find an error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedCall {
+    pub function: String,
+    pub arguments: Vec<TriedValue>,
+    /// What the function returns, when it returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Why the call fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// An argument, with its value as the program writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedValue {
+    pub name: String,
+    pub value: String,
 }
 
 /// An error that the user has to fix, in a manifest, a lockfile, a workspace or on the
@@ -205,7 +268,7 @@ impl std::fmt::Display for DiagnosticError {
 impl std::error::Error for DiagnosticError {}
 
 /// A text for the reader, with the types and the names of the program as it writes them.
-fn shown_text(text: String) -> String {
+pub(crate) fn shown_text(text: String) -> String {
     crate::fn_effects::in_source_form(shown_string(text))
 }
 
@@ -226,6 +289,8 @@ impl Diagnostic {
             help: Vec::new(),
             suggested_fixes: Vec::new(),
             reasoning: None,
+            tried_call: None,
+            clause: None,
         };
         diagnostic.refresh_reasoning();
         diagnostic
@@ -247,6 +312,8 @@ impl Diagnostic {
             help: Vec::new(),
             suggested_fixes: Vec::new(),
             reasoning: None,
+            tried_call: None,
+            clause: None,
         };
         diagnostic.refresh_reasoning();
         diagnostic
@@ -264,6 +331,13 @@ impl Diagnostic {
         self.help.push(shown_text(help.into()));
         self.refresh_reasoning();
         self
+    }
+
+    pub fn with_help_if(self, help: Option<String>) -> Self {
+        match help {
+            Some(help) => self.with_help(help),
+            None => self,
+        }
     }
 
     pub fn with_fix(mut self, mut fix: SuggestedFix) -> Self {

@@ -64,6 +64,29 @@ impl Float {
         Self::new(value, self.width)
     }
 
+    /// The result of a function that IEEE 754 defines exactly, such as the square root.
+    pub(super) fn exact(self, function: fn(f64) -> f64) -> Self {
+        let value = function(self.value);
+        Self { value, ..self }
+    }
+
+    /// The whole number that is left without the digits after the point. `None` for NaN,
+    /// an infinity and a number that is too large for each integer type.
+    pub(super) fn whole(self) -> Option<ExactInt> {
+        let size = self.value.trunc().abs();
+        // 2^128 is the first number that `u128` does not have.
+        let is_small = size < 2f64.powi(128);
+        is_small.then(|| ExactInt::new(self.value < 0.0, size as u128))
+    }
+
+    pub(in crate::contracts) fn is_nan(self) -> bool {
+        self.value.is_nan()
+    }
+
+    pub(super) fn is_negative(self) -> bool {
+        self.value < 0.0
+    }
+
     pub(super) fn converted(self, width: FloatLiteralWidth) -> Self {
         Self::new(self.value, width)
     }

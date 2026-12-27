@@ -1,0 +1,452 @@
+//! The results of earlier builds: when a build uses them, and what happens to wrong ones.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use sha2::{Digest, Sha256};
+use tempfile::{tempdir, TempDir};
+
+mod support;
+
+const PROGRAM: &str = "import std.io;
+
+fn add(x: Int, y: Int) -> Int { x + y }
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(add(40, 2));
+    0
+}
+";
+
+struct Project {
+    root: TempDir,
+}
+
+impl Project {
+    fn new() -> Self {
+        let project = Self {
+            root: tempdir().expect("project"),
+        };
+        project.write("main.aic", PROGRAM);
+        project
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.path(name), text).expect("write file");
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(support::aic());
+        command.args(args).current_dir(self.root.path());
+        command.env("AIC_BUILD_CACHE", self.path("cache"));
+        command
+    }
+
+    fn build(&self, options: &[&str], environment: &[(&str, &str)]) -> Output {
+        let mut command = self.command(&["build", "main.aic", "-o", "program"]);
+        command.args(options).envs(environment.iter().copied());
+        let output = command.output().expect("run aic");
+        assert!(
+            output.status.success(),
+            "{options:?} {environment:?}: {output:?}"
+        );
+        output
+    }
+
+    fn objects(&self) -> PathBuf {
+        self.path("cache").join("objects-1")
+    }
+
+    fn entries(&self) -> BTreeSet<String> {
+        let files = fs::read_dir(self.objects()).into_iter().flatten().flatten();
+        let names = files.map(|file| file.file_name().to_string_lossy().into_owned());
+        names.filter(|name| !name.starts_with('.')).collect()
+    }
+
+    fn program_prints(&self, wanted: &str) {
+        let output = Command::new(self.path("program")).output().expect("run");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), wanted);
+    }
+}
+
+/// Each row changes one thing, and a build after it makes this number of new objects. The
+/// program has two: its own and the one of the C runtime.
+#[test]
+fn a_build_uses_an_object_only_when_nothing_changed() {
+    let project = Project::new();
+    project.build(&[], &[]);
+    let headers = project.path("headers");
+    fs::create_dir(&headers).expect("create folder");
+    project.write("headers/time.h", "#include_next <time.h>\n");
+    let headers = headers.to_str().expect("a UTF-8 path");
+    let with_headers = [("CPATH", headers)];
+
+    type Row<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)], usize);
+    let rows: [Row; 15] = [
+        ("nothing", &[], &[], 0),
+        ("the level", &["--release"], &[], 2),
+        // Without an option it is `-O1` too, but each function stays one of its own.
+        ("the level that a small program has", &["-O1"], &[], 1),
+        // The level of the builds with a check, below.
+        ("no optimization", &["-O0"], &[], 2),
+        ("the debug information", &["--debug-info"], &[], 2),
+        ("the report about memory", &["--count-memory"], &[], 2),
+        ("AIC_CHECK_LEAKS", &[], &[("AIC_CHECK_LEAKS", "1")], 1),
+        ("AIC_ASAN", &[], &[("AIC_ASAN", "1")], 2),
+        ("AIC_TSAN", &[], &[("AIC_TSAN", "1")], 2),
+        ("AIC_CHECK_PROOFS", &[], &[("AIC_CHECK_PROOFS", "1")], 2),
+        ("the folders with headers", &[], &with_headers, 2),
+        ("the same folders", &[], &with_headers, 0),
+        ("a variable of clang", &[], &[("SOURCE_DATE_EPOCH", "1")], 2),
+        ("a static library", &["--artifact", "lib"], &[], 1),
+        ("nothing at the end", &[], &[], 0),
+    ];
+    for (name, options, environment, new) in rows {
+        let before = project.entries();
+        project.build(options, environment);
+        assert_eq!(project.entries().difference(&before).count(), new, "{name}");
+    }
+
+    let before = project.entries();
+    project.write(
+        "headers/time.h",
+        "#include_next <time.h>\n#define OTHER 1\nint other;\n",
+    );
+    project.build(&[], &with_headers);
+    assert_eq!(project.entries().difference(&before).count(), 1, "a header");
+
+    let before = project.entries();
+    project.write("main.aic", &PROGRAM.replace("x + y", "x - y"));
+    project.build(&[], &[]);
+    assert_eq!(
+        project.entries().difference(&before).count(),
+        1,
+        "a function"
+    );
+    project.program_prints("38");
+}
+
+#[test]
+fn a_program_is_the_same_with_and_without_the_cache() {
+    let project = Project::new();
+    for options in [&[][..], &["--release"]] {
+        let programs = ["off", "cache", "cache"].map(|cache| {
+            project.build(options, &[("AIC_BUILD_CACHE", cache)]);
+            fs::read(project.path("program")).expect("read the program")
+        });
+        assert!(programs[0] == programs[1], "new objects, {options:?}");
+        assert!(programs[0] == programs[2], "old objects, {options:?}");
+    }
+    assert_eq!(project.entries().len(), 4);
+}
+
+#[test]
+fn a_broken_entry_gives_a_clean_build() {
+    let project = Project::new();
+    project.build(&[], &[]);
+    let right = fs::read(project.path("program")).expect("read the program");
+    let entries = project.entries();
+    let read_all = || {
+        let read = |name| fs::read(project.objects().join(name)).expect("read an entry");
+        entries.iter().map(read).collect::<Vec<_>>()
+    };
+    let contents = read_all();
+    type Change = fn(&mut Vec<u8>);
+    let changes: [(&str, Change); 3] = [
+        ("another byte", |bytes| {
+            *bytes.last_mut().expect("a byte") ^= 1
+        }),
+        ("the half", |bytes| bytes.truncate(bytes.len() / 2)),
+        ("empty", Vec::clear),
+    ];
+    for (name, change) in changes {
+        for (entry, content) in entries.iter().zip(&contents) {
+            let mut content = content.clone();
+            change(&mut content);
+            fs::write(project.objects().join(entry), content).expect("break the entry");
+        }
+        let output = project.build(&[], &[]);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{name}");
+        assert!(
+            fs::read(project.path("program")).expect("read") == right,
+            "{name}"
+        );
+        assert!(read_all() == contents, "{name}");
+    }
+}
+
+/// An entry with a right checksum and a wrong object can only come from a defect of the
+/// cache, so a build says that it met one.
+#[test]
+fn a_failed_link_makes_all_objects_again_and_says_so() {
+    let project = Project::new();
+    project.build(&[], &[]);
+    let right = fs::read(project.path("program")).expect("read the program");
+    let write = |entry: &str, object: &[u8]| {
+        let checksum = Sha256::new().chain_update(entry).chain_update(object);
+        let mut content = checksum.finalize().to_vec();
+        content.extend_from_slice(object);
+        fs::write(project.objects().join(entry), content).expect("write an entry");
+    };
+    for entry in project.entries() {
+        write(&entry, b"no object");
+    }
+    let output = project.build(&[], &[]);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(errors.lines().count(), 1, "{errors}");
+    assert!(errors.contains("build cache"), "{errors}");
+    assert!(fs::read(project.path("program")).expect("read") == right);
+    let output = project.build(&[], &[]);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+
+    // The error of a program that cannot be linked is the one of the linker.
+    project.write(
+        "main.aic",
+        "extern \"C\" fn no_such_function() -> Int effects { };
+fn main() -> Int { unsafe { no_such_function() } }
+",
+    );
+    for _ in 0..2 {
+        let mut build = project.command(&["build", "main.aic", "-o", "program"]);
+        let output = build.output().expect("run aic");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(errors.contains("no_such_function"), "{errors}");
+    }
+}
+
+#[test]
+fn a_cache_that_cannot_be_used_does_not_stop_a_build() {
+    let project = Project::new();
+    project.write("a-file", "");
+    let places = ["a-file", "a-file/inside", "off", "/dev/null/cache"];
+    for place in places {
+        let output = project.build(&[], &[("AIC_BUILD_CACHE", place)]);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{place}");
+        project.program_prints("42");
+    }
+    assert!(project.entries().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_others_can_use_is_not_used() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new();
+    fs::create_dir_all(project.objects()).expect("create folder");
+    let open = fs::Permissions::from_mode(0o777);
+    fs::set_permissions(project.objects(), open).expect("permissions");
+    project.build(&[], &[]);
+    project.program_prints("42");
+    assert!(project.entries().is_empty());
+}
+
+/// Nobody knows what a script does with its arguments.
+#[cfg(unix)]
+#[test]
+fn a_script_as_clang_gets_no_cache() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new();
+    project.write("clang.sh", "#!/bin/sh\nexec clang \"$@\"\n");
+    let executable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(project.path("clang.sh"), executable).expect("permissions");
+    project.build(&[], &[("AIC_CLANG", "./clang.sh")]);
+    project.program_prints("42");
+    assert!(project.entries().is_empty());
+}
+
+#[test]
+fn builds_at_the_same_time_share_the_cache() {
+    let project = Project::new();
+    let builds = ["a", "b", "c"].map(|name| {
+        let mut build = project.command(&["build", "main.aic", "-o", name]);
+        build.spawn().expect("run aic")
+    });
+    for mut build in builds {
+        assert!(build.wait().expect("wait for aic").success());
+    }
+    assert_eq!(project.entries().len(), 2);
+    project.build(&[], &[]);
+    project.program_prints("42");
+    assert_eq!(project.entries().len(), 2);
+}
+
+#[test]
+fn the_command_shows_and_removes_the_cache() {
+    let project = Project::new();
+    let run = |args: &[&str], cache: &Path| {
+        let mut command = project.command(args);
+        let output = command.env("AIC_BUILD_CACHE", cache).output();
+        let output = output.expect("run aic");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let cache = project.path("cache");
+    assert!(run(&["cache"], &cache).contains("0 objects, 0.0 MB, limit 1024.0 MB"));
+    project.build(&[], &[]);
+    assert!(run(&["cache"], &cache).contains("2 objects"));
+    assert!(run(&["cache", "clear"], &cache).contains("2 objects"));
+    assert!(!project.objects().exists());
+    assert!(run(&["cache", "clear"], &cache).contains("0 objects"));
+    assert_eq!(
+        run(&["cache"], Path::new("off")),
+        "the build cache is off\n"
+    );
+}
+
+#[test]
+fn a_full_cache_loses_its_oldest_entries() {
+    let project = Project::new();
+    for number in 0..6 {
+        project.write("main.aic", &PROGRAM.replace("40", &number.to_string()));
+        project.build(&["--release"], &[("AIC_BUILD_CACHE_MB", "1")]);
+        // Otherwise a build looks at the size once in a minute.
+        let _ = fs::remove_file(project.objects().join(".size"));
+    }
+    let size = |name: &String| fs::metadata(project.objects().join(name)).map(|it| it.len());
+    let bytes: u64 = project.entries().iter().flat_map(size).sum();
+    assert!(bytes <= 1024 * 1024, "{bytes}");
+}
+
+const LARGE_PROGRAM: &str = r#"import std.io;
+import std.vec;
+
+struct Shape {
+    name: String,
+    width: Int,
+    height: Int,
+}
+
+fn area(shape: Shape) -> Int { shape.width * shape.height }
+
+fn last[T](items: Vec[T], other: T) -> T {
+    let found = vec.get(items, vec.vec_len(items) - 1);
+    match found { Some(item) => item, None => other }
+}
+
+fn half(n: Int) -> Int requires n >= 0 { n / 2 }
+
+fn sum(shapes: Vec[Shape], add: Fn(Shape) -> Int) -> Int {
+    let mut total = 0;
+    for shape in shapes { total += add(shape); };
+    total
+}
+
+fn stop(total: Int) -> () effects { io, panic } capabilities { io } {
+    if total > 0 { panic(f"stopped at {total}") } else { () }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let small = Shape { name: "small", width: 2, height: 3 };
+    let large = Shape { name: "large", width: 6, height: 6 };
+    let shapes = [small, large];
+    print_int(sum(shapes, |shape: Shape| -> Int { area(shape) + half(shape.width) - 2 }));
+    println_str(last(shapes, small).name);
+    println_str(last(["a", "b"], "c"));
+    stop(half(20));
+    0
+}
+"#;
+
+/// A program in many parts. Each row changes one thing: the program is the one of a build
+/// without the cache, it does the right thing, and only some parts are new.
+#[test]
+fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
+    let project = Project::new();
+    type Row<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize);
+    let rows: [Row; 9] = [
+        ("the first build", &[], "42\nlarge\nb\n", 100),
+        ("nothing", &[], "42\nlarge\nb\n", 0),
+        (
+            "a comment",
+            &[("struct", "// A comment.\nstruct")],
+            "42\nlarge\nb\n",
+            1,
+        ),
+        (
+            "a function",
+            &[("shape.width * shape.height", "shape.width * 2")],
+            "16\nlarge\nb\n",
+            1,
+        ),
+        ("a text", &[("\"b\"", "\"d\"")], "42\nlarge\nd\n", 1),
+        // It cannot stop the program any more, so the code of its caller changes too.
+        (
+            "a generic function",
+            &[("vec.vec_len(items) - 1", "0")],
+            "42\nsmall\na\n",
+            6,
+        ),
+        (
+            "a contract",
+            &[("requires n >= 0", "requires n >= 3")],
+            "",
+            2,
+        ),
+        // The closure that calls it has a new name, and so another part.
+        (
+            "a new function",
+            &[
+                ("fn half(", "fn third(n: Int) -> Int { n / 3 }\n\nfn half("),
+                ("half(shape.width)", "third(shape.width)"),
+            ],
+            "40\nlarge\nb\n",
+            5,
+        ),
+        // 41 functions are new, changed or gone. The name of a helper is a checksum of its
+        // text, and on macOS each function has one attribute more. So the helpers are in other
+        // parts there: 20 parts are new on macOS, and 23 on Linux. Chance gives 21 to 28.
+        (
+            "a new field",
+            &[
+                ("    width: Int,", "    depth: Int,\n    width: Int,"),
+                ("\", width", "\", depth: 7, width"),
+                ("shape.width * shape.height", "shape.width * shape.depth"),
+            ],
+            "56\nlarge\nb\n",
+            30,
+        ),
+    ];
+    for (name, changes, wanted, most) in rows {
+        let mut text = LARGE_PROGRAM.to_string();
+        for (old, new) in changes {
+            assert!(text.contains(old), "{name}: {old}");
+            text = text.replace(old, new);
+        }
+        project.write("main.aic", &text);
+        let before = project.entries();
+        project.build(&[], &[("AIC_BUILD_PARTS", "64")]);
+        let new = project.entries().difference(&before).count();
+        assert!(new <= most, "{name}: {new} new objects");
+        let program = fs::read(project.path("program")).expect("read the program");
+        let run = || {
+            let mut command = Command::new(project.path("program"));
+            // A stack trace has addresses, and `RUST_BACKTRACE` turns it on too.
+            let output = command.env("AIC_BACKTRACE", "0").output().expect("run");
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            (
+                text(&output.stdout),
+                text(&output.stderr),
+                output.status.code(),
+            )
+        };
+        let result = run();
+        assert_eq!(result.0, wanted, "{name}: {result:?}");
+
+        project.build(
+            &[],
+            &[("AIC_BUILD_PARTS", "64"), ("AIC_BUILD_CACHE", "off")],
+        );
+        let clean = fs::read(project.path("program")).expect("read the program");
+        assert!(program == clean, "{name}");
+        // The panic names the right line, although no part has it.
+        project.build(&[], &[("AIC_BUILD_PARTS", "1")]);
+        assert_eq!(run(), result, "{name}");
+    }
+}

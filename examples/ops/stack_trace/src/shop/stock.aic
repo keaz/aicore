@@ -1,0 +1,17 @@
+module shop.stock;
+
+import std.vec;
+
+pub struct Item {
+    pub name: String,
+    pub price: Int,
+}
+
+pub enum Discount {
+    Percent(Int),
+    Fixed(Int),
+}
+
+pub fn price_at(items: Vec[Item], shelf: Int) -> Int {
+    items[shelf].price
+}

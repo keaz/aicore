@@ -55,6 +55,7 @@ pub(super) enum Item {
     Constant {
         ty: String,
         value: Option<String>,
+        visibility: Visibility,
         place: Place,
     },
     Impl {
@@ -251,6 +252,7 @@ impl Declarations {
         let value = constant.body.tail.as_ref().filter(|_| has_value);
         let item = Item::Constant {
             ty: render_type(&constant.ret_type),
+            visibility: effective_visibility(module, constant.visibility, &name),
             value: value.map(|value| render_expr(value)),
             place,
         };

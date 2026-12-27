@@ -154,7 +154,7 @@ Wave 5D examples:
 - LLVM execution tests:
   - `make test-exec`
   - Direct cargo equivalent: `cargo test --locked --test execution_tests`. Tests run in parallel with the libtest default thread count and need no `RUST_MIN_STACK`: the test helpers compile on a thread with the CLI's 64 MiB stack. `make test-exec EXEC_TEST_THREADS=1` runs them one at a time.
-  - `make test-exec-levels` runs the tests of this file twice, with programs at `-O0` and at `-O1`. `EXEC_TEST_LEVELS=1` names other levels.
+  - `make test-exec-levels` runs the tests of this file twice, with programs at `-O0` and at `-O1`. Without it, they run at the level of a debug build. `EXEC_TEST_LEVELS=1` names other levels.
 - Tests of std modules and of single commands:
   - `make test-std-and-cli`
 - CLI/LSP and harness integration:
@@ -204,8 +204,11 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 - `make examples-leak-check`, `make examples-asan-check`, `make examples-tsan-check`
 - `make memory-fuzz`, `make memory-soak`, `make memory-speed`
 - `make memory-counts` (after a change that is right: `make memory-counts-update`)
+- `make cached-builds`
+- `make checks-gate` (after a change that is right: `make checks-update`), `make proofs-check`
 - `make agent-tasks-check`
 - `make solver-check`
+- `make debugger-check`
 
 Before a release or a change of the compiler goes to `main`: `make ci` passes, the tests of the changed part pass, the pages are up to date, and no unfinished note is left in the changed files.
 
@@ -227,6 +230,11 @@ another example uses.
 `z3` in the version that `src/contracts/solver/z3.rs` names. Without it, the last
 line of the output (and of `make ci`) says `NOT RUN`. The Linux workflow installs
 `z3` and sets `AIC_REQUIRE_Z3=1`, which makes a missing `z3` an error.
+
+`make debugger-check` runs the tests that need lldb (macOS) or gdb or lldb (Linux). When
+there is none, or when it cannot start a program, the last line says `NOT RUN`. The Linux
+workflow installs gdb and sets `AIC_REQUIRE_DEBUGGER=1`, which makes this an error. On
+macOS, `DevToolsSecurity -enable` allows lldb to start programs without a question.
 
 `make memory-speed` ends with `PASSED`, `FAILED`, `SKIPPED` or `UNMEASURED` and
 the reason. The last two mean that your machine has no baseline or cannot count,
@@ -257,6 +265,25 @@ those that use threads with ThreadSanitizer. `make memory-fuzz` runs random
 programs that move, share, borrow and change values, some of them with panics. See
 [Memory gates](verification-quality/memory-gates.md) for what each gate finds
 and how to work with a failure.
+
+`make proofs-check` looks for a wrong proof. It builds each example, and some random
+programs (`scripts/ci/proof-fuzz.py`), with `AIC_CHECK_PROOFS=1`. Then a program keeps
+all checks, also those that a normal build leaves out, and it knows which of them the
+compiler proves. When a proved one fails, the program ends with `AICore compiler error:
+a proof is wrong at FILE:LINE`, and `catch` does not stop this. This is a defect of the
+compiler, never of the program. `make proofs-check-nightly` also compares the output of
+each example with a normal build, and runs the execution tests and more random
+programs. No workflow runs it yet, so start it after a change of the proofs. The variable works for `aic build`, `aic
+run` and `aic test`, and only for programs, not for libraries. It has one limit: when a
+call of an `async` function breaks a `requires` clause, the message does not say whether
+the call was proved. `AIC_CHECK_PROOFS=wrong` says that each place is proved. Use it to
+test the gate itself: then each check that fails is reported.
+
+`make checks-gate` compares the places that the compiler proves in the examples and in
+`std` with `benchmarks/checks/examples.json`. A place that lost its proof is an error. A
+new proof is a note; write it to the list with `make checks-update`, and look at the
+change before you commit it. `make packages-check` does the same for the packages, with
+`benchmarks/checks/packages.json` and `make packages-update`.
 
 These gates are safe to run at the same time from several checkouts or
 worktrees. `scripts/ci/examples.sh` and the Makefile targets keep every

@@ -1,0 +1,86 @@
+{
+  "args": {
+    "args::find_long": {"index": "1 of 1", "overflow": "1 of 1"},
+    "args::find_short": {"index": "1 of 1", "overflow": "1 of 1"},
+    "args::help_text": {"index": "1 2 3 4 7 of 8", "overflow": "1 2 3 5 6 7 8 of 8"},
+    "args::pad": {"overflow": "of 1", "requires": "1 of 1"},
+    "args::parse": {"index": "1 2 3 4 5 6 7 8 9 of 9", "overflow": "1 2 3 4 5 of 5"},
+    "args::usage_line": {"index": "1 of 1", "overflow": "1 of 1"},
+    "args::validate": {"index": "1 2 of 2", "overflow": "1 2 of 2"}
+  },
+  "config": {
+    "config::from_json": {"index": "of 1"}
+  },
+  "http": {
+    "http.client::Client::answer": {"overflow": "of 1"},
+    "http.client::host_and_port": {"index": "1 4 of 4", "overflow": "1 2 3 4 5 6 7 of 7"},
+    "http.client::is_host_byte": {"overflow": "1 of 1"},
+    "http.client::place": {"index": "1 of 1"},
+    "http.server::Connection::after_read": {"overflow": "of 2"},
+    "http.server::Connection::end_request": {"overflow": "of 1"},
+    "http.server::Connection::next": {"overflow": "1 of 3"},
+    "http.server::Connection::read_body": {"overflow": "of 1"},
+    "http.server::Connection::read_part": {"overflow": "of 1"},
+    "http.server::Connection::send_part": {"overflow": "1 of 1"},
+    "http.server::Connection::skip_rest": {"overflow": "of 1"},
+    "http.server::accept_all": {"overflow": "of 2"},
+    "http.server::answer_exchanges": {"overflow": "of 1"},
+    "http.server::checked": {"panic": "of 2"},
+    "http.server::run_requests": {"overflow": "of 1"},
+    "http.wire::Wire::chunk_size": {"index": "of 3", "overflow": "3 4 5 of 5"},
+    "http.wire::Wire::end_softly": {"overflow": "3 of 3"},
+    "http.wire::Wire::fields": {"index": "of 4", "overflow": "4 6 7 8 of 8"},
+    "http.wire::Wire::line": {"index": "2 of 2", "overflow": "2 3 4 5 of 7"},
+    "http.wire::Wire::more": {"overflow": "of 1"},
+    "http.wire::Wire::part": {"overflow": "of 4"},
+    "http.wire::Wire::request_head": {"index": "4 5 of 6", "overflow": "1 2 3 4 of 4"},
+    "http.wire::Wire::response_head": {"index": "of 3", "overflow": "2 3 4 5 6 10 of 10"},
+    "http.wire::Wire::send": {"overflow": "1 of 1"},
+    "http.wire::Wire::take": {"overflow": "of 2"},
+    "http.wire::Wire::wait_first": {"index": "of 3", "overflow": "2 3 4 of 4"},
+    "http.wire::Wire::waiting": {"overflow": "of 1"},
+    "http.wire::Wire::whole": {"index": "1 of 1"},
+    "http.wire::header_lines": {"index": "of 1"},
+    "http.wire::hex": {"division": "1 2 of 2", "overflow": "1 of 1"},
+    "http.wire::inner_target": {"index": "1 2 of 2", "overflow": "1 of 1"},
+    "http.wire::is_host": {"index": "1 of 1"},
+    "http.wire::is_token_text": {"index": "1 of 1"},
+    "http.wire::is_version": {"index": "1 2 3 of 3"},
+    "http.wire::note_field": {"overflow": "of 1"},
+    "http.wire::request_line": {"index": "1 of 1"},
+    "http.wire::whole_number": {"index": "1 of 1", "overflow": "1 of 3"},
+    "http::hex_digit": {"overflow": "1 2 3 of 3"},
+    "http::percent_decode": {"index": "1 2 3 4 of 4", "overflow": "1 2 3 6 7 of 7"},
+    "http::query_pairs": {"overflow": "1 of 1"},
+    "http::split_target": {"overflow": "1 of 1"}
+  },
+  "log": {
+
+  },
+  "pool": {
+    "pool::State::new_entry": {"overflow": "of 2"},
+    "pool::State::take": {"index": "2 of 2"},
+    "pool::State::total": {"overflow": "1 of 1"},
+    "pool::fill": {"overflow": "of 1"},
+    "pool::is_over": {"overflow": "of 1"},
+    "pool::lend": {"overflow": "of 2"},
+    "pool::new_pool": {"overflow": "of 1"},
+    "pool::remove_old": {"overflow": "of 1"},
+    "pool::serve": {"index": "1 2 3 of 3", "overflow": "1 of 1"}
+  },
+  "retry": {
+    "retry::jitter": {"overflow": "1 of 1"},
+    "retry::next_wait": {"division": "1 of 1", "overflow": "of 1"},
+    "retry::retry": {"overflow": "2 of 3"},
+    "retry::with_timeout": {"overflow": "of 1"}
+  },
+  "routing": {
+    "routing::has_blank": {"index": "1 of 1"},
+    "routing::has_common_path": {"overflow": "of 1"},
+    "routing::is_method": {"index": "1 of 1"},
+    "routing::is_more_exact": {"overflow": "1 of 1"},
+    "routing::is_name": {"index": "1 of 1"},
+    "routing::matches": {"index": "of 1", "overflow": "of 1"},
+    "routing::params_of": {"index": "of 1", "overflow": "of 1"}
+  }
+}

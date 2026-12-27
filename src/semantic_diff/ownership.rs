@@ -3,7 +3,6 @@
 //! come from the analysis behind `aic symbols` and `aic check --report-shares`, so a
 //! change of comments, names or the layout gives no entry.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -11,7 +10,7 @@ use serde_json::{json, Value};
 use super::{Declarations, FunctionSemantic};
 use crate::ast;
 use crate::diagnostics::DiagnosticSpan;
-use crate::driver::has_errors;
+use crate::driver::{has_errors, FrontendOutput};
 use crate::machine_paths;
 use crate::ownership::{pair_shares, ParameterMode, ShareEntry, ShareFacts};
 
@@ -88,13 +87,17 @@ pub(super) fn share_value(share: &ShareEntry) -> Value {
 impl Declarations {
     /// Compiles the program at `path`. One with errors has no modes and no shares.
     pub(super) fn add_ownership(&mut self, path: &Path) {
-        let Some(mut front) = self.modes.add_program(path) else {
-            return;
-        };
+        if let Some(mut front) = self.modes.add_program(path) {
+            self.add_shares(&mut front);
+        }
+    }
+
+    /// Adds the values of a compiled program that get a second owner.
+    pub(super) fn add_shares(&mut self, front: &mut FrontendOutput) {
         if has_errors(&front.diagnostics) {
             return;
         }
-        let mut shares: BTreeMap<String, Vec<ShareEntry>> = BTreeMap::new();
+        let shares = self.shares.get_or_insert_default();
         for share in front.share_report() {
             let file = machine_paths::canonical_machine_path(Path::new(&share.span.file));
             let of_file = shares.entry(file).or_default();
@@ -104,7 +107,6 @@ impl Declarations {
                 of_file.push(share);
             }
         }
-        self.shares = Some(shares);
     }
 
     /// The shares in `function`, with those of its closures.

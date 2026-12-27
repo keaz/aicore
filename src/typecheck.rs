@@ -28,6 +28,7 @@ mod bound_calls;
 mod branch_types;
 mod capabilities;
 pub mod change_effect;
+mod constant_patterns;
 mod constants;
 mod core_traits;
 mod declarations;
@@ -597,7 +598,7 @@ impl MutableReceiverCall {
 
 /// Name prefix of the hidden iterator binding of `for x in items` (see
 /// `Parser::desugar_for_iter`).
-const FOR_ITER_BINDING_PREFIX: &str = "aic_for_iter_";
+pub(crate) const FOR_ITER_BINDING_PREFIX: &str = "aic_for_iter_";
 const FOR_STEP_BINDING_PREFIX: &str = "aic_for_step_";
 
 /// How `for x in r` steps through a `Range` value `r`.
@@ -870,6 +871,7 @@ struct Checker<'a> {
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     dyn_calls: BTreeMap<ir::NodeId, ir::SymbolId>,
     constants: constants::Constants,
+    constant_patterns: constant_patterns::ConstantPatterns,
     constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
     struct_values: struct_values::StructValues,
     value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
@@ -1717,6 +1719,7 @@ impl<'a> Checker<'a> {
             call_symbols: BTreeMap::new(),
             dyn_calls: BTreeMap::new(),
             constants: Default::default(),
+            constant_patterns: Default::default(),
             constant_values: BTreeMap::new(),
             struct_values: Default::default(),
             value_symbols: BTreeMap::new(),
@@ -3352,6 +3355,7 @@ impl<'a> Checker<'a> {
         }
         self.check_values_of_conditions();
         self.record_constant_values();
+        self.finish_constant_patterns();
         self.activate_module_file(None);
     }
 
@@ -9268,7 +9272,7 @@ impl<'a> Checker<'a> {
                                             && !arg_is_tuple
                                             && !contains_unresolved_type(&arg_ty) =>
                                     {
-                                        self.diagnostics.push(Diagnostic::error(
+                                        let error = Diagnostic::error(
                                             "E1215",
                                             format!(
                                                 "variant '{}' expects {} payload argument(s), found 1",
@@ -9276,7 +9280,9 @@ impl<'a> Checker<'a> {
                                             ),
                                             self.file,
                                             expr.span,
-                                        ));
+                                        );
+                                        let help = self.help_for_value_of(&name, &candidate);
+                                        self.diagnostics.push(error.with_help_if(help));
                                         None
                                     }
                                     _ => Some(arg_ty),
@@ -9344,7 +9350,7 @@ impl<'a> Checker<'a> {
                                 Some(format!("{}[{}]", TUPLE_INTERNAL_NAME, items.join(", ")))
                             } else {
                                 let expected = tuple_arity.unwrap_or(1);
-                                self.diagnostics.push(Diagnostic::error(
+                                let error = Diagnostic::error(
                                     "E1215",
                                     format!(
                                         "variant '{}' expects {} payload argument(s), found {}",
@@ -9354,7 +9360,9 @@ impl<'a> Checker<'a> {
                                     ),
                                     self.file,
                                     expr.span,
-                                ));
+                                );
+                                let help = self.help_for_value_of(&name, &candidate);
+                                self.diagnostics.push(error.with_help_if(help));
                                 None
                             };
                             if let Some(arg_ty) = arg_ty {
@@ -10009,38 +10017,17 @@ impl<'a> Checker<'a> {
                 let mut literal_arms = Vec::new();
                 // Unguarded arms seen so far, as rows of the usefulness matrix.
                 let mut covered = match_usefulness::Arms::default();
+                // The values of constants are known when all bodies are checked.
+                let mut has_constant_arm = self.has_constant_arm(arms);
 
                 for arm in arms {
                     let arm_pat = self.pattern_to_usefulness(&arm.pattern, &match_ty);
                     let redundant = !failed_scrutinee
                         && !is_hidden_type
+                        && !has_constant_arm
                         && !covered.is_useful(&arm_pat, &column, self);
                     if redundant {
-                        // The catch-all arm of a desugared `if let`,
-                        // `while let` or `let ... else` is unreachable when
-                        // the pattern always matches.
-                        let (message, help) = match desugared_arm_kind(&arm.pattern) {
-                            Some(DesugaredArm::IfLetElse) => (
-                                "`if let` pattern always matches",
-                                "use `let` instead of `if let`",
-                            ),
-                            Some(DesugaredArm::WhileLetEnd) => (
-                                "`while let` pattern always matches, so the loop never ends this way",
-                                "use `loop` with a plain `let`",
-                            ),
-                            Some(DesugaredArm::LetElse) => (
-                                "`let ... else` pattern always matches",
-                                "remove the `else` block",
-                            ),
-                            None => (
-                                "unreachable match arm",
-                                "remove this arm or place it before earlier overlapping patterns",
-                            ),
-                        };
-                        self.diagnostics.push(
-                            Diagnostic::error("E1251", message, self.file, arm.span)
-                                .with_help(help),
-                        );
+                        self.report_unreachable_arm(arm, None);
                     }
                     let mut arm_scope = locals.clone();
                     let mut bound_names = BTreeSet::new();
@@ -10051,12 +10038,16 @@ impl<'a> Checker<'a> {
                             arm_scope.insert(name, "<?>".to_string());
                         }
                     } else {
+                        self.enter_arm_of_match(expr.span, arm);
+                        let failed_constants = self.constant_patterns.failed;
                         self.check_pattern(
                             &arm.pattern,
                             &scrutinee_ty,
                             &mut arm_scope,
                             &mut bound_names,
                         );
+                        // The arms after a wrong name cannot be judged.
+                        has_constant_arm |= self.constant_patterns.failed > failed_constants;
                     }
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(
@@ -10174,13 +10165,18 @@ impl<'a> Checker<'a> {
                     }
                 }
 
-                self.report_missing_match_patterns(
-                    expr.span,
-                    scrutinee.span,
-                    arms,
-                    &match_ty,
-                    &covered,
-                );
+                if !has_constant_arm {
+                    self.report_missing_match_patterns(
+                        expr.span,
+                        scrutinee.span,
+                        arms,
+                        &match_ty,
+                        &covered,
+                    );
+                } else if !failed_scrutinee {
+                    let compares_arms = !is_hidden_type;
+                    self.check_match_later(expr, scrutinee.span, arms, &match_ty, compares_arms);
+                }
 
                 // Arms that diverge (`return`, `break`, `panic(...)`) do not
                 // constrain the match type. A `match` without arms cannot go on
@@ -13562,14 +13558,22 @@ impl<'a> Checker<'a> {
                 .insert(pattern.node, rewritten.clone());
             return self.check_pattern(&rewritten, scrutinee_ty, locals, bound_names);
         }
+        if let Some(variant) = self.variant_named_like_constant(pattern, &normalized_scrutinee_ty) {
+            self.pattern_rewrites.insert(pattern.node, variant.clone());
+            return self.check_pattern(&variant, scrutinee_ty, locals, bound_names);
+        }
+        let is_constant = self.is_constant_pattern(pattern, &normalized_scrutinee_ty);
         if let ir::PatternKind::Variant { name, .. } = &pattern.kind {
-            if !self.is_variant_of(name, &normalized_scrutinee_ty) {
+            if !is_constant && !self.is_variant_of(name, &normalized_scrutinee_ty) {
                 self.struct_meant_by(name, pattern.span);
             }
         }
         if let Some(base) = self.matched_base(pattern, &normalized_scrutinee_ty) {
             self.rewrite_value_pattern(pattern, &normalized_scrutinee_ty);
             return self.check_pattern(pattern, &base, locals, bound_names);
+        }
+        if is_constant {
+            return self.check_constant_pattern(pattern, &normalized_scrutinee_ty);
         }
         match self.tuple_struct_pattern(pattern, &normalized_scrutinee_ty) {
             Some(Ok(rewritten)) => {
@@ -13609,6 +13613,7 @@ impl<'a> Checker<'a> {
                 }
                 locals.insert(name.clone(), scrutinee_ty.to_string());
                 self.note_integer_name(pattern, &normalized_scrutinee_ty);
+                self.warn_variable_like_constant(name, pattern.span);
             }
             ir::PatternKind::Int(v, ..) => {
                 if parse_integer_kind(&normalized_scrutinee_ty).is_none() {
@@ -13668,14 +13673,18 @@ impl<'a> Checker<'a> {
                 start,
                 end,
                 inclusive,
-            } => self.check_range_pattern(
-                start.as_ref(),
-                end.as_ref(),
-                *inclusive,
-                pattern.span,
-                scrutinee_ty,
-                &normalized_scrutinee_ty,
-            ),
+            } => {
+                let has_constant = self.check_constant_bounds(pattern, &normalized_scrutinee_ty);
+                self.check_range_pattern(
+                    start.as_ref(),
+                    end.as_ref(),
+                    *inclusive,
+                    pattern.span,
+                    scrutinee_ty,
+                    &normalized_scrutinee_ty,
+                    !has_constant,
+                );
+            }
             ir::PatternKind::Binding {
                 name,
                 pattern: inner,
@@ -14065,11 +14074,13 @@ impl<'a> Checker<'a> {
                                 self.file,
                                 pattern.span,
                             );
-                            let is_const = self.functions.get(name.as_str());
-                            let is_const = is_const.is_some_and(|it| it.is_const);
-                            self.diagnostics.push(match is_const {
+                            if args.is_empty() {
+                                self.note_unknown_constant(pattern, scrutinee_ty);
+                            }
+                            let of_type_param = self.current_function_generics.contains(enum_name);
+                            self.diagnostics.push(match of_type_param {
                                 true => error.with_help(format!(
-                                    "a constant is no pattern; compare the value in a guard: `value if value == {name}`"
+                                    "the constant of a type parameter is no pattern, because its value is another one for each type; compare the value in a guard: `value if value == {name}`"
                                 )),
                                 false => error,
                             });
@@ -14206,7 +14217,7 @@ impl<'a> Checker<'a> {
                             let folded = folded_payload_args(pattern, args, &payload);
                             let count = folded.map_or(args.len(), <[_]>::len);
                             if count != 1 {
-                                self.diagnostics.push(Diagnostic::error(
+                                let error = Diagnostic::error(
                                     "E1242",
                                     format!(
                                         "variant '{}' takes one payload pattern, found {}",
@@ -14214,7 +14225,14 @@ impl<'a> Checker<'a> {
                                     ),
                                     self.file,
                                     pattern.span,
-                                ));
+                                );
+                                let error = match args.is_empty() {
+                                    true => {
+                                        self.with_payload_pattern(error, name, &payload, pattern)
+                                    }
+                                    false => error,
+                                };
+                                self.diagnostics.push(error);
                             }
                             self.check_payload_args(folded, args, &payload, locals, bound_names);
                         } else if !args.is_empty() {
@@ -14253,7 +14271,7 @@ impl<'a> Checker<'a> {
                     }
                     return;
                 }
-                self.diagnostics.push(Diagnostic::error(
+                let error = Diagnostic::error(
                     "E1245",
                     format!(
                         "variant pattern '{}' not valid for type '{}'",
@@ -14261,7 +14279,19 @@ impl<'a> Checker<'a> {
                     ),
                     self.file,
                     pattern.span,
-                ));
+                );
+                let close = match args.is_empty() {
+                    true => {
+                        self.note_unknown_constant(pattern, scrutinee_ty);
+                        self.constant_close_to(name, scrutinee_ty)
+                    }
+                    false => None,
+                };
+                let place = Some((pattern.span.start, pattern.span.end));
+                self.diagnostics.push(match close {
+                    Some(close) => Self::with_did_you_mean(error, name, &close, place),
+                    None => error,
+                });
                 for arg in args {
                     self.check_pattern(arg, "<?>", locals, bound_names);
                 }
@@ -14403,6 +14433,37 @@ impl<'a> Checker<'a> {
                 Pat::Ctor(ctor, sub)
             }
         }
+    }
+
+    /// `E1251` for an arm that no value reaches. `reason` names the values of constants.
+    fn report_unreachable_arm(&mut self, arm: &ir::MatchArm, reason: Option<&str>) {
+        // The catch-all arm of a desugared `if let`,
+        // `while let` or `let ... else` is unreachable when
+        // the pattern always matches.
+        let (message, help) = match desugared_arm_kind(&arm.pattern) {
+            Some(DesugaredArm::IfLetElse) => (
+                "`if let` pattern always matches",
+                "use `let` instead of `if let`",
+            ),
+            Some(DesugaredArm::WhileLetEnd) => (
+                "`while let` pattern always matches, so the loop never ends this way",
+                "use `loop` with a plain `let`",
+            ),
+            Some(DesugaredArm::LetElse) => (
+                "`let ... else` pattern always matches",
+                "remove the `else` block",
+            ),
+            None => (
+                "unreachable match arm",
+                "remove this arm or place it before earlier overlapping patterns",
+            ),
+        };
+        let message = match reason {
+            Some(reason) => format!("{message}: {reason}"),
+            None => message.to_string(),
+        };
+        self.diagnostics
+            .push(Diagnostic::error("E1251", message, self.file, arm.span).with_help(help));
     }
 
     /// Reports values that no unguarded arm matches, with witness patterns
@@ -15980,7 +16041,9 @@ impl<'a> Checker<'a> {
 
     /// `lo..=hi`, `lo..hi`, `lo..`, `..=hi`: integer bounds for an integer
     /// scrutinee (each within its range), char bounds for `Char`, and a
-    /// range that contains at least one value (E1309).
+    /// range that contains at least one value (E1309). `compares_bounds` is not set for
+    /// a range with a constant, whose value is not known yet.
+    #[allow(clippy::too_many_arguments)]
     fn check_range_pattern(
         &mut self,
         start: Option<&crate::ast::RangeBound>,
@@ -15989,6 +16052,7 @@ impl<'a> Checker<'a> {
         span: crate::span::Span,
         scrutinee_ty: &str,
         normalized_scrutinee_ty: &str,
+        compares_bounds: bool,
     ) {
         use crate::ast::RangeBound;
         let is_char = normalized_scrutinee_ty == "Char";
@@ -16006,6 +16070,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 RangeBound::Char(_) if is_char => {}
+                RangeBound::Const { .. } => {}
                 RangeBound::Int(_) => {
                     self.diagnostics.push(Diagnostic::error(
                         "E1234",
@@ -16032,30 +16097,22 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let as_number = |bound: &RangeBound| match bound {
-            RangeBound::Int(value) => *value,
-            RangeBound::Char(value) => {
-                crate::ast::IntPatternValue::new(false, u128::from(u32::from(*value)))
-            }
-        };
-        if let (true, Some(lo), Some(hi)) = (ok, start, end) {
-            let (lo, hi) = (as_number(lo), as_number(hi));
-            let empty = if inclusive { lo > hi } else { lo >= hi };
-            if empty {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1309",
-                        format!(
-                            "range pattern `{}` matches no value",
-                            crate::ast::render_range_pattern(start, end, inclusive)
-                        ),
-                        self.file,
-                        span,
-                    )
-                    .with_help("write the lower bound first; `a..b` excludes `b`"),
-                );
-            }
+        if ok && compares_bounds && constant_patterns::is_empty_range(start, end, inclusive) {
+            let shown = crate::ast::render_range_pattern(start, end, inclusive);
+            self.report_empty_range(&shown, span);
         }
+    }
+
+    fn report_empty_range(&mut self, shown: &str, span: crate::span::Span) {
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1309",
+                format!("range pattern `{shown}` matches no value"),
+                self.file,
+                span,
+            )
+            .with_help("write the lower bound first; `a..b` excludes `b`"),
+        );
     }
 
     /// A type with no holes whose type variables, if any, are generic

@@ -618,7 +618,13 @@ fn places(args: &[Value]) -> Vec<Vec<usize>> {
                     path.pop();
                 }
             }
-            Value::Unit | Value::Written(_) | Value::Any => {}
+            Value::Char(_)
+            | Value::Unit
+            | Value::List { .. }
+            | Value::Map { .. }
+            | Value::Function(_)
+            | Value::Written(_)
+            | Value::Any => {}
         }
     }
     let mut places = Vec::new();

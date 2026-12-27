@@ -24,6 +24,9 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
     if let Some(value) = ir::value_read_as_base(expr) {
         return self::expr(value);
     }
+    if let Some((list, index)) = ir::element_read(expr) {
+        return format!("{}[{}]", self::expr(list), self::expr(index));
+    }
     let nested = |inner: &ir::Expr| match inner.kind {
         ir::ExprKind::Binary { .. } => format!("({})", self::expr(inner)),
         _ => self::expr(inner),

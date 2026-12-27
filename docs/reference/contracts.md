@@ -51,7 +51,7 @@ fn main() -> Int {
 - Repeated clauses mean "and". `requires x > 0 requires x < 10` checks both conditions, like `requires x > 0 && x < 10`, and the same holds for `ensures`, on free functions and on methods. Every clause is type-checked on its own (`E1200`/`E1201` point at the clause that is not `Bool`) and verified on its own (`E4001`/`E4002`/`E4003`/`E4005` point at that clause). At run time each clause that the verifier cannot discharge is checked in source order, so a call panics at the first clause that is false, and the panic location is that clause.
 - `aic fmt` keeps repeated clauses as written: all `requires` clauses in order, then all `ensures` clauses. Tools that report a contract as one value (`aic symbols`, `aic query`, `aic context`, `aic doc`, `aic diff`, `aic ast`) report the conjunction of all clauses, for example `(x > 0) && (x < 10)`. In `aic ast` the contract's `span` covers every clause, from the first one to the last.
 - Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment or a `&mut self` method call changes a part of the struct (see [Statements](./statements.md)). `whole.part.set(0)` checks the invariant of `whole` when the method has returned, because the method does not know the structs around its receiver.
-  - A struct that `json.decode_with` reads from a text is checked too. There a false invariant is `Err(InvalidInput)` and no panic.
+  - A struct that `json.decode_with` reads from a text is checked too. There a false invariant is `Err(InvalidInput(path))` and no panic.
   - A field that the invariant reads must still be there then: if it had one owner and moved out of the struct, the assignment or the call is `E1277`.
 - The condition of a [refinement type](./types.md#refinement-types) (`type Port = Int where 1 <= self;`) is an invariant too: it is checked when `Port(n)` makes a value, and nothing changes the value later. A violation has the kind `invariant`, too. The verifiers [count on it](./types.md#refinement-types) for each value of the type.
 - Type rules:
@@ -303,7 +303,7 @@ trait Tank[T] {
     fn fill(self: T, liters: Int) -> Int requires liters > 0 ensures result >= liters;
 }
 
-struct Small { used: Int }
+struct Small { used: Int } invariant used >= 0
 struct Large {}
 
 impl Tank[Small] {
@@ -429,6 +429,45 @@ The answers do not depend on the computer or on time: the questions have fixed s
 
 Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `aic check`; with `--solver`, the first one has only proofs, and the second one has two errors.
 
+## Functions that fail when they run
+
+`aic check` runs the functions of your package that have no effects, with a few small arguments: `0`, `1`, `-1`, the numbers in the function and their neighbours, the ends of the type, short texts and short lists. It passes only arguments that `requires` allows. It reports what it sees:
+
+```aic error=E4027
+import std.vec;
+
+fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {
+    let mut out: Vec[Int] = [];
+    let mut i = v.len() - 1;
+    while i > 0 {
+        out = vec.push(out, v[i]);
+        i = i - 1;
+    };
+    out
+}
+
+fn main() -> Int { reversed([3, 4]).len() }
+```
+
+```text
+error[E4027]: 'reversed' breaks its own `ensures vec.vec_len(result) == vec.vec_len(v)` for `v = [1]`: it returns `[]`
+```
+
+- `E4026`: a function without parameters always stops the program, for example at `v[5]` for a list with 3 elements.
+- `E4027`: a result breaks `ensures` of the function itself. The message has the shortest arguments that were found.
+- `E4028`: a function stops for each tried argument, always at the same place. `v[v.len()]` is one. This error needs at least 8 calls that stop, or all values of the type. For lists, it also needs calls with up to 300 elements. A function with a text or with a list of lists never gets it, because a few values cannot stand for all of them.
+
+A function that stops only for some arguments is no error, because it can have a condition that nobody wrote down. `aic check --show-panics` lists these functions with the arguments and the reason. The list also has the functions that did not run, each with the reason:
+
+- a function with effects, with type parameters, with `async` or `unsafe`, or with a `&mut self` parameter, and a test
+- a function with a parameter whose values only a function can make, such as a file, a `Map` or a function
+- a function that uses something with a result that depends on the computer, such as `math.sin`, or the text of a float
+- a function that needs more than 2,000 steps for a call (20,000 without parameters), or that calls itself more than 100 times. All calls of a function together get 5,000 steps, and more only for a function that stopped in each of them. A loop without an end is no error here, because no run can show that it has no end.
+
+This is no proof. A function that stops in no tried call can still stop for another argument: `aic check --solver` proves contracts, and `#[property]` tests try many more values. The tried calls are always the same, and the limits are numbers of steps, so each computer reports the same errors. `aic build` and the editor do not run the functions.
+
+Examples: `examples/verify/tried_calls_invalid.aic` has one function for each of the three errors, and `examples/verify/tried_calls.aic` has the right versions.
+
 ## What is proved, and what stays a check
 
 | Clause | `aic check` and `aic build` | `aic check --solver` also | At run time |
@@ -450,6 +489,110 @@ Only the interval verifier and the proofs about loops, recursion and values with
 - The solver follows much more of the language than the other two. If it is wrong about a rule, the program still stops at the broken clause.
 
 So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`. A `total` function can also call a function with a `requires` clause, or make a struct with an `invariant` or a value of a type with a condition, when the compiler proves the clause at this place. The called function still checks its clause, and the check cannot fail there.
+
+## The places that can stop a program
+
+A program stops when an operation overflows, an index is out of its list, a clause is broken or the code calls `panic`. `aic check --show-checks` lists the places in the functions of a package where this can happen, and what the compiler does not know there:
+
+```text
+$ aic check examples/verify/show_checks.aic --show-checks
+show_checks.aic:17:5: index (element): `values[index]` in verify.show_checks::pick
+    not proved: index >= 0
+           and: index < values.len()
+    known: index is any Int (a parameter); values.len() is from 0 to 72057594037927936
+checks: 7 places, 5 proved, 1 needs more than 100 years, 1 open
+  overflow  2 places, 1 proved, 1 needs more than 100 years, 0 open
+  index     3 places, 2 proved, 1 open
+  requires  2 places, 2 proved, 0 open
+```
+
+To close an open place, make the missing condition true on each way to it: with an `if`, a `requires` clause, a type with a condition, or another operation such as `get` and `checked_add`. The condition of a `requires` clause has the names of the called function.
+
+| Kind | A place |
+|---|---|
+| `overflow` | `+`, `-`, `*` and a negation with integers |
+| `index` | an element, a slice, a character of a text, the key of a `Map`, and an assignment to an element |
+| `division` | `/` and `%` with integers |
+| `shift` | `<<`, `>>` and `>>>` |
+| `requires` | a call of a function with `requires` clauses |
+| `ensures` | an `ensures` clause |
+| `invariant` | an `invariant` or `decreases` clause of a loop, a new or changed value with an `invariant`, and the condition of a type |
+| `panic` | a call of `panic` |
+
+There are four answers:
+
+- **proved**: this place cannot stop the program. `--show-checks=all` lists these places too.
+- **never reached**: no way through the function leads to the place. It counts as proved.
+- **needs more than 100 years**: a counter such as `found += 1`. It can overflow, but not in the life of the program. The compiler says this for a local name with 64 bits or more that starts with a constant and that each pass of a loop changes by 1. A pass cannot be faster than a nanosecond, except when the optimizer replaces a loop without other work by its result. So this is no proof. It does not hold for a field, or for a name that a closure or a `&mut` can change, because the compiler does not see all changes of it.
+- **open**: the compiler has no proof. The place can be right.
+
+What the list does not have:
+
+- The functions of `std` and of dependencies, and the functions for `aic test`. The last lines say how many test functions there are.
+- A call of a function of `std` that can stop the program itself. For example, `string.substring` stops for a text that is no UTF-8. The list has only the `requires` clauses of such a function.
+- What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
+
+The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
+
+`--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
+
+Example: `examples/verify/show_checks.aic`.
+
+### What the list knows about lengths
+
+For the list, the compiler also follows the length of each `Vec`, `String` and `Bytes`. So an index in `for i in 0..v.len()` has a proof:
+
+```aic
+import std.io;
+import std.vec;
+
+fn largest(values: Vec[Int]) -> Int {
+    let mut found = 0;
+    for i in 0..values.len() {
+        if values[i] > found {
+            found = values[i];
+        };
+    };
+    found
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(largest([3, 8, 5]));
+    0
+}
+```
+
+- It knows what the functions of `std` do with a length. `vec.push(v, x)` has one element more than `v`, and `string.trim(s)` is not longer than `s`. When the result depends on an argument, the compiler looks at the argument: `vec.remove_at(v, i)` has one element less only when `i` is an index of `v`.
+- It knows what is in a value of an enum. The index in `Some(i)` of `vec.index_of(v, x)` is an index of `v`, and when `vec.get(v, 3)` is `Some`, the list has at least four elements. This also works for `Some`, `Ok` and own enums that the function itself makes.
+- After a check that did not stop the program, its condition is true. After `v[i]`, `i` is an index of `v`, and after a call, the `requires` clauses of the function were true.
+- No list and no text has more than 2^56 elements, because no computer has the memory for them. So `v.len() + 1` and `i + 1` for an index `i` cannot overflow. This does not hold for elements that need no memory, such as those of a `Vec[()]`, and for a `Vec[T]` when `T` can be any type.
+- A change of the list ends what the compiler knows about it. This includes a change by a method with `&mut self`, by a function with a `RefMut`, and by a closure. The old list that another name has does not change, so the facts about it stay.
+
+The length of a text counts bytes, but `s[i]` counts characters. So the index in this loop has no proof, and it does stop the program for a text such as `"\u{e9}"`:
+
+```aic
+import std.io;
+import std.string;
+
+fn last(s: String) -> String {
+    let mut found = "";
+    for i in 0..s.len() {
+        found = s[i];
+    };
+    found
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(last("abc"));
+    0
+}
+```
+
+`string.char_count(s)` as the end of the loop gives no proof either: it also counts a byte that belongs to no character, as in a text that `bytes.byte_substring` cut, and `s[i]` finds nothing there. Use `for c in char.chars(s)` for the characters (`std.char`), or `bytes.from_string(s)[i]` for the bytes.
+
+A normal `aic check` or `aic build` does not follow the lengths, because this needs more time. It leaves out the same checks as without this section.
+
+Example: `examples/verify/known_lengths.aic`.
 
 ## Clauses that say nothing
 

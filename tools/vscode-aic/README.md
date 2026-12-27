@@ -12,7 +12,7 @@ aic lsp
 - Syntax highlighting for AICore attributes (`#[...]`), char literals, and template strings
 - AICore file icons in Explorer via language icon contribution
 - Autocomplete (language server completions + editor suggestions)
-- Completions and hover help for the attributes that the compiler knows (`derive`, `must_end`, `no_share` and those of tests)
+- Completions and hover help for the attributes that the compiler knows (`derive`, `name`, `must_end`, `no_share` and those of tests)
 - Doc-aware hover/completion (`///` summary in completion detail + full markdown docs in hover/completion docs)
 - Auto-import suggestions for unimported module symbols (completion inserts `import ...;`)
 - Code snippets for common AICore patterns (`fn`, `struct`, `match`, contracts, effects)
@@ -27,6 +27,8 @@ aic lsp
 - Automated extension integration tests (activation, LSP lifecycle, diagnostics, completion, restart command, grammar contract)
 - Hover
 - Go-to-definition, also into the source of `std` and on the names of modules (see [The source of `std`](#the-source-of-std))
+- Find all references in the files of the project, also in files that are not saved
+- Help for arguments: the names, the types and the current one
 - Formatting
 - Debugger integration (`type: "aic"`) backed by `aic debug dap` and LLDB DAP backends
 

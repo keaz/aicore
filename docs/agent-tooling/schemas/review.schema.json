@@ -1,0 +1,811 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/review-1.0.schema.json",
+  "title": "AIC Review v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "compiler_version",
+    "verdict",
+    "project",
+    "base",
+    "candidate",
+    "options",
+    "changed_files",
+    "summary",
+    "checks",
+    "findings",
+    "unknown",
+    "notes",
+    "exceptions",
+    "clauses",
+    "comparisons",
+    "changes",
+    "rules",
+    "tests",
+    "evidence"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "Another first number is another form."
+    },
+    "phase": {
+      "const": "review"
+    },
+    "compiler_version": {
+      "type": "string"
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "findings",
+        "incomplete"
+      ],
+      "description": "`incomplete` when a check has the status `unknown`; else `findings` when one has the status `findings`; else `pass`."
+    },
+    "project": {
+      "type": "string",
+      "description": "The folder of the project in the repository."
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "commit",
+        "checksum",
+        "files"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "commit",
+            "working_tree"
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For `working_tree`, the commit under the changes."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "description": "Of all files of the version."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_uncommitted_changes": {
+          "type": "boolean",
+          "description": "Only for `working_tree`."
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "commit",
+        "checksum",
+        "files"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "commit",
+            "working_tree"
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For `working_tree`, the commit under the changes."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "description": "Of all files of the version."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_uncommitted_changes": {
+          "type": "boolean",
+          "description": "Only for `working_tree`."
+        }
+      }
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "head",
+        "solver",
+        "offline",
+        "timeout",
+        "seed",
+        "max_steps",
+        "sandbox_config",
+        "require_evidence"
+      ],
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "solver": {
+          "type": "boolean"
+        },
+        "offline": {
+          "type": "boolean"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sandbox_config": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "require_evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "changed_files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "added",
+        "changed",
+        "removed"
+      ],
+      "properties": {
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "All files of the repository, not only those of the project."
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "accepted",
+        "notes",
+        "unknown"
+      ],
+      "properties": {
+        "findings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Without the accepted ones."
+        },
+        "accepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check",
+          "status",
+          "findings",
+          "accepted",
+          "notes",
+          "unknown"
+        ],
+        "properties": {
+          "check": {
+            "$ref": "#/definitions/check"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "findings",
+              "unknown",
+              "not_requested"
+            ]
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Without the accepted ones."
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "notes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "description": "Each check once, also those that nobody requested."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/item"
+      }
+    },
+    "unknown": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/item"
+      },
+      "description": "What has no answer. Nobody can accept it."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/item"
+      },
+      "description": "What is good to know. It does not change the verdict."
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reason",
+          "is_used"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "is_used": {
+            "type": "boolean",
+            "description": "`false` when no finding has the id. Then the review is incomplete."
+          }
+        }
+      },
+      "description": "Each `--accept` with its `--reason`."
+    },
+    "clauses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "about",
+          "module",
+          "function",
+          "file",
+          "line",
+          "source",
+          "proof",
+          "runtime_check",
+          "evidence"
+        ],
+        "properties": {
+          "about": {
+            "enum": [
+              "requires",
+              "ensures",
+              "invariant",
+              "call",
+              "value",
+              "loop_invariant",
+              "measure"
+            ],
+            "description": "`call`: the `requires` clause of the called function. `value`: the condition of a type where the program makes a value. `measure`: `decreases`."
+          },
+          "module": {
+            "type": "string"
+          },
+          "function": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source": {
+            "type": "string",
+            "description": "The first line of the clause or of the call."
+          },
+          "proof": {
+            "enum": [
+              "compiler",
+              "solver",
+              "none"
+            ],
+            "description": "Who proved the clause."
+          },
+          "runtime_check": {
+            "type": "boolean",
+            "description": "The built program checks the clause. It does not depend on `proof`: a build does not ask the solver."
+          },
+          "evidence": {
+            "enum": [
+              "proved",
+              "sampled",
+              "unresolved",
+              "unavailable"
+            ],
+            "description": "`sampled`: some calls ran and did not break it, which is no proof. `unavailable`: the solver was requested, and it is not there."
+          },
+          "sampled_calls": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "description": "The clauses of the programs that the candidate has."
+    },
+    "comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "function",
+          "file",
+          "line",
+          "changed",
+          "result",
+          "evidence",
+          "calls",
+          "different_calls"
+        ],
+        "properties": {
+          "function": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "changed": {
+            "type": "string",
+            "description": "What changed: the function, or a function, type or constant that it uses."
+          },
+          "result": {
+            "enum": [
+              "different",
+              "no_difference",
+              "same_when_both_return",
+              "equal",
+              "not_compared"
+            ]
+          },
+          "evidence": {
+            "enum": [
+              "proved",
+              "sampled",
+              "unresolved"
+            ]
+          },
+          "calls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "different_calls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was not compared."
+          }
+        }
+      },
+      "description": "The changed functions that ran in both versions, as `aic diff --behavior` does it."
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "module",
+          "breaking"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "function": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "breaking": {
+            "type": "boolean"
+          },
+          "old": {},
+          "new": {},
+          "detail": {}
+        },
+        "additionalProperties": false
+      },
+      "description": "The changes that `aic diff --semantic` finds."
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "time_limit_seconds",
+        "seed",
+        "real_io",
+        "policy",
+        "c_functions",
+        "ran"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "",
+            "default",
+            "base"
+          ],
+          "description": "`base`: the policy of `--sandbox-config`, as the base has it. Empty when the review did not get to the tests."
+        },
+        "time_limit_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "real_io": {
+          "type": "boolean",
+          "description": "Whether real files, the network and other programs are there, as far as `policy` allows them."
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "c_functions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "C functions of the project. The rules do not hold C code."
+        },
+        "ran": {
+          "type": "boolean",
+          "description": "Whether the tests ran."
+        }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "file",
+          "name",
+          "result"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "passed",
+              "failed",
+              "does_not_compile",
+              "timeout"
+            ]
+          },
+          "details": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "status",
+          "findings"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "findings",
+              "unknown",
+              "stale",
+              "invalid"
+            ]
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "description": "The reports of `--evidence`. They never make a verdict better."
+    }
+  },
+  "definitions": {
+    "check": {
+      "enum": [
+        "sources",
+        "compile",
+        "contracts",
+        "authority",
+        "public_api",
+        "callers",
+        "variants",
+        "assertions",
+        "weak_checks",
+        "tests",
+        "open_places",
+        "behavior",
+        "solver",
+        "evidence",
+        "exceptions"
+      ]
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "check",
+        "reason",
+        "message"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Names the finding for `--accept`. Another version of one of the two sides gives another id."
+        },
+        "check": {
+          "$ref": "#/definitions/check"
+        },
+        "reason": {
+          "enum": [
+            "assertion_changed",
+            "assertion_removed",
+            "assertion_replaced",
+            "base_has_errors",
+            "c_code_changed",
+            "caller_breaks_requires",
+            "caller_of_changed_signature",
+            "capability_added",
+            "changed_during_run",
+            "changed_outside",
+            "dependencies_changed",
+            "does_not_compile",
+            "effect_added",
+            "ensures_changed",
+            "ensures_stronger",
+            "ensures_weaker",
+            "error",
+            "evidence_finding",
+            "expectation_changed",
+            "invalid_evidence",
+            "invariant_changed",
+            "invariant_stronger",
+            "invariant_weaker",
+            "known_error",
+            "link",
+            "missing_base",
+            "missing_evidence",
+            "missing_head",
+            "missing_rules",
+            "module_moved",
+            "module_removed",
+            "native_code_changed",
+            "new_open_place",
+            "no_project",
+            "no_repository",
+            "no_test",
+            "no_tests",
+            "not_checked",
+            "not_run",
+            "other_result",
+            "promise_removed",
+            "public_change",
+            "requires_changed",
+            "requires_stronger",
+            "requires_weaker",
+            "says_nothing",
+            "share_added",
+            "signature_changed",
+            "stale_evidence",
+            "stale_exception",
+            "submodule",
+            "test_changed",
+            "test_does_not_compile",
+            "test_failed",
+            "test_inputs_changed",
+            "test_kind_changed",
+            "test_moved",
+            "test_removed",
+            "test_renamed",
+            "test_rules_changed",
+            "timeout",
+            "unavailable",
+            "unknown_evidence",
+            "unreadable_files",
+            "unreadable_tests",
+            "unsupported_rules",
+            "variant_added",
+            "variant_in_rest",
+            "waits_for_decision"
+          ],
+          "description": "The kind of the item. `docs/agent-tooling/commands/aic-review.md` explains each one."
+        },
+        "certainty": {
+          "enum": [
+            "proved",
+            "review"
+          ],
+          "description": "Only a finding has it. `proved`: the compiler or a run shows it. `review`: it can be right, and a person decides."
+        },
+        "accepted": {
+          "type": "string",
+          "description": "The reason of the person who accepted the finding."
+        },
+        "module": {
+          "type": "string"
+        },
+        "item": {
+          "type": "string",
+          "description": "The function, the test, the type or the constant."
+        },
+        "file": {
+          "type": "string",
+          "description": "The path in the project. For something that is gone, the path in the base."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "old": {
+          "description": "What the base has."
+        },
+        "new": {
+          "description": "What the candidate has."
+        }
+      }
+    }
+  }
+}

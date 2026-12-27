@@ -12,12 +12,12 @@ impl ExactInt {
     }
 
     /// The number as 128 bits in two's complement.
-    pub(super) fn bits(self) -> u128 {
+    pub(crate) fn bits(self) -> u128 {
         self.to_i128_wrapping() as u128
     }
 
     /// The value of `kind` that the low bits of `bits` stand for.
-    pub(super) fn from_bits(bits: u128, kind: IntKind) -> Self {
+    pub(crate) fn from_bits(bits: u128, kind: IntKind) -> Self {
         let unused = 128 - u32::from(kind.bits);
         if kind.signed {
             Self::from(((bits << unused) as i128) >> unused)

@@ -1,0 +1,131 @@
+{
+  "schema_version": "1.0",
+  "phase": "show-checks",
+  "ok": true,
+  "compiler_version": "0.1.0",
+  "form": "all",
+  "diagnostics": [
+    {
+      "code": "E4003",
+      "severity": "note",
+      "message": "requires contract for 'first' kept as residual runtime obligation",
+      "spans": [
+        {
+          "file": "examples/verify/show_checks.aic",
+          "start": 326,
+          "end": 342,
+          "label": null,
+          "start_line": 11,
+          "start_column": 44,
+          "end_line": 11,
+          "end_column": 60
+        }
+      ],
+      "help": [],
+      "suggested_fixes": []
+    },
+    {
+      "code": "E4003",
+      "severity": "note",
+      "message": "requires contract for 'add_points' kept as residual runtime obligation",
+      "spans": [
+        {
+          "file": "examples/verify/show_checks.aic",
+          "start": 833,
+          "end": 857,
+          "label": null,
+          "start_line": 30,
+          "start_column": 55,
+          "end_line": 30,
+          "end_column": 79
+        }
+      ],
+      "help": [],
+      "suggested_fixes": []
+    }
+  ],
+  "programs": [
+    {
+      "package": "",
+      "input": "show_checks.aic",
+      "counts": {
+        "index": {
+          "proved": 2,
+          "not_reached": 0,
+          "counter": 0,
+          "open": 1
+        },
+        "overflow": {
+          "proved": 1,
+          "not_reached": 0,
+          "counter": 1,
+          "open": 0
+        },
+        "requires": {
+          "proved": 2,
+          "not_reached": 0,
+          "counter": 0,
+          "open": 0
+        }
+      },
+      "tests_left_out": 0,
+      "functions": [
+        {
+          "key": "verify.show_checks::first",
+          "file": "show_checks.aic",
+          "line": 11,
+          "is_too_large": false,
+          "places": [
+            {"kind":"index","detail":"element","number":1,"answer":"proved","line":12,"column":5,"source":"values[0]"}
+          ]
+        },
+        {
+          "key": "verify.show_checks::pick",
+          "file": "show_checks.aic",
+          "line": 16,
+          "is_too_large": false,
+          "places": [
+            {"kind":"index","detail":"element","number":1,"answer":"open","line":17,"column":5,"source":"values[index]","missing":["index >= 0","index < values.len()"],"known":["index is any Int (a parameter)","values.len() is from 0 to 72057594037927936"]}
+          ]
+        },
+        {
+          "key": "verify.show_checks::pick_or",
+          "file": "show_checks.aic",
+          "line": 21,
+          "is_too_large": false,
+          "places": [
+            {"kind":"index","detail":"element","number":1,"answer":"proved","line":23,"column":9,"source":"values[index]"}
+          ]
+        },
+        {
+          "key": "verify.show_checks::add_points",
+          "file": "show_checks.aic",
+          "line": 30,
+          "is_too_large": false,
+          "places": [
+            {"kind":"overflow","number":1,"answer":"proved","line":34,"column":9,"source":"points + more"}
+          ]
+        },
+        {
+          "key": "verify.show_checks::count_above",
+          "file": "show_checks.aic",
+          "line": 39,
+          "is_too_large": false,
+          "places": [
+            {"kind":"overflow","number":1,"answer":"counter","line":43,"column":13,"source":"found += 1;"}
+          ]
+        },
+        {
+          "key": "verify.show_checks::main",
+          "file": "show_checks.aic",
+          "line": 49,
+          "is_too_large": false,
+          "places": [
+            {"kind":"requires","number":1,"answer":"proved","line":51,"column":15,"source":"first(values)"},
+            {"kind":"requires","number":2,"answer":"proved","line":54,"column":15,"source":"add_points(40, 2)"}
+          ]
+        }
+      ]
+    }
+  ]
+}

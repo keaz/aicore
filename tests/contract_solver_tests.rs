@@ -552,13 +552,14 @@ impl Program {
         let dir = tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("bin")).expect("bin");
         let program = Self { dir };
-        program.set_clause("result > 0");
+        // Only a run with a large argument breaks the clause: `aic check` tries small ones.
+        program.set_clause("result != 100003");
         program
     }
 
     fn set_clause(&self, clause: &str) {
         let source =
-            format!("fn f(x: Int) -> Int ensures {clause} {{ x }}\nfn main() -> Int {{ 0 }}\n");
+            format!("fn f(x: Int) -> Int ensures {clause} {{ x / 3 }}\nfn main() -> Int {{ 0 }}\n");
         std::fs::write(self.dir.path().join("main.aic"), source).expect("write source");
     }
 
@@ -661,9 +662,9 @@ fn a_project_keeps_the_answers() {
     damage_answers();
     check(proof, 4);
     check(proof, 4);
-    program.set_clause("result > 1");
+    program.set_clause("result != 100004");
     check(proof, 5);
-    program.set_clause("result > 0");
+    program.set_clause("result != 100003");
     check(proof, 5);
     std::fs::remove_dir_all(&answers).expect("remove answers");
     let wrong = format!("{READ_QUESTION}\necho sat\necho '((v0 5))'");
@@ -683,7 +684,7 @@ fn the_examples_show_a_proof_and_a_counterexample() {
             1,
             vec![
                 "error[E4007]: 'average' requires `count > 0`, but `count` is `-1` here for `total = 0` and `people = -1`",
-                "error[E4008]: 'reduced' can return a value that breaks `result >= 0`: `-1` for `price = 100` and `percent = 101`",
+                "error[E4008]: 'left_after' can return a value that breaks `result != 0`: `0` for `weeks = 125`",
             ],
             2,
         ),

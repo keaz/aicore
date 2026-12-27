@@ -58,7 +58,11 @@ impl<'a> Generator<'a> {
         let entry_file = entry_file.unwrap_or(file);
         let debug = options.debug_info.then(|| {
             let files = resolution.map(|resolution| resolution.module_files.clone());
-            DebugInfo::new(entry_file, files.unwrap_or_default())
+            DebugInfo::new(
+                entry_file,
+                files.unwrap_or_default(),
+                options.debug_variables,
+            )
         });
         Self {
             program,
@@ -101,6 +105,7 @@ impl<'a> Generator<'a> {
             generic_fn_instances_by_symbol: BTreeMap::new(),
             call_type_args: Vec::new(),
             call_measures: Vec::new(),
+            proved_calls: ProvedCalls::default(),
             shared_fn_names: BTreeSet::new(),
             active_type_bindings: None,
             closure_counter: 0,
@@ -118,6 +123,7 @@ impl<'a> Generator<'a> {
             generated_dyn_wrappers: BTreeSet::new(),
             call_sig_overrides: Vec::new(),
             type_module_stack: Vec::new(),
+            known_types: HashMap::new(),
             builtin_call_arg_types: BTreeMap::new(),
             generic_fn_numeric_params: BTreeMap::new(),
             memory_glue_fns: BTreeMap::new(),
@@ -134,6 +140,7 @@ impl<'a> Generator<'a> {
     pub(super) fn finish(mut self) -> String {
         super::generator_arguments::store_arguments_by_field(&mut self.out);
         super::generator_tail_call::return_tail_calls_through_memory(&mut self.out);
+        self.add_trace_files();
         if let Some(debug) = &mut self.debug {
             debug.attach(&mut self.out);
         }
@@ -143,9 +150,13 @@ impl<'a> Generator<'a> {
             let source_file = escape_llvm_string(self.file);
             text.push_str(&format!("source_filename = \"{}\"\n", source_file));
         }
+        text.push_str(&super::type_names::definitions());
         for decl in &self.llvm_intrinsic_decls {
             text.push_str(decl);
             text.push('\n');
+        }
+        if (self.debug.as_ref()).is_some_and(|debug| debug.has_variables) {
+            text.push_str(super::debug_info::DECLARATIONS);
         }
         text.push_str("declare void @aic_rt_print_int(i64)\n");
         text.push_str("declare void @aic_rt_print_float(double)\n");
@@ -277,8 +288,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_char_from_chars(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_math_abs(i64)\n");
         text.push_str("declare double @aic_rt_math_abs_float(double)\n");
-        text.push_str("declare i64 @aic_rt_math_min(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_math_max(i64, i64)\n");
         text.push_str("declare double @aic_rt_math_pow(double, double)\n");
         text.push_str("declare double @aic_rt_math_sqrt(double)\n");
         text.push_str("declare i64 @aic_rt_math_floor(double)\n");
@@ -305,8 +314,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare double @aic_rt_math_atan2(double, double)\n");
         text.push_str("declare double @aic_rt_math_hypot(double, double)\n");
         text.push_str("declare double @aic_rt_math_rem(double, double)\n");
-        text.push_str("declare double @aic_rt_math_min_float(double, double)\n");
-        text.push_str("declare double @aic_rt_math_max_float(double, double)\n");
         text.push_str("declare i64 @aic_rt_vec_len(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_vec_cap(i8*, i64, i64)\n");
         text.push_str("declare void @aic_rt_vec_new(i8**, i64*, i64*)\n");
@@ -1336,6 +1343,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push("entry:".to_string());
         fctx.mem.param_modes = self.modes_of_symbol(func.symbol).to_vec();
         self.take_call_place(func.symbol, &mut fctx);
+        self.take_proved_call(&mut fctx);
 
         for (idx, param) in func.params.iter().enumerate() {
             let Some(ty) = sig.params.get(idx).cloned() else {
@@ -1352,6 +1360,7 @@ impl<'a> Generator<'a> {
                         indirect: false,
                     },
                 );
+                self.note_variable(&param.name, Some(1), &mut fctx);
                 continue;
             }
             let ptr = self.new_temp();
@@ -1369,6 +1378,7 @@ impl<'a> Generator<'a> {
             } else {
                 self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
             }
+            self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 
         let expected_tail = async_inner_ret.as_ref().unwrap_or(&sig.ret);
@@ -1707,6 +1717,7 @@ impl<'a> Generator<'a> {
                 },
             );
             fctx.drop_scopes[0].lexical_order.push(param.symbol);
+            self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 
         let spill_ptr = self.emit_async_frame_field_ptr(
@@ -2239,7 +2250,8 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn async_await_storage_ty(&self) -> LType {
-        LType::Struct(StructLayoutType {
+        LType::from(StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: "__AsyncAwaitStorage".to_string(),
             fields: vec![
@@ -2432,7 +2444,8 @@ impl<'a> Generator<'a> {
             local_types.insert(symbol, ty);
         }
 
-        let frame_ty = LType::Struct(StructLayoutType {
+        let frame_ty = LType::from(StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: frame_repr.to_string(),
             fields,
@@ -2612,9 +2625,7 @@ impl<'a> Generator<'a> {
     /// place before, for `FnCtx::set_place` when this code ends.
     pub(super) fn note_place(&self, offset: usize, fctx: &mut FnCtx) -> Option<debug_info::Place> {
         let outer = fctx.debug_place;
-        if let (Some(scope), Some(debug)) = (fctx.debug_scope, &self.debug) {
-            fctx.set_place(debug.place(scope, offset));
-        }
+        fctx.set_place(self.debug_place(offset, fctx));
         outer
     }
 
@@ -2915,7 +2926,8 @@ impl<'a> Generator<'a> {
                     fctx.lines.push(format!("{}:", fail_label));
                     let msg = self.string_literal(message, fctx);
                     if let Some((ptr, len, cap)) = self.string_parts(&msg, expr.span, fctx) {
-                        self.emit_panic_call(&ptr, &len, &cap, expr.span, fctx);
+                        let check = (expr.span, CheckOf::clause(message));
+                        self.emit_panic_call(&ptr, &len, &cap, check, fctx);
                     }
                     fctx.lines.push("  unreachable".to_string());
                     fctx.lines.push(format!("{}:", ok_label));
@@ -2967,7 +2979,8 @@ impl<'a> Generator<'a> {
         fctx.vars
             .last_mut()
             .expect("scope")
-            .insert(binding.name, binding.local);
+            .insert(binding.name.clone(), binding.local);
+        self.note_variable(&binding.name, None, fctx);
         if let (Some(scope), Some(slot)) = (fctx.drop_scopes.last_mut(), binding.slot) {
             scope.locals.insert(binding.symbol, slot);
         }
@@ -4329,7 +4342,9 @@ impl<'a> Generator<'a> {
             return false;
         };
         self.enter_measured_call(expr);
+        self.enter_proved_call(expr);
         let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
+        self.leave_proved_call();
         self.call_measures.pop();
         is_emitted
     }
@@ -4353,7 +4368,9 @@ impl<'a> Generator<'a> {
             return false;
         };
         self.enter_measured_call(expr);
+        self.enter_proved_call(expr);
         let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
+        self.leave_proved_call();
         self.call_measures.pop();
         is_emitted
     }
@@ -4639,6 +4656,7 @@ impl<'a> Generator<'a> {
             let type_args = self.type_args_of_call(expr.node);
             self.call_type_args.push(type_args);
             self.enter_measured_call(expr);
+            self.enter_proved_call(expr);
         }
         let value = match refilled {
             Some(refilled) => self.gen_refilled(refilled, fctx),
@@ -4647,6 +4665,7 @@ impl<'a> Generator<'a> {
         if is_call {
             self.call_type_args.pop();
             self.call_measures.pop();
+            self.leave_proved_call();
         }
         fctx.set_place(outer);
         fctx.tail_return_mode = is_tail;
@@ -5046,7 +5065,8 @@ impl<'a> Generator<'a> {
             BinOp::Div => ("div", "division"),
             _ => ("rem", "remainder"),
         };
-        if !divisor.excludes_zero() {
+        let is_left_out = divisor.excludes_zero();
+        if !is_left_out || self.checks_proofs() {
             let is_zero = self.new_temp();
             fctx.lines
                 .push(format!("  {is_zero} = icmp eq {llvm_ty} {rhs_repr}, 0"));
@@ -5060,14 +5080,15 @@ impl<'a> Generator<'a> {
                 &format!(
                     "division_by_zero{{op:{op_name},type:{type_name}}}: integer {verb} by zero"
                 ),
-                span,
+                (span, CheckOf::place(Check::Operation, is_left_out)),
                 fctx,
             );
             fctx.lines.push(format!("{ok_label}:"));
             fctx.current_label = ok_label;
         }
         let signed = !is_unsigned_integer_type(ty);
-        if !signed || divisor.excludes_minus_one() {
+        let is_left_out = divisor.excludes_minus_one();
+        if !signed || (is_left_out && !self.checks_proofs()) {
             return rhs_repr.to_string();
         }
         let bits = integer_width_bits(ty).unwrap_or(64);
@@ -5105,7 +5126,7 @@ impl<'a> Generator<'a> {
             &format!(
                 "integer_overflow{{op:div,type:{type_name}}}: {type_name} division overflows ({min} / -1)"
             ),
-            span,
+            (span, CheckOf::place(Check::Operation, is_left_out)),
             fctx,
         );
         fctx.lines.push(format!("{ok_label}:"));
@@ -5117,12 +5138,12 @@ impl<'a> Generator<'a> {
     pub(super) fn emit_static_panic(
         &mut self,
         message: &str,
-        span: crate::span::Span,
+        (span, of): (crate::span::Span, CheckOf),
         fctx: &mut FnCtx,
     ) {
         let msg = self.string_literal(message, fctx);
         if let Some((ptr, len, cap)) = self.string_parts(&msg, span, fctx) {
-            self.emit_panic_call(&ptr, &len, &cap, span, fctx);
+            self.emit_panic_call(&ptr, &len, &cap, (span, of), fctx);
         }
         fctx.lines.push("  unreachable".to_string());
     }
@@ -5544,8 +5565,9 @@ impl<'a> Generator<'a> {
                 };
                 let lhs_repr = lhs.repr.unwrap_or_else(|| "0".to_string());
                 let rhs_repr = rhs.repr.unwrap_or_else(|| "0".to_string());
-                if op.is_shift() && !is_proven {
-                    self.emit_shift_guard(op, &lhs.ty, &rhs_repr, span, fctx);
+                if op.is_shift() && (!is_proven || self.checks_proofs()) {
+                    let check = (span, CheckOf::place(Check::Operation, is_proven));
+                    self.emit_shift_guard(op, &lhs.ty, &rhs_repr, check, fctx);
                 }
                 let reg = self.new_temp();
                 fctx.lines.push(format!(
@@ -6100,7 +6122,8 @@ impl<'a> Generator<'a> {
             return self.gen_arith_method_call(spec, args, span, fctx);
         }
         if name == crate::ast::INDEX_PANIC_BUILTIN {
-            self.emit_static_panic(super::generator_place::INDEX_OUT_OF_BOUNDS, span, fctx);
+            let check = (span, CheckOf::Place(Check::Index));
+            self.emit_static_panic(super::generator_place::INDEX_OUT_OF_BOUNDS, check, fctx);
             fctx.terminated = true;
             return Some(Value {
                 ty: LType::Unit,
@@ -6134,7 +6157,8 @@ impl<'a> Generator<'a> {
                 return None;
             }
             let (ptr, len, cap) = self.string_parts(&arg, args[0].span, fctx)?;
-            self.emit_panic_call(&ptr, &len, &cap, args[0].span, fctx);
+            let check = (args[0].span, CheckOf::Place(Check::Panic));
+            self.emit_panic_call(&ptr, &len, &cap, check, fctx);
             fctx.lines.push("  unreachable".to_string());
             fctx.terminated = true;
             return Some(Value {
@@ -7425,6 +7449,7 @@ impl<'a> Generator<'a> {
         let mut rendered_args = vec![format!("i8* {}", data_ptr)];
         rendered_args.extend(call_args.into_iter().skip(1));
 
+        self.mark_proved_dyn_call(fctx);
         if method.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call {} {}({})",
@@ -8845,6 +8870,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn closure_env_layout(&self, captures: &[(String, Local)]) -> StructLayoutType {
         StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: "__ClosureEnv".to_string(),
             fields: captures
@@ -8871,7 +8897,7 @@ impl<'a> Generator<'a> {
             return ("null".to_string(), false);
         }
 
-        let env_ty = LType::Struct(self.closure_env_layout(captures));
+        let env_ty = LType::from(self.closure_env_layout(captures));
         let env_llvm = llvm_type(&env_ty);
         let can_borrow = self.last_uses.borrows().closures.contains(&node);
         let borrows = self.borrows_value(can_borrow, &env_ty) && !self.type_is_unique(&env_ty);
@@ -8927,7 +8953,7 @@ impl<'a> Generator<'a> {
                 .push("  %env_ignore = ptrtoint i8* %env to i64".to_string());
         } else {
             let env_layout = self.closure_env_layout(captures);
-            let env_ty = LType::Struct(env_layout);
+            let env_ty = LType::from(env_layout);
             let env_llvm = llvm_type(&env_ty);
             let env_ptr = self.new_temp();
             fctx.lines
@@ -8942,6 +8968,7 @@ impl<'a> Generator<'a> {
                     // The closure keeps it during the call, and its body cannot
                     // assign to it.
                     self.bind_borrowed_slot(name, local.ty.clone(), field_ptr, &mut fctx);
+                    self.note_variable(name, None, &mut fctx);
                     continue;
                 }
                 let captured = self.new_temp();
@@ -8967,6 +8994,7 @@ impl<'a> Generator<'a> {
                     slot
                 ));
                 self.bind_owned_slot(name, local.ty.clone(), slot, &mut fctx);
+                self.note_variable(name, None, &mut fctx);
             }
         }
 
@@ -8985,6 +9013,7 @@ impl<'a> Generator<'a> {
                 ptr
             ));
             self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
+            self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 
         fctx.tail_return_mode = true;

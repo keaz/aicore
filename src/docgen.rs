@@ -9,6 +9,7 @@ use crate::contracts::{self, old::old_value};
 use crate::cost;
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
+use crate::field_names;
 use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
 use crate::loop_clauses::{self, condition, measure};
@@ -19,6 +20,7 @@ use crate::project_root::project_dir;
 use crate::quantifiers::quantifier;
 use crate::std_policy::find_deprecated_api;
 use crate::type_names::{shown, shown_in, written};
+use crate::unstable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocFormat {
@@ -83,6 +85,9 @@ struct DocItem {
     source_path: Option<String>,
     source_line: Option<usize>,
     deprecated: Option<DocDeprecated>,
+    /// The item has `#[unstable]`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unstable: bool,
     /// What a function does with each parameter that is not plain.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     parameters: Vec<ParameterMode>,
@@ -203,6 +208,7 @@ pub fn generate_docs(
                         Some(meta.source_line)
                     },
                     deprecated,
+                    unstable: unstable::is_unstable(&func.attrs),
                     parameters: parameter_modes.remove(&func.symbol).unwrap_or_default(),
                     declared_effects: Vec::new(),
                 }
@@ -215,6 +221,7 @@ pub fn generate_docs(
                 render_struct_signature(strukt, &type_map),
                 (strukt.invariant.as_ref())
                     .map(|clause| contracts::text::in_type(strukt, render_expr(clause))),
+                &strukt.attrs,
             ),
             ir::Item::Enum(enm) => build_non_function_doc_item(
                 &source_meta,
@@ -223,6 +230,7 @@ pub fn generate_docs(
                 &enm.name,
                 render_enum_signature(enm, &type_map),
                 None,
+                &enm.attrs,
             ),
             ir::Item::Trait(trait_def) => build_non_function_doc_item(
                 &source_meta,
@@ -231,6 +239,7 @@ pub fn generate_docs(
                 &trait_def.name,
                 render_trait_signature(&front.ir, trait_def, &type_map),
                 None,
+                &trait_def.attrs,
             ),
             ir::Item::Impl(impl_def) => build_non_function_doc_item(
                 &source_meta,
@@ -239,6 +248,7 @@ pub fn generate_docs(
                 &impl_def.trait_name,
                 render_impl_signature(impl_def, &type_map),
                 None,
+                &[],
             ),
             ir::Item::Effect(effect) => build_non_function_doc_item(
                 &source_meta,
@@ -247,6 +257,7 @@ pub fn generate_docs(
                 &effect.name,
                 format!("effect {};", effect.name),
                 None,
+                &[],
             ),
         };
 
@@ -438,6 +449,9 @@ fn render_markdown(index: &DocIndex) -> String {
             if let Some(invariant) = &item.invariant {
                 out.push_str(&format!("- Invariant: `{}`\n", invariant));
             }
+            if item.unstable {
+                out.push_str(&format!("- Unstable: {}\n", unstable::MEANING));
+            }
             if let Some(deprecated) = &item.deprecated {
                 out.push_str(&format!(
                     "- Deprecated: since `{}`; use `{}` ({})\n",
@@ -465,6 +479,7 @@ fn build_non_function_doc_item(
     name: &str,
     signature: String,
     invariant: Option<String>,
+    attrs: &[ast::Attribute],
 ) -> DocItem {
     let meta = source_meta
         .get(&(
@@ -478,7 +493,7 @@ fn build_non_function_doc_item(
         kind: kind.to_string(),
         name: name.to_string(),
         link_name: String::new(),
-        signature,
+        signature: unstable::written_before_signature(attrs) + &signature,
         summary: meta.summary,
         doc: meta.doc,
         examples: meta.examples,
@@ -499,6 +514,7 @@ fn build_non_function_doc_item(
             Some(meta.source_line)
         },
         deprecated: None,
+        unstable: unstable::is_unstable(attrs),
         parameters: Vec::new(),
         declared_effects: Vec::new(),
     }
@@ -762,6 +778,10 @@ fn render_html(index: &DocIndex) -> String {
             out.push_str("<pre><code>");
             out.push_str(&escape_html(&item.signature));
             out.push_str("</code></pre>");
+            if item.unstable {
+                let text = escape_html(unstable::MEANING);
+                out.push_str(&format!("<p><strong>Unstable.</strong> {text}</p>"));
+            }
             if let Some(summary) = &item.summary {
                 out.push_str(&format!("<p>{}</p>", escape_html(summary)));
             }
@@ -881,7 +901,8 @@ fn try_new_text(name: &str) -> String {
 }
 
 fn render_function_signature(func: &ir::Function, types: &BTreeMap<ir::TypeId, String>) -> String {
-    render_signature(func, &func.generics, types)
+    let mark = unstable::written_before_signature(&func.attrs);
+    mark + &render_signature(func, &func.generics, types)
 }
 
 fn render_signature(
@@ -962,7 +983,12 @@ fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, 
                 .get(&field.ty)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            (field.name.clone(), ty)
+            let written = field_names::written(&field.name, &field.attrs);
+            let name = match written == field.name {
+                true => field.name.clone(),
+                false => format!("#[name(\"{}\")] {}", written.escape_debug(), field.name),
+            };
+            (name, ty)
         })
         .collect::<Vec<_>>();
     let text = ast::struct_text(strukt.shape, &strukt.name, &generics, &bounds, &fields);

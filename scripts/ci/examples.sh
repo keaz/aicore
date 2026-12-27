@@ -40,7 +40,6 @@ INCLUDE_PROTOCOL_EXAMPLES="${AIC_INCLUDE_PROTOCOL_EXAMPLES:-0}"
 check_pass=(
   "examples/option_match.aic"
   "examples/contracts_abs_ok.aic"
-  "examples/contracts_abs_fail.aic"
   "examples/e1/syntax_showcase.aic"
   "examples/non_empty_string.aic"
   "examples/e3/infer_let.aic"
@@ -50,8 +49,6 @@ check_pass=(
   "examples/e3/match_exhaustive.aic"
   "examples/e3/option_only_absence.aic"
   "examples/e4/effect_decl.aic"
-  "examples/e4/contracts_all_returns.aic"
-  "examples/e4/non_empty_string_ctor.aic"
   "examples/e4/verified_abs.aic"
   "examples/e5/hello_int.aic"
   "examples/e5/enum_match.aic"
@@ -60,6 +57,7 @@ check_pass=(
   "examples/e5/object_link_main.aic"
   "examples/e5/library_from_c.aic"
   "examples/e5/panic_line_map.aic"
+  "examples/ops/stack_trace/src/main.aic"
   "examples/e6/std_smoke.aic"
   "examples/e6/std_docs_walkthrough.aic"
   "examples/e2/explicit_imports.aic"
@@ -96,6 +94,7 @@ check_pass=(
   "examples/io/async_runtime_pressure_gating.aic"
   "examples/io/tls_policy_defaults.aic"
   "examples/io/worker_pool.aic"
+  "examples/io/many_senders_and_receivers.aic"
   "examples/io/maps_in_threads.aic"
   "examples/io/maps_between_threads.aic"
   "examples/io/shared_values.aic"
@@ -144,6 +143,7 @@ check_pass=(
   "examples/data/serde_negative_cases.aic"
   "examples/data/json_checked_decoding.aic"
   "examples/data/json_derive.aic"
+  "examples/data/json_field_names.aic"
   "examples/data/string_comparison_eq_ne.aic"
   "examples/data/string_ops.aic"
   "examples/data/string_unicode_case_trim.aic"
@@ -170,6 +170,10 @@ check_pass=(
   "examples/e7/semantic_diff_v2.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/behavior_diff_v1.aic"
+  "examples/e7/behavior_diff_v2.aic"
+  "examples/e7/review/base"
+  "examples/e7/review/candidate"
   "examples/e7/ownership_patch"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
@@ -214,6 +218,7 @@ check_pass=(
   "examples/core/generic_impls.aic"
   "examples/core/error_conversion.aic"
   "examples/core/associated_constants.aic"
+  "examples/core/constant_patterns.aic"
   "examples/core/associated_types.aic"
   "examples/core/associated_type_owners.aic"
   "examples/core/generic_iterators.aic"
@@ -373,11 +378,12 @@ check_pass=(
   "examples/verify/net_proc_protocol_ok.aic"
   "examples/verify/says_nothing.aic"
   "examples/verify/range_proofs.aic"
+  "examples/verify/show_checks.aic"
+  "examples/verify/known_lengths.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
   "examples/verify/method_contract_violation.aic"
   "examples/verify/contract_not_a_number.aic"
-  "examples/verify/contract_exits.aic"
   "examples/verify/checked_calls.aic"
   "examples/verify/std_clauses.aic"
   "examples/verify/trait_contracts.aic"
@@ -386,6 +392,7 @@ check_pass=(
   "examples/verify/refinement_facts.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/tried_calls.aic"
   "examples/verify/loops_and_recursion.aic"
   "examples/verify/old_and_quantifiers.aic"
   "examples/verify/quantifier_violation.aic"
@@ -429,8 +436,10 @@ fmt_check_pass=(
   "examples/verify/refinement_values_invalid.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/tried_calls.aic"
   "examples/verify/loops_and_recursion.aic"
   "examples/verify/loops_and_recursion_invalid.aic"
+  "examples/verify/tried_calls_invalid.aic"
   "examples/verify/old_and_quantifiers.aic"
   "examples/verify/old_and_quantifiers_invalid.aic"
   "examples/verify/quantifier_violation.aic"
@@ -442,6 +451,7 @@ fmt_check_pass=(
   "examples/core/generic_impls.aic"
   "examples/core/error_conversion.aic"
   "examples/core/associated_constants.aic"
+  "examples/core/constant_patterns.aic"
   "examples/core/associated_types.aic"
   "examples/core/associated_type_owners.aic"
   "examples/core/generic_iterators.aic"
@@ -449,6 +459,7 @@ fmt_check_pass=(
   "examples/core/derive_invalid.aic"
   "examples/data/json_checked_decoding.aic"
   "examples/data/json_derive.aic"
+  "examples/data/json_field_names.aic"
   "examples/data/json_handles_invalid.aic"
   "examples/data/json_derive_invalid.aic"
   "examples/test/derived_generators.aic"
@@ -463,6 +474,7 @@ fmt_check_pass=(
   "examples/core/generic_impls_invalid.aic"
   "examples/core/error_conversion_invalid.aic"
   "examples/core/associated_constants_invalid.aic"
+  "examples/core/constant_patterns_invalid.aic"
   "examples/core/associated_types_invalid.aic"
   "examples/core/generic_iterators_invalid.aic"
   "examples/core/trait_method_types_invalid.aic"
@@ -494,6 +506,7 @@ fmt_roundtrip=(
   "examples/core/generic_impls.aic"
   "examples/core/error_conversion.aic"
   "examples/core/associated_constants.aic"
+  "examples/core/constant_patterns.aic"
   "examples/core/associated_types.aic"
   "examples/core/associated_type_owners.aic"
   "examples/core/generic_iterators.aic"
@@ -543,6 +556,14 @@ fmt_roundtrip=(
   "examples/core/ownership_report.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/behavior_diff_v1.aic"
+  "examples/e7/behavior_diff_v2.aic"
+  "examples/e7/review/base/src/main.aic"
+  "examples/e7/review/base/src/price.aic"
+  "examples/e7/review/base/tests/price_tests.aic"
+  "examples/e7/review/candidate/src/main.aic"
+  "examples/e7/review/candidate/src/price.aic"
+  "examples/e7/review/candidate/tests/price_tests.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -595,6 +616,11 @@ check_fail=(
   "examples/verify/std_clauses_invalid.aic"
   "examples/verify/trait_contracts_invalid.aic"
   "examples/verify/loops_and_recursion_invalid.aic"
+  "examples/verify/tried_calls_invalid.aic"
+  "examples/verify/contract_exits.aic"
+  "examples/e4/non_empty_string_ctor.aic"
+  "examples/e4/contracts_all_returns.aic"
+  "examples/contracts_abs_fail.aic"
   "examples/verify/old_and_quantifiers_invalid.aic"
   "examples/verify/newtypes_invalid.aic"
   "examples/verify/refinement_types_invalid.aic"
@@ -607,6 +633,7 @@ check_fail=(
   "examples/core/generic_impls_invalid.aic"
   "examples/core/error_conversion_invalid.aic"
   "examples/core/associated_constants_invalid.aic"
+  "examples/core/constant_patterns_invalid.aic"
   "examples/core/associated_types_invalid.aic"
   "examples/core/generic_iterators_invalid.aic"
   "examples/core/trait_method_types_invalid.aic"
@@ -646,6 +673,7 @@ check_fail=(
   "examples/data/generic_map_keys_invalid.aic"
   "examples/data/json_handles_invalid.aic"
   "examples/data/json_derive_invalid.aic"
+  "examples/data/json_field_names_invalid.aic"
   "examples/test/derived_generators_invalid.aic"
   "examples/core/no_share_invalid.aic"
   "examples/core/no_alloc_invalid.aic"
@@ -700,6 +728,7 @@ run_pass=(
   "examples/io/async_runtime_pressure_gating.aic"
   "examples/io/tls_policy_defaults.aic"
   "examples/io/worker_pool.aic"
+  "examples/io/many_senders_and_receivers.aic"
   "examples/io/maps_in_threads.aic"
   "examples/io/maps_between_threads.aic"
   "examples/io/shared_values.aic"
@@ -756,6 +785,7 @@ run_pass=(
   "examples/data/serde_negative_cases.aic"
   "examples/data/json_checked_decoding.aic"
   "examples/data/json_derive.aic"
+  "examples/data/json_field_names.aic"
   "examples/data/string_comparison_eq_ne.aic"
   "examples/data/string_ops.aic"
   "examples/data/string_unicode_case_trim.aic"
@@ -799,6 +829,7 @@ run_pass=(
   "examples/core/generic_impls.aic"
   "examples/core/error_conversion.aic"
   "examples/core/associated_constants.aic"
+  "examples/core/constant_patterns.aic"
   "examples/core/associated_types.aic"
   "examples/core/associated_type_owners.aic"
   "examples/core/generic_iterators.aic"
@@ -879,6 +910,10 @@ run_pass=(
   "examples/core/ownership_report.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/behavior_diff_v1.aic"
+  "examples/e7/behavior_diff_v2.aic"
+  "examples/e7/review/base/src/main.aic"
+  "examples/e7/review/candidate/src/main.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -945,6 +980,8 @@ run_pass=(
   "examples/verify/must_end.aic"
   "examples/verify/conn_states.aic"
   "examples/verify/range_proofs.aic"
+  "examples/verify/show_checks.aic"
+  "examples/verify/known_lengths.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
   "examples/verify/checked_calls.aic"
@@ -956,10 +993,12 @@ run_pass=(
   "examples/verify/contract_exits.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/tried_calls.aic"
   "examples/verify/loops_and_recursion.aic"
   "examples/verify/old_and_quantifiers.aic"
 )
 run_fail=(
+  "examples/e4/non_empty_string_ctor.aic:contract_violation{kind:invariant,owner:NonEmptyString}"
   "examples/contracts_abs_fail.aic:ensures failed"
   "examples/e4/contracts_all_returns.aic:ensures failed"
   "examples/e5/panic_line_map.aic:AICore panic at panic_line_map.aic:4:11:"
@@ -1208,6 +1247,41 @@ check_run_value() {
   fi
 }
 
+# `aic review` for a change from `<folder>/base` to `<folder>/candidate` prints
+# `<folder>/review.txt`. The names of the commits and the ids are left out, because they
+# depend on the time and on the texts of the report.
+expect_review() {
+  in_parallel check_review "$@"
+}
+
+check_review() {
+  local example="$PWD/$1"
+  local folder="$TMPDIR/review"
+  local code=0
+  cp -R "$example/base" "$folder"
+  # The checks can run in a hook of git, which names the repository of the compiler.
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  (
+    cd "$folder"
+    git init --quiet
+    git add --all
+    git -c user.name=example -c user.email=example@example.invalid \
+      commit --quiet --message "Version 0.1.0"
+    cp -R "$example/candidate/." .
+    "${AIC[@]}" review --base HEAD
+  ) >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  if [[ "$code" != 1 ]]; then
+    echo "expected exit code 1, got $code: aic review $1" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | grep -v -E '^ +(base|candidate|id): ' | diff "$example/review.txt" - >&2; then
+    echo "unexpected review of $1" >&2
+    exit 1
+  fi
+}
+
 # Makes the repository of `examples/pkg/git_dependency`, as its README.md says, and runs
 # `aic lock` and then `aic` with the arguments. The last line of the output is `expected`.
 check_git_dependency() {
@@ -1298,6 +1372,30 @@ check_ownership_diff() {
   fi
   if ! tr -d '\r' <"$EXAMPLE_OUT" | diff "$name.txt" - >&2; then
     echo "unexpected comparison of the reports for $name" >&2
+    exit 1
+  fi
+}
+
+# `aic diff --behavior` for `<name>_v1.aic` and `<name>_v2.aic` prints `<name>.txt`. With
+# `--fail-on-difference` it fails.
+#
+# The line about `z3` is left out, because not each computer has it. So the example has no
+# function that `z3` proves.
+expect_behavior_diff() {
+  in_parallel check_behavior_diff "$@"
+}
+
+check_behavior_diff() {
+  local name="$1"
+  local code=0
+  "${AIC[@]}" diff --behavior "${name}_v1.aic" "${name}_v2.aic" --fail-on-difference >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  if [[ "$code" != 1 ]]; then
+    echo "expected exit code 1, got $code: aic diff --behavior $name" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | grep -v '^solver: ' | diff "$name.txt" - >&2; then
+    echo "unexpected comparison of the results for $name" >&2
     exit 1
   fi
 }
@@ -1412,6 +1510,30 @@ check_build_artifact() {
   "${AIC[@]}" build "$file" --artifact "$artifact" -o "$out" >/dev/null
   if [[ ! -f "$out" ]]; then
     echo "expected artifact missing: $out" >&2
+    exit 1
+  fi
+}
+
+# A program with `--debug-info` that panics. Its trace has the lines in `want`.
+expect_trace() {
+  in_parallel check_trace "$@"
+}
+
+check_trace() {
+  local file="$1"
+  local want="$2"
+  local program out code=0
+  program="$ARTIFACT_DIR/trace_$(basename "$(dirname "$(dirname "$file")")")"
+  "${AIC[@]}" build "$file" --debug-info -o "$program" >/dev/null
+  # The program panics, so it ends with 1.
+  AIC_BACKTRACE=1 "$program" >/dev/null 2>"$EXAMPLE_ERR" || code=$?
+  out="$(sed -n 's/^ *at //p' "$EXAMPLE_ERR" | tr '\n' ' ')"
+  if (( code != 1 )); then
+    echo "$file ended with $code and not with 1" >&2
+    exit 1
+  fi
+  if [[ "$out" != "$want " ]]; then
+    echo "unexpected trace of $file: $out" >&2
     exit 1
   fi
 }
@@ -1662,6 +1784,8 @@ case "$MODE" in
     expect_share_report "examples/core/hidden_copies.aic"
     expect_ownership_report "examples/core/ownership_report.aic"
     expect_ownership_diff "examples/e7/ownership_diff"
+    expect_behavior_diff "examples/e7/behavior_diff"
+    expect_review "examples/e7/review"
     for f in "${fmt_check_pass[@]}"; do
       in_parallel check_format "$f"
     done
@@ -1677,11 +1801,8 @@ case "$MODE" in
     finish_jobs
     ;;
   run)
-    # All programs link one object of the C runtime, as in the memory gates.
-    export AIC_REAL_CLANG="${AIC_CLANG:-clang}"
-    export AIC_CLANG="$ROOT_DIR/scripts/ci/clang-with-cached-runtime.sh"
-    export AIC_RUNTIME_CACHE="$ARTIFACT_DIR/runtime"
-    mkdir "$AIC_RUNTIME_CACHE"
+    # The first build starts with an empty cache, as on a new computer.
+    export AIC_BUILD_CACHE="$ARTIFACT_DIR/build-cache"
     in_parallel check_git_dependency "Hello, Ada!" run --offline .
     expect_run_value "examples/option_match.aic" "42"
     expect_run_value "examples/contracts_abs_ok.aic" "7"
@@ -1731,6 +1852,7 @@ if [[ "$optimized_out" != "42" ]]; then
   exit 1
 fi
     expect_run_value "examples/io/worker_pool.aic" "42"
+    expect_run_value "examples/io/many_senders_and_receivers.aic" "4000 sent, 4000 received, sum 7998000"
     expect_run_value "examples/io/maps_in_threads.aic" "2042000"
     expect_run_value "examples/io/maps_between_threads.aic" "500 500 1000 500"
     expect_run_value "examples/io/shared_values.aic" "130 52188 400"
@@ -1765,6 +1887,7 @@ fi
     expect_run_value "examples/data/serde_negative_cases.aic" "42"
     expect_run_value "examples/data/json_checked_decoding.aic" "42"
     expect_run_value "examples/data/json_derive.aic" "42"
+    expect_run_value "examples/data/json_field_names.aic" "42"
     expect_run_value "examples/data/string_ops.aic" "42"
     expect_run_value "examples/data/string_unicode_case_trim.aic" "42"
     expect_run_value "examples/data/template_literals.aic" "42"
@@ -1812,6 +1935,7 @@ fi
     expect_run_value "examples/core/generic_impls.aic" "42"
     expect_run_value "examples/core/error_conversion.aic" "42"
     expect_run_value "examples/core/associated_constants.aic" "42"
+    expect_run_value "examples/core/constant_patterns.aic" "42"
     expect_run_value "examples/core/associated_types.aic" "42"
     expect_run_value "examples/core/associated_type_owners.aic" "42"
     expect_run_value "examples/core/generic_iterators.aic" "42"
@@ -1891,6 +2015,10 @@ fi
     expect_run_value "examples/core/ownership_report.aic" "tea: 4, milk: 6, total: 10"
     expect_run_value "examples/e7/ownership_diff_v1.aic" "tea: 3 sold, 7 letters"
     expect_run_value "examples/e7/ownership_diff_v2.aic" "tea: 3 sold, 7 letters"
+    expect_run_value "examples/e7/behavior_diff_v1.aic" "7"
+    expect_run_value "examples/e7/behavior_diff_v2.aic" "7"
+    expect_run_value "examples/e7/review/base/src/main.aic" "150"
+    expect_run_value "examples/e7/review/candidate/src/main.aic" "150"
     expect_run_value "examples/e7/ownership_patch/src/main.aic" "3 sold"
     expect_run_value "examples/core/hidden_copies.aic" "17"
     expect_run_value "examples/core/no_share.aic" "42"
@@ -1967,6 +2095,8 @@ fi
       expect_run_value "examples/io/ffi_string_view_return_demo" "8"
     fi
     expect_run_value "examples/verify/range_proofs.aic" "5"
+    expect_run_value "examples/verify/show_checks.aic" "2"
+    expect_run_value "examples/verify/known_lengths.aic" "2"
     expect_run_value "examples/verify/qv_contract_proof_fixed.aic" "7"
     expect_run_value "examples/verify/method_contracts.aic" "44"
     expect_run_value "examples/verify/generated_tests" "6"
@@ -2232,6 +2362,8 @@ PY
     expect_build_artifact "examples/e5/object_link_main.aic" "obj" "$ARTIFACT_DIR/object_link_main.o"
     expect_build_artifact "examples/e5/object_link_main.aic" "lib" "$ARTIFACT_DIR/libobject_link_main.a"
     expect_c_program "examples/e5/library_from_c" "price 42 total 126"
+    expect_trace "examples/ops/stack_trace/src/main.aic" \
+      "src/shop/stock.aic:16:5 src/main.aic:11:17 src/main.aic:21:17"
     validate_wasm_example
     for entry in "${run_fail[@]}"; do
       file="${entry%%:*}"

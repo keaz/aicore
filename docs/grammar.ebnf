@@ -54,7 +54,7 @@
    L4 The name of an attribute is `test`, `should_panic`, `property`
       (E1376), `no_share` (E1373), `must_end` (E2027) or `derive`
       (E1358). Each has fixed targets and argument shapes. Another name
-      is E1376.
+      is E1376. Only a module of `std` can have `unstable` (E1376).
    L5 A parameter list, a list of generic parameters and a pattern do not
       name the same thing twice (E1111, E1252), and a struct pattern has
       each field once (E1245).
@@ -209,7 +209,7 @@ enum_body          = "{" ( variant ( "," variant )* ","? )? "}" ;
 variant            = attribute* ident variant_payload? ;
 variant_payload    = "(" type_list ")"
                    | "{" ( variant_field ( "," variant_field )* ","? )? "}" ;
-variant_field      = ident ":" type ;
+variant_field      = attribute* ident ":" type ;
 
 (* `total` (E1371) is an error in a trait. A method with a block has a default body,
    and a constant with a value a default value. An associated type has no default
@@ -457,13 +457,15 @@ pattern_atom       = pattern_atom_ns
                    | tuple_pattern
                    | "-" int | "-" float
                    | "-" int range_rest
-                   | "..=" ( int_bound | char ) ;
+                   | "..=" ( int_bound | char | path_pattern ) ;
 pattern_atom_ns    = "_" | int | float | char | string | "true" | "false"
                    | int range_rest
-                   | char ( ".." char? | "..=" char )
+                   | char ( ".." ( char | path_pattern )? | "..=" ( char | path_pattern ) )
+                   | path_pattern range_rest                     (* the path names a constant *)
+                   | path_pattern ( ".." | "..=" ) char
                    | ident "@" pattern_atom
                    | path_pattern ( struct_pattern_body | "(" pattern_list? ")" )? ;
-range_rest         = ".." int_bound? | "..=" int_bound ;
+range_rest         = ".." ( int_bound | path_pattern )? | "..=" ( int_bound | path_pattern ) ;
 int_bound          = "-"? int ;
 tuple_pattern      = "(" ")" | "(" pattern ")" | "(" pattern "," pattern_list? ")" ;
 pattern_list       = pattern ( "," pattern )* ","? ;

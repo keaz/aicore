@@ -400,16 +400,21 @@ import std.panic;
 import std.string;
 import std.vec;
 
+fn at(name: String, path: String) -> String {
+    if path == "" { name } else { f"{name} {path}" }
+}
+
+/// The name of the error with the path, if it has one.
 fn name(error: JsonError) -> String {
     match error {
         InvalidJson => "InvalidJson",
-        InvalidType => "InvalidType",
-        MissingField => "MissingField",
-        InvalidNumber => "InvalidNumber",
-        InvalidString => "InvalidString",
-        InvalidInput => "InvalidInput",
+        InvalidType(path) => at("InvalidType", path),
+        MissingField(path) => at("MissingField", path),
+        InvalidNumber(path) => at("InvalidNumber", path),
+        InvalidString(path) => at("InvalidString", path),
+        InvalidInput(path) => at("InvalidInput", path),
         Internal => "Internal",
-        UnknownVariant(text) => text,
+        UnknownVariant(path, text) => if path == "" { text } else { f"{path}: {text}" },
     }
 }
 
@@ -466,7 +471,7 @@ fn each_type_has_one_form_in_both_directions() {
         ("String", r#""a\u00e9\n""#, r#""aé\n""#),
         ("(Int, String)", r#"{"1":"x","0":4}"#, r#"{"0":4,"1":"x"}"#),
         ("Vec[Vec[Int]]", "[[1, 2],[],[3]]", "[[1,2],[],[3]]"),
-        ("Vec[String]", r#"["a","b",3]"#, "InvalidType"),
+        ("Vec[String]", r#"["a","b",3]"#, "InvalidType [2]"),
         ("Vec[Int]", "{}", "InvalidType"),
         (
             "Map[String, Vec[String]]",
@@ -476,7 +481,7 @@ fn each_type_has_one_form_in_both_directions() {
         (
             "Map[String, Vec[String]]",
             r#"{"b":["1"],"a":[2]}"#,
-            "InvalidType",
+            "InvalidType a[0]",
         ),
         ("Map[String, Int]", r#"{"b":1,"\u0062":2}"#, "InvalidInput"),
         ("Map[String, Int]", "[]", "InvalidType"),
@@ -486,9 +491,9 @@ fn each_type_has_one_form_in_both_directions() {
         (
             "Option[String]",
             r#"{"tag":"None","value":3}"#,
-            "InvalidType",
+            "InvalidType value",
         ),
-        ("Option[String]", r#"{"tag":"None"}"#, "MissingField"),
+        ("Option[String]", r#"{"tag":"None"}"#, "MissingField value"),
         ("Result[Int, String]", r#"{"tag":"Err","value":"no"}"#, same),
         ("Shape", r#"{"tag":"Square","value":{"side":2}}"#, same),
         // A variant has its name. A number, as older programs wrote it, can be read.
@@ -497,18 +502,18 @@ fn each_type_has_one_form_in_both_directions() {
             r#"{"tag":1,"value":3}"#,
             r#"{"tag":"Circle","value":3}"#,
         ),
-        ("Shape", r#"{"tag":3,"value":null}"#, "InvalidType"),
-        ("Shape", r#"{"tag":-1,"value":null}"#, "InvalidType"),
-        ("Shape", r#"{"tag":true,"value":null}"#, "InvalidType"),
+        ("Shape", r#"{"tag":3,"value":null}"#, "InvalidType tag"),
+        ("Shape", r#"{"tag":-1,"value":null}"#, "InvalidType tag"),
+        ("Shape", r#"{"tag":true,"value":null}"#, "InvalidType tag"),
         (
             "Shape",
             r#"{"tag":"Cirle","value":3}"#,
-            "unknown variant 'Cirle', expected one of 'Dot', 'Circle', 'Square'",
+            "tag: unknown variant 'Cirle', expected one of 'Dot', 'Circle', 'Square'",
         ),
         (
             "Sign",
             r#"{"tag":"plus","value":null}"#,
-            "unknown variant 'plus', expected 'Plus' or 'Minus'",
+            "tag: unknown variant 'plus', expected 'Plus' or 'Minus'",
         ),
         ("Even", r#"{"n":4,"more":[1]}"#, r#"{"n":4}"#),
         ("Even", r#"{"n":3}"#, "InvalidInput"),
@@ -520,7 +525,7 @@ fn each_type_has_one_form_in_both_directions() {
         (
             "Page[Even]",
             r#"{"items":[{"n":2},{"n":1}],"more":false}"#,
-            "InvalidInput",
+            "InvalidInput items[1]",
         ),
         ("Box[Option[Box[Int]]]", r#"{"tag":"Some","value":5}"#, same),
         (
@@ -558,7 +563,7 @@ impl Deserialize[Deep] {
         match array_items(value) {
             Ok(items) => match vec.get(items, 0) {
                 Some(item) => Ok(Deep { n: Deep::from_json(item)?.n + 1 }),
-                None => Err(MissingField),
+                None => Err(MissingField("")),
             },
             Err(_) => Ok(Deep { n: 0 }),
         }
@@ -577,7 +582,7 @@ fn tree(depth: Int, in_list: Bool) -> Tree {
 
 fn both(value: Tree) -> String {
     let text = written(encode(value));
-    if text == "InvalidInput" { text } else { f"{turn::[Tree](text) == text}" }
+    if starts_with(text, "InvalidInput ") { "InvalidInput" } else { f"{turn::[Tree](text) == text}" }
 }
 
 fn nested(depth: Int) -> String {
@@ -598,7 +603,7 @@ fn main() -> Int effects { io } capabilities { io } {
                 Ok(back) => println_str(f"{depth} {back.n}"),
                 Err(error) => println_str(name(error)),
             },
-            Err(error) => println_str(f"{depth} {name(error)}"),
+            Err(error) => println_str(f"{depth} {string.substring(name(error), 0, 20)}"),
         };
     };
     println_str(turn::[Vec[JsonValue]](nested(5000)));
@@ -614,7 +619,7 @@ fn main() -> Int effects { io } capabilities { io } {
             "20000 InvalidInput InvalidInput",
             "1 1",
             "100 100",
-            "100000 InvalidInput",
+            "100000 InvalidInput [0][0][",
             "no JSON: InvalidInput",
         ],
     );
@@ -634,7 +639,7 @@ struct Word { text: String }
 impl Serialize[Word] {
     fn to_json(self: Word) -> Result[JsonValue, JsonError] {
         match self.text {
-            "bad" => Err(UnknownVariant(f"no {self.text}")),
+            "bad" => Err(UnknownVariant("", f"no {self.text}")),
             "panic" => Ok(encode_int([1][5])),
             "raw" => Ok(JsonValue { raw: "1,2", kind: NumberValue }),
             _ => Ok(encode_string(self.text)),
@@ -645,7 +650,7 @@ impl Deserialize[Word] {
     fn from_json(value: JsonValue) -> Result[Word, JsonError] {
         let text = decode_string(value)?;
         match text {
-            "bad" => Err(UnknownVariant(f"cannot read {text}")),
+            "bad" => Err(UnknownVariant("", f"cannot read {text}")),
             "panic" => Ok(Word { text: ["a"][5] }),
             _ => Ok(Word { text: text }),
         }
@@ -690,18 +695,18 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     expected.extend([
         "143",
         "false",
-        "15",
+        "25",
         "panic",
         "panic",
         "false",
-        "15",
+        "24",
         "panic",
         "panic",
-        "no bad",
-        "no bad",
+        "[1]: no bad",
+        "k: no bad",
         "InvalidJson",
         "panic",
-        "InvalidNumber",
+        "InvalidNumber [1]",
     ]);
     assert_lines(&format!("{TURN}{source}"), &expected);
 }
@@ -760,9 +765,9 @@ trait Drop[T] {
 
 fn name(error: JsonError) -> String {
     match error {
-        InvalidInput => "InvalidInput",
-        InvalidType => "InvalidType",
-        MissingField => "MissingField",
+        InvalidInput(_) => "InvalidInput",
+        InvalidType(_) => "InvalidType",
+        MissingField(_) => "MissingField",
         _ => "other",
     }
 }

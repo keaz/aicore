@@ -10,6 +10,8 @@
 
 use std::collections::BTreeSet;
 
+use super::type_names;
+
 /// The first parameter of a function that returns through memory.
 const RESULT_PARAM: &str = "%tail_result";
 
@@ -70,7 +72,7 @@ pub(super) fn return_tail_calls_through_memory(lines: &mut Vec<String>) {
 /// Whether some target returns a `ty` through memory. One value fits into a
 /// register everywhere.
 fn is_large(ty: &str) -> bool {
-    ty.contains(',') || ty.contains("i128")
+    ty.contains(',') || ty.contains("i128") || type_names::has_name(ty)
 }
 
 fn through_memory_name(name: &str) -> String {
@@ -105,7 +107,7 @@ impl<'l> Head<'l> {
 
     fn through_memory(&self) -> String {
         format!(
-            "define internal void @{}({}){}",
+            "define void @{}({}){}",
             through_memory_name(self.name),
             with_result_param(self.ty, self.params),
             self.suffix
@@ -191,7 +193,7 @@ entry:
   ret { i32, i64 } %result
 }
 
-define internal void @aic_f.tail({ i32, i64 }* %tail_result, i64 %arg0) !dbg !4 {
+define void @aic_f.tail({ i32, i64 }* %tail_result, i64 %arg0) !dbg !4 {
 entry:
   br i1 %c, label %a, label %b
 a:

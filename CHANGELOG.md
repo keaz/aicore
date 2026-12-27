@@ -2,6 +2,36 @@
 
 This file has a section for each release. The newest is at the top. Each section names the changes that break older programs, because a version before 1.0 can have them. The [support policy](docs/release/lts-policy.md) says which version gets corrections.
 
+## 0.2.0 (not released yet)
+
+### What is new
+
+- Builds keep the objects that `clang` made and use them again when nothing changed, for all projects: [the build cache](docs/cli-contract.md#the-build-cache). `aic cache` shows it and `aic cache clear` removes it.
+- A debug build of a large program compiles only the parts that changed ([how](docs/llvm-backend.md#large-programs-in-parts)). In a stack trace of such a program, some names end with a checksum instead of a number.
+- A small program is about five times as fast without `--release`, because a debug build of it has `-O1` now. Stack traces still have a line for each call. Large programs, `--debug-info` and builds with a check such as `--asan` keep `-O0` ([levels](docs/llvm-backend.md#optimization-levels-perf-t1)). The report of `aic test` has `"opt_level": "debug"` when no option chose a level.
+- `vec.sort` needs about half of the time and less memory. Equal elements keep their order, as before.
+- Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.
+- Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.
+- A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.
+- `aic check --show-checks` knows the length of a `Vec`, a `String` and `Bytes`, so it proves more indexes ([what it knows](docs/reference/contracts.md#what-the-list-knows-about-lengths)).
+- A package can say in which version of the language it is written: `language = 1` in `aic.toml`. It does not need the line before version 1.0 ([key](docs/package-workflow.md#the-version-of-the-language)). A package with the line names the unstable parts of `std` that it uses.
+- An error of `std.json` says where it is, such as `notes[2].title` ([errors](docs/reference/json.md#reading)).
+- `#[name("userId")]` gives a field another name in written data ([names of fields](docs/reference/json.md#names-of-fields)).
+- A constant can be a pattern of `match`, also as an end of a range ([rules](docs/reference/pattern-matching.md#constants-as-patterns)).
+- With `--debug-info`, `AIC_BACKTRACE=1` shows the file and the line of each call after a panic, and `lldb` and `gdb` show the variables with their values ([debugging](docs/debugging.md)).
+- Errors that `aic check` finds by running functions without effects: a function that always stops, or whose result breaks its own `ensures` ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)).
+- A language server with "find all references" for all files of a project and help for arguments ([editors](docs/ide-integration.md)).
+- A list of the places that can stop a program, with the condition that is missing at each one: [`aic check --show-checks`](docs/reference/contracts.md#the-places-that-can-stop-a-program).
+- A comparison of what two versions return: `aic diff --behavior` calls the changed functions with the same arguments, and shows the shortest ones with two different results ([guide](docs/agent-tooling/commands/aic-diff.md#compare-the-results-of-functions)).
+- A review of a change: `aic review --base <commit>` says when a test or an assertion is gone, a contract promises less, code may do more than before, a new variant falls into `_`, or a caller suffers. It has one verdict, for people and for programs ([guide](docs/agent-tooling/commands/aic-review.md)).
+
+### Changes that break older programs
+
+| Change | What to do |
+|---|---|
+| Six variants of `JsonError` have the path of the error as a value. | `aic check` names each place and says what to write. `aic diag apply-fixes` corrects most patterns ([guide](docs/json-migration.md#an-error-says-where-it-is)). |
+| `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error. | Correct the function, or say in a `requires` which values it does not take ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)). |
+
 ## 0.1.0 (2026-12-27)
 
 The first release. The language and the standard library can still change, and a version `0.x` can break older programs.

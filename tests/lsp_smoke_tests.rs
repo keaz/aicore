@@ -1284,3 +1284,294 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     drop(stdin);
     assert!(child.wait().expect("lsp exit").success());
 }
+
+/// A running `aic lsp` for a project in a folder of its own.
+struct Editor {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: BufReader<std::process::ChildStdout>,
+    id: u64,
+    source: PathBuf,
+    _folder: tempfile::TempDir,
+}
+
+impl Editor {
+    fn new(files: &[(&str, &str)], capabilities: Value) -> Self {
+        let folder = tempdir().expect("tempdir");
+        let project = folder.path().canonicalize().expect("path").join("app");
+        let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+        for (name, text) in files.iter().chain([&("aic.toml", manifest)]) {
+            let path = project.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            fs::write(path, text).expect("file");
+        }
+        let mut child = Command::new(support::aic())
+            .arg("lsp")
+            .current_dir(&project)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn lsp");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let mut editor = Self {
+            child,
+            stdin,
+            stdout,
+            id: 0,
+            source: project.clone(),
+            _folder: folder,
+        };
+        let params = json!({"rootUri": file_uri(&project), "capabilities": capabilities});
+        let answer = editor.ask("initialize", params);
+        let capabilities = &answer["capabilities"];
+        assert_eq!(capabilities["referencesProvider"], true);
+        assert!(capabilities["signatureHelpProvider"].is_object());
+        editor
+    }
+
+    fn uri(&self, name: &str) -> String {
+        file_uri(&self.source.join(name))
+    }
+
+    fn open(&mut self, name: &str, text: &str) {
+        let document = json!({
+            "uri": self.uri(name), "languageId": "aic", "version": 1, "text": text
+        });
+        let params = json!({"textDocument": document});
+        let message = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": params});
+        send_message(&mut self.stdin, &message);
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let message = json!({
+            "jsonrpc": "2.0", "id": self.id, "method": method, "params": params
+        });
+        send_message(&mut self.stdin, &message);
+        // The diagnostics of the files can come first.
+        loop {
+            let answer = read_message(&mut self.stdout);
+            if answer["id"] == self.id {
+                assert!(answer["error"].is_null(), "{method}: {answer:#}");
+                return answer["result"].clone();
+            }
+        }
+    }
+
+    /// The parameters of a request for the place of `^` in `mark`, a part of `text`.
+    fn at(&self, name: &str, text: &str, mark: &str) -> Value {
+        let (before, after) = mark.split_once('^').expect("mark");
+        let start = text.find(&format!("{before}{after}")).expect(mark) + before.len();
+        let line = text[..start].matches('\n').count();
+        let column = start - text[..start].rfind('\n').map_or(0, |at| at + 1);
+        json!({
+            "textDocument": {"uri": self.uri(name)},
+            "position": {"line": line, "character": column}
+        })
+    }
+
+    /// `file:line` of all references to the name at `mark`.
+    fn references(
+        &mut self,
+        name: &str,
+        text: &str,
+        mark: &str,
+        with_declaration: bool,
+    ) -> Vec<String> {
+        let mut params = self.at(name, text, mark);
+        params["context"] = json!({"includeDeclaration": with_declaration});
+        let found = self.ask("textDocument/references", params);
+        let project = format!("{}/", file_uri(&self.source));
+        let places = found.as_array().expect("places").iter().map(|place| {
+            let uri = place["uri"].as_str().expect("uri");
+            let file = uri.strip_prefix(&project);
+            let file = file.unwrap_or_else(|| uri.rsplit('/').next().expect("name"));
+            let line = place["range"]["start"]["line"].as_u64().expect("line") + 1;
+            format!("{file}:{line}")
+        });
+        places.collect()
+    }
+
+    /// The help at the cursor `^` of `text`: the signature, and the current parameter.
+    fn arguments(&mut self, name: &str, text: &str) -> Option<(String, String)> {
+        let clean = text.replace('^', "");
+        self.open(name, &clean);
+        let line = text
+            .lines()
+            .find(|line| line.contains('^'))
+            .expect("cursor");
+        let params = self.at(name, &clean, line);
+        let help = self.ask("textDocument/signatureHelp", params);
+        let signature = help["signatures"][0]["label"].as_str()?.to_string();
+        let active = help["activeParameter"].as_u64().expect("number") as usize;
+        let current = match &help["signatures"][0]["parameters"][active]["label"] {
+            Value::String(label) => label.clone(),
+            Value::Array(place) => {
+                let at = |index: usize| place[index].as_u64().expect("place") as usize;
+                signature[at(0)..at(1)].to_string()
+            }
+            _ => String::new(),
+        };
+        Some((signature, current))
+    }
+
+    fn close(mut self) {
+        self.ask("shutdown", Value::Null);
+        drop(self.stdin);
+        let status = self.child.wait().expect("wait lsp");
+        assert!(status.success(), "status={status:?}");
+    }
+}
+
+const SHAPES: &str = "module app.shapes;
+pub trait Shape[T] { fn grow(self: T, by: Int, times: Int) -> Int; }
+pub struct Square { pub side: Int }
+impl Square { pub fn scaled(self, by: Int, name: String) -> Int { self.side * by } }
+impl Shape[Square] { fn grow(self: Square, by: Int, times: Int) -> Int { self.side + by * times } }
+/// The area of a rectangle.
+pub fn area(width: Int, height: Int) -> Int { width * height }
+pub fn twice(width: Int) -> Int { area(width, 2) }
+";
+
+/// The uses of a function are in the files of the program, in a test that is a program of
+/// its own, in changed text that is not saved, and in a new file that is not on the disk.
+#[test]
+fn lsp_finds_all_references_in_the_files_of_a_project() {
+    let main = "module app.main;\nimport app.shapes;\nfn main() -> Int { 0 }\n";
+    let other = "module app.other;\npub fn area(n: Int) -> Int { n }\n";
+    let check = "module check;\nimport app.shapes;\nimport std.testing;\n\
+                 fn check_area() -> () effects { panic } {\n    \
+                 assert_eq(shapes.area(2, 3), 6);\n    \
+                 assert_eq(shapes.Square { side: 2 }.scaled(3, \"a\"), 6);\n}\n";
+    let files = [
+        ("src/main.aic", main),
+        ("src/shapes.aic", SHAPES),
+        ("src/other.aic", other),
+        ("tests/check.aic", check),
+    ];
+    let mut editor = Editor::new(&files, json!({}));
+    let changed = "module app.main;\nimport app.shapes;\nimport app.other;\n\
+                   fn main() -> Int {\n    \
+                   let text = f\"{shapes.area(1, 2)}\";\n    \
+                   let s = shapes.Square { side: 4 };\n    \
+                   other.area(3) + s.scaled(2, text) + s.side\n}\n";
+    editor.open("src/main.aic", changed);
+    let new = "module app.new;\nimport app.shapes;\npub fn four() -> Int { shapes.area(2, 2) }\n";
+    editor.open("src/new.aic", new);
+
+    let uses = [
+        "src/main.aic:5",
+        "src/new.aic:3",
+        "src/shapes.aic:7",
+        "src/shapes.aic:8",
+        "tests/check.aic:5",
+    ];
+    // The answer is the same from the declaration and from a use.
+    for (name, text, mark) in [
+        ("src/shapes.aic", SHAPES, "pub fn ^area"),
+        ("src/main.aic", changed, "{shapes.^area"),
+        ("tests/check.aic", check, "shapes.^area"),
+    ] {
+        assert_eq!(editor.references(name, text, mark, true), uses, "{mark}");
+    }
+    let without = editor.references("src/shapes.aic", SHAPES, "pub fn ^area", false);
+    let calls = uses.iter().filter(|it| **it != "src/shapes.aic:7");
+    assert_eq!(without, calls.copied().collect::<Vec<_>>());
+
+    let scaled = ["src/main.aic:7", "src/shapes.aic:4", "tests/check.aic:6"];
+    let found = editor.references("src/main.aic", changed, "s.^scaled", true);
+    assert_eq!(found, scaled);
+    let found = editor.references("src/shapes.aic", SHAPES, "twice(^width", true);
+    assert_eq!(found, ["src/shapes.aic:8", "src/shapes.aic:8"]);
+    let found = editor.references("src/other.aic", other, "module app.^other", true);
+    assert_eq!(
+        found,
+        ["src/main.aic:3", "src/main.aic:7", "src/other.aic:1"]
+    );
+    let found = editor.references("src/other.aic", other, "-> ^Int", true);
+    assert_eq!(found, Vec::<String>::new());
+    editor.close();
+}
+
+/// `v.len()` calls the function `vec_len` of `std.vec`.
+#[test]
+fn lsp_finds_both_names_of_a_function_of_std() {
+    let main = "module app.main;\nimport std.vec;\nfn main() -> Int {\n    \
+                let v = [1, 2];\n    v.len()\n        + vec.vec_len(v)\n}\n";
+    let mut editor = Editor::new(&[("src/main.aic", main)], json!({}));
+    let short = editor.references("src/main.aic", main, "v.^len", false);
+    let long = editor.references("src/main.aic", main, "vec.^vec_len", false);
+    assert_eq!(short, long);
+    let of_main = short.iter().filter(|it| it.starts_with("src/"));
+    let of_main: Vec<_> = of_main.map(String::as_str).collect();
+    assert_eq!(of_main, ["src/main.aic:5", "src/main.aic:6"]);
+    editor.close();
+}
+
+#[test]
+fn lsp_shows_the_arguments_of_functions_and_methods() {
+    let main = "module app.main;\nfn main() -> Int { 0 }\n";
+    let files = [("src/main.aic", main), ("src/shapes.aic", SHAPES)];
+    let place = json!({"parameterInformation": {"labelOffsetSupport": true}});
+    let places = json!({
+        "textDocument": {"signatureHelp": {"signatureInformation": place}}
+    });
+    let area = "fn area(width: Int, height: Int) -> Int";
+    let scaled = "fn scaled(self: Self, by: Int, name: String) -> Int";
+    let grow = "fn grow(self: T, by: Int, times: Int) -> Int";
+    let grow_square = "fn grow(self: Square, by: Int, times: Int) -> Int";
+    let replace = "fn replace(s: String, from: String, to: String) -> String";
+    let cases = [
+        ("    let a = shapes.area(^\n", area, "width: Int"),
+        (
+            "    let a = shapes.area(1, ^\n    let b = 2;\n",
+            area,
+            "height: Int",
+        ),
+        ("    let a = shapes.area(1, ^2);\n", area, "height: Int"),
+        ("    let a = shapes.area(height: ^\n", area, "height: Int"),
+        ("    if shapes.area(1, ^) { }\n", area, "height: Int"),
+        (
+            "    let a = f\"{shapes.area(1, ^)}\";\n",
+            area,
+            "height: Int",
+        ),
+        ("    let a = s.scaled(^\n", scaled, "by: Int"),
+        (
+            "    let a = s.scaled(shapes.area(1, 2), ^)\n",
+            scaled,
+            "name: String",
+        ),
+        (
+            "    let a = shapes.Square::scaled(^\n",
+            scaled,
+            "self: Self",
+        ),
+        ("    let a = s.grow(1, ^\n", grow_square, "times: Int"),
+        ("    let a = shape.grow(1, ^\n", grow, "times: Int"),
+        (
+            "    let a = \"tea\".replace(\"t\", ^\n",
+            replace,
+            "to: String",
+        ),
+        ("    let a = string.replace(^\n", replace, "s: String"),
+    ];
+    for capabilities in [places, json!({})] {
+        let mut editor = Editor::new(&files, capabilities);
+        for (code, signature, current) in cases {
+            let text = format!(
+                "module app.main;\nimport app.shapes;\nimport std.string;\n\
+                 fn work[T: shapes.Shape](shape: T, s: shapes.Square) -> Int {{\n{code}    0\n}}\n\
+                 fn main() -> Int {{ 0 }}\n"
+            );
+            let found = editor.arguments("src/main.aic", &text);
+            let expected = (signature.to_string(), current.to_string());
+            assert_eq!(found, Some(expected), "{code}");
+        }
+        let text = "module app.main;\nfn main() -> Int {\n    unknown(^\n    0\n}\n";
+        assert_eq!(editor.arguments("src/main.aic", text), None);
+        editor.close();
+    }
+}

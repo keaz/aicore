@@ -1,0 +1,16 @@
+module parcels.price_tests;
+
+import std.testing;
+import parcels.price;
+
+#[test]
+fn test_discount() -> () effects { panic } {
+    assert_eq(price.discount(OnTime), 0);
+    assert_eq(price.discount(Late), 25);
+}
+
+#[test]
+fn test_with_discount() -> () effects { panic } {
+    assert_eq(price.with_discount(200, 25), 150);
+    assert_eq(price.with_discount(200, 100), 0);
+}

@@ -460,7 +460,7 @@ fn object(first: String, one: JsonValue, second: String, two: JsonValue) -> Resu
     object_set(object_set(object_empty(), first, one)?, second, two)
 }}
 fn field(value: JsonValue, name: String) -> Result[JsonValue, JsonError] {{
-    match object_get(value, name)? {{ Some(it) => Ok(it), None => Err(MissingField) }}
+    match object_get(value, name)? {{ Some(it) => Ok(it), None => Err(MissingField(name)) }}
 }}
 fn tagged(name: String, value: JsonValue) -> Result[JsonValue, JsonError] {{
     object("tag", encode_string(name), "value", value)
@@ -507,7 +507,7 @@ impl Deserialize[OwnMove] {{
                 for item in array_items(inner)? {{ cards = vec.push(cards, OwnCard::from_json(item)?); }};
                 Ok(OwnMove::Many(cards))
             }},
-            _ => Err(InvalidType),
+            _ => Err(InvalidType("tag")),
         }}
     }}
 }}
@@ -817,7 +817,7 @@ fn main() -> Int effects { io } capabilities { io } {
                 Err(_) => println_str("error"),
             };
             match Deserialize::from_json::[Peek[Words]](json) {
-                Err(InvalidType) => println_str("InvalidType"),
+                Err(InvalidType(_)) => println_str("InvalidType"),
                 _ => println_str("other"),
             };
         },

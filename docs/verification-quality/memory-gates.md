@@ -14,11 +14,15 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | a wrong output; more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; a loss on a machine without a baseline |
 | `make memory-counts` | 13 programs with a fixed input, `--release` | each block, byte, copy and reference more than in the reviewed counts, with its place in the source; it only warns | work that is no memory operation; programs that no part of `benchmarks/memory/` is like |
 | `make ownership-check` | the same 13 programs, and with `AGAINST` all modules of `std`; it only reads their source | a new second owner in a loop, an answer that nobody knows any more, and each other operation that a function can do now, with its place; it only warns | how often a place runs; work that is no memory operation |
+| `make cached-builds` | 40 examples, one or more for each part of the language that makes code of its own kind | a program from [the build cache](../cli-contract.md#the-build-cache) that is not byte for byte the one of a clean build; an object that a build makes again without a need; a program in parts that does something else than the whole one | what a build uses again after a change: `tests/build_cache_tests.rs` has this |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
+| `make cached-builds-all` (nightly) | every example that builds | as `make cached-builds` | as `make cached-builds` |
 | `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
 
-The first eight are part of `make ci`.
+The first nine are part of `make ci`.
+
+**Levels.** A build with a check (`--check-leaks`, `--asan`, `--tsan`, `AIC_CHECK_PROOFS=1`) has `-O0`, because an optimizer can remove a wrong access before the check sees it. The normal builds in `examples-leak-check`, `memory-fuzz` and `cached-builds` have [the level of a debug build](../llvm-backend.md#optimization-levels-perf-t1), as a user has it: `-O1`, and `-O0` for a large program. So these gates also compare the two levels with each other. `memory-soak`, `memory-speed` and `memory-counts` name `--release`.
 
 ## Where the gates run
 
@@ -31,6 +35,7 @@ The first eight are part of `make ci`.
 | `make memory-speed` | instructions; fails without a result | instructions; fails without a result | instructions and cycles, on a processor with a baseline. The machines of GitHub do not count, so the result there is "unmeasured" |
 | `make memory-counts` | yes, also compared with the commit before | no | `make ci` |
 | `make ownership-check` | yes, also compared with the commit before | no | `make ci` |
+| `make cached-builds` | yes | every example | `make ci`, and every example each night |
 | `make agent-tasks-check` | yes | no | `make ci` |
 
 - `memory-linux` is a job of its own, and each gate in it runs also when another one fails. Before, the gates were the last steps of `tests-linux-full`, and one failing test skipped all of them.
@@ -205,7 +210,7 @@ The steps gave their limits in seconds on one day. The compiler of that day (`3b
 
 Two real losses were tried as well. With the compiler of 3.7, four programs fail, for example `pass_string` with 48% more instructions and 31% more cycles. With a runtime that reads each count with an atomic addition, `change_element` has 1.4% more instructions and 26% more cycles, and fails too.
 
-**The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor the result is `SKIPPED`.
+**The baseline** belongs to one processor and one version of clang. Applications can set the variable `MallocNanoZone=0` for all that they start, and a program that allocates then needs up to a quarter more instructions on macOS. The gate runs its programs without this variable, so the numbers are the same in each terminal. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor the result is `SKIPPED`.
 
 **Linux.** Linux needs `perf` to count, and most virtual machines do not count at all, also those of GitHub. So the gate uses Cachegrind (`apt-get install valgrind`), which runs each program once and counts its instructions. The number hardly depends on the machine, so all Linux machines with one kind of processor share a baseline: `Linux x86_64` or `Linux aarch64`. It depends on clang and the C library. Cachegrind counts no cycles, so on Linux the gate does not find a step that only takes longer, such as an atomic one.
 
@@ -414,6 +419,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, `make cached-builds` about 35 with three jobs, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
 
-All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).
+All gates start each program with a time limit, in a process group of its own, and remove its files. Each gate has a build cache of its own (`AIC_BUILD_CACHE`), so it compiles the C runtime once for each set of flags. The key has the flags, so a build with a sanitizer never gets an object from one without it (`tests/build_cache_tests.rs`).

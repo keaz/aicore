@@ -23,6 +23,11 @@
       "id": "generic_channel_types",
       "path": "examples/io/generic_channel_types.aic",
       "expected_stdout": "42"
+    },
+    {
+      "id": "many_senders_and_receivers",
+      "path": "examples/io/many_senders_and_receivers.aic",
+      "expected_stdout": "4000 sent, 4000 received, sum 7998000"
     }
   ]
 }

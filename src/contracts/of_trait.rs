@@ -11,10 +11,10 @@ use super::calls::{conjuncts, constants};
 use super::intervals::{contradicting_requires, prove_allowed, prove_requires, ProofState};
 use super::solver::{self, BrokenExample, Finding, Verdict};
 use super::{
-    broken_result_text, discharge_note, head_of, prove_ensures, residual_note, text, with_place,
-    EnsuresProof, SourceFiles,
+    broken_result_text, discharge_note, head_of, prove_ensures, residual_note, solver_note, text,
+    with_place, EnsuresProof, SourceFiles,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{ClauseKind, Diagnostic};
 use crate::ir;
 use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
@@ -126,6 +126,7 @@ impl<'p> OfTrait<'p> {
     ) -> Diagnostic {
         let text = text::expr(clause);
         let mut note = residual_note(
+            ClauseKind::Requires,
             file,
             clause.span,
             format!(
@@ -166,11 +167,11 @@ impl<'p> OfTrait<'p> {
             }
             EnsuresProof::SaysNothing | EnsuresProof::True => {
                 let message = format!("'{name}' always fulfills {promise}");
-                discharge_note(file, head, message)
+                discharge_note(ClauseKind::Ensures, file, head, message)
             }
             EnsuresProof::Unknown => {
                 let message = format!("'{name}' checks {promise}, when it returns");
-                residual_note(file, head, message)
+                residual_note(ClauseKind::Ensures, file, head, message)
             }
         };
         self.with_ensures(found, clause)
@@ -195,11 +196,11 @@ impl<'p> OfTrait<'p> {
                     "'{name}' always fulfills {promise}; the solver proved it, and the check at \
                      run time stays"
                 );
-                discharge_note(file, head, message)
+                solver_note(ClauseKind::Ensures, file, head, message)
             }
             Verdict::Open(reason) => {
                 let message = format!("'{name}' checks {promise}, when it returns; {reason}");
-                residual_note(file, head, message)
+                residual_note(ClauseKind::Ensures, file, head, message)
             }
             Verdict::Broken(example) => {
                 let found = broken_result_text(example);
@@ -239,7 +240,7 @@ impl<'p> OfTrait<'p> {
                      the solver proved it",
                     self.name
                 );
-                discharge_note(file, clause.span, message)
+                solver_note(ClauseKind::Requires, file, clause.span, message)
             }
             solver::Verdict::Broken(example) => self.breaks_with(file, name, clause, example),
             solver::Verdict::Open(reason) => {

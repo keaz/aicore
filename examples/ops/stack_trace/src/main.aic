@@ -1,0 +1,23 @@
+module stack_trace.main;
+
+import shop.stock;
+import std.io;
+import std.vec;
+
+// This program panics on purpose: there is no shelf 7. With `--debug-info` and
+// `AIC_BACKTRACE=1`, the message has the file and the line of each call. The README has
+// the commands, also for a debugger.
+fn reduced(items: Vec[Item], shelf: Int, discount: Discount) -> Int {
+    let price = stock.price_at(items, shelf);
+    match discount {
+        Percent(part) => price - price * part / 100,
+        Fixed(amount) => price - amount,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let items = [Item {name: "lamp", price: 40}, Item {name: "chair", price: 65}];
+    println_int(reduced(items, 1, Discount::Percent(20)));
+    println_int(reduced(items, 7, Discount::Fixed(5)));
+    0
+}

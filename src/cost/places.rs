@@ -121,7 +121,12 @@ impl FilePlaces {
                 _ => kind,
             };
             let node = nodes.entry((span.start, span.end)).or_default();
-            if node != INDEX {
+            // `list.len()` is a call of `std.vec.vec_len`, and all names in it have the span
+            // of the call. The module says more than `std`.
+            let module = node.strip_prefix("field:").filter(|_| kind == "name:std");
+            if let Some(module) = module {
+                *node = format!("name:{module}");
+            } else if node != INDEX {
                 *node = kind;
             }
         };

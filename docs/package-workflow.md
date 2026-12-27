@@ -31,6 +31,8 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 | | `main` | The first file of the program. Without it, `src/main.aic`. |
 | | `version` | The version of the package, `MAJOR.MINOR.PATCH`. `aic pkg publish` needs it. |
 | | `aic` | The versions of `aic` that the package works with, such as `">=0.1.0"`. |
+| | `language` | The version of the language that the package is written in. Today there is only `1`. See [The version of the language](#the-version-of-the-language). |
+| | `unstable` | The [unstable parts of `std`](compatibility-migration-policy.md#unstable-parts-of-std) that the package uses, such as `["std.concurrent.select_any"]`. |
 | `[dependencies]` | the name of a package | `{ path = "deps/util" }`, or only `"deps/util"`. For a git repository, see [Packages from git](#packages-from-git). |
 | `[native]` | `libs`, `search_paths`, `objects` | See [Manifest linkage](#manifest-linkage). |
 | `[metrics]` | `max_cyclomatic`, `max_cognitive`, `max_lines`, `max_params`, `max_nesting_depth` | The limits of `aic metrics --check`. |
@@ -43,7 +45,22 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 - A program can have one version of each package. Two versions are an error (`E2132`) of `aic lock` and of `aic check`. It names both and the way to each, such as `app -> http -> json`. Change the versions of the dependencies until all of them need the same one. Two different packages with one `name` in `[package]` are this error too, so give one of them another name. An older `aic` accepted them when no module had the same name.
 - When `aic` does not have a version that `aic = "..."` names, the package gets the error `E2130`. This also holds for each package that it uses. The value has the forms of a [version requirement](#registry-cli-pkg-t1), with all three numbers: `">=0.1.0"`, `"^0.1.0"` or `">=0.1.0,<0.3.0"`.
 
-Examples: `examples/pkg/policy_enforced_project/aic.toml`, `examples/pkg/git_dependency/` for a package from git, and `examples/pkg/invalid_manifest/aic.toml` for the errors.
+Examples: `examples/pkg/policy_enforced_project/aic.toml`, `examples/pkg/git_dependency/` for a package from git, and `examples/pkg/invalid_manifest/aic.toml` and `examples/pkg/newer_language/aic.toml` for the errors.
+
+### The version of the language
+
+```toml
+[package]
+name = "my_app"
+language = 1
+aic = ">=0.1.0"
+```
+
+`language` says which rules the source follows, and `aic` says which compilers can build it. A new number comes only with a change that breaks programs ([decision record](adr/0005-language-versions.md)). Packages with different numbers work in one program.
+
+- A number that this `aic` does not know is the error `E2135`, also for each package that the program uses. It names the package and its number. Use a newer `aic`.
+- Before version 1.0 of `aic`, you do not need the key. A package with it gets one rule of 1.0 already: it names each unstable part of `std` that it uses (`E6010`).
+- From version 1.0, a package without the key gets the warning `E2136`, and its language is 1. `aic diag apply-fixes` adds the line. `aic init` writes it.
 
 ## Packages from git
 
@@ -317,8 +334,7 @@ aic build examples/pkg/workspace_demo
 Build output:
 
 - Workspace builds write artifacts to `target/workspace/<package-name>/` (default workspace build emits library artifacts).
-- Repeated builds use deterministic fingerprints and print `up-to-date` for unchanged members.
-- A member is built again when its sources, a member that it uses, the options, `clang`, a check such as `AIC_ASAN` or the library in `target/workspace/` is another one than at the last build.
+- A build makes all libraries, and prints `up-to-date` for one that did not change. The file stays as it is then, also its time. [The build cache](cli-contract.md#the-build-cache) makes this fast.
 
 Example workspace:
 
@@ -358,6 +374,8 @@ A change of the language can break a package that lives in another repository. `
 ```bash
 make packages-check
 ```
+
+`make packages-check` also takes the list of the last release, with the versions of the packages from that time (`scripts/release/last_release.py packages`). So a package that did not change since then has to work too, see the [compatibility policy](compatibility-migration-policy.md#how-the-promise-is-tested).
 
 The workflow `Packages` runs it each night, and the release workflow runs it before it builds a release. To add a package, add a line with its name and its address.
 

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use sha2::{Digest, Sha256};
@@ -24,6 +24,7 @@ use super::{
 /// Most programs here have no `main`, or functions that it does not call.
 const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
     debug_info: false,
+    debug_variables: false,
     functions: FunctionSet::All,
 };
 
@@ -488,13 +489,22 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
 
 /// The code of a program that passes `aic check`.
 fn emit_checked(src: &str) -> String {
+    emit_checked_with(src, ALL_FUNCTIONS)
+}
+
+fn emit_checked_with(src: &str, options: CodegenOptions) -> String {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, src).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let errors = &front.diagnostics;
     assert!(!has_errors(errors), "diagnostics={errors:#?}");
-    let output = emit_llvm(&front.lowered(), "main.aic").expect("llvm");
+    // Debug information needs the lines of the file.
+    let name = match options.debug_info {
+        true => file.to_str().expect("path"),
+        false => "main.aic",
+    };
+    let output = emit_llvm_with_options(&front.lowered(), name, options).expect("llvm");
     output.llvm_ir
 }
 
@@ -762,8 +772,14 @@ fn optimization_levels_map_to_expected_clang_flags() {
 }
 
 #[test]
-fn compile_options_default_to_o0() {
-    assert_eq!(CompileOptions::default().opt_level, OptimizationLevel::O0);
+fn compile_options_default_to_a_debug_build() {
+    let level = CompileOptions::default().opt_level;
+    assert_eq!(level, OptimizationLevel::Debug);
+    assert_eq!(level.of_observed_program(), OptimizationLevel::O0);
+    let chosen = OptimizationLevel::O2;
+    assert_eq!(chosen.of_observed_program(), chosen);
+    // It is no value for the option.
+    assert!(level.as_str().parse::<OptimizationLevel>().is_err());
 }
 
 #[test]
@@ -3433,7 +3449,8 @@ fn unit_slots_are_one_byte_and_unit_results_stay_void() {
     };
     assert_eq!(slot_operand(&int, &LType::Int), "i64 %t1");
 
-    let layout = LType::Struct(StructLayoutType {
+    let layout = LType::from(StructLayoutType {
+        llvm: Default::default(),
         drop_flag: false,
         repr: "S".to_string(),
         fields: vec![
@@ -3448,7 +3465,7 @@ fn unit_slots_are_one_byte_and_unit_results_stay_void() {
         ],
     });
     assert_eq!(llvm_type(&layout), "{ i8, i64 }");
-    assert_eq!(default_value(&layout), "{ i8 0, i64 0 }");
+    assert_eq!(default_value(&layout), "zeroinitializer");
 }
 
 #[test]
@@ -4444,6 +4461,165 @@ int main(int argc, char** argv) {{
                 !output.status.success() && stderr.contains(expected),
                 "{body}: expected {expected}, got {stderr}"
             );
+        }
+    }
+}
+
+/// The number after `name` in the text of a node.
+fn number_of(node: &str, name: &str) -> u64 {
+    let (_, rest) = node.split_once(name).expect(node);
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next();
+    digits.expect("digits").parse().expect("a number")
+}
+
+/// The types in a structure type of LLVM.
+fn parts_of(ty: &str) -> Vec<&str> {
+    let inner = ty.strip_prefix('{').and_then(|ty| ty.strip_suffix('}'));
+    let mut depth = 0;
+    let parts = inner.expect("a structure").split(|c: char| {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == ',' && depth == 0
+    });
+    parts.map(str::trim).collect()
+}
+
+/// The debug information has the size of each type and the offset of each part as a
+/// number. clang says what the numbers are, also for the processor of another machine.
+#[test]
+fn debug_information_has_the_layout_of_clang() {
+    // Each variant has a value, so the parts of a type in LLVM and the members in the
+    // debug information are the same list. Only the flag for `drop` has no member.
+    let llvm = emit_checked_with(
+        r#"
+import std.vec;
+import std.box;
+
+struct Small { a: Int8, b: Int16, c: Bool, d: Char, e: Float32, f: Int }
+struct Wide { a: Int8, big: Int128, c: Char }
+struct Outer { a: Bool, wide: Wide, small: Small, names: Vec[String], f: Fn(Int) -> Int }
+enum Choice { One(Int8), Big(UInt128), Text(String), Boxed(Box[Small]), Pair(Outer) }
+struct Dropped { a: Bool, b: Int16 }
+trait Drop[T] { fn drop(self: T) -> (); }
+impl Drop[Dropped] { fn drop(self: Dropped) -> () { () } }
+
+fn show(small: Small, wide: Wide, outer: Outer, choice: Choice, dropped: Dropped) -> Int {
+    let pair = (true, wide.big, 'x');
+    let text = "text";
+    let list = [small];
+    0
+}
+fn main() -> Int { 0 }
+"#,
+        CodegenOptions {
+            debug_info: true,
+            debug_variables: true,
+            functions: FunctionSet::All,
+        },
+    );
+    let (clang, toolchain) = super::resolve_clang_binary().expect("clang");
+    let dir = tempdir().expect("tempdir");
+    let architecture = std::env::consts::ARCH;
+    let targets = [
+        None,
+        Some("x86_64-unknown-linux-gnu"),
+        Some("aarch64-unknown-linux-gnu"),
+    ];
+    for target in targets {
+        let is_old = super::debug_types::has_old_layout(target, &toolchain);
+        let llvm = match is_old {
+            true => super::debug_types::with_old_layout(&llvm),
+            false => llvm.clone(),
+        };
+        let node = |id: &str| {
+            let head = format!("!{id} = ");
+            let node = llvm.lines().find(|line| line.starts_with(&head));
+            node.unwrap_or_else(|| panic!("no node {id}"))
+        };
+        let field = |node: &str, name: &str| {
+            let (_, rest) = node.split_once(name).expect(name);
+            rest.split([',', ')']).next().expect(name).to_string()
+        };
+
+        let named = llvm.lines().filter_map(|line| line.split_once(" = type "));
+        let named: BTreeMap<&str, &str> = named.collect();
+        let definitions = named
+            .iter()
+            .map(|(name, ty)| format!("{name} = type {ty}\n"));
+        let mut constants: String = definitions.collect();
+        let mut wanted = Vec::new();
+        for line in llvm.lines() {
+            let Some((_, declared)) = line.split_once("@llvm.dbg.declare(metadata ") else {
+                continue;
+            };
+            let (ty, rest) = declared.split_once("* %").expect("a type");
+            let whole = named.get(ty).copied().unwrap_or(ty);
+            if !(whole.starts_with('{') && whole.ends_with('}')) {
+                continue;
+            }
+            let variable = node(&field(rest, "metadata !"));
+            let of_type = node(&field(variable, " type: !"));
+            let (_, members) = of_type.split_once("elements: !{").expect("members");
+            let (members, _) = members.split_once('}').expect("members");
+            let mut numbers = vec![number_of(of_type, " size: ") / 8];
+            let members = members.split(", ");
+            let offsets = members.map(|id| number_of(node(&id[1..]), " offset: ") / 8);
+            numbers.extend(offsets);
+
+            // The first address is the end of the value, so it is the size.
+            let mut values = vec![format!(
+                "i64 ptrtoint ({ty}* getelementptr ({ty}, {ty}* null, i32 1) to i64)"
+            )];
+            for (index, part) in parts_of(whole).iter().take(numbers.len() - 1).enumerate() {
+                values.push(format!(
+                    "i64 ptrtoint ({part}* getelementptr ({ty}, {ty}* null, i32 0, i32 {index}) to i64)"
+                ));
+            }
+            constants.push_str(&format!(
+                "@c{} = constant [{} x i64] [{}]\n",
+                wanted.len(),
+                values.len(),
+                values.join(", ")
+            ));
+            wanted.push((variable, numbers));
+        }
+        for name in [
+            "small", "wide", "outer", "choice", "dropped", "pair", "text", "list",
+        ] {
+            let name = format!("name: \"{name}\"");
+            assert!(wanted.iter().any(|(it, _)| it.contains(&name)), "{name}");
+        }
+
+        fs::write(dir.path().join("c.ll"), constants).expect("write constants");
+        let mut command = std::process::Command::new(&clang);
+        command.current_dir(dir.path()).arg("-w");
+        command.args(target.map(|target| format!("--target={target}")));
+        let output = command
+            .args(["-S", "c.ll", "-o", "-"])
+            .output()
+            .expect("run clang");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{errors}");
+        for (index, (variable, numbers)) in wanted.iter().enumerate() {
+            // `_c0:` and then `.quad 0+48` or `.xword 0+48 // comment` for each number.
+            let mut lines = text.lines();
+            let label = format!("c{index}:");
+            let is_label = |line: &str| line.trim_start_matches('_').starts_with(&label);
+            assert!(lines.any(is_label), "no {label} in {text}");
+            let found = lines.take(numbers.len()).map(|line| {
+                let value = line.split_whitespace().nth(1).expect(line);
+                let terms = value
+                    .split('+')
+                    .map(|term| term.parse::<u64>().expect(line));
+                terms.sum::<u64>()
+            });
+            let found = found.collect::<Vec<_>>();
+            let target = target.unwrap_or(architecture);
+            assert_eq!(&found, numbers, "{target}: {variable}");
         }
     }
 }

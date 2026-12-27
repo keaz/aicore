@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "symbols": [
     {
       "module": "std.box",
@@ -4528,7 +4528,7 @@
     {
       "module": "std.json",
       "kind": "enum",
-      "signature": "JsonError { InvalidJson, InvalidType, MissingField, InvalidNumber, InvalidString, InvalidInput, Internal, UnknownVariant(String) }"
+      "signature": "JsonError { InvalidJson, InvalidType(String), MissingField(String), InvalidNumber(String), InvalidString(String), InvalidInput(String), Internal, UnknownVariant(Tuple[String, String]) }"
     },
     {
       "module": "std.json",

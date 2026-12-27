@@ -1,0 +1,376 @@
+{
+  "schema_version": "1.0",
+  "phase": "review",
+  "compiler_version": "0.1.0",
+  "verdict": "findings",
+  "project": ".",
+  "base": {
+    "kind": "commit",
+    "commit": "cf4c2cb61c1d04ea140e9f92d1714328c379eae6",
+    "checksum": "sha256:b79bd739cbe23fb6b50d5074b1df05999341036d5de59aa1df48540316fac555",
+    "files": 4
+  },
+  "candidate": {
+    "kind": "working_tree",
+    "commit": "cf4c2cb61c1d04ea140e9f92d1714328c379eae6",
+    "checksum": "sha256:01fe61be87a5c14809854363822f935a597b7c63197605fad4b7338207972db0",
+    "files": 4,
+    "has_uncommitted_changes": true
+  },
+  "options": {
+    "base": "HEAD",
+    "head": null,
+    "solver": false,
+    "offline": false,
+    "timeout": 60,
+    "seed": 0,
+    "max_steps": 20000,
+    "sandbox_config": null,
+    "require_evidence": []
+  },
+  "changed_files": {
+    "added": [],
+    "changed": [
+      "src/price.aic",
+      "tests/price_tests.aic"
+    ],
+    "removed": []
+  },
+  "summary": {
+    "findings": 3,
+    "accepted": 0,
+    "notes": 2,
+    "unknown": 0
+  },
+  "checks": [
+    {
+      "check": "sources",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "compile",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "contracts",
+      "status": "findings",
+      "findings": 1,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "authority",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "public_api",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "callers",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "variants",
+      "status": "findings",
+      "findings": 1,
+      "accepted": 0,
+      "notes": 1,
+      "unknown": 0
+    },
+    {
+      "check": "assertions",
+      "status": "findings",
+      "findings": 1,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "weak_checks",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "tests",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "open_places",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 1,
+      "unknown": 0
+    },
+    {
+      "check": "behavior",
+      "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "solver",
+      "status": "not_requested",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "evidence",
+      "status": "not_requested",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "exceptions",
+      "status": "not_requested",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    }
+  ],
+  "findings": [
+    {
+      "id": "92c9a4d90a02d7b9",
+      "check": "contracts",
+      "reason": "ensures_weaker",
+      "certainty": "proved",
+      "module": "parcels.price",
+      "item": "discount",
+      "file": "src/price.aic",
+      "line": 10,
+      "message": "`ensures` of `discount` promises less",
+      "old": "((result >= 0) && (result <= 100))",
+      "new": "(result >= 0)"
+    },
+    {
+      "id": "868d1ee50c2f84fa",
+      "check": "variants",
+      "reason": "variant_in_rest",
+      "certainty": "review",
+      "module": "parcels.price",
+      "item": "discount",
+      "file": "src/price.aic",
+      "line": 13,
+      "message": "this `match` did not change, and it takes the new `Delivery::Lost` with its last arm",
+      "new": "_ => 0,"
+    },
+    {
+      "id": "7720ce605a34761d",
+      "check": "assertions",
+      "reason": "assertion_removed",
+      "certainty": "proved",
+      "module": "parcels.price_tests",
+      "item": "test_with_discount",
+      "file": "tests/price_tests.aic",
+      "line": 12,
+      "message": "`test_with_discount` has fewer assertions",
+      "old": [
+        "assert_eq(price.with_discount(200, 100), 0)"
+      ],
+      "new": []
+    }
+  ],
+  "unknown": [],
+  "notes": [
+    {
+      "id": "17bd7a0c746a094b",
+      "check": "variants",
+      "reason": "variant_added",
+      "module": "parcels.price",
+      "item": "Delivery::Lost",
+      "file": "src/price.aic",
+      "message": "the variant `Delivery::Lost` is new",
+      "new": {
+        "type": null
+      }
+    },
+    {
+      "id": "1f5e66c0badc72c6",
+      "check": "open_places",
+      "reason": "new_open_place",
+      "module": "parcels.main",
+      "item": "main",
+      "file": "src/main.aic",
+      "line": 7,
+      "message": "the compiler does not prove this place, so it can stop the program: requires",
+      "new": "price.with_discount(200, price.discount(Late))"
+    }
+  ],
+  "exceptions": [],
+  "clauses": [
+    {
+      "about": "ensures",
+      "module": "parcels.price",
+      "function": "discount",
+      "file": "src/price.aic",
+      "line": 10,
+      "source": "result >= 0",
+      "proof": "none",
+      "runtime_check": true,
+      "evidence": "sampled",
+      "sampled_calls": 3
+    },
+    {
+      "about": "requires",
+      "module": "parcels.price",
+      "function": "with_discount",
+      "file": "src/price.aic",
+      "line": 18,
+      "source": "cents >= 0 && cents <= 1000000",
+      "proof": "none",
+      "runtime_check": true,
+      "evidence": "unresolved"
+    },
+    {
+      "about": "requires",
+      "module": "parcels.price",
+      "function": "with_discount",
+      "file": "src/price.aic",
+      "line": 19,
+      "source": "percent >= 0 && percent <= 100",
+      "proof": "none",
+      "runtime_check": true,
+      "evidence": "unresolved"
+    },
+    {
+      "about": "ensures",
+      "module": "parcels.price",
+      "function": "with_discount",
+      "file": "src/price.aic",
+      "line": 20,
+      "source": "result >= 0",
+      "proof": "none",
+      "runtime_check": true,
+      "evidence": "sampled",
+      "sampled_calls": 28
+    }
+  ],
+  "comparisons": [
+    {
+      "function": "main",
+      "file": "src/main.aic",
+      "line": 6,
+      "changed": "discount",
+      "result": "not_compared",
+      "evidence": "unresolved",
+      "calls": 0,
+      "different_calls": 0,
+      "reason": "it has effects: `io`"
+    },
+    {
+      "function": "discount",
+      "file": "src/price.aic",
+      "line": 10,
+      "changed": "discount",
+      "result": "not_compared",
+      "evidence": "unresolved",
+      "calls": 0,
+      "different_calls": 0,
+      "reason": "the type `Delivery` in its signature has other parts"
+    },
+    {
+      "function": "test_discount",
+      "file": "tests/price_tests.aic",
+      "line": 7,
+      "changed": "discount",
+      "result": "not_compared",
+      "evidence": "unresolved",
+      "calls": 0,
+      "different_calls": 0,
+      "reason": "it is a test"
+    },
+    {
+      "function": "test_with_discount",
+      "file": "tests/price_tests.aic",
+      "line": 13,
+      "changed": "test_with_discount",
+      "result": "not_compared",
+      "evidence": "unresolved",
+      "calls": 0,
+      "different_calls": 0,
+      "reason": "it is a test"
+    }
+  ],
+  "changes": [
+    {
+      "kind": "variant_added",
+      "module": "parcels.price",
+      "item": "Delivery::Lost",
+      "breaking": true,
+      "new": {
+        "type": null
+      }
+    },
+    {
+      "kind": "ensures_changed",
+      "module": "parcels.price",
+      "function": "discount",
+      "breaking": true,
+      "old": "((result >= 0) && (result <= 100))",
+      "new": "(result >= 0)",
+      "detail": {
+        "classification": "postcondition_changed"
+      }
+    }
+  ],
+  "rules": {
+    "source": "default",
+    "time_limit_seconds": 60,
+    "seed": 0,
+    "real_io": false,
+    "policy": null,
+    "c_functions": [],
+    "ran": true
+  },
+  "tests": [
+    {
+      "kind": "attribute-test",
+      "file": "tests/price_tests.aic",
+      "name": "test_discount",
+      "result": "passed"
+    },
+    {
+      "kind": "attribute-test",
+      "file": "tests/price_tests.aic",
+      "name": "test_with_discount",
+      "result": "passed"
+    }
+  ],
+  "evidence": []
+}

@@ -55,6 +55,12 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         output_modes: &["text"],
     },
     CommandContract {
+        name: "cache",
+        description: "Show or remove the results of earlier builds",
+        stable_flags: &[],
+        output_modes: &["text"],
+    },
+    CommandContract {
         name: "check",
         description: "Type/effect/contracts checks without compilation",
         stable_flags: &[
@@ -63,7 +69,9 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--offline",
             "--warn-unused",
             "--report-shares",
+            "--show-panics",
             "--report-ownership",
+            "--show-checks",
             "--function",
             "--profile",
             "--solver",
@@ -296,7 +304,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     },
     CommandContract {
         name: "diff",
-        description: "Compare two versions: what they declare, or what each function costs",
+        description: "Compare two versions: what they declare, what each function costs, or what it returns",
         stable_flags: &[
             "--semantic",
             "--fail-on-breaking",
@@ -304,9 +312,32 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--before",
             "--after",
             "--fail-on-regression",
+            "--behavior",
+            "--fail-on-difference",
+            "--max-steps",
             "--json",
         ],
         output_modes: &["json", "text"],
+    },
+    CommandContract {
+        name: "review",
+        description: "Compare a change with a commit: contracts, tests, callers and what the code may do",
+        stable_flags: &[
+            "--base",
+            "--head",
+            "--json",
+            "--solver",
+            "--offline",
+            "--timeout",
+            "--seed",
+            "--max-steps",
+            "--accept",
+            "--reason",
+            "--sandbox-config",
+            "--evidence",
+            "--require-evidence",
+        ],
+        output_modes: &["text", "json"],
     },
     CommandContract {
         name: "run",
@@ -442,7 +473,7 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         phase: "check",
         schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
         example_path: "examples/agent/protocol_check.json",
-        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`.",
+        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`, and `aic check --show-panics --json`, with `panics`.",
     },
     PhaseSchemaContract {
         phase: "ownership",
@@ -451,10 +482,28 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "What each function can cost: memory, copies and owners, with the reasons for what the compiler does not know.",
     },
     PhaseSchemaContract {
+        phase: "show-checks",
+        schema_path: "docs/agent-tooling/schemas/checks-report.schema.json",
+        example_path: "examples/agent/protocol_checks.json",
+        description: "The places that can stop a program, with the condition that the compiler does not prove and what it knows.",
+    },
+    PhaseSchemaContract {
         phase: "ownership_diff",
         schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
         example_path: "examples/agent/protocol_ownership_diff.json",
         description: "What got worse or better between two ownership reports, for each function with the reason and the place.",
+    },
+    PhaseSchemaContract {
+        phase: "behavior_diff",
+        schema_path: "docs/agent-tooling/schemas/behavior-diff.schema.json",
+        example_path: "examples/agent/protocol_behavior_diff.json",
+        description: "Which functions return something else in the new version, each with the shortest arguments that show it.",
+    },
+    PhaseSchemaContract {
+        phase: "review",
+        schema_path: "docs/agent-tooling/schemas/review.schema.json",
+        example_path: "examples/agent/protocol_review.json",
+        description: "What a change does to contracts, tests, callers and authority, with one verdict and an id for each finding.",
     },
     PhaseSchemaContract {
         phase: "build",
@@ -542,14 +591,34 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         description: "Check result with the places where a value gets a second owner.",
     },
     SurfaceSchemaContract {
+        surface: "cli.check --show-panics --json",
+        schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
+        description: "Check result with what running each function without effects has shown.",
+    },
+    SurfaceSchemaContract {
         surface: "cli.check --report-ownership --json",
         schema_path: "docs/agent-tooling/schemas/ownership-report.schema.json",
         description: "What each function can cost, in a form that is equal for the same program in another folder.",
     },
     SurfaceSchemaContract {
+        surface: "cli.check --show-checks --json",
+        schema_path: "docs/agent-tooling/schemas/checks-report.schema.json",
+        description: "The places that can stop a program, and what the compiler proves about them.",
+    },
+    SurfaceSchemaContract {
         surface: "cli.diff --ownership --json",
         schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
         description: "Comparison of two saved ownership reports; with `ok: false` nothing was compared.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.diff --behavior --json",
+        schema_path: "docs/agent-tooling/schemas/behavior-diff.schema.json",
+        description: "Results of the changed functions in two versions; with `ok: false` a version has errors and nothing was compared.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.review --json",
+        schema_path: "docs/agent-tooling/schemas/review.schema.json",
+        description: "Review of a change against a commit; the verdict `incomplete` says that a check has no answer.",
     },
     SurfaceSchemaContract {
         surface: "cli.context --json",

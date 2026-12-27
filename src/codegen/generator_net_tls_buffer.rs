@@ -2556,7 +2556,8 @@ impl<'a> Generator<'a> {
             .get(name)
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "ByteBuffer".to_string(),
                     fields: vec![StructFieldType {
@@ -2662,7 +2663,8 @@ impl<'a> Generator<'a> {
             .get(name)
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "ByteBuffer".to_string(),
                     fields: vec![StructFieldType {

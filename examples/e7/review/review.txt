@@ -1,0 +1,16 @@
+review: findings (3 findings, 0 accepted, 0 without an answer, 2 notes)
+findings:
+  src/price.aic:10: `ensures` of `discount` promises less [contracts: ensures_weaker]
+    old: ((result >= 0) && (result <= 100))
+    new: (result >= 0)
+  src/price.aic:13: this `match` did not change, and it takes the new `Delivery::Lost` with its last arm [variants: variant_in_rest, needs a decision]
+    new: _ => 0,
+  tests/price_tests.aic:12: `test_with_discount` has fewer assertions [assertions: assertion_removed]
+    old: ["assert_eq(price.with_discount(200, 100), 0)"]
+    new: []
+notes:
+  src/price.aic: the variant `Delivery::Lost` is new [variants: variant_added]
+    new: {"type":null}
+  src/main.aic:7: the compiler does not prove this place, so it can stop the program: requires [open places: new_open_place]
+    new: price.with_discount(200, price.discount(Late))
+not requested: solver, evidence, exceptions

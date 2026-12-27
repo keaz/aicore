@@ -300,6 +300,7 @@ impl<'a> Generator<'a> {
                 let name = binding.name;
                 let names = fctx.vars.last_mut().expect("scope");
                 names.insert(name.clone(), local.clone());
+                self.note_variable(&name, None, fctx);
                 let can_borrow = self.last_uses.borrows().patterns.contains(&node);
                 if !self.borrows_value(can_borrow, &local.ty) {
                     guarded.push(GuardedName { node, name, local });
@@ -308,6 +309,7 @@ impl<'a> Generator<'a> {
             }
             self.retain_slot(&binding.ptr, &binding.ty, fctx);
             self.bind_owned_slot(&binding.name, binding.ty, binding.ptr, fctx);
+            self.note_variable(&binding.name, None, fctx);
         }
         guarded
     }
@@ -391,7 +393,11 @@ impl<'a> Generator<'a> {
         fctx.terminated = saved_terminated;
         // Exhaustiveness is checked before codegen; reaching this block means
         // that invariant was broken, so fail loudly instead of continuing.
-        self.emit_static_panic("match_failure: no match arm matched the value", span, fctx);
+        self.emit_static_panic(
+            "match_failure: no match arm matched the value",
+            (span, CheckOf::Other),
+            fctx,
+        );
 
         self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }
@@ -486,11 +492,16 @@ impl<'a> Generator<'a> {
                 } else {
                     return self.pattern_type_error(pattern, "integer or char", &value.ty);
                 };
+                let is_constant = |bound: &&RangeBound| matches!(bound, RangeBound::Const { .. });
+                if start.iter().chain(end).any(|bound| is_constant(&bound)) {
+                    // The checker puts the value of each constant here.
+                    return self.pattern_type_error(pattern, "constant", &value.ty);
+                }
                 let repr = value.repr.clone().unwrap_or_else(|| "0".to_string());
                 let ty = llvm_type(&value.ty);
                 let bound_text = |bound: &RangeBound| match bound {
-                    RangeBound::Int(v) => v.to_string(),
                     RangeBound::Char(c) => u32::from(*c).to_string(),
+                    bound => bound.render(),
                 };
                 let prefix = if signed { "s" } else { "u" };
                 let mut checks = Vec::new();

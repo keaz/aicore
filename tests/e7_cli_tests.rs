@@ -693,6 +693,8 @@ fn make_diag(code: &str, message: &str, file: &str, start: usize, end: usize) ->
         help: vec!["help".to_string()],
         suggested_fixes: vec![],
         reasoning: None,
+        tried_call: None,
+        clause: None,
     }
 }
 
@@ -764,6 +766,7 @@ fn cli_help_snapshots_are_stable() {
     for command in [
         "init",
         "setup",
+        "cache",
         "check",
         "ast",
         "impact",
@@ -797,6 +800,7 @@ fn cli_help_snapshots_are_stable() {
         "grammar",
         "contract",
         "diff",
+        "review",
         "run",
     ] {
         assert!(
@@ -4442,7 +4446,7 @@ fn a_report_in_json_has_the_errors_of_the_manifest() {
     fs::create_dir(dir.path().join("src")).expect("src");
     fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write source");
     let input = dir.path().to_string_lossy().to_string();
-    for option in ["--report-shares"] {
+    for option in ["--report-shares", "--show-panics"] {
         let out = run_aic(&["check", &input, option, "--json"]);
         assert_eq!(out.status.code(), Some(1), "{option}");
         let response: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -12169,7 +12173,7 @@ fn std_compat_reports_a_parameter_that_is_taken_now() {
     // A baseline of the first schema version has no modes.
     let mut old: Value =
         serde_json::from_str(&fs::read_to_string(&reads).expect("read baseline")).expect("json");
-    assert_eq!(old["schema_version"], 5);
+    assert_eq!(old["schema_version"], 6);
     old["schema_version"] = 1.into();
     for symbol in old["symbols"].as_array_mut().expect("symbols") {
         symbol.as_object_mut().expect("symbol").remove("modes");

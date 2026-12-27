@@ -418,6 +418,8 @@ pub(crate) struct Names<'a> {
     /// The struct behind `Variant { .. }` of an enum, with the enum and the
     /// variant.
     payloads: BTreeMap<(String, String), (String, String)>,
+    /// The names of all variants.
+    variants: BTreeSet<String>,
     current: String,
     /// The type parameters and the variables in scope.
     generics: Vec<String>,
@@ -440,6 +442,7 @@ impl<'a> Names<'a> {
             entry_module: program.module.as_ref().map(|module| module.path.clone()),
             declarations: BTreeMap::new(),
             payloads: BTreeMap::new(),
+            variants: BTreeSet::new(),
             current: String::new(),
             generics: Vec::new(),
             effect_variables: Vec::new(),
@@ -456,6 +459,7 @@ impl<'a> Names<'a> {
                 ast::Item::Struct(def) => (def.name.as_str(), Group::Types, def.visibility),
                 ast::Item::Enum(def) => {
                     for variant in &def.variants {
+                        names.variants.insert(variant.name.clone());
                         let payload = struct_variant_payload_name(&def.name, &variant.name);
                         let is_payload = variant.payload.as_ref().is_some_and(|ty| {
                             matches!(&ty.kind, ast::TypeKind::Named { name, .. } if *name == payload)
@@ -1372,17 +1376,49 @@ impl<'a> Names<'a> {
         }
     }
 
+    /// The constant that `name` means in a pattern. A variable has no meaning there, so
+    /// it hides no constant.
+    fn constant_in_pattern(&mut self, name: &str, span: Span) -> Option<String> {
+        let is_variant = self.variants.contains(name);
+        let locals = std::mem::take(&mut self.locals);
+        let is_clear = !matches!(self.meaning(name, Group::Values), Meaning::Ambiguous { .. });
+        // A name that is also one of a variant can mean the variant, which the checker
+        // knows by the type of the matched value.
+        let found = match is_clear || !is_variant {
+            true => self.renamed(name, Group::Values, span),
+            false => None,
+        };
+        self.locals = locals;
+        found
+    }
+
     fn pattern(&mut self, pattern: &mut ast::Pattern) {
         use ast::PatternKind::*;
         let span = pattern.span;
         match &mut pattern.kind {
-            Wildcard | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) | Range { .. } => {
+            Wildcard | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) => {}
+            Range { start, end, .. } => {
+                for bound in start.iter_mut().chain(end) {
+                    let ast::RangeBound::Const { name, span } = bound else {
+                        continue;
+                    };
+                    if name.contains("::") {
+                        self.path(name, *span);
+                    } else if let Some(new) = self.constant_in_pattern(name, *span) {
+                        *name = new;
+                    }
+                }
             }
             Var(name) => self.locals.push(name.clone()),
             Or { patterns } => patterns.iter_mut().for_each(|it| self.pattern(it)),
             Variant { name, args } => {
                 if name.contains("::") {
                     self.path(name, span);
+                } else if let Some(new) = (args.is_empty())
+                    .then(|| self.constant_in_pattern(name, span))
+                    .flatten()
+                {
+                    *name = new;
                 } else if name.contains('.') {
                     self.struct_name(name, span);
                 }

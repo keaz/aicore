@@ -162,7 +162,9 @@ const PANICS: &[&str] = &[
     "bytes_from_byte_values",
     "bytes_from_u8_values",
     "char_from_chars",
+    "checked_panic",
     "conc_tl_get",
+    "json_path",
     "json_read_variant",
     "json_text_float",
     "json_text_string",
@@ -173,7 +175,6 @@ const PANICS: &[&str] = &[
     "string_float_to_fixed",
     "string_float_to_precision",
     "string_format",
-    "string_int_to_string",
     "string_join",
     "string_repeat",
     "string_replace",
@@ -670,7 +671,8 @@ fn with_cleanup<'l>(lines: &[&'l str], unwinding: &Unwinding<'l>) -> Option<Vec<
             // LLVM makes one `invoke` of all panics with the same pad. Their
             // operands then take registers from the code around them, and loops
             // without a panic get slower.
-            let merges = Call::of(line).is_none_or(|call| call.callee != Some("aic_rt_panic"));
+            let panics = [Some("aic_rt_panic"), Some("aic_rt_checked_panic")];
+            let merges = Call::of(line).is_none_or(|call| !panics.contains(&call.callee));
             out.push(format!(
                 "{}{} to label %{next} unwind label %unwind.pad{owned}{metadata}",
                 call.replacen("call ", "invoke ", 1),

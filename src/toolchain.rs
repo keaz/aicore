@@ -252,6 +252,15 @@ pub(crate) fn aic_home_dir() -> Option<PathBuf> {
         .map(|home| canonical_or_self(PathBuf::from(home).join(".aic")))
 }
 
+/// The folder for the objects of earlier builds. A compiler that is still in its build
+/// folder keeps them there, so its tests do not touch the files of the user.
+pub(crate) fn build_cache_place() -> Option<PathBuf> {
+    if is_in_build_folder() && non_empty_env(ENV_AIC_HOME).is_none() {
+        return Some(Path::new(env!("AIC_BUILD_FOLDER")).join("aic-build-cache"));
+    }
+    Some(aic_home_dir()?.join("cache").join("build"))
+}
+
 /// The `std` that all projects share.
 fn shared_std_root() -> Option<PathBuf> {
     aic_home_dir().map(|home| {

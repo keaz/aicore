@@ -583,8 +583,8 @@ fn describe[T](marker: Option[T]) -> String { schema(marker).unwrap_or("?") }
 fn why[T](result: Result[T, JsonError]) -> String {
     match result {
         Ok(_) => "ok",
-        Err(InvalidType) => "type",
-        Err(InvalidInput) => "input",
+        Err(InvalidType(_)) => "type",
+        Err(InvalidInput(_)) => "input",
         Err(_) => "other",
     }
 }

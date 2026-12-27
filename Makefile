@@ -8,6 +8,9 @@ EXEC_TEST_THREADS ?=
 # The programs of `make memory-fuzz-nightly`.
 MEMORY_FUZZ_FIRST_SEED ?= 1
 MEMORY_FUZZ_COUNT ?= 100000
+# The programs of `make proofs-check-nightly`.
+PROOF_FUZZ_COUNT ?= 2000
+PROOF_FUZZ_FIRST_SEED ?= 1
 # The requests of `make memory-soak-nightly`.
 MEMORY_SOAK_REQUESTS ?= 1000000
 
@@ -24,7 +27,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update ownership-check ownership-update cost-summary program-speed agent-tasks-check packages-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update cached-builds cached-builds-all ownership-check ownership-update proofs-check proofs-check-nightly checks-gate checks-update cost-summary program-speed agent-tasks-check packages-check packages-update last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -75,12 +78,20 @@ help:
 	@echo "  make memory-speed  Compare the speed of the memory programs with the baseline (macOS)"
 	@echo "  make memory-counts  Compare the memory operations of some programs with the reviewed counts"
 	@echo "  make memory-counts-update  Write the counts of this build, and print what changed"
+	@echo "  make cached-builds  Compare 40 programs from the build cache with clean builds"
+	@echo "  make cached-builds-all  The same with every example"
 	@echo "  make ownership-check  Compare what some programs can do with memory with the reviewed reports"
 	@echo "  make ownership-update  Write the reports of this build, and print what changed"
+	@echo "  make proofs-check  Run the examples and some random programs with the checks that are proved"
+	@echo "  make proofs-check-nightly The same with the execution tests and PROOF_FUZZ_COUNT (2000) programs"
+	@echo "  make checks-gate   Compare the places that the compiler proves with the reviewed list"
+	@echo "  make checks-update Write the list of this build, and print what changed"
 	@echo "  make cost-summary  One table with the last results of the four gates about cost"
 	@echo "  make program-speed Compare the speed of whole programs with the baseline and with Rust (nightly)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
 	@echo "  make packages-check  Build the packages of scripts/ci/packages.txt with this compiler (network)"
+	@echo "  make last-release-check Check and build the examples of the last release with this compiler"
+	@echo "  make packages-update The same, and write the list of their proved places"
 	@echo "  make test-tsan     Run the thread tests with ThreadSanitizer (nightly)"
 	@echo "  make integration-harness-offline Run offline external protocol harness gate"
 	@echo "  make integration-harness-live Run live external protocol harness gate (opt-in)"
@@ -105,12 +116,12 @@ hooks-uninstall:
 	@rm -f .git/hooks/pre-commit .git/hooks/pre-push
 	@echo "removed local git hooks"
 
-# `solver-check` is last: without `z3`, its last line says what did not run.
-ci: fmt-check lint check solver-check
+# These two are last: without a debugger or `z3`, the last lines say what did not run.
+ci: fmt-check lint check debugger-check solver-check
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts ownership-check agent-tasks-check integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -130,6 +141,7 @@ test-unit:
 	$(CARGO) test --locked --test unit_tests
 	$(CARGO) test --locked --test ownership_tests
 	$(CARGO) test --locked --test must_end_tests
+	$(CARGO) test --locked --test unstable_std_tests
 	$(CARGO) test --locked --test std_fields_tests
 	$(CARGO) test --locked --test repo_hygiene_tests
 	$(CARGO) test --locked --test diagnostic_catalog_tests
@@ -156,7 +168,7 @@ test-exec:
 	$(CARGO) test --locked --test handle_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test panic_cleanup_tests --test panic_catch_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test out_of_memory_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
-	$(CARGO) test --locked --test reference_tests --test type_name_tests --test equal_names_tests --test debug_info_tests --test number_literal_tests --test unused_result_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test reference_tests --test type_name_tests --test equal_names_tests --test debug_info_tests --test trace_lines_tests --test number_literal_tests --test unused_result_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 # A file in tests/ that no target of `check` runs fails repo_hygiene_tests.
 STD_AND_CLI_TESTS := \
@@ -172,8 +184,16 @@ STD_AND_CLI_TESTS := \
 	contract_proof_tests \
 	contract_call_tests \
 	contract_solver_tests \
+	debugger_tests \
+	evaluator_comparison_tests \
+	tried_call_tests \
+	behavior_diff_tests \
+	review_tests \
 	contract_language_tests \
 	contract_loop_proof_tests \
+	show_checks_tests \
+	checked_proof_tests \
+	known_length_tests \
 	contract_condition_proof_tests \
 	testgen_tests \
 	test_time_limit_tests \
@@ -182,6 +202,7 @@ STD_AND_CLI_TESTS := \
 	ffi_string_return_interop_tests \
 	fixed_width_primitives_tests \
 	hidden_files_tests \
+	build_cache_tests \
 	installed_std_tests \
 	impact_tests \
 	internal_names_tests \
@@ -205,6 +226,8 @@ STD_AND_CLI_TESTS := \
 	function_effects_tests \
 	map_change_tests \
 	associated_items_tests \
+	constant_pattern_tests \
+	field_name_tests \
 	associated_types_tests \
 	iterator_protocol_tests \
 	trait_contract_tests \
@@ -214,6 +237,7 @@ STD_AND_CLI_TESTS := \
 	programs_with_tests_tests \
 	check_and_test_agree_tests \
 	run_options_tests \
+	runtime_functions_tests \
 	git_packages_tests \
 	weak_tests_tests \
 	other_languages_tests \
@@ -253,6 +277,9 @@ test-e8-concurrency-stress:
 
 solver-check:
 	CARGO="$(CARGO)" ./scripts/ci/solver-check.sh
+
+debugger-check:
+	CARGO="$(CARGO)" ./scripts/ci/debugger-check.sh
 
 test-e8-nightly-fuzz:
 	$(CARGO) test --locked --test e8_fuzz_tests -- --ignored
@@ -461,6 +488,14 @@ memory-fuzz-nightly:
 
 packages-check:
 	python3 scripts/ci/packages.py
+	python3 scripts/release/last_release.py packages
+
+last-release-check:
+	python3 scripts/release/last_release.py examples
+
+# Writes the proved places of the packages to benchmarks/checks/packages.json, for a review.
+packages-update:
+	python3 scripts/ci/packages.py --update
 
 memory-soak:
 	python3 scripts/ci/memory-soak.py
@@ -482,6 +517,12 @@ memory-counts:
 memory-counts-update:
 	python3 scripts/ci/memory-counts.py --update
 
+cached-builds:
+	python3 scripts/ci/cached-builds.py
+
+cached-builds-all:
+	python3 scripts/ci/cached-builds.py --all
+
 # AGAINST=REF also compares with the commit where this branch left REF, and its std.
 ownership-check:
 	python3 scripts/ci/ownership_gate_tests.py
@@ -491,6 +532,27 @@ ownership-check:
 # Writes the reports of this build to benchmarks/memory/ownership/, for a review.
 ownership-update:
 	python3 scripts/ci/ownership-gate.py --update
+
+# With AIC_CHECK_PROOFS=1, a program keeps the checks that the compiler proves, and says that
+# the proof is wrong when one of them fails.
+proofs-check:
+	python3 scripts/ci/proofs-gate.py
+	python3 scripts/ci/proof-fuzz.py
+
+proofs-check-nightly:
+	$(CARGO) build --locked --release --bin aic
+	python3 scripts/ci/proofs-gate.py --aic target/release/aic --compare
+	python3 scripts/ci/proof-fuzz.py --aic target/release/aic --output target/e8/proof-fuzz \
+		--first-seed "$(PROOF_FUZZ_FIRST_SEED)" --count "$(PROOF_FUZZ_COUNT)"
+	AIC_CHECK_PROOFS=1 $(MAKE) test-exec
+
+checks-gate:
+	python3 scripts/ci/checks_gate_tests.py
+	python3 scripts/ci/checks-gate.py
+
+# Writes the list of this build to benchmarks/checks/examples.json, for a review.
+checks-update:
+	python3 scripts/ci/checks-gate.py --update
 
 # Reads the reports in target/e8/ and measures nothing.
 cost-summary:
@@ -687,6 +749,8 @@ docs-check:
 	@set -e; $(COPY_AIC); \
 	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null
 	python3 scripts/release/release_ops.py policy
+	python3 scripts/release/last_release_tests.py
+	python3 scripts/release/last_release.py removals
 
 # The language has no `null`. A comment may name it, for example the one of JSON.
 no-null-lint:

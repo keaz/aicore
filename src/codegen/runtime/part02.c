@@ -1587,6 +1587,12 @@ static char* aic_rt_copy_bytes(const char* src, size_t len) {
     return out;
 }
 
+/* The start of a text, for an offset. An empty text can have no address, and C does not
+ * allow `NULL + 0`. */
+static const char* aic_rt_text_start(const char* ptr) {
+    return ptr == NULL ? "" : ptr;
+}
+
 void aic_rt_panic(
     const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file
 );
@@ -1824,14 +1830,34 @@ static size_t aic_rt_string_utf8_valid_prefix(const unsigned char* bytes, size_t
     return 0;
 }
 
+/* The number of ASCII bytes at the start of a text. */
+static size_t aic_rt_string_ascii_prefix(const char* ptr, size_t len) {
+    size_t at = 0;
+    while (len - at >= sizeof(uint64_t)) {
+        uint64_t eight;
+        memcpy(&eight, ptr + at, sizeof(eight));
+        if ((eight & UINT64_C(0x8080808080808080)) != 0) {
+            break;
+        }
+        at += sizeof(eight);
+    }
+    while (at < len && (unsigned char)ptr[at] <= 0x7F) {
+        at += 1;
+    }
+    return at;
+}
+
 static int aic_rt_string_utf8_is_valid(const char* ptr, size_t len) {
-    size_t cursor = 0;
+    size_t cursor = aic_rt_string_ascii_prefix(ptr, len);
     while (cursor < len) {
         size_t width = aic_rt_string_utf8_valid_prefix((const unsigned char*)(ptr + cursor), len - cursor);
         if (width == 0) {
             return 0;
         }
         cursor += width;
+        if (cursor < len && (unsigned char)ptr[cursor] <= 0x7F) {
+            cursor += aic_rt_string_ascii_prefix(ptr + cursor, len - cursor);
+        }
     }
     return 1;
 }
@@ -1911,10 +1937,19 @@ static int64_t aic_rt_string_find_first_raw(
     if (haystack_len < needle_len || start > haystack_len - needle_len) {
         return -1;
     }
-    for (size_t i = start; i + needle_len <= haystack_len; ++i) {
-        if (memcmp(haystack + i, needle, needle_len) == 0) {
-            return (int64_t)i;
+    const char* at = haystack + start;
+    const char* end = haystack + (haystack_len - needle_len) + 1;
+    while (at < end) {
+        if (*at != needle[0]) {
+            at = memchr(at, needle[0], (size_t)(end - at));
+            if (at == NULL) {
+                return -1;
+            }
         }
+        if (memcmp(at + 1, needle + 1, needle_len - 1) == 0) {
+            return (int64_t)(at - haystack);
+        }
+        at += 1;
     }
     return -1;
 }
@@ -1933,7 +1968,7 @@ static int64_t aic_rt_string_find_last_raw(
     }
     for (size_t i = haystack_len - needle_len + 1; i > 0; --i) {
         size_t idx = i - 1;
-        if (memcmp(haystack + idx, needle, needle_len) == 0) {
+        if (haystack[idx] == needle[0] && memcmp(haystack + idx, needle, needle_len) == 0) {
             return (int64_t)idx;
         }
     }
@@ -3906,14 +3941,6 @@ double aic_rt_math_abs_float(double x) {
     return fabs(x);
 }
 
-int64_t aic_rt_math_min(int64_t a, int64_t b) {
-    return a < b ? a : b;
-}
-
-int64_t aic_rt_math_max(int64_t a, int64_t b) {
-    return a > b ? a : b;
-}
-
 double aic_rt_math_pow(double base, double exp) {
     return pow(base, exp);
 }
@@ -4018,21 +4045,6 @@ double aic_rt_math_rem(double x, double y) {
     return fmod(x, y);
 }
 
-// C leaves open which of two zeros `fmin` and `fmax` give.
-double aic_rt_math_min_float(double a, double b) {
-    if (a == b) {
-        return signbit(a) ? a : b;
-    }
-    return fmin(a, b);
-}
-
-double aic_rt_math_max_float(double a, double b) {
-    if (a == b) {
-        return signbit(a) ? b : a;
-    }
-    return fmax(a, b);
-}
-
 #if defined(__linux__) && defined(__SIZEOF_INT128__)
 /* On some processors LLVM calls this function for a checked `Int128` product. It is in the
  * library of LLVM, and not in that of GCC, which Linux systems link. Unsigned products need
@@ -4061,12 +4073,7 @@ int64_t aic_rt_string_is_ascii(const char* data_ptr, int64_t data_len, int64_t d
         return 0;
     }
     size_t n = (size_t)data_len;
-    for (size_t i = 0; i < n; ++i) {
-        if (((unsigned char)data_ptr[i]) > 0x7F) {
-            return 0;
-        }
-    }
-    return 1;
+    return aic_rt_string_ascii_prefix(data_ptr, n) == n ? 1 : 0;
 }
 
 void aic_rt_string_bytes_to_string_lossy(

@@ -5,9 +5,9 @@
 //   the JSON object of the shop, on one line
 //   same: true
 //   unknown variant 'Singel', expected one of 'Empty', 'Single', 'Many'
-//   a field is missing
-//   the value breaks a rule
-//   the date is wrong
+//   value.at is missing
+//   value breaks a rule
+//   value[0].at is no date
 //   42
 import std.io;
 import std.json;
@@ -46,14 +46,14 @@ impl Deserialize[Date] {
                     parts = vec.push(parts, number);
                 },
                 Err(_) => {
-                    return Err(InvalidString);
+                    return Err(InvalidString(""));
                 },
             };
         };
         if vec.vec_len(parts) == 3 {
             Ok(Date {year: parts[0], month: parts[1], day: parts[2]})
         } else {
-            Err(InvalidString)
+            Err(InvalidString(""))
         }
     }
 }
@@ -90,10 +90,10 @@ fn load(text: String) -> Result[Order, JsonError] {
 fn why(result: Result[Order, JsonError]) -> String {
     match result {
         Ok(_) => "an order",
-        Err(UnknownVariant(text)) => text,
-        Err(MissingField) => "a field is missing",
-        Err(InvalidInput) => "the value breaks a rule",
-        Err(InvalidString) => "the date is wrong",
+        Err(UnknownVariant(_, text)) => text,
+        Err(MissingField(path)) => f"{path} is missing",
+        Err(InvalidInput(path)) => f"{path} breaks a rule",
+        Err(InvalidString(path)) => f"{path} is no date",
         Err(_) => "no order",
     }
 }

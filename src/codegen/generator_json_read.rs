@@ -11,7 +11,8 @@
 //! value is there ([`Generator::arm_drop_flags_fn`]): `drop` never runs for a value that
 //! the program did not get.
 
-use super::generator_json_write::{is_json_value, json_field_order, HAS_ERROR};
+use super::generator_json_path::JsonPart;
+use super::generator_json_write::{is_json_value, HAS_ERROR};
 use super::generator_memory::{drop_flag_index, is_vec_type, llvm_size_of, GlueKind};
 use super::generator_traits::{field_parts, is_named, payload_parts};
 use super::*;
@@ -320,18 +321,18 @@ impl Generator<'_> {
     fn push_json_read_struct(
         &mut self,
         ty: &LType,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         lines: &mut Vec<String>,
     ) {
-        let order = json_field_order(layout);
-        let names: Vec<&str> = (order.iter())
-            .map(|index| layout.fields[*index].name.as_str())
-            .collect();
+        let fields = self.json_fields(layout);
+        let names: Vec<&str> = fields.iter().map(|(_, name)| name.as_str()).collect();
         let values = self.push_json_fields(&names, lines);
-        for (index, (ptr, len)) in order.into_iter().zip(values) {
-            self.push_json_has_field(&ptr, lines);
-            let part = self.push_place_of_part(ty, "%out", index, lines);
-            self.push_json_read(&layout.fields[index].ty, [&ptr, &len, &part], lines);
+        for ((index, name), (ptr, len)) in fields.iter().zip(values) {
+            self.push_json_part(JsonPart::Field(name), lines, |this, lines| {
+                this.push_json_has_field(&ptr, lines);
+                let part = this.push_place_of_part(ty, "%out", *index, lines);
+                this.push_json_read(&layout.fields[*index].ty, [&ptr, &len, &part], lines);
+            });
         }
         self.push_json_invariant(ty, lines);
     }
@@ -384,7 +385,7 @@ impl Generator<'_> {
     fn push_json_read_enum(
         &mut self,
         ty: &LType,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         error_ty: &LType,
         lines: &mut Vec<String>,
     ) -> Vec<String> {
@@ -396,12 +397,16 @@ impl Generator<'_> {
         let [(tag_ptr, tag_len), (value_ptr, value_len)] = &values[..] else {
             return Vec::new();
         };
-        self.push_json_has_field(tag_ptr, lines);
-        self.push_json_has_field(value_ptr, lines);
+        for (name, ptr) in [("tag", tag_ptr), ("value", value_ptr)] {
+            self.push_json_part(JsonPart::Field(name), lines, |this, lines| {
+                this.push_json_has_field(ptr, lines);
+            });
+        }
         let names: Vec<&str> = (layout.variants.iter())
             .map(|variant| variant.name.as_str())
             .collect();
         let names_list = self.json_names_operand(&names);
+        let start = lines.len();
         lines.extend([
             "  %index_slot = alloca i64".to_string(),
             "  store i64 0, i64* %index_slot".to_string(),
@@ -421,6 +426,7 @@ impl Generator<'_> {
         self.push_json_error(error_ty, &error, lines);
         lines.push("known:".to_string());
         self.push_json_step("%tag_code", lines);
+        self.push_json_part_since(JsonPart::Field("tag"), start, lines);
         let tag_place = self.push_place_of_part(ty, "%out", 0, lines);
         lines.extend([
             "  %index = load i64, i64* %index_slot".to_string(),
@@ -436,15 +442,19 @@ impl Generator<'_> {
         for (index, payload_ty) in payloads {
             lines.push(format!("variant_{index}:"));
             let part = self.push_place_of_part(ty, "%out", index + 1, lines);
-            self.push_json_read(&payload_ty, [value_ptr, value_len, &part], lines);
+            self.push_json_part(JsonPart::Field("value"), lines, |this, lines| {
+                this.push_json_read(&payload_ty, [value_ptr, value_len, &part], lines);
+            });
             lines.push("  br label %finish".to_string());
         }
         lines.push("plain:".to_string());
-        self.push_json_read(&LType::Unit, [value_ptr, value_len, ""], lines);
+        self.push_json_part(JsonPart::Field("value"), lines, |this, lines| {
+            this.push_json_read(&LType::Unit, [value_ptr, value_len, ""], lines);
+        });
         Vec::new()
     }
 
-    /// The error `UnknownVariant` with the owned text `text`.
+    /// The error `UnknownVariant` with an empty path and the owned text `text`.
     fn push_unknown_variant(
         &mut self,
         error_ty: &LType,
@@ -464,10 +474,11 @@ impl Generator<'_> {
         };
         let llvm_ty = llvm_type(error_ty);
         let [tagged, error] = [(); 2].map(|()| self.new_temp());
+        // The path is part 0 of the pair, and the text part 1.
         lines.extend([
             format!("  {tagged} = insertvalue {llvm_ty} zeroinitializer, i32 {index}, 0"),
             format!(
-                "  {error} = insertvalue {llvm_ty} {tagged}, {} {text}, {}",
+                "  {error} = insertvalue {llvm_ty} {tagged}, {} {text}, {}, 1",
                 llvm_type(&LType::String),
                 index + 1
             ),
@@ -561,7 +572,9 @@ impl Generator<'_> {
             "  %last = sub i64 %count, 1".to_string(),
             format!("  %place = getelementptr inbounds {item_llvm}, {item_llvm}* %items, i64 %last"),
         ]);
-        self.push_json_read(&item_ty, ["%item_ptr", "%item_len", "%place"], lines);
+        self.push_json_part(JsonPart::Item("%last"), lines, |this, lines| {
+            this.push_json_read(&item_ty, ["%item_ptr", "%item_len", "%place"], lines);
+        });
         self.push_hold_at(&item_ty, "%place", lines);
         lines.extend(["  br label %loop".to_string(), "done:".to_string()]);
     }
@@ -608,13 +621,15 @@ impl Generator<'_> {
             "entry(i8* %ptr, i64 %len, i64* %cursor, i8* %key_raw, i8** %item_ptr_slot, i64* %item_len_slot)",
             lines,
         );
-        self.push_json_read(
-            &types.value,
-            ["%item_ptr", "%item_len", "%entry_value"],
-            lines,
-        );
         let string = llvm_type(&LType::String);
         lines.push(format!("  %name = load {string}, {string}* %key"));
+        self.push_json_part(JsonPart::Key("%name"), lines, |this, lines| {
+            this.push_json_read(
+                &types.value,
+                ["%item_ptr", "%item_len", "%entry_value"],
+                lines,
+            );
+        });
         let hash = self.push_map_hash(&types.key, "%name", lines);
         lines.extend([
             unwind::disown("%entry_value"),

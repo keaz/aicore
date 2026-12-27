@@ -21,6 +21,7 @@ use crate::suggest::closest_name;
 use crate::toolchain::{aic_home_dir, ENV_AIC_HOME};
 
 pub(crate) mod address;
+pub(crate) mod checkout;
 mod repository;
 
 use address::{check_commit, check_tag, folder_inside, kind_of, Kind};

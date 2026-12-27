@@ -18,6 +18,7 @@ use crate::codegen::{
 use crate::diagnostics::{dedup_diagnostics, Diagnostic};
 use crate::driver::{sort_diagnostics, FrontendOptions, FrontendOutput};
 use crate::ir;
+use crate::sandbox::SandboxPolicy;
 use crate::span::Span;
 use crate::test_functions::PROGRAM_MAIN;
 use crate::test_jobs::default_jobs;
@@ -63,6 +64,16 @@ impl CallRecorder {
     }
 }
 
+/// What the test programs may do in `aic review`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestSandbox {
+    /// No files, no network and no other programs.
+    NoRealIo,
+    Policy(SandboxPolicy),
+}
+
+const NO_REAL_IO: &str = "AIC_TEST_NO_REAL_IO";
+
 /// How `aic test` and `aic coverage` run the test programs.
 #[derive(Debug, Clone)]
 pub struct RunSettings {
@@ -74,6 +85,8 @@ pub struct RunSettings {
     pub jobs: NonZeroUsize,
     /// How much clang optimizes the programs.
     pub opt_level: OptimizationLevel,
+    /// What the programs may do. `None` for the rules of `aic test`.
+    pub sandbox: Option<TestSandbox>,
     /// The clauses and tests that say nothing, in the files of the tests.
     pub warnings: Arc<Mutex<Vec<Diagnostic>>>,
 }
@@ -85,7 +98,8 @@ impl RunSettings {
             recorder: None,
             time_limit: (seconds > 0).then(|| Duration::from_secs(seconds)),
             jobs: default_jobs(),
-            opt_level: OptimizationLevel::O0,
+            opt_level: OptimizationLevel::Debug,
+            sandbox: None,
             warnings: Arc::default(),
         }
     }
@@ -125,6 +139,7 @@ pub(crate) struct TestProgram {
     exe: PathBuf,
     calls: Option<Calls>,
     time_limit: Option<Duration>,
+    sandbox: Option<TestSandbox>,
 }
 
 /// The program writes the position in `functions` of each function that it
@@ -193,15 +208,30 @@ impl TestProgram {
             exe,
             calls,
             time_limit: settings.time_limit,
+            sandbox: settings.sandbox.clone(),
         })
     }
 
     pub(crate) fn command(&self) -> Command {
-        Command::new(&self.exe)
+        match &self.sandbox {
+            Some(TestSandbox::Policy(policy)) => policy.command(&self.exe),
+            _ => Command::new(&self.exe),
+        }
     }
 
     /// Runs `command`, which is one of this program.
     pub(crate) fn output(&self, command: &mut Command) -> Result<Output, RunError> {
+        // The last word: the environment of `aic` does not change these rules.
+        match &self.sandbox {
+            None => {}
+            Some(TestSandbox::NoRealIo) => {
+                command.env(NO_REAL_IO, "1");
+            }
+            Some(TestSandbox::Policy(policy)) => {
+                command.env(NO_REAL_IO, "0");
+                policy.set_permissions(command);
+            }
+        }
         let output = run::run(command, self.time_limit);
         if let Some(calls) = &self.calls {
             // There is no file when the program called none of the functions.

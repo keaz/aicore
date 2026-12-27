@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -13,7 +14,10 @@ use crate::ast::{
     decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, UnaryOp, DEREF_FIELD,
     DISCARD_BINDING, REFERENCE_FIELD,
 };
+use crate::build_cache::BuildCache;
+use crate::contracts::checked_proofs::Check;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
+use crate::field_names;
 use crate::ir;
 use crate::ownership::ParamMode;
 use crate::package_loader::Sources;
@@ -25,6 +29,7 @@ pub use self::memory_counts::{code_fingerprint, CountedCode, CountedFile};
 use self::runtime::runtime_c_source;
 
 pub(crate) mod divisor_facts;
+use self::checked_proofs::{CheckOf, ProvedCalls};
 use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
 pub(crate) use self::c_callers::CCode;
@@ -32,11 +37,16 @@ pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
 pub(crate) use self::generator_box::BOX_OWN;
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
+use self::objects::{Objects, Source};
 use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
+use self::type_names::TypeText;
 
 mod async_keep;
 mod c_callers;
+mod checked_proofs;
 mod debug_info;
+mod debug_printers;
+mod debug_types;
 mod edited_source;
 mod generator_arbitrary;
 mod generator_arguments;
@@ -57,6 +67,7 @@ mod generator_fs_env;
 mod generator_functions;
 mod generator_io;
 mod generator_json_objects;
+mod generator_json_path;
 mod generator_json_read;
 mod generator_json_regex;
 mod generator_json_schema;
@@ -78,8 +89,11 @@ mod generator_tail_call;
 mod generator_text;
 mod generator_traits;
 mod memory_counts;
+mod objects;
 mod panic_place;
+mod parts;
 mod reach;
+mod type_names;
 mod unwind;
 
 #[cfg(test)]
@@ -2125,14 +2139,26 @@ enum LType {
     /// with the value.
     Fn(String),
     DynTrait(String),
-    Struct(StructLayoutType),
-    Enum(EnumLayoutType),
+    Struct(Rc<StructLayoutType>),
+    Enum(Rc<EnumLayoutType>),
     Async(Box<LType>),
     /// `Ref[T]` or `RefMut[T]`: the address of a `T`.
     Ref {
         is_mutable: bool,
         target: Box<LType>,
     },
+}
+
+impl From<StructLayoutType> for LType {
+    fn from(layout: StructLayoutType) -> Self {
+        Self::Struct(Rc::new(layout))
+    }
+}
+
+impl From<EnumLayoutType> for LType {
+    fn from(layout: EnumLayoutType) -> Self {
+        Self::Enum(Rc::new(layout))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2149,6 +2175,7 @@ struct StructLayoutType {
     /// The type has a `Drop` impl: a hidden last field says whether a value
     /// still has to run `drop` (see `generator_memory`).
     drop_flag: bool,
+    llvm: TypeText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2163,6 +2190,7 @@ struct EnumLayoutType {
     variants: Vec<EnumVariantType>,
     /// As in `StructLayoutType`.
     drop_flag: bool,
+    llvm: TypeText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2212,6 +2240,8 @@ struct StructTemplate {
     shape: crate::ast::StructShape,
     generics: Vec<String>,
     fields: Vec<(String, String)>,
+    /// The names of the fields in written data.
+    written_names: Vec<String>,
     field_defaults: BTreeMap<String, ir::Expr>,
     /// See `ir::Program::allowed_values`.
     allowed: Option<Vec<crate::condition_ranges::Range>>,
@@ -2328,7 +2358,11 @@ pub struct Instance {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodegenOptions {
+    /// The files and the lines of the code.
     pub debug_info: bool,
+    /// With `debug_info`: the variables for a debugger, and what a trace needs to find
+    /// the lines when the program runs.
+    pub debug_variables: bool,
     pub functions: FunctionSet,
 }
 
@@ -2345,7 +2379,11 @@ pub enum FunctionSet {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OptimizationLevel {
+    /// Nobody chose a level: `-O1` for a small program, and `-O0` for a large one and for
+    /// one that a debugger or a check of memory looks at.
     #[default]
+    #[serde(rename = "debug")]
+    Debug,
     O0,
     O1,
     O2,
@@ -2370,8 +2408,9 @@ impl std::str::FromStr for OptimizationLevel {
 }
 
 impl OptimizationLevel {
-    pub fn clang_flag(self) -> &'static str {
+    fn clang_flag(self) -> &'static str {
         match self {
+            OptimizationLevel::Debug => unreachable!("the build decides before it starts clang"),
             OptimizationLevel::O0 => "-O0",
             OptimizationLevel::O1 => "-O1",
             OptimizationLevel::O2 => "-O2",
@@ -2381,10 +2420,20 @@ impl OptimizationLevel {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            OptimizationLevel::Debug => "debug",
             OptimizationLevel::O0 => "O0",
             OptimizationLevel::O1 => "O1",
             OptimizationLevel::O2 => "O2",
             OptimizationLevel::O3 => "O3",
+        }
+    }
+
+    /// The level of a program for a debugger, or of one that checks or counts what it does.
+    /// An optimizer can remove a variable, or the access that a check is about.
+    pub fn of_observed_program(self) -> Self {
+        match self {
+            OptimizationLevel::Debug => OptimizationLevel::O0,
+            chosen => chosen,
         }
     }
 }
@@ -2457,6 +2506,9 @@ pub struct RuntimeInstrumentationOptions {
     pub tsan: bool,
     /// For the code of a [`CountedCode`].
     pub count_memory: bool,
+    /// For a program that keeps the checks that are proved (see
+    /// `contracts::checked_proofs`).
+    pub check_proofs: bool,
 }
 
 impl RuntimeInstrumentationOptions {
@@ -2467,6 +2519,7 @@ impl RuntimeInstrumentationOptions {
             asan: env_flag_enabled("AIC_ASAN"),
             tsan: env_flag_enabled("AIC_TSAN"),
             count_memory: false,
+            check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
         }
     }
 
@@ -2569,6 +2622,7 @@ fn emit_llvm_with(
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
     let template_lowered = crate::template_lowering::lower_template_literals(program);
+    type_names::start();
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
     prepare(&mut gen);
     gen.generate();
@@ -2655,9 +2709,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     output_path: &Path,
     work_dir: &Path,
     artifact: ArtifactKind,
-    options: CompileOptions,
+    mut options: CompileOptions,
     runtime: RuntimeInstrumentationOptions,
 ) -> anyhow::Result<PathBuf> {
+    if options.debug_info || runtime != RuntimeInstrumentationOptions::default() {
+        options.opt_level = options.opt_level.of_observed_program();
+    }
     if options.static_link && artifact != ArtifactKind::Exe {
         anyhow::bail!("--static-link is only supported for executable artifacts");
     }
@@ -2681,22 +2738,33 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     if let Some(problem) = runtime.problem_of_counting(target_triple, artifact) {
         anyhow::bail!(problem);
     }
+    if options.static_link && !target_supports_static_link(target_triple) {
+        anyhow::bail!(
+            "--static-link currently supports linux targets only (requested: {})",
+            target_triple.unwrap_or("host target")
+        );
+    }
     let started = Instant::now();
-    let clang_bin = resolve_clang_binary()?;
-    let toolchain = probe_toolchain(&clang_bin)?;
+    let (clang_bin, toolchain) = resolve_clang_binary()?;
     ensure_supported_toolchain(&toolchain)?;
 
     fs::create_dir_all(work_dir)?;
     ensure_parent_dir(output_path)?;
 
-    let ll_path = work_dir.join("main.ll");
     let runtime_path = work_dir.join("runtime.c");
-    let module_obj_path = work_dir.join("module.o");
-    let runtime_obj_path = work_dir.join("runtime.o");
     let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
-    let runtime_flags = runtime_compile_flags(runtime, can_unwind);
-    let deterministic_path_flags = deterministic_source_path_flags(work_dir);
+    let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
+    let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
+    if has_variables {
+        runtime_flags.push("-DAIC_RT_TRACE_LINES=1");
+    }
     let mut llvm_to_compile = llvm_ir.to_string();
+    if options.debug_info && debug_types::has_old_layout(target_triple, &toolchain) {
+        llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
+    }
+    if options.debug_info && options.opt_level != OptimizationLevel::O0 {
+        llvm_to_compile = debug_info::without_partial_values(&llvm_to_compile);
+    }
     if wasm_target || runtime.check_leaks || runtime.asan || runtime.count_memory {
         llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
     }
@@ -2727,6 +2795,25 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     };
 
     llvm_to_compile = reach::only_reached(&llvm_to_compile);
+    if options.opt_level == OptimizationLevel::Debug {
+        // The limit for parts too. `clang` needs several times as long for a large program
+        // with `-O1`, and parts would lose most of what it finds.
+        options.opt_level = match parts::is_large(&llvm_to_compile) {
+            true => OptimizationLevel::O0,
+            false => OptimizationLevel::O1,
+        };
+        if options.opt_level == OptimizationLevel::O1 {
+            llvm_to_compile = reach::keep_calls(&llvm_to_compile);
+        }
+    }
+    if has_variables && target_is_linux(target_triple) {
+        llvm_to_compile.push_str(&debug_printers::section_for_gdb());
+    }
+
+    if !options.debug_info {
+        // Otherwise it is the path of `main.ll`, which is another one in each build.
+        llvm_to_compile.insert_str(0, "source_filename = \"main.ll\"\n");
+    }
 
     let has_runtime = !wasm_target && artifact != ArtifactKind::Obj;
     let tls_user = match has_runtime {
@@ -2737,170 +2824,149 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         Some(user) => openssl_flags(user)?,
         None => RuntimeTlsCompileFlags::without_openssl(),
     };
-    fs::write(&ll_path, &llvm_to_compile)?;
+    // `can_unwind` is false for the systems that have no hidden symbols. A part loses what
+    // an optimizer finds between functions, and has no debug information of its own.
+    let can_be_divided = artifact == ArtifactKind::Exe
+        && can_unwind
+        && options.opt_level == OptimizationLevel::O0
+        && !options.debug_info;
+    let parts = match can_be_divided {
+        true => parts::divide(&llvm_to_compile),
+        false => None,
+    };
+    let modules: Vec<(String, &str)> = match &parts {
+        Some(parts) => {
+            let name = |(number, text): (usize, _)| (format!("part-{number:03}.ll"), text);
+            let texts = parts.iter().map(String::as_str);
+            texts.enumerate().map(name).collect()
+        }
+        None => vec![("main.ll".to_string(), &llvm_to_compile)],
+    };
+    for (file, text) in &modules {
+        fs::write(work_dir.join(file), text)?;
+    }
     if !wasm_target {
         fs::write(&runtime_path, runtime_c_source())?;
     }
 
+    let mut general_flags = target_flag(target_triple);
+    if options.debug_info {
+        general_flags.push("-g".to_string());
+    }
+    general_flags.extend(deterministic_source_path_flags(work_dir));
+    if wasm_target {
+        // Calls in tail position are `musttail` calls.
+        general_flags.push("-mtail-call".to_string());
+    } else {
+        general_flags.extend(runtime_flags.iter().map(ToString::to_string));
+    }
+    let level_flags = options.optimization_flags().into_iter();
+    let level_flags = level_flags.chain(options.section_flags().iter().copied());
+    general_flags.extend(level_flags.map(str::to_string));
+
+    let mut sources: Vec<Source> = modules
+        .iter()
+        .map(|(file, _)| Source {
+            file,
+            flags: general_flags.clone(),
+            action: "building the object of the program",
+        })
+        .collect();
+    if has_runtime {
+        let mut flags = general_flags.clone();
+        flags.extend(tls_flags.cflags.iter().cloned());
+        flags.push(tls_flags.define_flag.clone());
+        sources.push(Source {
+            file: "runtime.c",
+            flags,
+            action: "building the object of the C runtime",
+        });
+    }
+    let cache = BuildCache::of_user();
+    let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
+    let files = objects.all(&sources)?;
+
     match artifact {
         ArtifactKind::Exe => {
-            let mut command = Command::new(&clang_bin);
-            append_target_triple(&mut command, options.target_triple.as_deref());
-            if options.debug_info {
-                command.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                command.arg(flag);
-            }
+            let mut flags = general_flags;
             if wasm_target {
-                command
-                    .args(options.optimization_flags())
-                    .arg("-nostdlib")
-                    // Calls in tail position are `musttail` calls.
-                    .arg("-mtail-call")
-                    .arg(&ll_path)
-                    .arg("-Wl,--no-entry")
-                    .arg("-Wl,--allow-undefined")
-                    .arg("-Wl,--export=main")
-                    .arg("-Wl,--export=aic_main")
-                    // The host calls the functions that a runtime call gets.
-                    .arg("-Wl,--export-table");
-                append_link_options(&mut command, &options.link);
-            } else {
-                for flag in &runtime_flags {
-                    command.arg(flag);
-                }
-                for flag in &tls_flags.cflags {
-                    command.arg(flag);
-                }
-                command.arg(&tls_flags.define_flag);
-                command
-                    .args(options.optimization_flags())
-                    .args(options.section_flags())
-                    .arg(&ll_path)
-                    .arg(&runtime_path);
+                flags.extend(
+                    [
+                        "-nostdlib",
+                        "-Wl,--no-entry",
+                        "-Wl,--allow-undefined",
+                        "-Wl,--export=main",
+                        "-Wl,--export=aic_main",
+                        // The host calls the functions that a runtime call gets.
+                        "-Wl,--export-table",
+                    ]
+                    .map(str::to_string),
+                );
+            }
+            let link = || {
+                let mut command = Command::new(&clang_bin);
+                command.args(&flags).args(&files);
                 if options.static_link {
-                    if !target_supports_static_link(options.target_triple.as_deref()) {
-                        anyhow::bail!(
-                            "--static-link currently supports linux targets only (requested: {})",
-                            options.target_triple.as_deref().unwrap_or("host target")
-                        );
-                    }
                     command.arg("-static");
                 }
                 append_link_options(&mut command, &options.link);
-                if target_is_windows(options.target_triple.as_deref()) {
+                if target_is_windows(target_triple) {
                     // bcrypt: BCryptGenRandom backs the OS random source.
                     command.arg("-lws2_32").arg("-lbcrypt");
                 }
-                if target_is_macos(options.target_triple.as_deref()) {
+                if target_is_macos(target_triple) {
                     command.arg("-Wl,-stack_size,0x4000000").args(
                         c_callers::flags_for_shared_libraries(&llvm_to_compile, &options.link),
                     );
                 }
-                if target_is_linux(options.target_triple.as_deref()) {
+                if target_is_linux(target_triple) {
                     command.arg("-Wl,-z,stack-size=67108864");
                 }
-                for flag in &tls_flags.link_flags {
-                    command.arg(flag);
-                }
-                if cfg!(not(target_os = "windows")) {
+                command.args(&tls_flags.link_flags);
+                if !wasm_target && cfg!(not(target_os = "windows")) {
                     command.arg("-pthread").arg("-lm");
                 }
                 command.args(options.dead_code_flag());
+                command.arg("-o").arg(output_path);
+                run_checked_command(command, &clang_bin, "building executable artifact")
+            };
+            if let Err(error) = link() {
+                if objects.from_cache() == 0 {
+                    return Err(error);
+                }
+                eprintln!("aic: the link failed, so the build cache is not used and all objects are made again");
+                if !objects.make_again(&sources)? {
+                    return Err(error);
+                }
+                link()?;
             }
-            command.arg("-o").arg(output_path);
-            run_checked_command(command, &clang_bin, "building executable artifact")?;
-            if !wasm_target && target_is_macos(options.target_triple.as_deref()) {
+            if !wasm_target && target_is_macos(target_triple) {
+                if options.debug_info {
+                    collect_debug_info(&clang_bin, output_path)?;
+                }
                 normalize_macos_uuid_and_codesign(output_path, options.debug_info)?;
             }
         }
         ArtifactKind::Obj => {
-            let mut command = Command::new(&clang_bin);
-            append_target_triple(&mut command, options.target_triple.as_deref());
-            if options.debug_info {
-                command.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                command.arg(flag);
-            }
-            for flag in &runtime_flags {
-                command.arg(flag);
-            }
-            command
-                .args(options.optimization_flags())
-                .args(options.section_flags())
-                .arg("-c")
-                .arg(&ll_path)
-                .arg("-o")
-                .arg(output_path);
-            run_checked_command(command, &clang_bin, "building object artifact")?;
+            fs::copy(&files[0], output_path)
+                .with_context(|| format!("failed to write {}", output_path.display()))?;
         }
         ArtifactKind::Lib => {
-            let mut clang_module = Command::new(&clang_bin);
-            append_target_triple(&mut clang_module, options.target_triple.as_deref());
-            if options.debug_info {
-                clang_module.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                clang_module.arg(flag);
-            }
-            for flag in &runtime_flags {
-                clang_module.arg(flag);
-            }
-            clang_module
-                .args(options.optimization_flags())
-                .args(options.section_flags())
-                .arg("-c")
-                .arg(&ll_path)
-                .arg("-o")
-                .arg(&module_obj_path);
-            run_checked_command(
-                clang_module,
-                &clang_bin,
-                "building module object for static library",
-            )?;
-
-            let mut clang_runtime = Command::new(&clang_bin);
-            append_target_triple(&mut clang_runtime, options.target_triple.as_deref());
-            if options.debug_info {
-                clang_runtime.arg("-g");
-            }
-            for flag in &deterministic_path_flags {
-                clang_runtime.arg(flag);
-            }
-            for flag in &runtime_flags {
-                clang_runtime.arg(flag);
-            }
-            for flag in &tls_flags.cflags {
-                clang_runtime.arg(flag);
-            }
-            clang_runtime.arg(&tls_flags.define_flag);
-            clang_runtime
-                .args(options.optimization_flags())
-                .args(options.section_flags())
-                .arg("-c")
-                .arg(&runtime_path)
-                .arg("-o")
-                .arg(&runtime_obj_path);
-            run_checked_command(
-                clang_runtime,
-                &clang_bin,
-                "building runtime object for static library",
-            )?;
-
             // `ar` would add to an old library, and stop at a file that is none.
             if output_path.exists() {
                 fs::remove_file(output_path)?;
             }
             let ar_bin = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
             let mut ar = Command::new(&ar_bin);
-            ar.arg("rcs")
-                .arg(output_path)
-                .arg(&module_obj_path)
-                .arg(&runtime_obj_path);
+            // Otherwise `ar` on macOS writes the time of the build into the library.
+            ar.env("ZERO_AR_DATE", "1");
+            ar.arg("rcs").arg(output_path).args(&files);
             run_checked_command(ar, &ar_bin, "archiving static library artifact")?;
         }
+    }
+    let from_cache = objects.from_cache();
+    if let Some(cache) = &cache {
+        cache.finish();
     }
 
     telemetry::emit_phase("codegen", "clang_compile", "ok", started.elapsed(), {
@@ -2923,6 +2989,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             ("asan".to_string(), json!(runtime.asan)),
             ("tsan".to_string(), json!(runtime.tsan)),
             ("count_memory".to_string(), json!(runtime.count_memory)),
+            ("objects".to_string(), json!(sources.len())),
+            ("objects_from_cache".to_string(), json!(from_cache)),
         ]);
         if let Some(triple) = &options.target_triple {
             attrs.insert("target_triple".to_string(), json!(triple));
@@ -2933,7 +3001,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     Ok(output_path.to_path_buf())
 }
 
-fn env_flag_enabled(name: &str) -> bool {
+pub(crate) fn env_flag_enabled(name: &str) -> bool {
     let Ok(value) = std::env::var(name) else {
         return false;
     };
@@ -2961,6 +3029,9 @@ fn runtime_compile_flags(
     }
     if runtime.count_memory {
         flags.push("-DAIC_RT_COUNT_MEMORY=1");
+    }
+    if runtime.check_proofs {
+        flags.push("-DAIC_RT_CHECK_PROOFS=1");
     }
     if runtime.asan {
         flags.push("-fsanitize=address");
@@ -3001,6 +3072,8 @@ fn deterministic_source_path_flags(work_dir: &Path) -> Vec<String> {
         format!("-ffile-prefix-map={prefix}=aic-build"),
         format!("-fmacro-prefix-map={prefix}=aic-build"),
         format!("-fdebug-prefix-map={prefix}=aic-build"),
+        // Otherwise it is the current folder.
+        "-ffile-compilation-dir=aic-build".to_string(),
     ]
 }
 
@@ -3768,44 +3841,21 @@ fn probe_toolchain(clang_bin: &str) -> anyhow::Result<ToolchainInfo> {
     })
 }
 
-/// What a build takes from this compiler and this computer beside the code of the program
-/// and its options. A result of another build is only good when this text is the same.
-pub fn build_surroundings() -> anyhow::Result<String> {
-    let clang_bin = resolve_clang_binary()?;
-    let clang = probe_toolchain(&clang_bin)?.clang_version;
-    let checks = RuntimeInstrumentationOptions::from_env();
-    let runtime = Sha256::digest(runtime_c_source());
-    Ok(format!(
-        "clang={clang_bin}\n{}\nchecks={checks:?}\nruntime={runtime:x}\n",
-        clang.trim_end()
-    ))
-}
-
-fn resolve_clang_binary() -> anyhow::Result<String> {
-    if let Ok(explicit) = std::env::var("AIC_CLANG") {
-        if !explicit.trim().is_empty() && probe_toolchain(&explicit).is_ok() {
-            return Ok(explicit);
-        }
-    }
-
-    if probe_toolchain("clang").is_ok() {
-        return Ok("clang".to_string());
-    }
-
+/// The `clang` for this build and its version.
+fn resolve_clang_binary() -> anyhow::Result<(String, ToolchainInfo)> {
+    let working = |path: String| probe_toolchain(&path).ok().map(|info| (path, info));
+    let explicit = std::env::var("AIC_CLANG").ok();
+    let explicit = explicit.filter(|path| !path.trim().is_empty());
+    let mut found = explicit.and_then(working);
+    found = found.or_else(|| working("clang".to_string()));
     if cfg!(target_os = "macos") {
-        if probe_toolchain("/usr/bin/clang").is_ok() {
-            return Ok("/usr/bin/clang".to_string());
-        }
-        if let Some(path) = resolve_xcrun_clang_path() {
-            if probe_toolchain(&path).is_ok() {
-                return Ok(path);
-            }
-        }
+        found = found
+            .or_else(|| working("/usr/bin/clang".to_string()))
+            .or_else(|| resolve_xcrun_clang_path().and_then(working));
     }
-
-    anyhow::bail!(
-        "failed to locate a working clang toolchain. Set AIC_CLANG to a valid clang binary"
-    );
+    found.context(
+        "failed to locate a working clang toolchain. Set AIC_CLANG to a valid clang binary",
+    )
 }
 
 fn resolve_xcrun_clang_path() -> Option<String> {
@@ -3927,10 +3977,9 @@ fn append_link_options(command: &mut Command, link: &LinkOptions) {
     }
 }
 
-fn append_target_triple(command: &mut Command, target_triple: Option<&str>) {
-    if let Some(target) = target_triple {
-        command.arg(format!("--target={target}"));
-    }
+fn target_flag(target_triple: Option<&str>) -> Vec<String> {
+    let target = target_triple.map(|target| format!("--target={target}"));
+    target.into_iter().collect()
 }
 
 fn target_is_wasm(target_triple: Option<&str>) -> bool {
@@ -3971,6 +4020,7 @@ fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::R
     // Otherwise the folder is there from an older build, and a debugger must ignore it.
     if debug_info {
         set_uuid_of_debug_symbols(path, uuid)?;
+        debug_printers::write_for_lldb(path)?;
     }
     codesign_macos_binary(path)?;
     Ok(())
@@ -3978,20 +4028,38 @@ fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::R
 
 const MACOS_UUID_BYTES: usize = 16;
 
-/// Debuggers only use a `.dSYM` with the UUID of the program next to it.
-fn set_uuid_of_debug_symbols(program: &Path, uuid: [u8; MACOS_UUID_BYTES]) -> anyhow::Result<()> {
-    let Some(name) = program.file_name() else {
-        return Ok(());
-    };
+/// The file with the debug information of a program for macOS.
+fn debug_symbols_of(program: &Path) -> Option<PathBuf> {
+    let name = program.file_name()?;
     let mut folder = name.to_os_string();
     folder.push(".dSYM");
     let symbols = program
         .with_file_name(folder)
         .join("Contents/Resources/DWARF")
         .join(name);
-    if !symbols.is_file() {
+    symbols.is_file().then_some(symbols)
+}
+
+/// Makes the `.dSYM` of a program. The program only names the objects of the build, which
+/// go away. `clang` does this alone when it links a source.
+fn collect_debug_info(clang_bin: &str, program: &Path) -> anyhow::Result<()> {
+    let name = Command::new(clang_bin)
+        .arg("-print-prog-name=dsymutil")
+        .output();
+    let name = name.with_context(|| format!("failed to execute {clang_bin}"))?;
+    let name = String::from_utf8_lossy(&name.stdout).trim().to_string();
+    let mut folder = program.as_os_str().to_os_string();
+    folder.push(".dSYM");
+    let mut command = Command::new(&name);
+    command.arg("-o").arg(folder).arg(program);
+    run_checked_command(command, &name, "collecting the debug information")
+}
+
+/// Debuggers only use a `.dSYM` with the UUID of the program next to it.
+fn set_uuid_of_debug_symbols(program: &Path, uuid: [u8; MACOS_UUID_BYTES]) -> anyhow::Result<()> {
+    let Some(symbols) = debug_symbols_of(program) else {
         return Ok(());
-    }
+    };
     let (mut bytes, uuid_range) = read_macos_uuid(&symbols)?;
     bytes[uuid_range].copy_from_slice(&uuid);
     fs::write(&symbols, bytes)
@@ -4242,6 +4310,9 @@ fn collect_type_templates(
                     shape: strukt.shape,
                     generics: strukt.generics.iter().map(|g| g.name.clone()).collect(),
                     fields,
+                    written_names: (strukt.fields.iter())
+                        .map(|field| field_names::written(&field.name, &field.attrs).to_string())
+                        .collect(),
                     field_defaults,
                     allowed: program.allowed_values.get(&strukt.symbol).cloned(),
                 };
@@ -4600,6 +4671,8 @@ struct Generator<'a> {
     call_type_args: Vec<Option<ir::CallTypeArgs>>,
     /// For the same calls: the measure that the call hands over.
     call_measures: Vec<Option<generator_measures::HandedMeasure>>,
+    /// The calls whose clauses are proved, in a build that checks the proofs.
+    proved_calls: ProvedCalls,
     /// Bare function names that more than one function declares (a user
     /// `first` next to std `first`).
     shared_fn_names: BTreeSet<String>,
@@ -4625,6 +4698,8 @@ struct Generator<'a> {
     generated_dyn_wrappers: BTreeSet<String>,
     call_sig_overrides: Vec<CallSigOverride>,
     type_module_stack: Vec<String>,
+    /// The types that `parse_type_repr` has read, for each module.
+    known_types: HashMap<String, HashMap<String, LType>>,
     /// Numeric parameter types of the arguments of the call being lowered,
     /// by argument node, while a builtin lowering may consume them. An
     /// argument generated without an expected type takes its parameter's
@@ -5652,7 +5727,7 @@ fn llvm_type(ty: &LType) -> String {
         LType::DynTrait(_) => "{ i8*, i8* }".to_string(),
         LType::Async(_) => "{ i8*, i8*, i8* }".to_string(),
         LType::Ref { target, .. } => format!("{}*", llvm_slot_type(target)),
-        LType::Struct(layout) => {
+        LType::Struct(layout) => layout.llvm.get_or_make(|| {
             let mut fields = layout
                 .fields
                 .iter()
@@ -5667,8 +5742,8 @@ fn llvm_type(ty: &LType) -> String {
                 fields.push(llvm_slot_type(&LType::Unit));
             }
             format!("{{ {} }}", fields.join(", "))
-        }
-        LType::Enum(layout) => {
+        }),
+        LType::Enum(layout) => layout.llvm.get_or_make(|| {
             let mut parts = Vec::new();
             parts.push("i32".to_string());
             for variant in &layout.variants {
@@ -5681,7 +5756,7 @@ fn llvm_type(ty: &LType) -> String {
                 parts.push(generator_memory::DROP_FLAG_TYPE.to_string());
             }
             format!("{{ {} }}", parts.join(", "))
-        }
+        }),
     }
 }
 
@@ -5747,53 +5822,7 @@ fn default_value(ty: &LType) -> String {
         LType::DynTrait(_) => "{ i8* null, i8* null }".to_string(),
         LType::Async(_) => "{ i8* null, i8* null, i8* null }".to_string(),
         LType::Ref { .. } => "null".to_string(),
-        LType::Struct(layout) => {
-            let mut fields = layout
-                .fields
-                .iter()
-                .map(|field| {
-                    format!(
-                        "{} {}",
-                        llvm_slot_type(&field.ty),
-                        slot_default_value(&field.ty)
-                    )
-                })
-                .collect::<Vec<_>>();
-            if layout.drop_flag {
-                fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
-            }
-            if fields.is_empty() {
-                fields.push(format!(
-                    "{} {}",
-                    llvm_slot_type(&LType::Unit),
-                    slot_default_value(&LType::Unit)
-                ));
-            }
-            format!("{{ {} }}", fields.join(", "))
-        }
-        LType::Enum(layout) => {
-            let mut fields = vec!["i32 0".to_string()];
-            for variant in &layout.variants {
-                match &variant.payload {
-                    Some(payload) => {
-                        if *payload == LType::Unit {
-                            fields.push("i8 0".to_string());
-                        } else {
-                            fields.push(format!(
-                                "{} {}",
-                                llvm_type(payload),
-                                default_value(payload)
-                            ));
-                        }
-                    }
-                    None => fields.push("i8 0".to_string()),
-                }
-            }
-            if layout.drop_flag {
-                fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
-            }
-            format!("{{ {} }}", fields.join(", "))
-        }
+        LType::Struct(_) | LType::Enum(_) => "zeroinitializer".to_string(),
     }
 }
 

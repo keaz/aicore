@@ -560,22 +560,75 @@ fn fold_vec[T, S, effect E](v: Vec[T], init: S, reducer: Fn(S, T) -> S effects {
 /// assert(by_length == ["tea", "milk", "rice"]);
 /// ```
 fn sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
-    // Merge sort. Vec values are immutable, so the result is built by
-    // appending to fresh vectors (amortized O(1) per element) instead of
-    // swapping elements in place; `v` itself is never changed.
+    // First, each 8 elements get in order. Then two neighbors at a time are merged from one
+    // vector into the other, which takes turns, so a step needs no new vector.
     let n = v.len;
     if n <= 1 {
-        v
-    } else {
-        let mid = n / 2;
-        let left = sort(aic_vec_slice_intrinsic(v, 0, mid), less);
-        let right = sort(aic_vec_slice_intrinsic(v, mid, n), less);
-        merge_sorted(left, right, less)
-    }
+        return v;
+    };
+    let mut from = aic_vec_slice_intrinsic(v, 0, n);
+    let mut width = 8;
+    let mut start = 0;
+    while start < n {
+        let stop = if start + width < n { start + width } else { n };
+        let mut i = start + 1;
+        while i < stop {
+            let value = from[i];
+            let mut j = i;
+            while j > start && less(value, from[j - 1]) {
+                from[j] = from[j - 1];
+                j = j - 1;
+            };
+            if j < i {
+                from[j] = value;
+            };
+            i = i + 1;
+        };
+        start = stop;
+    };
+    if n > width {
+        let mut into = aic_vec_slice_intrinsic(from, 0, n);
+        while width < n {
+            let mut left = 0;
+            while left < n {
+                let middle = if left + width < n { left + width } else { n };
+                let stop = if middle + width < n { middle + width } else { n };
+                let mut i = left;
+                let mut j = middle;
+                let mut k = left;
+                while i < middle && j < stop {
+                    if less(from[j], from[i]) {
+                        into[k] = from[j];
+                        j = j + 1;
+                    } else {
+                        into[k] = from[i];
+                        i = i + 1;
+                    };
+                    k = k + 1;
+                };
+                while i < middle {
+                    into[k] = from[i];
+                    i = i + 1;
+                    k = k + 1;
+                };
+                while j < stop {
+                    into[k] = from[j];
+                    j = j + 1;
+                    k = k + 1;
+                };
+                left = stop;
+            };
+            let sorted = into;
+            into = from;
+            from = sorted;
+            width = width * 2;
+        };
+    };
+    from
 }
 
 /// One vector in the order of `less` from two that have this order already. Of two equal elements,
-/// the one from `left` comes first. `sort` uses it. When `left` or `right` is not in order, the
+/// the one from `left` comes first. When `left` or `right` is not in order, the
 /// result is not either.
 ///
 /// ## Example

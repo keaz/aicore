@@ -12,6 +12,7 @@ use crate::package_workflow::is_hidden;
 use crate::parameter_modes::{changes_without_lending, has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::resolver::effective_visibility;
+use crate::unstable::is_unstable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeprecatedApi {
@@ -399,6 +400,8 @@ pub const MODES_SCHEMA_VERSION: u32 = 2;
 pub const VISIBILITY_SCHEMA_VERSION: u32 = 4;
 /// The first version that says which `Map` or `Set` a function changes.
 pub const CHANGES_SCHEMA_VERSION: u32 = 5;
+/// The first version that has the marks `#[unstable]`.
+pub const UNSTABLE_SCHEMA_VERSION: u32 = 6;
 
 /// How `std` declares what no other package can use.
 const CRATE_ONLY: &str = "pub(crate)";
@@ -438,6 +441,7 @@ impl ApiMode {
 pub struct StdApiSnapshot {
     /// 1: without `modes`. 2: with them. 3: with the kinds `const` and `type`.
     /// 4: with `visibility`, `crate_fields` and the methods. 5: with `changes`.
+    /// 6: with `unstable`.
     pub schema_version: u32,
     pub symbols: Vec<StdApiSymbol>,
 }
@@ -461,6 +465,9 @@ pub struct StdApiSymbol {
     /// The fields of a struct that no program can use.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub crate_fields: BTreeSet<String>,
+    /// It has `#[unstable]`, or it is a method of such a type or trait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unstable: bool,
 }
 
 impl StdApiSymbol {
@@ -473,6 +480,7 @@ impl StdApiSymbol {
             changes: BTreeSet::new(),
             visibility: None,
             crate_fields: BTreeSet::new(),
+            unstable: false,
         }
     }
 
@@ -584,6 +592,8 @@ pub struct CompatReport {
     /// Symbols and fields that a program can no longer use.
     pub breaking_visibilities: Vec<VisibilityChange>,
     pub compatible_visibilities: Vec<VisibilityChange>,
+    /// Symbols that get `#[unstable]`: the promise covered them before.
+    pub breaking_marks: Vec<StdApiSymbol>,
 }
 
 impl CompatReport {
@@ -592,6 +602,7 @@ impl CompatReport {
             && self.breaking_modes.is_empty()
             && self.breaking_changes.is_empty()
             && self.breaking_visibilities.is_empty()
+            && self.breaking_marks.is_empty()
     }
 }
 
@@ -624,6 +635,7 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
             .as_ref()
             .map(|m| m.path.join("."))
             .unwrap_or_else(|| file.to_string_lossy().to_string());
+        let unstable_types = unstable_types(&program);
 
         for item in &program.items {
             let (kind, signature) = match item {
@@ -644,6 +656,8 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
                 // It has no modifier: it is visible where its trait and type are.
                 ast::Item::Impl(_) => (ast::Visibility::Public, ""),
             };
+            symbol.unstable = is_unstable(item_attributes(item))
+                || types_of_impl(item).any(|name| unstable_types.contains(name));
             if crate_only(&module, declared, name) {
                 symbol.visibility = Some(CRATE_ONLY.to_string());
             }
@@ -654,7 +668,9 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
             }
             for (of, method) in methods_of(item) {
                 let signature = format!("{of}::{}", render_function_signature(method));
+                let of_item = symbol.unstable;
                 let mut symbol = StdApiSymbol::new(&module, "fn", signature);
+                symbol.unstable = of_item || is_unstable(&method.attrs);
                 if crate_only(&module, method.visibility, &method.name) {
                     symbol.visibility = Some(CRATE_ONLY.to_string());
                 }
@@ -685,7 +701,7 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     }
 
     Ok(StdApiSnapshot {
-        schema_version: CHANGES_SCHEMA_VERSION,
+        schema_version: UNSTABLE_SCHEMA_VERSION,
         symbols: symbols
             .into_iter()
             .map(|(symbol, found)| StdApiSymbol {
@@ -694,6 +710,47 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
                 ..symbol
             })
             .collect(),
+    })
+}
+
+fn item_attributes(item: &ast::Item) -> &[ast::Attribute] {
+    match item {
+        ast::Item::Function(it) => &it.attrs,
+        ast::Item::Struct(it) => &it.attrs,
+        ast::Item::Enum(it) => &it.attrs,
+        ast::Item::Trait(it) => &it.attrs,
+        ast::Item::Impl(_) | ast::Item::Effect(_) => &[],
+    }
+}
+
+/// The structs, enums and traits of a module that have `#[unstable]`. An `impl` block for one
+/// of them is unstable too.
+fn unstable_types(program: &ast::Program) -> BTreeSet<&str> {
+    let marked = program
+        .items
+        .iter()
+        .filter(|item| is_unstable(item_attributes(item)));
+    let names = marked.filter_map(|item| match item {
+        ast::Item::Struct(it) => Some(it.name.as_str()),
+        ast::Item::Enum(it) => Some(it.name.as_str()),
+        ast::Item::Trait(it) => Some(it.name.as_str()),
+        ast::Item::Function(_) | ast::Item::Impl(_) | ast::Item::Effect(_) => None,
+    });
+    names.collect()
+}
+
+/// The names in the head of an `impl` block: its trait, if there is one, and its type.
+fn types_of_impl(item: &ast::Item) -> impl Iterator<Item = &str> {
+    let block = match item {
+        ast::Item::Impl(it) => Some(it),
+        _ => None,
+    };
+    block.into_iter().flat_map(|it| {
+        let arguments = it.trait_args.iter().filter_map(|ty| match &ty.kind {
+            ast::TypeKind::Named { name, .. } => Some(name.as_str()),
+            _ => None,
+        });
+        std::iter::once(it.trait_name.as_str()).chain(arguments)
     })
 }
 
@@ -743,7 +800,14 @@ fn api_parameters(
     })
 }
 
+/// Nothing that `baseline` has as unstable can break: no promise covers it.
 pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> CompatReport {
+    let known_before = baseline;
+    let promised = baseline.symbols.iter().filter(|symbol| !symbol.unstable);
+    let baseline = &StdApiSnapshot {
+        schema_version: baseline.schema_version,
+        symbols: promised.cloned().collect(),
+    };
     let declarations = |snapshot: &StdApiSnapshot| {
         let symbols = snapshot.symbols.iter();
         symbols
@@ -758,7 +822,7 @@ pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) ->
         .cloned()
         .collect::<Vec<_>>();
     let additions = current_set
-        .difference(&baseline_set)
+        .difference(&declarations(known_before))
         .cloned()
         .collect::<Vec<_>>();
 
@@ -787,7 +851,16 @@ pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) ->
         compatible_changes,
         breaking_visibilities,
         compatible_visibilities,
+        breaking_marks: new_marks(current, baseline),
     }
+}
+
+/// The stable symbols of `baseline` that are unstable now.
+fn new_marks(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> Vec<StdApiSymbol> {
+    let marked = current.symbols.iter().filter(|symbol| symbol.unstable);
+    let marked: BTreeSet<_> = marked.map(StdApiSymbol::declaration).collect();
+    let stable = baseline.symbols.iter().map(StdApiSymbol::declaration);
+    stable.filter(|symbol| marked.contains(symbol)).collect()
 }
 
 /// The symbols of both snapshots, and their fields, that are public in only one of them. A
@@ -1079,7 +1152,7 @@ mod tests {
 
     use super::{
         collect_std_api_snapshot, compare_snapshots, find_deprecated_api, StdApiSnapshot,
-        StdApiSymbol, CHANGES_SCHEMA_VERSION, DEPRECATED_APIS,
+        StdApiSymbol, CHANGES_SCHEMA_VERSION, DEPRECATED_APIS, UNSTABLE_SCHEMA_VERSION,
     };
 
     #[test]
@@ -1188,6 +1261,34 @@ mod tests {
     }
 
     #[test]
+    fn a_promise_does_not_cover_what_is_unstable() {
+        let snapshot = |symbols: &[(&str, bool)]| StdApiSnapshot {
+            schema_version: UNSTABLE_SCHEMA_VERSION,
+            symbols: (symbols.iter())
+                .map(|(signature, unstable)| StdApiSymbol {
+                    unstable: *unstable,
+                    ..StdApiSymbol::new("std.new", "fn", signature.to_string())
+                })
+                .collect(),
+        };
+        let unstable = snapshot(&[("f() -> Int", true)]);
+        let stable = snapshot(&[("f() -> Int", false)]);
+        for now in [
+            snapshot(&[]),
+            snapshot(&[("f() -> Bool", true)]),
+            stable.clone(),
+        ] {
+            assert!(compare_snapshots(&now, &unstable).is_compatible());
+        }
+        assert!(compare_snapshots(&stable, &unstable).additions.is_empty());
+
+        let report = compare_snapshots(&unstable, &stable);
+        assert!(!report.is_compatible() && report.breaking.is_empty());
+        assert_eq!(report.breaking_marks[0].signature, "f() -> Int");
+        assert!(!compare_snapshots(&snapshot(&[]), &stable).is_compatible());
+    }
+
+    #[test]
     fn collects_snapshot_from_std_dir() {
         let dir = tempdir().expect("tempdir");
         std::fs::write(
@@ -1202,7 +1303,7 @@ type Pairs[T] = Vec[T];
         .expect("write std file");
 
         let snapshot = collect_std_api_snapshot(dir.path()).expect("snapshot");
-        assert_eq!(snapshot.schema_version, CHANGES_SCHEMA_VERSION);
+        assert_eq!(snapshot.schema_version, UNSTABLE_SCHEMA_VERSION);
         let found: Vec<_> = (snapshot.symbols.iter())
             .map(|it| (it.kind.as_str(), it.signature.as_str()))
             .collect();

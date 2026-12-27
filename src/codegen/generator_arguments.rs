@@ -62,7 +62,7 @@ impl Param {
         if has_small_field(ty) {
             for (index, field) in fields(ty).into_iter().flatten().enumerate() {
                 path.push(index);
-                self.store_fields(field, path, slot, count, out);
+                self.store_fields(&field, path, slot, count, out);
                 path.pop();
             }
             return;
@@ -106,10 +106,13 @@ fn small_field_params(head: &str) -> Vec<Param> {
         .collect()
 }
 
-/// The types of the fields of `{ .. }`.
-fn fields(ty: &str) -> Option<Vec<&str>> {
+/// The types of the fields of `{ .. }`, or of a type with a name.
+fn fields(ty: &str) -> Option<Vec<String>> {
+    let in_full = super::type_names::text_of(ty);
+    let ty = in_full.as_deref().unwrap_or(ty);
     let inner = ty.strip_prefix("{ ")?.strip_suffix(" }")?;
-    Some(split_at_commas(inner))
+    let fields = split_at_commas(inner).into_iter();
+    Some(fields.map(str::to_string).collect())
 }
 
 /// Whether `ty` is an aggregate with a field of less than 4 bytes in it.
@@ -118,7 +121,7 @@ fn has_small_field(ty: &str) -> bool {
         Some(_) => has_small_field(field),
         None => size(field) < 4,
     };
-    fields(ty).is_some_and(|fields| fields.into_iter().any(is_small))
+    fields(ty).is_some_and(|fields| fields.iter().any(|field| is_small(field)))
 }
 
 /// The bytes of `ty` without padding. A pointer counts as on the smallest target.
@@ -128,7 +131,7 @@ fn size(ty: &str) -> usize {
         "i16" => 2,
         "i64" | "double" => 8,
         "i128" => 16,
-        _ => fields(ty).map_or(4, |fields| fields.into_iter().map(size).sum()),
+        _ => fields(ty).map_or(4, |fields| fields.iter().map(|field| size(field)).sum()),
     }
 }
 

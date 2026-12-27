@@ -55,7 +55,7 @@ fn emit_llvm_with_resolution_and_options(
 fn level_of_tests() -> OptimizationLevel {
     match std::env::var("AIC_EXEC_TEST_OPT_LEVEL") {
         Ok(level) => level.parse().expect("AIC_EXEC_TEST_OPT_LEVEL"),
-        Err(_) => OptimizationLevel::O0,
+        Err(_) => OptimizationLevel::Debug,
     }
 }
 
@@ -1106,7 +1106,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     // Linux shows the names only for a program that exports them.
     let has_names = cfg!(target_os = "macos");
     let calls = trace.matches(" aic_down ").count();
-    if level_of_tests() != OptimizationLevel::O0 {
+    if ![OptimizationLevel::Debug, OptimizationLevel::O0].contains(&level_of_tests()) {
         // The optimizer can put a call into its caller, which then has the only line.
         assert!(calls > 0 || !has_names, "{trace}");
         return;
@@ -1146,6 +1146,16 @@ fn main() -> Int effects { io, panic } capabilities { io } {
         // Its caller, which is the function before it in the program, had this name too.
         assert_eq!(trace.matches(" aic_fail ").count(), 1, "{trace}");
         assert!(trace.contains(" main.program "), "{trace}");
+    }
+    // Without an option, each function has a line of its own.
+    let (_, _, stderr) = compile_and_run_at(src, OptimizationLevel::Debug);
+    let (_, trace) = stderr.split_once("stack backtrace:\n").expect(&stderr);
+    if cfg!(target_os = "macos") {
+        let places = [" aic_fail ", " aic_down ", " aic_main ", " main.program "];
+        let places = places.map(|name| trace.find(name).expect(trace));
+        assert!(places.is_sorted(), "{trace}");
+        let calls = trace.matches(" aic_").count() - trace.matches(" aic_rt_").count();
+        assert_eq!(calls, 4, "`down` calls itself once: {trace}");
     }
 }
 
@@ -4105,6 +4115,13 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
             }
         }
     }
+    let whole = [i64::MIN + 1, -7, -1, 0, 1, 3, i64::MAX];
+    let whole_checks = whole.iter().flat_map(|a| {
+        whole.iter().map(move |b| {
+            let (least, most) = (a.min(b), a.max(b));
+            format!("    check_int(math.min({a}, {b}) == {least} && math.max({a}, {b}) == {most}, \"{a} {b}\");\n")
+        })
+    });
     let checks = calls.iter().map(|(call, result)| {
         let name = call.split('(').next().unwrap_or_default();
         let is_exact = EXACT.contains(&name);
@@ -4122,6 +4139,11 @@ fn check(call: String, found: Float, expected: Float, is_exact: Bool) -> () effe
         println_str(f"{{call}}: {{found}}, not {{expected}}");
     }};
 }}
+fn check_int(is_right: Bool, numbers: String) -> () effects {{ io }} capabilities {{ io }} {{
+    if !is_right {{
+        println_str(numbers);
+    }};
+}}
 fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     let zero = 0.0;
     let nan = zero / zero;
@@ -4135,11 +4157,15 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     0
 }}
 "#,
-        checks.collect::<String>()
+        checks.chain(whole_checks).collect::<String>()
     );
-    let (code, stdout, stderr) = compile_and_run(&source);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "true true true true true\n");
+    // `min` and `max` are instructions. Without optimization the processor gives the
+    // results, and with it LLVM does.
+    for level in [OptimizationLevel::O0, OptimizationLevel::O2] {
+        let (code, stdout, stderr) = compile_and_run_at(&source, level);
+        assert_eq!(code, 0, "{level:?}: stderr={stderr}");
+        assert_eq!(stdout, "true true true true true\n", "{level:?}");
+    }
 }
 
 #[test]
@@ -4998,6 +5024,126 @@ fn main() -> Int effects { io, rand, panic } capabilities { io, rand } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "even\neven\neven\neven\neven\n600 -5 38\n");
+}
+
+/// A thread that changes a channel or a lock wakes somebody only when there is one who waits.
+/// Nobody is left behind, and the time limits hold.
+#[test]
+fn exec_concurrency_everybody_who_waits_wakes_up() {
+    let src = r#"
+import std.concurrent;
+import std.io;
+import std.string;
+import std.time;
+import std.vec;
+
+fn six(run: Fn() -> String effects { concurrency, time }) -> Vec[Task[String]] effects { concurrency, time } capabilities { concurrency, time } {
+    let mut tasks: Vec[Task[String]] = [];
+    for _ in 0..6 {
+        if let Ok(task) = try_spawn(run) { tasks = tasks.push(task); };
+    };
+    // Now all of them wait.
+    sleep_ms(100);
+    tasks
+}
+
+fn show(tasks: Vec[Task[String]]) -> () effects { concurrency, io, time } capabilities { concurrency, io, time } {
+    let started = monotonic_ms();
+    let mut found: Vec[String] = [];
+    for task in tasks { found = found.push(concurrent.join(task).unwrap_or("no result")); };
+    println_str(string.join(found, " "));
+    if monotonic_ms() - started > 20000 { println_str("late"); };
+}
+
+fn add(count: Mutex[Int]) -> String effects { concurrency, time } capabilities { time } {
+    match lock_timeout(count, 60000) {
+        Ok(held) => { let mut guard = held; sleep_ms(2); guard.value += 1; "added" },
+        Err(Panic) => "panic",
+        Err(Closed) => "closed",
+        Err(_) => "another error",
+    }
+}
+
+fn spoil(count: Mutex[Int]) -> Int effects { concurrency, time, panic } capabilities { time } {
+    let Ok(guard) = lock(count) else { return 0; };
+    sleep_ms(200);
+    if guard.value == 6 { panic("spoiled"); };
+    guard.value
+}
+
+fn get(values: Receiver[Int]) -> String effects { concurrency } {
+    match recv_timeout(values, 60000) { Ok(value) => f"{value}", Err(Closed) => "closed", Err(_) => "another error" }
+}
+
+fn put(values: Sender[Int]) -> String effects { concurrency } {
+    match send(values, 7) { Ok(_) => "sent", Err(Closed) => "closed", Err(_) => "another error" }
+}
+
+fn read(value: RwLock[Int]) -> String effects { concurrency } {
+    match read_lock(value) { Ok(found) => f"{found}", Err(_) => "another error" }
+}
+
+fn main() -> Int effects { concurrency, io, time } capabilities { concurrency, io, time } {
+    // Each owner of a lock wakes the next one.
+    let Ok(count) = try_new_mutex(0) else { return 1; };
+    let Ok(guard) = lock(count) else { return 1; };
+    let adds = six(|| -> String { add(count) });
+    unlock_guard(guard);
+    show(adds);
+    // A panic wakes all of them, because nobody gets the value.
+    let Ok(spoils) = try_spawn(|| -> Int { spoil(count) }) else { return 1; };
+    sleep_ms(50);
+    let fails = six(|| -> String { add(count) });
+    println_bool(concurrent.join(spoils).is_err());
+    show(fails);
+    // A writer wakes all readers.
+    let Ok(shared) = try_new_rwlock(1) else { return 1; };
+    let Ok(held) = write_lock(shared) else { return 1; };
+    let mut writer = held;
+    let reads = six(|| -> String { read(shared) });
+    writer.value = 5;
+    unlock_guard(writer);
+    show(reads);
+    // Six values that come at once wake six receivers.
+    let Ok((tx, rx)) = try_buffered_channel::[Int](6) else { return 1; };
+    let gets = six(|| -> String { get(rx) });
+    for _ in 0..6 { let _ = try_send(tx, 3); };
+    show(gets);
+    // The end of a channel wakes both sides.
+    let waits = six(|| -> String { get(rx) });
+    let _ = close_receiver(rx);
+    show(waits);
+    let Ok((full, never)) = try_buffered_channel::[Int](1) else { return 1; };
+    let _ = send(full, 0);
+    let puts = six(|| -> String { put(full) });
+    let _ = close_receiver(never);
+    show(puts);
+
+    // The time limits do not get shorter, and not much longer.
+    let Ok(taken) = try_new_mutex(1) else { return 1; };
+    let Ok(owner) = lock(taken) else { return 1; };
+    let Ok((silent, empty)) = try_channel::[Int]() else { return 1; };
+    for limit_ms in [0, 30, 250] {
+        let started = monotonic_ms();
+        println_bool(recv_timeout(empty, limit_ms).is_err());
+        let between = monotonic_ms();
+        println_bool(lock_timeout(taken, limit_ms).is_err());
+        println_bool(in_time(between - started, limit_ms) && in_time(monotonic_ms() - between, limit_ms));
+    };
+    println_int(owner.value + if try_send(silent, 1).is_ok() { 1 } else { 0 });
+    0
+}
+
+fn in_time(took: Int, limit_ms: Int) -> Bool { took >= limit_ms && took < limit_ms + 5000 }
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let six = |word: &str| [word; 6].join(" ");
+    let mut expected = vec![six("added"), "true".to_string(), six("panic")];
+    expected.extend(["5", "3", "closed", "closed"].map(six));
+    expected.extend(["true"; 9].map(str::to_string));
+    expected.push("2".to_string());
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
 }
 
 /// A closed receiver took a part of the time without waiting.
@@ -12405,13 +12551,13 @@ import std.json;
 fn err_code(err: JsonError) -> Int {
     match err {
         InvalidJson => 1,
-        InvalidType => 2,
-        MissingField => 3,
-        InvalidNumber => 4,
-        InvalidString => 5,
-        InvalidInput => 6,
+        InvalidType(_) => 2,
+        MissingField(_) => 3,
+        InvalidNumber(_) => 4,
+        InvalidString(_) => 5,
+        InvalidInput(_) => 6,
         Internal => 7,
-        UnknownVariant(_) => 8,
+        UnknownVariant(_, _) => 8,
     }
 }
 
@@ -12457,13 +12603,13 @@ import std.json;
 fn err_code(err: JsonError) -> Int {
     match err {
         InvalidJson => 1,
-        InvalidType => 2,
-        MissingField => 3,
-        InvalidNumber => 4,
-        InvalidString => 5,
-        InvalidInput => 6,
+        InvalidType(_) => 2,
+        MissingField(_) => 3,
+        InvalidNumber(_) => 4,
+        InvalidString(_) => 5,
+        InvalidInput(_) => 6,
         Internal => 7,
-        UnknownVariant(_) => 8,
+        UnknownVariant(_, _) => 8,
     }
 }
 
@@ -13219,13 +13365,13 @@ enum WireEvent {
 fn err_code(err: JsonError) -> Int {
     match err {
         InvalidJson => 1,
-        InvalidType => 2,
-        MissingField => 3,
-        InvalidNumber => 4,
-        InvalidString => 5,
-        InvalidInput => 6,
+        InvalidType(_) => 2,
+        MissingField(_) => 3,
+        InvalidNumber(_) => 4,
+        InvalidString(_) => 5,
+        InvalidInput(_) => 6,
         Internal => 7,
-        UnknownVariant(_) => 8,
+        UnknownVariant(_, _) => 8,
     }
 }
 

@@ -1,0 +1,23 @@
+module parcels.price;
+
+pub enum Delivery {
+    OnTime,
+    Late,
+    Lost,
+}
+
+/// The discount in percent.
+pub fn discount(delivery: Delivery) -> Int ensures result >= 0 {
+    match delivery {
+        Late => 25,
+        _ => 0,
+    }
+}
+
+pub fn with_discount(cents: Int, percent: Int) -> Int
+    requires cents >= 0 && cents <= 1000000
+    requires percent >= 0 && percent <= 100
+    ensures result >= 0
+{
+    cents - cents * percent / 100
+}

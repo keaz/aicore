@@ -1,6 +1,6 @@
 # ADR 0005: Language versions: what an update of `aic` may break
 
-- Status: accepted (2026-12-26), with the five [decisions](#decisions) as recommended. Nothing here is implemented, unless it says "today".
+- Status: accepted (2026-12-26), with the five [decisions](#decisions) as recommended. Implemented, except for the second number, which comes with the first break after 1.0 ([work](#work)).
 - Date: 2026-12-26
 - Applies to: the language, `std/`, `aic.toml` and the packages. The self-host compiler is frozen and out of scope.
 - Issue: LANG-T8 ([#573])
@@ -55,7 +55,8 @@ error that shows the new one, and never a new meaning without a message.
 - A function of `std` that goes away gives `E6001`, with its replacement, for at least one minor version before.
 - The same source never gets another meaning without a message. When a meaning has to change, the old form is an error
   for one minor version.
-- There is no `language` key yet. A package uses `aic = ">=0.2.0"`.
+- A package needs no `language` key and gets no warning. It uses `aic = ">=0.2.0"`. With the key, it gets the rules of
+  1.0 for the unstable parts of `std`.
 
 ### 2. From 1.0: `language = 1`
 

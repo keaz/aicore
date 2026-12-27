@@ -15,18 +15,21 @@ mod profile;
 
 use aicore::api_conformance;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
+use aicore::behavior_diff;
+use aicore::build_cache::BuildCache;
 use aicore::checkpoint;
+use aicore::checks;
 use aicore::cli_contract::{
     contract_json, parse_protocol_flag, CLI_JSON_PROTOCOL_DEFAULT_VERSION, EXIT_DIAGNOSTIC_ERROR,
     EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
 };
 use aicore::codegen::{
-    build_surroundings, compile_with_clang_artifact_with_options,
-    compile_with_clang_artifact_with_options_and_runtime, emit_llvm_with_resolution_and_options,
-    ArtifactKind, CodegenOptions, CompileOptions, FunctionSet, LinkOptions, OptimizationLevel,
-    RuntimeInstrumentationOptions,
+    compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
+    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
+    FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
+use aicore::contracts::trial::Trial;
 use aicore::cost::compare::{self, Comparison};
 use aicore::cost::evidence;
 use aicore::cost::report as ownership_report;
@@ -58,9 +61,8 @@ use aicore::package_registry::{
     search_with_options as pkg_search_with_options, RegistryClientOptions,
 };
 use aicore::package_workflow::{
-    compute_package_checksum_for_path, generate_and_write_lockfile_with,
-    metrics_thresholds_for_input, native_link_config, workspace_build_plan,
-    workspace_manifest_path, NativeLinkConfig, PackageOptions,
+    generate_and_write_lockfile_with, metrics_thresholds_for_input, native_link_config,
+    workspace_build_plan, workspace_manifest_path, NativeLinkConfig, PackageOptions,
 };
 use aicore::parser;
 use aicore::patch_protocol::{self, PatchMode};
@@ -70,6 +72,7 @@ use aicore::perf_gate::{
 use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
+use aicore::review;
 use aicore::sandbox::{
     load_policy as load_sandbox_policy, run_with_policy, SandboxPolicy, SandboxProfile,
 };
@@ -95,7 +98,7 @@ use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 
 const DEFAULT_MAX_ERRORS: usize = 20;
 const GRAMMAR_VERSION: &str = "mvp-grammar-v8";
@@ -122,6 +125,11 @@ enum Command {
         #[arg(long, value_name = "PATH")]
         std_root: Option<PathBuf>,
     },
+    /// Show or remove the results of earlier builds, which all projects share
+    Cache {
+        #[command(subcommand)]
+        command: Option<CacheCommand>,
+    },
     Check {
         #[arg(default_value = ".")]
         input: PathBuf,
@@ -134,6 +142,11 @@ enum Command {
         /// Report where a value gets a second owner, and why
         #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
         report_shares: bool,
+        /// List which functions without effects stop when `aic check` tries a few calls, for
+        /// which arguments, and which ones did not run. This
+        /// proves nothing: `--show-checks` lists the places that are not proved
+        #[arg(long, conflicts_with_all = ["sarif", "show_holes", "report_shares"])]
+        show_panics: bool,
         /// Report what each function can cost: memory, copies and owners; `full` also
         /// has the places in the functions
         #[arg(
@@ -143,7 +156,7 @@ enum Command {
             num_args = 0..=1,
             require_equals = true,
             default_missing_value = "short",
-            conflicts_with_all = ["sarif", "show_holes", "report_shares"]
+            conflicts_with_all = ["sarif", "show_holes", "report_shares", "show_panics"]
         )]
         report_ownership: Option<ReportForm>,
         /// Only this function in the ownership report, with all that is known about it
@@ -153,6 +166,19 @@ enum Command {
         /// library for C code
         #[arg(long, value_enum, requires = "report_ownership")]
         profile: Option<ReportProfile>,
+        /// List the places that can stop the program and that the compiler does not prove;
+        /// `all` also has the proved ones. This option lists what is not proved, and
+        /// `--show-panics` lists what a run has shown
+        #[arg(
+            long,
+            value_name = "FORM",
+            value_enum,
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "open",
+            conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership", "show_panics"]
+        )]
+        show_checks: Option<ChecksForm>,
         /// Prove contracts with the program z3, and show arguments that break them
         #[arg(long)]
         solver: bool,
@@ -480,23 +506,89 @@ enum Command {
         /// costs more now, and why
         #[arg(long, group = "what", requires_all = ["before", "after"])]
         ownership: bool,
-        #[arg(long, conflicts_with = "ownership")]
+        /// Call the changed functions without effects in two versions of a program, and
+        /// show the results that are different
+        #[arg(long, group = "what", requires_all = ["old_file", "new_file"])]
+        behavior: bool,
+        #[arg(long, conflicts_with_all = ["ownership", "behavior"])]
         fail_on_breaking: bool,
         /// The report of the old version
-        #[arg(long, value_name = "REPORT", conflicts_with = "semantic")]
+        #[arg(long, value_name = "REPORT", conflicts_with_all = ["semantic", "behavior"])]
         before: Option<PathBuf>,
         /// The report of the new version
-        #[arg(long, value_name = "REPORT", conflicts_with = "semantic")]
+        #[arg(long, value_name = "REPORT", conflicts_with_all = ["semantic", "behavior"])]
         after: Option<PathBuf>,
         /// End with exit code 1 when a function costs more now
-        #[arg(long, conflicts_with = "semantic")]
+        #[arg(long, conflicts_with_all = ["semantic", "behavior"])]
         fail_on_regression: bool,
+        /// End with exit code 1 when a call has another result now. A change of the
+        /// contract does not count: see `--semantic --fail-on-breaking`
+        #[arg(long, conflicts_with_all = ["semantic", "ownership"])]
+        fail_on_difference: bool,
+        /// The most steps of one call with `--behavior`. All calls of a function have 25
+        /// times as many
+        #[arg(
+            long,
+            value_name = "N",
+            conflicts_with_all = ["semantic", "ownership"],
+            default_value_t = behavior_diff::DEFAULT_MAX_STEPS,
+            value_parser = clap::value_parser!(u32).range(1..)
+        )]
+        max_steps: u32,
         #[arg(long, conflicts_with = "semantic")]
         json: bool,
         #[arg(conflicts_with = "ownership")]
         old_file: Option<PathBuf>,
         #[arg(conflicts_with = "ownership")]
         new_file: Option<PathBuf>,
+    },
+    /// Compare a change with a commit: contracts, tests, callers and what the code may do.
+    /// Exit code 0: nothing to decide; 1: findings; 3: a check has no answer
+    Review {
+        /// The folder of the project
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The commit, the branch or the tag to compare with
+        #[arg(long, value_name = "REVISION")]
+        base: String,
+        /// Review this commit, and not the files of the checkout
+        #[arg(long, value_name = "REVISION")]
+        head: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Ask `z3` about the contracts too
+        #[arg(long)]
+        solver: bool,
+        #[arg(long)]
+        offline: bool,
+        /// The most seconds for each run of a test program
+        #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+        #[arg(long)]
+        seed: Option<u64>,
+        /// The most steps of one call when a changed function runs in both versions
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = behavior_diff::DEFAULT_MAX_STEPS,
+            value_parser = clap::value_parser!(u32).range(1..)
+        )]
+        max_steps: u32,
+        /// Accept the finding with this id. Each one needs a `--reason`
+        #[arg(long, value_name = "ID", requires = "reason")]
+        accept: Vec<String>,
+        /// Why the finding is accepted
+        #[arg(long, value_name = "TEXT", requires = "accept")]
+        reason: Vec<String>,
+        /// The policy for the tests: a path in the project. The base decides what it says
+        #[arg(long, value_name = "PATH")]
+        sandbox_config: Option<String>,
+        /// A report of another tool about the same two versions
+        #[arg(long, value_name = "FILE")]
+        evidence: Vec<PathBuf>,
+        /// A report with this name has to be there
+        #[arg(long, value_name = "NAME")]
+        require_evidence: Vec<String>,
     },
     Lsp,
     Daemon,
@@ -630,7 +722,7 @@ struct LevelArgs {
     /// Optimize the program: `-O2`, when there is no `-O`.
     #[arg(long)]
     release: bool,
-    /// How much to optimize the program: 0, 1, 2 or 3; without `--release`, 0 is the default.
+    /// How much to optimize the program: 0, 1, 2 or 3; without `--release`, the default is 1, or 0 for a large program.
     #[arg(short = 'O', long = "opt-level", value_name = "LEVEL")]
     opt_level: Option<OptimizationLevel>,
 }
@@ -653,6 +745,12 @@ enum EmitKind {
 enum ReportForm {
     Short,
     Full,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ChecksForm {
+    Open,
+    All,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -932,6 +1030,12 @@ enum SessionLockSubcommand {
 }
 
 #[derive(Debug, Clone, Subcommand)]
+enum CacheCommand {
+    /// Remove all results of earlier builds
+    Clear,
+}
+
+#[derive(Debug, Clone, Subcommand)]
 enum PkgCommand {
     Publish {
         #[arg(default_value = ".")]
@@ -1029,6 +1133,10 @@ impl SandboxProfileArg {
             SandboxProfileArg::Strict => SandboxProfile::Strict,
         }
     }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 fn main() {
@@ -1212,6 +1320,23 @@ struct CheckSharesResponse {
     diagnostics: Vec<Diagnostic>,
     /// `None` when the program has errors.
     shares: Option<Vec<ShareEntry>>,
+    duration_ms: u128,
+}
+
+/// `aic check --show-panics --json`: the check response of the daemon with what the runs
+/// of the functions have shown.
+#[derive(Debug, Serialize)]
+struct CheckPanicsResponse {
+    protocol_version: &'static str,
+    phase: &'static str,
+    input: String,
+    ok: bool,
+    cache_hit: bool,
+    fingerprint: String,
+    has_errors: bool,
+    diagnostics: Vec<Diagnostic>,
+    /// `None` when the program has errors that have nothing to do with a run.
+    panics: Option<Vec<Trial>>,
     duration_ms: u128,
 }
 
@@ -1571,15 +1696,44 @@ fn run_cli() -> anyhow::Result<i32> {
             );
             EXIT_OK
         }
+        Command::Cache { command } => {
+            match BuildCache::of_user() {
+                None => println!("the build cache is off"),
+                Some(cache) => {
+                    let (contents, end) = match command {
+                        None => (
+                            cache.contents(),
+                            format!(", limit {}", megabytes(cache.limit())),
+                        ),
+                        Some(CacheCommand::Clear) => {
+                            let removed = cache.clear().map_err(|error| {
+                                let folder = cache.folder().display();
+                                anyhow::anyhow!("failed to remove {folder}: {error}")
+                            })?;
+                            (removed, " removed".to_string())
+                        }
+                    };
+                    println!(
+                        "{}: {} objects, {}{end}",
+                        cache.folder().display(),
+                        contents.objects,
+                        megabytes(contents.bytes)
+                    );
+                }
+            }
+            EXIT_OK
+        }
         Command::Check {
             input,
             json,
             sarif,
             show_holes,
             report_shares,
+            show_panics,
             report_ownership,
             function,
             profile,
+            show_checks,
             solver,
             offline,
             warn_unused,
@@ -1609,6 +1763,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 warn_unused,
                 report_shares,
                 report_ownership: request.as_ref(),
+                show_checks: show_checks.map(|_| root.as_path()),
                 solver,
             };
             let CheckData {
@@ -1616,8 +1771,32 @@ fn run_cli() -> anyhow::Result<i32> {
                 holes,
                 shares,
                 costs,
+                checks,
+                trials,
             } = collect_check_data(&input, options)?;
             let has_any_errors = has_errors(&diagnostics);
+            if let Some(form) = show_checks {
+                let form = match form {
+                    ChecksForm::Open => checks::Form::Open,
+                    ChecksForm::All => checks::Form::All,
+                };
+                let programs = (!has_any_errors).then_some(checks);
+                let diagnostics = diagnostics_to_show(diagnostics, max_errors);
+                if !json {
+                    print!("{}", diagnostics_pretty(&diagnostics));
+                }
+                let report = checks::Report::new(form, programs, diagnostics);
+                if json {
+                    println!("{}", report.to_json()?);
+                } else {
+                    print!("{}", checks::render(&report));
+                }
+                return Ok(if report.ok {
+                    EXIT_OK
+                } else {
+                    EXIT_DIAGNOSTIC_ERROR
+                });
+            }
             if let Some(request) = &request {
                 let costs = (!has_any_errors).then_some(costs);
                 let diagnostics = diagnostics_to_show(diagnostics, max_errors);
@@ -1650,6 +1829,20 @@ fn run_cli() -> anyhow::Result<i32> {
                     duration_ms: started.elapsed().as_millis(),
                 };
                 println!("{}", serde_json::to_string_pretty(&response)?);
+            } else if show_panics && json {
+                let response = CheckPanicsResponse {
+                    protocol_version: DAEMON_PROTOCOL_VERSION,
+                    phase: "check",
+                    input: canonical_machine_path(&input),
+                    ok: !has_any_errors,
+                    cache_hit: false,
+                    fingerprint: fingerprint_of(&input, offline, has_any_errors)?,
+                    has_errors: has_any_errors,
+                    diagnostics: diagnostics_to_show(diagnostics, max_errors),
+                    panics: trials,
+                    duration_ms: started.elapsed().as_millis(),
+                };
+                println!("{}", serde_json::to_string_pretty(&response)?);
             } else if show_holes {
                 let response = typed_holes_response(holes);
                 println!("{}", serde_json::to_string_pretty(&response)?);
@@ -1670,6 +1863,12 @@ fn run_cli() -> anyhow::Result<i32> {
                     println!("shares: not computed, because the program has errors");
                 } else if let Some(shares) = shares {
                     print!("{}", render_share_report(&shares));
+                }
+                if show_panics {
+                    match trials {
+                        Some(trials) => print!("{}", aicore::contracts::trial::render(&trials)),
+                        None => println!("panics: not computed, because the program has errors"),
+                    }
                 }
             }
 
@@ -2593,6 +2792,9 @@ fn run_cli() -> anyhow::Result<i32> {
             let codegen_options = CodegenOptions {
                 // The counts of a place need the files and lines of the code.
                 debug_info: debug_info || count_memory,
+                // The reader of the counts knows functions and no blocks in them. The
+                // addresses of WebAssembly have 32 bits.
+                debug_variables: debug_info && !count_memory && !wasm_target,
                 functions: match all_functions {
                     true => FunctionSet::All,
                     false => FunctionSet::Reached,
@@ -2670,31 +2872,8 @@ fn run_cli() -> anyhow::Result<i32> {
                             other => other,
                         };
 
-                        let surroundings = build_surroundings()?;
-                        let mut member_fingerprints =
-                            std::collections::BTreeMap::<String, String>::new();
                         for member in &plan.members {
                             let entry = member.root.join(&member.main);
-                            let source_fingerprint =
-                                compute_package_checksum_for_path(&member.root)?;
-                            let mut fingerprint =
-                                format!("self={source_fingerprint}\n{surroundings}");
-                            fingerprint.push_str(&format!(
-                                "artifact={}\ntarget={}\ndebug_info={}\nall_functions={}\nopt_level={}\n",
-                                workspace_artifact.as_str(),
-                                target_label,
-                                debug_info,
-                                all_functions,
-                                effective_opt_level.as_str()
-                            ));
-                            for dep in &member.workspace_dependencies {
-                                let dep_fingerprint = member_fingerprints
-                                    .get(dep)
-                                    .cloned()
-                                    .unwrap_or_else(|| "missing".to_string());
-                                fingerprint.push_str(&format!("{dep}={dep_fingerprint}\n"));
-                            }
-
                             let link = resolve_native_link_options(&member.root)?;
                             let front =
                                 run_frontend_without_tests(&entry, FrontendOptions { offline })?;
@@ -2724,10 +2903,6 @@ fn run_cli() -> anyhow::Result<i32> {
                                     return Ok(EXIT_DIAGNOSTIC_ERROR);
                                 }
                             };
-                            // The code of the packages from git is only here.
-                            let program = Sha256::digest(llvm.llvm_ir.as_bytes());
-                            fingerprint.push_str(&format!("program={program:x}\n"));
-
                             let out = workspace_output_path(
                                 &plan.root,
                                 &member.name,
@@ -2735,30 +2910,14 @@ fn run_cli() -> anyhow::Result<i32> {
                                 workspace_artifact,
                                 target,
                             );
-                            let fingerprint_path = out
-                                .parent()
-                                .unwrap_or_else(|| std::path::Path::new("."))
-                                .join(".aic-fingerprint");
-                            // The last line of the file is for the library itself.
-                            let with_library = |fingerprint: &str| -> anyhow::Result<String> {
-                                let library = build_output_sha256(&out)?;
-                                Ok(format!("{fingerprint}library={library}\n"))
-                            };
-                            if let Ok(existing) = std::fs::read_to_string(&fingerprint_path) {
-                                let now = with_library(&fingerprint);
-                                if now.is_ok_and(|now| now == existing) {
-                                    println!("up-to-date {}", out.display());
-                                    member_fingerprints.insert(member.name.clone(), fingerprint);
-                                    continue;
-                                }
-                            }
                             if let Some(parent) = out.parent() {
                                 std::fs::create_dir_all(parent)?;
                             }
                             let work = WorkDir::new("workspace-build")?;
+                            let made = work.path().join("library");
                             compile_with_clang_artifact_with_options(
                                 &llvm.llvm_ir,
-                                &out,
+                                &made,
                                 work.path(),
                                 workspace_artifact.to_codegen(),
                                 CompileOptions {
@@ -2769,8 +2928,13 @@ fn run_cli() -> anyhow::Result<i32> {
                                     link,
                                 },
                             )?;
-                            std::fs::write(&fingerprint_path, with_library(&fingerprint)?)?;
-                            member_fingerprints.insert(member.name.clone(), fingerprint);
+                            // The file stays as it is when it is the same, also its time.
+                            let made = std::fs::read(&made)?;
+                            if std::fs::read(&out).is_ok_and(|old| old == made) {
+                                println!("up-to-date {}", out.display());
+                                continue;
+                            }
+                            std::fs::write(&out, made)?;
                             println!("built {}", out.display());
                         }
                         EXIT_OK
@@ -2988,6 +3152,12 @@ fn run_cli() -> anyhow::Result<i32> {
                     for change in &report.breaking_visibilities {
                         eprintln!("  {change}");
                     }
+                    for symbol in &report.breaking_marks {
+                        eprintln!(
+                            "  `#[unstable]` on a part that programs can use: {} {}",
+                            symbol.module, symbol.signature
+                        );
+                    }
                     eprintln!("  help: keep APIs compatible or deprecate first before removal");
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
@@ -3078,6 +3248,87 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
                 None if fail_on_regression && comparison.has_regression() => EXIT_DIAGNOSTIC_ERROR,
                 None => EXIT_OK,
+            }
+        }
+        Command::Diff {
+            behavior: true,
+            fail_on_difference,
+            max_steps,
+            json,
+            old_file: Some(old),
+            new_file: Some(new),
+            ..
+        } => {
+            let report = behavior_diff::diff_files(&old, &new, max_steps)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else if report.error.is_none() {
+                print!("{}", behavior_diff::render(&report));
+            }
+            match &report.error {
+                Some(error) => {
+                    if !json {
+                        eprint!("{}", diagnostics_pretty(&error.diagnostics));
+                    }
+                    eprintln!("diff: {}", error.message);
+                    EXIT_DIAGNOSTIC_ERROR
+                }
+                None if fail_on_difference && report.has_difference() => EXIT_DIAGNOSTIC_ERROR,
+                None => EXIT_OK,
+            }
+        }
+        Command::Review {
+            path,
+            base,
+            head,
+            json,
+            solver,
+            offline,
+            timeout,
+            seed,
+            max_steps,
+            accept,
+            reason,
+            sandbox_config,
+            evidence,
+            require_evidence,
+        } => {
+            if accept.len() != reason.len() || reason.iter().any(|it| it.trim().is_empty()) {
+                eprintln!("review: each `--accept` needs its own `--reason` with a text");
+                return Ok(EXIT_USAGE_ERROR);
+            }
+            if let Some(path) = &sandbox_config {
+                if !review::is_path_in_project(path) {
+                    eprintln!(
+                        "review: `--sandbox-config` needs a path in the project, and `{path}` is \
+                         none"
+                    );
+                    return Ok(EXIT_USAGE_ERROR);
+                }
+            }
+            let report = review::review(review::Options {
+                path,
+                base,
+                head,
+                solver,
+                offline,
+                timeout,
+                seed: resolve_test_seed(seed),
+                max_steps,
+                sandbox_config,
+                evidence,
+                require_evidence,
+                accept: accept.into_iter().zip(reason).collect(),
+            })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", review::render(&report));
+            }
+            match report.verdict {
+                review::Verdict::Pass => EXIT_OK,
+                review::Verdict::Findings => EXIT_DIAGNOSTIC_ERROR,
+                review::Verdict::Incomplete => EXIT_INTERNAL_ERROR,
             }
         }
         Command::Diff {
@@ -3638,6 +3889,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
             || (!options.tsan && !options.count_memory && env_flag_enabled("AIC_RUN_ASAN")),
         tsan: options.tsan,
         count_memory: options.count_memory,
+        check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
     };
     let counts = std::path::absolute(&options.count_memory_output)?;
     let work = WorkDir::new("run")?;
@@ -5353,6 +5605,8 @@ struct CheckOptions<'a> {
     warn_unused: bool,
     report_shares: bool,
     report_ownership: Option<&'a ownership_report::Request<'a>>,
+    /// The folder of the program, for the names of the files.
+    show_checks: Option<&'a Path>,
     solver: bool,
 }
 
@@ -5364,6 +5618,11 @@ struct CheckData {
     shares: Option<Vec<ShareEntry>>,
     /// Only on request, for each program without errors.
     costs: Vec<ownership_report::ProgramCosts>,
+    /// Only on request, for each program without errors.
+    checks: Vec<checks::ProgramChecks>,
+    /// What the runs of the functions have shown. `None` when no program without errors
+    /// is there.
+    trials: Option<Vec<Trial>>,
 }
 
 impl CheckData {
@@ -5377,6 +5636,10 @@ impl CheckData {
             .extend(new.filter(|it| !(has_std_warning && is_about_std(it))));
         self.holes.extend(other.holes);
         self.costs.extend(other.costs);
+        self.checks.extend(other.checks);
+        if let Some(new) = other.trials {
+            self.trials.get_or_insert_default().extend(new);
+        }
         if let Some(new) = other.shares {
             let shares = self.shares.get_or_insert_default();
             for share in new {
@@ -5401,6 +5664,11 @@ fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<Che
     let mut data = collect_check_data_unpositioned(input, options)?;
     aicore::diagnostics::dedup_diagnostics(&mut data.diagnostics);
     aicore::diagnostics::attach_line_columns(&mut data.diagnostics);
+    if let Some(trials) = &mut data.trials {
+        aicore::contracts::trial::attach_lines(trials, |file| {
+            fs::read_to_string(file).unwrap_or_default()
+        });
+    }
     Ok(data)
 }
 
@@ -5415,7 +5683,9 @@ fn collect_check_data_unpositioned(
     let mut check = |file: &Path| {
         let front = run_frontend_with_options(file, frontend)?;
         let files = front.module_files.clone();
-        all.add(finalize_frontend_output(front, frontend, options)?);
+        let trials = all.trials.as_deref().unwrap_or_default();
+        let new = finalize_frontend_output(front, frontend, options, trials)?;
+        all.add(new);
         Ok(files)
     };
     if !input.is_dir() {
@@ -5438,6 +5708,7 @@ fn finalize_frontend_output(
     mut front: FrontendOutput,
     frontend: FrontendOptions,
     options: CheckOptions,
+    trials: &[Trial],
 ) -> anyhow::Result<CheckData> {
     if options.warn_unused {
         if let Ok(source) = fs::read_to_string(&front.file) {
@@ -5450,11 +5721,20 @@ fn finalize_frontend_output(
         front.diagnostics.extend(warnings);
     }
     sort_diagnostics(&mut front.diagnostics);
-    if options.solver && !has_errors(&front.diagnostics) {
+    let has_no_errors = !has_errors(&front.diagnostics);
+    if options.solver && has_no_errors {
         aicore::contracts::check_with_solver(&mut front);
     }
+    // The list of the places has them all, also in a function that always fails. An error for
+    // this function would leave the list empty.
+    let runs = options.show_checks.is_none() && has_no_errors;
+    let trials = runs.then(|| aicore::contracts::trial::check_by_running(&mut front, trials));
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
+    let checks = options
+        .show_checks
+        .filter(|_| !has_errors(&front.diagnostics))
+        .map(|root| checks::program_checks(&front, root));
     let mut costs = Vec::new();
     if let Some(request) = options.report_ownership {
         if !has_errors(&front.diagnostics) {
@@ -5470,6 +5750,8 @@ fn finalize_frontend_output(
         holes: front.typecheck.holes,
         shares,
         costs,
+        checks: checks.into_iter().collect(),
+        trials,
     })
 }
 

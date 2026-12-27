@@ -190,6 +190,23 @@ fn borrowed_and_moved_values_count_no_reference() {
 }
 
 #[test]
+fn a_name_for_a_number_in_a_value_does_not_keep_the_value() {
+    // `n` is a copy of the number, so `next` gets the only owner of the list.
+    check(
+        "struct Bag { count: Int, items: Vec[Int] }
+         fn change(bag: Bag) -> Bag {
+             let n = bag.count;
+             let mut next = bag;
+             next.items[0] = n;
+             next
+         }
+         fn main() -> Int { change(Bag { count: 0, items: [1] }).items[0] }",
+        "allocate.bytes=8 allocate.count=1 check_unique.count=1 check_unique.unique=1 \
+         free.count=1 release.last=1 release.local=1",
+    );
+}
+
+#[test]
 fn a_write_copies_a_shared_block_once() {
     let unique = "fn main() -> Int {
         let mut v = vec.new_vec_with_capacity(4);
@@ -735,4 +752,36 @@ fn counting_needs_a_program_with_its_runtime() {
         assert_eq!(output.status.code(), Some(2), "{options:?}: {stderr}");
         assert!(stderr.contains(message), "{options:?}: {stderr}");
     }
+}
+
+/// An error of `std.json` has a path (#570). A text without an error must not pay for it:
+/// 64 allocations and 28 larger blocks for each round are the numbers from before.
+#[test]
+fn json_without_an_error_makes_no_path() {
+    let body = r#"import std.json;
+enum Shape { Dot, Circle(Int), Label { text: String } }
+struct Item { name: String, shapes: Vec[Shape], counts: Map[String, Int], pair: (Int, Float) }
+struct Page { items: Vec[Item], next: Option[String] }
+
+fn turn(text: String) -> Result[Int, JsonError] {
+    let marker: Option[Page] = None();
+    Ok(string.len(encode(decode_with(parse(text)?, marker)?)?.raw))
+}
+
+fn main() -> Int {
+    let text = "{\"items\":[{\"name\":\"first\",\"shapes\":[{\"tag\":\"Dot\",\"value\":null},{\"tag\":\"Circle\",\"value\":3},{\"tag\":\"Label\",\"value\":{\"text\":\"x\"}}],\"counts\":{\"a\":1,\"b\":2},\"pair\":{\"0\":1,\"1\":2.5}}],\"next\":{\"tag\":\"Some\",\"value\":\"p\"}}";
+    let mut total = 0;
+    for _ in 0..ROUNDS { total = total + turn(text).unwrap_or(0); };
+    println_int(total);
+    0
+}"#;
+    let runs =
+        [1, 11].map(|rounds| count_with(&body.replace("ROUNDS", &rounds.to_string()), &[], &[]));
+    let [one, more] = &runs;
+    assert_eq!([one.stdout(), more.stdout()], ["210\n", "2310\n"]);
+    for (name, limit) in [("allocate.count", 64), ("reallocate.count", 28)] {
+        let round = (more.number(name) - one.number(name)) / 10;
+        assert!(round <= limit, "{name}: {round} for each round");
+    }
+    assert!(more.is_balanced(), "{:#}", more.report);
 }

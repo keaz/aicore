@@ -8,6 +8,7 @@ use std::path::Path;
 
 use super::{DependencyPlace, Manifest, ManifestDependency, NativeLinkConfig, WorkspaceManifest};
 use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
+use crate::language;
 use crate::metrics::MetricsThresholds;
 use crate::package_git::address::{check_commit, check_tag, kind_of, FORMS};
 use crate::package_git::{GitSource, Wanted};
@@ -18,7 +19,10 @@ use crate::suggest::closest_name;
 /// The sections of `aic.toml` with their keys. `[dependencies]` has the names of
 /// packages as keys.
 const SECTIONS: [(&str, &[&str]); 4] = [
-    ("package", &["name", "version", "main", "aic"]),
+    (
+        "package",
+        &["name", "version", "main", "aic", "language", "unstable"],
+    ),
     ("dependencies", &[]),
     ("native", &["libs", "search_paths", "objects"]),
     (
@@ -209,6 +213,16 @@ fn in_repository(name: &str, address: &str) -> String {
 
 /// Parses `aic.toml`; diagnostics print `shown` for its path.
 pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Manifest, Diagnostic> {
+    parse_manifest_for(language::AIC, text, path, shown)
+}
+
+/// Parses `aic.toml` with the rules of the version `aic` of the compiler for `language`.
+fn parse_manifest_for(
+    aic: &str,
+    text: &str,
+    path: &Path,
+    shown: &str,
+) -> Result<Manifest, Diagnostic> {
     let mut reader = Reader {
         file: shown,
         warnings: Vec::new(),
@@ -217,6 +231,20 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
     if let Some(needed) = value_of(text, "package", "aic") {
         reader.check_version(needed)?;
     }
+    let folder = path.parent().and_then(|folder| folder.file_name());
+    let folder = folder.and_then(|name| name.to_str()).unwrap_or("package");
+    let language = match value_of(text, "package", "language") {
+        Some(number) => {
+            let name = value_of(text, "package", "name").map_or(folder, Text::key);
+            Some(reader.language(number, name, aic)?)
+        }
+        None => {
+            if language::is_promised(aic) {
+                reader.warn_without_language(text);
+            }
+            None
+        }
+    };
 
     let mut section = "";
     let mut package_name: Option<String> = None;
@@ -225,6 +253,7 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
     let mut dependencies = Vec::new();
     let mut native = NativeLinkConfig::default();
     let mut metrics = MetricsThresholds::default();
+    let mut unstable = Vec::new();
 
     for line in lines(text) {
         let (key, value) =
@@ -249,7 +278,8 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
             ("package", "name") => package_name = Some(reader.string(value)?),
             ("package", "main") => main = Some(reader.string(value)?),
             ("package", "version") => version = Some(reader.string(value)?),
-            ("package", "aic") => {}
+            ("package", "aic" | "language") => {}
+            ("package", "unstable") => unstable = reader.strings_with_places(value)?,
             ("dependencies", name) => dependencies.push(reader.dependency(name, value)?),
             ("native", "libs") => native.libs = reader.strings(value)?,
             ("native", "search" | "search_paths") => native.search_paths = reader.strings(value)?,
@@ -273,21 +303,15 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
     native.objects.sort();
     native.objects.dedup();
 
-    let package_name = package_name.unwrap_or_else(|| {
-        path.parent()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("package")
-            .to_string()
-    });
-
     Ok(Manifest {
-        package_name,
+        package_name: package_name.unwrap_or_else(|| folder.to_string()),
         version,
         main: main.unwrap_or_else(|| "src/main.aic".to_string()),
         dependencies,
         native,
         metrics,
+        language,
+        unstable,
         warnings: reader.warnings,
     })
 }
@@ -340,6 +364,11 @@ impl Reader<'_> {
     }
 
     fn strings(&self, value: Text) -> Result<Vec<String>, Diagnostic> {
+        let strings = self.strings_with_places(value)?;
+        Ok(strings.into_iter().map(|(string, _)| string).collect())
+    }
+
+    fn strings_with_places(&self, value: Text) -> Result<Vec<(String, Span)>, Diagnostic> {
         let Some(list) = value.between('[', ']') else {
             return Err(self.error(
                 value,
@@ -349,7 +378,7 @@ impl Reader<'_> {
         };
         list.items()
             .into_iter()
-            .map(|item| self.string(item))
+            .map(|item| Ok((self.string(item)?, item.span())))
             .collect()
     }
 
@@ -390,6 +419,59 @@ impl Reader<'_> {
         .with_help(
             "use an `aic` with this version, or change `aic` in `[package]` when the package works with this one",
         ))
+    }
+
+    /// The number of `language = 1`. The language of a newer `aic` is one clear error, before
+    /// this `aic` reads anything that it does not know.
+    fn language(&self, value: Text, package: &str, aic: &str) -> Result<u32, Diagnostic> {
+        let newest = language::NEWEST;
+        match value.text.parse::<u32>() {
+            Ok(number) if (1..=newest).contains(&number) => Ok(number),
+            Ok(number) if number > newest => {
+                let message = format!(
+                    "the package `{package}` is written in language {number}, and this `aic` {aic} \
+                     knows only the languages up to {newest}"
+                );
+                Err(Diagnostic::error("E2135", message, self.file, value.span())
+                    .with_help("use a newer version of `aic`"))
+            }
+            _ => Err(self.error(
+                value,
+                format!(
+                    "expected the version of the language, found `{}`",
+                    value.text
+                ),
+                format!("write `language = {newest}`"),
+            )),
+        }
+    }
+
+    fn warn_without_language(&mut self, text: &str) {
+        let line = format!("language = {}", language::NEWEST);
+        let section = lines(text).find_map(|line| match line {
+            Line::Section(name) if name.text == "package" => Some(name),
+            _ => None,
+        });
+        // After the `]` of the section, or in a new section at the start of the file.
+        let (at, insert, added) = match section {
+            Some(name) => {
+                let end = name.start + text[name.start..].find(']').map_or(0, |at| at + 1);
+                (name.span(), end, format!("\n{line}"))
+            }
+            None => (Span::new(0, 0), 0, format!("[package]\n{line}\n\n")),
+        };
+        let message = "this package does not say in which language it is written";
+        self.warnings.push(
+            Diagnostic::warning("E2136", message, self.file, at)
+                .with_help(format!("add `{line}` to `[package]`"))
+                .with_fix(SuggestedFix {
+                    message: format!("add `{line}`"),
+                    replacement: Some(added),
+                    start: Some(insert),
+                    end: Some(insert),
+                    confidence: Confidence::Certain,
+                }),
+        );
     }
 
     fn dependency(&mut self, name: &str, value: Text) -> Result<ManifestDependency, Diagnostic> {
@@ -593,6 +675,76 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_for(aic: &str, text: &str) -> Result<Manifest, Diagnostic> {
+        parse_manifest_for(aic, text, Path::new("demo/aic.toml"), "aic.toml")
+    }
+
+    #[test]
+    fn a_package_without_a_language_gets_the_line_from_1_0() {
+        for (text, fixed) in [
+            (
+                "# mine\n[package] # x\nname = \"a\"\n",
+                "# mine\n[package]\nlanguage = 1 # x\nname = \"a\"\n",
+            ),
+            (
+                "[dependencies]\nb = \"../b\"\n",
+                "[package]\nlanguage = 1\n\n[dependencies]\nb = \"../b\"\n",
+            ),
+            ("", "[package]\nlanguage = 1\n\n"),
+        ] {
+            assert_eq!(parse_for("0.9.0", text).expect("manifest").warnings, []);
+            let manifest = parse_for("1.0.0", text).expect("manifest");
+            assert_eq!(manifest.language, None);
+            let [warning] = &manifest.warnings[..] else {
+                panic!("{text}: {:?}", manifest.warnings);
+            };
+            assert_eq!(
+                (warning.code.as_str(), warning.is_error()),
+                ("E2136", false)
+            );
+            let fix = &warning.suggested_fixes[0];
+            let mut result = text.to_string();
+            let place = fix.start.expect("start")..fix.end.expect("end");
+            result.replace_range(place, fix.replacement.as_deref().expect("text"));
+            assert_eq!(result, fixed);
+            let manifest = parse_for("1.0.0", &result).expect("manifest");
+            assert_eq!((manifest.language, manifest.warnings), (Some(1), vec![]));
+        }
+    }
+
+    #[test]
+    fn a_newer_language_is_the_first_error() {
+        let text = "[package]\nlanguage = 2\nname = \"tools\"\nmain = new form\n";
+        let error = parse_for("1.4.0", text).expect_err("a newer language");
+        assert_eq!(error.code, "E2135");
+        assert_eq!(
+            error.message,
+            "the package `tools` is written in language 2, and this `aic` 1.4.0 knows only the \
+             languages up to 1"
+        );
+        let error = parse_for("1.4.0", "[package]\nlanguage = 9\n").expect_err("no name");
+        assert!(error.message.contains("`demo`"), "{}", error.message);
+        // `aic` says more: which version has the language.
+        let both = "[package]\nlanguage = 2\naic = \">=9.0.0\"\n";
+        assert_eq!(parse_for("1.4.0", both).expect_err("newer").code, "E2130");
+        for wrong in ["0", "-1", "\"1\"", "1.0", "new", ""] {
+            let text = format!("[package]\nlanguage = {wrong}\n");
+            let error = parse_for("1.4.0", &text).expect_err(wrong);
+            assert_eq!(error.code, "E2128", "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_names_of_unstable_parts_have_places() {
+        let text = "[package]\nunstable = [\"std.a\", \"std.b.c\"]\n";
+        let manifest = parse_for("0.9.0", text).expect("manifest");
+        let found = manifest.unstable.iter();
+        let found: Vec<_> = found
+            .map(|(name, at)| (name.as_str(), &text[at.start..at.end]))
+            .collect();
+        assert_eq!(found, [("std.a", "\"std.a\""), ("std.b.c", "\"std.b.c\"")]);
+    }
 
     #[test]
     fn a_string_keeps_the_signs_that_have_a_meaning_outside() {

@@ -105,8 +105,20 @@ fn protocol_examples_validate_against_published_schemas() {
             "examples/agent/protocol_ownership.json",
         ),
         (
+            "docs/agent-tooling/schemas/checks-report.schema.json",
+            "examples/agent/protocol_checks.json",
+        ),
+        (
             "docs/agent-tooling/schemas/ownership-diff.schema.json",
             "examples/agent/protocol_ownership_diff.json",
+        ),
+        (
+            "docs/agent-tooling/schemas/behavior-diff.schema.json",
+            "examples/agent/protocol_behavior_diff.json",
+        ),
+        (
+            "docs/agent-tooling/schemas/review.schema.json",
+            "examples/agent/protocol_review.json",
         ),
         (
             "docs/agent-tooling/schemas/testgen-response.schema.json",
@@ -211,6 +223,8 @@ fn contract_json_exposes_protocol_schemas_and_examples() {
         "check",
         "ownership",
         "ownership_diff",
+        "behavior_diff",
+        "review",
         "build",
         "fix",
         "testgen",
@@ -1585,6 +1599,8 @@ fn lsp_workflow_fixture_covers_required_methods_and_error_case() {
     for required in [
         "completion",
         "goto-definition",
+        "references",
+        "signature-help",
         "rename",
         "code-action",
         "semantic-tokens",

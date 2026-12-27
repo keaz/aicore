@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "json.aic",
-      "digest": "68ca80b62085c86fd788c5f73e6e2c062c0e42aa4f86114b360664d2628fc10b",
+      "digest": "5109acdec4dec3bcfa706f8590d644bbb88f030a26d98f896333a99e7425553f",
       "functions": [
         {
           "key": "main",
@@ -170,20 +170,6 @@
                     "function": "round_trip",
                     "site": "call:decode_with#1",
                     "at": {"file": "json.aic", "line": 30, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "json.aic", "line": 49, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -546,7 +532,7 @@
               "origin": "source",
               "span": {"line": 28, "column": 26, "end_line": 28, "end_column": 40},
               "in_loop": false,
-              "operations": {"allocate": "always", "copy": "sometimes", "free": "always", "release": "sometimes"}
+              "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes", "release": "sometimes"}
             },
             {
               "key": "call:decode_with#1",

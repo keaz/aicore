@@ -1,0 +1,530 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/behavior-diff-1.0.schema.json",
+  "title": "AIC Behavior Diff v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "ok",
+    "error",
+    "old",
+    "new",
+    "max_steps",
+    "solver",
+    "summary",
+    "functions",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "Another first number is another form."
+    },
+    "phase": {
+      "const": "behavior_diff"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "Both versions have no errors, so they were compared."
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "message",
+            "diagnostics"
+          ],
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "diagnostics": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "description": "The errors, as `aic check --json` has them."
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": "string"
+    },
+    "max_steps": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The most steps of one call. All calls of a function have 25 times as many."
+    },
+    "solver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "ran"
+      ],
+      "properties": {
+        "name": {
+          "const": "z3"
+        },
+        "ran": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why it did not run, or gave no answer."
+        }
+      }
+    },
+    "summary": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unchanged",
+            "different",
+            "no_difference",
+            "same_when_both_return",
+            "equal",
+            "not_compared",
+            "contract_changes"
+          ],
+          "properties": {
+            "unchanged": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "different": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no_difference": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "same_when_both_return": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "equal": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_compared": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "contract_changes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`null` when nothing was compared, like `functions`."
+    },
+    "functions": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "arguments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "The value as a literal of the language. `NaN` and `inf` have no literal."
+          }
+        }
+      }
+    },
+    "end": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "returns"
+          ],
+          "properties": {
+            "returns": {
+              "type": "string",
+              "description": "The result as a literal of the language."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stops"
+          ],
+          "properties": {
+            "stops": {
+              "type": "string",
+              "description": "Why the program stops."
+            }
+          }
+        }
+      ]
+    },
+    "one_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "arguments"
+      ],
+      "properties": {
+        "version": {
+          "enum": [
+            "old",
+            "new"
+          ]
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "arguments": {
+          "$ref": "#/$defs/arguments"
+        }
+      }
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "file",
+        "line",
+        "changed",
+        "result",
+        "calls",
+        "different_calls"
+      ],
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "In the new version, or in the old one for a function that is gone."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "changed": {
+          "type": "string",
+          "description": "The function, type or constant whose code is different: the function itself or something that it uses."
+        },
+        "result": {
+          "enum": [
+            "different",
+            "no_difference",
+            "same_when_both_return",
+            "equal",
+            "not_compared"
+          ]
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The calls that both versions accept and that ended in both."
+        },
+        "different_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "example": {
+          "description": "The call with the shortest arguments that ends in two ways.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arguments",
+            "old",
+            "new",
+            "found_by"
+          ],
+          "properties": {
+            "arguments": {
+              "$ref": "#/$defs/arguments"
+            },
+            "old": {
+              "$ref": "#/$defs/end"
+            },
+            "new": {
+              "$ref": "#/$defs/end"
+            },
+            "found_by": {
+              "enum": [
+                "runs",
+                "z3"
+              ]
+            }
+          }
+        },
+        "calls_over_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calls with more than `max_steps` steps. They say nothing."
+        },
+        "ended_once": {
+          "$ref": "#/$defs/one_version",
+          "description": "The first call that ended within `max_steps` in only one version."
+        },
+        "unknown_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calls with an operation or a result that a run does not know."
+        },
+        "contract_changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/one_version"
+          },
+          "description": "The calls that only one version accepts."
+        },
+        "other_stop": {
+          "description": "The first call that stops in both versions for different reasons. It is no difference.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arguments",
+            "old",
+            "new"
+          ],
+          "properties": {
+            "arguments": {
+              "$ref": "#/$defs/arguments"
+            },
+            "old": {
+              "$ref": "#/$defs/end"
+            },
+            "new": {
+              "$ref": "#/$defs/end"
+            }
+          }
+        },
+        "proof": {
+          "description": "What is true for all arguments that both versions accept.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "by",
+            "proves"
+          ],
+          "properties": {
+            "by": {
+              "const": "z3"
+            },
+            "proves": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "same_result_when_both_return",
+                  "both_return_or_both_stop"
+                ]
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the function was not compared."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "different"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "example"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "proof"
+                  ]
+                },
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "no_difference"
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "example"
+                  ]
+                },
+                {
+                  "required": [
+                    "proof"
+                  ]
+                },
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "same_when_both_return"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "proof"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "example"
+                  ]
+                },
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "equal"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "proof"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "example"
+                  ]
+                },
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "not_compared"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "example"
+                  ]
+                },
+                {
+                  "required": [
+                    "proof"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

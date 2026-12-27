@@ -36,8 +36,14 @@ static void aic_rt_json_limits_init(void) {
     );
 }
 
+/* Each value of a text asks for the limits, and `pthread_once` is a call. */
+static _Atomic int aic_rt_json_has_limits = 0;
+
 static void aic_rt_json_limits_ensure(void) {
-    (void)pthread_once(&aic_rt_json_limits_once, aic_rt_json_limits_init);
+    if (atomic_load_explicit(&aic_rt_json_has_limits, memory_order_acquire) == 0) {
+        (void)pthread_once(&aic_rt_json_limits_once, aic_rt_json_limits_init);
+        atomic_store_explicit(&aic_rt_json_has_limits, 1, memory_order_release);
+    }
 }
 
 /* The generated functions for JSON of recursive types call each other as deep as
@@ -65,20 +71,17 @@ static void aic_rt_json_record_error_location(const char* text, size_t len, size
         offset = len;
     }
     int64_t line = 1;
-    int64_t column = 1;
+    size_t line_start = 0;
     if (text != NULL) {
-        for (size_t i = 0; i < offset; ++i) {
-            if (text[i] == '\n') {
-                line += 1;
-                column = 1;
-            } else {
-                column += 1;
-            }
+        const char* newline = NULL;
+        while ((newline = memchr(text + line_start, '\n', offset - line_start)) != NULL) {
+            line += 1;
+            line_start = (size_t)(newline - text) + 1;
         }
     }
     aic_rt_json_last_error_offset = (int64_t)offset;
     aic_rt_json_last_error_line = line;
-    aic_rt_json_last_error_column = column;
+    aic_rt_json_last_error_column = text == NULL ? 1 : (int64_t)(offset - line_start) + 1;
 }
 
 static int aic_rt_json_is_number_continuation(char ch) {
@@ -91,30 +94,54 @@ static int aic_rt_json_is_number_continuation(char ch) {
             ch == '_');
 }
 
+/* The first byte from `at` on that is not a plain part of a JSON string: a quote, a
+ * backslash or a control byte, and with `only_ascii` also a byte that is not ASCII.
+ * It takes 8 bytes at a time. A subtraction sets the highest bit of a byte that is
+ * smaller, and only a byte that is found already can change the ones after it. */
+static AIC_RT_INLINE size_t aic_rt_json_plain_end(const char* text, size_t len, size_t at, int only_ascii) {
+    const uint64_t ones = UINT64_C(0x0101010101010101);
+    const uint64_t highest = UINT64_C(0x8080808080808080);
+    while (len - at >= sizeof(uint64_t)) {
+        uint64_t eight;
+        memcpy(&eight, text + at, sizeof(eight));
+        uint64_t found = (eight - ones * 0x20) | ((eight ^ (ones * '"')) - ones) | ((eight ^ (ones * '\\')) - ones);
+        found = (only_ascii ? found | eight : found & ~eight) & highest;
+        if (found != 0) {
+            return at + (size_t)(__builtin_ctzll(found) >> 3);
+        }
+        at += sizeof(eight);
+    }
+    while (at < len) {
+        unsigned char ch = (unsigned char)text[at];
+        if (ch == '"' || ch == '\\' || ch < 0x20 || (only_ascii && ch > 0x7F)) {
+            break;
+        }
+        at += 1;
+    }
+    return at;
+}
+
 static int64_t aic_rt_json_parse_string_token_strict(const char* text, size_t len, size_t* pos) {
     if (*pos >= len || text[*pos] != '"') {
         return AIC_RT_JSON_ERR_INVALID_STRING;
     }
     size_t i = *pos + 1;
-    size_t segment_start = i;
-    while (i < len) {
+    while ((i = aic_rt_json_plain_end(text, len, i, 1)) < len) {
         unsigned char ch = (unsigned char)text[i];
         if (ch == '"') {
-            if (i > segment_start &&
-                !aic_rt_string_utf8_is_valid(text + segment_start, i - segment_start)) {
-                return AIC_RT_JSON_ERR_INVALID_STRING;
-            }
             *pos = i + 1;
             return 0;
         }
         if (ch < 0x20) {
             return AIC_RT_JSON_ERR_INVALID_STRING;
         }
-        if (ch == '\\') {
-            if (i > segment_start &&
-                !aic_rt_string_utf8_is_valid(text + segment_start, i - segment_start)) {
+        if (ch > 0x7F) {
+            size_t width = aic_rt_string_utf8_valid_prefix((const unsigned char*)(text + i), len - i);
+            if (width == 0) {
                 return AIC_RT_JSON_ERR_INVALID_STRING;
             }
+            i += width;
+        } else {
             i += 1;
             if (i >= len) {
                 return AIC_RT_JSON_ERR_INVALID_STRING;
@@ -130,7 +157,6 @@ static int64_t aic_rt_json_parse_string_token_strict(const char* text, size_t le
                 case 'r':
                 case 't':
                     i += 1;
-                    segment_start = i;
                     continue;
                 case 'u': {
                     i += 1;
@@ -172,14 +198,12 @@ static int64_t aic_rt_json_parse_string_token_strict(const char* text, size_t le
                     if (codepoint > 0x10FFFF) {
                         return AIC_RT_JSON_ERR_INVALID_STRING;
                     }
-                    segment_start = i;
                     continue;
                 }
                 default:
                     return AIC_RT_JSON_ERR_INVALID_STRING;
             }
         }
-        i += 1;
     }
     return AIC_RT_JSON_ERR_INVALID_STRING;
 }
@@ -421,12 +445,30 @@ static int64_t aic_rt_json_decode_string_token(
     if (*pos >= len || text[*pos] != '"') {
         return AIC_RT_JSON_ERR_INVALID_STRING;
     }
-    size_t validate_pos = *pos;
-    int64_t validate_rc = aic_rt_json_parse_string_token_strict(text, len, &validate_pos);
+    size_t start = *pos + 1;
+    size_t end = aic_rt_json_plain_end(text, len, start, 1);
+    if (end < len && text[end] == '"') {
+        /* Without an escape sequence it is a part of the text. */
+        char* plain = aic_rt_copy_bytes(text + start, end - start);
+        if (out_ptr != NULL) {
+            *out_ptr = plain;
+        } else {
+            free(plain);
+        }
+        if (out_len != NULL) {
+            *out_len = end - start;
+        }
+        *pos = end + 1;
+        return 0;
+    }
+    end = *pos;
+    int64_t validate_rc = aic_rt_json_parse_string_token_strict(text, len, &end);
     if (validate_rc != 0) {
         return AIC_RT_JSON_ERR_INVALID_STRING;
     }
-    char* out = (char*)malloc(len + 1);
+    /* An escape sequence is longer than its character, so the token is long enough. */
+    size_t room = end - start;
+    char* out = (char*)malloc(room);
     size_t out_pos = 0;
     *pos += 1;
     while (*pos < len) {
@@ -434,7 +476,6 @@ static int64_t aic_rt_json_decode_string_token(
         *pos += 1;
         if (ch == '"') {
             out[out_pos] = '\0';
-            /* The rest of the text is often far longer than the string. */
             out = (char*)realloc(out, out_pos + 1);
             if (out_ptr != NULL) {
                 *out_ptr = out;
@@ -521,7 +562,7 @@ static int64_t aic_rt_json_decode_string_token(
                     free(out);
                     return AIC_RT_JSON_ERR_INVALID_STRING;
                 }
-                if (!aic_rt_json_append_utf8(out, len, &out_pos, codepoint)) {
+                if (!aic_rt_json_append_utf8(out, room, &out_pos, codepoint)) {
                     free(out);
                     return AIC_RT_JSON_ERR_INTERNAL;
                 }
@@ -536,99 +577,61 @@ static int64_t aic_rt_json_decode_string_token(
     return AIC_RT_JSON_ERR_INVALID_STRING;
 }
 
+/* Writes the escape sequence of a byte that a JSON string cannot have. Returns its length. */
+static size_t aic_rt_json_escape_byte(unsigned char ch, char out[6]) {
+    static const char hex[] = "0123456789abcdef";
+    static const char from[] = "\"\\\b\f\n\r\t";
+    static const char to[] = "\"\\bfnrt";
+    out[0] = '\\';
+    const char* known = memchr(from, ch, sizeof(from) - 1);
+    if (known != NULL) {
+        out[1] = to[known - from];
+        return 2;
+    }
+    memcpy(out + 1, "u00", 3);
+    out[4] = hex[ch >> 4];
+    out[5] = hex[ch & 0x0F];
+    return 6;
+}
+
+/* Writes a text as a JSON string into `out`, unless that is NULL. Returns the length. */
+static size_t aic_rt_json_write_string(const char* src, size_t len, char* out) {
+    char escape[6];
+    size_t pos = 1;
+    size_t start = 0;
+    while (start < len) {
+        size_t end = aic_rt_json_plain_end(src, len, start, 0);
+        if (out != NULL && end > start) {
+            memcpy(out + pos, src + start, end - start);
+        }
+        pos += end - start;
+        if (end < len) {
+            size_t width = aic_rt_json_escape_byte((unsigned char)src[end], escape);
+            if (out != NULL) {
+                memcpy(out + pos, escape, width);
+            }
+            pos += width;
+        }
+        start = end + 1;
+    }
+    if (out != NULL) {
+        out[0] = '"';
+        out[pos] = '"';
+    }
+    return pos + 1;
+}
+
 static void aic_rt_json_escape_string(
     const char* src,
     size_t len,
     char** out_ptr,
     int64_t* out_len
 ) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    size_t needed = 2;
-    for (size_t i = 0; i < len; ++i) {
-        unsigned char ch = (unsigned char)src[i];
-        switch (ch) {
-            case '"':
-            case '\\':
-            case '\b':
-            case '\f':
-            case '\n':
-            case '\r':
-            case '\t':
-                needed += 2;
-                break;
-            default:
-                if (ch < 0x20) {
-                    needed += 6;
-                } else {
-                    needed += 1;
-                }
-                break;
-        }
-    }
-    char* out = (char*)malloc(needed + 1);
-    size_t pos = 0;
-    out[pos++] = '"';
-    for (size_t i = 0; i < len; ++i) {
-        unsigned char ch = (unsigned char)src[i];
-        switch (ch) {
-            case '"':
-                out[pos++] = '\\';
-                out[pos++] = '"';
-                break;
-            case '\\':
-                out[pos++] = '\\';
-                out[pos++] = '\\';
-                break;
-            case '\b':
-                out[pos++] = '\\';
-                out[pos++] = 'b';
-                break;
-            case '\f':
-                out[pos++] = '\\';
-                out[pos++] = 'f';
-                break;
-            case '\n':
-                out[pos++] = '\\';
-                out[pos++] = 'n';
-                break;
-            case '\r':
-                out[pos++] = '\\';
-                out[pos++] = 'r';
-                break;
-            case '\t':
-                out[pos++] = '\\';
-                out[pos++] = 't';
-                break;
-            default:
-                if (ch < 0x20) {
-                    static const char* hex = "0123456789abcdef";
-                    out[pos++] = '\\';
-                    out[pos++] = 'u';
-                    out[pos++] = '0';
-                    out[pos++] = '0';
-                    out[pos++] = hex[(ch >> 4) & 0x0F];
-                    out[pos++] = hex[ch & 0x0F];
-                } else {
-                    out[pos++] = (char)ch;
-                }
-                break;
-        }
-    }
-    out[pos++] = '"';
-    out[pos] = '\0';
-    if (out_ptr != NULL) {
-        *out_ptr = out;
-    } else {
-        free(out);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)pos;
-    }
+    size_t total = aic_rt_json_write_string(src, len, NULL);
+    char* out = (char*)malloc(total + 1);
+    (void)aic_rt_json_write_string(src, len, out);
+    out[total] = '\0';
+    aic_rt_write_text_out(out_ptr, out_len, out, total);
 }
 
 static void aic_rt_json_free_entries(AicJsonObjectEntry* entries, size_t count) {
@@ -927,20 +930,7 @@ int64_t aic_rt_json_encode_int(int64_t value, char** out_ptr, int64_t* out_len) 
     if (out_len != NULL) {
         *out_len = 0;
     }
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%" PRId64, value);
-    if (written < 0) {
-        return 7;
-    }
-    char* out = aic_rt_copy_bytes(buf, (size_t)written);
-    if (out_ptr != NULL) {
-        *out_ptr = out;
-    } else {
-        free(out);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)written;
-    }
+    aic_rt_string_i128_to_string(value, 0, out_ptr, out_len);
     return 0;
 }
 
@@ -1543,12 +1533,24 @@ int64_t aic_rt_json_text_float(void* text, double value, int64_t is_single) {
     return 0;
 }
 
-void aic_rt_json_text_string(void* text, const char* ptr, int64_t len) {
+void aic_rt_json_text_string(void* raw, const char* ptr, int64_t len) {
+    AicRtText* text = (AicRtText*)raw;
     size_t n = aic_rt_string_slice_valid(ptr, len) ? (size_t)len : 0;
-    char* quoted = NULL;
-    int64_t quoted_len = 0;
-    aic_rt_json_escape_string(ptr, n, &quoted, &quoted_len);
-    aic_rt_text_add_owned(text, quoted, quoted_len);
+    size_t total = n + 2;
+    if (aic_rt_json_plain_end(ptr, n, 0, 0) < n) {
+        total = aic_rt_json_write_string(ptr, n, NULL);
+    }
+    char* out = aic_rt_text_room(text, (int64_t)total);
+    if (total == n + 2) {
+        out[0] = '"';
+        if (n > 0) {
+            memcpy(out + 1, ptr, n);
+        }
+        out[n + 1] = '"';
+    } else {
+        (void)aic_rt_json_write_string(ptr, n, out);
+    }
+    text->len += (int64_t)total;
 }
 
 /* Adds the text of a `JsonValue`. A program can put any text into one. */
@@ -1600,6 +1602,130 @@ int64_t aic_rt_json_document(
     return 0;
 }
 
+/* The end of the string whose first quote is at `pos`, in a text that was checked before. */
+static AIC_RT_INLINE size_t aic_rt_json_string_end(const char* text, size_t len, size_t pos) {
+    pos = aic_rt_json_plain_end(text, len, pos + 1, 0);
+    while (pos < len && text[pos] != '"') {
+        /* A backslash and the byte after it, which can be a quote. */
+        pos = len - pos > 2 ? aic_rt_json_plain_end(text, len, pos + 2, 0) : len;
+    }
+    return pos < len ? pos + 1 : len;
+}
+
+/* The end of the value at `pos`, in a text that was checked before. */
+static size_t aic_rt_json_value_end(const char* text, size_t len, size_t pos) {
+    if (pos >= len) {
+        return len;
+    }
+    if (text[pos] == '"') {
+        return aic_rt_json_string_end(text, len, pos);
+    }
+    if (text[pos] != '{' && text[pos] != '[') {
+        while (pos < len && text[pos] != ',' && text[pos] != '}' && text[pos] != ']'
+            && !aic_rt_json_is_space(text[pos])) {
+            pos += 1;
+        }
+        return pos;
+    }
+    size_t depth = 0;
+    while (pos < len) {
+        char ch = text[pos];
+        if (ch == '"') {
+            pos = aic_rt_json_string_end(text, len, pos);
+            continue;
+        }
+        pos += 1;
+        /* `[` and `{` differ in this bit only, and so do `]` and `}`. */
+        ch |= 0x20;
+        if (ch == '{') {
+            depth += 1;
+        } else if (ch == '}') {
+            depth -= 1;
+            if (depth == 0) {
+                return pos;
+            }
+        }
+    }
+    return len;
+}
+
+static int64_t aic_rt_json_kind_of(char first) {
+    switch (first) {
+        case '{':
+            return AIC_RT_JSON_KIND_OBJECT;
+        case '[':
+            return AIC_RT_JSON_KIND_ARRAY;
+        case '"':
+            return AIC_RT_JSON_KIND_STRING;
+        case 't':
+        case 'f':
+            return AIC_RT_JSON_KIND_BOOL;
+        case 'n':
+            return AIC_RT_JSON_KIND_NULL;
+        default:
+            return AIC_RT_JSON_KIND_NUMBER;
+    }
+}
+
+/* Finds the values for `names` in one walk over the object, and returns 1. Returns 0 when
+ * a key has an escape sequence or a letter that is not ASCII, when a name occurs twice, or
+ * when two keys are not in `names`: these two can be equal, and that is an error. */
+static int aic_rt_json_fields_in_order(
+    const char* text,
+    size_t len,
+    const AicJsonSlice* names,
+    int64_t count,
+    AicJsonSlice* out_values
+) {
+    int64_t next = 0;
+    int has_unknown = 0;
+    size_t pos = 1;
+    aic_rt_json_skip_ws(text, len, &pos);
+    while (pos < len && text[pos] == '"') {
+        const char* key = text + pos + 1;
+        size_t key_end = aic_rt_json_plain_end(text, len, pos + 1, 1);
+        if (key_end >= len || text[key_end] != '"') {
+            return 0;
+        }
+        size_t key_len = key_end - pos - 1;
+        pos = key_end + 1;
+        aic_rt_json_skip_ws(text, len, &pos);
+        pos += 1;
+        aic_rt_json_skip_ws(text, len, &pos);
+        size_t start = pos;
+        pos = aic_rt_json_value_end(text, len, pos);
+
+        /* Most texts have the order of the type. */
+        int64_t tries = 0;
+        while (tries < count
+            && ((size_t)names[next].len != key_len || memcmp(names[next].ptr, key, key_len) != 0)) {
+            next = next + 1 == count ? 0 : next + 1;
+            tries += 1;
+        }
+        if (tries == count) {
+            if (has_unknown) {
+                return 0;
+            }
+            has_unknown = 1;
+        } else {
+            if (out_values[next].ptr != NULL) {
+                return 0;
+            }
+            out_values[next].ptr = text + start;
+            out_values[next].len = (int64_t)(pos - start);
+            next = next + 1 == count ? 0 : next + 1;
+        }
+
+        aic_rt_json_skip_ws(text, len, &pos);
+        if (pos >= len || text[pos] != ',') {
+            break;
+        }
+        pos += 1;
+        aic_rt_json_skip_ws(text, len, &pos);
+    }
+    return 1;
+}
+
 /* Finds the values for `names` in an object. A name that is not there gets NULL. */
 int64_t aic_rt_json_fields(
     const char* text,
@@ -1615,6 +1741,9 @@ int64_t aic_rt_json_fields(
     if (len <= 0 || text[0] != '{') {
         return AIC_RT_JSON_ERR_INVALID_TYPE;
     }
+    if (aic_rt_json_fields_in_order(text, (size_t)len, names, count, out_values)) {
+        return 0;
+    }
     AicJsonObjectEntry* entries = NULL;
     size_t entry_count = 0;
     int64_t rc = aic_rt_json_collect_object_entries(text, (size_t)len, &entries, &entry_count);
@@ -1624,10 +1753,8 @@ int64_t aic_rt_json_fields(
     for (int64_t i = 0; i < count; ++i) {
         const AicJsonObjectEntry* entry =
             aic_rt_json_find_entry(entries, entry_count, names[i].ptr, (size_t)names[i].len);
-        if (entry != NULL) {
-            out_values[i].ptr = entry->value_ptr;
-            out_values[i].len = (int64_t)entry->value_len;
-        }
+        out_values[i].ptr = entry == NULL ? NULL : entry->value_ptr;
+        out_values[i].len = entry == NULL ? 0 : (int64_t)entry->value_len;
     }
     aic_rt_json_free_entries(entries, entry_count);
     return 0;
@@ -1652,7 +1779,7 @@ static int64_t aic_rt_json_next_start(const char* text, int64_t len, char open, 
     return 0;
 }
 
-static int64_t aic_rt_json_next_value(
+static void aic_rt_json_next_value(
     const char* text,
     int64_t len,
     size_t pos,
@@ -1660,15 +1787,10 @@ static int64_t aic_rt_json_next_value(
     const char** out_ptr,
     int64_t* out_len
 ) {
-    size_t start = pos;
-    int64_t kind = AIC_RT_JSON_KIND_NULL;
-    int64_t rc = aic_rt_json_parse_value(text, (size_t)len, &pos, &kind, 1);
-    if (rc == 0) {
-        *out_ptr = text + start;
-        *out_len = (int64_t)(pos - start);
-        *cursor = (int64_t)pos;
-    }
-    return rc;
+    size_t end = aic_rt_json_value_end(text, (size_t)len, pos);
+    *out_ptr = text + pos;
+    *out_len = (int64_t)(end - pos);
+    *cursor = (int64_t)end;
 }
 
 /* The next item of an array. `cursor` starts as 0. */
@@ -1681,7 +1803,10 @@ int64_t aic_rt_json_next_item(
 ) {
     size_t pos = (size_t)*cursor;
     int64_t rc = aic_rt_json_next_start(text, len, '[', &pos);
-    return rc != 0 ? rc : aic_rt_json_next_value(text, len, pos, cursor, out_ptr, out_len);
+    if (rc == 0) {
+        aic_rt_json_next_value(text, len, pos, cursor, out_ptr, out_len);
+    }
+    return rc;
 }
 
 /* The next entry of an object. The caller owns the key. */
@@ -1711,7 +1836,8 @@ int64_t aic_rt_json_next_entry(
     aic_rt_json_skip_ws(text, (size_t)len, &pos);
     pos += 1;
     aic_rt_json_skip_ws(text, (size_t)len, &pos);
-    return aic_rt_json_next_value(text, len, pos, cursor, out_ptr, out_len);
+    aic_rt_json_next_value(text, len, pos, cursor, out_ptr, out_len);
+    return 0;
 }
 
 int64_t aic_rt_json_read_null(const char* text, int64_t len) {
@@ -1739,8 +1865,16 @@ int64_t aic_rt_json_read_int(
     if (at >= len || text[at] < '0' || text[at] > '9') {
         return AIC_RT_JSON_ERR_INVALID_TYPE;
     }
+    /* 18 digits fit into 64 bits, and a division of 128 bits for each digit is slow. */
+    uint64_t start = 0;
+    for (int64_t end = len - at > 18 ? at + 18 : len; at < end; ++at) {
+        if (text[at] < '0' || text[at] > '9') {
+            return AIC_RT_JSON_ERR_INVALID_NUMBER;
+        }
+        start = start * 10 + (uint64_t)(text[at] - '0');
+    }
     const unsigned __int128 all = ~(unsigned __int128)0;
-    unsigned __int128 size = 0;
+    unsigned __int128 size = start;
     int is_large = 0;
     for (; at < len; ++at) {
         if (text[at] < '0' || text[at] > '9') {
@@ -1781,9 +1915,11 @@ int64_t aic_rt_json_read_char(const char* text, int64_t len, int32_t* out) {
 
 int64_t aic_rt_json_read_float(const char* text, int64_t len, void* out, int64_t bits) {
     double value = 0.0;
-    int64_t rc = aic_rt_json_decode_float(text, len, len, &value);
-    if (rc != 0) {
-        return rc;
+    if (len <= 0 || !aic_rt_float_from_short(text, (size_t)len, &value)) {
+        int64_t rc = aic_rt_json_decode_float(text, len, len, &value);
+        if (rc != 0) {
+            return rc;
+        }
     }
     if (bits == 64) {
         memcpy(out, &value, sizeof(value));
@@ -1817,10 +1953,7 @@ int64_t aic_rt_json_read_string(const char* text, int64_t len, AicString* out) {
 
 /* The parts of a `JsonValue` for this part of the text. */
 void aic_rt_json_read_value(const char* text, int64_t len, AicString* out_raw, int64_t* out_kind) {
-    size_t pos = 0;
-    int64_t kind = AIC_RT_JSON_KIND_NULL;
-    (void)aic_rt_json_parse_value(text, (size_t)len, &pos, &kind, 1);
-    *out_kind = kind;
+    *out_kind = len > 0 ? aic_rt_json_kind_of(text[0]) : AIC_RT_JSON_KIND_NULL;
     out_raw->ptr = aic_rt_copy_bytes(text, (size_t)len);
     out_raw->len = len;
     out_raw->cap = len;
@@ -2657,9 +2790,25 @@ static void aic_rt_print_backtrace(void) {
         return;
     }
     fprintf(stderr, "stack backtrace:\n");
+#ifdef AIC_RT_TRACE_READER
+    AicRtTraceFrame* traced = aic_rt_trace_of(frames, frame_count);
+#endif
     for (int i = 0; i < frame_count; ++i) {
+#ifdef AIC_RT_TRACE_READER
+        if (traced != NULL) {
+            const char* symbol = symbols[i] == NULL ? "<unknown>" : symbols[i];
+            fprintf(stderr, "  %d: %s%s\n", i, symbol, traced[i].name);
+            if (traced[i].path[0] != '\0') {
+                fprintf(stderr, "      at %s\n", traced[i].path);
+            }
+            continue;
+        }
+#endif
         fprintf(stderr, "  %d: %s\n", i, symbols[i] == NULL ? "<unknown>" : symbols[i]);
     }
+#ifdef AIC_RT_TRACE_READER
+    aic_rt_sys_free(traced);
+#endif
     aic_rt_sys_free(symbols);
 #endif
 }
@@ -2723,6 +2872,34 @@ void aic_rt_panic(
     aic_rt_leak_report_disable();
     exit(1);
 }
+
+#ifdef AIC_RT_CHECK_PROOFS
+/* A panic of a build with AIC_CHECK_PROOFS. `source` and `source_line` say where the check
+ * is, also in `std`. When the compiler has proved the place, `proved` is not 0. Then the
+ * fault is in the compiler, and no `catch` can hide it. */
+void aic_rt_checked_panic(
+    const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file,
+    const char* source, int64_t source_line, int64_t proved
+) {
+    if (proved == 0) {
+        aic_rt_panic(ptr, len, cap, line, column, file);
+        return;
+    }
+    if (ptr == NULL || len <= 0) {
+        ptr = "panic without a message";
+        len = (int64_t)strlen(ptr);
+    }
+    aic_rt_file_lock(stderr);
+    fprintf(
+        stderr,
+        "AICore compiler error: a proof is wrong at %s:%" PRId64 ": %.*s\n",
+        source == NULL ? "an unknown place" : source, source_line, (int)len, ptr
+    );
+    aic_rt_file_unlock(stderr);
+    fflush(stderr);
+    abort();
+}
+#endif
 
 /* `catch` of std.panic: runs `body(record)`. Returns 1 when it panicked, else 0.
  * `info` is a `PanicInfo`, which is empty without a panic. */

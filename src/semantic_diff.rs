@@ -19,6 +19,7 @@ use crate::resolver::effective_visibility;
 mod conditions;
 mod members;
 mod ownership;
+pub(crate) mod project;
 mod types;
 
 use members::{Item, ItemKey, Place};
@@ -89,6 +90,9 @@ struct FunctionSemantic {
     modes: Option<Vec<ParameterMode>>,
     shares: Option<Vec<ShareEntry>>,
     place: Place,
+    file: String,
+    /// Where the function starts in the file.
+    start: usize,
 }
 
 /// What the files of a program declare.
@@ -150,7 +154,7 @@ fn collect_declarations_recursive(
         ));
     }
 
-    let Some(program) = program else {
+    let Some(mut program) = program else {
         return Err(anyhow!(
             "failed to build AST for semantic diff from {}",
             canonical.display()
@@ -163,51 +167,11 @@ fn collect_declarations_recursive(
         .map(|module| module.path.join("."))
         .unwrap_or_else(|| "<root>".to_string());
 
-    let values = conditions::allowed_values(&program);
-    declarations.file = machine_paths::canonical_machine_path(&canonical);
-    for item in program.items {
-        match item {
-            ast::Item::Function(function) => {
-                if let Some(name) = ast::decode_internal_const(&function.name) {
-                    let name = name.to_string();
-                    declarations.add_constant(&module, name, &function, Place::Own);
-                    continue;
-                }
-                if let Some(name) = ast::decode_internal_type_alias(&function.name) {
-                    declarations.add_alias(&module, name, &function);
-                    continue;
-                }
-                let key = FunctionKey {
-                    module: module.clone(),
-                    function: function.name.clone(),
-                };
-                let semantic = declarations.function_semantic(&module, &function);
-                declarations.functions.insert(key, semantic);
-            }
-            ast::Item::Effect(effect) => {
-                let visibility = match effect.visibility {
-                    ast::Visibility::Public => "pub",
-                    ast::Visibility::Crate => "pub(crate)",
-                    ast::Visibility::Private => continue,
-                };
-                let key = (module.clone(), effect.name);
-                declarations.effects.insert(key, visibility);
-            }
-            ast::Item::Trait(def) => declarations.add_trait(&module, &def),
-            ast::Item::Impl(def) => declarations.add_impl(&module, &def),
-            ast::Item::Struct(def) => {
-                declarations.add_struct(&module, &def, &values);
-                declarations.add_derives(&module, &def.name, &def.attrs);
-            }
-            ast::Item::Enum(def) => {
-                declarations.add_enum(&module, &def);
-                declarations.add_derives(&module, &def.name, &def.attrs);
-            }
-        }
-    }
+    let imports = std::mem::take(&mut program.imports);
+    declarations.add_file(&canonical, &module, program);
 
     let base_dir = canonical.parent().unwrap_or_else(|| Path::new("."));
-    for import in program.imports {
+    for import in imports {
         if let Some(import_path) = resolve_import_path(base_dir, &import.path) {
             collect_declarations_recursive(&import_path, visited, declarations)?;
         }
@@ -243,12 +207,60 @@ fn resolve_import_path(base_dir: &Path, import_path: &[String]) -> Option<PathBu
 }
 
 impl Declarations {
+    /// Adds what `program` declares, which is the text of `file`.
+    fn add_file(&mut self, file: &Path, module: &str, program: ast::Program) {
+        let values = conditions::allowed_values(&program);
+        self.file = machine_paths::canonical_machine_path(file);
+        for item in program.items {
+            match item {
+                ast::Item::Function(function) => {
+                    if let Some(name) = ast::decode_internal_const(&function.name) {
+                        let name = name.to_string();
+                        self.add_constant(module, name, &function, Place::Own);
+                        continue;
+                    }
+                    if let Some(name) = ast::decode_internal_type_alias(&function.name) {
+                        self.add_alias(module, name, &function);
+                        continue;
+                    }
+                    let key = FunctionKey {
+                        module: module.to_string(),
+                        function: function.name.clone(),
+                    };
+                    let semantic = self.function_semantic(module, &function);
+                    self.functions.insert(key, semantic);
+                }
+                ast::Item::Effect(effect) => {
+                    let visibility = match effect.visibility {
+                        ast::Visibility::Public => "pub",
+                        ast::Visibility::Crate => "pub(crate)",
+                        ast::Visibility::Private => continue,
+                    };
+                    let key = (module.to_string(), effect.name);
+                    self.effects.insert(key, visibility);
+                }
+                ast::Item::Trait(def) => self.add_trait(module, &def),
+                ast::Item::Impl(def) => self.add_impl(module, &def),
+                ast::Item::Struct(def) => {
+                    self.add_struct(module, &def, &values);
+                    self.add_derives(module, &def.name, &def.attrs);
+                }
+                ast::Item::Enum(def) => {
+                    self.add_enum(module, &def);
+                    self.add_derives(module, &def.name, &def.attrs);
+                }
+            }
+        }
+    }
+
     fn function_semantic(&self, module: &str, function: &ast::Function) -> FunctionSemantic {
         let modes = (self.modes).get(&self.file, function.span.start, &function.name);
         FunctionSemantic {
             changes: modes.map(|modes| changes_without_lending(function, modes)),
             modes: modes.cloned(),
             shares: self.shares_of(function),
+            start: function.span.start,
+            file: self.file.clone(),
             ..build_function_semantic(module, function)
         }
     }
@@ -282,6 +294,8 @@ fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSe
         modes: None,
         shares: None,
         place: Place::Own,
+        file: String::new(),
+        start: 0,
     }
 }
 
@@ -633,7 +647,7 @@ fn render_generic_param(param: &ast::GenericParam) -> String {
     ast::type_parameter_text(&param.name, &param.bounds, &param.items, &render_type) + &where_clause
 }
 
-fn render_type(ty: &TypeExpr) -> String {
+pub(crate) fn render_type(ty: &TypeExpr) -> String {
     if let Some((owner, name)) = crate::ast::associated_type(ty) {
         return format!("{}::{name}", render_type(owner));
     }
@@ -667,7 +681,7 @@ fn render_type(ty: &TypeExpr) -> String {
     }
 }
 
-fn render_expr(expr: &Expr) -> String {
+pub(crate) fn render_expr(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Int(value, ..) => value.to_string(),
         ExprKind::Float(value, ..) => render_float_literal(*value),
@@ -855,7 +869,7 @@ fn render_block(block: &ast::Block) -> String {
     }
 }
 
-fn render_stmt(stmt: &Stmt) -> String {
+pub(crate) fn render_stmt(stmt: &Stmt) -> String {
     match stmt {
         Stmt::Let {
             name,
@@ -918,7 +932,7 @@ fn render_stmt(stmt: &Stmt) -> String {
     }
 }
 
-fn render_pattern(pattern: &Pattern) -> String {
+pub(crate) fn render_pattern(pattern: &Pattern) -> String {
     match &pattern.kind {
         PatternKind::Wildcard => "_".to_string(),
         PatternKind::Var(name) => name.clone(),

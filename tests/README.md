@@ -8,6 +8,7 @@ This directory groups the repository's executable checks by stable category rath
 - `golden_tests.rs` - formatting and snapshot stability
 - `diagnostic_catalog_tests.rs` - every `docs/errors/catalog.md` trigger reports its code and every fix is clean
 - `execution_tests.rs` - runtime and backend execution coverage
+- `runtime_functions_tests.rs` - functions of the C runtime against the ones that they replaced, with random input (`tests/runtime/`)
 - `e7_cli_tests.rs` and `suggest_contracts_cli_tests.rs` - CLI contract and workflow coverage
 - `lsp_smoke_tests.rs` - LSP request/response smoke coverage
 - `e8_*` - verification, fuzz, and performance gates

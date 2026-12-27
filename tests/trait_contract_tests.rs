@@ -288,7 +288,9 @@ fn check_and_build_give_the_same_answer() {
         "requires by > 0 ensures result > 0",
         "requires by > 5 { 0 }",
     );
+    // Without `invariant`, `aic check` finds a `Dial` that breaks the clause (`E4027`).
     let right = step("requires by > 0 ensures result > 0", "{ self.at + by }");
+    let right = right.replace("on: Bool }\n", "on: Bool } invariant at >= 0\n");
     for (source, is_right) in [(broken, false), (right, true)] {
         let (dir, entry) = package(&[("main", &source)]);
         let program = dir.path().join("program");

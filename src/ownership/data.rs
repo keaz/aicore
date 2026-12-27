@@ -1423,7 +1423,8 @@ impl<'l> Lowering<'l> {
         }
         let local = self.new_local(&name, ty, LocalKind::Owned);
         if !owns {
-            if !value.owned {
+            // A number is copied, so its name does not stand for a part of the value.
+            if !value.owned && !self.is_untracked(ty) {
                 match key.0 {
                     LET_KEY => {
                         self.borrows.lets.insert(ir::SymbolId(key.1));

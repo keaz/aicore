@@ -17,7 +17,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 9. Need structured symbol-aware edits: use `aic patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `aic fmt` and `aic ir --emit json`.
 11. Need executable artifact: use `aic build` (or `aic run` for compile+execute).
-12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`. Need to know whether a change makes a function copy or allocate more: save two reports, and use `aic diff --ownership` (see [the guide](commands/aic-diff.md#compare-two-ownership-reports)). A patch to a function where speed matters needs both, see [the steps](../agent-recipes/memory-ownership.md#check-the-costs-of-a-patch).
+12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`. Need to know what a whole change does to tests, contracts and callers: use `aic review --base <commit> --json` (see [the guide](commands/aic-review.md)). Need to know whether a refactoring changed what a function returns: use `aic diff --behavior <old> <new> --json` (see [the guide](commands/aic-diff.md#compare-the-results-of-functions)). Need to know whether a change makes a function copy or allocate more: save two reports, and use `aic diff --ownership` (see [the guide](commands/aic-diff.md#compare-two-ownership-reports)). A patch to a function where speed matters needs both, see [the steps](../agent-recipes/memory-ownership.md#check-the-costs-of-a-patch).
 13. Need interactive editor integration: use `aic lsp`.
 
 ## Decision matrix for autonomous loops
@@ -35,6 +35,8 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 | Structured patch planning | `aic patch --preview <patch.json> --json` | `ok: true`, non-empty `applied_edits[]`/`previews[]` | Resolve reported `conflicts[]`, re-run preview; keep request shape aligned with `docs/agent-tooling/patch-authoring.md` |
 | Canonical source shape | `aic fmt <entry> --check` | Exit `0` | Run `aic fmt <entry>`, re-check |
 | Semantic compatibility gate | `aic diff --semantic <old> <new> --fail-on-breaking` | Exit `0`, `summary.breaking == 0` | Inspect `changes[]`, adjust API/contracts/effects |
+| Same results after a refactoring | `aic diff --behavior <old> <new> --json` | No entry with `different`; only `equal` is a proof | Take the arguments in `example` as a test, repair the code and compare again. Test each function with `no_difference` or `not_compared` |
+| Safe to hand over a change | `aic review --base <commit> --json` | `verdict` is `pass` | `incomplete`: read `unknown` first. `findings`: repair each one with `proved`, and decide about those with `review` ([steps](commands/aic-review.md#steps-for-an-agent)) |
 | Build artifact production | `aic build <entry> ...` | Exit `0`, artifact emitted | Re-run `aic check --json`; fix frontend/backend diagnostics |
 | Runtime confirmation | `aic run <entry> ...` | Exit `0` | Use sandbox/profile flags + `aic check --json` for root cause |
 | Memory cost of a change | `aic run --count-memory --count-memory-output <file> <entry>` before and after | `complete: true` in both reports, and the same `build` options | Compare `counts`: a `detach` or a `copy` that is new needs a look with `aic check --report-shares`. The counts are exact, so one run is enough |
@@ -46,10 +48,12 @@ These are the command outputs automation should parse directly:
 
 | Command | Machine-oriented output contract |
 |---|---|
-| `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`) |
+| `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`, and `tried_call` with the arguments that show the error for `E4026` to `E4028`) |
 | `aic check --sarif` | SARIF 2.1.0 JSON document |
 | `aic check --report-shares --json` | Check result JSON with `shares[]`: where a value gets a second owner, what keeps it, and its later use |
+| `aic check --show-panics --json` | Check result JSON with `panics[]`: which functions without effects stop, for which arguments, and which functions did not run |
 | `aic check --report-ownership --json` | What each function can cost (`possible`) and what the compiler does not know (`unknown`); add `--function <name>` for the places and the calls, see [The Ownership Report](ownership-report.md) |
+| `aic check --show-checks --json` | The places that can stop the program, with the condition that the compiler does not prove (`missing`) and what it knows (`known`), see [the reference](../reference/contracts.md#the-places-that-can-stop-a-program) |
 | `aic check --show-holes` | Typed-hole JSON (`holes[]` with line/inferred/context) |
 | `aic validate-call` | Fast-path callable conformance JSON (`resolved`, `suggestions`, `diagnostics`) |
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `modules`: where the type can be written, `diagnostics`) |
@@ -69,6 +73,8 @@ These are the command outputs automation should parse directly:
 | `aic suggest-contracts --json` | Contract suggestion JSON |
 | `aic metrics` / `aic coverage` / `aic bench` | Structured report JSON with optional threshold gating |
 | `aic diff --semantic` | Semantic change JSON (`changes[]`, `summary.breaking`, `summary.non_breaking`) |
+| `aic diff --behavior <old> <new> --json` | Which functions return something else (`functions[]` with `result`, `example`, `contract_changes`, `proof` or `reason`, and `summary`); `ok: false` when a version has errors |
+| `aic review --base <commit> --json` | What a change does to contracts, tests, callers and authority (`verdict`, `checks[]`, and `findings[]`, `unknown[]` and `notes[]` with a `reason`) |
 | `aic diff --ownership --before <report> --after <report> --json` | What each function costs now and did not before (`functions[]` with `verdict`, `begins_in` and `changes[]`, `summary.worse`); exit `2` and `ok: false` when the reports do not fit |
 | `aic contract --json` | CLI compatibility contract JSON |
 | `aic lsp` / `aic daemon` | JSON-RPC 2.0 over stdio |
@@ -122,6 +128,8 @@ Reasoning metadata notes:
 | `aic doc [input] --output <dir>` | API doc generation | Generated docs path |
 | `aic std-compat --check` | Std API compatibility gate | Text/JSON compatibility report |
 | `aic diff --semantic <old> <new>` | Semantic API delta between versions | Deterministic JSON report |
+| `aic diff --behavior <old> <new>` | Changed functions that return something else, with the shortest arguments | Text, or a JSON report with `--json` |
+| `aic review --base <commit>` | The verdict about a change, with its findings and their ids | Text, or a JSON report with `--json` |
 | `aic diff --ownership --before <report> --after <report>` | New copies, allocations and second owners between two saved reports | Text, or a JSON report with `--json` |
 | `aic lsp` | Language-server mode for editors/agents | JSON-RPC over stdio |
 | `aic debug dap [--adapter <path>]` | Debug adapter bridge | DAP process bridge |
@@ -163,6 +171,8 @@ aic check src/main.aic --json
 ```bash
 aic check src/main.aic --json
 aic diff --semantic before/main.aic after/main.aic --fail-on-breaking
+aic diff --behavior before/main.aic after/main.aic --fail-on-difference
+aic review --base main
 aic test . --json
 ```
 
@@ -183,5 +193,7 @@ aic fmt src/main.aic --check
 - [`aic lsp`](commands/aic-lsp.md)
 - [`aic diff --semantic`](commands/aic-diff.md)
 - [`aic diff --ownership`](commands/aic-diff.md#compare-two-ownership-reports)
+- [`aic diff --behavior`](commands/aic-diff.md#compare-the-results-of-functions)
+- [`aic review`](commands/aic-review.md)
 - [`aic fmt`](commands/aic-fmt.md)
 - [`aic check --report-ownership`](ownership-report.md)

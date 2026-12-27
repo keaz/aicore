@@ -1,0 +1,3 @@
+[package]
+name = "parcels"
+main = "src/main.aic"

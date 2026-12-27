@@ -587,7 +587,7 @@ AICore is not production-ready yet. The [change log](CHANGELOG.md) names the ver
 | Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` writes tests that call a function at the edges of its contracts and assert its `ensures` clauses ([rules](docs/cli-contract.md#aic-testgen-output-modes)). | – |
 | Testing | Works | `aic test`, `#[test]`, `#[property]` with values of all types and shrinking, `std.testing` assertions with structured failure reports. | – |
 | Packages | Works | Packages from folders and from git repositories (`{ git = "...", tag = "v0.1.0" }`), lockfile with commits and checksums, offline cache, workspaces ([package workflow](docs/package-workflow.md)). | – |
-| Editor support | Works | LSP server: diagnostics, completion, hover, definition, rename, code actions, symbols, inlay hints, call hierarchy, format ([editors](docs/ide-integration.md)). "Find all references" and help for arguments are missing. | [#572](https://github.com/keaz/aicore/issues/572) |
+| Editor support | Works | LSP server: diagnostics, completion, hover, definition, references, rename, help for arguments, code actions, symbols, inlay hints, call hierarchy, format ([editors](docs/ide-integration.md)). | – |
 | Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. Windows is not supported at the moment ([systems](docs/release/lts-policy.md#supported-systems)). | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
 | Release | Partial | The [releases](https://github.com/keaz/aicore/releases) have programs for Linux on x64 and macOS on Apple silicon, with checksums, attestations that everybody can check ([page for users](docs/release/verify-download.md)), an SBOM and a reproducibility manifest. Nothing is published before the first tag. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
 | Self-host compiler (`compiler/aic`) | Demonstrator, frozen | Not for programs: it cannot build one that prints ([what it can do](docs/selfhost/README.md#what-it-can-and-cannot-do)). The Rust compiler builds everything. A port of the Rust compiler starts after version 1.0 ([decision](docs/selfhost/port-decision.md)). | – |
@@ -683,6 +683,7 @@ aic setup [--std-root <p>]  # Install std into global toolchain location
 aic check <file> [--json]   # Type/effect check with structured diagnostics
 aic check <file> --solver   # Prove contracts with z3
 aic check <file> --report-ownership # Report what each function can cost
+aic check <file> --show-checks # List the places that can stop the program
 aic check <file> --report-shares # List where a value gets a second owner
 aic fmt <file>              # Deterministic formatting from IR; keeps comments
 aic build <file> -o <out>   # Compile to native binary via LLVM
@@ -701,6 +702,8 @@ aic pkg <publish|search|install> ...  # Package management
 aic std-compat --check      # Std library compatibility/deprecation lint
 aic verify-intrinsics       # Verify intrinsic bindings
 aic diff --semantic <old> <new> # Semantic API/change diff in JSON
+aic diff --behavior <old> <new> # Which functions return something else, with the arguments
+aic review --base <commit>  # What a change does to contracts, tests and callers, with a verdict
 aic contract --json         # Emit CLI contract for tool negotiation
 aic run <file> --sandbox <none|ci|strict>  # Sandboxed execution
 aic check <file> --sarif    # SARIF diagnostics export

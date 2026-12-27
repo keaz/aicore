@@ -56,9 +56,123 @@
       "items": {
         "$ref": "#/$defs/share"
       }
+    },
+    "panics": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "What the runs of the functions without effects have shown. Only for `aic check --show-panics --json`; null when the program has errors that have nothing to do with a run.",
+      "items": {
+        "$ref": "#/$defs/panic_trial"
+      }
     }
   },
   "$defs": {
+    "tried_call": {
+      "type": "object",
+      "description": "A call that `aic check` ran, and what it did.",
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "arguments"
+      ],
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string",
+                "description": "The value as the program writes it. A value of more than 200 characters ends with `..`."
+              }
+            }
+          }
+        },
+        "result": {
+          "type": "string",
+          "description": "What the function returns, when it returns."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the call fails."
+        }
+      }
+    },
+    "panic_trial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "file",
+        "start",
+        "end",
+        "line",
+        "result",
+        "calls",
+        "failed"
+      ],
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "always_stops",
+            "breaks_ensures",
+            "can_stop",
+            "none_stops",
+            "not_tried"
+          ],
+          "description": "`always_stops` and `breaks_ensures` are errors too. `none_stops` is no proof: another call can stop."
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tried calls that `requires` allows."
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of them stop the program or break a contract."
+        },
+        "example": {
+          "$ref": "#/$defs/tried_call"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the function did not run."
+        }
+      }
+    },
     "diagnostic": {
       "type": "object",
       "additionalProperties": false,
@@ -189,6 +303,9 @@
               }
             }
           }
+        },
+        "tried_call": {
+          "$ref": "#/$defs/tried_call"
         },
         "reasoning": {
           "$ref": "#/$defs/diagnostic_reasoning"

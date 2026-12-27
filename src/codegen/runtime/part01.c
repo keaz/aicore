@@ -2958,16 +2958,43 @@ void* aic_rt_box_alloc(int64_t size, const AicRtBoxOps* ops) {
     return ptr;
 }
 
+/* Few releases go so deep that they need the list. */
+static AIC_RT_COLD void aic_rt_release_drain_rest(void) {
+    aic_rt_release_drain();
+}
+
+/* Ends a block with one owner. The program cannot see when its contents end: they have no
+ * `drop` method and no handle. So nothing in them panics, and nothing has to wait for
+ * other work. Only the limit for the depth stays. Returns 0 when the limit is reached. */
+static AIC_RT_INLINE int aic_rt_box_end(void* ptr, void (*release)(void*)) {
+    if (release != NULL) {
+        if (aic_rt_releases.depth >= AIC_RT_RELEASE_DEPTH) {
+            return 0;
+        }
+        aic_rt_releases.depth += 1;
+        release(ptr);
+        if (aic_rt_releases.depth == 1 && aic_rt_releases.items != NULL) {
+            aic_rt_release_drain_rest();
+        }
+        aic_rt_releases.depth -= 1;
+    }
+    (void)aic_rt_block_count_down(aic_rt_block_of(ptr), 1);
+    free(ptr);
+    return 1;
+}
+
 void aic_rt_box_release(void* ptr) {
     if (ptr == NULL) {
         return;
     }
-    const AicRtBoxOps* ops = aic_rt_block_checked(ptr, "release")->meta.ops;
-    if (ops == NULL) {
-        aic_rt_block_drop_reference(ptr, NULL, NULL, 0, 0);
+    AicRtBlock* block = aic_rt_block_checked(ptr, "release");
+    const AicRtBoxOps* ops = block->meta.ops;
+    void (*release)(void*) = ops == NULL ? NULL : ops->release;
+    int ordered = ops != NULL && ops->ordered != 0;
+    if (!ordered && aic_rt_block_count(block) == 1 && aic_rt_box_end(ptr, release)) {
         return;
     }
-    aic_rt_block_drop_reference(ptr, (AicRtReleaseFn)ops->release, NULL, 0, ops->ordered != 0);
+    aic_rt_block_drop_reference(ptr, (AicRtReleaseFn)release, NULL, 0, ordered);
 }
 
 /*
@@ -4044,15 +4071,75 @@ static void aic_rt_mock_write_stderr(const char* ptr, size_t len) {
         (void)pthread_mutex_unlock(&aic_rt_mock_lock);
     }
 }
-void aic_rt_print_int(int64_t x) {
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%" PRId64 "\n", x);
-    if (written <= 0) {
-        return;
+
+/* The sign and 39 digits of the longest `Int128`, and one byte more. */
+#define AIC_RT_INT_TEXT_MAX 41
+
+static const char aic_rt_two_digits[201] =
+    "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+    "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+/* Writes the digits of `value` in front of `end` and returns the first one. */
+static char* aic_rt_u64_digits(uint64_t value, char* end) {
+    while (value >= 100) {
+        uint64_t rest = value / 100;
+        end -= 2;
+        memcpy(end, aic_rt_two_digits + 2 * (value - rest * 100), 2);
+        value = rest;
     }
-    aic_rt_mock_write_stdout(buf, (size_t)written);
+    if (value >= 10) {
+        end -= 2;
+        memcpy(end, aic_rt_two_digits + 2 * value, 2);
+    } else {
+        *--end = (char)('0' + value);
+    }
+    return end;
+}
+
+/* Writes the text of an integer in front of `end` and returns its start. The text has
+ * less than AIC_RT_INT_TEXT_MAX bytes. */
+static char* aic_rt_i64_text(int64_t value, char* end) {
+    end = aic_rt_u64_digits(value < 0 ? -(uint64_t)value : (uint64_t)value, end);
+    if (value < 0) {
+        *--end = '-';
+    }
+    return end;
+}
+
+/* The same for an integer of any size. */
+static char* aic_rt_int_text(__int128 value, int is_unsigned, char* end) {
+    if (value >= 0 && value <= INT64_MAX) {
+        return aic_rt_u64_digits((uint64_t)value, end);
+    }
+    int is_negative = !is_unsigned && value < 0;
+    unsigned __int128 rest = is_negative ? -(unsigned __int128)value : (unsigned __int128)value;
+    /* A division of 128 bits is slow, so it takes 19 digits at once. */
+    const uint64_t part = UINT64_C(10000000000000000000);
+    while (rest > UINT64_MAX) {
+        char* first = end - 19;
+        end = aic_rt_u64_digits((uint64_t)(rest % part), end);
+        while (end > first) {
+            *--end = '0';
+        }
+        rest /= part;
+    }
+    end = aic_rt_u64_digits((uint64_t)rest, end);
+    if (is_negative) {
+        *--end = '-';
+    }
+    return end;
+}
+
+void aic_rt_print_int(int64_t x) {
+    char buf[AIC_RT_INT_TEXT_MAX];
+    char* end = buf + sizeof(buf);
+    *--end = '\n';
+    char* text = aic_rt_i64_text(x, end);
+    size_t len = (size_t)(end - text) + 1;
+    aic_rt_mock_write_stdout(text, len);
     if (!aic_rt_mock_no_real_io()) {
-        fwrite(buf, 1, (size_t)written, stdout);
+        fwrite(text, 1, len, stdout);
     }
 }
 
@@ -4158,12 +4245,38 @@ static size_t aic_rt_float_text(double value, int is_single, char out[AIC_RT_FLO
         memcpy(out + len, "inf", 4);
         return len + 3;
     }
+    uint64_t whole = 0;
+    uint64_t thousandths = 0;
+    int is_short = 0;
     /* All digits of a whole number count as long as the ones next to it are
      * not further away than 1. */
     if (value <= (is_single ? 16777216.0 : 9007199254740992.0) && value == floor(value)) {
-        int written = snprintf(
-            out + len, AIC_RT_FLOAT_TEXT_MAX - len, "%" PRId64 ".0", (int64_t)value);
-        return len + (size_t)written;
+        whole = (uint64_t)value;
+        is_short = 1;
+    } else if (!is_single && value >= 0.001 && value < 1e12) {
+        /* A number with at most three decimals has at most 15 digits here. No other text
+         * with so few digits reads back as the same number, so this is the shortest one. */
+        uint64_t all = (uint64_t)(value * 1000.0);
+        if ((double)all / 1000.0 == value) {
+            whole = all / 1000;
+            thousandths = all % 1000;
+            is_short = 1;
+        }
+    }
+    if (is_short) {
+        char before[AIC_RT_INT_TEXT_MAX];
+        char* end = before + sizeof(before);
+        char* start = aic_rt_u64_digits(whole, end);
+        memcpy(out + len, start, (size_t)(end - start));
+        len += (size_t)(end - start);
+        out[len++] = '.';
+        out[len++] = (char)('0' + thousandths / 100);
+        if (thousandths % 100 != 0) {
+            memcpy(out + len, aic_rt_two_digits + 2 * (thousandths % 100), 2);
+            len += thousandths % 10 != 0 ? 2 : 1;
+        }
+        out[len] = '\0';
+        return len;
     }
     char digits[AIC_RT_FLOAT_TEXT_MAX];
     int exponent = aic_rt_float_shortest(value, is_single, digits);
@@ -4512,14 +4625,13 @@ void aic_rt_eprint_str(const char* ptr, int64_t len, int64_t cap) {
 }
 
 void aic_rt_eprint_int(int64_t x) {
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%" PRId64, x);
-    if (written <= 0) {
-        return;
-    }
-    aic_rt_mock_write_stderr(buf, (size_t)written);
+    char buf[AIC_RT_INT_TEXT_MAX];
+    char* end = buf + sizeof(buf);
+    char* text = aic_rt_i64_text(x, end);
+    size_t len = (size_t)(end - text);
+    aic_rt_mock_write_stderr(text, len);
     if (!aic_rt_mock_no_real_io()) {
-        fwrite(buf, 1, (size_t)written, stderr);
+        fwrite(text, 1, len, stderr);
     }
 }
 
@@ -4559,14 +4671,14 @@ void aic_rt_test_report(const char* ptr, int64_t len, int64_t cap) {
 }
 
 void aic_rt_println_int(int64_t x) {
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%" PRId64 "\n", x);
-    if (written <= 0) {
-        return;
-    }
-    aic_rt_mock_write_stdout(buf, (size_t)written);
+    char buf[AIC_RT_INT_TEXT_MAX];
+    char* end = buf + sizeof(buf);
+    *--end = '\n';
+    char* text = aic_rt_i64_text(x, end);
+    size_t len = (size_t)(end - text) + 1;
+    aic_rt_mock_write_stdout(text, len);
     if (!aic_rt_mock_no_real_io()) {
-        fwrite(buf, 1, (size_t)written, stdout);
+        fwrite(text, 1, len, stdout);
     }
 }
 

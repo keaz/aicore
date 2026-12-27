@@ -29,7 +29,7 @@ fn read[T](text: String, marker: Option[T]) -> Result[T, JsonError] {
 
 fn is_refused[T](text: String, marker: Option[T]) -> Bool {
     match read(text, marker) {
-        Err(InvalidInput) => true,
+        Err(InvalidInput(_)) => true,
         _ => false,
     }
 }

@@ -606,8 +606,16 @@ impl<'a> Generator<'a> {
             return ty;
         }
         match &mut ty {
-            LType::Struct(layout) => layout.drop_flag = true,
-            LType::Enum(layout) => layout.drop_flag = true,
+            LType::Struct(layout) => {
+                let layout = Rc::make_mut(layout);
+                layout.drop_flag = true;
+                layout.llvm = Default::default();
+            }
+            LType::Enum(layout) => {
+                let layout = Rc::make_mut(layout);
+                layout.drop_flag = true;
+                layout.llvm = Default::default();
+            }
             _ => {}
         }
         ty
@@ -3005,6 +3013,7 @@ impl<'a> Generator<'a> {
                 indirect: true,
             },
         );
+        self.note_variable(name, None, fctx);
     }
 
     /// Opens a scope for code that runs conditionally or repeatedly.

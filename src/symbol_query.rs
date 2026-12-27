@@ -16,6 +16,7 @@ use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::span::Span;
+use crate::unstable;
 
 const SCHEMA_VERSION: &str = "1.0";
 /// The version of a query for the costs of the functions.
@@ -812,7 +813,8 @@ fn struct_symbol_record(
     SymbolRecord {
         name: strukt.name.clone(),
         kind: SymbolKind::Struct,
-        signature: render_struct_signature(strukt, invariant.as_deref()),
+        signature: unstable::written_before_signature(&strukt.attrs)
+            + &render_struct_signature(strukt, invariant.as_deref()),
         module: module.clone(),
         location: location_for_span(file, source, strukt.span),
         effects: Vec::new(),
@@ -846,7 +848,7 @@ fn enum_symbol_record(
     SymbolRecord {
         name: enm.name.clone(),
         kind: SymbolKind::Enum,
-        signature: render_enum_signature(enm),
+        signature: unstable::written_before_signature(&enm.attrs) + &render_enum_signature(enm),
         module: module.clone(),
         location: location_for_span(file, source, enm.span),
         effects: Vec::new(),
@@ -903,7 +905,8 @@ fn trait_symbol_record(
     SymbolRecord {
         name: trait_def.name.clone(),
         kind: SymbolKind::Trait,
-        signature: render_trait_signature(trait_def),
+        signature: unstable::written_before_signature(&trait_def.attrs)
+            + &render_trait_signature(trait_def),
         module: module.clone(),
         location: location_for_span(file, source, trait_def.span),
         effects: Vec::new(),
@@ -1112,14 +1115,15 @@ fn render_function_signature(
     requires: Option<&str>,
     ensures: Option<&str>,
 ) -> String {
+    let mark = unstable::written_before_signature(&function.attrs);
     let ty = render_type_expr(&function.ret_type);
     if let Some(name) = ast::decode_internal_type_alias(&function.name) {
         let generics = render_generic_params(&function.generics);
-        return format!("type {name}{generics} = {ty}");
+        return format!("{mark}type {name}{generics} = {ty}");
     }
     let constant = ast::decode_internal_const(&function.name);
     if constant.is_some() || function.is_const {
-        return format!("const {}: {ty}", constant.unwrap_or(&function.name));
+        return format!("{mark}const {}: {ty}", constant.unwrap_or(&function.name));
     }
     let params = function
         .params
@@ -1135,7 +1139,7 @@ fn render_function_signature(
         .join(", ");
 
     let mut signature = format!(
-        "{}fn {}{}({params}) -> {}",
+        "{mark}{}fn {}{}({params}) -> {}",
         cost::contracts::written_before_signature(&function.attrs),
         function.name,
         ast::function_generics_text(

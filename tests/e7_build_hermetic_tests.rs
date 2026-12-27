@@ -232,6 +232,34 @@ fn build_wasm_target_emits_wasm_magic_and_manifest_target() {
     assert_eq!(manifest["output_path"].as_str(), Some("hermetic_demo.wasm"));
 }
 
+/// `min` and `max` are instructions, so a host needs no functions for them.
+#[test]
+fn build_wasm_math_program_needs_no_imports() {
+    let dir = tempdir().expect("temp dir");
+    let source = r#"import std.math;
+
+fn shorter(a: Float, b: Float) -> Float {
+    math.max_float(math.min_float(a, b), 1.0)
+}
+
+fn main() -> Int {
+    let size = if shorter(4.0, 3.0) == 3.0 { 3 } else { 0 };
+    math.max(math.min(size, 7), 1)
+}
+"#;
+    fs::write(dir.path().join("math_demo.aic"), source).expect("write source");
+    let args = ["build", "math_demo.aic", "--target", "wasm32"];
+    let run = run_aic_in_dir(dir.path(), &args);
+    if !assert_wasm_build_succeeded_or_skip(&run) {
+        return;
+    }
+    let bytes = fs::read(dir.path().join("math_demo.wasm")).expect("read wasm output");
+    let text = String::from_utf8_lossy(&bytes);
+    for name in ["aic_rt_", "fmin", "fmax"] {
+        assert!(!text.contains(name), "{name} in the program");
+    }
+}
+
 #[test]
 fn build_wasm_io_program_binds_runtime_calls_as_imports() {
     let dir = tempdir().expect("temp dir");

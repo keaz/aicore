@@ -37,9 +37,11 @@ PANICKING = {
     "examples/e4/contracts_all_returns.aic",
     "examples/e4/non_empty_string_ctor.aic",
     "examples/e5/panic_line_map.aic",
+    "examples/ops/stack_trace/src/main.aic",
     "examples/verify/contract_not_a_number.aic",
     "examples/verify/method_contract_violation.aic",
     "examples/verify/quantifier_violation.aic",
+    "examples/verify/tried_calls_invalid.aic",
 }
 
 # Other programs that do not run to their end.
@@ -58,7 +60,10 @@ T = TypeVar("T")
 R = TypeVar("R")
 
 # The compiled runtime, for all programs that this gate builds.
-runtime_cache = tempfile.TemporaryDirectory(prefix="aic-runtime.")
+cache_folder = tempfile.TemporaryDirectory(prefix="aic-build-cache.")
+# All programs of a gate link one object of the C runtime. Most programs are built once, so
+# their objects do not have to stay long.
+BUILD_CACHE = {"AIC_BUILD_CACHE": cache_folder.name, "AIC_BUILD_CACHE_MB": "100"}
 
 # The compiler that this gate runs, see `compiler`.
 compiler_copy = tempfile.TemporaryDirectory(prefix="aic-compiler.")
@@ -82,9 +87,16 @@ def find_programs() -> list[str]:
     ]
 
 
+# `aic check` finds these errors when it runs functions, which a build does not do. E4003
+# is a note.
+NOT_IN_A_BUILD = {"E4003", "E4026", "E4027", "E4028"}
+
+
 def read_check_failures() -> set[str]:
+    """The examples that do not build. The others that fail `aic check` still run."""
     lines = CHECK_FAILURES.read_text(encoding="utf-8").splitlines()
-    return {line.split()[0] for line in lines if line.strip() and not line.startswith("#")}
+    entries = [line.split() for line in lines if line.strip() and not line.startswith("#")]
+    return {entry[0] for entry in entries if set(entry[1].split(",")) - NOT_IN_A_BUILD}
 
 
 def missing_files(gate: str, *lists: Iterable[str]) -> list[str]:
@@ -185,11 +197,8 @@ def run_aic(
         cwd=ROOT,
         env=dict(
             os.environ,
-            **(env or {}),
             TMPDIR=str(scratch),
-            AIC_CLANG=str(ROOT / "scripts/ci/clang-with-cached-runtime.sh"),
-            AIC_REAL_CLANG=os.environ.get("AIC_CLANG") or "clang",
-            AIC_RUNTIME_CACHE=runtime_cache.name,
+            **{**BUILD_CACHE, **(env or {})},
         ),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

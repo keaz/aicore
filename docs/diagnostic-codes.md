@@ -127,6 +127,10 @@ Recent core-language additions:
 - `E1308`: a loop label that an enclosing loop already uses.
 - `E1309`: a range pattern that matches no value (`5..=1`, `3..3`).
 - `E1310` (parser): a malformed range pattern or range expression (`..5` in a pattern, `..=` without an end, mixed int/char bounds, float bounds).
+- `E1393` (warning): a new variable in a pattern has the name of a constant (`limit => ..` next to `const limit`).
+- `E1394`: a constant that cannot be the pattern: another type than the matched value, a float or a value with parts, a value that depends on a type parameter, or an unknown name at the end of a range.
+- `E1395`: two fields have one name in written data, because of `#[name("..")]`.
+- `E1396`: `#[name(..)]` does not have exactly one text, or it is there twice.
 - `E1311`: a range used as a value without both bounds (`2..`), or with bounds that are not integers or chars, as a value or in a `for` loop head (`for x in 0.5..2.5`).
 - Tuple and unit structs reuse existing codes: `E1213` (wrong number of values in `Meters(..)`, or `Origin()`), `E1242` (wrong number of sub-patterns), `E1226` (field type mismatch).
 - `E1312`: explicit type arguments (`f::[T](..)`) that do not fit the callee: wrong count, a non-generic callee, a trait-bound or built-in method, an empty list, or no call arguments after them.
@@ -167,7 +171,7 @@ Recent core-language additions:
 - `E1373`: `#[no_share]` on something that is not a function or method with a body (a type, constant, field, parameter, `extern` or `intrinsic` declaration, trait method signature), or with arguments.
 - `E1374`: the `drop` method of a `Drop` implementation is called (`x.drop()`, `Type::drop(x)`, on a field, an element, a `dyn` value or a type parameter) or used as a function value. The owner of the value runs `drop`, so it would run twice (see [Memory](reference/memory.md#calling-drop)). A method named `drop` of another trait or of an inherent `impl` is not affected, but `fn drop(self) -> ()` of an inherent `impl` gets the warning `E1342`.
 - `E1375`: `Drop` is implemented for a type that is neither a struct or enum of the program nor a resource handle such as `Map` (see [Memory](reference/memory.md#ownership-of-resource-handles)). `drop` would not run for it, or it would change every use of a type that `std` declares.
-- `E1376`: an attribute that would do nothing: an unknown name, or `#[test]`, `#[should_panic]` or `#[property]` at a place or with arguments that `aic test` does not know. `aic test` reports it as a failed case, because a test that never runs looks like a test that passes.
+- `E1376`: an attribute that would do nothing: an unknown name, or `#[test]`, `#[should_panic]` or `#[property]` at a place or with arguments that `aic test` does not know. `aic test` reports it as a failed case, because a test that never runs looks like a test that passes. `#[unstable]` outside `std` has this code too.
 - `E1377`: a struct literal without parentheses before a block, as in `for tag in User { tags: [1] }.tags { .. }`. The fix adds the parentheses.
 - `E1378`: a function changes a `Map` or `Set` of its caller, and its signature does not say so (see [Memory](reference/memory.md#changes-of-a-map-or-set-of-the-caller)). One error for each parameter, at the first change; after several calls it names the last function too. The help shows the two forms: a `RefMut` (`&mut self` for a method), or the changed value as the result. The fix lends the value; `aic diag apply-fixes` leaves it to you, and `aic migrate` applies it.
 - `E1379`: a function, method or `extern` declaration has the effect `change` in its `effects` clause. Only the type of a function value has it (see [Effects](reference/effects.md#the-effect-change)).
@@ -251,6 +255,9 @@ Recent core-language additions:
 - `E2132`: the program needs two versions of one package. The error names both, and the way to each.
 - `E2133`: a tag of a git repository points to another commit than `aic.lock`. The error names both commits.
 - `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `aic.toml`, or a submodule.
+- `E2135`: the package is written in a language that this `aic` does not know (`language = 2` in `[package]`).
+- `E2136`: warning, from version 1.0 of `aic`: `aic.toml` has no `language`. The fix adds the line.
+- `E2137`: warning: a name in `unstable = [..]` of `[package]` is no unstable part of `std`; it does nothing.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.
@@ -263,6 +270,7 @@ Recent core-language additions:
 - `E4018` (warning): a `requires`, `ensures` or `invariant` clause, or the condition of a refinement type, that no value breaks, so it says nothing. `ensures result >= 0 || result < 0` is one. It is not a proof about the function, so it does not get `E4005`.
 - `E4019` (warning): a `#[test]` or `#[property]` function that checks nothing: no assertion, no contract, no `panic` and no returned `Result`, also not in the functions that it calls.
 - `E4020` (warning): an assertion that is always true: about constants only (`assert(true)`), a comparison of a value with itself (`assert_eq(x, x)`), or one that is true for each value of its type. Not in an arm of a `match` or a branch of an `if` when another one can fail.
+- `E4026`: a function without parameters and without effects that always stops the program. `E4027`: a function whose result breaks its own `ensures` clause, with the arguments and the result. `E4028`: a function that stops for each argument that `aic check` tried. `aic check` and `aic diag` run the functions for these errors; `aic build` does not (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)).
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.
 - `E5022`: backend lowering failure for incompatible function `Result` return layout.
 - `E5023`: backstop for a const initializer the backend could not evaluate; the checker reports cycles (`E1316`), missing initializers (`E1288`), unsupported forms (`E1287`) and operand failures (`E1317`) first.
@@ -287,6 +295,7 @@ Recent core-language additions:
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
 - `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`). Also for an `Ok(..)` or `Err(..)` that nothing uses, as in a branch of a `match` statement.
+- `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `aic.toml`. For packages with `language`, and from version 1.0 of `aic` for all programs.
 
 ## Check/build parity
 
@@ -369,7 +378,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1307` | `break`/`continue` label names no enclosing loop. | Label a surrounding loop or remove the label. |
 | `E1308` | Loop label already used by an enclosing loop. | Give the inner loop a different label. |
 | `E1309` | Range pattern matches no value. | Write the lower bound first; `a..b` excludes `b`. |
-| `E1310` | Malformed range pattern or range expression. | Use `lo..=hi`, `lo..hi`, `lo..` or `..=hi` with integer or char bounds. |
+| `E1310` | Malformed range pattern or range expression. | Use `lo..=hi`, `lo..hi`, `lo..` or `..=hi` with integer or char bounds, or constants of these types. |
 | `E1311` | Open range used as a value, or range bounds that are not integers or chars (also in a `for` loop head). | Give both bounds (`a..b`); use open ranges only as slice indexes; count integers or chars. |
 | `E1312` | Explicit type arguments do not fit the callee. | Give one type per generic parameter, in order, directly before the call's arguments. |
 | `E1305` | Lossy or non-numeric `as`, or an unavailable conversion method. | Use `checked_to_*` (Option), `saturating_to_*` or `wrapping_to_*` for integers, `to_f32` / `to_f64` for floats. |
@@ -438,12 +447,17 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1384` | A value can get or lose an owner in a `#[no_rc]` function. | Let the caller keep the value and only read it, or move it on. Remove `#[no_rc]` when a value has to end here. |
 | `E1385` | A promise about costs is not proven. | Do the work that the compiler does not see outside of the function: a C function, a file, a function value from other code. For the warning, call the function in a `#[test]`. |
 | `E1386` | A promise about costs is in a wrong place, has arguments, or is there twice. | Write it once before a function or method with a body: `#[no_alloc]`. |
+| `E1393` | A new variable in a pattern has the name of a constant (warning). | Compare in a guard, `value if value == limit`, or write the name of the constant with capital letters. |
+| `E1394` | A constant cannot be the pattern. | Use a constant of the type of the matched value, or compare in a guard: `value if value == LIMIT`. |
+| `E1395` | Two fields have one name in written data. | Give one of them another name with `#[name("..")]`. |
+| `E1396` | `#[name(..)]` has wrong arguments, or it is there twice. | Write one text: `#[name("userId")]`. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
 | `E6006` | Nothing reads or assigns a variable, a parameter or a name in a pattern. | Prefix with `_` to mark intentional non-use, or remove the binding. |
 | `E6007` | Historical compatibility code for the retired Windows net/TLS build guard. Current builds should not emit it after Windows parity landed. | If it appears, you are likely using stale tooling or stale generated artifacts; rebuild with the current compiler/runtime. |
 | `E6008` | The result of a call that does nothing else is not used. | Keep the new value (`v = vec.push(v, x);`), or write `let _ = f(x);`. |
 | `E6009` | A statement ignores a `Result`. | Return the error with `?`, handle it with `match`, or write `let _ = f(x);` to ignore it on purpose. |
+| `E6010` | A part of `std` that can change in each version. | Use another function, or add the name to `unstable = [..]` in `[package]`. The help has the line. |
 
 ## Change policy
 

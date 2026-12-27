@@ -1653,18 +1653,24 @@ pub struct StructPatternField {
 }
 
 /// A bound of a range pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RangeBound {
     Int(IntPatternValue),
     Char(char),
+    /// The name or the path of a constant. The checker puts its value here.
+    Const {
+        name: String,
+        span: Span,
+    },
 }
 
 impl RangeBound {
-    /// Source form: `-3`, `'a'`.
+    /// Source form: `-3`, `'a'`, `LIMIT`.
     pub fn render(&self) -> String {
         match self {
             RangeBound::Int(value) => value.to_string(),
             RangeBound::Char(value) => format!("{value:?}"),
+            RangeBound::Const { name, .. } => name.clone(),
         }
     }
 }

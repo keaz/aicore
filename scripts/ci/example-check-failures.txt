@@ -24,6 +24,7 @@ examples/core/char_and_byte_ranges_invalid.aic E1228,E1311 # shows `for` ranges 
 examples/core/closure_capture_mutation_invalid.aic E1289 # shows the closure capture mutation error
 examples/core/const_evaluation_invalid.aic E1317 # shows const evaluation errors
 examples/core/constant_overflow_invalid.aic E1320 # shows literal arithmetic that always overflows
+examples/core/constant_patterns_invalid.aic E1245,E1251,E1290,E1309,E1394 # shows constants that are no pattern for the value
 examples/core/core_traits_invalid.aic E1204,E1228,E1291,E1355,E1356,E1357 # shows uses of types without the core trait that an operation needs
 examples/core/cost_promises_invalid.aic E1383,E1384 # shows places that copy or change a count of owners in functions marked `#[no_copy]` and `#[no_rc]`
 examples/core/derive_invalid.aic E1351,E1359,E1360 # shows `#[derive(..)]` for types that cannot have the trait by their parts
@@ -77,6 +78,7 @@ examples/core/user_effects/main_invalid.aic E2001,E2003,E2009,E2022,E2023,E2102 
 examples/data/generic_map_keys_invalid.aic E1361,E1362 # shows types that cannot be keys or values of a map
 examples/data/json_derive_invalid.aic E1228,E1359,E1360 # shows `#[derive(Serialize, Deserialize)]` for types whose parts give no JSON form
 examples/test/derived_generators_invalid.aic E1258,E1359,E1360,E4003 # shows `#[derive(Arbitrary)]` for types whose values a test cannot make by their parts
+examples/data/json_field_names_invalid.aic E1376,E1395,E1396 # shows wrong names of fields in written data
 examples/data/json_handles_invalid.aic E1319 # shows a `FileHandle` and a `Map` with numbers as keys that would go through JSON
 examples/e2/cycle_a.aic E2103 # import cycle demonstration (with cycle_b.aic)
 examples/e2/cycle_b.aic E2103 # import cycle demonstration (with cycle_a.aic)
@@ -93,6 +95,7 @@ examples/io/scoped_directory_invalid.aic E1202,E1228,E2009,E2102 # shows uses of
 examples/io/socket_moved_invalid.aic E1277 # shows uses of a socket after a call and after a task took it
 examples/pkg/git_dependency/app/src/main.aic E2106 # needs its git repository; `examples.sh` makes one and checks it there
 examples/pkg/invalid_manifest/src/main.aic E2128 # a dependency with a branch of a git repository in `aic.toml`
+examples/pkg/newer_language/src/main.aic E2135 # `language = 999` in `aic.toml`
 examples/verify/capability_missing_invalid.aic E2009 # shows a missing capability
 examples/verify/checked_calls_invalid.aic E4003,E4006 # shows calls that always break a `requires` clause
 examples/verify/file_protocol_invalid.aic E1277 # shows a file handle protocol violation
@@ -101,6 +104,11 @@ examples/verify/generic_channel_protocol_invalid.aic E1277 # shows a channel pro
 examples/verify/net_proc_protocol_invalid.aic E1277 # shows a net/proc protocol violation
 examples/verify/used_up_values_invalid.aic E1277 # shows uses of a channel or a task after the call that ended it
 examples/verify/loops_and_recursion_invalid.aic E4012,E4013 # shows clauses of loops and recursive functions that are always wrong
+examples/verify/tried_calls_invalid.aic E4003,E4026,E4027,E4028 # shows functions that fail when `aic check` runs them
+examples/verify/contract_exits.aic E4003,E4027 # shows the checks of `ensures` at each exit, two of which fail when the program runs
+examples/contracts_abs_fail.aic E4003,E4027 # the program breaks its `ensures` clause when it runs
+examples/e4/contracts_all_returns.aic E4003,E4027 # the program breaks its `ensures` clause at an early `return`
+examples/e4/non_empty_string_ctor.aic E4003,E4026 # the program breaks the invariant of a struct when it runs
 examples/verify/old_and_quantifiers_invalid.aic E4003,E4010,E4014 # shows wrong uses of `old` and of quantifiers
 examples/verify/must_end_invalid.aic E1277,E2025,E2026 # shows the ways to lose a value with `#[must_end(..)]`
 examples/verify/must_end_list_invalid.aic E1360,E2027 # shows wrong `#[must_end(..)]` attributes

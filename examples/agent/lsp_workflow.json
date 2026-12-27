@@ -67,6 +67,93 @@
       }
     },
     {
+      "name": "references",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "textDocument/references",
+        "params": {
+          "textDocument": {
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.aic"
+          },
+          "position": {
+            "line": 2,
+            "character": 8
+          },
+          "context": {
+            "includeDeclaration": true
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "result": [
+          {
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic",
+            "range": {
+              "start": {
+                "line": 6,
+                "character": 8
+              },
+              "end": {
+                "line": 6,
+                "character": 19
+              }
+            }
+          },
+          {
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/ops.aic",
+            "range": {
+              "start": {
+                "line": 2,
+                "character": 7
+              },
+              "end": {
+                "line": 2,
+                "character": 18
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "signature-help",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "textDocument/signatureHelp",
+        "params": {
+          "textDocument": {
+            "uri": "file:///workspace/examples/agent/lsp_workspace/src/main.aic"
+          },
+          "position": {
+            "line": 6,
+            "character": 20
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "result": {
+          "signatures": [
+            {
+              "label": "fn double_plus(x: Int) -> Int",
+              "parameters": [
+                {
+                  "label": "x: Int"
+                }
+              ]
+            }
+          ],
+          "activeSignature": 0,
+          "activeParameter": 0
+        }
+      }
+    },
+    {
       "name": "rename",
       "request": {
         "jsonrpc": "2.0",

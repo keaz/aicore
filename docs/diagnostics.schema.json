@@ -136,11 +136,56 @@
       },
       "reasoning": {
         "$ref": "#/$defs/diagnostic_reasoning"
+      },
+      "tried_call": {
+        "$ref": "#/$defs/tried_call"
       }
     },
     "additionalProperties": false
   },
   "$defs": {
+    "tried_call": {
+      "type": "object",
+      "description": "A call that `aic check` ran, and what it did.",
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "arguments"
+      ],
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string",
+                "description": "The value as the program writes it. A value of more than 200 characters ends with `..`."
+              }
+            }
+          }
+        },
+        "result": {
+          "type": "string",
+          "description": "What the function returns, when it returns."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the call fails."
+        }
+      }
+    },
     "diagnostic_reasoning": {
       "type": "object",
       "additionalProperties": false,

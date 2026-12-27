@@ -26,11 +26,15 @@ impl Project {
         self.0.path().join(file)
     }
 
-    fn aic(&self, args: &[&str]) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(support::aic());
         command.args(args).current_dir(self.0.path());
         command.env("AIC_TELEMETRY_PATH", self.path("events.jsonl"));
-        command.output().expect("run aic")
+        command
+    }
+
+    fn aic(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run aic")
     }
 
     /// The levels at which clang compiled something since the last call.
@@ -153,7 +157,7 @@ const TESTS: &str = "#[test] fn holds() { assert_eq(1, 1); }
 fn a_run_has_the_level_of_its_options() {
     let project = Project::new(&[("ends.aic", ENDS), ("good.aic", "fn main() -> Int { 0 }\n")]);
     let cases = [
-        (&[][..], "O0"),
+        (&[][..], "O1"),
         (&["-O1"], "O1"),
         // A program of another level never stays for the next run.
         (&["-O0"], "O0"),
@@ -162,12 +166,27 @@ fn a_run_has_the_level_of_its_options() {
         (&["--opt-level", "o1", "--release"], "O1"),
         (&["-O1", "--profile"], "O1"),
         (&["-O1", "--check-leaks"], "O1"),
+        (&["--check-leaks"], "O0"),
+        (&["--count-memory"], "O0"),
+        (&["--profile"], "O1"),
     ];
     for (options, level) in cases {
         let output = project.aic(&[&["run", "ends.aic"], options].concat());
         assert_eq!(output.stdout, b"runs\n", "{options:?}: {output:?}");
         assert_eq!(project.levels(), [level], "{options:?}");
     }
+    let build = |options: &[&str], parts: &str| {
+        let mut command = project.command(&["build", "good.aic", "-o", "good"]);
+        command.args(options).env("AIC_BUILD_PARTS", parts);
+        let output = command.output().expect("run aic");
+        assert!(output.status.success(), "{options:?}: {output:?}");
+        project.levels()
+    };
+    assert_eq!(build(&[], "1"), ["O1"]);
+    assert_eq!(build(&["--debug-info"], "1"), ["O0"]);
+    // As a large program.
+    assert_eq!(build(&[], "4"), ["O0"]);
+    assert_eq!(build(&["-O1"], "4"), ["O1"]);
     for command in ["run", "test", "build"] {
         for level in ["-O4", "-O", "-Os", "--opt-level=fast"] {
             let output = project.aic(&[command, "good.aic", level]);
@@ -186,11 +205,12 @@ fn a_test_run_names_its_level_and_a_replay_keeps_it() {
         let report: Value = serde_json::from_slice(&output.stdout).expect("report");
         // One program for the tests, and one for the properties.
         let level = report["opt_level"].as_str().expect("level").to_string();
-        assert_eq!(project.levels(), [level.clone(), level.clone()]);
+        let of_clang = if level == "debug" { "O1" } else { &level };
+        assert_eq!(project.levels(), [of_clang; 2]);
         (level, report)
     };
     let (level, plain) = test(&[]);
-    assert_eq!(level, "O0");
+    assert_eq!(level, "debug");
     let (level, optimized) = test(&["-O1"]);
     assert_eq!(level, "O1");
     assert_eq!(test(&["--release"]).0, "O2");
@@ -209,6 +229,8 @@ fn a_test_run_names_its_level_and_a_replay_keeps_it() {
     assert_eq!(level, "O1");
     assert_eq!(again["cases"], optimized["cases"]);
     assert_eq!(test(&["--replay", &id, "-O0"]).0, "O0");
+    let of_plain = plain["replay"]["replay_id"].as_str().expect("id");
+    assert_eq!(test(&["--replay", of_plain]).0, "debug");
     assert_eq!(test(&["--replay", &id, "--release"]).0, "O2");
 
     let results = fs::read_to_string(project.path(".aic-cache/test/test_results.json"));

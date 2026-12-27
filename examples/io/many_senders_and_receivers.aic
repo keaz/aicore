@@ -1,0 +1,87 @@
+import std.concurrent;
+import std.io;
+import std.vec;
+
+// Eight senders and eight receivers share a channel with room for one value, so nearly every call
+// has to wait for another task. Half of the receivers wait only for a short time and try again.
+// Each value arrives exactly once, and every task ends.
+
+const SENDERS: Int = 8;
+
+const VALUES: Int = 500;
+
+fn send_all(values: Sender[Int], first: Int) -> Int effects { concurrency } {
+    let mut sent = 0;
+    for i in 0..VALUES {
+        if send(values, first + i).is_ok() {
+            sent += 1;
+        };
+    };
+    sent
+}
+
+fn receive_all(values: Receiver[Int], patience_ms: Int, total: Mutex[Int]) -> Int
+    effects { concurrency }
+{
+    let mut count = 0;
+    loop {
+        match recv_timeout(values, patience_ms) {
+            Ok(value) => {
+                count += 1;
+                if let Ok(guard) = lock(total) {
+                    let mut sum = guard;
+                    sum.value += value;
+                };
+            },
+            Err(Timeout) => (),
+            Err(_) => break count,
+        };
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let Ok(tx, rx) = try_buffered_channel::[Int](1) else {
+        return 1;
+    };
+    let Ok(total) = try_new_mutex(0) else {
+        return 1;
+    };
+    let mut senders: Vec[Task[Int]] = [];
+    let mut receivers: Vec[Task[Int]] = [];
+    for i in 0..SENDERS {
+        let patience_ms = if i % 2 == 0 {
+            1
+        } else {
+            20000
+        };
+        let Ok(sender) = try_spawn(|| -> Int {
+            send_all(tx, i * VALUES)
+        }) else {
+            return 1;
+        };
+        let Ok(receiver) = try_spawn(|| -> Int {
+            receive_all(rx, patience_ms, total)
+        }) else {
+            return 1;
+        };
+        senders = senders.push(sender);
+        receivers = receivers.push(receiver);
+    };
+
+    let mut sent = 0;
+    for task in senders {
+        sent += join(task).unwrap_or(0);
+    };
+    // The receivers take what is left, and then they see that the channel is closed.
+    let _ = close_sender(tx);
+    let mut received = 0;
+    for task in receivers {
+        received += join(task).unwrap_or(0);
+    };
+
+    let Ok(sum) = lock(total) else {
+        return 1;
+    };
+    println_str(f"{sent} sent, {received} received, sum {sum.value}");
+    0
+}

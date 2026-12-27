@@ -302,27 +302,11 @@ void aic_rt_string_append(
 }
 
 void aic_rt_string_i128_to_string(__int128 value, int64_t is_unsigned, char** out_ptr, int64_t* out_len) {
-    char buffer[48];
-    size_t pos = sizeof(buffer);
-    buffer[--pos] = '\0';
-    unsigned __int128 magnitude;
-    int negative = 0;
-    if (is_unsigned) {
-        magnitude = (unsigned __int128)value;
-    } else if (value < 0) {
-        negative = 1;
-        magnitude = (unsigned __int128)0 - (unsigned __int128)value;
-    } else {
-        magnitude = (unsigned __int128)value;
-    }
-    do {
-        buffer[--pos] = (char)('0' + (int)(magnitude % 10));
-        magnitude /= 10;
-    } while (magnitude != 0);
-    if (negative) {
-        buffer[--pos] = '-';
-    }
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer + pos, sizeof(buffer) - 1 - pos));
+    char buffer[AIC_RT_INT_TEXT_MAX];
+    char* end = buffer + sizeof(buffer);
+    char* text = aic_rt_int_text(value, is_unsigned != 0, end);
+    size_t len = (size_t)(end - text);
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(text, len), len);
 }
 
 void aic_rt_string_from_char(int32_t code, char** out_ptr, int64_t* out_len) {
@@ -472,6 +456,48 @@ void aic_rt_bytes_from_u8_values(
     }
 }
 
+/* The places of a needle in a text. */
+typedef struct {
+    size_t* at;
+    size_t count;
+    size_t first[64];
+} AicRtPlaces;
+
+/* Finds all places of `needle`, which is not empty, in one walk. */
+static void aic_rt_string_find_places(
+    const char* text,
+    size_t text_len,
+    const char* needle,
+    size_t needle_len,
+    AicRtPlaces* places
+) {
+    size_t room = sizeof(places->first) / sizeof(places->first[0]);
+    places->at = places->first;
+    places->count = 0;
+    size_t cursor = 0;
+    for (;;) {
+        int64_t found = aic_rt_string_find_first_raw(text, text_len, needle, needle_len, cursor);
+        if (found < 0) {
+            return;
+        }
+        if (places->count == room) {
+            size_t bytes = room * sizeof(size_t);
+            size_t* more = (size_t*)aic_rt_sys_malloc(bytes * 2);
+            if (more == NULL) {
+                aic_rt_out_of_memory(1, bytes * 2);
+            }
+            memcpy(more, places->at, bytes);
+            if (places->at != places->first) {
+                aic_rt_sys_free(places->at);
+            }
+            places->at = more;
+            room *= 2;
+        }
+        places->at[places->count++] = (size_t)found;
+        cursor = (size_t)found + needle_len;
+    }
+}
+
 void aic_rt_string_split(
     const char* s_ptr,
     int64_t s_len,
@@ -498,51 +524,33 @@ void aic_rt_string_split(
 
     size_t text_len = (size_t)s_len;
     size_t delim_len = (size_t)delimiter_len;
-    size_t part_count = 1;
+    AicRtPlaces places;
+    places.at = places.first;
+    places.count = 0;
     if (delim_len > 0) {
-        size_t cursor = 0;
-        while (cursor <= text_len) {
-            int64_t pos = aic_rt_string_find_first_raw(s_ptr, text_len, delimiter_ptr, delim_len, cursor);
-            if (pos < 0) {
-                break;
-            }
-            part_count += 1;
-            cursor = (size_t)pos + delim_len;
-        }
+        aic_rt_string_find_places(s_ptr, text_len, delimiter_ptr, delim_len, &places);
     }
-    if (part_count > (size_t)INT64_MAX) {
+    /* The places are in memory, and there are 8 bytes for each. */
+    size_t part_count = places.count + 1;
+    if (part_count > SIZE_MAX / sizeof(AicString)) {
         aic_rt_string_runtime_panic("split", "OVERFLOW", "segment-count-overflow");
         return;
     }
 
-    AicString* items = (AicString*)calloc(part_count, sizeof(AicString));
-
-    size_t out_index = 0;
+    AicString* items = (AicString*)malloc(part_count * sizeof(AicString));
     size_t cursor = 0;
-    if (delim_len == 0) {
-        char* only = aic_rt_copy_bytes(s_ptr, text_len);
-        items[0].ptr = only;
-        items[0].len = (int64_t)text_len;
-        items[0].cap = (int64_t)text_len;
-        out_index = 1;
-    } else {
-        while (cursor <= text_len) {
-            int64_t pos = aic_rt_string_find_first_raw(s_ptr, text_len, delimiter_ptr, delim_len, cursor);
-            size_t end = pos < 0 ? text_len : (size_t)pos;
-            size_t seg_len = end >= cursor ? (end - cursor) : 0;
-            char* seg = aic_rt_copy_bytes(s_ptr + cursor, seg_len);
-            items[out_index].ptr = seg;
-            items[out_index].len = (int64_t)seg_len;
-            items[out_index].cap = (int64_t)seg_len;
-            out_index += 1;
-            if (pos < 0) {
-                break;
-            }
-            cursor = (size_t)pos + delim_len;
-        }
+    for (size_t i = 0; i < part_count; ++i) {
+        size_t end = i < places.count ? places.at[i] : text_len;
+        size_t part_len = end - cursor;
+        items[i].ptr = aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + cursor, part_len);
+        items[i].len = (int64_t)part_len;
+        items[i].cap = (int64_t)part_len;
+        cursor = end + delim_len;
     }
-
-    aic_rt_string_write_vec_out(out_ptr, out_count, items, out_index);
+    if (places.at != places.first) {
+        aic_rt_sys_free(places.at);
+    }
+    aic_rt_string_write_vec_out(out_ptr, out_count, items, part_count);
 }
 
 int64_t aic_rt_string_split_first(
@@ -613,7 +621,7 @@ void aic_rt_string_trim(
     size_t end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &end);
     size_t kept = end - start;
-    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, kept), kept);
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + start, kept), kept);
 }
 
 void aic_rt_string_trim_start(
@@ -638,7 +646,7 @@ void aic_rt_string_trim_start(
     size_t ignored_end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &ignored_end);
     size_t kept = (size_t)s_len - start;
-    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, kept), kept);
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + start, kept), kept);
 }
 
 void aic_rt_string_trim_end(
@@ -732,6 +740,18 @@ static void aic_rt_string_change_case(
     size_t len = (size_t)s_len;
     if (len > (SIZE_MAX - 1) / 4) {
         aic_rt_string_runtime_panic(name, "OVERFLOW", "output-buffer-overflow");
+        return;
+    }
+    if (aic_rt_string_ascii_prefix(s_ptr, len) == len) {
+        char* ascii = (char*)malloc(len + 1);
+        unsigned char first = is_upper ? 'a' : 'A';
+        for (size_t i = 0; i < len; ++i) {
+            unsigned char byte = (unsigned char)s_ptr[i];
+            ascii[i] = (char)((unsigned char)(byte - first) < 26 ? byte ^ 0x20 : byte);
+        }
+        ascii[len] = '\0';
+        aic_rt_count_copy(len);
+        aic_rt_write_text_out(out_ptr, out_len, ascii, len);
         return;
     }
     int is_utf8 = aic_rt_string_utf8_is_valid(s_ptr, len);
@@ -1049,6 +1069,38 @@ static int aic_rt_string_is_decimal_float(const char* text, size_t len) {
     return i == len;
 }
 
+/* Reads digits with a point or without one, when there are at most 15 of them. Then the
+ * digits and the power of ten are exact as a `double`, so the division rounds only once
+ * and gives the same number as `strtod`. Returns 0 for every other text. */
+static int aic_rt_float_from_short(const char* text, size_t len, double* out) {
+    static const double tens[] = {
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    };
+    size_t i = len > 0 && (text[0] == '-' || text[0] == '+') ? 1 : 0;
+    if (len - i > 16) {
+        return 0;
+    }
+    uint64_t digits = 0;
+    size_t count = 0;
+    size_t point = len;
+    for (; i < len; ++i) {
+        if (text[i] >= '0' && text[i] <= '9') {
+            digits = digits * 10 + (uint64_t)(text[i] - '0');
+            count += 1;
+        } else if (text[i] == '.' && point == len) {
+            point = i;
+        } else {
+            return 0;
+        }
+    }
+    if (count == 0 || count > 15) {
+        return 0;
+    }
+    double value = (double)digits / tens[point == len ? 0 : len - point - 1];
+    *out = text[0] == '-' ? -value : value;
+    return 1;
+}
+
 int64_t aic_rt_string_parse_float(
     const char* s_ptr,
     int64_t s_len,
@@ -1077,9 +1129,16 @@ int64_t aic_rt_string_parse_float(
         return aic_rt_string_parse_float_error("invalid float: empty", out_err_ptr, out_err_len);
     }
 
+    double parsed = 0.0;
+    if (aic_rt_float_from_short(s_ptr + start, end - start, &parsed)) {
+        if (out_value != NULL) {
+            *out_value = parsed;
+        }
+        return 0;
+    }
     char* text = aic_rt_copy_bytes(s_ptr + start, end - start);
     char* tail = NULL;
-    double parsed = strtod(text, &tail);
+    parsed = strtod(text, &tail);
     int is_finite = isfinite(parsed);
     int is_whole = tail == text + (end - start);
     free(text);
@@ -1098,26 +1157,14 @@ int64_t aic_rt_string_parse_float(
 }
 
 void aic_rt_string_int_to_string(int64_t value, char** out_ptr, int64_t* out_len) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    char buffer[64];
-    int written = snprintf(buffer, sizeof(buffer), "%" PRId64, value);
-    if (written < 0 || (size_t)written >= sizeof(buffer)) {
-        aic_rt_string_runtime_panic("int_to_string", "INTERNAL", "snprintf-failed");
-        return;
-    }
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, (size_t)written));
+    aic_rt_string_i128_to_string(value, 0, out_ptr, out_len);
 }
 
 /* `is_single` is not zero for a `Float32`, whose text is shorter. */
 void aic_rt_string_float_to_string(double value, int64_t is_single, char** out_ptr, int64_t* out_len) {
     char text[AIC_RT_FLOAT_TEXT_MAX];
     size_t len = aic_rt_float_text(value, is_single != 0, text);
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(text, len));
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(text, len), len);
 }
 
 /* A `double` has no digit other than 0 after this many decimals, and no more
@@ -1287,14 +1334,10 @@ typedef struct {
     int64_t cap;
 } AicRtText;
 
-void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
-    AicRtText* text = (AicRtText*)raw;
-    if (!aic_rt_string_slice_valid(ptr, len) || len == 0) {
-        return;
-    }
+/* Makes room for `len` more bytes and one, and returns the place for them. */
+static AIC_RT_INLINE char* aic_rt_text_room(AicRtText* text, int64_t len) {
     if (len >= INT64_MAX - text->len) {
         aic_rt_string_runtime_panic("debug", "ALLOC_FAILURE", "output-allocation");
-        return;
     }
     int64_t needed = text->len + len + 1;
     if (needed > text->cap) {
@@ -1310,7 +1353,15 @@ void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
         text->data = data;
         text->cap = cap;
     }
-    memcpy(text->data + text->len, ptr, (size_t)len);
+    return text->data + text->len;
+}
+
+void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
+    AicRtText* text = (AicRtText*)raw;
+    if (!aic_rt_string_slice_valid(ptr, len) || len == 0) {
+        return;
+    }
+    memcpy(aic_rt_text_room(text, len), ptr, (size_t)len);
     text->len += len;
 }
 
@@ -1320,10 +1371,10 @@ static void aic_rt_text_add_owned(void* raw, char* ptr, int64_t len) {
 }
 
 void aic_rt_text_add_int(void* raw, __int128 value, int64_t is_unsigned) {
-    char* ptr = NULL;
-    int64_t len = 0;
-    aic_rt_string_i128_to_string(value, is_unsigned, &ptr, &len);
-    aic_rt_text_add_owned(raw, ptr, len);
+    char buffer[AIC_RT_INT_TEXT_MAX];
+    char* end = buffer + sizeof(buffer);
+    char* text = aic_rt_int_text(value, is_unsigned != 0, end);
+    aic_rt_text_add(raw, text, (int64_t)(end - text));
 }
 
 void aic_rt_text_add_float(void* raw, double value, int64_t is_single) {
@@ -1372,7 +1423,7 @@ void aic_rt_text_add_quoted(void* raw, const char* ptr, int64_t len, int64_t is_
         aic_rt_text_add(raw, ptr + start, i - start);
         start = aic_rt_text_add_escape(raw, c, '"', is_bytes != 0) ? i + 1 : i;
     }
-    aic_rt_text_add(raw, ptr + start, n - start);
+    aic_rt_text_add(raw, aic_rt_text_start(ptr) + start, n - start);
     aic_rt_text_add(raw, "\"", 1);
 }
 
@@ -1642,60 +1693,65 @@ void aic_rt_string_join(
     aic_rt_write_text_out(out_ptr, out_len, out, total);
 }
 
-/* Writes the text of a template to `out`, unless that is NULL. `{1}` stands for the
- * argument with this index, and stays as it is when there is none. Returns the
- * length, or SIZE_MAX when no text can be so long. */
+/* The index in the `{1}` at the start of `text`, and the end of it in `end`. SIZE_MAX when
+ * there is no index there, or one that is too large for each list. */
+static size_t aic_rt_string_format_index(const char* text, const char* limit, const char** end) {
+    const char* at = text + 1;
+    size_t index = 0;
+    while (at < limit && *at >= '0' && *at <= '9') {
+        size_t digit = (size_t)(*at - '0');
+        if (index > (SIZE_MAX - 1 - digit) / 10) {
+            return SIZE_MAX;
+        }
+        index = index * 10 + digit;
+        at += 1;
+    }
+    if (at == text + 1 || at == limit || *at != '}') {
+        return SIZE_MAX;
+    }
+    *end = at + 1;
+    return index;
+}
+
+/* Writes the text of a template to `out`, as far as `room` bytes are enough. `{1}` stands
+ * for the argument with this index, and stays as it is when there is none. Returns the
+ * length of the whole text, or SIZE_MAX when no text can be so long. */
 static size_t aic_rt_string_format_into(
     const char* template_ptr,
     size_t template_n,
     const AicString* args,
     size_t arg_count,
-    char* out
+    char* out,
+    size_t room
 ) {
     size_t total = 0;
-    size_t in_pos = 0;
-    while (in_pos < template_n) {
-        size_t next = in_pos + 1;
-        if (template_ptr[in_pos] == '{') {
-            size_t index = 0;
-            int has_digits = 0;
-            int overflow = 0;
-            size_t cursor = next;
-            while (cursor < template_n && template_ptr[cursor] >= '0' && template_ptr[cursor] <= '9') {
-                size_t digit = (size_t)(template_ptr[cursor] - '0');
-                has_digits = 1;
-                if (index > (SIZE_MAX - digit) / 10) {
-                    overflow = 1;
-                    break;
+    const char* at = aic_rt_text_start(template_ptr);
+    const char* limit = at + template_n;
+    while (at < limit) {
+        if (*at == '{') {
+            const char* end = at;
+            size_t index = aic_rt_string_format_index(at, limit, &end);
+            if (index < arg_count) {
+                size_t arg_len = (size_t)args[index].len;
+                if (total > (size_t)INT64_MAX || arg_len > (size_t)INT64_MAX - total) {
+                    return SIZE_MAX;
                 }
-                index = index * 10 + digit;
-                cursor += 1;
-            }
-            if (!overflow && has_digits && cursor < template_n && template_ptr[cursor] == '}') {
-                next = cursor + 1;
-                if (index < arg_count) {
-                    size_t arg_len = (size_t)args[index].len;
-                    if (total > (size_t)INT64_MAX || arg_len > (size_t)INT64_MAX - total) {
-                        return SIZE_MAX;
-                    }
-                    if (out != NULL && arg_len > 0) {
-                        memcpy(out + total, args[index].ptr, arg_len);
-                    }
-                    total += arg_len;
-                    in_pos = next;
-                    continue;
+                if (arg_len > 0 && total + arg_len <= room) {
+                    memcpy(out + total, args[index].ptr, arg_len);
                 }
+                total += arg_len;
+                at = end;
+                continue;
             }
         }
-        /* These bytes stay as they are. The template is in memory, so its bytes
-         * cannot make `total` wrap around. */
-        while (in_pos < next) {
-            if (out != NULL) {
-                out[total] = template_ptr[in_pos];
+        /* The template is in memory, so its bytes cannot make `total` wrap around. */
+        do {
+            if (total < room) {
+                out[total] = *at;
             }
             total += 1;
-            in_pos += 1;
-        }
+            at += 1;
+        } while (at < limit && *at != '{');
     }
     return total;
 }
@@ -1726,6 +1782,11 @@ void aic_rt_string_format(
     size_t template_n = (size_t)template_len;
     size_t arg_count = (size_t)args_len;
     const AicString* args = NULL;
+    /* The length when each argument occurs once, as in the template of an f-string. Then one
+     * walk is enough. This is only for short texts with up to 10 arguments: `{1}` has 3
+     * bytes, and a wrong guess needs little memory. */
+    const size_t most = 4096;
+    size_t guess = template_n;
     if (arg_count > 0) {
         if (args_ptr == NULL) {
             aic_rt_string_runtime_panic("format", "INVALID_INPUT", "missing-args-pointer");
@@ -1733,22 +1794,30 @@ void aic_rt_string_format(
         }
         args = (const AicString*)(const void*)args_ptr;
         for (size_t idx = 0; idx < arg_count; ++idx) {
-            int64_t arg_len_long = args[idx].len;
-            const char* arg_ptr = args[idx].ptr;
-            if (arg_len_long < 0 || (arg_len_long > 0 && arg_ptr == NULL)) {
+            int64_t arg_len = args[idx].len;
+            if (arg_len < 0 || (arg_len > 0 && args[idx].ptr == NULL)) {
                 aic_rt_string_runtime_panic("format", "INVALID_INPUT", "invalid-arg-slice");
                 return;
             }
+            guess = guess > most || (size_t)arg_len > most ? SIZE_MAX : guess + (size_t)arg_len;
         }
     }
-
-    size_t total = aic_rt_string_format_into(template_ptr, template_n, args, arg_count, NULL);
-    if (total > (size_t)INT64_MAX) {
-        aic_rt_string_runtime_panic("format", "OVERFLOW", "output-size-overflow");
-        return;
+    char* out = NULL;
+    size_t room = 0;
+    if (arg_count <= 10 && guess <= most && 3 * arg_count <= template_n) {
+        room = guess - 3 * arg_count;
+        out = (char*)malloc(room + 1);
     }
-    char* out = (char*)malloc(total + 1);
-    (void)aic_rt_string_format_into(template_ptr, template_n, args, arg_count, out);
+    size_t total = aic_rt_string_format_into(template_ptr, template_n, args, arg_count, out, room);
+    if (out == NULL || total != room) {
+        free(out);
+        if (total > (size_t)INT64_MAX) {
+            aic_rt_string_runtime_panic("format", "OVERFLOW", "output-size-overflow");
+            return;
+        }
+        out = (char*)malloc(total + 1);
+        (void)aic_rt_string_format_into(template_ptr, template_n, args, arg_count, out, total);
+    }
     out[total] = '\0';
     aic_rt_write_text_out(out_ptr, out_len, out, total);
 }
@@ -1766,7 +1835,7 @@ void aic_rt_string_append_format(
     size_t left = aic_rt_string_slice_valid(text->ptr, text->len) ? (size_t)text->len : 0;
     size_t template_n = (size_t)template_len;
     size_t arg_count = (size_t)args_len;
-    size_t right = aic_rt_string_format_into(template_ptr, template_n, args, arg_count, NULL);
+    size_t right = aic_rt_string_format_into(template_ptr, template_n, args, arg_count, NULL, 0);
     if (right == 0) {
         return;
     }
@@ -1774,7 +1843,7 @@ void aic_rt_string_append_format(
         aic_rt_out_of_memory(1, right);
     }
     char* room = aic_rt_string_room(text, left, left + right, leaves_room);
-    (void)aic_rt_string_format_into(template_ptr, template_n, args, arg_count, room + left);
+    (void)aic_rt_string_format_into(template_ptr, template_n, args, arg_count, room + left, right);
     aic_rt_string_put(text, room, left + right);
 }
 
@@ -4111,6 +4180,13 @@ struct AicConcScopeSlot {
     pthread_mutex_t mutex;
 };
 
+/* A condition, and how many threads wait for it. The mutex of its slot guards both. A thread
+ * that changes the slot wakes somebody only when there is one. */
+typedef struct {
+    pthread_cond_t cond;
+    int64_t waiting;
+} AicConcSignal;
+
 /*
  * Channels and locks.
  *
@@ -4137,8 +4213,8 @@ typedef struct {
     int64_t head;
     int64_t tail;
     pthread_mutex_t mutex;
-    pthread_cond_t not_empty;
-    pthread_cond_t not_full;
+    AicConcSignal not_empty;
+    AicConcSignal not_full;
 } AicConcChannelSlot;
 
 /* A mutex or a reader-writer lock. A reader gets a second owner of the value, so
@@ -4156,7 +4232,7 @@ typedef struct {
     int is_from_cleanup;
     int64_t value;
     pthread_mutex_t mutex;
-    pthread_cond_t unlocked;
+    AicConcSignal unlocked;
 } AicConcLockSlot;
 
 /* A value of a program that a table owns. It lies in `bytes`, so that storing it
@@ -4365,6 +4441,19 @@ static int64_t aic_rt_conc_gone_status(AicSlotTable* table, int64_t handle) {
     return aic_rt_slot_was_used(table, handle) ? 6 : 1;
 }
 
+/* Both need the mutex of the slot. */
+static void aic_rt_conc_wake_one(AicConcSignal* signal) {
+    if (signal->waiting > 0) {
+        pthread_cond_signal(&signal->cond);
+    }
+}
+
+static void aic_rt_conc_wake_all(AicConcSignal* signal) {
+    if (signal->waiting > 0) {
+        pthread_cond_broadcast(&signal->cond);
+    }
+}
+
 static int aic_rt_conc_channel_prepare(AicConcChannelSlot* slot) {
     if (slot->ready) {
         return 1;
@@ -4372,12 +4461,12 @@ static int aic_rt_conc_channel_prepare(AicConcChannelSlot* slot) {
     if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
         return 0;
     }
-    if (pthread_cond_init(&slot->not_empty, NULL) != 0) {
+    if (pthread_cond_init(&slot->not_empty.cond, NULL) != 0) {
         pthread_mutex_destroy(&slot->mutex);
         return 0;
     }
-    if (pthread_cond_init(&slot->not_full, NULL) != 0) {
-        pthread_cond_destroy(&slot->not_empty);
+    if (pthread_cond_init(&slot->not_full.cond, NULL) != 0) {
+        pthread_cond_destroy(&slot->not_empty.cond);
         pthread_mutex_destroy(&slot->mutex);
         return 0;
     }
@@ -4458,14 +4547,32 @@ static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
     }
 }
 
-/* Waits for a signal of `cond`, whose mutex is `mutex`. Returns 0 or the status
- * of the operation that has to stop. */
+/* The time limit of an operation. The clock is read before the first wait, because most
+ * operations do not wait. */
+typedef struct {
+    int64_t timeout_ms;
+    int has_deadline;
+    struct timespec deadline;
+} AicConcLimit;
+
+/* Waits for `signal`, which `mutex` guards. Returns 0 or the status of the operation that
+ * has to stop. The caller looks at the slot once more before it stops: when the time ends
+ * together with a signal, nobody else gets that signal. */
 static int64_t aic_rt_conc_wait(
-    pthread_cond_t* cond,
+    AicConcSignal* signal,
     pthread_mutex_t* mutex,
-    const struct timespec* deadline
+    AicConcLimit* limit
 ) {
-    int rc = pthread_cond_timedwait(cond, mutex, deadline);
+    if (!limit->has_deadline) {
+        int error = aic_rt_conc_make_deadline(limit->timeout_ms, &limit->deadline);
+        if (error != 0) {
+            return aic_rt_conc_map_errno(error);
+        }
+        limit->has_deadline = 1;
+    }
+    signal->waiting += 1;
+    int rc = pthread_cond_timedwait(&signal->cond, mutex, &limit->deadline);
+    signal->waiting -= 1;
 #ifdef ETIMEDOUT
     if (rc == ETIMEDOUT) {
         return 2;
@@ -5485,14 +5592,14 @@ static void aic_rt_conc_channel_put(AicConcChannelSlot* slot, int64_t value) {
     slot->values[slot->tail] = value;
     slot->tail = (slot->tail + 1) % slot->cap;
     slot->len += 1;
-    pthread_cond_signal(&slot->not_empty);
+    aic_rt_conc_wake_one(&slot->not_empty);
 }
 
 static int64_t aic_rt_conc_channel_take(AicConcChannelSlot* slot) {
     int64_t value = slot->values[slot->head];
     slot->head = (slot->head + 1) % slot->cap;
     slot->len -= 1;
-    pthread_cond_signal(&slot->not_full);
+    aic_rt_conc_wake_one(&slot->not_full);
     return value;
 }
 
@@ -5505,20 +5612,15 @@ int64_t aic_rt_conc_send_int(int64_t handle, int64_t value, int64_t timeout_ms) 
     if (slot == NULL) {
         return status;
     }
-    struct timespec deadline;
-    status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-    if (status != 0) {
-        status = aic_rt_conc_map_errno((int)status);
-    }
+    AicConcLimit limit = {timeout_ms, 0, {0, 0}};
     while (status == 0 && !slot->closed && slot->len >= slot->cap) {
-        status = aic_rt_conc_wait(&slot->not_full, &slot->mutex, &deadline);
+        status = aic_rt_conc_wait(&slot->not_full, &slot->mutex, &limit);
     }
-    if (status == 0) {
-        if (slot->closed) {
-            status = 6;
-        } else {
-            aic_rt_conc_channel_put(slot, value);
-        }
+    if (!slot->closed && slot->len < slot->cap) {
+        aic_rt_conc_channel_put(slot, value);
+        status = 0;
+    } else if (status == 0) {
+        status = 6;
     }
     aic_rt_conc_channel_leave(slot);
     return status;
@@ -5551,21 +5653,16 @@ int64_t aic_rt_conc_recv_int(int64_t handle, int64_t timeout_ms, int64_t* out_va
         slot = aic_rt_conc_channel_enter(handle, &status);
     }
     if (slot != NULL) {
-        struct timespec deadline;
-        status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-        if (status != 0) {
-            status = aic_rt_conc_map_errno((int)status);
-        }
+        AicConcLimit limit = {timeout_ms, 0, {0, 0}};
         while (status == 0 && !slot->closed && slot->len == 0) {
-            status = aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &deadline);
+            status = aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &limit);
         }
-        if (status == 0) {
-            /* A closed channel first gives out what is still in it. */
-            if (slot->len > 0) {
-                value = aic_rt_conc_channel_take(slot);
-            } else {
-                status = 6;
-            }
+        /* A closed channel first gives out what is still in it. */
+        if (slot->len > 0) {
+            value = aic_rt_conc_channel_take(slot);
+            status = 0;
+        } else if (status == 0) {
+            status = 6;
         }
         aic_rt_conc_channel_leave(slot);
     }
@@ -5676,8 +5773,8 @@ int64_t aic_rt_conc_select_recv_int(
 
 static void aic_rt_conc_channel_set_closed(AicConcChannelSlot* slot) {
     slot->closed = 1;
-    pthread_cond_broadcast(&slot->not_empty);
-    pthread_cond_broadcast(&slot->not_full);
+    aic_rt_conc_wake_all(&slot->not_empty);
+    aic_rt_conc_wake_all(&slot->not_full);
 }
 
 int64_t aic_rt_conc_close_channel(int64_t handle) {
@@ -5760,7 +5857,7 @@ static int64_t aic_rt_conc_lock_new(
             aic_rt_slot_put(table, slot);
             return 7;
         }
-        if (pthread_cond_init(&slot->unlocked, NULL) != 0) {
+        if (pthread_cond_init(&slot->unlocked.cond, NULL) != 0) {
             pthread_mutex_destroy(&slot->mutex);
             aic_rt_slot_put(table, slot);
             return 7;
@@ -5824,15 +5921,12 @@ static int64_t aic_rt_conc_lock_wait(
         slot = aic_rt_conc_lock_enter(table, handle, &status);
     }
     if (slot != NULL) {
-        struct timespec deadline;
-        status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-        if (status != 0) {
-            status = aic_rt_conc_map_errno((int)status);
-        }
+        AicConcLimit limit = {timeout_ms, 0, {0, 0}};
         while (status == 0 && slot->locked && !slot->closed) {
-            status = aic_rt_conc_wait(&slot->unlocked, &slot->mutex, &deadline);
+            status = aic_rt_conc_wait(&slot->unlocked, &slot->mutex, &limit);
         }
-        if (status == 0) {
+        if (!slot->locked) {
+            status = 0;
             if (slot->closed) {
                 status = 6;
             } else if (slot->has_panic) {
@@ -5871,8 +5965,14 @@ static int64_t aic_rt_conc_lock_give_back(AicSlotTable* table, int64_t handle, i
         slot->locked = 0;
         /* Without `counted` it is an `IntMutex`, which has no guard. */
         slot->has_panic = slot->counted && !slot->is_from_cleanup && aic_rt_is_unwinding();
-        /* Readers and writers wait for the same signal. */
-        pthread_cond_broadcast(&slot->unlocked);
+        if (table == &aic_rt_conc_mutexes && !slot->has_panic) {
+            /* The next owner wakes the one after it. */
+            aic_rt_conc_wake_one(&slot->unlocked);
+        } else {
+            /* Readers and writers wait for the same signal, and nobody takes a value that a
+             * panic left half changed. */
+            aic_rt_conc_wake_all(&slot->unlocked);
+        }
     }
     aic_rt_conc_lock_leave(table, slot);
     return status;
@@ -5909,7 +6009,7 @@ static int64_t aic_rt_conc_lock_close(AicSlotTable* table, int64_t handle) {
     slot->value = 0;
     slot->closed = 1;
     slot->locked = 0;
-    pthread_cond_broadcast(&slot->unlocked);
+    aic_rt_conc_wake_all(&slot->unlocked);
     aic_rt_conc_lock_leave(table, slot);
     if (payload_id != 0) {
         /* This can run a `drop` method, so the slot is not locked any more. */

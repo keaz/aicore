@@ -220,7 +220,7 @@ This shows three things:
 
 **Today.** This function forgets the first value:
 
-```aic
+```aic error=E4027
 import std.vec;
 
 fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {

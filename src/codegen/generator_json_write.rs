@@ -19,6 +19,7 @@
 //! the order of the keys; a box and a newtype are the value in it. A type with an
 //! `impl Serialize` has the form that the `impl` returns.
 
+use super::generator_json_path::JsonPart;
 use super::generator_memory::{hoist_allocas, is_vec_type, GlueKind};
 use super::generator_traits::{field_parts, is_named, TEXT_TYPE};
 use super::*;
@@ -27,19 +28,26 @@ use crate::core_traits::CoreTrait;
 /// The error code for "the error is in the slot `%error`".
 pub(super) const HAS_ERROR: i64 = 8;
 
-/// The numbers of the fields, sorted by name: the order in the JSON text.
-pub(super) fn json_field_order(layout: &StructLayoutType) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..layout.fields.len()).collect();
-    order.sort_by(|a, b| layout.fields[*a].name.cmp(&layout.fields[*b].name));
-    order
-}
-
 /// Whether the value has any JSON text in it.
 pub(super) fn is_json_value(ty: &LType) -> bool {
     is_named(ty, "JsonValue")
 }
 
 impl Generator<'_> {
+    /// The numbers and the names in the JSON text of the fields, sorted by these names:
+    /// the order in the text.
+    pub(super) fn json_fields(&self, layout: &StructLayoutType) -> Vec<(usize, String)> {
+        let template = self.struct_templates.get(base_type_name(&layout.repr));
+        let written = template.map(|template| template.written_names.as_slice());
+        let names = layout.fields.iter().enumerate().map(|(index, field)| {
+            let name = written.and_then(|names| names.get(index));
+            (index, name.unwrap_or(&field.name).clone())
+        });
+        let mut names: Vec<_> = names.collect();
+        names.sort_by(|a, b| a.1.cmp(&b.1));
+        names
+    }
+
     /// The type `JsonError` of `std.json`.
     pub(super) fn json_error_type(&mut self, span: crate::span::Span) -> Option<LType> {
         self.parse_type_repr("JsonError", span)
@@ -389,7 +397,9 @@ impl Generator<'_> {
                 return cleanup;
             };
             self.push_text_list(&items, ["[", ",", "]"], lines, |this, item, lines| {
-                this.push_json_write(&items.ty, item, lines);
+                this.push_json_part(JsonPart::Item("%index"), lines, |this, lines| {
+                    this.push_json_write(&items.ty, item, lines);
+                });
             });
         } else if is_named(ty, "Map") {
             let Some((entries_ty, entries)) = self.push_map_entries(ty, "%v", lines) else {
@@ -407,17 +417,21 @@ impl Generator<'_> {
                 this.push_json_write(&entry.fields[0].ty, &key, lines);
                 this.push_text(":", lines);
                 let value = this.push_part(&items.ty, item, 1, lines);
-                this.push_json_write(&entry.fields[1].ty, &value, lines);
+                this.push_json_part(JsonPart::Key(&key), lines, |this, lines| {
+                    this.push_json_write(&entry.fields[1].ty, &value, lines);
+                });
             });
             self.push_owned_release(&entries_ty, &entries, &mut cleanup);
         } else if let LType::Struct(layout) = ty {
             let parts = field_parts(layout);
-            for (position, index) in json_field_order(layout).into_iter().enumerate() {
+            for (position, (index, name)) in self.json_fields(layout).into_iter().enumerate() {
                 let open = if position == 0 { "{" } else { "," };
-                let name = json_escape_string(&layout.fields[index].name);
-                self.push_text(&format!("{open}\"{name}\":"), lines);
+                let text = json_escape_string(&name);
+                self.push_text(&format!("{open}\"{text}\":"), lines);
                 let part = self.push_part(ty, "%v", index, lines);
-                self.push_json_write(&parts[index].1, &part, lines);
+                self.push_json_part(JsonPart::Field(&name), lines, |this, lines| {
+                    this.push_json_write(&parts[index].1, &part, lines);
+                });
             }
             let close = if parts.is_empty() { "{}" } else { "}" };
             self.push_text(close, lines);
@@ -432,7 +446,7 @@ impl Generator<'_> {
     fn push_json_write_enum(
         &mut self,
         ty: &LType,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         lines: &mut Vec<String>,
     ) {
         let all: Vec<_> = (layout.variants.iter().enumerate())
@@ -446,7 +460,9 @@ impl Generator<'_> {
             if variant.payload.is_some() {
                 self.push_text(&format!("{{\"tag\":\"{name}\",\"value\":"), lines);
                 let payload = self.push_part(ty, "%v", index + 1, lines);
-                self.push_json_write(&payload_ty, &payload, lines);
+                self.push_json_part(JsonPart::Field("value"), lines, |this, lines| {
+                    this.push_json_write(&payload_ty, &payload, lines);
+                });
                 self.push_text("}", lines);
             } else {
                 self.push_text(&format!("{{\"tag\":\"{name}\",\"value\":null}}"), lines);

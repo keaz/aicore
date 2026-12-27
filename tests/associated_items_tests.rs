@@ -533,12 +533,13 @@ fn main() -> Int { 0 }
     );
 }
 
+/// `One::V` is a pattern (`tests/constant_pattern_tests.rs`).
 #[test]
-fn a_constant_is_no_pattern() {
-    let source = "\nstruct One { n: Int }\nimpl One { const V: Int = 1; }\nfn main() -> Int { match 1 { One::V => 1, _ => 2 } }\n";
+fn a_constant_of_a_type_parameter_is_no_pattern() {
+    let source = "\ntrait Packet[T] { const V: Int; }\nfn f[T: Packet](x: T) -> Int { match 1 { T::V => 1, _ => 2 } }\nfn main() -> Int { 0 }\n";
     let found = diagnostics_of(&[("main", source)]);
     let found = found.iter().find(|it| it.code == "E1245").expect("E1245");
-    assert!(found.help.join(" ").contains("`value if value == One::V`"));
+    assert!(found.help.join(" ").contains("`value if value == T::V`"));
 }
 
 #[test]

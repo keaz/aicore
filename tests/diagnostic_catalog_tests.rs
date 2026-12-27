@@ -30,6 +30,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, LinkOptions};
+use aicore::contracts::trial::check_by_running;
 use aicore::cost::Settings;
 use aicore::diagnostic_catalog::{
     parse_catalog, parse_selfhost_meanings, program_of, split_cells, CatalogRow, DESCRIBED_MODES,
@@ -191,7 +192,7 @@ fn run_program(source: &str, mode: &str) -> Report {
     let dir = tempfile::tempdir().expect("create temp dir");
     let path = dir.path().join("main.aic");
     fs::write(&path, source).expect("write program");
-    let front = match run_frontend(&path) {
+    let mut front = match run_frontend(&path) {
         Ok(front) => front,
         Err(err) => {
             return Report {
@@ -200,6 +201,9 @@ fn run_program(source: &str, mode: &str) -> Report {
             }
         }
     };
+    if mode != "build" && !has_errors(&front.diagnostics) {
+        check_by_running(&mut front, &[]);
+    }
     let mut diagnostics = match mode {
         "build" => front.build_diagnostics(&Settings::of_program(&LinkOptions::default())),
         _ => front.diagnostics.clone(),

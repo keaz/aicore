@@ -466,6 +466,7 @@ impl DaemonState {
             &input.to_string_lossy(),
             CodegenOptions {
                 debug_info,
+                debug_variables: debug_info,
                 ..CodegenOptions::default()
             },
         ) {
@@ -490,7 +491,7 @@ impl DaemonState {
             artifact.to_codegen(),
             CompileOptions {
                 debug_info,
-                opt_level: OptimizationLevel::O0,
+                opt_level: OptimizationLevel::Debug,
                 target_triple: None,
                 static_link: false,
                 link,

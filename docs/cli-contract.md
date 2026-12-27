@@ -21,7 +21,10 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/parse-response.schema.json`
 - `docs/agent-tooling/schemas/check-response.schema.json`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
+- `docs/agent-tooling/schemas/checks-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
+- `docs/agent-tooling/schemas/behavior-diff.schema.json`
+- `docs/agent-tooling/schemas/review.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -47,8 +50,12 @@ Published patch authoring schema:
 
 - `aic check --json` and `aic diag --json` emit raw diagnostics arrays conforming to `docs/diagnostics.schema.json`.
 - `aic check --report-shares --json` emits an object conforming to `docs/agent-tooling/schemas/check-response.schema.json`, with `shares`.
+- `aic check --show-panics --json` emits an object conforming to the same schema, with `panics`.
 - `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
+- `aic check --show-checks --json` emits an object conforming to `docs/agent-tooling/schemas/checks-report.schema.json`.
 - `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
+- `aic diff --behavior --json` emits an object conforming to `docs/agent-tooling/schemas/behavior-diff.schema.json`, also when a version has errors.
+- `aic review --json` emits an object conforming to `docs/agent-tooling/schemas/review.schema.json`, for each verdict.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
   - `parse` -> `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -87,7 +94,7 @@ A file or folder that the command line names is used all the same: `aic check .n
 - `0`: success
 - `1`: diagnostic/runtime failure (compile/type/effect/contracts/codegen or harness assertion failure)
 - `2`: command-line usage error (argument parsing/conflicting flags)
-- `3`: internal/tooling failure (unexpected IO/process/runtime error)
+- `3`: internal/tooling failure (unexpected IO/process/runtime error), and an [`aic review`](#aic-review-output-modes) in which a check has no answer
 
 A file or folder that is not there is the diagnostic `E2131` and exit code `1`. No command falls back to the project around it.
 
@@ -103,6 +110,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 ## Stable commands
 
 - `aic init`
+- `aic cache` and `aic cache clear` (text: folder, number of objects and size of [the build cache](#the-build-cache))
 - `aic check`
 - `aic diag`
 - `aic explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, self-host meaning when the self-host compiler reuses the code, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `selfhost_meaning`, `remediation`, `spec_refs`, `examples`)
@@ -133,6 +141,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 - `aic doc`
 - `aic std-compat`
 - `aic diff`
+- `aic review`
 - `aic lsp`
 - `aic debug` (`dap`)
 - `aic daemon`
@@ -305,7 +314,7 @@ Stable `build` flags include:
 - `--debug-info`
 - `--all-functions` (translates also the functions that nothing calls, and reports the `E5xxx` errors in them; without it a program has [only the code that it needs](llvm-backend.md#only-the-code-that-a-program-needs-speed-t1))
 - `--release` (defaults optimization level to `O2`)
-- `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`)
+- `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`; without it and `--release`, [`aic` chooses `-O1` or `-O0`](llvm-backend.md#optimization-levels-perf-t1))
 - `-O<LEVEL>` shorthand (for example `-O2`)
 - `--verify-hash <sha256>`
 - `--manifest <path>` (writes a [manifest of the build](#files-that-aic-build-and-aic-test-write); without it there is none)
@@ -339,7 +348,7 @@ Stable `test` flags include:
 - `--jobs <N>` (how many programs to compile or run at the same time; default: the number of cores)
 - `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`
 
-The report names the level of the test programs: `level=O1` in the text and `"opt_level": "O1"` in the JSON. A replay file has it too, so `--replay` runs the tests at the same level. `--release` or `-O` next to `--replay` chooses another one. The values of a property test do not depend on the level. `aic run` and `aic test` keep no program for a later run, so a result is always from the level of the command.
+The report names the level of the test programs: `level=O1` in the text and `"opt_level": "O1"` in the JSON. Without an option it is `debug`: then `aic` chooses the level of each program [by its size](llvm-backend.md#optimization-levels-perf-t1). A replay file has it too, so `--replay` runs the tests at the same level. `--release` or `-O` next to `--replay` chooses another one. The values of a property test do not depend on the level. `aic run` and `aic test` keep no program for a later run, so a result is always from the level of the command.
 
 The report has warnings about contracts and tests that say nothing (`E4018`, `E4019`, `E4020`): after the cases in the text, and in `warnings` in the JSON, with the fields of a diagnostic of `aic check --json`. They do not change the exit code. See [Tests that check nothing](std-api/testing.md#tests-that-check-nothing). A test that returns an `Err` fails.
 
@@ -1175,6 +1184,45 @@ It compares two saved reports of `aic check --report-ownership --json` and compi
 - Exit code `0`: the comparison is complete, also when a function is worse. `1`: with `--fail-on-regression`, when `summary.worse > 0`. `2`: the reports cannot be compared (`ok` is `false`, `summary` and `functions` are `null`, and stderr has the message), or an option is wrong.
 - `--semantic` and its options do not mix with this mode: a usage error (exit code `2`).
 
+## `aic diff --behavior` output modes
+
+```bash
+aic diff --behavior <old> <new>
+aic diff --behavior <old> <new> --json
+aic diff --behavior <old> <new> --fail-on-difference
+aic diff --behavior <old> <new> --max-steps <N>
+```
+
+It calls the changed functions without effects in both versions with the same arguments. [The guide](agent-tooling/commands/aic-diff.md#compare-the-results-of-functions) has the meaning of each result, and the limits.
+
+- Text: a line with the numbers, and for each changed function its place, its name and the result. A difference has the shortest arguments and what each version does.
+- `--json`: one object with `schema_version`, `phase` (`behavior_diff`), `ok`, `error` (`message`, `diagnostics`, or `null`), `old`, `new`, `max_steps`, `solver` (`name`, `ran`, `reason`), `summary`, `functions` and `notes`.
+  - `summary`: `unchanged`, `different`, `no_difference`, `same_when_both_return`, `equal`, `not_compared`, and `contract_changes`, which are in the other numbers too
+  - `functions[]`: `function`, `file`, `line`, `changed`, `result`, `calls` and `different_calls`; when there is something to say also `example` (`arguments`, `old`, `new`, `found_by`), `calls_over_limit`, `ended_once`, `unknown_calls`, `contract_changes[]`, `other_stop` (`arguments`, `old`, `new`), `proof` (`by`, `proves`) and `reason`
+- `equal` stands only for a proof by `z3`, which `proof` names. The exit code never depends on `z3`.
+- Exit code `0`: the comparison is complete, also with differences. `1`: with `--fail-on-difference`, when a run found a difference; or a version has errors (`ok` is `false`, and `summary` and `functions` are `null`). `2`: an option is wrong. A change of the contract does not count: `aic diff --semantic --fail-on-breaking` is for it.
+- `--max-steps`: the most steps of one call, 20,000 without the option. All calls of a function have 25 times as many.
+
+## `aic review` output modes
+
+```bash
+aic review [PATH] --base <revision>
+aic review [PATH] --base <revision> --head <revision>
+aic review [PATH] --base <revision> --json
+aic review [PATH] --base <revision> --accept <id> --reason <text>
+```
+
+It compares a change with a commit. [The guide](agent-tooling/commands/aic-review.md) has the checks, each `reason`, and the rules for the tests.
+
+- Text: the verdict with numbers, the two versions, then the findings with their ids, what has no answer, and the notes.
+- `--json`: one object with `schema_version`, `phase` (`review`), `compiler_version`, `verdict`, `project`, `base`, `candidate`, `options`, `changed_files`, `summary`, `checks`, `findings`, `unknown`, `notes`, `exceptions`, `clauses`, `comparisons`, `changes`, `rules`, `tests` and `evidence`.
+  - `checks[]` has each check once: `check`, `status` (`passed`, `findings`, `unknown`, `not_requested`) and the numbers of its items
+  - `findings[]`, `unknown[]` and `notes[]` have the same form: `id`, `check`, `reason` and `message`; when there is something to say also `certainty`, `accepted`, `module`, `item`, `file`, `line`, `old` and `new`
+  - `verdict` follows from `checks`: `incomplete` with an `unknown`, else `findings` with a `findings`, else `pass`
+- Exit code `0`: `pass`. `1`: `findings`. `3`: `incomplete`, also next to findings. `2`: an option is wrong, and there is no report.
+- The same two versions with the same options and the same compiler give the same report, as long as the tests do.
+- The command writes nothing into the checkout.
+
 ## Diagnostics output modes
 
 The input is a file, or a directory with `aic.toml`. A directory has the diagnostics of the main file and of each other file under `src`, also of those that `main` does not import. Without an argument it is the working directory. See [Modules](reference/modules.md#semantics-and-rules).
@@ -1191,6 +1239,23 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 `--json`, `--sarif`, and `--show-holes` are mutually exclusive for `aic check`.
 
 `aic check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `aic check` refuses. In a project it keeps the answers of `z3` in `.aic-cache/solver/`; this changes no output.
+
+`aic check` and `aic diag` also run the functions of the package that have no effects, with a few small arguments (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)). They report the errors `E4026`, `E4027` and `E4028`. `aic build`, `aic run` and the editor do not do this. The limits are numbers of steps, so the result is the same on each computer.
+
+`aic check --show-panics` adds a list of all these functions. It changes neither the diagnostics nor the exit code, and it works with text output and `--json`; with `--sarif`, `--show-holes`, `--report-shares` or `--report-ownership` it is a usage error (exit code `2`).
+
+- Text: after the usual output, one line for each function: it stops in some calls, in no call, or it did not run and why.
+
+  ```text
+  check: ok
+  panics: 2 functions ran, 1 did not
+    main.aic:3: 'average' stops in 6 of 25 calls, for `total = 0` and `count = 0`: it divides by zero
+    main.aic:5: 'double_of_small' stops in none of 5 calls
+    main.aic:7: 'main' did not run: it has effects: `io`
+  A function that stops in no call here can still stop for other arguments.
+  ```
+
+- `--json`: one object with the fields of the daemon's `check` result and `panics`. Each entry has `function`, `file`, `start`, `end`, `line`, `result` (`always_stops`, `breaks_ensures`, `can_stop`, `none_stops`, `not_tried`), `calls`, `failed`, and `example` or `reason`. `panics` is `null` for a program with errors that have nothing to do with a run.
 
 `aic check --report-shares` adds a report of the places where a value of a data type gets a second owner (see "Ownership of data" in `docs/reference/memory.md`). It changes neither the diagnostics nor the exit code, and it works with text output and `--json`; with `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
@@ -1221,8 +1286,17 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 - The exit code is `1` when the program has errors (`programs` is `null`) or when nothing has the name of `--function` (`error.code` is `function_not_found`).
 - With `--report-shares`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
+`aic check --show-checks` lists the places that can stop the program: integer operations, indexes, broken clauses and `panic`, each with the condition that the compiler does not prove. [The places that can stop a program](reference/contracts.md#the-places-that-can-stop-a-program) explains the kinds and the answers. It is an answer of its own and not the array of `aic check --json`.
+
+- `--show-checks=all` also lists the places with a proof.
+- Text: some lines for each place, and at the end the numbers for each kind.
+- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `missing` and `known`. The `answer` is `proved`, `not_reached`, `counter` or `open`. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
+- The exit code is `1` when the program has errors (`programs` is `null`). An open place is no error.
+- With `--report-shares`, `--report-ownership`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
+
 Diagnostic JSON versioning notes:
 
+- `diagnostics[*].tried_call` is optional. `E4026`, `E4027` and `E4028` have it: `function`, `arguments` (each with `name` and `value`), `result` when the function returns, and `reason`.
 - `diagnostics[*].reasoning` is optional. Omission means no reasoning strategy pack is published for that diagnostic/code path yet.
 - When present, `reasoning.schema_version` is currently `1.0`.
 - Additive reasoning fields remain compatible within `schema_version: 1.x`; a breaking reasoning-shape change must bump `reasoning.schema_version` and update the published schemas/examples.
@@ -1256,6 +1330,7 @@ aic diag apply-fixes <file-or-workspace> --warn-unused --json
 - Missing imports: `E1300` (IO call without `std.io`), `E1301` (`len` without `std.string`), `E1304` (indexing, slicing, range or list literal without its std module), `E1313` (std type without its module) and `E2102` (a module that is not directly imported, or a function that exactly one module defines) carry a fix that inserts `import <module>;` after the last import.
 - Numbers of two types: an operator with operands of different types (`E1230`, `E1231`, `E1232`) gets a fix that converts the narrower one, `a == b` to `(a as Int) == b`, when the other type holds each of its values and the place of the result takes that type. An argument of the wrong integer type, also inside of another type such as `Vec[Int]` for `Vec[UInt8]` (`E1214`), gets a fix when it is a variable with a literal as its value: `let v: Vec[UInt8] = [1, 2];`. The literal has to fit, and each use of the variable has to be such an argument. A conversion that could lose a value has only a help, which names `.checked_to_u8()`.
 - Non-exhaustive matches (`E1246`-`E1249`, `E1290`): the fix adds one `<pattern> => unreachable("unhandled pattern: <pattern>")` arm per missing witness pattern before the closing brace, keeping the arms' indentation (one line per arm) or the one-line layout, and adds the comma the last arm lacks. Range bounds at the end of a type's domain stay open (`..=-1`, `2..`). Because `unreachable` has the `panic` effect, further edits declare `panic` on the function and every caller that does not declare it; other effect fixes for those functions (`E2001`, `E2005`) become the same edit, so one run yields code that passes `aic check`. No fix is offered inside a `total fn`. Replace the `unreachable` calls with real handling.
+- Variants with a value: a pattern without it (`E1242`), such as `MissingField` after a new version gave the variant a value, gets `MissingField(_)`, `UnknownVariant(_, _)` or `Rect { .. }`. The arm means the same as before. A value without it (`E1208`, `E1215`) has a help with the declaration and no fix, because only the program knows the value.
 
 Incremental daemon API:
 
@@ -1293,6 +1368,23 @@ Agent tooling references:
 `.aic/` and `.aic-cache/test/` hide themselves from git with a `.gitignore` of their own. `aic init` writes a `.gitignore` for the project too, with a line for the default output `main`.
 
 `test_results.json` has the report of `aic test --json` for the last run, in each mode. Its paths start at the root of the project; the report on stdout has the paths as you wrote them.
+
+### The build cache
+
+`clang` needs most of the time of a build. So `aic` keeps the object files that `clang` made, and uses them again when nothing changed. One cache serves all projects of the user. This holds for all commands that build a program: `build`, `run`, `test`, `bench`, `profile` and the daemon.
+
+- **What decides.** `aic` checks the program and makes its code in each build. It uses an object again only when `clang` would read the same code with the same options, the same C runtime and headers, the same version of `clang` and `aic`, and the same variables such as `CPATH`. So there is no list of dependencies, and a changed interface, generic function or contract cannot be missed. The linker runs in each build and reads the C code and the libraries of the program anew.
+- **Place.** `~/.aic/cache/build`, or `cache/build` in `AIC_HOME`. `AIC_BUILD_CACHE=<folder>` names another folder, and `AIC_BUILD_CACHE=off` switches the cache off. Only the user can read the folder. A compiler that runs from its build folder keeps the cache there.
+- **Size.** At most 1 GB, or `AIC_BUILD_CACHE_MB=<number>`. When it is full, the objects with the oldest use go first. A build looks at the size at most once in a minute, so the cache can be larger for a short time.
+- **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `aic` says so in one line and makes all objects again.
+- **Large programs.** A debug build of a program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). `clang` runs for several objects at a time: one for each processor, or at most `AIC_BUILD_JOBS=<number>`.
+- **What stays slow.** A program with `--debug-info` is always one object, and so is a program with `--release` or `-O1` to `-O3`. After each change `clang` compiles all of it again. For the self-host compiler (44,000 lines) a build after a change of one function takes 24 seconds with `--debug-info`, and 3 seconds without it.
+- **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `aic` does not notice when the content of such a file changes. `AIC_BUILD_CACHE=off aic build main.aic` builds once without the cache, and `aic cache clear` removes the old objects for all later builds.
+- **Scripts.** When `AIC_CLANG` names a script, there is no cache, because nobody knows what the script does.
+
+`aic cache` prints the folder and the size, and `aic cache clear` removes all objects. The only case that needs this is a changed file that the cache does not see.
+
+A package is part of the program that uses it, and a program has only the functions that it needs. So two programs share the object of the C runtime, but each one translates the package itself: a package with 3,000 lines costs less than two seconds, once for each project.
 
 ### Migration
 

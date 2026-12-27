@@ -1,0 +1,86 @@
+module examples.core.constant_patterns;
+
+import std.io;
+
+// A constant is a pattern, so a `match` can use the names that a program has for
+// its numbers and texts.
+
+const FOUND: Int = 200;
+
+const MISSING: Int = 404;
+
+const FIRST_ERROR: Int = 400;
+
+const LAST_ERROR: Int = FIRST_ERROR + 199;
+
+const START: String = "start";
+
+const STOP: String = "stop";
+
+const LETTER_A: Char = 'a';
+
+const LETTER_F: Char = 'f';
+
+struct Header {
+    size: Int,
+}
+
+impl Header {
+    const SIZE: Int = 12;
+}
+
+// `MISSING` is before the range that has it too, so both arms are reached.
+fn name_of_status(status: Int) -> String {
+    match status {
+        FOUND => "found",
+        MISSING => "missing",
+        FIRST_ERROR..=LAST_ERROR => "error",
+        _ => "other",
+    }
+}
+
+fn number_of_command(command: Option[String]) -> Int {
+    match command {
+        Some(START) => 1,
+        Some(STOP) => 2,
+        Some(_) => 0,
+        None => -1,
+    }
+}
+
+fn is_hex_letter(letter: Char) -> Bool {
+    match letter {
+        LETTER_A..=LETTER_F => true,
+        _ => false,
+    }
+}
+
+// The path of a type names a constant too.
+fn is_header(size: Int) -> Bool {
+    if let Header::SIZE = size {
+        true
+    } else {
+        false
+    }
+}
+
+// A name with a small letter is a new variable: it matches each value.
+fn next(status: Int) -> Int {
+    match status {
+        FOUND => 0,
+        other => other + 1,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(name_of_status(200)); // found
+    println_str(name_of_status(404)); // missing
+    println_str(name_of_status(503)); // error
+    println_str(name_of_status(700)); // other
+    println_int(number_of_command(Some("stop"))); // 2
+    println_int(number_of_command(Some("wait"))); // 0
+    println_bool(is_hex_letter('c')); // true
+    println_bool(is_header(12)); // true
+    println_int(next(41)); // 42
+    0
+}
