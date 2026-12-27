@@ -68,3 +68,5 @@ red: 3
 - Read a map with `match`, because a key can be missing. Here, a missing word has the count `0`.
 - `map.entries` goes from the smallest key to the largest, so the words are in the order of the alphabet.
 - All functions have comments with examples in [`std/vec.aic`](../../std/vec.aic) and [`std/map.aic`](../../std/map.aic).
+
+Next chapter: [12 Tests](12-tests.md)
