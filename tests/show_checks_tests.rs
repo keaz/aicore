@@ -537,3 +537,43 @@ fn the_reference_shows_the_real_output() {
     let shown = format!("$ aic check {example} --show-checks\n{list}```\n");
     assert!(page.contains(&shown), "the page does not have:\n{shown}");
 }
+
+/// `tl_get` stops for the result of a `thread_local` that failed. `try_thread_local` says that
+/// its result has a value.
+#[test]
+fn a_thread_local_of_try_thread_local_has_a_value() {
+    let folder = program(
+        r#"import std.concurrent;
+
+fn proved_here() -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(depth) = concurrent.try_thread_local(|| -> Int { 7 }) else { return 0; };
+    concurrent.tl_get(depth)
+}
+fn proved_in_a_task() -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(depth) = concurrent.try_thread_local(|| -> Int { 7 }) else { return 0; };
+    let Ok(task) = concurrent.try_spawn(|| -> Int { concurrent.tl_get(depth) }) else { return 0; };
+    concurrent.join(task).unwrap_or(0)
+}
+fn open_old() -> Int effects { concurrency } capabilities { concurrency } {
+    concurrent.tl_get(concurrent.thread_local(|| -> Int { 7 }))
+}
+fn open_argument(depth: ThreadLocal[Int]) -> Int effects { concurrency } { concurrent.tl_get(depth) }
+fn main() -> Int { 0 }
+"#,
+    );
+    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    for (name, answer) in [
+        ("proved_here", "proved"),
+        ("proved_in_a_task", "proved"),
+        ("open_old", "open"),
+        ("open_argument", "open"),
+    ] {
+        let places = places(&report, name);
+        let answers = places.iter().map(|it| (it.0.as_str(), it.2.as_str()));
+        assert_eq!(
+            answers.collect::<Vec<_>>(),
+            [("requires", answer)],
+            "{name}"
+        );
+    }
+}

@@ -2624,17 +2624,25 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 #[test]
 fn tl_get_without_a_thread_local_ends_the_program() {
     // It has no error to return, and it called itself for ever.
-    let dir = tempdir().expect("tempdir");
-    let source = r#"
-import std.concurrent;
-import std.io;
-import std.probe;
-fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
-    let gone: ThreadLocal[String] = local_of(999);
-    println_str(tl_get(gone));
-    0
+    // The number of a `thread_local` that failed is 0.
+    for (number, message) in [
+        (0, "requires failed in tl_get"),
+        (999, "tl_get: the thread-local does not exist"),
+    ] {
+        let source = format!(
+            "import std.concurrent;\nimport std.io;\nimport std.probe;\n\
+             fn main() -> Int effects {{ io, concurrency }} \
+             capabilities {{ io, concurrency }} {{\n    \
+             let gone: ThreadLocal[String] = local_of({number});\n    \
+             println_str(tl_get(gone));\n    0\n}}\n"
+        );
+        ends_with(&source, message);
+    }
 }
-"#;
+
+/// Runs a program that has to stop with `message`.
+fn ends_with(source: &str, message: &str) {
+    let dir = tempdir().expect("tempdir");
     let file = write_program(dir.path(), source);
     let output = Command::new(support::aic())
         .env("AIC_STD_ROOT", dir.path().join("std"))
@@ -2644,10 +2652,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         .expect("run aic");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
-    assert!(
-        stderr.contains("tl_get: the thread-local does not exist"),
-        "{stderr}"
-    );
+    assert!(stderr.contains(message), "{stderr}");
 }
 
 #[test]

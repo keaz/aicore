@@ -152,8 +152,8 @@ fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effect
 fn atomic_load_bool(a: AtomicBool) -> Bool effects { concurrency }
 fn atomic_store_bool(a: AtomicBool, value: Bool) -> () effects { concurrency }
 fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency }
-fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
-fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency }
+fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } ensures match result { Ok(tl) => tl.handle != 0, Err(_) => true }
+fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency } requires tl.handle != 0
 fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }
 
 fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }
@@ -259,8 +259,9 @@ shows this.
   so the system sets a limit, often a few thousand. `try_spawn` returns `Io` then. Set
   `AIC_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
   is not joined or dropped yet.
-- `tl_get` of a thread-local that does not exist, such as the result of the deprecated
-  `thread_local` after a failure, panics, because it has no error to return.
+- `tl_get` has no error to return, so it has the clause `requires tl.handle != 0`. It is
+  always true for the result of `try_thread_local`. The result of the deprecated
+  `thread_local` after a failure breaks it, and the program stops.
 
 ## Async Operations End by Themselves
 

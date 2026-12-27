@@ -183,7 +183,7 @@ Behavior that changes without an error:
 - **A task that nobody joins drops its result at its end.** Before, the result and the thread stayed until the program ended. A `spawn(...)` whose result nobody uses is fine now, also in a loop.
 - **Only a copy keeps the object.** A program that kept the number of a task or a counter has to keep the value itself, see [section 11](#11-only-std-makes-handles).
 - **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `AIC_RT_LIMIT_CONC_TASKS=128`.
-- **`tl_get` of a thread-local that does not exist** ends the program with a panic. Before, it called itself for ever.
+- **`tl_get` of a thread-local that does not exist** ends the program with a panic: a `requires` clause of `tl_get` is false then. Before, it called itself for ever.
 - **`scope_join_all` returns an error once.** A second call returns `Ok(true)` when no other task failed since then.
 
 `AsyncIntOp`, `AsyncStringOp`, `AsyncFsTextOp`, `AsyncFsBytesOp` and `AsyncFsBoolOp` count their copies too. See [Async Operations End by Themselves](io-concurrency-runtime.md#async-operations-end-by-themselves). No function changes. These things behave differently:

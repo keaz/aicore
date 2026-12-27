@@ -1076,6 +1076,10 @@
   "examples/io/terminal_prompt.aic": {
     "main": {"overflow": "of 1"}
   },
+  "examples/io/thread_local_isolation.aic": {
+    "run": {"requires": "1 2 of 2"},
+    "worker": {"requires": "2 of 2"}
+  },
   "examples/io/tls_async_submit_wait.aic": {
     "exchange": {"overflow": "of 6"}
   },
@@ -1346,7 +1350,9 @@
     "std.bytes::compare_bytes": {"overflow": "1 of 1"}
   },
   "std/concurrent.aic": {
-    "std.concurrent::select_any": {"division": "1 2 of 2", "overflow": "1 2 of 2"}
+    "std.concurrent::select_any": {"division": "1 2 of 2", "overflow": "1 2 of 2"},
+    "std.concurrent::tl_get": {"requires": "1 of 1"},
+    "std.concurrent::try_thread_local": {"ensures": "of 1"}
   },
   "std/deque.aic": {
     "std.deque::deque_len": {"overflow": "of 1"},
