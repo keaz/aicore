@@ -48,6 +48,7 @@ mod debug_info;
 mod debug_printers;
 mod debug_types;
 mod edited_source;
+mod enum_layout;
 mod generator_arbitrary;
 mod generator_arguments;
 mod generator_arith;
@@ -2369,6 +2370,20 @@ pub struct CodegenOptions {
     /// the lines when the program runs.
     pub debug_variables: bool,
     pub functions: FunctionSet,
+    pub enums: EnumStorage,
+}
+
+/// What an enum has in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EnumStorage {
+    /// One area for the payloads of all variants, for a target with addresses of 64 bits.
+    #[default]
+    Pointers64,
+    /// The same for a target with addresses of 32 bits.
+    Pointers32,
+    /// A field for the payload of each variant. No program has this. A reader of the code
+    /// can follow the parts of a payload.
+    FieldPerVariant,
 }
 
 /// Which functions the generated code has.
@@ -2640,6 +2655,7 @@ fn emit_llvm_with(
     let started = Instant::now();
     let template_lowered = crate::template_lowering::lower_template_literals(program);
     type_names::start();
+    enum_layout::start(options.enums);
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
     prepare(&mut gen);
     gen.generate();
@@ -5771,22 +5787,33 @@ fn llvm_type(ty: &LType) -> String {
                 // whose elements have none, so it would always be empty.
                 fields.push(llvm_slot_type(&LType::Unit));
             }
-            format!("{{ {} }}", fields.join(", "))
+            type_names::name_for(format!("{{ {} }}", fields.join(", ")))
         }),
         LType::Enum(layout) => layout.llvm.get_or_make(|| {
-            let mut parts = Vec::new();
-            parts.push("i32".to_string());
-            for variant in &layout.variants {
-                parts.push(match &variant.payload {
-                    Some(payload) => llvm_slot_type(payload),
-                    None => "i8".to_string(),
-                });
-            }
-            if layout.drop_flag {
-                parts.push(generator_memory::DROP_FLAG_TYPE.to_string());
-            }
-            format!("{{ {} }}", parts.join(", "))
+            let payloads = layout.variants.iter().map(|variant| &variant.payload);
+            enum_layout::name_for(&enum_layout::Variants {
+                address: payloads.clone().flatten().find_map(address_in),
+                payloads: payloads
+                    .map(|payload| match payload {
+                        None => enum_layout::Payload::None,
+                        Some(LType::Unit) => enum_layout::Payload::Unit,
+                        Some(payload) => enum_layout::Payload::Value(llvm_type(payload)),
+                    })
+                    .collect(),
+                drop_flag: (layout.drop_flag).then_some(generator_memory::DROP_FLAG_TYPE),
+            })
         }),
+    }
+}
+
+/// The field of a value of type `ty` with an address that is never zero. Only an empty
+/// place has a zero there.
+fn address_in(ty: &LType) -> Option<usize> {
+    match ty {
+        LType::Fn(_) => Some(generator_memory::FN_VALUE_CODE_INDEX),
+        LType::DynTrait(_) => Some(generator_memory::DYN_VALUE_METHODS_INDEX),
+        LType::Struct(_) if generator_box::is_box_type(ty) => Some(0),
+        _ => None,
     }
 }
 

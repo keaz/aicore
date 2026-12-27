@@ -3065,23 +3065,13 @@ impl<'a> Generator<'a> {
     ) -> Option<Value> {
         let (_, _, some_index, none_index) = self.option_layout_parts(option_ty, span)?;
         let payload = self.payload_or_empty(payload, has_value, fctx);
-        let option_llvm = llvm_type(option_ty);
-        let [tag, tagged] = [(); 2].map(|()| self.new_temp());
-        fctx.lines.extend([
-            format!("  {tag} = select i1 {has_value}, i32 {some_index}, i32 {none_index}"),
-            format!("  {tagged} = insertvalue {option_llvm} zeroinitializer, i32 {tag}, 0"),
-        ]);
-        let mut repr = tagged;
-        if payload.ty != LType::Unit {
-            let option = self.new_temp();
-            fctx.lines.push(format!(
-                "  {option} = insertvalue {option_llvm} {repr}, {} {}, {}",
-                llvm_type(&payload.ty),
-                coerce_repr(&payload, &payload.ty),
-                some_index + 1
-            ));
-            repr = option;
-        }
+        let tag = self.new_temp();
+        fctx.lines.push(format!(
+            "  {tag} = select i1 {has_value}, i32 {some_index}, i32 {none_index}"
+        ));
+        let payload_repr = coerce_repr(&payload, &payload.ty);
+        let payload = Some((some_index, &payload.ty, payload_repr.as_str()));
+        let repr = self.push_enum(option_ty, &tag, payload, &mut fctx.lines);
         Some(Value {
             ty: option_ty.clone(),
             repr: Some(repr),

@@ -275,7 +275,7 @@ In `src/codegen/`:
   - So a diagnostic of code generation needs the file of the function too. `Generator::with_file_of` sets `Generator::file` for the time that a function is generated. Generic instances are generated inside of the function that calls them, which can be in another file.
   - On macOS the build gives the program a UUID of its content after the link. `set_uuid_of_debug_symbols` writes the same one into the `.dSYM`.
   - Variables: `Generator::note_variable` writes a comment line after a name has its value, and `DebugInfo::attach` makes the call of `llvm.dbg.declare` from it. Code that gives a new kind of name a place needs this call. Only `--debug-info` sets `CodegenOptions::debug_variables`; the reports of costs and `--count-memory` use the lines alone.
-  - `src/codegen/debug_types.rs` has the layout of each type as numbers. A change of `llvm_type` for a struct, an enum, `String` or `Vec` needs one there. The test `debug_information_has_the_layout_of_clang` compares both. 128-bit integers have two layouts on x86-64, the second for clang before LLVM 18.
+  - `src/codegen/debug_types.rs` has the layout of each type as numbers. A change of `llvm_type` for a struct, `String` or `Vec` needs one there; the places in an enum come from `enum_layout.rs`. The test `debug_information_has_the_layout_of_clang` compares both. 128-bit integers have two layouts on x86-64, the second for clang before LLVM 18.
   - A debugger must never show a wrong value: `debug_info::without_partial_values` removes the places that the optimizer can make wrong.
   - `src/codegen/debug_printers.py` is one script for lldb and gdb. `debug_printers.rs` puts it into the `.dSYM` or into the section `.debug_gdb_scripts`. It knows a `String`, a `Vec` and an enum by the names of their members, so a new name in `debug_types.rs` needs one there.
   - `src/codegen/runtime/trace_lines.c` reads the lines for a stack trace (DWARF 5, Mach-O and ELF). It is code only with `AIC_RT_TRACE_LINES`. Everything that it reads can be wrong, so each read goes through `aic_rt_trace_number` and its kind. The hash of a path is the same as in `panic_place.rs`.
@@ -1223,6 +1223,15 @@ Verifier-focused examples:
 User-facing rules: `docs/reference/memory.md`. The module documentation of `src/codegen/generator_memory.rs` states the lowering rules next to the code.
 
 **Blocks.** Every heap block of the runtime has a 16-byte header in front of its data (`AicRtBlock` in `src/codegen/runtime/part01.c`): the reference count, then one word that a `Vec` buffer uses for the number of initialized elements (`meta.committed`) and a type-erased box for its routines (`meta.ops`). A count of -1 marks static data: a string literal is emitted as `{ i64 -1, i64 0, [L x i8] }`, and retain and release ignore it. A count below -1 marks a block that several threads can see, see [Values Between Threads](#values-between-threads-trait-t8). Inside the runtime `malloc`, `calloc`, `realloc` and `free` are macros for counted blocks. Memory that libc or another library allocated must go back through `aic_rt_sys_free`.
+
+**Enums (#568).** `src/codegen/enum_layout.rs` decides how an enum lies in memory. The generator does not see it: it writes an enum as `{ i32 number, payload of variant 0, payload of variant 1, ..., drop flag }`, and `share_payloads` translates each `extractvalue`, `insertvalue` and `getelementptr` with a field of an enum at the start of `finish()`. After that, `type_names::text_of` has the fields in memory.
+
+- Make an enum only with `Generator::push_enum`. It sets the number first and then at most one payload.
+- Ask for the number before you read or change a payload, also for a payload that would be empty. The payload of another variant has the same bytes.
+- No code may take the address of the number. Load the enum, or store a whole one.
+- Every enum has a name (`%type.<checksum>`), also a small one, because the translation finds enums by it.
+- `aic cost` and the cost model read the code with a field for each variant (`EnumStorage::FieldPerVariant`), because they follow the parts of a payload.
+- `take_from_place` moves parts out of an enum only when it has their variant (`has_part`).
 
 **Small blocks (#618).** `src/codegen/runtime/small_blocks.c` allocates blocks of up to 512 bytes with their header. Its first comment has the design: pages of 4 KB with blocks of one size, a pool of pages for each thread, a list for blocks that another thread ends, and chunks of pages that go back to the system.
 

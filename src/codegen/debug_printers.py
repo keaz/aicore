@@ -3,11 +3,15 @@
 `aic build --debug-info` puts this file into the debug information. A type is known by
 its name and its members: a `String` and a `Vec` have `ptr`, `len` and `cap`, and an enum
 has the enumeration `variant`.
+
+An enum of an address and of nothing has no number for the variant. Then `variant` has the
+size of an address and a name only for the variant without a payload, where it is zero.
 """
 
 # A `len` that is wrong must not make a debugger read all of the memory.
 MAX_BYTES = 4096
 MAX_ITEMS = 1000
+SIZE_OF_ADDRESS = 8
 
 
 def kind_of(name, names, first_is_enumeration):
@@ -63,8 +67,14 @@ if lldb is not None:
     def vec_summary(value, _):
         return "len = %d" % _member(value, "len").GetValueAsSigned(-1)
 
+    def _variant(value):
+        variant = _member(value, "variant")
+        if variant.GetByteSize() == SIZE_OF_ADDRESS and variant.GetValueAsUnsigned(0) != 0:
+            return value.GetType().GetCanonicalType().GetFieldAtIndex(1).GetName()
+        return variant.GetValue()
+
     def enum_summary(value, _):
-        return _member(value, "variant").GetValue()
+        return _variant(value)
 
     class VecItems:
         def __init__(self, value, _):
@@ -95,7 +105,7 @@ if lldb is not None:
             self.value = value
 
         def update(self):
-            name = _member(self.value, "variant").GetValue()
+            name = _variant(self.value)
             self.child = _member(self.value, name) if name else None
 
         def num_children(self):
@@ -163,7 +173,10 @@ if gdb is not None:
     class EnumPrinter:
         def __init__(self, value):
             self.value = value
-            self.variant = str(value["variant"])
+            variant = value["variant"]
+            self.variant = str(variant)
+            if variant.type.sizeof == SIZE_OF_ADDRESS and int(variant) != 0:
+                self.variant = value.type.strip_typedefs().fields()[1].name
 
         def to_string(self):
             return self.variant

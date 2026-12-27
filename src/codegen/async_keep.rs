@@ -331,7 +331,7 @@ impl<'a> Text<'a> {
 }
 
 /// The register that `line` sets.
-fn set_register(line: &str) -> Option<&str> {
+pub(super) fn set_register(line: &str) -> Option<&str> {
     let (name, _) = line.strip_prefix("  ")?.split_once(" = ")?;
     name.starts_with('%').then_some(name)
 }
@@ -345,7 +345,7 @@ fn name_at(line: &str, start: usize) -> &str {
 }
 
 /// The operation of `line` and what follows it.
-fn operation(line: &str) -> (&str, &str) {
+pub(super) fn operation(line: &str) -> (&str, &str) {
     let text = match set_register(line) {
         Some(register) => &line["  ".len() + register.len() + " = ".len()..],
         None => line.trim_start(),
@@ -373,7 +373,7 @@ fn is_type_start(text: &str) -> bool {
 }
 
 /// The type at the start of `text`.
-fn type_at(text: &str) -> &str {
+pub(super) fn type_at(text: &str) -> &str {
     let mut end = match text.chars().next() {
         Some('{' | '[' | '<' | '(') => closing(text),
         Some('%') => name_at(text, 0).len(),
@@ -466,7 +466,7 @@ fn result_type(line: &str) -> Option<String> {
 }
 
 /// The type of part `index` of a value of type `ty`.
-fn part_type(ty: &str, index: usize) -> Option<String> {
+pub(super) fn part_type(ty: &str, index: usize) -> Option<String> {
     let in_full = super::type_names::text_of(ty);
     let ty = in_full.as_deref().unwrap_or(ty);
     if let Some(fields) = ty.strip_prefix('{').and_then(|ty| ty.strip_suffix('}')) {
@@ -477,7 +477,7 @@ fn part_type(ty: &str, index: usize) -> Option<String> {
 }
 
 /// `text` cut at the commas that are not in brackets.
-fn split_parts(text: &str) -> Vec<&str> {
+pub(super) fn split_parts(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut depth, mut start) = (0usize, 0);
     for (index, byte) in text.bytes().enumerate() {

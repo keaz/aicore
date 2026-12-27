@@ -7828,3 +7828,273 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// All variants share the same bytes (#568). Here the payloads have numbers of each size,
+/// addresses, floats and structures at the same place, and each variant follows each other
+/// one in a local and in a list.
+#[test]
+fn each_variant_of_an_enum_keeps_its_value() {
+    assert_clean_output(
+        r#"import std.io;
+import std.vec;
+import std.box;
+import std.string;
+
+trait Shape {
+    fn area(self: Self) -> Int;
+}
+
+struct Square { side: Int }
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int { self.side * self.side }
+}
+
+struct Small { a: Bool, b: Int8, c: UInt16, d: Float32 }
+struct Mixed { on: Bool, text: String, half: Float32, wide: Int128, last: Char }
+struct Nested { first: Bool, inner: Option[Small], list: Vec[String] }
+
+enum Any {
+    Nothing,
+    Flag(Bool),
+    Tiny(Int8),
+    Letter(Char),
+    Half(Float32),
+    Real(Float),
+    Whole(Int),
+    Huge(UInt128),
+    Text(String),
+    List(Vec[Int]),
+    Parts(Small),
+    Wide(Mixed),
+    Deep(Nested),
+    Cell(Box[Any]),
+    Work(Fn(Int) -> Int),
+    Thing(dyn Shape),
+    Unit(()),
+    Pair((Bool, Option[Int])),
+    Maybe(Option[Box[Any]]),
+    Outcome(Result[String, Int])
+}
+
+fn small(n: Int) -> Small {
+    Small { a: n % 2 == 1, b: -7, c: 65000, d: 1.5 }
+}
+
+fn show_small(s: Small) -> String {
+    f"{s.a} {s.b} {s.c} {s.d}"
+}
+
+fn show(any: Any) -> String {
+    match any {
+        Nothing => "nothing",
+        Flag(b) => f"flag {b}",
+        Tiny(n) => f"tiny {n}",
+        Letter(c) => f"letter {c}",
+        Half(x) => f"half {x}",
+        Real(x) => f"real {x}",
+        Whole(n) => f"whole {n}",
+        Huge(n) => f"huge {n}",
+        Text(t) => f"text {t}",
+        List(items) => f"list {items.len()} {items[1]}",
+        Parts(s) => f"parts {show_small(s)}",
+        Wide(m) => f"wide {m.on} {m.text} {m.half} {m.wide} {m.last}",
+        Deep(n) => match n.inner {
+            Some(s) => f"deep {n.first} {show_small(s)} {n.list[0]}",
+            None => f"deep {n.first} none {n.list.len()}",
+        },
+        Cell(inner) => f"cell of {show(*inner)}",
+        Work(f) => f"work {f(20)}",
+        Thing(shape) => f"thing {shape.area()}",
+        Unit(_) => "unit",
+        Pair(p) => match p.1 {
+            Some(n) => f"pair {p.0} {n}",
+            None => f"pair {p.0} none",
+        },
+        Maybe(m) => match m {
+            Some(inner) => f"maybe {show(*inner)}",
+            None => "maybe not",
+        },
+        Outcome(r) => match r {
+            Ok(t) => f"good {t}",
+            Err(code) => f"bad {code}",
+        },
+    }
+}
+
+fn all(name: String) -> Vec[Any] {
+    let more = 22;
+    let mut items: Vec[Any] = vec.new_vec();
+    items = items.push(Nothing());
+    items = items.push(Flag(true));
+    items = items.push(Tiny(-3));
+    items = items.push(Letter('ß'));
+    items = items.push(Half(0.25));
+    items = items.push(Real(-2.75));
+    items = items.push(Whole(-9000000000));
+    items = items.push(Huge(340282366920938463463374607431768211455));
+    items = items.push(Text(f"to {name}"));
+    items = items.push(List([4, 5, 6]));
+    items = items.push(Parts(small(1)));
+    items = items.push(Wide(Mixed { on: true, text: f"m {name}", half: 3.5, wide: -5, last: 'z' }));
+    items = items.push(Deep(Nested { first: true, inner: Some(small(2)), list: [f"l {name}"] }));
+    items = items.push(Deep(Nested { first: false, inner: None(), list: [name, name] }));
+    items = items.push(Cell(box.new_box(Text(f"in {name}"))));
+    items = items.push(Work(|n: Int| -> Int { n + more }));
+    items = items.push(Thing(Square { side: 9 }));
+    items = items.push(Unit(()));
+    items = items.push(Pair((true, Some(12))));
+    items = items.push(Pair((false, None())));
+    items = items.push(Maybe(Some(box.new_box(Whole(5)))));
+    items = items.push(Maybe(None()));
+    items = items.push(Outcome(Ok(f"r {name}")));
+    items = items.push(Outcome(Err(404)));
+    items
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items = all("Ann");
+    for item in items {
+        print_str(show(item) + "\n");
+    };
+    // Each variant takes the place of each other one.
+    let mut slot: Any = Nothing();
+    let mut length = 0;
+    for first in items {
+        slot = first;
+        length = length + show(slot).len();
+        for second in items {
+            slot = second;
+            length = length + show(slot).len();
+        };
+    };
+    print_int(length);
+    let last = items.len() - 1;
+    for i in 0..last {
+        items[i] = items[last - i];
+    };
+    print_str(show(items[0]) + ", " + show(items[last - 3]) + "\n");
+    0
+}
+"#,
+        &[
+            "nothing",
+            "flag true",
+            "tiny -3",
+            "letter ß",
+            "half 0.25",
+            "real -2.75",
+            "whole -9000000000",
+            "huge 340282366920938463463374607431768211455",
+            "text to Ann",
+            "list 3 5",
+            "parts true -7 65000 1.5",
+            "wide true m Ann 3.5 -5 z",
+            "deep true false -7 65000 1.5 l Ann",
+            "deep false none 2",
+            "cell of text in Ann",
+            "work 42",
+            "thing 81",
+            "unit",
+            "pair true 12",
+            "pair false none",
+            "maybe whole 5",
+            "maybe not",
+            "good r Ann",
+            "bad 404",
+            "8325",
+            "bad 404, maybe whole 5",
+        ],
+    );
+}
+
+/// A function can move the payload of one of several variants, or a part of it. The rest
+/// ends once, and nothing ends for the variants that the value does not have.
+#[test]
+fn a_moved_payload_of_an_enum_ends_once() {
+    assert_clean_output(
+        r#"import std.io;
+import std.vec;
+import std.string;
+
+struct Ticket { name: String, seat: Int }
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+
+impl Drop[Ticket] {
+    fn drop(self: Ticket) -> () effects { io } capabilities { io } {
+        print_str(f"end {self.name}\n")
+    }
+}
+
+struct Two { left: Ticket, right: Ticket, note: String }
+
+enum Seat {
+    Empty,
+    One(Ticket),
+    Number(Int),
+    Both(Two),
+    Named(String),
+    Row(Vec[Ticket])
+}
+
+fn ticket(name: String) -> Ticket { Ticket { name: name, seat: 4 } }
+
+fn use_ticket(t: Ticket) -> Int effects { io } capabilities { io } {
+    print_str(f"use {t.name}\n");
+    t.seat
+}
+
+fn take(seat: Seat) -> Int effects { io } capabilities { io } {
+    match seat {
+        Empty => 0,
+        One(t) => use_ticket(t),
+        Number(n) => n,
+        Both(two) => use_ticket(two.left),
+        Named(n) => n.len(),
+        Row(list) => list.len(),
+    }
+}
+
+fn first_of(seat: Seat) -> Option[Ticket] {
+    match seat {
+        One(t) => Some(t),
+        Both(two) => Some(two.right),
+        _ => None(),
+    }
+}
+
+fn seats(n: Int) -> Seat {
+    if n == 0 { Empty() }
+    else if n == 1 { One(ticket("a")) }
+    else if n == 2 { Number(77) }
+    else if n == 3 { Both(Two { left: ticket("l"), right: ticket("r"), note: "both" }) }
+    else if n == 4 { Named("somebody") }
+    else { Row([ticket("x"), ticket("y")]) }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for n in 0..6 {
+        print_str(f"-- {n}\n");
+        print_int(take(seats(n)));
+        match first_of(seats(n)) {
+            Some(t) => print_str(f"first {t.name}\n"),
+            None => print_str("no first\n"),
+        };
+        let mut place = seats(n);
+        place = seats((n + 2) % 6);
+        let result = if n % 2 == 0 { take(place) } else { 0 };
+        print_int(result);
+    };
+    0
+}
+"#,
+        &[
+            "-- 0", "0", "no first", "77", "-- 1", "use a", "4", "end a", "first a", "end a",
+            "end a", "0", "end l", "end r", "-- 2", "77", "no first", "8", "-- 3", "use l", "4",
+            "end l", "end r", "end l", "first r", "end r", "end l", "end r", "0", "end x", "end y",
+            "-- 4", "8", "no first", "0", "-- 5", "2", "end x", "end y", "end x", "end y",
+            "no first", "end x", "end y", "0", "end a",
+        ],
+    );
+}

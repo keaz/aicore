@@ -2165,82 +2165,33 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let ty = LType::Enum(layout.clone());
-        let mut acc = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = insertvalue {} {}, i32 {}, 0",
-            acc,
-            llvm_type(&ty),
-            unfilled_layout_repr(layout.drop_flag),
-            variant_index
-        ));
-        for (idx, variant) in layout.variants.iter().enumerate() {
-            let (slot_ty, slot_repr) = if let Some(payload_ty) = &variant.payload {
-                let slot_ty_for_payload = if *payload_ty == LType::Unit {
-                    "i8".to_string()
-                } else {
-                    llvm_type(payload_ty)
+        let payload = match expected_payload {
+            Some(expected) => {
+                let problem = match &payload {
+                    Some(value) if value.ty == *expected => None,
+                    Some(value) => Some(format!(
+                        "enum payload expects '{}', found '{}'",
+                        render_type(expected),
+                        render_type(&value.ty)
+                    )),
+                    None => Some("enum variant expects payload".to_string()),
                 };
-                let slot_default_for_payload = if *payload_ty == LType::Unit {
-                    "0".to_string()
-                } else {
-                    default_value(payload_ty)
-                };
-                if idx == variant_index {
-                    if let Some(payload_value) = payload.as_ref() {
-                        if payload_value.ty != *payload_ty {
-                            self.diagnostics.push(Diagnostic::error(
-                                "E5011",
-                                format!(
-                                    "enum payload expects '{}', found '{}'",
-                                    render_type(payload_ty),
-                                    render_type(&payload_value.ty)
-                                ),
-                                self.file,
-                                span,
-                            ));
-                            (slot_ty_for_payload, slot_default_for_payload)
-                        } else {
-                            let slot_repr = if *payload_ty == LType::Unit {
-                                "0".to_string()
-                            } else {
-                                payload_value
-                                    .repr
-                                    .clone()
-                                    .unwrap_or_else(|| default_value(payload_ty))
-                            };
-                            (slot_ty_for_payload, slot_repr)
-                        }
-                    } else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E5011",
-                            "enum variant expects payload",
-                            self.file,
-                            span,
-                        ));
-                        (slot_ty_for_payload, slot_default_for_payload)
-                    }
-                } else {
-                    (slot_ty_for_payload, slot_default_for_payload)
+                if let Some(problem) = problem {
+                    self.diagnostics
+                        .push(Diagnostic::error("E5011", problem, self.file, span));
+                    return None;
                 }
-            } else {
-                ("i8".to_string(), "0".to_string())
-            };
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = insertvalue {} {}, {} {}, {}",
-                reg,
-                llvm_type(&ty),
-                acc,
-                slot_ty,
-                slot_repr,
-                idx + 1
-            ));
-            acc = reg;
-        }
+                let repr = payload.map(|value| coerce_repr(&value, expected));
+                Some(expected).zip(repr)
+            }
+            None => None,
+        };
+        let payload = (payload.as_ref()).map(|(ty, repr)| (variant_index, *ty, repr.as_str()));
+        let ty = LType::Enum(layout.clone());
+        let repr = self.push_enum(&ty, &variant_index.to_string(), payload, &mut fctx.lines);
         Some(Value {
             ty,
-            repr: Some(acc),
+            repr: Some(repr),
         })
     }
 

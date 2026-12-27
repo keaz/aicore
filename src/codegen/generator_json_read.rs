@@ -427,11 +427,13 @@ impl Generator<'_> {
         lines.push("known:".to_string());
         self.push_json_step("%tag_code", lines);
         self.push_json_part_since(JsonPart::Field("tag"), start, lines);
-        let tag_place = self.push_place_of_part(ty, "%out", 0, lines);
+        let llvm_ty = llvm_type(ty);
         lines.extend([
             "  %index = load i64, i64* %index_slot".to_string(),
             "  %tag = trunc i64 %index to i32".to_string(),
-            format!("  store i32 %tag, i32* {tag_place}"),
+            // The payload is empty until its value exists.
+            format!("  %tagged = insertvalue {llvm_ty} zeroinitializer, i32 %tag, 0"),
+            format!("  store {llvm_ty} %tagged, {llvm_ty}* %out"),
             "  switch i32 %tag, label %plain [".to_string(),
         ]);
         let payloads = payload_parts(layout);

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
-const PREFIX: &str = "%type.";
+pub(super) const PREFIX: &str = "%type.";
 /// No type with less text gets a name.
 const LONGEST_TEXT: usize = 64;
 
@@ -30,7 +30,7 @@ pub(super) struct TypeText(OnceCell<Rc<str>>);
 
 impl TypeText {
     pub(super) fn get_or_make(&self, make: impl FnOnce() -> String) -> String {
-        self.0.get_or_init(|| name_for(make()).into()).to_string()
+        self.0.get_or_init(|| make().into()).to_string()
     }
 }
 
@@ -49,16 +49,24 @@ impl fmt::Debug for TypeText {
     }
 }
 
-fn name_for(text: String) -> String {
+pub(super) fn name_for(text: String) -> String {
     if text.len() <= LONGEST_TEXT {
         return text;
     }
-    let checksum = format!("{:x}", Sha256::digest(&text));
+    name(&text, &text)
+}
+
+/// The name of an enum with the fields of `text`. All enums have one, because the memory
+/// does not have these fields but those of `in_memory`.
+pub(super) fn name_of_enum(text: &str, in_memory: &str) -> String {
+    name(text, &format!("enum {text} {in_memory}"))
+}
+
+fn name(text: &str, content: &str) -> String {
+    let checksum = format!("{:x}", Sha256::digest(content));
     let name = format!("{PREFIX}{}", &checksum[..16]);
     NAMED.with_borrow_mut(|named| {
-        let known = named
-            .entry(name.clone())
-            .or_insert_with(|| text.as_str().into());
+        let known = named.entry(name.clone()).or_insert_with(|| text.into());
         assert_eq!(**known, *text, "two types have the name {name}");
     });
     name
@@ -70,6 +78,11 @@ pub(super) fn text_of(name: &str) -> Option<Rc<str>> {
         return None;
     }
     NAMED.with_borrow(|named| named.get(name).cloned())
+}
+
+/// Gives the type `name` the fields of `text`.
+pub(super) fn set_text(name: &str, text: &str) {
+    NAMED.with_borrow_mut(|named| named.insert(name.to_string(), text.into()));
 }
 
 /// Whether `ty` is a type with a name or a pointer to one.

@@ -139,6 +139,7 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn finish(mut self) -> String {
+        super::enum_layout::share_payloads(&mut self.out);
         super::generator_arguments::store_arguments_by_field(&mut self.out);
         super::generator_tail_call::return_tail_calls_through_memory(&mut self.out);
         self.add_trace_files();

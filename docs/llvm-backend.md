@@ -166,15 +166,25 @@ Example:
 
 ### Enum / ADT layout
 
-Enums are lowered to a tagged aggregate:
+An enum has the number of its variant and one area, which the payloads of all variants share. So it is as large as its largest variant and at most 8 bytes more:
 
-- field 0: `i32` tag
-- one payload slot per variant in declaration order
-- payload-less variants use `i8` placeholder
+- The number takes one byte, and two bytes for an enum with more than 256 variants.
+- When only one type of payload exists, the area has that type. Otherwise the area has a word for each group of parts that overlap: the type of the parts when it is the same, and an integer of their size when not.
+- The payload `()` and a variant without a payload need no place.
+- An enum with a `drop` method has a field of 8 bytes for it at the end.
 
-Example:
+Some enums need no number. This is so for two variants when one has no payload and the other one a `Box`, a function value or a `dyn` value: the address in it is never zero, so zero is the other variant. `Option[Box[T]]` is as large as `Box[T]`, and `Option[Fn(Int) -> Int]` as a function value.
 
-- `enum Wrap[T] { Empty, Full(T) }` with `T=Pair` -> `{ i32, i8, { i64, i64 } }`
+| Enum | In memory | Bytes |
+|---|---|---|
+| `enum Wrap[T] { Empty, Full(T) }` with `T=Pair` | `{ i8, { i64, i64 } }` | 24 |
+| `enum Shape { Circle(Float), Square(Int), Named(String) }` | `{ i8, { i64, i64, i64 } }` | 32 |
+| `enum Color { Red, Green, Blue }` | `{ i8 }` | 1 |
+| `Option[Box[Pair]]` | `{ { i64 } }` | 8 |
+
+**No C code may depend on this.** It can change with each version of the compiler. An `extern` function takes no enum ([`E2123`](diagnostic-codes.md)), and an exported function that takes or returns one is for code of the same compiler only. Give C code a number for the variant and the values as arguments of their own.
+
+A payload with a 128-bit integer has a field of its own after the area, because its place in a structure is not the same for all versions of `clang`.
 
 Built-in templates are included:
 

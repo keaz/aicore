@@ -21,7 +21,7 @@ pub mod values;
 use std::sync::OnceLock;
 
 use crate::codegen::{
-    emit_llvm_of_sources, ArtifactKind, CodegenOptions, CodegenOutput, LinkOptions,
+    emit_llvm_of_sources, ArtifactKind, CodegenOptions, CodegenOutput, EnumStorage, LinkOptions,
 };
 use crate::diagnostics::Diagnostic;
 use crate::driver::FrontendOutput;
@@ -102,6 +102,7 @@ pub fn analyze_with_sources(
     let lowered = front.lowered_with_code(settings.artifact, settings.link, with_code);
     let options = CodegenOptions {
         debug_info: true,
+        enums: EnumStorage::FieldPerVariant,
         ..CodegenOptions::default()
     };
     let resolution = Some(&front.resolution);

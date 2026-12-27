@@ -18,6 +18,7 @@ This file has a section for each release. The newest is at the top. Each section
 - A loop that changes the elements of a list is faster, for example a third fewer instructions for a list of structs with numbers: the program asks only once if the list has one owner.
 - Values with small blocks of memory, such as short texts, boxes and small lists, are made and dropped faster, because the runtime has its own allocator for them: a program that builds and drops trees needs half of the instructions. `aic build --system-allocator` and `aic run --system-allocator` leave it out, for tools that look at each block ([when](docs/reference/memory.md#where-memory-comes-from)).
 - Joining texts, and values inside of `f"..."`, need fewer instructions when the parts are short.
+- An enum is as large as its largest variant and at most 8 bytes more. Before, it had a place for each variant. `Option[Box[T]]` is as large as `Box[T]` ([how](docs/llvm-backend.md#enum--adt-layout)). A list of enums with 7 variants needs a third of the memory.
 - Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.
 - Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.
 - A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.

@@ -129,7 +129,6 @@ impl Generator<'_> {
             "entry:".to_string(),
             format!("  %new_slot = alloca {TEXT_TYPE}"),
         ];
-        let tag = self.push_place_of_part(error_ty, "%error", 0, &mut lines);
         lines.push("  switch i64 %code, label %same [".to_string());
         lines.push(format!("    i64 {HAS_ERROR}, label %value"));
         let with_path: Vec<_> = (layout.variants.iter().enumerate())
@@ -154,14 +153,15 @@ impl Generator<'_> {
         for (code, index) in numbers {
             lines.extend([
                 format!("make_{code}:"),
-                format!("  store {llvm_ty} zeroinitializer, {llvm_ty}* %error"),
-                format!("  store i32 {index}, i32* {tag}"),
+                format!("  %error_{code} = insertvalue {llvm_ty} zeroinitializer, i32 {index}, 0"),
+                format!("  store {llvm_ty} %error_{code}, {llvm_ty}* %error"),
                 "  br label %value".to_string(),
             ]);
         }
         lines.extend([
             "value:".to_string(),
-            format!("  %tag = load i32, i32* {tag}"),
+            format!("  %whole = load {llvm_ty}, {llvm_ty}* %error"),
+            format!("  %tag = extractvalue {llvm_ty} %whole, 0"),
             "  switch i32 %tag, label %same [".to_string(),
         ]);
         for (index, ..) in &with_path {

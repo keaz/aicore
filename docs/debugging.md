@@ -130,7 +130,7 @@ that the source can name at this line:
 (long) n = 21
 (String) name = (ptr = "hallo", len = 5, cap = 5)
 (Point) p = (x = 4, tall = true, y = 6)
-(Shape) s = (variant = Circle, Circle = 9, Named = (ptr = 0x0000000000000000, len = 0, cap = 0))
+(Shape) s = (variant = Circle, Circle = 9, Named = (ptr = "", len = 4301182624, cap = 6171904896))
 (Vec[Int]) list = (ptr = 0x000000010066d8c0, len = 3, cap = 3)
 ```
 
@@ -140,7 +140,7 @@ that the source can name at this line:
 | `String` | `ptr`, `len` and `cap`. `ptr` is a text of C, so a zero byte ends it. |
 | struct | Its fields |
 | tuple | `_0`, `_1` and so on |
-| enum | `variant` is the name of the variant. Below it is one member for each variant that has a value. Only the member with the name in `variant` is valid. |
+| enum | `variant` is the name of the variant. Below it is one member for each variant that has a value. Only the member with the name in `variant` is valid: the values of all variants share the same bytes. In an `Option[Box[T]]`, `variant` is the address itself when the script below does not run. |
 | `Vec` | `ptr`, `len` and `cap`. `print list.ptr[2]` shows an element. |
 | `Box`, `Ref`, `RefMut` | The address. `print *node.value` shows the value. |
 | `Map`, handles | The number that the runtime uses for them |

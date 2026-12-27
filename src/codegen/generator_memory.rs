@@ -70,10 +70,14 @@ const BY_REF_RECEIVER: &str = "%arg0";
 pub(super) const ELEM_OPS_TYPE: &str =
     "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, void (i8*)*, i64 }";
 const BOX_OPS_TYPE: &str = "{ void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, i64, i64 }";
+/// Field of `{ i8* fn, i8* env }` that points to the code of a closure.
+pub(super) const FN_VALUE_CODE_INDEX: usize = 0;
 /// Field of `{ i8* fn, i8* env }` that points to the closure environment.
 const FN_VALUE_ENV_INDEX: usize = 1;
 /// Field of `{ i8* data, i8* vtable }` that points to the boxed value.
 const DYN_VALUE_DATA_INDEX: usize = 0;
+/// Field of `{ i8* data, i8* vtable }` that points to the methods.
+pub(super) const DYN_VALUE_METHODS_INDEX: usize = 1;
 /// Field of `{ i8* frame, i8* poll, i8* drop }` with the function that drops
 /// the frame of a future.
 const ASYNC_VALUE_DROP_INDEX: usize = 2;
@@ -1399,28 +1403,12 @@ impl<'a> Generator<'a> {
     }
 
     /// Prepares the value at `ptr` for a second owner: the two then run each
-    /// `drop` once between them. Only the flags that the value
-    /// stores directly change, because both have the same parts behind a block. The flags of the variants that an enum does not
-    /// have at the moment are zero.
+    /// `drop` once between them. Only the flags that the value stores directly change,
+    /// because both have the same parts behind a block.
     fn push_share_drop_flags(&mut self, ty: &LType, ptr: &str, lines: &mut Vec<String>) {
         if !self.type_has_drop_flag(ty) {
             return;
         }
-        let parts: Vec<(usize, LType)> = match ty {
-            LType::Struct(layout) => {
-                let fields = layout.fields.iter().enumerate();
-                fields
-                    .map(|(index, field)| (index, field.ty.clone()))
-                    .collect()
-            }
-            LType::Enum(layout) => {
-                let variants = layout.variants.iter().enumerate();
-                variants
-                    .filter_map(|(index, variant)| Some((index + 1, variant.payload.clone()?)))
-                    .collect()
-            }
-            _ => return,
-        };
         let llvm_ty = llvm_type(ty);
         let part_ptr = |generator: &mut Self, index: usize, lines: &mut Vec<String>| {
             let part = generator.new_temp();
@@ -1434,11 +1422,43 @@ impl<'a> Generator<'a> {
             let flag = part_ptr(self, flag_index, lines);
             lines.push(format!("  call void @aic_rt_drop_flag_share(i64* {flag})"));
         }
-        for (index, part_ty) in parts {
-            if self.type_has_drop_flag(&part_ty) {
-                let part = part_ptr(self, index, lines);
-                self.push_share_drop_flags(&part_ty, &part, lines);
+        match ty {
+            LType::Struct(layout) => {
+                for (index, field) in layout.fields.iter().enumerate() {
+                    if self.type_has_drop_flag(&field.ty) {
+                        let part = part_ptr(self, index, lines);
+                        self.push_share_drop_flags(&field.ty, &part, lines);
+                    }
+                }
             }
+            LType::Enum(layout) => {
+                let payloads: Vec<(usize, LType)> = (layout.variants.iter().enumerate())
+                    .filter_map(|(index, variant)| Some((index, variant.payload.clone()?)))
+                    .filter(|(_, payload)| self.type_has_drop_flag(payload))
+                    .collect();
+                if payloads.is_empty() {
+                    return;
+                }
+                let [value, number] = [(); 2].map(|()| self.new_temp());
+                let done = self.new_label("flags_shared");
+                lines.extend([
+                    format!("  {value} = load {llvm_ty}, {llvm_ty}* {ptr}"),
+                    format!("  {number} = extractvalue {llvm_ty} {value}, 0"),
+                    format!("  switch i32 {number}, label %{done} ["),
+                ]);
+                for (index, _) in &payloads {
+                    lines.push(format!("    i32 {index}, label %{done}.{index}"));
+                }
+                lines.push("  ]".to_string());
+                for (index, payload) in &payloads {
+                    lines.push(format!("{done}.{index}:"));
+                    let part = part_ptr(self, index + 1, lines);
+                    self.push_share_drop_flags(payload, &part, lines);
+                    lines.push(format!("  br label %{done}"));
+                }
+                lines.push(format!("{done}:"));
+            }
+            _ => {}
         }
     }
 
@@ -2498,9 +2518,9 @@ impl<'a> Generator<'a> {
         }
         let llvm_ty = llvm_type(&value.ty);
         let mut rest = coerce_repr(&value, &value.ty);
-        let mut parts: Vec<(Vec<String>, String, Value)> = Vec::new();
+        let mut parts: Vec<(Vec<String>, String, Option<String>, Value)> = Vec::new();
         for path in &place.moved {
-            if parts.iter().any(|(taken, _, _)| path.starts_with(taken)) {
+            if parts.iter().any(|(taken, ..)| path.starts_with(taken)) {
                 continue;
             }
             // A generic function records the moves of all its instances.
@@ -2510,9 +2530,13 @@ impl<'a> Generator<'a> {
             if !self.type_is_unique(&ty) {
                 continue;
             }
+            let is_there = self.has_part(&value, &indices, fctx);
             let mut part_place = place.clone();
             part_place.path.extend(&indices);
-            let ptr = self.place_ptr(&part_place, fctx);
+            let mut ptr = self.place_ptr(&part_place, fctx);
+            if let Some(is_there) = &is_there {
+                ptr = self.place_or_empty_slot(&ptr, &ty, is_there, fctx);
+            }
             let part = self.take_part_of(&part_place, &ptr, &ty, fctx);
             self.note_guards_emptied(&part_place, fctx);
             let indices = indices
@@ -2520,30 +2544,98 @@ impl<'a> Generator<'a> {
                 .map(usize::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
-            let next = self.new_temp();
-            fctx.lines.push(format!(
-                "  {next} = insertvalue {llvm_ty} {rest}, {} zeroinitializer, {indices}",
-                llvm_type(&ty)
-            ));
-            rest = next;
-            parts.push((path.clone(), indices, part));
+            let empty = format!("{} zeroinitializer", llvm_type(&ty));
+            rest = self.with_part(&llvm_ty, &rest, &empty, &indices, is_there.as_deref(), fctx);
+            parts.push((path.clone(), indices, is_there, part));
         }
         let rest = Value {
             ty: value.ty,
             repr: Some(rest),
         };
         let mut result = self.emit_retain(&rest, fctx);
-        for (_, indices, part) in parts {
-            let next = self.new_temp();
-            fctx.lines.push(format!(
-                "  {next} = insertvalue {llvm_ty} {}, {} {}, {indices}",
-                coerce_repr(&result, &result.ty),
-                llvm_type(&part.ty),
-                coerce_repr(&part, &part.ty)
-            ));
+        for (_, indices, is_there, part) in parts {
+            let old = coerce_repr(&result, &result.ty);
+            let part = format!("{} {}", llvm_type(&part.ty), coerce_repr(&part, &part.ty));
+            let next = self.with_part(&llvm_ty, &old, &part, &indices, is_there.as_deref(), fctx);
             result.repr = Some(next);
         }
         result
+    }
+
+    /// `value` with `part` at `indices` when `is_there` holds.
+    fn with_part(
+        &mut self,
+        llvm_ty: &str,
+        value: &str,
+        part: &str,
+        indices: &str,
+        is_there: Option<&str>,
+        fctx: &mut FnCtx,
+    ) -> String {
+        let changed = self.new_temp();
+        fctx.lines.push(format!(
+            "  {changed} = insertvalue {llvm_ty} {value}, {part}, {indices}"
+        ));
+        let Some(is_there) = is_there else {
+            return changed;
+        };
+        let next = self.new_temp();
+        fctx.lines.push(format!(
+            "  {next} = select i1 {is_there}, {llvm_ty} {changed}, {llvm_ty} {value}"
+        ));
+        next
+    }
+
+    /// Whether `value` has the variants around its part at `path`, as an `i1`. `None` when
+    /// the part is in no enum.
+    fn has_part(&mut self, value: &Value, path: &[usize], fctx: &mut FnCtx) -> Option<String> {
+        let llvm_ty = llvm_type(&value.ty);
+        let repr = coerce_repr(value, &value.ty);
+        let mut ty = value.ty.clone();
+        let mut is_there: Option<String> = None;
+        for (depth, step) in path.iter().enumerate() {
+            if matches!(ty, LType::Enum(_)) {
+                let before: String = (path[..depth].iter())
+                    .map(|index| format!("{index}, "))
+                    .collect();
+                let [number, is_variant] = [(); 2].map(|()| self.new_temp());
+                fctx.lines.extend([
+                    format!("  {number} = extractvalue {llvm_ty} {repr}, {before}0"),
+                    format!("  {is_variant} = icmp eq i32 {number}, {}", step - 1),
+                ]);
+                is_there = Some(match is_there {
+                    None => is_variant,
+                    // The inner enum means nothing when the outer one has another variant.
+                    Some(outer) => {
+                        let both = self.new_temp();
+                        fctx.lines.push(format!(
+                            "  {both} = select i1 {outer}, i1 {is_variant}, i1 false"
+                        ));
+                        both
+                    }
+                });
+            }
+            ty = self.part_type(&ty, *step)?;
+        }
+        is_there
+    }
+
+    /// `ptr` when `is_there` holds, and otherwise a slot with an empty value.
+    fn place_or_empty_slot(
+        &mut self,
+        ptr: &str,
+        ty: &LType,
+        is_there: &str,
+        fctx: &mut FnCtx,
+    ) -> String {
+        let slot = self.alloc_entry_slot(ty, fctx);
+        self.clear_slot(&slot, ty, fctx);
+        let llvm_ty = llvm_type(ty);
+        let chosen = self.new_temp();
+        fctx.lines.push(format!(
+            "  {chosen} = select i1 {is_there}, {llvm_ty}* {ptr}, {llvm_ty}* {slot}"
+        ));
+        chosen
     }
 
     /// A pointer to the storage of `place`.

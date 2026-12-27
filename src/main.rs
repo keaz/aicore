@@ -25,7 +25,7 @@ use aicore::cli_contract::{
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
     emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
-    FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
+    EnumStorage, FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::contracts::trial::Trial;
@@ -2814,6 +2814,10 @@ fn run_cli() -> anyhow::Result<i32> {
                 functions: match all_functions {
                     true => FunctionSet::All,
                     false => FunctionSet::Reached,
+                },
+                enums: match wasm_target {
+                    true => EnumStorage::Pointers32,
+                    false => EnumStorage::Pointers64,
                 },
             };
 

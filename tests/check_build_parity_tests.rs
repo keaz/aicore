@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
+use aicore::codegen::{
+    emit_llvm_with_resolution_and_options, CodegenOptions, EnumStorage, FunctionSet,
+};
 use aicore::diagnostics::Severity;
 use aicore::driver::{has_errors, run_frontend};
 
@@ -22,6 +24,7 @@ const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
     debug_info: false,
     debug_variables: false,
     functions: FunctionSet::All,
+    enums: EnumStorage::Pointers64,
 };
 
 /// Codegen diagnostics that may follow a clean `aic check`, with the reason

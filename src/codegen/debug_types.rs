@@ -5,8 +5,8 @@
 //! a multiple of its alignment, and the size is a multiple of the largest alignment. A
 //! test compares the numbers with those of clang.
 //!
-//! A change of `llvm_type` for a struct, an enum, `String` or `Vec` needs one here, in
-//! [`parts`] and in `Generator::debug_type`.
+//! A change of `llvm_type` for a struct, `String` or `Vec` needs one here, in [`parts`] and
+//! in `Generator::debug_type`. `enum_layout` knows the places in an enum.
 
 use super::debug_info::{Place, Variable};
 use super::generator_memory::is_vec_type;
@@ -54,25 +54,16 @@ impl Layout {
     }
 }
 
-/// The parts of a struct or an enum in the order of `llvm_type`. Other types have none.
+/// The parts of a struct in the order of `llvm_type`. Other types have none.
 fn parts(ty: &LType, int128_align: u64) -> Vec<Layout> {
-    let part = |ty: &LType| layout_of(ty, int128_align);
-    let (mut parts, drop_flag) = match ty {
-        LType::Struct(layout) => {
-            let fields = layout.fields.iter().map(|field| part(&field.ty));
-            (fields.collect::<Vec<_>>(), layout.drop_flag)
-        }
-        LType::Enum(layout) => {
-            let payloads = layout.variants.iter().map(|variant| {
-                let payload = variant.payload.as_ref();
-                payload.map_or(Layout::of(1), part)
-            });
-            let parts = std::iter::once(Layout::of(4)).chain(payloads);
-            (parts.collect(), layout.drop_flag)
-        }
-        _ => return Vec::new(),
+    let LType::Struct(layout) = ty else {
+        return Vec::new();
     };
-    if drop_flag {
+    let fields = layout.fields.iter();
+    let mut parts: Vec<_> = fields
+        .map(|field| layout_of(&field.ty, int128_align))
+        .collect();
+    if layout.drop_flag {
         parts.push(Layout::of(DROP_FLAG_SIZE));
     }
     if parts.is_empty() {
@@ -99,12 +90,21 @@ fn layout_of(ty: &LType, int128_align: u64) -> Layout {
         },
         LType::Fn(_) | LType::DynTrait(_) => Layout::words(2),
         LType::String | LType::Async(_) => Layout::words(3),
-        LType::Struct(_) | LType::Enum(_) => Layout::together(&parts(ty, int128_align)).0,
+        LType::Struct(_) => Layout::together(&parts(ty, int128_align)).0,
+        LType::Enum(_) => {
+            let (size, align) = enum_layout::size_and_align(&llvm_type(ty), int128_align);
+            Layout { size, align }
+        }
     }
 }
 
-/// The offset and the size of the part `index` of a struct or an enum.
+/// The offset and the size of the part `index` of a struct or an enum. An enum does not
+/// store a `()`.
 fn part_at(ty: &LType, index: usize, int128_align: u64) -> (u64, u64) {
+    if matches!(ty, LType::Enum(_)) {
+        let place = enum_layout::place_of_field(&llvm_type(ty), index, int128_align);
+        return place.unwrap_or((0, layout_of(&LType::Unit, int128_align).size));
+    }
     let parts = parts(ty, int128_align);
     (Layout::together(&parts).1[index], parts[index].size)
 }
@@ -282,18 +282,30 @@ impl Generator<'_> {
                 members
             }
             LType::Enum(layout) => {
+                // The address in the only payload can stand for the number of the variant.
+                // Then only the other variant has a value with a name.
+                let empty = enum_layout::variant_without_address(&llvm_type(ty));
                 let names = layout.variants.iter().enumerate();
-                let names = names.map(|(value, variant)| {
+                let names = names.filter(|(index, _)| empty.is_none_or(|empty| *index == empty));
+                let names = names.map(|(index, variant)| {
                     let name = escape_llvm_string(&variant.name);
+                    let value = if empty.is_some() { 0 } else { index };
                     format!("!DIEnumerator(name: \"{name}\", value: {value})")
                 });
                 let names = names.collect::<Vec<_>>();
+                let bits = part_at(ty, 0, 16).1 * 8;
+                let number = match bits {
+                    8 => LType::UInt8,
+                    16 => LType::UInt16,
+                    32 => LType::UInt32,
+                    _ => LType::UInt64,
+                };
                 let debug = self.debug.as_mut().expect("debug information");
                 let names = names.into_iter().map(|node| debug.push(node));
                 let names = list(&names.collect::<Vec<_>>());
-                let tag = self.debug_type(&LType::UInt32);
+                let tag = self.debug_type(&number);
                 let tag = self.debug_node(&format!("variant of {}", layout.repr), || {
-                    format!("distinct !DICompositeType(tag: DW_TAG_enumeration_type, name: \"{name} variant\", size: 32, baseType: !{tag}, elements: {names})")
+                    format!("distinct !DICompositeType(tag: DW_TAG_enumeration_type, name: \"{name} variant\", size: {bits}, baseType: !{tag}, elements: {names})")
                 });
                 let mut members = vec![self.member("variant", tag, |align| part_at(ty, 0, align))];
                 for (index, variant) in layout.variants.iter().enumerate() {

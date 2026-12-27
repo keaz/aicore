@@ -17,8 +17,8 @@ use super::{
     add_function_attribute, add_library_panic_fallback, emit_llvm_with_options,
     ensure_supported_toolchain, ensure_supported_toolchain_with_pin, normalize_macos_uuid,
     parse_llvm_major, rewrite_wasm_entry_wrapper, runtime_c_source, runtime_compile_flags,
-    target_is_linux, target_is_wasm, CodegenOptions, CodegenOutput, CompileOptions, FunctionSet,
-    OptimizationLevel, RuntimeInstrumentationOptions, ToolchainInfo,
+    target_is_linux, target_is_wasm, CodegenOptions, CodegenOutput, CompileOptions, EnumStorage,
+    FunctionSet, OptimizationLevel, RuntimeInstrumentationOptions, ToolchainInfo,
 };
 
 /// Most programs here have no `main`, or functions that it does not call.
@@ -26,6 +26,7 @@ const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
     debug_info: false,
     debug_variables: false,
     functions: FunctionSet::All,
+    enums: EnumStorage::Pointers64,
 };
 
 fn emit_llvm(program: &ir::Program, file: &str) -> Result<CodegenOutput, Vec<Diagnostic>> {
@@ -866,7 +867,7 @@ fold(Full(Pair { left: 20, right: 22 }))
     let ir = build(&program.expect("program"));
     let lowered = lower_runtime_asserts(&ir);
     let output = emit_llvm(&lowered, "layout.aic").expect("llvm");
-    assert!(output.llvm_ir.contains("{ i32, i8, { i64, i64 } }"));
+    assert!(output.llvm_ir.contains(" = type { i8, { i64, i64 } }\n"));
     assert!(output.llvm_ir.contains("switch i32"));
 }
 
@@ -4510,12 +4511,47 @@ fn parts_of(ty: &str) -> Vec<&str> {
     parts.map(str::trim).collect()
 }
 
+/// The runtime returns a number for each error, and the program makes the variant from it.
+/// Some variants of `JsonError` have a text, which is empty then: all variants share the
+/// same bytes, so nothing else would make it empty.
+#[test]
+fn an_error_from_a_number_has_an_empty_payload() {
+    let llvm = emit_checked_with(
+        r#"
+import std.json;
+
+fn main() -> Int {
+    match decode_float(encode_string("abc")) { Ok(_) => 1, Err(_) => 0 }
+}
+"#,
+        CodegenOptions::default(),
+    );
+    let lines: Vec<_> = llvm.lines().collect();
+    assert!(lines
+        .iter()
+        .any(|line| line.contains(" zeroinitializer, i8 %")));
+    // Without an empty value at the start, the payload comes next.
+    for (index, line) in lines.iter().enumerate() {
+        if line.contains(" undef, i8 %") {
+            let (value, _) = line.trim().split_once(" = ").expect("a register");
+            let gets_payload = |line: &&str| line.contains(&format!(" {value}, "));
+            assert!(
+                lines[index + 1..].iter().take(9).any(gets_payload),
+                "{line}"
+            );
+        }
+    }
+}
+
 /// The debug information has the size of each type and the offset of each part as a
 /// number. clang says what the numbers are, also for the processor of another machine.
 #[test]
 fn debug_information_has_the_layout_of_clang() {
-    // Each variant has a value, so the parts of a type in LLVM and the members in the
-    // debug information are the same list. Only the flag for `drop` has no member.
+    // The parts of a struct in LLVM and the members in the debug information are the same
+    // list. Only the flag for `drop` has no member. A payload with a 128-bit integer has a
+    // field of its own in an enum.
+    const FIELDS_OF_ENUMS: [(&str, &[usize]); 2] =
+        [("choice", &[0, 1, 2, 1, 1, 3]), ("link", &[0, 0])];
     let llvm = emit_checked_with(
         r#"
 import std.vec;
@@ -4529,7 +4565,7 @@ struct Dropped { a: Bool, b: Int16 }
 trait Drop[T] { fn drop(self: T) -> (); }
 impl Drop[Dropped] { fn drop(self: Dropped) -> () { () } }
 
-fn show(small: Small, wide: Wide, outer: Outer, choice: Choice, dropped: Dropped) -> Int {
+fn show(small: Small, wide: Wide, outer: Outer, choice: Choice, link: Option[Box[Small]], dropped: Dropped) -> Int {
     let pair = (true, wide.big, 'x');
     let text = "text";
     let list = [small];
@@ -4541,6 +4577,7 @@ fn main() -> Int { 0 }
             debug_info: true,
             debug_variables: true,
             functions: FunctionSet::All,
+            ..CodegenOptions::default()
         },
     );
     let (clang, toolchain) = super::resolve_clang_binary().expect("clang");
@@ -4596,7 +4633,17 @@ fn main() -> Int { 0 }
             let mut values = vec![format!(
                 "i64 ptrtoint ({ty}* getelementptr ({ty}, {ty}* null, i32 1) to i64)"
             )];
-            for (index, part) in parts_of(whole).iter().take(numbers.len() - 1).enumerate() {
+            let of_enum = FIELDS_OF_ENUMS.iter().find(|(name, _)| {
+                let name = format!("name: \"{name}\"");
+                variable.contains(&name)
+            });
+            let fields = match of_enum {
+                Some((_, fields)) => fields.to_vec(),
+                None => (0..numbers.len() - 1).collect(),
+            };
+            let parts = parts_of(whole);
+            for index in fields {
+                let part = parts[index];
                 values.push(format!(
                     "i64 ptrtoint ({part}* getelementptr ({ty}, {ty}* null, i32 0, i32 {index}) to i64)"
                 ));
@@ -4610,7 +4657,7 @@ fn main() -> Int { 0 }
             wanted.push((variable, numbers));
         }
         for name in [
-            "small", "wide", "outer", "choice", "dropped", "pair", "text", "list",
+            "small", "wide", "outer", "choice", "link", "dropped", "pair", "text", "list",
         ] {
             let name = format!("name: \"{name}\"");
             assert!(wanted.iter().any(|(it, _)| it.contains(&name)), "{name}");

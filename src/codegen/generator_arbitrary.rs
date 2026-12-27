@@ -480,7 +480,7 @@ impl Generator<'_> {
             ["i64", &gen_llvm, &more],
             lines,
         );
-        let tag_place = self.push_place_of_part(ty, "%slot", 0, lines);
+        let llvm_ty = llvm_type(ty);
         lines.push(format!("  switch i64 {choice}, label %choice_0 ["));
         for choice in 1..order.len() {
             lines.push(format!("    i64 {choice}, label %choice_{choice}"));
@@ -488,13 +488,18 @@ impl Generator<'_> {
         lines.push("  ]".to_string());
         for (choice, (_, index)) in order.into_iter().enumerate() {
             lines.push(format!("choice_{choice}:"));
-            // The tag comes with the payload: until then a panic finds an empty value.
-            if let Some(payload) = layout.variants[index].payload.clone() {
-                let part = self.push_arbitrary(&payload, gen_ty, "%gen", lines);
-                self.push_arbitrary_part(ty, index + 1, &payload, part, lines);
-            }
+            // The number comes with the payload: until then a panic finds an empty value.
+            let payload = layout.variants[index]
+                .payload
+                .as_ref()
+                .and_then(|payload_ty| {
+                    let payload = self.push_arbitrary(payload_ty, gen_ty, "%gen", lines)?;
+                    Some((payload_ty, payload))
+                });
+            let payload = (payload.as_ref()).map(|(ty, payload)| (index, *ty, payload.as_str()));
+            let made = self.push_enum(ty, &index.to_string(), payload, lines);
             lines.extend([
-                format!("  store i32 {index}, i32* {tag_place}"),
+                format!("  store {llvm_ty} {made}, {llvm_ty}* %slot"),
                 "  br label %chosen".to_string(),
             ]);
         }

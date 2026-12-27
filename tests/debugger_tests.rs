@@ -285,7 +285,11 @@ fn a_debugger_shows_the_values_of_variables() {
     stop.check("_wide", &["small = ", "big = 5", "tail = ", "'x"]);
     assert!(stop.value("_ratio").starts_with("2.5 "), "{}", stop.text);
     stop.check("_pair", &["_0 = 7", "_1 = ", "\"seven\""]);
-    stop.check("_node", &["value = 1", "next = ", "variant = Some", "0x"]);
+    // The address of the box is the only thing that shows the variant.
+    stop.check(
+        "_node",
+        &["value = 1", "next = ", "variant = ", "Some = ", "0x"],
+    );
 }
 
 #[test]

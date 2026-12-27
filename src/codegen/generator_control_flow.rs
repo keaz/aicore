@@ -177,8 +177,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  br label %{fail_label}"));
     }
 
-    /// The enum value with the number `tag`, which is one of a variant without a
-    /// payload.
+    /// The enum value with the number `tag`. When that is a register, it can be one of a
+    /// variant with a payload, which is empty then.
     pub(super) fn build_no_payload_enum_with_tag(
         &mut self,
         layout: &Rc<EnumLayoutType>,
@@ -186,28 +186,47 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Value {
         let ty = LType::Enum(layout.clone());
-        let llvm_ty = llvm_type(&ty);
-        let mut acc = self.new_temp();
-        fctx.lines.push(format!(
-            "  {acc} = insertvalue {llvm_ty} undef, i32 {tag}, 0"
-        ));
-        for (idx, variant) in layout.variants.iter().enumerate() {
-            let reg = self.new_temp();
-            let none = match &variant.payload {
-                Some(payload) => format!("{} zeroinitializer", llvm_slot_type(payload)),
-                None => "i8 0".to_string(),
-            };
-            fctx.lines.push(format!(
-                "  {reg} = insertvalue {llvm_ty} {acc}, {none}, {}",
-                idx + 1
-            ));
-            acc = reg;
-        }
+        let repr = self.push_enum(&ty, tag, None, &mut fctx.lines);
         let value = Value {
             ty,
-            repr: Some(acc),
+            repr: Some(repr),
         };
         self.set_drop_flag(value, fctx)
+    }
+
+    /// The enum value with the number `tag`, whose variant `payload.0` has the payload
+    /// `payload.2` of type `payload.1`. The drop flag is zero: nothing runs `drop`.
+    pub(super) fn push_enum(
+        &mut self,
+        ty: &LType,
+        tag: &str,
+        payload: Option<(usize, &LType, &str)>,
+        lines: &mut Vec<String>,
+    ) -> String {
+        let llvm_ty = llvm_type(ty);
+        let has_empty_payload = payload.is_none() && tag.starts_with('%');
+        let has_flag = generator_memory::drop_flag_index(ty).is_some();
+        let start = match has_empty_payload || has_flag {
+            true => "zeroinitializer",
+            false => "undef",
+        };
+        let tagged = self.new_temp();
+        lines.push(format!(
+            "  {tagged} = insertvalue {llvm_ty} {start}, i32 {tag}, 0"
+        ));
+        let Some((variant, payload_ty, payload)) = payload else {
+            return tagged;
+        };
+        if *payload_ty == LType::Unit {
+            return tagged;
+        }
+        let made = self.new_temp();
+        lines.push(format!(
+            "  {made} = insertvalue {llvm_ty} {tagged}, {} {payload}, {}",
+            llvm_type(payload_ty),
+            variant + 1
+        ));
+        made
     }
 
     pub(super) fn gen_struct_init(
@@ -829,99 +848,56 @@ impl<'a> Generator<'a> {
             return Some(None);
         };
 
+        let payload = match &layout.variants[variant_index].payload {
+            Some(payload_ty) => {
+                let repr = self.constructor_payload(name, payload_value, payload_ty, span, fctx);
+                Some((variant_index, payload_ty, repr))
+            }
+            None => None,
+        };
+        let payload = (payload.as_ref()).map(|(index, ty, repr)| (*index, *ty, repr.as_str()));
         let ty = LType::Enum(layout.clone());
-        let mut acc = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = insertvalue {} undef, i32 {}, 0",
-            acc,
-            llvm_type(&ty),
-            variant_index
-        ));
-
-        for (idx, variant) in layout.variants.iter().enumerate() {
-            let (slot_ty, slot_repr) = if let Some(payload_ty) = &variant.payload {
-                if idx == variant_index {
-                    if let Some(payload) = payload_value.as_ref() {
-                        if let Some(payload) =
-                            self.coerce_value_to_expected(payload.clone(), payload_ty, span, fctx)
-                        {
-                            let payload = self.own_value(payload, fctx);
-                            if self.types_compatible_for_codegen(payload_ty, &payload.ty, span) {
-                                (
-                                    llvm_type(payload_ty),
-                                    payload
-                                        .repr
-                                        .clone()
-                                        .unwrap_or_else(|| default_value(payload_ty)),
-                                )
-                            } else {
-                                self.diagnostics.push(Diagnostic::error(
-                                    "E5009",
-                                    format!(
-                                        "variant '{}' payload expects '{}', found '{}'",
-                                        name,
-                                        render_type(payload_ty),
-                                        render_type(&payload.ty)
-                                    ),
-                                    self.file,
-                                    span,
-                                ));
-                                (llvm_type(payload_ty), default_value(payload_ty))
-                            }
-                        } else {
-                            self.diagnostics.push(Diagnostic::error(
-                                "E5009",
-                                format!(
-                                    "variant '{}' payload could not be coerced to '{}'",
-                                    name,
-                                    render_type(payload_ty)
-                                ),
-                                self.file,
-                                span,
-                            ));
-                            (llvm_type(payload_ty), default_value(payload_ty))
-                        }
-                    } else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E5009",
-                            format!("variant '{}' expects a payload argument", name),
-                            self.file,
-                            span,
-                        ));
-                        (llvm_type(payload_ty), default_value(payload_ty))
-                    }
-                } else {
-                    (llvm_type(payload_ty), default_value(payload_ty))
-                }
-            } else {
-                ("i8".to_string(), "0".to_string())
-            };
-            // A `()` payload (`Ok(())` in `Result[(), E]`) has an `i8` slot,
-            // as in `build_enum_variant`; `llvm_type(())` is `void`.
-            let (slot_ty, slot_repr) = match &variant.payload {
-                Some(LType::Unit) => ("i8".to_string(), "0".to_string()),
-                _ => (slot_ty, slot_repr),
-            };
-
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = insertvalue {} {}, {} {}, {}",
-                reg,
-                llvm_type(&ty),
-                acc,
-                slot_ty,
-                slot_repr,
-                idx + 1
-            ));
-            acc = reg;
-        }
-
+        let repr = self.push_enum(&ty, &variant_index.to_string(), payload, &mut fctx.lines);
         let value = Value {
             ty,
-            repr: Some(acc),
+            repr: Some(repr),
         };
         let value = self.set_drop_flag(value, fctx);
         Some(Some(self.temp_value(value, fctx)))
+    }
+
+    /// The operand for the payload of the variant `name`, which has the type `expected`.
+    /// The value of the argument is `payload`.
+    fn constructor_payload(
+        &mut self,
+        name: &str,
+        payload: Option<Value>,
+        expected: &LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> String {
+        let shown = render_type(expected);
+        let problem = if let Some(payload) = payload {
+            if let Some(payload) = self.coerce_value_to_expected(payload, expected, span, fctx) {
+                let payload = self.own_value(payload, fctx);
+                if self.types_compatible_for_codegen(expected, &payload.ty, span) {
+                    return coerce_repr(&payload, expected);
+                }
+                let found = render_type(&payload.ty);
+                format!("payload expects '{shown}', found '{found}'")
+            } else {
+                format!("payload could not be coerced to '{shown}'")
+            }
+        } else {
+            "expects a payload argument".to_string()
+        };
+        self.diagnostics.push(Diagnostic::error(
+            "E5009",
+            format!("variant '{name}' {problem}"),
+            self.file,
+            span,
+        ));
+        default_value(expected)
     }
 
     pub(super) fn gen_try(
@@ -1215,87 +1191,33 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<String> {
-        let ty = LType::Enum(layout.clone());
-        let mut acc = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = insertvalue {} undef, i32 {}, 0",
-            acc,
-            llvm_type(&ty),
-            variant_index
-        ));
-
-        for (idx, variant) in layout.variants.iter().enumerate() {
-            let (slot_ty, slot_repr) = if let Some(payload_ty) = &variant.payload {
-                let slot_ty_for_payload = if *payload_ty == LType::Unit {
-                    "i8".to_string()
-                } else {
-                    llvm_type(payload_ty)
-                };
-                let slot_default_for_payload = if *payload_ty == LType::Unit {
-                    "0".to_string()
-                } else {
-                    default_value(payload_ty)
-                };
-                if idx == variant_index {
-                    if let Some(value) = payload {
-                        if value.ty == *payload_ty {
-                            let slot_repr = if *payload_ty == LType::Unit {
-                                "0".to_string()
-                            } else {
-                                value
-                                    .repr
-                                    .clone()
-                                    .unwrap_or_else(|| default_value(payload_ty))
-                            };
-                            (slot_ty_for_payload, slot_repr)
-                        } else {
-                            self.diagnostics.push(Diagnostic::error(
-                                "E5022",
-                                format!(
-                                    "variant '{}' payload expects '{}', found '{}'",
-                                    variant.name,
-                                    render_type(payload_ty),
-                                    render_type(&value.ty)
-                                ),
-                                self.file,
-                                span,
-                            ));
-                            return None;
-                        }
-                    } else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E5022",
-                            format!(
-                                "variant '{}' requires payload in `?` lowering",
-                                variant.name
-                            ),
-                            self.file,
-                            span,
-                        ));
-                        return None;
-                    }
-                } else {
-                    (slot_ty_for_payload, slot_default_for_payload)
-                }
-            } else {
-                ("i8".to_string(), "0".to_string())
-            };
-
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = insertvalue {} {}, {} {}, {}",
-                reg,
-                llvm_type(&ty),
-                acc,
-                slot_ty,
-                slot_repr,
-                idx + 1
-            ));
-            acc = reg;
+        let variant = &layout.variants[variant_index];
+        let problem = match (&variant.payload, payload) {
+            (Some(expected), Some(value)) if value.ty != *expected => Some(format!(
+                "variant '{}' payload expects '{}', found '{}'",
+                variant.name,
+                render_type(expected),
+                render_type(&value.ty)
+            )),
+            (Some(_), None) => Some(format!(
+                "variant '{}' requires payload in `?` lowering",
+                variant.name
+            )),
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            self.diagnostics
+                .push(Diagnostic::error("E5022", problem, self.file, span));
+            return None;
         }
+        let repr = payload.map(|value| coerce_repr(value, &value.ty));
+        let payload = (variant.payload.as_ref().zip(repr.as_deref()))
+            .map(|(ty, repr)| (variant_index, ty, repr));
+        let ty = LType::Enum(layout.clone());
+        let repr = self.push_enum(&ty, &variant_index.to_string(), payload, &mut fctx.lines);
         let value = Value {
             ty,
-            repr: Some(acc),
+            repr: Some(repr),
         };
         self.set_drop_flag(value, fctx).repr
     }
