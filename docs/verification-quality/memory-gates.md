@@ -233,14 +233,14 @@ Two real losses were tried as well. With the compiler of 3.7, four programs fail
 
 **The baseline of `Linux x86_64`** has the middle counts of five runs on GitHub from 2026-12-26, with four commits. They are less than 0.001% apart. These runs did not compare the outputs yet, but the gate does so each time before it uses the baseline. There is none for `Linux aarch64`.
 
-**A new baseline for Linux** comes only from GitHub, because all Linux machines of a kind share it. `--record` refuses to write one. The jobs `memory-linux` (`ci.yml`) and `sanitizers` (`nightly-fuzz.yml`) upload their report as `memory-speed-linux` and `memory-speed-ubuntu-latest`. Take the reports of three runs, best of one commit:
+**A new baseline for Linux** comes only from GitHub, because all Linux machines of a kind share it. `--record` refuses to write one. The jobs `memory-linux` (`ci.yml`) and `sanitizers` (`nightly-fuzz.yml`) upload their report as `memory-speed-linux` and `memory-speed-ubuntu-latest`. Take the reports of three runs of one commit:
 
 ```bash
 gh run download RUN_ID --repo keaz/aicore --name memory-speed-linux --dir speed/1
 python3 scripts/ci/memory-speed.py --accept speed/*/memory-speed.json
 ```
 
-`--accept` shows how far the counts of the runs are apart, and writes the middle one and the addresses of the runs into `benchmarks/memory/speed.json`. It refuses reports that are not from GitHub, have changed files or no numbers, are from different versions of clang, or differ by more than 2%. Then review the difference, say in the commit why the numbers change, and commit it. A run that failed only because of a loss has its numbers too, so an intended loss can become the new baseline.
+`--accept` shows how far the counts of the runs are apart, and writes the middle one and the addresses of the runs into `benchmarks/memory/speed.json`. It refuses reports that are not from GitHub, have changed files or no numbers, are from different versions of clang, or differ by more than 2%. It also refuses reports of two commits, unless both have the same `src/`, `std/`, `Cargo.lock`, `Cargo.toml`, `speed_gate.py` and programs. Then review the difference, say in the commit why the numbers change, and commit it. A run that failed only because of a loss has its numbers too, so an intended loss can become the new baseline.
 
 ## Counts gate
 

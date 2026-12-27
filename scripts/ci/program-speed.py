@@ -8,7 +8,7 @@
 `benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same
 work, and both must print what `benchmarks/speed.json` has under `outputs`. That
 file has the baselines too, the numbers of the last version that a person accepted.
-A program that needs 20% more than there makes the test fail. `speed_gate.py` says
+A program that needs 20% more than there, or more, makes the test fail. `speed_gate.py` says
 how the test measures, and what its results mean.
 
 For each program the test also shows how many times more than Rust it needs, how
@@ -39,6 +39,8 @@ class ProgramSpeed(SpeedGate):
     builds: dict[str, dict[str, float]] = field(default_factory=dict)
 
     compilers = ("clang", "rustc")
+    # #564 asks for a failure at a loss of 20%.
+    allows_the_limit = False
 
     def build(self, aic: str, source: Path, scratch: Path) -> Path:
         started = time.monotonic()

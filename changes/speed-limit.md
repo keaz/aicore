@@ -1,0 +1,1 @@
+- `make program-speed` fails at a loss of exactly 20%, and says when the baseline is from another version of clang. `--accept` refuses reports of two commits that do not have the same compiler, `std` and programs ([page](../docs/verification-quality/program-speed.md#baselines)).

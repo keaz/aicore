@@ -8,7 +8,8 @@ each kind of machine, and `targets` can have a most number of cycles, which
 
 The last line and the file with the result always have one of these results:
 
-- passed: each program printed what it should, and none is more than 20% slower.
+- passed: each program printed what it should, and none is too slow. `memory-speed.py`
+  allows a loss of exactly 20%, and `program-speed.py` does not.
 - failed: a program is slower, prints something else or does not run, or a number
   is missing that this machine should have.
 - skipped: nothing to compare with: another system, or no baseline for this one.
@@ -60,7 +61,7 @@ from typing import NamedTuple
 import example_programs as examples
 from gate_report import REPORT_FORMAT, Result, about_this_run, failed
 
-ALLOWED_LOSS = 1.20
+LOSS_LIMIT_PERCENT = 20
 
 # `--accept` needs so many reports, and their counts may differ by so much.
 FEWEST_REPORTS = 3
@@ -189,6 +190,25 @@ class SpeedGate:
 
     # The tools whose versions change the counts in a report.
     compilers = ("clang",)
+    # Whether a loss of exactly LOSS_LIMIT_PERCENT passes.
+    allows_the_limit = True
+    # What else the counts of a commit depend on, next to the folder with the programs.
+    inputs = ("Cargo.lock", "Cargo.toml", "src", "std", "scripts/ci/speed_gate.py")
+
+    def most_allowed(self, baseline: int) -> int:
+        """The highest count that passes. In whole numbers, so the limit is exact."""
+        limit = baseline * (100 + LOSS_LIMIT_PERCENT)
+        return limit // 100 if self.allows_the_limit else (limit - 1) // 100
+
+    def all_inputs(self) -> list[str]:
+        return [*self.inputs, self.programs.relative_to(examples.ROOT).as_posix()]
+
+    def inputs_of(self, commit: str) -> str | None:
+        """The trees and files of `commit` that its counts depend on, or nothing when the
+        repository does not have the commit."""
+        command = ["git", "ls-tree", "--full-tree", commit, "--", *self.all_inputs()]
+        result = subprocess.run(command, cwd=examples.ROOT, capture_output=True, text=True)
+        return result.stdout if result.returncode == 0 else None
 
     def sources(self) -> list[Path]:
         return sorted(self.programs.glob("*.aic"))
@@ -261,7 +281,7 @@ class SpeedGate:
             else:
                 old = baseline["programs"]
                 limits = {
-                    name: {metric: old[name][metric] * ALLOWED_LOSS for metric in host.metrics}
+                    name: {metric: self.most_allowed(old[name][metric]) for metric in host.metrics}
                     for name in programs
                 }
             # Without a baseline the fewest rounds are enough to show the numbers.
@@ -304,11 +324,36 @@ class SpeedGate:
             raise Result("skipped", "--record writes a baseline and compares nothing")
         if baseline is None:
             raise Result("skipped", f"no baseline for {host.name}")
+        # Another clang can change each count. The result still counts, and says so.
+        if (was := baseline["clang"]) != (clang := compilers["clang"]):
+            mismatch = [f"the baseline is from {was}, this is {clang}"]
+        else:
+            mismatch = []
         if losses:
-            if (was := baseline["clang"]) != (clang := compilers["clang"]):
-                losses.append(f"the baseline is from {was}, this is {clang}")
-            raise failed("\n".join(losses))
-        return f"all {len(programs)} programs are within {ALLOWED_LOSS - 1:.0%} of the baseline"
+            raise failed("\n".join(losses + mismatch))
+        close = f"within {LOSS_LIMIT_PERCENT}% of the baseline"
+        if not self.allows_the_limit:
+            close = f"less than {LOSS_LIMIT_PERCENT}% slower than the baseline"
+        return "; ".join([f"all {len(programs)} programs are {close}", *mismatch])
+
+    def refuse_mixed_commits(self, commits: list[str]) -> None:
+        """The counts of two commits belong together only when both have the same compiler,
+        `std` and programs."""
+        first, *others = dict.fromkeys(commits)
+        if not others:
+            return
+        inputs = {commit: self.inputs_of(commit) for commit in (first, *others)}
+        for commit, found in inputs.items():
+            if found is None:
+                raise failed(
+                    f"the reports are from several commits, and commit {commit[:8]} is not in this"
+                    " repository, so nothing shows that they measure the same"
+                )
+            if found != inputs[first]:
+                raise failed(
+                    f"the reports do not measure the same: {first[:8]} and {commit[:8]} differ in"
+                    f" the programs or in one of {', '.join(self.inputs)}"
+                )
 
     def write_baselines(self, data: dict) -> None:
         self.baselines.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -342,6 +387,7 @@ class SpeedGate:
         if any(origin != origins[0] for origin in origins):
             names_of_compilers = " or ".join(self.compilers)
             raise failed(f"the reports are from different machines or versions of {names_of_compilers}")
+        self.refuse_mixed_commits([it["revision"]["commit"] for it in reports.values()])
         programs = {}
         for name in sorted(names):
             counts = [it["programs"][name]["instructions"] for it in reports.values()]

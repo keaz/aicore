@@ -10,11 +10,13 @@ tests give the same results on each machine.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import importlib.util
 import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -301,6 +303,16 @@ class Gate(Fixture):
         )
         refuse("is no report", *two, changed(lambda it: it.pop("tools")))
 
+        # Reports of two commits count together only when nothing that they measure differs.
+        inputs = {"abcdef0123": "tree 1", "bbbbbb0123": "tree 2", "cccccc0123": "tree 1"}
+        self.set(self.tested, "inputs_of", inputs.get)
+        commit = lambda name: changed(lambda it: it["revision"].update(commit=name))  # noqa: E731
+        refuse("abcdef01 and bbbbbb01 differ in", *two, commit("bbbbbb0123"))
+        refuse("commit dddddd01 is not in this repository", *two, commit("dddddd0123"))
+        code, output = self.call("--accept", *map(str, two), str(commit("cccccc0123")))
+        self.assertEqual(code, 0, output)
+        self.tested.baselines.write_text(json.dumps(self.data), encoding="utf-8")
+
         code, output = self.call("--accept", *map(str, files))
         self.assertEqual(code, 0, output)
         entry = json.loads(self.tested.baselines.read_text(encoding="utf-8"))["baselines"]["Linux test"]
@@ -308,6 +320,38 @@ class Gate(Fixture):
         self.assertEqual(entry["runs"][0], "https://github.com/a/b/actions/runs/0/attempts/1 (abcdef01)")
         self.data = json.loads(self.tested.baselines.read_text(encoding="utf-8"))
         self.assert_ends("passed", "within 20%")
+
+
+class Inputs(unittest.TestCase):
+    def test_the_inputs_of_a_commit_are_the_ones_that_git_has(self):
+        with tempfile.TemporaryDirectory(prefix="aic-speed-inputs.") as folder:
+            root = Path(folder).resolve()
+            env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+            def git(*arguments: str) -> str:
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments]
+                result = subprocess.run(command, cwd=root, env=env, check=True, capture_output=True, text=True)
+                return result.stdout.strip()
+
+            def commit(name: str, text: str) -> str:
+                (root / name).parent.mkdir(exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+                git("add", name)
+                git("commit", "-qm", name)
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q")
+            first = commit("src/a.rs", "1")
+            text = commit("notes.md", "2")
+            second = commit("src/a.rs", "3")
+            with mock.patch.object(examples, "ROOT", root), mock.patch.dict(os.environ, env, clear=True):
+                inputs = dataclasses.replace(REAL_GATE, programs=root / "programs").inputs_of
+                programs = commit("programs/one.aic", "4")
+                self.assertIn("src", inputs(first))
+                self.assertEqual(inputs(first), inputs(text))
+                self.assertNotEqual(inputs(first), inputs(second))
+                self.assertNotEqual(inputs(second), inputs(programs))
+                self.assertIsNone(inputs("0" * 40))
 
 
 class Files(unittest.TestCase):
