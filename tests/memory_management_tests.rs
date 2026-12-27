@@ -6932,3 +6932,94 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         &["8024 503 abc abc"],
     );
 }
+
+/// `sort` changes one list in place and copies the elements between two lists.
+#[test]
+fn sort_keeps_each_element_and_the_order_of_equal_ones() {
+    let source = r##"
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+struct Row { key: Int, at: Int, name: String }
+
+fn rows(n: Int, keys: Int) -> Vec[Row] {
+    let mut x = 7;
+    let mut made: Vec[Row] = [];
+    for at in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        made = made.push(Row { key: x / 65536 % keys, at: at, name: f"row {at}" });
+    };
+    made
+}
+
+// Every row of `before`, and each one once.
+fn has_all(before: Vec[Row], after: Vec[Row]) -> Bool {
+    let mut seen: Vec[Bool] = [];
+    for _ in before { seen = seen.push(false); };
+    for row in after {
+        if seen[row.at] || row.name != f"row {row.at}" || row.key != before[row.at].key { return false; };
+        seen[row.at] = true;
+    };
+    after.len() == before.len()
+}
+
+// Rows with equal keys keep their order.
+fn is_in_order(rows: Vec[Row]) -> Bool {
+    for i in 1..rows.len() {
+        let one = rows[i - 1];
+        let two = rows[i];
+        if one.key > two.key || (one.key == two.key && one.at > two.at) { return false; };
+    };
+    true
+}
+
+fn is_unchanged(rows: Vec[Row]) -> Bool {
+    for i in 0..rows.len() { if rows[i].at != i { return false; }; };
+    true
+}
+
+fn by_key(rows: Vec[Row], bad: Int) -> Vec[Row] {
+    let none: Vec[Bool] = [];
+    vec.sort(rows, |a: Row, b: Row| -> Bool {
+        if a.at == bad || b.at == bad { none[0] } else { a.key < b.key }
+    })
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut wrong = 0;
+    let mut sizes: Vec[Int] = [63, 64, 65, 127, 128, 129, 1000];
+    for n in 0..41 { sizes = sizes.push(n); };
+    for n in sizes {
+        for keys in [1, 5, 30000] {
+            let list = rows(n, keys);
+            let sorted = by_key(list, -1);
+            if !(has_all(list, sorted) && is_in_order(sorted) && is_unchanged(list)) { wrong = wrong + 1; };
+            let again = by_key(sorted, -1);
+            if !(has_all(list, again) && is_in_order(again)) { wrong = wrong + 1; };
+        };
+        let list = rows(n, 9);
+        let always = vec.sort(list, |a: Row, b: Row| -> Bool { true });
+        let never = vec.sort(list, |a: Row, b: Row| -> Bool { false });
+        let senseless = vec.sort(list, |a: Row, b: Row| -> Bool { (a.at * 7 + b.at * 13) % 3 == 0 });
+        if !(has_all(list, always) && has_all(list, never) && has_all(list, senseless)) { wrong = wrong + 1; };
+    };
+    println_int(wrong);
+    let mut panics = 0;
+    for bad in 0..41 {
+        let list = rows(41, 9);
+        match panic.catch(|| -> Int { by_key(list, bad).len() }) {
+            Ok(_) => (),
+            Err(_) => { panics = panics + 1; },
+        };
+        if !(is_unchanged(list) && has_all(list, list)) { wrong = wrong + 1; };
+    };
+    println_int(panics);
+    println_int(wrong);
+    0
+}
+"##;
+    // No list is wrong, 41 comparisons panicked, and still no list is wrong.
+    assert_clean_output(source, &["0", "41", "0"]);
+}
