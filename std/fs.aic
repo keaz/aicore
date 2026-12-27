@@ -69,13 +69,21 @@ struct FsMetadata {
 ///
 /// ## When a write reaches the file
 ///
-/// Today each `file_write_str` gives its text to the system at once. A later version of `aic` may
-/// keep writes in memory until the file is closed or the program ends normally. Then a program that
-/// is killed can lose them, and `file_close` reports an error of the last writes.
+/// Texts for a file wait in a buffer of 8 KiB, because a call of the system for each text is slow.
+/// They reach the file when the buffer is full, with `file_flush`, when the file closes, and at the
+/// end of the program: also after `exit`, a panic, a stack overflow, or without memory. A pipe, a
+/// terminal and a device get each text at once.
 ///
-/// So do not depend on what happens today. When another program, or another handle, has to see the
-/// data, close the file first. The version that keeps writes in memory gets a function that writes
-/// them out while the file stays open, with the name `file_flush`. It does not exist yet.
+/// - When another program or another handle has to see the data, call `file_flush` or `file_close`
+///   first. `read_text`, `metadata` and a program that you start are such cases too.
+/// - A program that is killed, for example with Ctrl-C, loses what waits: up to 8 KiB for each open
+///   file. Call `file_flush` after a text that must not get lost.
+/// - The error of a write can come later, from another write, `file_flush` or `file_close`. When
+///   the owner of the handle goes away, or the program ends, nobody gets the error. So close a file
+///   that matters with `file_close` and look at the result.
+///
+/// A text is not cut when the buffer is full. So when several programs add short texts, such as
+/// lines, to one file from `open_append`, each text stays whole.
 struct FileHandle {
     pub(crate) handle: Int,
 }
@@ -213,6 +221,8 @@ intrinsic fn aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[
 /// The runtime part of `file_write_str`.
 intrinsic fn aic_fs_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs };
 
+/// The runtime part of `file_flush`.
+intrinsic fn aic_fs_file_flush_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
 /// The runtime part of `file_close`.
 intrinsic fn aic_fs_file_close_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
 
@@ -1809,9 +1819,15 @@ fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects {
     aic_fs_file_read_line_intrinsic(file)
 }
 
-/// Writes a text to an open file and returns `Ok(true)`. It adds no line end. Others can only be
-/// sure to see the text after `file_close`: a later version may keep writes in memory until then,
-/// see `FileHandle`.
+/// Writes a text to an open file and returns `Ok(true)`. It adds no line end. The text can wait in
+/// memory, and others see it after `file_flush` or `file_close`: see `FileHandle`.
+///
+/// A program that a signal ends, such as the `SIGTERM` that stops a service, loses the texts that
+/// still wait, so call `file_flush` after each text that must be in the file.
+///
+/// After an error, for example of a full disk, this text is not accepted. Earlier texts are not
+/// lost: the next write, `file_flush` or `file_close` tries again to write them. Of a text of 8 KiB
+/// or more, a part can be in the file.
 ///
 /// `InvalidInput` for a file that is closed. For a file from `open_read`, it is an error.
 ///
@@ -1827,9 +1843,29 @@ fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] ef
     aic_fs_file_write_str_intrinsic(file, content)
 }
 
+/// Gives all earlier writes to the system, and leaves the file open. Then other programs and other
+/// handles see them, for example in a log, and they are safe when this program is killed. The
+/// system can still keep them in its own memory, so this does not protect them when the machine
+/// loses its power.
+///
+/// After an error, the data is still there, and the next call tries again. `InvalidInput` for a
+/// file that is closed. For a file without writes it does nothing and returns `Ok(true)`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(log) = fs.open_append("work.log") else { panic("no file") };
+/// assert(fs.file_write_str(log, "start\n").is_ok());
+/// assert(fs.file_flush(log).is_ok());
+/// assert_eq(fs.read_text("work.log").unwrap_or(""), "start\n");
+/// ```
+fn file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
+    aic_fs_file_flush_intrinsic(file)
+}
+
 /// Closes a file before its owner goes away, and returns `Ok(true)`. All writes are in the file
-/// then. It is an error when the last data could not be written, so look at the result after a
-/// write.
+/// then. It is an error when earlier writes could not reach the file, so look at the result after a
+/// write. The file is closed after an error too, and what could not be written is lost. To try
+/// again, call `file_flush` first.
 ///
 /// The call uses `file` up: a later use is the error `E1277`.
 ///

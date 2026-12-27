@@ -140,6 +140,7 @@ std.fs [-]
   async_wait_many_text
   async_wait_text
   file_close
+  file_flush
   file_read_line
   file_write_str
   fs_async_poll_bool_task

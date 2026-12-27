@@ -172,6 +172,7 @@ fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabi
 fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }
+fn file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
@@ -187,6 +188,7 @@ fn scratch_dir() -> Result[Dir, FsError] effects { fs }
 Notes:
 
 - File-handle table capacity is bounded (`1024` runtime slots).
+- Writes to a handle wait in a buffer until `file_flush`, `file_close` or the end of the program: see [When a write reaches the file](io-filesystem.md#when-a-write-reaches-the-file).
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
 - `open_*` and `file_*` are the current handle lifecycle APIs; always pair `open_*` with `file_close`.
 - `list_dir` returns the names in one directory. `walk_dir` returns the names of everything below a directory, relative to it, such as `a/b.txt`. It lists links and does not follow them.

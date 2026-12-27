@@ -1,0 +1,43 @@
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+// A log that others read while the program still writes it. The lines wait in a buffer until
+// `file_flush`, `file_close` or the end of the program.
+
+fn lines_in(path: String) -> Int effects { fs } capabilities { fs } {
+    let text = fs.read_text(path).unwrap_or("");
+    vec.vec_len(string.split(text, "\n")) - 1
+}
+
+fn write_log(path: String) -> Result[Int, FsError] effects { fs } capabilities { fs } {
+    let log = fs.open_append(path)?;
+    for number in 0..40 {
+        fs.file_write_str(log, f"step {number}\n")?;
+    };
+    // Now everybody sees the 40 lines, and they are safe when somebody kills the program.
+    fs.file_flush(log)?;
+    let seen = lines_in(path);
+
+    fs.file_write_str(log, "last step\n")?;
+    fs.file_write_str(log, "done\n")?;
+    // `file_close` writes the rest. Its result says whether all of it is in the file.
+    fs.file_close(log)?;
+    let all = lines_in(path);
+    Ok(if seen == 40 {
+        all
+    } else {
+        0
+    })
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let path = "file_flush.log";
+    match write_log(path) {
+        Ok(lines) => println_int(lines),
+        Err(_) => println_str("the log could not be written"),
+    };
+    let _ = fs.delete(path);
+    0
+}

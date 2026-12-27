@@ -27,6 +27,7 @@ impl<'a> Generator<'a> {
             "aic_io_write_stderr_intrinsic" => "io_write_stderr",
             "aic_io_file_read_line_intrinsic" => "io_file_read_line",
             "aic_io_file_write_str_intrinsic" => "io_file_write_str",
+            "aic_io_file_flush_intrinsic" => "io_file_flush",
             "aic_io_file_close_intrinsic" => "io_file_close",
             "aic_io_tcp_send_intrinsic" => "io_tcp_send",
             "aic_io_tcp_recv_intrinsic" => "io_tcp_recv",
@@ -144,6 +145,11 @@ impl<'a> Generator<'a> {
                 ) =>
             {
                 Some(self.gen_io_file_write_str_call(name, args, span, fctx))
+            }
+            "io_file_flush"
+                if self.sig_matches_shape(name, &["FileHandle"], "Result[Bool, IoError]") =>
+            {
+                Some(self.gen_io_file_flush_call(name, args, span, fctx))
             }
             "io_file_close"
                 if self.sig_matches_shape(name, &["FileHandle"], "Result[Bool, IoError]") =>
@@ -642,6 +648,23 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        self.wrap_io_result(&result_ty, ok_payload, &io_err, span, fctx)
+    }
+
+    pub(super) fn gen_io_file_flush_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let fs_err = self.gen_file_flush("aic_io_file_flush_intrinsic", args, span, fctx)?;
+        let io_err = self.map_fs_err_to_io_code(&fs_err, fctx);
+        let ok_payload = Value {
+            ty: LType::Bool,
+            repr: Some("1".to_string()),
+        };
+        let result_ty = self.fn_sig(name)?.ret.clone();
         self.wrap_io_result(&result_ty, ok_payload, &io_err, span, fctx)
     }
 

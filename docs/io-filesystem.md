@@ -12,7 +12,7 @@ It covers the current surface: byte APIs, file-handle APIs, directory helpers, s
 - Fallible APIs return `Result[_, FsError]`.
 - Error categories are stable and deterministic across platforms.
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
-- `open_read` / `open_write` / `open_append` and `file_read_line` / `file_write_str` / `file_close` are the handle lifecycle APIs. Close a file before another program or another handle reads it: a later version may keep writes in memory until the file is closed or the program ends normally.
+- `open_read` / `open_write` / `open_append` and `file_read_line` / `file_write_str` / `file_flush` / `file_close` are the handle lifecycle APIs. Writes wait in a buffer: see [When a write reaches the file](#when-a-write-reaches-the-file).
 - `mkdir`, `mkdir_all`, `rmdir`, `list_dir`, `walk_dir`, `temp_file`, and `temp_dir` cover directory and temp-path workflows.
 - `create_symlink`, `read_symlink`, and `set_readonly` are explicit and may fail differently by platform.
 - `open_dir` and `scratch_dir` give a `Dir`, a value for one directory: see [One directory only](#one-directory-only).
@@ -76,6 +76,27 @@ Notes:
 - `temp_file` and `temp_dir` return absolute paths.
 - `list_dir` returns concrete directory entry strings.
 - `create_symlink`, `read_symlink`, and `set_readonly` expose platform-sensitive path controls explicitly.
+
+## When a write reaches the file
+
+Each file handle has a buffer of 8 KiB for its writes. Many short texts then need few calls of the system, and a program that writes line by line is about three times as fast. `write_text`, `append_text` and the other functions that take a path open and close the file themselves, so nothing waits after them.
+
+| What happens | Texts that wait |
+|---|---|
+| The next text does not fit into the buffer | are written. The new text waits, or goes to the file at once when it has 8 KiB or more |
+| `file_flush`, `file_close`, `io.flush_stream` of a file, or the end of `io.stream_copy` | are written, and the call returns the error |
+| The owner of the handle goes away, also after a panic | are written. Nobody gets the error |
+| The program ends: `main` returns, `exit`, a panic, no memory, no stack | are written, also for a task that still runs. Nobody gets the error. Without memory or stack, a file that a task writes to at that moment can be left out |
+| A signal ends the program (`kill`, Ctrl-C, the `SIGTERM` that stops a service), or C code calls `_exit` or `abort` | **are lost**: up to 8 KiB for each open file |
+
+- **Pipes, terminals and devices** get each text at once, because another program can wait for it. On Windows, this holds for each file.
+- **Others who read the file** see what is written, and not what waits. This includes `read_text`, `metadata` and `copy` in the same program, a second handle, and a program that `std.proc` starts. Call `file_flush` before.
+- **Texts stay whole.** The buffer is never filled with a part of a text. So lines that several programs add to one file from `open_append` do not get mixed up, when each line is one text of less than 8 KiB.
+- **After an error**, for example of a full disk, the text of this call is not accepted, and the texts from before still wait. The next write, `file_flush` or `file_close` starts again at the first missing byte. `file_close` closes the file also after an error, so call `file_flush` first when you want to try again.
+- `file_flush` gives the data to the system. It does not wait until the data is on the disk.
+- A handle can read or write, and never both, so a read cannot miss a text that waits in the same handle.
+
+[`examples/io/file_flush.aic`](../examples/io/file_flush.aic) shows a log that others read while the program runs.
 
 ## One directory only
 
@@ -154,6 +175,7 @@ LLVM runtime functions used by codegen:
 - `aic_rt_fs_walk_dir`
 - `aic_rt_fs_temp_file`
 - `aic_rt_fs_temp_dir`
+- `aic_rt_fs_file_write_str`, `aic_rt_fs_file_flush` and `aic_rt_fs_file_close`, which share the buffer of a handle
 - `aic_rt_fs_dir_*`, for `Dir` and `ReadDir` (`src/codegen/runtime/part03.c`)
 
 These are implemented in the C runtime that the code generator links (`src/codegen/runtime/`).

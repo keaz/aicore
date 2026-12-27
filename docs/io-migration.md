@@ -49,7 +49,7 @@ Migration action:
 Current additions include:
 
 - bytes APIs: `read_bytes`, `write_bytes`, `append_bytes`
-- handle APIs: `open_read`, `open_write`, `open_append`, `file_read_line`, `file_write_str`, `file_close`
+- handle APIs: `open_read`, `open_write`, `open_append`, `file_read_line`, `file_write_str`, `file_flush`, `file_close`
 - directory/symlink/permissions APIs: `mkdir`, `mkdir_all`, `rmdir`, `list_dir`, `create_symlink`, `read_symlink`, `set_readonly`
 
 Migration action:
@@ -324,6 +324,30 @@ The names and the types of the two packages are those of the modules. The file `
 | a function that writes a log has `effects { io } capabilities { io }` | `effects { io, time }` without a capability. The function that makes the logger has `capabilities { io, time }`. |
 
 The form of a line is the same, and lines of several tasks still do not mix.
+
+### 17. Writes to a file wait in a buffer
+
+From version 0.2.0 on, `file_write_str` and `io.write_file_stream` keep texts in a buffer of 8 KiB for each open file. Before, each text went to the system at once. [The rules](io-filesystem.md#when-a-write-reaches-the-file) say when the texts reach the file.
+
+What changes for a program:
+
+- **A program that reads its own file** through the path, while the handle for writing is open, can get less text:
+
+  ```aic fragment
+  fs.file_write_str(file, "total 7\n")?;
+  let text = fs.read_text("report.txt")?;   // before 0.2.0: with the line. Now: maybe without it
+  ```
+
+  Call `fs.file_flush(file)?` between the two, or `fs.file_close(file)?` when nothing else follows. The same holds for `metadata`, `copy`, a second handle, and another program that reads the file.
+- **A program that a signal ends**, for example by `kill`, by Ctrl-C or by the `SIGTERM` that stops a service, loses the texts that wait. Before, it lost nothing. A normal end, `exit` and a panic still lose nothing.
+- **An error comes later**: from another write, from `file_flush` or from `file_close`.
+
+Migration action:
+
+- Look for each file that is written through a handle and read through its path, and add `fs.file_flush(file)` or `fs.file_close(file)` before the read.
+- Call `fs.file_flush(file)` after a text that must not get lost, and in a log that somebody follows.
+- Look at the result of `file_close`. A handle that only goes out of scope reports no error.
+- Pipes, terminals and devices need no change.
 
 ## Diagnostic Migration Map
 

@@ -1697,14 +1697,28 @@ Verification: the tests from `a_value_leaves_a_vector_and_ends_once` on in `test
 User-facing rules: "Running out of memory" and "Running out of stack" in `docs/reference/memory.md`.
 
 - **The rule is in the allocator (`src/codegen/runtime/part01.c`).** `malloc`, `calloc` and `realloc` (the macros for counted blocks) and `aic_rt_sys_*` (the lists and tables of the runtime) never return `NULL`: `aic_rt_out_of_memory` writes a message and calls `_Exit(71)`. So do not test their results. The same function takes a size that cannot exist, as a count and a size.
-- **Not a panic.** `aic_rt_stop` needs no memory, takes no lock and runs no `drop` method. Do not send it through `aic_rt_panic`: a panic that a program can catch must not catch this.
+- **Not a panic.** `aic_rt_stop` needs no memory, waits for no lock and runs no `drop` method. Do not send it through `aic_rt_panic`: a panic that a program can catch must not catch this.
 - **`try` functions.** Only `aic_rt_try_malloc` and `aic_rt_sys_try_*` return `NULL`. Use them when the program gets the error, as in `aic_rt_vec_try_reserve`. The lowering returns its status and the vector as a tuple (`gen_vec_reserve_call`), and `vec.try_reserve` in `std/vec.aic` makes the `Result`.
 - **Input.** A limit on input is still an error of the function that reads it. Test the size before the allocation.
 - **Stack overflow.** `aic_rt_stack_overflow_watch` runs first in `main` (from `aic_rt_stack_ensure_min`) and installs a handler for `SIGSEGV` and `SIGBUS` on a stack of its own. `aic_rt_on_fault` takes the signal for an overflow when the address of the fault is near the stack pointer. All other faults end the process as before.
 - **Threads.** Start a thread that runs code of the program with `aic_rt_task_thread_create`. It gives the thread 8 MiB, a guard of 1 MiB and the stack for the handler. The default of macOS is 512 KiB. Threads that only run code of the runtime can use `pthread_create`.
 - **Test switch.** In a `--check-leaks` build, `AIC_TEST_FAIL_ALLOCATION=n` makes the n-th allocation fail and prints a line that says so. An allocation that goes around the functions above is not counted, so do not call the C library directly.
 
+- **What has to happen before the end.** `aic_rt_before_stop` is a pointer to a function, so that a program without open files does not contain the code for them. It has to be `volatile`: `clang -O2` makes a direct call out of a pointer that gets only one value. It is for the buffers of files, and it obeys the rules of a signal handler.
+
 Verification: `tests/out_of_memory_tests.rs`. It lets each allocation of two programs and seven examples fail in turn. Example: `examples/core/try_reserve.aic`.
+
+## Writes to a File (SPEED-T8, #617)
+
+User-facing rules: "When a write reaches the file" in `docs/io-filesystem.md`.
+
+- **The buffer** is in the slot of the handle (`AicFsFileSlot` in `src/codegen/runtime/part01.c`), and not in the `FILE`. The C library cuts texts to fill its buffer, and macOS and Linux keep different things after an error. The lock of the `FILE` protects the buffer.
+- **`aic_rt_fs_file_put`** (`part02.c`) takes a text over, and `aic_rt_fs_file_send` gives the buffer to the system. `sent` counts what the system has, so a second try writes nothing twice.
+- **`aic_rt_fs_choose_way`** decides at the first write: only a regular file has a buffer.
+- **The end of the program.** `aic_rt_fs_send_all` runs from `atexit`, and sets `aic_rt_fs_is_ending`, after which no text waits. It takes no lock of a pipe, because another thread could hold it for ever. `aic_rt_fs_send_before_stop` is for `aic_rt_stop`.
+- **A new function that moves the position, or that reads and writes one handle,** has to call `aic_rt_fs_file_send` first.
+
+Verification: `tests/file_buffer_tests.rs` (each end of a program, late errors, a pipe, two handles). Example: `examples/io/file_flush.aic` (prints 42).
 
 ## Panics and Unwinding (MEM-T6, #474)
 

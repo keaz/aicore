@@ -28,6 +28,7 @@ impl<'a> Generator<'a> {
             "open_append" | "aic_fs_open_append_intrinsic" => "open_append",
             "file_read_line" | "aic_fs_file_read_line_intrinsic" => "file_read_line",
             "file_write_str" | "aic_fs_file_write_str_intrinsic" => "file_write_str",
+            "file_flush" | "aic_fs_file_flush_intrinsic" => "file_flush",
             "file_close" | "aic_fs_file_close_intrinsic" => "file_close",
             "mkdir" | "aic_fs_mkdir_intrinsic" => "mkdir",
             "mkdir_all" | "aic_fs_mkdir_all_intrinsic" => "mkdir_all",
@@ -252,6 +253,11 @@ impl<'a> Generator<'a> {
                 ) =>
             {
                 Some(self.gen_fs_file_write_str_call(name, args, span, fctx))
+            }
+            "file_flush"
+                if self.sig_matches_shape(name, &["FileHandle"], "Result[Bool, FsError]") =>
+            {
+                Some(self.gen_fs_file_flush_call(name, args, span, fctx))
             }
             "file_close"
                 if self.sig_matches_shape(name, &["FileHandle"], "Result[Bool, FsError]") =>
@@ -747,6 +753,49 @@ impl<'a> Generator<'a> {
             return None;
         };
         self.wrap_fs_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    pub(super) fn gen_fs_file_flush_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let err = self.gen_file_flush("file_flush", args, span, fctx)?;
+        let ok_payload = Value {
+            ty: LType::Bool,
+            repr: Some("1".to_string()),
+        };
+        let result_ty = self.fn_sig(name)?.ret.clone();
+        self.wrap_fs_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    /// Calls the runtime for `file_flush` and returns its error code.
+    pub(super) fn gen_file_flush(
+        &mut self,
+        operation: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<String> {
+        let [file] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                format!("{operation} expects one argument"),
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let value = self.gen_expr(file, fctx)?;
+        let handle =
+            self.extract_named_handle_from_value(&value, "FileHandle", operation, file.span, fctx)?;
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {err} = call i64 @aic_rt_fs_file_flush(i64 {handle})"
+        ));
+        Some(err)
     }
 
     pub(super) fn gen_fs_file_close_call(

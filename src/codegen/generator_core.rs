@@ -433,6 +433,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_fs_open_append(i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_fs_file_read_line(i64, i8**, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_fs_file_write_str(i64, i8*, i64, i64)\n");
+        text.push_str("declare i64 @aic_rt_fs_file_flush(i64)\n");
         text.push_str("declare i64 @aic_rt_fs_file_close(i64)\n");
         text.push_str("declare i64 @aic_rt_fs_mkdir(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_fs_mkdir_all(i8*, i64, i64)\n");

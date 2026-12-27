@@ -573,6 +573,12 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
 #define AIC_RT_EXIT_OUT_OF_MEMORY 71
 #define AIC_RT_EXIT_CAPTURE_LIMIT 72
 
+/* What has to happen before `aic_rt_stop` ends the process, or NULL. It is a pointer, so a
+ * program without open files does not contain their code. It is `volatile`, because `clang`
+ * makes a direct call out of a pointer that gets only one value, and then the code stays in
+ * every program. The function obeys the rules of a signal handler, and waits for no lock. */
+static void (*volatile _Atomic aic_rt_before_stop)(void);
+
 /* Ends the process with a message. It needs no memory, and a signal handler can
  * call it. */
 static _Noreturn void aic_rt_stop(const char* message, int exit_code) {
@@ -601,6 +607,10 @@ static _Noreturn void aic_rt_stop(const char* message, int exit_code) {
         (void)fflush(stdout);
     }
 #endif
+    void (*before_stop)(void) = atomic_load_explicit(&aic_rt_before_stop, memory_order_acquire);
+    if (before_stop != NULL) {
+        before_stop();
+    }
     _Exit(exit_code);
 }
 
@@ -10376,11 +10386,50 @@ typedef struct {
     char* name; /* in `parent` */
 } AicScratchDir;
 
+/*
+ * Writes to an open file.
+ *
+ * Texts for a regular file wait in a buffer of the slot. `aic_rt_fs_file_send` gives them to
+ * the system: when the next text does not fit, for `file_flush`, when the file closes, at the
+ * end of the program and in `aic_rt_stop`. A text is never cut to fill the buffer, so two
+ * programs that append to one file do not mix up their lines.
+ *
+ * Pipes, terminals and devices get each text at once, because another program can wait for it.
+ *
+ * What the system refuses stays in the buffer, and the next write, flush or close tries again
+ * from the first byte that is missing. Until that works, no new text is accepted.
+ *
+ * No handle can read and write, and none has a position that a program can move. A function
+ * that adds one of these has to send the buffer first.
+ *
+ * A stack overflow can stop a thread inside of these functions, and `aic_rt_stop` then sends
+ * the buffer on the same thread, which gets the lock a second time. So the slot is right at
+ * each call of another function, the only place for an overflow: `used` counts a text after
+ * all of its bytes are there, `sent` counts what each `write` took, and `used` is 0 before
+ * `sent` is. The fences for signals keep this order. A slot that is closing is left out, and
+ * `aic_rt_fs_file_close` sends its buffer while it is still open.
+ *
+ * The lock of `file` protects the buffer. The stream itself is used only for reading, and on
+ * Windows, where every text is written at once.
+ */
+#define AIC_RT_FS_BUFFER_BYTES ((size_t)8192)
+
+typedef enum {
+    AIC_RT_FS_WAY_UNKNOWN, /* nothing was written yet */
+    AIC_RT_FS_WAY_AT_ONCE,
+    AIC_RT_FS_WAY_BUFFER,
+} AicFsWriteWay;
+
 typedef struct {
     AicSlotHeader header;
     FILE* file;             /* locked by the C library, see aic_rt_fs_file_leave */
     int in_scratch;         /* a scratch directory, or something below one */
     AicScratchDir* scratch; /* the handle that owns the scratch directory, or NULL */
+    AicFsWriteWay way;
+    _Atomic(char*) buffer; /* AIC_RT_FS_BUFFER_BYTES, or NULL */
+    size_t used;           /* bytes of `buffer` with text */
+    size_t sent;           /* how many of them the system has */
+    int has_failed;        /* the system refused the rest the last time */
 } AicFsFileSlot;
 static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
 static int64_t aic_rt_fs_file_table_limit = AIC_RT_SLOT_MAX;
@@ -10405,24 +10454,71 @@ static AicFsFileSlot* aic_rt_fs_file_enter(int64_t handle) {
     return (AicFsFileSlot*)aic_rt_slot_enter(&aic_rt_fs_files, handle);
 }
 
+#ifdef _WIN32
+static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
+    (void)slot;
+    return 0;
+}
+#else
+/* Gives `len` bytes to the system and adds what it took to `*sent`. Returns 0 or the `errno`. */
+static int aic_rt_fs_write_out(int fd, const char* bytes, size_t len, size_t* sent) {
+    const size_t most = (size_t)1 << 30; /* macOS refuses more than 2 GiB in one call */
+    while (*sent < len) {
+        size_t rest = len - *sent;
+        ssize_t written = write(fd, bytes + *sent, rest < most ? rest : most);
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written <= 0) {
+            return written < 0 ? errno : EIO;
+        }
+        *sent += (size_t)written;
+        atomic_signal_fence(memory_order_seq_cst);
+    }
+    return 0;
+}
+
+/* Gives the buffer to the system. Returns 0 or the `errno`. The caller has the lock of the
+ * file, or is the last one that uses the slot. */
+static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
+    if (slot->used == 0) {
+        return 0;
+    }
+    char* buffer = atomic_load_explicit(&slot->buffer, memory_order_relaxed);
+    int err = aic_rt_fs_write_out(fileno(slot->file), buffer, slot->used, &slot->sent);
+    slot->has_failed = err != 0;
+    if (err == 0) {
+        slot->used = 0;
+        atomic_signal_fence(memory_order_seq_cst);
+        slot->sent = 0;
+    }
+    return err;
+}
+#endif
+
 /* See `Dir` and `ReadDir` in `part03.c`. */
 static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir);
 
-/* The last thread that leaves a closed file closes it. Returns the `errno` of a
- * close that failed, or 0. */
+/* The last thread that leaves a closed file writes the rest and closes it. Returns the
+ * `errno` of what failed, or 0. */
 static int aic_rt_fs_file_leave(AicFsFileSlot* slot) {
     if (!aic_rt_slot_leave(slot)) {
         return 0;
     }
     FILE* file = slot->file;
     AicScratchDir* scratch = slot->scratch;
+    int err = aic_rt_fs_file_send(slot);
+    aic_rt_sys_free(atomic_load_explicit(&slot->buffer, memory_order_relaxed));
     slot->file = NULL;
     slot->scratch = NULL;
     aic_rt_slot_put(&aic_rt_fs_files, slot);
     if (scratch != NULL) {
         aic_rt_scratch_remove(scratch, fileno(file));
     }
-    return fclose(file) == 0 ? 0 : errno;
+    if (fclose(file) != 0 && err == 0) {
+        err = errno;
+    }
+    return err;
 }
 
 /* Whether the sandbox or a test refuses `operation` on an open file. A test can use what is
@@ -10465,6 +10561,11 @@ static int64_t aic_rt_fs_store_file(
     slot->file = file;
     slot->in_scratch = in_scratch;
     slot->scratch = scratch;
+    slot->way = AIC_RT_FS_WAY_UNKNOWN;
+    atomic_store_explicit(&slot->buffer, NULL, memory_order_relaxed);
+    slot->used = 0;
+    slot->sent = 0;
+    slot->has_failed = 0;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;

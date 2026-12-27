@@ -2957,6 +2957,14 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_file_flush_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], FsError] effects { fs }",
       "modes": {
         "file": "borrows"
@@ -3241,6 +3249,14 @@
       "signature": "file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "file": "takes"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
       }
     },
     {
@@ -3588,6 +3604,14 @@
       "signature": "aic_io_file_close_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io }",
       "modes": {
         "file": "takes"
+      }
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
+      "signature": "aic_io_file_flush_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io }",
+      "modes": {
+        "file": "borrows"
       }
     },
     {

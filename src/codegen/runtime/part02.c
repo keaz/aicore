@@ -508,6 +508,107 @@ int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
     return 0;
 }
 
+#ifndef _WIN32
+/* Set when the program ends. Nobody writes a buffer after that, so no text waits any more. */
+static atomic_int aic_rt_fs_is_ending;
+static int aic_rt_fs_end_is_watched;
+static pthread_once_t aic_rt_fs_end_once = PTHREAD_ONCE_INIT;
+
+/* Writes what waits in the buffers at the normal end, `exit` and a panic of `main`. It does
+ * not wait for a thread that writes to a pipe, because such a file has no buffer. */
+static void aic_rt_fs_send_all(void) {
+    atomic_store_explicit(&aic_rt_fs_is_ending, 1, memory_order_relaxed);
+    /* Together with the fence in `aic_rt_fs_choose_way`: this thread sees the new buffer, or
+     * the other thread sees that the program ends. */
+    atomic_thread_fence(memory_order_seq_cst);
+    int64_t len = aic_rt_slot_table_len(&aic_rt_fs_files);
+    for (int64_t i = 0; i < len; ++i) {
+        AicFsFileSlot* slot = aic_rt_fs_file_enter(aic_rt_slot_handle_at(&aic_rt_fs_files, i));
+        if (slot == NULL) {
+            continue;
+        }
+        if (atomic_load_explicit(&slot->buffer, memory_order_acquire) != NULL) {
+            aic_rt_file_lock(slot->file);
+            (void)aic_rt_fs_file_send(slot);
+            aic_rt_file_unlock(slot->file);
+        }
+        (void)aic_rt_fs_file_leave(slot);
+    }
+}
+
+/* The same for `aic_rt_stop`, also in a signal handler: a file that another thread uses at the
+ * moment is left out, and nothing is closed. */
+static void aic_rt_fs_send_before_stop(void) {
+    int64_t len = aic_rt_slot_table_len(&aic_rt_fs_files);
+    for (int64_t i = 0; i < len; ++i) {
+        AicFsFileSlot* slot = aic_rt_fs_file_enter(aic_rt_slot_handle_at(&aic_rt_fs_files, i));
+        if (slot != NULL && atomic_load_explicit(&slot->buffer, memory_order_acquire) != NULL &&
+            ftrylockfile(slot->file) == 0) {
+            (void)aic_rt_fs_file_send(slot);
+            funlockfile(slot->file);
+        }
+    }
+}
+
+static void aic_rt_fs_watch_end(void) {
+    aic_rt_fs_end_is_watched = atexit(aic_rt_fs_send_all) == 0;
+    atomic_store_explicit(&aic_rt_before_stop, aic_rt_fs_send_before_stop, memory_order_release);
+}
+
+/* Decides at the first write whether texts for this file can wait. */
+static void aic_rt_fs_choose_way(AicFsFileSlot* slot) {
+    slot->way = AIC_RT_FS_WAY_AT_ONCE;
+    int fd = fileno(slot->file);
+    struct stat info;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY || fstat(fd, &info) != 0 ||
+        !S_ISREG(info.st_mode)) {
+        return;
+    }
+    (void)pthread_once(&aic_rt_fs_end_once, aic_rt_fs_watch_end);
+    char* buffer =
+        aic_rt_fs_end_is_watched ? (char*)aic_rt_sys_try_malloc(AIC_RT_FS_BUFFER_BYTES) : NULL;
+    if (buffer != NULL) {
+        slot->way = AIC_RT_FS_WAY_BUFFER;
+        atomic_store_explicit(&slot->buffer, buffer, memory_order_release);
+        atomic_thread_fence(memory_order_seq_cst);
+    }
+}
+
+/* Takes a text over. Returns 0, or the `errno` when the text is not accepted. The caller has
+ * the lock of the file. */
+static int aic_rt_fs_file_put(AicFsFileSlot* slot, const char* text, size_t len) {
+    if (slot->way == AIC_RT_FS_WAY_UNKNOWN) {
+        aic_rt_fs_choose_way(slot);
+    }
+    if (slot->has_failed || len > AIC_RT_FS_BUFFER_BYTES - slot->used) {
+        int err = aic_rt_fs_file_send(slot);
+        if (err != 0) {
+            return err;
+        }
+    }
+    if (slot->way == AIC_RT_FS_WAY_AT_ONCE || len >= AIC_RT_FS_BUFFER_BYTES) {
+        size_t sent = 0;
+        return aic_rt_fs_write_out(fileno(slot->file), text, len, &sent);
+    }
+    char* buffer = atomic_load_explicit(&slot->buffer, memory_order_relaxed);
+    memcpy(buffer + slot->used, text, len);
+    atomic_signal_fence(memory_order_seq_cst);
+    slot->used += len;
+    if (atomic_load_explicit(&aic_rt_fs_is_ending, memory_order_relaxed)) {
+        return aic_rt_fs_file_send(slot);
+    }
+    return 0;
+}
+#else
+static int aic_rt_fs_file_put(AicFsFileSlot* slot, const char* text, size_t len) {
+    if (fwrite(text, 1, len, slot->file) != len || fflush(slot->file) != 0) {
+        return errno;
+    }
+    return 0;
+}
+#endif
+
 int64_t aic_rt_fs_file_write_str(
     int64_t handle,
     const char* content_ptr,
@@ -526,17 +627,32 @@ int64_t aic_rt_fs_file_write_str(
     if (slot == NULL) {
         return 4;
     }
-    size_t target = (size_t)content_len;
-    int64_t result = 0;
-    /* The lock keeps an error of this write apart from one of another thread. */
-    aic_rt_file_lock(slot->file);
-    if ((target > 0 && fwrite(content_ptr, 1, target, slot->file) != target) ||
-        fflush(slot->file) != 0) {
-        result = aic_rt_fs_map_errno(errno);
+    int err = 0;
+    if (content_len > 0) {
+        aic_rt_file_lock(slot->file);
+        err = aic_rt_fs_file_put(slot, content_ptr, (size_t)content_len);
+        aic_rt_file_unlock(slot->file);
     }
+    (void)aic_rt_fs_file_leave(slot);
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
+}
+
+/* Gives the texts that wait to the system, and leaves the file open. */
+static int64_t aic_rt_fs_file_send_open(int64_t handle) {
+    AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
+    if (slot == NULL) {
+        return 4;
+    }
+    aic_rt_file_lock(slot->file);
+    int err = aic_rt_fs_file_send(slot);
     aic_rt_file_unlock(slot->file);
     (void)aic_rt_fs_file_leave(slot);
-    return result;
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
+}
+
+int64_t aic_rt_fs_file_flush(int64_t handle) {
+    int64_t refused = aic_rt_fs_file_refused(handle, "file_flush");
+    return refused != 0 ? refused : aic_rt_fs_file_send_open(handle);
 }
 
 int64_t aic_rt_fs_file_close(int64_t handle) {
@@ -544,6 +660,9 @@ int64_t aic_rt_fs_file_close(int64_t handle) {
     if (refused != 0) {
         return refused;
     }
+    /* While the handle is open, the end of the program waits for this. What the system refuses
+     * stays in the slot, and the last thread that leaves it tries again and has the error. */
+    (void)aic_rt_fs_file_send_open(handle);
     AicFsFileSlot* slot = (AicFsFileSlot*)aic_rt_slot_close(&aic_rt_fs_files, handle);
     if (slot == NULL) {
         return 4;

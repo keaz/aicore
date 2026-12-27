@@ -350,6 +350,8 @@ intrinsic fn aic_io_write_stderr_intrinsic(content: String) -> Result[Int, IoErr
 intrinsic fn aic_io_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], IoError] effects { io };
 /// The runtime part of `write_file_stream`.
 intrinsic fn aic_io_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Int, IoError] effects { io };
+/// The runtime part of `flush_stream`.
+intrinsic fn aic_io_file_flush_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io };
 /// The runtime part of `close_writer`.
 intrinsic fn aic_io_file_close_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io };
 /// The runtime part of `write_tcp_stream`.
@@ -788,6 +790,7 @@ fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } capabilit
 ///
 /// let Ok(writer) = io.file_writer("tea.txt") else { return };
 /// assert(io.write_stream(writer, "white\n").is_ok());
+/// assert(io.close_writer(writer).is_ok());
 /// assert(match fs.read_text("tea.txt") { Ok(text) => text == "white\n", Err(_) => false });
 /// ```
 fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs } {
@@ -807,6 +810,7 @@ fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilit
 /// let _ = fs.write_text("tea.txt", "green\nblack\n");
 /// let Ok(writer) = io.file_appender("tea.txt") else { return };
 /// assert(io.write_stream(writer, "white\n").is_ok());
+/// assert(io.close_writer(writer).is_ok());
 /// assert(match fs.read_text("tea.txt") { Ok(text) => text == "green\nblack\nwhite\n", Err(_) => false });
 /// ```
 fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs } {
@@ -961,7 +965,8 @@ fn write_tcp_stream(stream: TcpStream, content: String) -> Result[Int, IoError] 
     aic_io_tcp_send_intrinsic(stream.handle, content)
 }
 
-/// Writes a text, without a line end, and returns the number of its bytes.
+/// Writes a text, without a line end, and returns the number of its bytes. A text for a file can
+/// wait in a buffer until `flush_stream`, `close_writer` or the end of the program.
 ///
 /// ## Example
 /// ```aic
@@ -1000,8 +1005,8 @@ fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } capabilities { 
     io_ok_bool_true()
 }
 
-/// Writes out what waits in the memory of the program. Only the standard streams keep text
-/// there: a file and a connection get each text at once. The result is always `Ok(true)`.
+/// Writes out what waits in the memory of the program: for a standard stream or for a file, as with
+/// `file_flush` in `std.fs`. A connection gets each text at once.
 ///
 /// ## Example
 /// ```aic
@@ -1011,7 +1016,8 @@ fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
     match writer {
         WriteStdout => flush_stdout_stream(),
         WriteStderr => flush_stderr_stream(),
-        _ => io_ok_bool_true(),
+        WriteFile(file) => aic_io_file_flush_intrinsic(file),
+        WriteTcp(_) => io_ok_bool_true(),
     }
 }
 
@@ -1078,7 +1084,8 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
 
 /// Copies the whole input and returns the number of bytes. The bytes stay as they are, with
 /// their line ends. For a TCP connection the input ends when the other side closes it, or sends
-/// nothing for `timeout_ms`. After an error a part can be written already.
+/// nothing for `timeout_ms`. At the end it calls `flush_stream`, so all of the text is written out.
+/// After an error a part can be written already.
 ///
 /// ## Example
 /// ```aic
@@ -1104,7 +1111,10 @@ fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects {
                 Err(err) => return io_err_int_result_with(err),
             },
             Err(err) => match err {
-                EndOfInput => return io_ok_int(copied),
+                EndOfInput => match flush_stream(writer) {
+                    Ok(_) => return io_ok_int(copied),
+                    Err(refused) => return io_err_int_result_with(refused),
+                },
                 _ => return io_err_int_result_with(err),
             },
         };

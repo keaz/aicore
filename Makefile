@@ -181,6 +181,7 @@ STD_AND_CLI_TESTS := \
 	panic_place_tests \
 	contract_data_proof_tests \
 	dir_tests \
+	file_buffer_tests \
 	contract_proof_tests \
 	contract_call_tests \
 	contract_solver_tests \

@@ -10,6 +10,7 @@ This file has a section for each release. The newest is at the top. Each section
 - A large `Vec` that grows needs up to half less memory at its peak, because its buffer grows in place or its pages move without a copy ([costs](docs/reference/memory.md#value-semantics-of-collections)).
 - A debug build of a large program compiles only the parts that changed ([how](docs/llvm-backend.md#large-programs-in-parts)). In a stack trace of such a program, some names end with a checksum instead of a number.
 - A small program is about five times as fast without `--release`, because a debug build of it has `-O1` now. Stack traces still have a line for each call. Large programs, `--debug-info` and builds with a check such as `--asan` keep `-O0` ([levels](docs/llvm-backend.md#optimization-levels-perf-t1)). The report of `aic test` has `"opt_level": "debug"` when no option chose a level.
+- A program that writes a file line by line is about three times as fast, because writes to an open file wait in a buffer. `fs.file_flush` writes them at once ([rules](docs/io-filesystem.md#when-a-write-reaches-the-file)).
 - `vec.sort` needs about half of the time and less memory. Equal elements keep their order, as before.
 - Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.
 - Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.
@@ -30,6 +31,7 @@ This file has a section for each release. The newest is at the top. Each section
 
 | Change | What to do |
 |---|---|
+| Writes to an open file wait in a buffer. A program that reads its own file through the path can miss the newest texts, one that is killed can lose the last 8 KiB of each file, and an error can come later. | Call `fs.file_flush` where this matters, and look at the result of `file_close` ([guide](docs/io-migration.md#17-writes-to-a-file-wait-in-a-buffer)). |
 | Six variants of `JsonError` have the path of the error as a value. | `aic check` names each place and says what to write. `aic diag apply-fixes` corrects most patterns ([guide](docs/json-migration.md#an-error-says-where-it-is)). |
 | `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error. | Correct the function, or say in a `requires` which values it does not take ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)). |
 
