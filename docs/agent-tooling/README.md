@@ -106,7 +106,7 @@ Fast-path budget for hallucination-prevention commands:
 Before merging command/feature documentation updates:
 
 1. Confirm command surface against `src/main.rs` and `docs/cli-contract.md`.
-2. Validate diagnostic references against `docs/diagnostic-codes.md`.
+2. Validate diagnostic references against `docs/errors/catalog.md`.
 3. Ensure README and `docs/agent-tooling/README.md` link to any new agent docs.
 4. Verify examples/command snippets use current flag shapes (`aic <command> --help`).
 5. Keep guaranteed behavior in `docs/reference/*`, and plans in the issues.

@@ -1,3 +1,9 @@
 # The same line endings on every system. The compiler contains some of these files,
 # such as the C runtime, and tests compare text of several lines with them.
 * text=auto eol=lf
+
+# Two branches that add lines at the same place of these lists need both lines. A gate refuses
+# a second line for the same thing: `tests/diagnostic_catalog_tests.rs` and
+# `scripts/ci/example_results.py`, which also refuses a wrong order.
+docs/errors/catalog.md merge=union
+scripts/ci/example-results.txt merge=union

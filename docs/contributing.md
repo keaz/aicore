@@ -69,7 +69,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 
 ### Diagnostics
 
-- Add a new code to the list in `src/diagnostic_codes.rs`, to `docs/diagnostic-codes.md` and to `docs/errors/catalog.md`.
+- Add a new code to the list in `src/diagnostic_codes.rs`, and a row to `docs/errors/catalog.md`. When two branches add rows, `git merge` keeps both.
 - `aic explain <CODE>` must have a text for it.
 
 ### Examples

@@ -32,7 +32,7 @@ Windows waits ([#429]). The sections of Waves 0 to 5 are a record of finished wo
 6. A new language feature gets an example under `examples/core/`, with a line in `scripts/ci/example-results.txt` when its output is always the same. `make examples-check` finds the file by itself.
 7. A new golden case takes the next free `tests/golden/caseNN_*` number when you rebase, not when you start.
 8. Before you report a branch as finished, run the targeted tests for your subsystem, the placeholder scan from AGENTS.md on the touched paths, and `graphify update .`.
-9. Do not push to `main` from the branch of an issue. Finished branches go [in groups](../contributing.md#how-changes-reach-main) to a branch for integration, `make ci` runs there on the whole group, and `main` gets the group when it is green, about once or twice a day. A pull request from outside goes first. If it conflicts with our work, we do the rebase. Rebase your branch onto the branch for integration before it joins a group. Resolve conflicts in `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md` and `docs/errors/catalog.md` by keeping both sides, sorted by code. Registry and catalog edits in a small last commit keep these conflicts easy.
+9. Do not push to `main` from the branch of an issue. Finished branches go [in groups](../contributing.md#how-changes-reach-main) to a branch for integration, `make ci` runs there on the whole group, and `main` gets the group when it is green, about once or twice a day. A pull request from outside goes first. If it conflicts with our work, we do the rebase. Rebase your branch onto the branch for integration before it joins a group. Resolve conflicts in `src/diagnostic_codes.rs` by keeping both sides, sorted by code. In `docs/errors/catalog.md`, `git` does this by itself. Registry and catalog edits in a small last commit keep these conflicts easy.
 10. Close the issue only after the commit is on `origin/main`, with this comment:
 
     ```text
@@ -944,7 +944,7 @@ Most items change some of these files, so rebase daily while you work on them:
 
 - `src/typecheck.rs`, `src/parser.rs`, `src/ast.rs`, `src/ir.rs`, `src/formatter.rs`, `src/driver.rs`
 - `src/codegen/generator_core.rs`, `src/codegen/mod.rs`
-- `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md`, `docs/errors/catalog.md`
+- `src/diagnostic_codes.rs`
 - `docs/maintainer/implementation/`: only the page of the part that you change, `tests/execution_tests.rs`, `tests/golden_tests.rs`
 
 ## Exit criteria

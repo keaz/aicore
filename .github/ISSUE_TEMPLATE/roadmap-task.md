@@ -33,7 +33,7 @@ Not required. The self-host compiler is frozen as a bootstrap demonstrator (#447
 - [ ] Changed components compile; `aic check` and `aic build` agree for every new test program.
 - [ ] Unit tests cover the change, including edge cases and failure paths; existing tests still pass.
 - [ ] `make ci` passes locally, plus targeted tests for the changed subsystem.
-- [ ] User-facing docs (`docs/reference/*`, `docs/diagnostic-codes.md`, `README.md` where relevant) and AI-agent docs are updated.
+- [ ] User-facing docs (`docs/reference/*`, `docs/errors/catalog.md`, `README.md` where relevant) and AI-agent docs are updated.
 - [ ] An example is added or updated under `examples/` when applicable and passes `make examples-check` / `make examples-run`.
 - [ ] `rg -n "TODO|dummy|stub|unimplemented|panic\(\"todo|FIXME" <touched paths>` is clean.
 - [ ] Self-host sources still pass `make selfhost-frozen-check`; no roadmap-only syntax is added to files listed in `tests/selfhost/*_manifest.json`.

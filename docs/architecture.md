@@ -84,7 +84,7 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 
 ### 2) Type/effect/contracts semantics
 - Edit: `src/resolver.rs`, `src/typecheck.rs`, `src/effects.rs`, `src/contracts.rs`
-- Add/maintain diagnostic codes: `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md`, `docs/errors/catalog.md`
+- Add/maintain diagnostic codes: `src/diagnostic_codes.rs`, `docs/errors/catalog.md`
 - Validate with: `tests/unit_tests.rs`, `tests/e7_cli_tests.rs`, `tests/e8_conformance_tests.rs`
 
 ### 3) Backend lowering and runtime ABI

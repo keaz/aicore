@@ -41,11 +41,11 @@ Codes that are registered but not reported by the Rust compiler:
 ## Enforcement
 
 - `Diagnostic::error` validates code format and registry membership.
-- New diagnostics must add a code to `diagnostic registry`.
+- New diagnostics must add a code to `diagnostic registry`, and a row to the [catalog](errors/catalog.md). A new code needs no line on this page. Change this page for a new range, a retired code, or a code of the build that `aic check` does not report ([parity](#checkbuild-parity)).
 - Unit tests fail if emitted codes are not registered.
 - `aic explain <CODE>` prints the catalog entry for every registered code: the cause, a wrong and a right example (or how the code is produced), the self-host meaning where the self-host compiler reuses the code, and a fix strategy.
 
-Recent core-language additions:
+Notes on some codes. The catalog has all of them:
 
 - `E0004`: integer literal above `UInt128`'s maximum, which no integer type holds, or an integer attribute argument outside `Int`'s range. A literal outside its own type (`9223372036854775808` where an `Int` is expected, `256u8`) is `E1204`.
 - `E0005`: unsupported escape sequence or malformed `\u{...}` escape in a string, char or template literal.
