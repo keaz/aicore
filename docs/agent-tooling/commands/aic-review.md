@@ -81,8 +81,8 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | | `invariant_stronger`, `invariant_changed` | It allows fewer values, or others. | review |
 | | `promise_removed` | A promise about costs such as `#[no_alloc]` is gone. | |
 | `authority` | `effect_added`, `capability_added` | A function has more effects or capabilities than before. | |
-| | `c_code_changed`, `native_code_changed` | A C function is new or changed, or `[native]` links something else. | |
-| | `dependencies_changed` | The package uses other packages. | review |
+| | `c_code_changed`, `native_code_changed` | A C function is new or changed, or `[native]` links something else. This also counts for the packages of the repository that the project uses. | |
+| | `dependencies_changed` | A package uses other packages, or `aic.lock` has other commits of packages from git. | review |
 | | `test_rules_changed` | The change has another policy for the tests. | review |
 | `public_api` | `signature_changed` | A public function has other parameters or another result type. | review |
 | | `public_change` | Another change that breaks the users of something public. | review |
@@ -92,7 +92,7 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | `variants` | `variant_in_rest` | An enum has a new variant, and a `match` that did not change takes it with its last arm. | review |
 | `assertions` | `test_removed` | A test is gone. | |
 | | `assertion_removed` | A test has fewer assertions. | |
-| | `assertion_changed` | A test has other assertions, or the same ones about other values or under another condition. | review |
+| | `assertion_changed` | A test has other assertions, or the same ones about other values or under another condition. The values can also be in a constant or in a function of the tests. | review |
 | | `assertion_replaced` | A new function has the name of an assertion that the tests call. | review |
 | | `test_kind_changed`, `test_inputs_changed` | `#[should_panic]` or the number of iterations is another one, or a property tries other values. | review |
 | | `expectation_changed` | A test program or a snapshot expects something else. | review |
@@ -144,7 +144,7 @@ A change must not choose the rules for its own check.
 
 - Without `--sandbox-config`, tests get no real files, no network and no other programs. A test program that prints something can still print it.
 - With `--sandbox-config rules.json`, the review reads `rules.json` **of the base**. When the change has another one, that is a finding (`test_rules_changed`), and the tests still run with the rules of the base. The form of the file is the one of [`aic run --sandbox-config`](../../cli-contract.md).
-- C code calls the system without the runtime of the language, so no rule holds it. When a change has new C code, another native library or other packages, the tests do not run until somebody accepts these findings. `rules.c_functions` lists all C functions of the project, also those that did not change.
+- C code calls the system without the runtime of the language, so no rule holds it. When a change has new C code, another native library or other packages, the tests do not run until somebody accepts these findings. `rules.c_functions` lists all C functions of the project and of the packages in the repository that it uses, also those that did not change.
 
 ## Accept a finding
 
@@ -207,7 +207,8 @@ A report for `--evidence` is a JSON file:
 ## Limits
 
 - The review compares the text of conditions. `x > 5` in place of `x > 3` is `requires_changed` or `ensures_changed`, not "stronger" or "weaker". For a type with one number, it knows the values.
-- It compares assertions as text, with their conditions and the values that they name. A changed function that a test calls to make a value is not part of that; `behavior` shows it.
+- It compares assertions as text, with their conditions and the values that they name. A function that only tests use is one of these values. A changed function of the program is not; `behavior` shows it.
+- In a file outside of a folder `tests`, a function is an assertion only when its name starts with `assert` or is `fail`, or when the file has tests. A weaker `must_be_paid` in `src/checks.aic` shows only as a changed function.
 - It does not run the tests of the base. A test that failed before is a finding too.
-- It does not read the code of other packages. A package with a `path` outside of the repository is not in the copies, so the project does not compile there.
+- It does not run or compare the packages outside of the project. For those in the repository it looks at C code and dependencies only. A package with a `path` outside of the repository is not in the copies, so the project does not compile there.
 - A test with random input or a race can pass once. `aic review` runs each test once.

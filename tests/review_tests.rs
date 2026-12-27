@@ -688,7 +688,88 @@ const BAD: [Change; 17] = [
 ];
 
 /// What the base of [`OTHER`] has too.
-const MORE: [(&str, &str); 5] = [
+const MORE: [(&str, &str); 9] = [
+    (
+        "tests/offsets.aic",
+        "module shop.offsets;\n\nconst OFFSET: Int = 10;\n",
+    ),
+    (
+        "tests/values.aic",
+        "module shop.values;
+
+import shop.offsets;
+
+const MOST: Int = 40;
+
+pub fn least() -> Int {
+    base() + offsets.OFFSET
+}
+
+fn base() -> Int {
+    0
+}
+",
+    ),
+    (
+        "tests/limit_tests.aic",
+        "module shop.limit_tests;
+
+import std.testing;
+import shop.stock;
+import shop.values;
+
+const WANTED: Int = 40;
+
+fn assert_wanted(got: Int) -> () effects { panic } {
+    assert(got <= WANTED);
+}
+
+#[test]
+fn test_own_values() -> () effects { panic } {
+    assert_wanted(stock.doubled(5));
+    assert(stock.doubled(5) <= WANTED);
+}
+
+#[test]
+fn test_other_values() -> () effects { panic } {
+    assert(stock.doubled(5) <= values.MOST);
+    assert(stock.doubled(5) >= values.least());
+}
+",
+    ),
+    (
+        "src/half.aic",
+        "module shop.half;
+
+import std.testing;
+
+pub fn half(count: Int) -> Int {
+    whole(count) / 2
+}
+
+fn whole(count: Int) -> Int {
+    count
+}
+
+fn wanted() -> Int {
+    3
+}
+
+struct Limits {
+    most: Int,
+}
+
+impl Limits {
+    const LEAST: Int = 1;
+}
+
+#[test]
+fn test_half() -> () effects { panic } {
+    assert(half(6) >= wanted());
+    assert(half(6) >= Limits::LEAST);
+}
+",
+    ),
     (
         "src/stock.aic",
         "module shop.stock;
@@ -772,10 +853,108 @@ fn main() -> Int {
 
 const STOCK: &str = "src/stock.aic";
 const STOCK_TESTS: &str = "tests/stock_tests.aic";
+const LIMIT_TESTS: &str = "tests/limit_tests.aic";
 
 /// Other findings and notes, each with its reason.
-const OTHER: [Change; 14] = [
+const OTHER: [Change; 23] = [
     ("nothing", |_| {}, &[]),
+    (
+        "an expected value in a constant changes",
+        |shop| {
+            shop.edit(LIMIT_TESTS, "WANTED: Int = 40", "WANTED: Int = 50");
+        },
+        &[
+            "assertions assertion_changed? assert_wanted",
+            "assertions assertion_changed? test_own_values",
+        ],
+    ),
+    (
+        "an expected value in a constant of another file changes",
+        |shop| {
+            shop.edit("tests/values.aic", "MOST: Int = 40", "MOST: Int = 50");
+        },
+        &["assertions assertion_changed? test_other_values"],
+    ),
+    (
+        "a function for an expected value changes",
+        |shop| {
+            shop.edit("tests/values.aic", "    0\n", "    0 - 5\n");
+        },
+        &[
+            "assertions assertion_changed? test_other_values",
+            "note behavior other_result least",
+            "note behavior other_result base",
+        ],
+    ),
+    (
+        "a function for an expected value uses another constant",
+        |shop| {
+            shop.edit("tests/offsets.aic", "= 10", "= 5");
+        },
+        &[
+            "assertions assertion_changed? test_other_values",
+            "note behavior other_result least",
+        ],
+    ),
+    (
+        "a function for an expected value changes, in a file of the program",
+        |shop| {
+            shop.edit("src/half.aic", "    3\n", "    2\n");
+        },
+        &[
+            "assertions assertion_changed? test_half",
+            "note behavior other_result wanted",
+        ],
+    ),
+    (
+        "code of the program changes in a file with tests",
+        |shop| {
+            shop.edit("src/half.aic", "    count\n", "    count + 0\n");
+        },
+        &[],
+    ),
+    (
+        "an expected value in a constant of a type changes",
+        |shop| {
+            shop.edit(
+                "src/half.aic",
+                "const LEAST: Int = 1",
+                "const LEAST: Int = 0",
+            );
+        },
+        &["assertions assertion_changed? test_half"],
+    ),
+    (
+        "a constant has another comment",
+        |shop| {
+            shop.edit(
+                LIMIT_TESTS,
+                "WANTED: Int = 40;",
+                "WANTED: Int = 40; // cents",
+            );
+        },
+        &[],
+    ),
+    (
+        "a new package uses another one",
+        |shop| {
+            let main =
+                |name: &str| format!("module {name}.main;\n\nfn main() -> Int {{\n    0\n}}\n");
+            let manifest = |name: &str| {
+                format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\nlanguage = 1\n")
+            };
+            shop.write("lib/aic.toml", &manifest("lib"));
+            shop.write("lib/src/main.aic", &main("lib"));
+            let uses = "\n[dependencies]\nlib = { path = \"../lib\" }\n";
+            shop.write("tool/aic.toml", &(manifest("tool") + uses));
+            shop.write("tool/src/main.aic", &main("tool"));
+        },
+        &[
+            "authority dependencies_changed? tool/aic.toml",
+            "unknown tests waits_for_decision",
+            "note compile known_error examples/broken.aic",
+        ],
+    ),
     (
         "an invariant allows more",
         |shop| {
@@ -1458,6 +1637,166 @@ fn a_project_can_be_a_folder_of_the_repository() {
         ]
     );
     assert_eq!(report["findings"][0]["file"], PRICE);
+}
+
+/// C code of a package in the same repository goes around the rules for the tests too.
+#[test]
+fn a_package_outside_of_the_project_can_bring_c_code() {
+    let shop = Shop::new();
+    for (path, text) in FILES {
+        shop.remove(path).write(&format!("shop/{path}"), text);
+    }
+    let manifest = |name: &str, more: &str| {
+        format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\nlanguage = 1\n{more}")
+    };
+    let uses = |name: &str| format!("\n[dependencies]\n{name} = {{ path = \"../{name}\" }}\n");
+    let source = |name: &str| {
+        format!("module {name}.main;\n\npub fn value() -> Int {{\n    1\n}}\n\nfn main() -> Int {{\n    value()\n}}\n")
+    };
+    shop.append("shop/aic.toml", &uses("lib"));
+    shop.write("lib/aic.toml", &manifest("lib", &uses("deep")));
+    let native = "\n[native]\nsearch_paths = [\"native\"]\nobjects = [\"native/code.o\"]\n";
+    shop.write("deep/aic.toml", &manifest("deep", native));
+    shop.write("deep/native/code.o", "one");
+    shop.write("deep/native/libcode.a", "one");
+    shop.write("alone/aic.toml", &manifest("alone", ""));
+    for name in ["lib", "deep", "alone"] {
+        shop.write(&format!("{name}/src/main.aic"), &source(name));
+    }
+    shop.commit("packages");
+    shop.git(&["branch", "--force", "base"]);
+
+    const C_CODE: &str = "\nextern \"C\" fn getpid() -> Int32 effects { };\n";
+    let changes: [Change; 7] = [
+        (
+            "a new C function",
+            |shop| {
+                shop.append("lib/src/main.aic", C_CODE);
+            },
+            &[
+                "authority c_code_changed getpid",
+                "unknown tests waits_for_decision",
+                "note authority changed_outside lib/src/main.aic",
+            ],
+        ),
+        (
+            "a new C function in a package of a package",
+            |shop| {
+                shop.append("deep/src/main.aic", C_CODE);
+            },
+            &[
+                "authority c_code_changed getpid",
+                "unknown tests waits_for_decision",
+                "note authority changed_outside deep/src/main.aic",
+            ],
+        ),
+        (
+            "another object file",
+            |shop| shop.write("deep/native/code.o", "two"),
+            &[
+                "authority native_code_changed deep/aic.toml",
+                "unknown tests waits_for_decision",
+            ],
+        ),
+        (
+            "another library in a folder for libraries",
+            |shop| shop.write("deep/native/libcode.a", "two"),
+            &[
+                "authority native_code_changed deep/aic.toml",
+                "unknown tests waits_for_decision",
+            ],
+        ),
+        (
+            "one more package",
+            |shop| {
+                shop.append(
+                    "deep/aic.toml",
+                    "\n[dependencies]\nalone = { path = \"../alone\" }\n",
+                );
+            },
+            &[
+                "authority dependencies_changed? deep/aic.toml",
+                "unknown tests waits_for_decision",
+                "note authority changed_outside deep/aic.toml",
+            ],
+        ),
+        (
+            "a package that the project does not use",
+            |shop| {
+                shop.append("alone/src/main.aic", C_CODE);
+            },
+            &["note authority changed_outside alone/src/main.aic"],
+        ),
+        (
+            "no C code",
+            |shop| {
+                shop.edit("lib/src/main.aic", "    1\n", "    2\n");
+            },
+            &["note authority changed_outside lib/src/main.aic"],
+        ),
+    ];
+    let mut wrong = String::new();
+    for (name, change, expected) in changes {
+        change(&shop);
+        let found = shop.outcome(&["shop"]);
+        let mut found: Vec<_> = found.iter().map(String::as_str).collect();
+        // The object files are no real ones, so the tests that wait do not matter here.
+        found.retain(|it| !it.starts_with("tests ") && !it.starts_with("note behavior"));
+        if found != expected {
+            wrong += &format!("{name}:\n{found:#?}\n");
+        }
+        shop.git(&["checkout", "--quiet", "."]);
+        shop.git(&["clean", "--quiet", "-fd"]);
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// The manifest is the same, and the lock file has another commit for its tag.
+#[test]
+fn a_lock_file_can_bring_other_code() {
+    let (shop, other, home) = (Shop::new(), Shop::new(), tempdir().expect("tempdir"));
+    for (path, _) in FILES {
+        other.remove(path);
+    }
+    let manifest = "[package]\nname = \"rates\"\nmain = \"src/main.aic\"\nlanguage = 1\n";
+    other.write("aic.toml", manifest);
+    let source = "module rates.main;\n\npub fn rate() -> Int {\n    3\n}\n";
+    other.write("src/main.aic", source);
+    other.commit("rates");
+    other.git(&["tag", "--no-sign", "v1"]);
+    let lock = || {
+        let mut command = Command::new(support::aic());
+        command.arg("lock").current_dir(shop.root());
+        let (code, _, error) = output_of({
+            command.env("AIC_HOME", home.path());
+            command
+        });
+        assert_eq!(code, 0, "{error}");
+    };
+    let address = std::fs::canonicalize(other.root()).expect("the folder");
+    let address = address.display();
+    let uses = format!("\n[dependencies]\nrates = {{ git = \"{address}\", tag = \"v1\" }}\n");
+    shop.append("aic.toml", &uses);
+    lock();
+    shop.commit("rates");
+    shop.git(&["branch", "--force", "base"]);
+    let review = || {
+        let mut command = shop.command(&["--json"]);
+        command.env("AIC_HOME", home.path());
+        lines_of(&report_of(command).1)
+    };
+    assert_eq!(review(), Vec::<String>::new());
+
+    other.edit("src/main.aic", "    3\n", "    4\n");
+    other.commit("other rates");
+    other.git(&["tag", "--no-sign", "--force", "v1"]);
+    shop.remove("aic.lock");
+    lock();
+    let expected = [
+        "authority dependencies_changed? aic.lock",
+        "unknown tests waits_for_decision",
+    ];
+    assert_eq!(review(), expected);
 }
 
 #[test]

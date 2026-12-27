@@ -5,17 +5,22 @@
 //! calls the system without the runtime of the language, so it goes around such rules: the
 //! tests wait until a person accepts new C code.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::assertions::is_snapshot;
 use super::pairs::Pairs;
-use super::version::Version;
+use super::version::{Function, Source, Version};
 use super::{Check, Found, Item, Options};
 use crate::attr_test_runner::run_attribute_tests_with_settings;
-use crate::package_workflow::{read_manifest, Manifest};
+use crate::diagnostics::Lines;
+use crate::package_git::address::folder_inside;
+use crate::package_workflow::{
+    read_manifest, DependencyPlace, LockedPlace, Lockfile, Manifest, NativeLinkConfig,
+};
 use crate::property_test_runner::run_property_tests_with_settings;
 use crate::sandbox::{load_policy, SandboxPolicy};
 use crate::test_harness::{
@@ -33,7 +38,8 @@ pub struct Rules {
     /// allows them.
     pub real_io: bool,
     pub policy: Option<SandboxPolicy>,
-    /// The C functions of the project, which these rules do not hold.
+    /// The C functions of the project and of the packages in the repository that it uses.
+    /// These rules do not hold them.
     pub c_functions: Vec<String>,
     pub ran: bool,
 }
@@ -220,8 +226,9 @@ pub fn is_path_in_project(path: &str) -> bool {
     !path.is_empty() && parts.all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// C code, other packages and native libraries that the change brings. The answer says
-/// whether a person has accepted all of it.
+/// C code, other packages and native libraries that the change brings, in the project and in
+/// the packages of the repository that it uses. The answer says whether a person has
+/// accepted all of it.
 fn foreign_code(
     old: &Version,
     new: &Version,
@@ -232,86 +239,217 @@ fn foreign_code(
     let mut is_known = true;
     for (path, source) in &new.sources {
         for function in source.functions.iter().filter(|it| it.is_extern) {
-            rules.c_functions.push(format!("{path}::{}", function.name));
             let before = pairs.before(old, path, function);
-            if before.is_some_and(|it| it.tokens == function.tokens) {
-                continue;
-            }
-            let message = format!("`{}` is a new or changed C function", function.name);
-            let item = Item::new(Check::Authority, "c_code_changed", message)
-                .of(new.module(path), &function.name)
-                .at(path, new.line_at(path, function.start))
-                .values(
-                    before.map(|it| it.tokens.trim_end().into()),
-                    Some(function.tokens.trim_end().into()),
-                );
-            is_known &= found.proved(item);
+            is_known &= c_function(path, source, function, before, rules, found);
         }
     }
-    let is_manifest = |path: &&String| path.rsplit('/').next() == Some("aic.toml");
-    let manifests = new.files.checksums.keys().filter(is_manifest);
-    for path in manifests.filter(|path| new.is_in_project(path)) {
-        let path = new.in_project(path);
-        let folder = path.trim_end_matches("aic.toml").trim_end_matches('/');
-        let read = |version: &Version| read_manifest(&version.path(folder)).ok().flatten();
-        let Some(now) = read(new) else {
-            // The check of the package reports what is wrong with it.
-            continue;
-        };
-        let before = read(old);
-        let native = |version: &Version, manifest: Option<&Manifest>| {
-            let native = manifest.map(|it| it.native.clone()).unwrap_or_default();
-            let objects = native.objects.iter().map(|object| {
-                let file = match folder {
-                    "" => object.clone(),
-                    folder => format!("{folder}/{object}"),
-                };
-                (object.clone(), version.checksum(&file).cloned())
-            });
-            (
-                objects.collect::<Vec<_>>(),
-                native.libs,
-                native.search_paths,
-            )
-        };
-        let (was, is) = (native(old, before.as_ref()), native(new, Some(&now)));
-        if was != is {
-            let text = |it| Some(Value::from(format!("{it:?}")));
-            let message = "the package links other C code";
-            let item = Item::new(Check::Authority, "native_code_changed", message)
-                .at(path, 0)
-                .values(text(&was), text(&is));
-            is_known &= found.proved(item);
-        }
-        let of = |manifest: Option<&Manifest>| {
-            let dependencies = manifest.map(|it| it.dependencies.clone());
-            let mut dependencies = dependencies.unwrap_or_default();
-            dependencies.sort();
-            dependencies
-        };
-        if before.is_some() && of(before.as_ref()) != of(Some(&now)) {
-            let shown = |manifest: Option<&Manifest>| {
-                let names = of(manifest).into_iter();
-                let names = names.map(|it| format!("{it:?}"));
-                Some(Value::from(names.collect::<Vec<_>>()))
-            };
-            let message = "the package uses other packages, whose code this review does not read";
-            let item = Item::new(Check::Authority, "dependencies_changed", message)
-                .at(path, 0)
-                .values(shown(before.as_ref()), shown(Some(&now)));
-            is_known &= found.review(item);
-        }
-    }
+    let packages = packages(new);
+    let is_used = |path: &str| {
+        let mut folders = Path::new(path).ancestors().skip(1);
+        folders.any(|it| packages.contains(&*it.to_string_lossy()))
+    };
     let outside = new.files.checksums.iter().filter(|(path, checksum)| {
         !new.is_in_project(path)
-            && old.files.checksums.get(*path) != Some(*checksum)
             && (path.ends_with(".aic") || path.rsplit('/').next() == Some("aic.toml"))
+            && (is_used(path) || old.files.checksums.get(*path) != Some(*checksum))
     });
-    for (path, _) in outside {
-        // The programs of the project can use it as a package.
-        let message = "a source file outside of the project changed; review its project too";
-        let item = Item::new(Check::Authority, "changed_outside", message).at(path, 0);
-        found.note(item);
+    for (path, checksum) in outside {
+        if path.ends_with(".aic") && is_used(path) {
+            let (before, now) = (old.source_at(path), new.source_at(path));
+            if let Some(source) = &now {
+                for function in source.functions.iter().filter(|it| it.is_extern) {
+                    let functions = before.iter().flat_map(|it| &it.functions);
+                    let before = { functions }.find(|it| it.is_extern && it.name == function.name);
+                    is_known &= c_function(path, source, function, before, rules, found);
+                }
+            }
+        }
+        if old.files.checksums.get(path) != Some(checksum) {
+            let message = "a source file outside of the project changed; review its project too";
+            let item = Item::new(Check::Authority, "changed_outside", message).at(path, 0);
+            found.note(item);
+        }
+    }
+    for folder in &packages {
+        is_known &= package(old, new, folder, found);
+    }
+    is_known & lock_files(old, new, found)
+}
+
+/// `before` is the function in the base.
+fn c_function(
+    path: &str,
+    source: &Source,
+    function: &Function,
+    before: Option<&Function>,
+    rules: &mut Rules,
+    found: &mut Found,
+) -> bool {
+    rules.c_functions.push(format!("{path}::{}", function.name));
+    if before.is_some_and(|it| it.tokens == function.tokens) {
+        return true;
+    }
+    let message = format!("`{}` is a new or changed C function", function.name);
+    let item = Item::new(Check::Authority, "c_code_changed", message)
+        .of(source.name(path), &function.name)
+        .at(path, Lines::new(&source.text).position(function.start).0)
+        .values(
+            before.map(|it| it.tokens.trim_end().into()),
+            Some(function.tokens.trim_end().into()),
+        );
+    found.proved(item)
+}
+
+/// The folders of the packages of the project, and of those in the repository that they use.
+fn packages(version: &Version) -> BTreeSet<String> {
+    let files = version.files.checksums.keys();
+    let files = files.filter(|path| version.is_in_project(path));
+    let manifests = files.filter_map(|path| path.strip_suffix("aic.toml"));
+    let folders = manifests.filter(|it| it.is_empty() || it.ends_with('/'));
+    let mut open: Vec<_> = { folders }
+        .map(|it| it.trim_end_matches('/').to_string())
+        .collect();
+    let mut packages = BTreeSet::new();
+    while let Some(folder) = open.pop() {
+        if packages.contains(&folder) {
+            continue;
+        }
+        for dependency in manifest(version, &folder)
+            .into_iter()
+            .flat_map(|it| it.dependencies)
+        {
+            if let DependencyPlace::Folder(path) = &dependency.place {
+                open.extend(folder_inside(&folder, path));
+            }
+        }
+        packages.insert(folder);
+    }
+    packages
+}
+
+/// The check of the package reports what is wrong with a manifest.
+fn manifest(version: &Version, folder: &str) -> Option<Manifest> {
+    read_manifest(&version.in_repository(folder)).ok().flatten()
+}
+
+/// What a package links, with the checksums of the files.
+#[derive(Debug, Default, PartialEq)]
+struct Native {
+    libs: Vec<String>,
+    search_paths: Vec<String>,
+    /// The objects, and the libraries in `search_paths`.
+    files: BTreeMap<String, Option<String>>,
+}
+
+fn native(version: &Version, folder: &str, manifest: Option<&Manifest>) -> Native {
+    let Some(NativeLinkConfig {
+        libs,
+        search_paths,
+        objects,
+    }) = manifest.map(|it| it.native.clone())
+    else {
+        return Native::default();
+    };
+    let checksums = &version.files.checksums;
+    let mut files = BTreeMap::new();
+    for object in objects {
+        let file = folder_inside(folder, &object);
+        let checksum = file.and_then(|it| checksums.get(&it).cloned());
+        files.insert(object, checksum);
+    }
+    for path in &search_paths {
+        let Some(place) = folder_inside(folder, path) else {
+            continue;
+        };
+        for (file, checksum) in checksums {
+            let (of_file, name) = file.rsplit_once('/').unwrap_or(("", file));
+            if of_file == place && name.starts_with("lib") {
+                files.insert(format!("{path}/{name}"), Some(checksum.clone()));
+            }
+        }
+    }
+    Native {
+        libs,
+        search_paths,
+        files,
+    }
+}
+
+fn package(old: &Version, new: &Version, folder: &str, found: &mut Found) -> bool {
+    let Some(now) = manifest(new, folder) else {
+        return true;
+    };
+    let before = manifest(old, folder);
+    let path = match folder {
+        "" => "aic.toml".to_string(),
+        folder => format!("{folder}/aic.toml"),
+    };
+    let path = new.in_project(&path);
+    let mut is_known = true;
+    let (was, is) = (
+        native(old, folder, before.as_ref()),
+        native(new, folder, Some(&now)),
+    );
+    if was != is {
+        let text = |it| Some(Value::from(format!("{it:?}")));
+        let message = "the package links other C code";
+        let item = Item::new(Check::Authority, "native_code_changed", message)
+            .at(path, 0)
+            .values(text(&was), text(&is));
+        is_known &= found.proved(item);
+    }
+    let of = |manifest: Option<&Manifest>| {
+        let dependencies = manifest.map(|it| it.dependencies.clone());
+        let mut dependencies = dependencies.unwrap_or_default();
+        dependencies.sort();
+        dependencies
+    };
+    if of(before.as_ref()) != of(Some(&now)) {
+        let shown = |manifest: Option<&Manifest>| {
+            let names = of(manifest).into_iter();
+            let names = names.map(|it| format!("{it:?}"));
+            Some(Value::from(names.collect::<Vec<_>>()))
+        };
+        let message = "the package uses other packages, whose code this review does not read";
+        let item = Item::new(Check::Authority, "dependencies_changed", message)
+            .at(path, 0)
+            .values(shown(before.as_ref()), shown(Some(&now)));
+        is_known &= found.review(item);
+    }
+    is_known
+}
+
+/// The commits of the packages from git. The same `aic.toml` can get other code, also for a
+/// package of a package.
+fn lock_files(old: &Version, new: &Version, found: &mut Found) -> bool {
+    let locked = |version: &Version, path: &str| {
+        let text = std::fs::read_to_string(version.in_repository(path)).ok();
+        let lock = text.and_then(|it| serde_json::from_str::<Lockfile>(&it).ok());
+        let packages = lock.into_iter().flat_map(|it| it.dependencies);
+        let packages = packages.filter_map(|it| match it.place {
+            LockedPlace::Git(git) => Some(format!("{} {git:?} {}", it.name, it.checksum)),
+            LockedPlace::Path(_) => None,
+        });
+        packages.collect::<BTreeSet<_>>()
+    };
+    let paths = [old, new]
+        .into_iter()
+        .flat_map(|it| it.files.checksums.keys());
+    let paths = paths.filter(|path| {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        name == "aic.lock" && (new.is_in_project(path) || new.is_around_project(folder))
+    });
+    let mut is_known = true;
+    for path in paths.collect::<BTreeSet<_>>() {
+        let (was, is) = (locked(old, path), locked(new, path));
+        if was != is {
+            let message = "the project gets other commits of packages from git, whose code this \
+                           review does not read";
+            let item = Item::new(Check::Authority, "dependencies_changed", message)
+                .at(new.in_project(path), 0)
+                .values(Some(json!(was)), Some(json!(is)));
+            is_known &= found.review(item);
+        }
     }
     is_known
 }

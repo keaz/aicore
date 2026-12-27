@@ -584,7 +584,7 @@
           "items": {
             "type": "string"
           },
-          "description": "C functions of the project. The rules do not hold C code."
+          "description": "C functions of the project and of the packages in the repository that it uses. The rules do not hold C code."
         },
         "ran": {
           "type": "boolean",

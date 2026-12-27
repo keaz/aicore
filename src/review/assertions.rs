@@ -3,11 +3,12 @@
 //! This compares the text of the tests, so it also sees a test that does not compile. An
 //! assertion is a call of `assert_eq` and the like, `fail`, `panic`, or a function of the
 //! tests that has one. Its conditions belong to it: an assertion in `if false { .. }` or
-//! after a `return` is another assertion.
+//! after a `return` is another assertion. The values that it names belong to it too: those
+//! of the test, constants, and functions that only the tests have ([`Values`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Block, Expr, ExprKind, Stmt};
+use crate::ast::{self, Block, Expr, ExprKind, Stmt};
 use crate::lexer::{self, TokenKind};
 use crate::semantic_diff::{render_expr, render_pattern};
 use crate::test_functions::TestKind;
@@ -19,12 +20,18 @@ use super::{Check, Found, Item};
 /// The lines of a fixture that say what `aic test` expects.
 const EXPECTATION: &str = "// expect";
 
+/// What names stand for, as text.
+type Values = BTreeMap<String, BTreeSet<String>>;
+
 struct Review<'v> {
     old: &'v Version,
     new: &'v Version,
     pairs: &'v Pairs,
     /// The functions of the tests that have assertions, without their modules.
     helpers: BTreeSet<String>,
+    /// For each file the values that its tests can name.
+    old_values: BTreeMap<&'v str, Values>,
+    new_values: BTreeMap<&'v str, Values>,
 }
 
 pub(super) fn check(old: &Version, new: &Version, pairs: &Pairs, found: &mut Found) {
@@ -39,7 +46,9 @@ pub(super) fn check(old: &Version, new: &Version, pairs: &Pairs, found: &mut Fou
         let more = functions.filter(|it| {
             it.test.is_none()
                 && !helpers.contains(short(&it.name))
-                && !Assertions::of(it, &helpers, false).found.is_empty()
+                && !Assertions::of(it, &helpers, &Values::new(), false)
+                    .found
+                    .is_empty()
         });
         let more: Vec<_> = more.map(|it| short(&it.name).to_string()).collect();
         if more.is_empty() {
@@ -51,6 +60,8 @@ pub(super) fn check(old: &Version, new: &Version, pairs: &Pairs, found: &mut Fou
         old,
         new,
         pairs,
+        old_values: visible_values(old, &helpers),
+        new_values: visible_values(new, &helpers),
         helpers,
     };
     for (path, source) in &old.sources {
@@ -146,7 +157,9 @@ impl Review<'_> {
                 })
         });
         match after {
-            Some((path, after)) => self.compare(&path, before, after, found),
+            Some((new_path, after)) => {
+                self.compare((path, before), (&new_path, after), found);
+            }
             // The tests that called it changed too, and the review shows them.
             None if !is_test => {}
             None => {
@@ -182,10 +195,14 @@ impl Review<'_> {
         Some((path.to_string(), *test))
     }
 
-    fn compare(&self, path: &str, before: &Function, after: &Function, found: &mut Found) {
-        if without_name(before) == without_name(after) {
-            return;
-        }
+    fn compare(
+        &self,
+        (old_path, before): (&str, &Function),
+        (path, after): (&str, &Function),
+        found: &mut Found,
+    ) {
+        // The same text can name another constant.
+        let is_same = without_name(before) == without_name(after);
         let name = &after.name;
         let item = |reason, message: String| {
             Item::new(Check::Assertions, reason, message)
@@ -222,8 +239,9 @@ impl Review<'_> {
             found.review(item);
         }
         let in_test = after.test.is_some();
-        let old = Assertions::of(before, &self.helpers, in_test);
-        let new = Assertions::of(after, &self.helpers, in_test);
+        let (old_values, new_values) = (&self.old_values[old_path], &self.new_values[path]);
+        let old = Assertions::of(before, &self.helpers, old_values, in_test);
+        let new = Assertions::of(after, &self.helpers, new_values, in_test);
         let (gone, added) = (
             missing(&old.found, &new.found),
             missing(&new.found, &old.found),
@@ -250,7 +268,7 @@ impl Review<'_> {
                     let item = item("assertion_changed", message)
                         .values(Some(values(&old)), Some(values(&new)));
                     found.review(item);
-                } else if !is_reported {
+                } else if !is_reported && !is_same {
                     found.note(item(
                         "test_changed",
                         format!("`{name}` changed, and its assertions did not"),
@@ -333,7 +351,114 @@ fn without_name(test: &Function) -> String {
 
 /// Whether a file is only there for the tests, or has tests in it.
 fn is_of_tests(path: &str, source: &Source) -> bool {
-    source.has_tests() || path.split('/').any(|it| it == "tests")
+    source.has_tests() || is_in_tests(path)
+}
+
+/// For each file the constants and the functions for values that its tests can name: its
+/// own, and those of the modules that it imports, itself or through others.
+fn visible_values<'v>(
+    version: &'v Version,
+    helpers: &BTreeSet<String>,
+) -> BTreeMap<&'v str, Values> {
+    let mut modules: BTreeMap<&str, (&Source, Values)> = BTreeMap::new();
+    for (path, source) in &version.sources {
+        if let Some(module) = &source.module {
+            let mut values = constants(source);
+            if is_in_tests(path) {
+                values.extend(functions_for_values(path, source, helpers));
+            }
+            modules.insert(module, (source, values));
+        }
+    }
+    let imports = |source: &Source| {
+        let imports = source.program.iter().flat_map(|it| &it.imports);
+        imports.map(|it| it.path.join(".")).collect::<Vec<_>>()
+    };
+    let visible = version.sources.iter().map(|(path, source)| {
+        // The own ones come first, and one name can stand for a value of several modules.
+        let mut values = constants(source);
+        values.extend(functions_for_values(path, source, helpers));
+        let mut others = Values::new();
+        let mut open = imports(source);
+        let mut seen = BTreeSet::new();
+        while let Some(module) = open.pop() {
+            let known = modules.get(module.as_str());
+            if let Some((source, of_module)) = known.filter(|_| seen.insert(module.clone())) {
+                open.extend(imports(source));
+                for (name, value) in of_module {
+                    let all = others.entry(name.clone()).or_default();
+                    all.extend(value.iter().cloned());
+                }
+            }
+        }
+        for (name, value) in others {
+            values.entry(name).or_insert(value);
+        }
+        (path.as_str(), values)
+    });
+    visible.collect()
+}
+
+/// The constants of a file, also those of its types and traits.
+fn constants(source: &Source) -> Values {
+    let mut constants = Values::new();
+    let mut add = |name: &str, func: &ast::Function| {
+        if let Some(value) = &func.body.tail {
+            let value = format!("{name} = {}", render_expr(value));
+            constants.entry(name.to_string()).or_default().insert(value);
+        }
+    };
+    for item in source.program.iter().flat_map(|it| &it.items) {
+        let methods = match item {
+            ast::Item::Function(func) => {
+                if let Some(name) = ast::decode_internal_const(&func.name) {
+                    add(name, func);
+                }
+                continue;
+            }
+            ast::Item::Impl(def) => &def.methods,
+            ast::Item::Trait(def) => &def.methods,
+            _ => continue,
+        };
+        let of_type = methods.iter().filter(|it| it.is_const);
+        of_type.for_each(|it| add(&it.name, it));
+    }
+    constants
+}
+
+/// The functions that are there for the tests and have no assertion. In a folder `tests`
+/// these are all. In a file of the program they are the private ones that only tests use.
+fn functions_for_values(path: &str, source: &Source, helpers: &BTreeSet<String>) -> Values {
+    let is_assertion = |it: &Function| is_assert(&it.name) || helpers.contains(short(&it.name));
+    let of_program = source.functions.iter();
+    let of_program = of_program.filter(|it| it.test.is_none() && !is_assertion(it));
+    let mut functions: BTreeMap<&str, &Function> = of_program
+        .clone()
+        .filter(|it| !it.is_extern && !it.name.contains("::"))
+        .filter(|it| is_in_tests(path) || !it.is_public)
+        .map(|it| (it.name.as_str(), it))
+        .collect();
+    while !is_in_tests(path) {
+        let program = of_program.clone();
+        let program = program.filter(|it| !functions.contains_key(it.name.as_str()));
+        let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
+        let used = program.flat_map(|it| it.tokens.split(move |letter| !is_part(letter)));
+        let used: BTreeSet<_> = used.collect();
+        let count = functions.len();
+        functions.retain(|name, _| !used.contains(name));
+        if functions.len() == count {
+            break;
+        }
+    }
+    let text = |it: &Function| BTreeSet::from([it.tokens.trim_end().to_string()]);
+    let functions = functions.into_iter();
+    functions
+        .map(|(name, it)| (name.to_string(), text(it)))
+        .collect()
+}
+
+fn is_in_tests(path: &str) -> bool {
+    path.split('/').any(|it| it == "tests")
 }
 
 /// Whether the name says that the function is an assertion.
@@ -399,12 +524,19 @@ struct Assertions<'h> {
     /// Each assertion with its conditions.
     found: Vec<String>,
     /// The values that an assertion names: `let got = area(2)`, by the text in `found`.
-    values: BTreeMap<String, BTreeSet<String>>,
-    names: BTreeMap<String, BTreeSet<String>>,
+    values: Values,
+    /// The names in the function.
+    names: Values,
 }
 
 impl<'h> Assertions<'h> {
-    fn of(function: &Function, helpers: &'h BTreeSet<String>, in_test: bool) -> Self {
+    /// `visible` has the values from outside of the function.
+    fn of(
+        function: &Function,
+        helpers: &'h BTreeSet<String>,
+        visible: &Values,
+        in_test: bool,
+    ) -> Self {
         let mut read = Self {
             helpers,
             in_test,
@@ -420,7 +552,8 @@ impl<'h> Assertions<'h> {
             let mut seen = BTreeSet::new();
             while let Some(name) = open.pop() {
                 if seen.insert(name.clone()) {
-                    for value in read.names.get(&name).into_iter().flatten() {
+                    let named = read.names.get(&name).or_else(|| visible.get(&name));
+                    for value in named.into_iter().flatten() {
                         open.extend(names_of(value));
                         values.insert(value.clone());
                     }

@@ -48,6 +48,7 @@ pub(super) struct Function {
     pub(super) tokens: String,
     pub(super) test: Option<TestKind>,
     pub(super) is_extern: bool,
+    pub(super) is_public: bool,
     /// The parts of the clauses that are joined with `&&`.
     pub(super) requires: BTreeSet<String>,
     pub(super) ensures: BTreeSet<String>,
@@ -98,6 +99,23 @@ impl Version {
 
     pub(super) fn path(&self, path: &str) -> PathBuf {
         self.root().join(path)
+    }
+
+    /// The place of a path in the repository.
+    pub(super) fn in_repository(&self, path: &str) -> PathBuf {
+        self.folder.join(path)
+    }
+
+    /// A file of the repository, which can be outside of the project.
+    pub(super) fn source_at(&self, path: &str) -> Option<Source> {
+        self.files.checksums.get(path)?;
+        let text = fs::read_to_string(self.in_repository(path)).ok()?;
+        Some(Source::new(path, text))
+    }
+
+    /// Whether the path in the repository `folder` is the project or around it.
+    pub(super) fn is_around_project(&self, folder: &str) -> bool {
+        folder.is_empty() || self.project.starts_with(&format!("{folder}/"))
     }
 
     /// Whether a path in the repository is one of the project.
@@ -262,6 +280,7 @@ impl Function {
             tokens: tokens(text.get(func.span.start..func.span.end).unwrap_or_default()),
             test: None,
             is_extern: func.is_extern,
+            is_public: func.visibility != ast::Visibility::Private,
             requires: conjuncts(func.requires.as_ref()),
             ensures: conjuncts(func.ensures.as_ref()),
             body: func.body.clone(),
