@@ -752,3 +752,46 @@ fn main() -> Int { down([1]) }
     assert!(message.contains("`vec.vec_len(items)`"), "{message}");
     assert!(!message.contains("std.vec"), "{message}");
 }
+
+#[test]
+fn functions_with_one_name_infer_their_own_signatures() {
+    // The types that the checker found for `_` belonged to the name. So the call in `b.two`
+    // needed an `Int`, and the use of a parameter in its own function did not count.
+    assert_lines(
+        &[
+            (
+                "a.one",
+                r#"
+fn next(p: _) -> _ { p + 1 }
+fn shown(p: _) -> Int { let s = f"{p}"; p + 1 }
+pub fn go() -> Int { next(2) + shown(3) }
+"#,
+            ),
+            (
+                "b.two",
+                r#"
+import std.string;
+fn next(p: _) -> _ { f"<{p}>" }
+fn shown(p: _) -> Int { let s = f"{p}"; len(p) }
+pub fn go() -> String { f"{next("x")} {shown("abc")}" }
+"#,
+            ),
+            (
+                "main",
+                r#"
+import a.one;
+import b.two;
+import std.io;
+
+fn next(p: _) -> _ { !p }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{a.one.go()} {b.two.go()} {next(true)}");
+    0
+}
+"#,
+            ),
+        ],
+        &["7 <x> 3 false"],
+    );
+}

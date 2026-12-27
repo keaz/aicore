@@ -836,13 +836,12 @@ struct Checker<'a> {
     plain_expr_types: Vec<(ir::NodeId, &'static str)>,
     /// The conditions of the quantifiers so far, each with `forall` or `exists`.
     quantifier_conditions: BTreeMap<ir::NodeId, &'static str>,
-    fn_param_holes: BTreeMap<(String, usize), DeferredHole>,
-    fn_param_inferred: BTreeMap<(String, usize), String>,
-    fn_return_holes: BTreeMap<String, DeferredHole>,
-    fn_return_inferred: BTreeMap<String, String>,
+    fn_param_holes: BTreeMap<(ir::SymbolId, usize), DeferredHole>,
+    fn_param_inferred: BTreeMap<(ir::SymbolId, usize), String>,
+    fn_return_holes: BTreeMap<ir::SymbolId, DeferredHole>,
+    fn_return_inferred: BTreeMap<ir::SymbolId, String>,
     struct_field_holes: BTreeMap<(String, String), DeferredHole>,
     struct_field_inferred: BTreeMap<(String, String), String>,
-    hole_function_symbols: BTreeMap<String, ir::SymbolId>,
     /// Calls of `&mut self` methods, by call node. The borrow pass requires
     /// their receiver to be a mutable place.
     mutable_receiver_calls: BTreeMap<ir::NodeId, MutableReceiverCall>,
@@ -1717,7 +1716,6 @@ impl<'a> Checker<'a> {
             fn_return_inferred: BTreeMap::new(),
             struct_field_holes: BTreeMap::new(),
             struct_field_inferred: BTreeMap::new(),
-            hole_function_symbols: BTreeMap::new(),
             mutable_receiver_calls: BTreeMap::new(),
             catch_bodies: BTreeSet::new(),
             variant_callees: BTreeMap::new(),
@@ -2767,20 +2765,14 @@ impl<'a> Checker<'a> {
             fn_params: self
                 .fn_param_inferred
                 .iter()
-                .filter(|(_, ty)| resolved(ty))
-                .filter_map(|((name, idx), ty)| {
-                    let symbol = self.hole_function_symbols.get(name)?;
-                    Some(((*symbol, *idx), ty.clone()))
-                })
+                .filter(|(hole, ty)| resolved(ty) && self.fn_param_holes.contains_key(hole))
+                .map(|(hole, ty)| (*hole, ty.clone()))
                 .collect(),
             fn_returns: self
                 .fn_return_inferred
                 .iter()
-                .filter(|(_, ty)| resolved(ty))
-                .filter_map(|(name, ty)| {
-                    let symbol = self.hole_function_symbols.get(name)?;
-                    Some((*symbol, ty.clone()))
-                })
+                .filter(|(symbol, ty)| resolved(ty) && self.fn_return_holes.contains_key(symbol))
+                .map(|(symbol, ty)| (*symbol, ty.clone()))
                 .collect(),
             struct_fields: self
                 .struct_field_inferred
@@ -3633,22 +3625,18 @@ impl<'a> Checker<'a> {
                 self.refuse_async_reference(&func.name, &param.name, &param_ty, param.span);
             }
             if contains_unresolved_type(&param_ty) {
-                self.hole_function_symbols
-                    .insert(func.name.clone(), func.symbol);
-                let key = (func.name.clone(), idx);
-                self.fn_param_holes
-                    .entry(key.clone())
-                    .or_insert(DeferredHole {
-                        file: self.file.to_string(),
-                        span: param.span,
-                        context: format!("parameter '{}' in function '{}'", param.name, func.name),
-                    });
+                let key = (func.symbol, idx);
+                self.fn_param_holes.entry(key).or_insert(DeferredHole {
+                    file: self.file.to_string(),
+                    span: param.span,
+                    context: format!("parameter '{}' in function '{}'", param.name, func.name),
+                });
                 self.fn_param_inferred
                     .entry(key)
                     .or_insert_with(|| param_ty.clone());
             }
             self.current_param_positions.insert(param.name.clone(), idx);
-            let param_ty = self.parameter_type_from_uses(&func.name, idx, param_ty);
+            let param_ty = self.parameter_type_from_uses(func.symbol, idx, param_ty);
             locals.insert(param.name.clone(), param_ty);
         }
 
@@ -3658,17 +3646,15 @@ impl<'a> Checker<'a> {
             .cloned()
             .unwrap_or_else(|| "<?>".to_string());
         if contains_unresolved_type(&ret_type) {
-            self.hole_function_symbols
-                .insert(func.name.clone(), func.symbol);
             self.fn_return_holes
-                .entry(func.name.clone())
+                .entry(func.symbol)
                 .or_insert(DeferredHole {
                     file: self.file.to_string(),
                     span: func.span,
                     context: format!("return type in function '{}'", func.name),
                 });
             self.fn_return_inferred
-                .entry(func.name.clone())
+                .entry(func.symbol)
                 .or_insert_with(|| ret_type.clone());
         }
         self.current_function_ret_type = Some(ret_type.clone());
@@ -3760,7 +3746,7 @@ impl<'a> Checker<'a> {
         // Inserted `unreachable(..)` arms need the `panic` effect.
         let arms_need_panic = !match_arm_fixes.is_empty() && !declared_effects.contains("panic");
         if contains_unresolved_type(&ret_type) {
-            self.observe_fn_return_hole(&func.name, &body_ty);
+            self.observe_fn_return_hole(Some(func.symbol), &body_ty);
         }
         let unused = self.find_unused_results(func);
         self.check_mutability(func);
@@ -3846,14 +3832,12 @@ impl<'a> Checker<'a> {
             .insert(current_function_key.clone(), body_ctx.effects_used);
 
         let param_inferred = (0..func.params.len())
-            .map(|idx| {
-                self.fn_param_inferred
-                    .get(&(func.name.clone(), idx))
-                    .cloned()
-            })
+            .map(|idx| self.fn_param_inferred.get(&(func.symbol, idx)).cloned())
             .collect::<Vec<_>>();
-        let return_inferred = self.fn_return_inferred.get(&func.name).cloned();
-        if let Some(sig) = self.functions.get_mut(&func.name) {
+        let return_inferred = self.fn_return_inferred.get(&func.symbol).cloned();
+        // Another module can have a function with the same name.
+        let checked = self.functions.get_mut(&func.name);
+        if let Some(sig) = checked.filter(|it| it.symbol == Some(func.symbol)) {
             for (idx, inferred) in param_inferred.into_iter().enumerate() {
                 if let Some(inferred) = inferred {
                     sig.params[idx] = merge_types(&sig.params[idx], &inferred);
@@ -5678,8 +5662,14 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn observe_fn_param_hole(&mut self, function: &str, index: usize, observed: &str) {
-        let key = (function.to_string(), index);
+    fn observe_fn_param_hole(
+        &mut self,
+        function: Option<ir::SymbolId>,
+        index: usize,
+        observed: &str,
+    ) {
+        let Some(function) = function else { return };
+        let key = (function, index);
         let merged = self
             .fn_param_inferred
             .get(&key)
@@ -5688,14 +5678,14 @@ impl<'a> Checker<'a> {
         self.fn_param_inferred.insert(key, merged);
     }
 
-    fn observe_fn_return_hole(&mut self, function: &str, observed: &str) {
-        let key = function.to_string();
+    fn observe_fn_return_hole(&mut self, function: Option<ir::SymbolId>, observed: &str) {
+        let Some(function) = function else { return };
         let merged = self
             .fn_return_inferred
-            .get(&key)
+            .get(&function)
             .map(|prev| merge_types(prev, observed))
             .unwrap_or_else(|| observed.to_string());
-        self.fn_return_inferred.insert(key, merged);
+        self.fn_return_inferred.insert(function, merged);
     }
 
     fn observe_struct_field_hole(&mut self, strukt: &str, field: &str, observed: &str) {
@@ -5813,10 +5803,8 @@ impl<'a> Checker<'a> {
             return None;
         }
         locals.insert(name.clone(), refined.clone());
-        if let Some(function_name) = self.current_function.clone() {
-            if let Some(index) = self.current_param_positions.get(name).copied() {
-                self.observe_fn_param_hole(&function_name, index, &refined);
-            }
+        if let Some(index) = self.current_param_positions.get(name).copied() {
+            self.observe_fn_param_hole(self.current_symbol, index, &refined);
         }
         Some(refined)
     }
@@ -8428,14 +8416,17 @@ impl<'a> Checker<'a> {
 
                     for (idx, param_ty) in sig.params.iter_mut().enumerate() {
                         if contains_unresolved_type(param_ty) {
-                            let key = (resolved_name.clone(), idx);
-                            if let Some(inferred) = self.fn_param_inferred.get(&key) {
+                            let key = sig.symbol.map(|symbol| (symbol, idx));
+                            let inferred = key.and_then(|key| self.fn_param_inferred.get(&key));
+                            if let Some(inferred) = inferred {
                                 *param_ty = merge_types(param_ty, inferred);
                             }
                         }
                     }
                     if contains_unresolved_type(&sig.ret) {
-                        if let Some(inferred_ret) = self.fn_return_inferred.get(&resolved_name) {
+                        let inferred = sig.symbol;
+                        let inferred = inferred.and_then(|it| self.fn_return_inferred.get(&it));
+                        if let Some(inferred_ret) = inferred {
                             sig.ret = merge_types(&sig.ret, inferred_ret);
                         }
                     }
@@ -8952,7 +8943,7 @@ impl<'a> Checker<'a> {
                             self.note_wrong_argument(&args[*arg_idx], expected, &observed_ty);
                         }
                         if contains_unresolved_type(expected) {
-                            self.observe_fn_param_hole(&resolved_name, param_idx, &observed_ty);
+                            self.observe_fn_param_hole(sig.symbol, param_idx, &observed_ty);
                         }
                     }
 
@@ -9007,7 +8998,7 @@ impl<'a> Checker<'a> {
                             let expected_norm = self.normalize_type(expected);
                             if self.types_compatible(&ret_ty, &expected_norm) {
                                 let merged = self.merge_compatible_types(&ret_ty, &expected_norm);
-                                self.observe_fn_return_hole(&resolved_name, &merged);
+                                self.observe_fn_return_hole(sig.symbol, &merged);
                                 ret_ty = merged;
                                 if !generic_set.is_empty() && !sig.is_async {
                                     let sig_ret = self.normalize_declared(&sig.ret);
@@ -9052,7 +9043,7 @@ impl<'a> Checker<'a> {
                         });
                     }
                     if contains_unresolved_type(&ret_ty) {
-                        self.observe_fn_return_hole(&resolved_name, &ret_ty);
+                        self.observe_fn_return_hole(sig.symbol, &ret_ty);
                     }
                     self.open_calls.remove(&expr.node);
                     self.call_type_args.remove(&expr.node);
@@ -9074,13 +9065,11 @@ impl<'a> Checker<'a> {
                         );
                     }
                     let param_inferred = (0..sig.params.len())
-                        .map(|idx| {
-                            self.fn_param_inferred
-                                .get(&(resolved_name.clone(), idx))
-                                .cloned()
-                        })
+                        .map(|idx| self.fn_param_inferred.get(&(sig.symbol?, idx)).cloned())
                         .collect::<Vec<_>>();
-                    let return_inferred = self.fn_return_inferred.get(&resolved_name).cloned();
+                    let return_inferred = sig.symbol;
+                    let return_inferred =
+                        return_inferred.and_then(|it| self.fn_return_inferred.get(&it).cloned());
                     // Another module can have a function with the same name.
                     let called = self.functions.get_mut(&resolved_name);
                     if let Some(sig_mut) = called.filter(|it| it.symbol == sig.symbol) {

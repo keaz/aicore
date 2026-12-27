@@ -17,7 +17,7 @@ type Binding = (Option<ir::SymbolId>, usize, String);
 pub(crate) struct TypesOfUses {
     names: BTreeMap<Binding, String>,
     /// The parameters with the type `_`, by function and position.
-    params: BTreeMap<(String, usize), String>,
+    params: BTreeMap<(ir::SymbolId, usize), String>,
 }
 
 #[derive(Default)]
@@ -132,10 +132,10 @@ impl Checker<'_> {
         }
     }
 
-    /// The same for the parameter `index` of the function `name`.
+    /// The same for the parameter `index` of `function`.
     pub(super) fn parameter_type_from_uses(
         &mut self,
-        name: &str,
+        function: ir::SymbolId,
         index: usize,
         ty: String,
     ) -> String {
@@ -143,9 +143,9 @@ impl Checker<'_> {
             return ty;
         }
         let known = &self.text_types.known.params;
-        match known.get(&(name.to_string(), index)).cloned() {
+        match known.get(&(function, index)).cloned() {
             Some(known) if self.types_compatible(&known, &ty) => {
-                self.observe_fn_param_hole(name, index, &known);
+                self.observe_fn_param_hole(Some(function), index, &known);
                 self.merge_compatible_types(&ty, &known)
             }
             _ => ty,
