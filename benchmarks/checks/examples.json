@@ -716,6 +716,9 @@
   "examples/data/wave5_numeric_end_to_end.aic": {
     "main": {"overflow": "1 2 3 4 5 of 5"}
   },
+  "examples/data/word_count.aic": {
+    "count_words": {"overflow": "of 1"}
+  },
   "examples/e1/syntax_showcase.aic": {
     "examples.e1.syntax_showcase::Pair::score": {"overflow": "of 1"},
     "examples.e1.syntax_showcase::main": {"invariant": "1 of 1", "overflow": "1 2 3 of 3"}
