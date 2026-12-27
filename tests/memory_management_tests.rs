@@ -5701,6 +5701,118 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 }
 
 #[test]
+fn boxes_with_one_owner_end_at_any_depth() {
+    // Trees with a million levels that lean to the left, to the right and to both sides,
+    // and one that ends while a `drop` method runs far inside of another value.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], String, Box[Tree]),
+}
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Noisy { id: Int, tree: Tree, next: Option[Box[Noisy]] }
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } {
+        let ended = { let tree = lean(1000, self.id); is_node(tree) };
+        if self.id % 100 == 0 { println_str(f"drop {self.id} {ended}"); };
+    }
+}
+
+// `side` 0 leans to the left, 1 to the right, and 2 changes the side at each level.
+fn lean(levels: Int, side: Int) -> Tree {
+    let mut tree = Tree::Leaf;
+    for i in 0..levels {
+        let left = if side == 2 { i % 2 == 0 } else { side == 0 };
+        tree = if left {
+            Tree::Node(new_box(tree), f"n{i}", new_box(Tree::Leaf))
+        } else {
+            Tree::Node(new_box(Tree::Leaf), f"n{i}", new_box(tree))
+        };
+    };
+    tree
+}
+
+fn is_node(tree: Tree) -> Bool {
+    match tree { Leaf => false, Node(_, _, _) => true }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for side in 0..3 {
+        println_bool(is_node(lean(1000000, side)));
+    };
+    let kept = lean(200000, 2);
+    let mut chain = Noisy { id: 0, tree: kept, next: None };
+    for id in 1..301 {
+        chain = Noisy { id: id, tree: lean(300, id % 3), next: Some(new_box(chain)) };
+    };
+    println_int(chain.id);
+    println_bool(is_node(kept));
+    0
+}
+"#,
+        &[
+            "true",
+            "true",
+            "true",
+            "300",
+            "true",
+            "drop 300 true",
+            "drop 200 true",
+            "drop 100 true",
+            "drop 0 true",
+        ],
+    );
+}
+
+#[test]
+fn drop_methods_in_boxes_inside_of_boxes_run_in_order() {
+    // `Plain` has no `drop` method, so its boxes end the short way. The others do not.
+    assert_clean_output(
+        &format!(
+            "import std.box;\n{NOISY}{}",
+            r#"
+enum Plain { End, More(String, Box[Plain]) }
+struct Pair { plain: Plain, first: Box[Box[Noisy]], more: Box[Plain], second: Box[Noisy] }
+
+fn plain(n: Int) -> Plain {
+    let mut out = Plain::End;
+    for i in 0..n { out = Plain::More(f"p{i}", new_box(out)); };
+    out
+}
+
+fn pair(name: String) -> Pair {
+    Pair {
+        plain: plain(300),
+        first: new_box(new_box(make(f"{name}1"))),
+        more: new_box(plain(300)),
+        second: new_box(make(f"{name}2")),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let one = new_box(pair("a"));
+    let two = new_box(new_box(pair("b")));
+    let kept = *one;
+    println_str("start");
+    { let three = new_box(pair("c")); println_str("inner"); };
+    println_str("end");
+    0
+}
+"#
+        ),
+        &[
+            "start", "inner", "drop c1", "drop c2", "end", "drop a1", "drop a2", "drop b1",
+            "drop b2",
+        ],
+    );
+}
+
+#[test]
 fn a_deep_copy_keeps_the_sharing_inside_a_value() {
     // 60 steps that hold the value before twice are 61 cells, not 2^60.
     assert_clean_output(

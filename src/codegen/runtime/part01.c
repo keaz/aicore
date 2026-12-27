@@ -2958,16 +2958,43 @@ void* aic_rt_box_alloc(int64_t size, const AicRtBoxOps* ops) {
     return ptr;
 }
 
+/* Few releases go so deep that they need the list. */
+static AIC_RT_COLD void aic_rt_release_drain_rest(void) {
+    aic_rt_release_drain();
+}
+
+/* Ends a block with one owner. The program cannot see when its contents end: they have no
+ * `drop` method and no handle. So nothing in them panics, and nothing has to wait for
+ * other work. Only the limit for the depth stays. Returns 0 when the limit is reached. */
+static AIC_RT_INLINE int aic_rt_box_end(void* ptr, void (*release)(void*)) {
+    if (release != NULL) {
+        if (aic_rt_releases.depth >= AIC_RT_RELEASE_DEPTH) {
+            return 0;
+        }
+        aic_rt_releases.depth += 1;
+        release(ptr);
+        if (aic_rt_releases.depth == 1 && aic_rt_releases.items != NULL) {
+            aic_rt_release_drain_rest();
+        }
+        aic_rt_releases.depth -= 1;
+    }
+    (void)aic_rt_block_count_down(aic_rt_block_of(ptr), 1);
+    free(ptr);
+    return 1;
+}
+
 void aic_rt_box_release(void* ptr) {
     if (ptr == NULL) {
         return;
     }
-    const AicRtBoxOps* ops = aic_rt_block_checked(ptr, "release")->meta.ops;
-    if (ops == NULL) {
-        aic_rt_block_drop_reference(ptr, NULL, NULL, 0, 0);
+    AicRtBlock* block = aic_rt_block_checked(ptr, "release");
+    const AicRtBoxOps* ops = block->meta.ops;
+    void (*release)(void*) = ops == NULL ? NULL : ops->release;
+    int ordered = ops != NULL && ops->ordered != 0;
+    if (!ordered && aic_rt_block_count(block) == 1 && aic_rt_box_end(ptr, release)) {
         return;
     }
-    aic_rt_block_drop_reference(ptr, (AicRtReleaseFn)ops->release, NULL, 0, ops->ordered != 0);
+    aic_rt_block_drop_reference(ptr, (AicRtReleaseFn)release, NULL, 0, ordered);
 }
 
 /*
