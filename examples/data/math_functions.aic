@@ -1,7 +1,7 @@
 module examples.data.math_functions;
 
 // `std.math` over the numbers of a calculator: logarithms, angles, the remainder of
-// floats, and rounding of numbers that no `Int` can hold.
+// floats, hyperbolic functions, and rounding of numbers that no `Int` can hold.
 import std.io;
 import std.math;
 
@@ -38,6 +38,14 @@ fn main() -> Int effects { io } capabilities { io } {
     let after = grown(100.0, 0.05, 10.0);
     println_str(f"{digits(after)} digits, largest {math.max_float(after, 1000.0)}");
 
+    // `1.0 + tiny` is `1.0`, so `log` loses the small number, and `log1p` keeps it.
+    let tiny = 1e-20;
+    println_str(f"{math.log(1.0 + tiny)} {math.log1p(tiny)} {math.expm1(tiny)}");
+
+    // The inverse functions bring the number back.
+    let back = math.asinh(math.sinh(2.0)) + math.acosh(math.cosh(2.0)) + math.atanh(math.tanh(2.0));
+    println_str(f"back {math.abs_float(back - 6.0) < 1e-12}, {describe(math.acosh(0.5))}");
+
     // `round` gives the nearest `Int`, and `round_float` keeps the number.
     println_str(f"{math.round(1e30)} {math.round_float(1e30) == 1e30}");
 
@@ -49,6 +57,11 @@ fn main() -> Int effects { io } capabilities { io } {
     println_str(describe(math.exp(1000.0)));
     println_str(describe(math.cbrt(27.0)));
 
-    println_int(math.round(angle - length + rest + 0.5));
+    let is_exact = math.log1p(tiny) == tiny && math.expm1(tiny) == tiny;
+    println_int(if is_exact {
+        math.round(angle - length + rest + 0.5)
+    } else {
+        0
+    });
     0
 }

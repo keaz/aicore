@@ -172,6 +172,7 @@ const PANICS: &[&str] = &[
     "panic",
     "string_byte_substring",
     "string_bytes_to_string_lossy",
+    "string_float_to_exponent",
     "string_float_to_fixed",
     "string_float_to_precision",
     "string_format",

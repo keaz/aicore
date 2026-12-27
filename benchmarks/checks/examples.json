@@ -636,7 +636,7 @@
     "example.deque_workloads::main": {"overflow": "of 2"}
   },
   "examples/data/float_digits.aic": {
-    "main": {"requires": "1 2 3 4 5 6 of 6"},
+    "main": {"requires": "1 2 3 4 5 6 7 8 9 of 9"},
     "row": {"overflow": "1 2 3 of 3", "requires": "1 3 of 3"}
   },
   "examples/data/generic_map_keys.aic": {

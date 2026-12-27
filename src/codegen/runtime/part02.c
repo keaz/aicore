@@ -4157,6 +4157,26 @@ double aic_rt_math_tanh(double x) {
     return tanh(x);
 }
 
+double aic_rt_math_asinh(double x) {
+    return asinh(x);
+}
+
+double aic_rt_math_acosh(double x) {
+    return acosh(x);
+}
+
+double aic_rt_math_atanh(double x) {
+    return atanh(x);
+}
+
+double aic_rt_math_expm1(double x) {
+    return expm1(x);
+}
+
+double aic_rt_math_log1p(double x) {
+    return log1p(x);
+}
+
 double aic_rt_math_exp(double x) {
     return exp(x);
 }

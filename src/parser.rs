@@ -8091,12 +8091,25 @@ fn render_type_expr(ty: &TypeExpr) -> String {
 
 /// The help for `f"{x:.3}"`. `specifier` is the text behind the colon.
 fn format_specifier_help(value: &str, specifier: &str) -> String {
-    let digits = specifier.trim().trim_end_matches('f').strip_prefix('.');
+    let specifier = specifier.trim();
+    let (function, others) = match specifier.ends_with(['e', 'E']) {
+        true => (
+            "float_to_exponent",
+            "always writes an exponent, and `string.float_to_fixed` writes none",
+        ),
+        false => (
+            "float_to_fixed",
+            "writes a number of digits after the point, `string.float_to_precision` a number of \
+             significant digits, and `string.float_to_exponent` always an exponent",
+        ),
+    };
+    let digits = specifier
+        .trim_end_matches(['f', 'e', 'E'])
+        .strip_prefix('.');
     let decimals = digits.and_then(|digits| digits.parse::<u16>().ok());
     format!(
-        "call a function in the braces, after `import std.string;`: `string.float_to_fixed({}, {})` \
-         writes a number of digits after the point, and `string.float_to_precision` a number of \
-         significant digits",
+        "call a function in the braces, after `import std.string;`: `string.{function}({}, {})` \
+         {others}",
         value.trim(),
         decimals.unwrap_or(2)
     )
@@ -10594,6 +10607,8 @@ fn main() -> String {
                 ": .10f",
                 "`string.float_to_fixed(2.0 / x, 10)`",
             ),
+            ("x:.3e", ":.3e", "`string.float_to_exponent(x, 3)`"),
+            ("x:e", ":e", "`string.float_to_exponent(x, 2)`"),
             ("x:>8", ":>8", "`string.float_to_fixed(x, 2)`"),
             (
                 "x:.999999999999999999999",

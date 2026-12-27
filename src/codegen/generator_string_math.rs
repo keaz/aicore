@@ -52,6 +52,7 @@ impl<'a> Generator<'a> {
             "float_to_precision" | "aic_string_float_to_precision_intrinsic" => {
                 "float_to_precision"
             }
+            "float_to_exponent" | "aic_string_float_to_exponent_intrinsic" => "float_to_exponent",
             "bool_to_string" | "aic_string_bool_to_string_intrinsic" => "bool_to_string",
             "is_valid_utf8" | "aic_string_is_valid_utf8_intrinsic" => "is_valid_utf8",
             "aic_bytes_is_valid_utf8_intrinsic" => "is_valid_utf8",
@@ -439,7 +440,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_string_float_to_string_call(args, span, fctx))
             }
-            "float_to_fixed" | "float_to_precision"
+            "float_to_fixed" | "float_to_precision" | "float_to_exponent"
                 if self.sig_matches_shape(name, &["Float64", "Int"], "String") =>
             {
                 Some(self.gen_string_float_digits_call(canonical, args, span, fctx))
@@ -2291,7 +2292,7 @@ impl<'a> Generator<'a> {
         self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
     }
 
-    /// `float_to_fixed` or `float_to_precision`: a float and a number of digits.
+    /// `float_to_fixed`, `float_to_precision` or `float_to_exponent`: a float and a number of digits.
     pub(super) fn gen_string_float_digits_call(
         &mut self,
         name: &str,
@@ -2639,8 +2640,9 @@ impl<'a> Generator<'a> {
         };
         let runtime_fn = format!("aic_rt_math_{function}");
         match function {
-            "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "log10"
-            | "log2" | "cbrt" | "trunc" | "floor_float" | "ceil_float" | "round_float"
+            "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh"
+            | "atanh" | "exp" | "expm1" | "log1p" | "log10" | "log2" | "cbrt" | "trunc"
+            | "floor_float" | "ceil_float" | "round_float"
                 if self.sig_matches_unary_float_to_float(name) =>
             {
                 Some(self.gen_math_unary_float_call(name, &runtime_fn, args, span, fctx))

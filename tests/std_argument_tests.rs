@@ -35,6 +35,11 @@ const WRONG_CALLS: &[(&str, &str, &str)] = &[
         "`digits >= 1`, but `digits` is `0` here",
     ),
     (
+        "float_to_exponent",
+        "string.float_to_exponent(1.5, hidden(-1))",
+        "`decimals >= 0`, but `decimals` is `-1` here",
+    ),
+    (
         "abs_int",
         "time.abs_int(hidden($LEAST))",
         "`value > $LEAST`, but `value` is `$LEAST` here",

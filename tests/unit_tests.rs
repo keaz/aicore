@@ -6522,7 +6522,7 @@ fn unit_std_string_public_apis_delegate_to_runtime_intrinsics() {
         "aic_string_float_to_string_intrinsic",
         1,
     );
-    for name in ["float_to_fixed", "float_to_precision"] {
+    for name in ["float_to_fixed", "float_to_precision", "float_to_exponent"] {
         let intrinsic = format!("aic_string_{name}_intrinsic");
         assert_delegate_call(&string_source, "std/string.aic", name, &intrinsic, 2);
     }
@@ -6802,7 +6802,12 @@ fn unit_std_math_public_apis_delegate_to_runtime_intrinsics() {
         "sinh",
         "cosh",
         "tanh",
+        "asinh",
+        "acosh",
+        "atanh",
         "exp",
+        "expm1",
+        "log1p",
         "log10",
         "log2",
         "cbrt",

@@ -52,8 +52,18 @@ intrinsic fn aic_math_sinh_intrinsic(x: Float) -> Float;
 intrinsic fn aic_math_cosh_intrinsic(x: Float) -> Float;
 /// The runtime part of `tanh`.
 intrinsic fn aic_math_tanh_intrinsic(x: Float) -> Float;
+/// The runtime part of `asinh`.
+intrinsic fn aic_math_asinh_intrinsic(x: Float) -> Float;
+/// The runtime part of `acosh`.
+intrinsic fn aic_math_acosh_intrinsic(x: Float) -> Float;
+/// The runtime part of `atanh`.
+intrinsic fn aic_math_atanh_intrinsic(x: Float) -> Float;
 /// The runtime part of `exp`.
 intrinsic fn aic_math_exp_intrinsic(x: Float) -> Float;
+/// The runtime part of `expm1`.
+intrinsic fn aic_math_expm1_intrinsic(x: Float) -> Float;
+/// The runtime part of `log1p`.
+intrinsic fn aic_math_log1p_intrinsic(x: Float) -> Float;
 /// The runtime part of `log10`.
 intrinsic fn aic_math_log10_intrinsic(x: Float) -> Float;
 /// The runtime part of `log2`.
@@ -282,6 +292,40 @@ fn tanh(x: Float) -> Float {
     aic_math_tanh_intrinsic(x)
 }
 
+/// The number whose hyperbolic sine is `x`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(math.asinh(0.0), 0.0);
+/// assert(math.abs_float(math.asinh(math.sinh(2.0)) - 2.0) < 1.0e-14);
+/// ```
+fn asinh(x: Float) -> Float {
+    aic_math_asinh_intrinsic(x)
+}
+
+/// The number, `0.0` or above, whose hyperbolic cosine is `x`. A NaN when `x` is below `1.0`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(math.acosh(1.0), 0.0);
+/// assert(math.is_nan(math.acosh(0.5)));
+/// ```
+fn acosh(x: Float) -> Float {
+    aic_math_acosh_intrinsic(x)
+}
+
+/// The number whose hyperbolic tangent is `x`. An infinity for `1.0` and `-1.0`, and a NaN when
+/// `x` is not from `-1.0` to `1.0`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(math.atanh(0.0), 0.0);
+/// assert(math.is_nan(math.atanh(2.0)));
+/// ```
+fn atanh(x: Float) -> Float {
+    aic_math_atanh_intrinsic(x)
+}
+
 /// `E` to the power of `x`. More exact than `pow(E, x)`, because `E` is rounded. Infinity for a
 /// result above the largest `Float`.
 ///
@@ -291,6 +335,29 @@ fn tanh(x: Float) -> Float {
 /// ```
 fn exp(x: Float) -> Float {
     aic_math_exp_intrinsic(x)
+}
+
+/// `exp(x) - 1.0`. It keeps the digits of an `x` close to zero, where `exp(x)` is almost `1.0`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(math.expm1(1.0e-20), 1.0e-20);
+/// assert_eq(math.exp(1.0e-20) - 1.0, 0.0);
+/// ```
+fn expm1(x: Float) -> Float {
+    aic_math_expm1_intrinsic(x)
+}
+
+/// `log(1.0 + x)`. It keeps the digits of an `x` close to zero, where `1.0 + x` is almost `1.0`.
+/// Negative infinity for `-1.0`, and a NaN below it.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(math.log1p(1.0e-20), 1.0e-20);
+/// assert_eq(math.log(1.0 + 1.0e-20), 0.0);
+/// ```
+fn log1p(x: Float) -> Float {
+    aic_math_log1p_intrinsic(x)
 }
 
 /// The logarithm with the base 10. Negative infinity for `0.0`, and a NaN for a negative

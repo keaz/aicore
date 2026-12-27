@@ -1167,15 +1167,28 @@ static char* aic_rt_float_zeros(char* at, size_t count) {
     return at + count;
 }
 
+typedef enum {
+    /* `string.float_to_fixed`: the count is the number of digits after the point. */
+    AIC_RT_FLOAT_FIXED,
+    /* `string.float_to_precision`: the count is the number of significant digits, and
+     * the exponent shows below 0.0001 and when the whole part has more digits. */
+    AIC_RT_FLOAT_PRECISION,
+    /* `string.float_to_exponent`: as before, and the exponent always shows. */
+    AIC_RT_FLOAT_EXPONENT
+} AicFloatForm;
+
 /*
- * Writes the text of a float with a chosen number of digits. For
- * `string.float_to_fixed`, `count` is the number of digits after the point. For
- * `string.float_to_precision`, it is the number of significant digits, and the
- * exponent shows below 0.0001 and when the whole part has more digits. `printf`
- * rounds the exact value, and a tie goes to the even digit. The caller frees the text.
- * It is NULL when there is not enough memory for the zeros.
+ * Writes the text of a float with a chosen number of digits. `printf` rounds the exact
+ * value, and a tie goes to the even digit. The caller frees the text. It is NULL when
+ * there is not enough memory for the zeros.
  */
-static char* aic_rt_float_with_digits(double value, int64_t count, int is_fixed, size_t* out_len) {
+static char* aic_rt_float_with_digits(
+    double value,
+    int64_t count,
+    AicFloatForm form,
+    size_t* out_len
+) {
+    int is_fixed = form == AIC_RT_FLOAT_FIXED;
     char special[AIC_RT_FLOAT_TEXT_MAX];
     if (!isfinite(value)) {
         *out_len = aic_rt_float_text(value, 0, special);
@@ -1212,7 +1225,8 @@ static char* aic_rt_float_with_digits(double value, int64_t count, int is_fixed,
         len = (size_t)known;
         whole = exponent + 1;
     }
-    int has_exponent = !is_fixed && (exponent < -4 || exponent >= count);
+    int has_exponent = form == AIC_RT_FLOAT_EXPONENT
+        || (form == AIC_RT_FLOAT_PRECISION && (exponent < -4 || exponent >= count));
     if (has_exponent) {
         whole = 1;
     }
@@ -1252,18 +1266,18 @@ static char* aic_rt_float_with_digits(double value, int64_t count, int is_fixed,
     return out;
 }
 
-/* The functions of `std.string` have the clauses `decimals >= 0` and `digits >= 1`. */
+/* The functions of `std.string` have a clause: `decimals >= 0` or `digits >= 1`. */
 static void aic_rt_string_float_digits(
     const char* api,
     double value,
     int64_t count,
-    int is_fixed,
+    AicFloatForm form,
     char** out_ptr,
     int64_t* out_len
 ) {
     aic_rt_write_string_out(out_ptr, out_len, NULL);
     size_t len = 0;
-    char* text = aic_rt_float_with_digits(value, count, is_fixed, &len);
+    char* text = aic_rt_float_with_digits(value, count, form, &len);
     if (text == NULL) {
         aic_rt_string_runtime_panic(api, "OVERFLOW", "output-size-overflow");
         return;
@@ -1272,11 +1286,17 @@ static void aic_rt_string_float_digits(
 }
 
 void aic_rt_string_float_to_fixed(double value, int64_t decimals, char** out_ptr, int64_t* out_len) {
-    aic_rt_string_float_digits("float_to_fixed", value, decimals, 1, out_ptr, out_len);
+    aic_rt_string_float_digits("float_to_fixed", value, decimals, AIC_RT_FLOAT_FIXED, out_ptr, out_len);
 }
 
 void aic_rt_string_float_to_precision(double value, int64_t digits, char** out_ptr, int64_t* out_len) {
-    aic_rt_string_float_digits("float_to_precision", value, digits, 0, out_ptr, out_len);
+    aic_rt_string_float_digits("float_to_precision", value, digits, AIC_RT_FLOAT_PRECISION, out_ptr, out_len);
+}
+
+void aic_rt_string_float_to_exponent(double value, int64_t decimals, char** out_ptr, int64_t* out_len) {
+    /* One more digit is before the point. No program has memory for the largest count. */
+    int64_t digits = decimals < INT64_MAX ? decimals + 1 : decimals;
+    aic_rt_string_float_digits("float_to_exponent", value, digits, AIC_RT_FLOAT_EXPONENT, out_ptr, out_len);
 }
 
 void aic_rt_string_bool_to_string(int64_t value, char** out_ptr, int64_t* out_len) {

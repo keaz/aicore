@@ -4040,7 +4040,14 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
-/// The functions of `std.math` over the C library give what Rust gives. C defines the result of
+// Rust calculates these three without the C library.
+unsafe extern "C" {
+    safe fn asinh(x: f64) -> f64;
+    safe fn acosh(x: f64) -> f64;
+    safe fn atanh(x: f64) -> f64;
+}
+
+/// The functions of `std.math` over the C library give what Rust or C gives. C defines the result of
 /// `EXACT` to the last bit. The last digit of the others can differ by one step, but not a NaN,
 /// an infinity, or the sign of a zero.
 #[test]
@@ -4057,7 +4064,7 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         "min_float",
         "max_float",
     ];
-    let unary: [Unary; 19] = [
+    let unary: [Unary; 24] = [
         ("sqrt", f64::sqrt),
         ("log", f64::ln),
         ("sin", f64::sin),
@@ -4069,7 +4076,12 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         ("sinh", f64::sinh),
         ("cosh", f64::cosh),
         ("tanh", f64::tanh),
+        ("asinh", |x| asinh(x)),
+        ("acosh", |x| acosh(x)),
+        ("atanh", |x| atanh(x)),
         ("exp", f64::exp),
+        ("expm1", f64::exp_m1),
+        ("log1p", f64::ln_1p),
         ("log10", f64::log10),
         ("log2", f64::log2),
         ("cbrt", f64::cbrt),
@@ -4095,7 +4107,9 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         ("max_float", most),
     ];
     let special = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0];
-    let others = [0.5, -2.5, 3.0, 1000.0, 1e300, -1e30, 710.0, 5e-324];
+    let others = [
+        0.5, -2.5, 3.0, 1000.0, 1e300, -1e30, 710.0, 5e-324, 1.0, -1.0, 1e-20, -1e-20, -0.75,
+    ];
     let values: Vec<f64> = special.into_iter().chain(others).collect();
     let text = |value: f64| match value {
         it if it.is_nan() => "nan".to_string(),
@@ -24704,7 +24718,13 @@ fn main() -> Int effects { io } capabilities { io } {
             _ => scaled((state >> 11u64).to_f64(), i % 2090 - 960),
         };
         let count = i % 25;
-        println_str(f"{count} {number} {string.float_to_fixed(number, count)} {string.float_to_precision(number, count + 1)}");
+        let with_exponent = string.float_to_exponent(number, count);
+        // 17 digits are enough for each number.
+        let is_read_back = match string.parse_float(with_exponent) {
+            Ok(it) => string.float_to_exponent(it, count) == with_exponent && (count < 16 || it == number),
+            Err(_) => false,
+        };
+        println_str(f"{count} {number} {string.float_to_fixed(number, count)} {string.float_to_precision(number, count + 1)} {with_exponent} {is_read_back}");
     };
     0
 }
@@ -24713,7 +24733,9 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(code, 0, "{stderr}");
     let mut ties = 0;
     for line in stdout.lines() {
-        let [count, number, fixed, precise] = line.split(' ').collect::<Vec<_>>()[..] else {
+        let [count, number, fixed, precise, with_exponent, read_back] =
+            line.split(' ').collect::<Vec<_>>()[..]
+        else {
             panic!("{line}");
         };
         let count = count.parse::<i32>().expect("count");
@@ -24723,6 +24745,8 @@ fn main() -> Int effects { io } capabilities { io } {
         let want = c_text(c"%#.*g", count + 1, number);
         let want = want.replace(".e", "e");
         assert_eq!(precise, want.strip_suffix('.').unwrap_or(&want), "{line}");
+        assert_eq!(with_exponent, c_text(c"%.*e", count, number), "{line}");
+        assert_eq!(read_back, "true", "{line}");
         let last = number.abs() * 10f64.powi(count);
         ties += usize::from(last < 4e15 && last.fract() == 0.5);
     }
@@ -24755,6 +24779,22 @@ fn exec_floats_have_a_chosen_number_of_digits() {
         ("string.float_to_precision(0.0000123, 2)", "1.2e-05"),
         ("string.float_to_precision(1e300, 1)", "1e+300"),
         ("string.float_to_precision(1.0 / 0.0, 2)", "inf"),
+        ("string.float_to_exponent(10.0, 3)", "1.000e+01"),
+        ("string.float_to_exponent(1.5, 0)", "2e+00"),
+        ("string.float_to_exponent(2.5, 0)", "2e+00"),
+        ("string.float_to_exponent(9.996, 2)", "1.00e+01"),
+        ("string.float_to_exponent(0.0, 2)", "0.00e+00"),
+        ("string.float_to_exponent(-0.0, 0)", "-0e+00"),
+        ("string.float_to_exponent(-0.000123, 1)", "-1.2e-04"),
+        ("string.float_to_exponent(1e300, 1)", "1.0e+300"),
+        ("string.float_to_exponent(5e-324, 2)", "4.94e-324"),
+        ("string.float_to_exponent(0.0 / 0.0, 2)", "NaN"),
+        ("string.float_to_exponent(1.0 / 0.0, 2)", "inf"),
+        ("string.float_to_exponent(-1.0 / 0.0, 2)", "-inf"),
+        (
+            "string.float_to_exponent(0.1f32.to_f64(), 8)",
+            "1.00000001e-01",
+        ),
         // A number has at most 1074 decimals and 767 digits. The rest is zeros.
         (
             "string.substring(string.float_to_fixed(5e-324, 2000), 1070, 1080)",
@@ -24767,6 +24807,14 @@ fn exec_floats_have_a_chosen_number_of_digits() {
         (
             "f\"{string.len(string.float_to_precision(1.5, 100000))}\"",
             "100001",
+        ),
+        (
+            "f\"{string.len(string.float_to_exponent(1.5, 100000))}\"",
+            "100006",
+        ),
+        (
+            "string.float_to_exponent(1.5, 800)",
+            &format!("1.5{}e+00", "0".repeat(799)),
         ),
         (
             "string.float_to_precision(1e22, 800)",
@@ -24789,6 +24837,8 @@ fn exec_too_many_digits_panic() {
     for call in [
         "float_to_fixed(1.5, 9223372036854775807)",
         "float_to_precision(1.5, 9223372036854775807)",
+        "float_to_exponent(1.5, 9223372036854775807)",
+        "float_to_exponent(1.5, 9223372036854775806)",
     ] {
         let source = format!(
             "import std.string;\nfn main() -> Int {{\n    let text = {call};\n    string.len(text)\n}}\n"

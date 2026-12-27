@@ -188,12 +188,12 @@ Diagnostics:
 - Reference example: `examples/data/char_ops.aic` (wired into `scripts/ci/examples.sh` check/run sets).
 
 
-## Functions of `std.math` (CALC-T5, #527)
+## Functions of `std.math` (CALC-T5, #527, #639)
 
-- `math.name(x)` in `std/math.aic` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, and `docs/std-api-baseline.json`.
+- `math.name(x)` in `std/math.aic` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, the name of the function of the C library in `WITHOUT_MEMORY` of `src/cost/c_source.rs`, and `docs/std-api-baseline.json`.
 - `min`, `max`, `min_float` and `max_float` are instructions of LLVM and no calls (#566). `min_float` and `max_float` use compares and selects: `llvm.minnum` becomes a call of `fmin` for WebAssembly, and it does not say which zero is the smaller one.
 - `is_nan` and `is_infinite` are written in AICore. The help of `E1230` for `%` with two floats names `math.rem`.
-- Tests: `exec_math_float_functions_equal_the_ones_of_the_system` in `tests/execution_tests.rs` compares about 1,000 results with the ones of Rust, for NaN, the infinities, `-0.0` and the limits too. Page for users: `docs/std-api/math.md`. Example: `examples/data/math_functions.aic`.
+- Tests: `exec_math_float_functions_equal_the_ones_of_the_system` in `tests/execution_tests.rs` compares about 2,000 results with the ones of Rust, or of the C library for `asinh`, `acosh` and `atanh`, for NaN, the infinities, `-0.0` and the limits too. Page for users: `docs/std-api/math.md`. Example: `examples/data/math_functions.aic`.
 
 ## Std Essentials: Secure Random, Assertions (REL-T7, #498)
 

@@ -1,5 +1,6 @@
 // A table of numbers with a chosen number of digits. `string.float_to_fixed` counts the
-// digits after the point, and `string.float_to_precision` the significant ones.
+// digits after the point, `string.float_to_precision` the significant ones, and
+// `string.float_to_exponent` always writes an exponent.
 
 import std.io;
 import std.string;
@@ -20,10 +21,18 @@ fn main() -> Int effects { io } capabilities { io } {
     println_str(f"{string.float_to_fixed(0.125, 2)} {string.float_to_fixed(2.675, 2)}"); // 0.12 2.67
     println_str(string.float_to_fixed(0.9996, 3)); // 1.000
 
+    // The form of a calculator for large and small numbers.
+    println_str(f"{string.float_to_exponent(10.0, 3)} {string.float_to_exponent(0.00012345, 2)}"); // 1.000e+01 1.23e-04
+
     // The special values, and a negative number that rounds to zero.
     println_str(f"{string.float_to_fixed(0.0 / 0.0, 2)} {string.float_to_fixed(-0.001, 2)}"); // NaN -0.00
 
-    let is_right = string.float_to_fixed(2.0 / 3.0, 3) == "0.667";
-    print_int(if is_right { 42 } else { 0 }); // 42
+    let is_right = string.float_to_fixed(2.0 / 3.0, 3) == "0.667"
+        && string.float_to_exponent(10.0, 3) == "1.000e+01";
+    print_int(if is_right {
+        42
+    } else {
+        0
+    }); // 42
     0
 }

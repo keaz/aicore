@@ -5061,6 +5061,11 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "acosh(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_abs_float_intrinsic(x: Float) -> Float"
     },
     {
@@ -5076,7 +5081,17 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "aic_math_acosh_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_asin_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_asinh_intrinsic(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5087,6 +5102,11 @@
       "module": "std.math",
       "kind": "fn",
       "signature": "aic_math_atan_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_atanh_intrinsic(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5121,6 +5141,11 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "aic_math_expm1_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_floor_float_intrinsic(x: Float) -> Float"
     },
     {
@@ -5137,6 +5162,11 @@
       "module": "std.math",
       "kind": "fn",
       "signature": "aic_math_log10_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_log1p_intrinsic(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5226,12 +5256,22 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "asinh(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "atan(x: Float) -> Float"
     },
     {
       "module": "std.math",
       "kind": "fn",
       "signature": "atan2(y: Float, x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "atanh(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5262,6 +5302,11 @@
       "module": "std.math",
       "kind": "fn",
       "signature": "exp(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "expm1(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5297,6 +5342,11 @@
       "module": "std.math",
       "kind": "fn",
       "signature": "log10(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "log1p(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -7774,6 +7824,11 @@
     {
       "module": "std.string",
       "kind": "fn",
+      "signature": "aic_string_float_to_exponent_intrinsic(v: Float, decimals: Int) -> String"
+    },
+    {
+      "module": "std.string",
+      "kind": "fn",
       "signature": "aic_string_float_to_fixed_intrinsic(v: Float, decimals: Int) -> String"
     },
     {
@@ -7940,6 +7995,11 @@
       "module": "std.string",
       "kind": "fn",
       "signature": "ends_with(s: String, suffix: String) -> Bool"
+    },
+    {
+      "module": "std.string",
+      "kind": "fn",
+      "signature": "float_to_exponent(v: Float, decimals: Int) -> String"
     },
     {
       "module": "std.string",

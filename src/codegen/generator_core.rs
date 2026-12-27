@@ -269,6 +269,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_string_float_to_string(double, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_string_float_to_fixed(double, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_string_float_to_precision(double, i64, i8**, i64*)\n");
+        text.push_str("declare void @aic_rt_string_float_to_exponent(double, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_string_bool_to_string(i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_string_is_valid_utf8(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_is_ascii(i8*, i64, i64)\n");
@@ -305,6 +306,11 @@ impl<'a> Generator<'a> {
         text.push_str("declare double @aic_rt_math_sinh(double)\n");
         text.push_str("declare double @aic_rt_math_cosh(double)\n");
         text.push_str("declare double @aic_rt_math_tanh(double)\n");
+        text.push_str("declare double @aic_rt_math_asinh(double)\n");
+        text.push_str("declare double @aic_rt_math_acosh(double)\n");
+        text.push_str("declare double @aic_rt_math_atanh(double)\n");
+        text.push_str("declare double @aic_rt_math_expm1(double)\n");
+        text.push_str("declare double @aic_rt_math_log1p(double)\n");
         text.push_str("declare double @aic_rt_math_exp(double)\n");
         text.push_str("declare double @aic_rt_math_log10(double)\n");
         text.push_str("declare double @aic_rt_math_log2(double)\n");
