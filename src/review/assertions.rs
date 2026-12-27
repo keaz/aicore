@@ -345,7 +345,7 @@ pub(super) fn is_snapshot(path: &str) -> bool {
 }
 
 /// The tokens of a test. Another name does not make it another test.
-fn without_name(test: &Function) -> String {
+pub(super) fn without_name(test: &Function) -> String {
     test.tokens.replacen(&format!(" {} ", test.name), " ", 1)
 }
 
@@ -457,12 +457,13 @@ fn functions_for_values(path: &str, source: &Source, helpers: &BTreeSet<String>)
         .collect()
 }
 
-fn is_in_tests(path: &str) -> bool {
+/// Whether a file is in a folder `tests`.
+pub(super) fn is_in_tests(path: &str) -> bool {
     path.split('/').any(|it| it == "tests")
 }
 
 /// Whether the name says that the function is an assertion.
-fn is_assert(name: &str) -> bool {
+pub(super) fn is_assert(name: &str) -> bool {
     let name = short(name);
     name.starts_with("assert") || name == "fail"
 }

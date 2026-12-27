@@ -336,6 +336,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--sandbox-config",
             "--evidence",
             "--require-evidence",
+            "--bug-fix",
         ],
         output_modes: &["text", "json"],
     },

@@ -56,13 +56,14 @@ pub struct TestResult {
     pub details: String,
 }
 
+/// The answer also has the settings for the test functions, when the tests ran.
 pub(super) fn check(
     old: &Version,
     new: &Version,
     pairs: &Pairs,
     options: &Options,
     found: &mut Found,
-) -> (Rules, Vec<TestResult>) {
+) -> (Rules, Vec<TestResult>, Option<RunSettings>) {
     let mut rules = Rules {
         source: "default",
         time_limit_seconds: options.timeout,
@@ -72,7 +73,7 @@ pub(super) fn check(
     let is_known = foreign_code(old, new, pairs, &mut rules, found);
     let policy = policy(old, new, options, found);
     let sandbox = match policy {
-        Err(()) => return (rules, Vec::new()),
+        Err(()) => return (rules, Vec::new(), None),
         Ok(None) => TestSandbox::NoRealIo,
         Ok(Some(policy)) => {
             rules.source = "base";
@@ -81,7 +82,7 @@ pub(super) fn check(
             if !policy.can_limit() {
                 let message = "the limits of the policy need Linux, so the tests did not run";
                 found.unknown(Item::new(Check::Tests, "unsupported_rules", message));
-                return (rules, Vec::new());
+                return (rules, Vec::new(), None);
             }
             TestSandbox::Policy(policy)
         }
@@ -90,7 +91,7 @@ pub(super) fn check(
         let message = "the tests did not run, because the rules for them do not hold new code \
                        from outside of the language; read that code, and accept its findings";
         found.unknown(Item::new(Check::Tests, "waits_for_decision", message));
-        return (rules, Vec::new());
+        return (rules, Vec::new(), None);
     }
     rules.ran = true;
     let root = new.root();
@@ -128,13 +129,13 @@ pub(super) fn check(
             }
             let cases = cases.into_iter();
             let results = cases.map(|case| report(new, case, found)).collect();
-            (rules, results)
+            (rules, results, Some(settings))
         }
         Err(error) => {
             let message = new.without_folder(&format!("{error:#}"));
             let message = format!("the tests did not run: {message}");
             found.unknown(Item::new(Check::Tests, "not_run", message));
-            (rules, Vec::new())
+            (rules, Vec::new(), None)
         }
     }
 }

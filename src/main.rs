@@ -589,6 +589,9 @@ enum Command {
         /// A report with this name has to be there
         #[arg(long, value_name = "NAME")]
         require_evidence: Vec<String>,
+        /// The change repairs a defect: a new test has to fail on the base
+        #[arg(long)]
+        bug_fix: bool,
     },
     Lsp,
     Daemon,
@@ -3292,6 +3295,7 @@ fn run_cli() -> anyhow::Result<i32> {
             sandbox_config,
             evidence,
             require_evidence,
+            bug_fix,
         } => {
             if accept.len() != reason.len() || reason.iter().any(|it| it.trim().is_empty()) {
                 eprintln!("review: each `--accept` needs its own `--reason` with a text");
@@ -3318,6 +3322,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 sandbox_config,
                 evidence,
                 require_evidence,
+                bug_fix,
                 accept: accept.into_iter().zip(reason).collect(),
             })?;
             if json {

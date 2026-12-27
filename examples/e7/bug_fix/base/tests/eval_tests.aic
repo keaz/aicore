@@ -1,0 +1,10 @@
+module calc.eval_tests;
+
+import calc.eval;
+import std.testing;
+
+#[test]
+fn test_add_and_sub() -> () effects { panic } {
+    assert_eq(eval.eval(Add, 2, 3), 5);
+    assert_eq(eval.eval(Sub, 2, 3), 0 - 1);
+}

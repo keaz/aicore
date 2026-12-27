@@ -13,4 +13,4 @@ notes:
     new: {"type":null}
   src/main.aic:7: the compiler does not prove this place, so it can stop the program: requires [open places: new_open_place]
     new: price.with_discount(200, price.discount(Late))
-not requested: solver, evidence, exceptions
+not requested: regression tests, solver, evidence, exceptions

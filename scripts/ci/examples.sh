@@ -175,6 +175,8 @@ check_pass=(
   "examples/e7/behavior_diff_v2.aic"
   "examples/e7/review/base"
   "examples/e7/review/candidate"
+  "examples/e7/bug_fix/base"
+  "examples/e7/bug_fix/candidate"
   "examples/e7/ownership_patch"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
@@ -565,6 +567,12 @@ fmt_roundtrip=(
   "examples/e7/review/candidate/src/main.aic"
   "examples/e7/review/candidate/src/price.aic"
   "examples/e7/review/candidate/tests/price_tests.aic"
+  "examples/e7/bug_fix/base/src/main.aic"
+  "examples/e7/bug_fix/base/src/eval.aic"
+  "examples/e7/bug_fix/base/tests/eval_tests.aic"
+  "examples/e7/bug_fix/candidate/src/main.aic"
+  "examples/e7/bug_fix/candidate/src/eval.aic"
+  "examples/e7/bug_fix/candidate/tests/eval_tests.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -916,6 +924,8 @@ run_pass=(
   "examples/e7/behavior_diff_v2.aic"
   "examples/e7/review/base/src/main.aic"
   "examples/e7/review/candidate/src/main.aic"
+  "examples/e7/bug_fix/base/src/main.aic"
+  "examples/e7/bug_fix/candidate/src/main.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -1250,14 +1260,17 @@ check_run_value() {
 }
 
 # `aic review` for a change from `<folder>/base` to `<folder>/candidate` prints
-# `<folder>/review.txt`. The names of the commits and the ids are left out, because they
-# depend on the time and on the texts of the report.
+# `<folder>/review.txt`. The other arguments are options of `aic review`. The names of the
+# commits and the ids are left out, because they depend on the time and on the texts of the
+# report.
 expect_review() {
   in_parallel check_review "$@"
 }
 
 check_review() {
-  local example="$PWD/$1"
+  local name="$1"
+  shift
+  local example="$PWD/$name"
   local folder="$TMPDIR/review"
   local code=0
   cp -R "$example/base" "$folder"
@@ -1271,15 +1284,15 @@ check_review() {
     git -c user.name=example -c user.email=example@example.invalid \
       commit --quiet --message "Version 0.1.0"
     cp -R "$example/candidate/." .
-    "${AIC[@]}" review --base HEAD
+    "${AIC[@]}" review --base HEAD "$@"
   ) >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
   if [[ "$code" != 1 ]]; then
-    echo "expected exit code 1, got $code: aic review $1" >&2
+    echo "expected exit code 1, got $code: aic review $name $*" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
   if ! tr -d '\r' <"$EXAMPLE_OUT" | grep -v -E '^ +(base|candidate|id): ' | diff "$example/review.txt" - >&2; then
-    echo "unexpected review of $1" >&2
+    echo "unexpected review of $name" >&2
     exit 1
   fi
 }
@@ -1788,6 +1801,7 @@ case "$MODE" in
     expect_ownership_diff "examples/e7/ownership_diff"
     expect_behavior_diff "examples/e7/behavior_diff"
     expect_review "examples/e7/review"
+    expect_review "examples/e7/bug_fix" --bug-fix
     for f in "${fmt_check_pass[@]}"; do
       in_parallel check_format "$f"
     done

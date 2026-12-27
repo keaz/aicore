@@ -191,6 +191,7 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
   - A check that was requested and has no answer adds an item with `Found::unknown`. Never drop an error: the verdict would be `pass`.
   - `Found::proved` is for what the compiler or a run shows. Everything that a good change can have too is `Found::review` or a note.
   - Nothing in the candidate decides about its own check. The policy for the tests comes from the base, `Version::remove_answers` deletes the caches of a commit, and C code waits for `--accept`.
+  - `review::regression` (`--bug-fix`, #594) runs the new tests on a copy of the base. `regression/parts.rs` decides which items belong to the tests. In doubt an item belongs to the program, and the base never gets it. Only `Found::open` makes an item without an answer that a person can accept; use it for a result of the base only.
   - A new `reason` needs a line in `docs/agent-tooling/commands/aic-review.md`, the enum in `review.schema.json`, and a case in `tests/review_tests.rs`.
   - `Diagnostic::clause` says who proved a clause and whether the program checks it. It is not in the JSON of `aic check`.
 - `contracts::check_with_solver` runs only for `aic check --solver`, on a program without errors and only for the items of its own package. It never changes `lower_runtime_asserts`: a proof by the solver is a note.

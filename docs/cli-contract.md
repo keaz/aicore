@@ -1209,15 +1209,17 @@ It calls the changed functions without effects in both versions with the same ar
 aic review [PATH] --base <revision>
 aic review [PATH] --base <revision> --head <revision>
 aic review [PATH] --base <revision> --json
+aic review [PATH] --base <revision> --bug-fix
 aic review [PATH] --base <revision> --accept <id> --reason <text>
 ```
 
 It compares a change with a commit. [The guide](agent-tooling/commands/aic-review.md) has the checks, each `reason`, and the rules for the tests.
 
 - Text: the verdict with numbers, the two versions, then the findings with their ids, what has no answer, and the notes.
-- `--json`: one object with `schema_version`, `phase` (`review`), `compiler_version`, `verdict`, `project`, `base`, `candidate`, `options`, `changed_files`, `summary`, `checks`, `findings`, `unknown`, `notes`, `exceptions`, `clauses`, `comparisons`, `changes`, `rules`, `tests` and `evidence`.
+- `--json`: one object with `schema_version`, `phase` (`review`), `compiler_version`, `verdict`, `project`, `base`, `candidate`, `options`, `changed_files`, `summary`, `checks`, `findings`, `unknown`, `notes`, `exceptions`, `clauses`, `comparisons`, `changes`, `rules`, `tests`, `regression` and `evidence`.
   - `checks[]` has each check once: `check`, `status` (`passed`, `findings`, `unknown`, `not_requested`) and the numbers of its items
-  - `findings[]`, `unknown[]` and `notes[]` have the same form: `id`, `check`, `reason` and `message`; when there is something to say also `certainty`, `accepted`, `module`, `item`, `file`, `line`, `old` and `new`
+  - `findings[]`, `unknown[]` and `notes[]` have the same form: `id`, `check`, `reason` and `message`; when there is something to say also `certainty`, `can_be_accepted`, `accepted`, `module`, `item`, `file`, `line`, `old` and `new`
+  - `regression` has the new tests of a bug fix with their results on both sides: `runs`, `put_in_base[]` and `tests[]`. Without `--bug-fix` the lists are empty
   - `verdict` follows from `checks`: `incomplete` with an `unknown`, else `findings` with a `findings`, else `pass`
 - Exit code `0`: `pass`. `1`: `findings`. `3`: `incomplete`, also next to findings. `2`: an option is wrong, and there is no report.
 - The same two versions with the same options and the same compiler give the same report, as long as the tests do.

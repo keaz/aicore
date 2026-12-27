@@ -1,0 +1,15 @@
+module calc.eval;
+
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+}
+
+pub fn eval(op: Op, a: Int, b: Int) -> Int {
+    match op {
+        Add => a + b,
+        Sub => a - b,
+        _ => 0,
+    }
+}

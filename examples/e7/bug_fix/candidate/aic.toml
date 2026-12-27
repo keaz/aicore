@@ -1,0 +1,4 @@
+[package]
+name = "calc"
+main = "src/main.aic"
+language = 1

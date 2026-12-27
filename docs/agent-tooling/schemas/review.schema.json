@@ -25,6 +25,7 @@
     "changes",
     "rules",
     "tests",
+    "regression",
     "evidence"
   ],
   "properties": {
@@ -161,7 +162,8 @@
         "seed",
         "max_steps",
         "sandbox_config",
-        "require_evidence"
+        "require_evidence",
+        "bug_fix"
       ],
       "properties": {
         "base": {
@@ -210,6 +212,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "bug_fix": {
+          "type": "boolean",
+          "description": "Whether a new test has to fail on the base."
         }
       }
     },
@@ -268,7 +274,8 @@
         },
         "unknown": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Without the accepted ones."
         }
       }
     },
@@ -312,7 +319,8 @@
           },
           "unknown": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Without the accepted ones."
           }
         }
       },
@@ -329,7 +337,7 @@
       "items": {
         "$ref": "#/definitions/item"
       },
-      "description": "What has no answer. Nobody can accept it."
+      "description": "What has no answer. Only an item with `can_be_accepted` can be accepted."
     },
     "notes": {
       "type": "array",
@@ -627,6 +635,116 @@
         }
       }
     },
+    "regression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs",
+        "put_in_base",
+        "tests"
+      ],
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often each side ran a test."
+        },
+        "put_in_base": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "base_file",
+              "items"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "description": "The file in the candidate."
+              },
+              "base_file": {
+                "type": "string",
+                "description": "The file in the copy of the base."
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The tests and their helpers. Empty for a file that is there for tests only: the base got it as a whole."
+              }
+            }
+          },
+          "description": "What the copy of the base got from the candidate."
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "file",
+              "name",
+              "reason",
+              "shows_defect",
+              "base",
+              "candidate"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "attribute",
+                  "property"
+                ]
+              },
+              "file": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "fails_on_base",
+                  "passes_on_base",
+                  "fails_on_candidate",
+                  "panics_on_base",
+                  "error_on_base",
+                  "timeout_on_base",
+                  "new_api",
+                  "does_not_compile",
+                  "not_separable",
+                  "timeout",
+                  "flaky"
+                ]
+              },
+              "shows_defect": {
+                "type": "boolean",
+                "description": "By its result, or because a person accepted it."
+              },
+              "base": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/run"
+                },
+                "description": "The result of each run on the base. Empty when the base cannot have the test."
+              },
+              "candidate": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/run"
+                }
+              }
+            }
+          },
+          "description": "The new and the changed tests."
+        }
+      },
+      "description": "For `--bug-fix`. Without the option the lists are empty."
+    },
     "evidence": {
       "type": "array",
       "items": {
@@ -660,6 +778,16 @@
     }
   },
   "definitions": {
+    "run": {
+      "enum": [
+        "passed",
+        "assertion_failed",
+        "returned_error",
+        "panicked",
+        "does_not_compile",
+        "timeout"
+      ]
+    },
     "check": {
       "enum": [
         "sources",
@@ -672,6 +800,7 @@
         "assertions",
         "weak_checks",
         "tests",
+        "regression_tests",
         "open_places",
         "behavior",
         "solver",
@@ -691,7 +820,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Names the finding for `--accept`. Another version of one of the two sides gives another id."
+          "description": "Names the item for `--accept`. Another version of one of the two sides gives another id."
         },
         "check": {
           "$ref": "#/definitions/check"
@@ -715,8 +844,12 @@
             "ensures_stronger",
             "ensures_weaker",
             "error",
+            "error_on_base",
             "evidence_finding",
             "expectation_changed",
+            "fails_on_base",
+            "fails_on_candidate",
+            "flaky",
             "invalid_evidence",
             "invariant_changed",
             "invariant_stronger",
@@ -730,14 +863,19 @@
             "module_moved",
             "module_removed",
             "native_code_changed",
+            "new_api",
             "new_open_place",
             "no_project",
+            "no_regression_test",
             "no_repository",
             "no_test",
             "no_tests",
             "not_checked",
             "not_run",
+            "not_separable",
             "other_result",
+            "panics_on_base",
+            "passes_on_base",
             "promise_removed",
             "public_change",
             "requires_changed",
@@ -759,10 +897,12 @@
             "test_renamed",
             "test_rules_changed",
             "timeout",
+            "timeout_on_base",
             "unavailable",
             "unknown_evidence",
             "unreadable_files",
             "unreadable_tests",
+            "unsupported",
             "unsupported_rules",
             "variant_added",
             "variant_in_rest",
@@ -777,9 +917,13 @@
           ],
           "description": "Only a finding has it. `proved`: the compiler or a run shows it. `review`: it can be right, and a person decides."
         },
+        "can_be_accepted": {
+          "type": "boolean",
+          "description": "Only an item of `unknown` has it: a person can answer it with `--accept`."
+        },
         "accepted": {
           "type": "string",
-          "description": "The reason of the person who accepted the finding."
+          "description": "The reason of the person who accepted the item."
         },
         "module": {
           "type": "string"

@@ -17,6 +17,7 @@ Related docs:
 aic review --base main
 aic review --base main --json
 aic review shops/first --base v1.2.0 --head feature --solver
+aic review --base main --bug-fix
 ```
 
 | Option | Meaning |
@@ -28,6 +29,7 @@ aic review shops/first --base v1.2.0 --head feature --solver
 | `--timeout <SECONDS>` | The most seconds for each test program, 60 without the option. |
 | `--seed <N>` | The seed of the tests, as for `aic test`. |
 | `--max-steps <N>` | The most steps of one call when a changed function runs in both versions. |
+| `--bug-fix` | The change repairs a defect, so a new test has to fail on the base ([more](#a-bug-fix)). |
 | `--accept <ID> --reason <TEXT>` | Accept one finding. Both options can come more than once, in the same order. |
 | `--sandbox-config <PATH>` | The policy for the tests, a path in the project. The base decides what it says. |
 | `--evidence <FILE>` | A report of another tool. |
@@ -98,6 +100,9 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | | `expectation_changed` | A test program or a snapshot expects something else. | review |
 | `weak_checks` | `says_nothing` | A new clause or assertion is always true (`E4018` to `E4020`). | |
 | `tests` | `test_failed`, `test_does_not_compile` | A test of the candidate is not good. | |
+| `regression_tests` | `no_regression_test` | No new or changed test shows the defect. | |
+| | `passes_on_base` | A new test passes on the base too. | |
+| | `fails_on_candidate` | A new test does not pass on the candidate. | |
 | `evidence` | `evidence_finding` | Another tool reports it. | review |
 
 ### No answer
@@ -117,6 +122,13 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | | `missing_rules` | The base has no policy at this path, or a wrong one. |
 | | `unsupported_rules` | The limits of the policy need Linux. |
 | | `not_run` | The message says why the tests did not run. |
+| `regression_tests` | `panics_on_base`, `error_on_base`, `timeout_on_base` | The test stops on the base, but no assertion of a test failed. Look at `old`. When this is the defect, accept the item. |
+| | `new_api`, `does_not_compile` | The test does not compile on the base. Write one that uses only what the base has, or accept the item. |
+| | `not_separable` | The test needs a helper that is code of the program in the base. Give the helper another name. |
+| | `unsupported` | A test program changed. Write a function with `#[test]`, or accept the item. |
+| | `flaky` | The runs of the test have different results. |
+| | `timeout` | The test does not end in time on the candidate. |
+| | `not_run` | The message says why. Often the tests of the candidate did not run either. |
 | `solver` | `unavailable` | Install the version of `z3` that the message names. |
 | `evidence` | `missing_evidence`, `stale_evidence`, `invalid_evidence`, `unknown_evidence` | Run the other tool again, for these two versions. |
 | `exceptions` | `stale_exception` | An accepted finding is not there any more. Look at the new findings. |
@@ -134,6 +146,7 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | | `variant_in_rest` | The change has a new or changed `match`, and its last arm takes a new variant. |
 | `assertions` | `test_moved`, `test_renamed`, `test_changed` | A test is in another file, has another name, or changed without its assertions. |
 | `tests` | `no_tests` | The project has no tests. |
+| `regression_tests` | `fails_on_base` | The test shows the defect: it fails on the base and passes on the candidate. |
 | `open_places` | `new_open_place` | The compiler does not prove a new place that can stop the program. |
 | `behavior` | `other_result` | A changed function returns something else, with the arguments that show it. |
 | `sources` | `link`, `submodule` | The review left it out. |
@@ -146,6 +159,54 @@ A change must not choose the rules for its own check.
 - With `--sandbox-config rules.json`, the review reads `rules.json` **of the base**. When the change has another one, that is a finding (`test_rules_changed`), and the tests still run with the rules of the base. The form of the file is the one of [`aic run --sandbox-config`](../../cli-contract.md).
 - C code calls the system without the runtime of the language, so no rule holds it. When a change has new C code, another native library or other packages, the tests do not run until somebody accepts these findings. `rules.c_functions` lists all C functions of the project and of the packages in the repository that it uses, also those that did not change.
 
+## A bug fix
+
+A new test can pass and still not find the defect. With `--bug-fix`, the review also runs the new and the changed tests on the base:
+
+```aic
+module calc.eval;
+
+enum Op {
+    Add,
+    Sub,
+    Mul,
+}
+
+fn eval(op: Op, a: Int, b: Int) -> Int {
+    match op {
+        Add => a + b,
+        Sub => a - b,
+        _ => 0,          // takes `Mul`
+    }
+}
+
+#[test]
+fn test_mul() -> () effects { panic } {
+    assert_eq(eval(Mul, 2, 3), 6);   // fails on the base: `fails_on_base`
+}
+
+#[test]
+fn test_zero() -> () effects { panic } {
+    assert_eq(eval(Mul, 2, 0), 0);   // passes there too: `passes_on_base`
+}
+```
+
+The check `regression_tests` passes when at least one test shows the defect and each other new test is accepted or shows it too. An ordinary test that comes with the bug fix is a finding, because the review cannot know that it is only an extra. Use the option for bug fixes only: a new feature needs no test that fails on the base.
+
+**Which tests.** The functions with `#[test]` and `#[property]` whose text is new or changed. A test with only another name or in another file is not new. A changed helper or constant does not make a test a changed one.
+
+**What the base gets.** The review makes one more copy of the base and puts in the tests, never the code of the program:
+
+- A file in a folder `tests` that no program imports is there for the tests. The base gets it as a whole, and also the data files in these folders. When the base has the module of such a file as code of the program, the file is code too, and the base keeps its own.
+- From each other file, the base gets the test functions and the items that are not `pub` and that only tests use.
+- `aic.toml`, `aic.lock`, C code and the policy of `--sandbox-config` stay as the base has them.
+
+`regression.put_in_base` lists all of it.
+
+**What counts.** Each side runs each test twice, with the same seed, the same time limit and the rules of the base. Only a failed assertion shows the defect: `assert`, `fail` or `panic` in the code of the tests, or a test with `#[should_panic]` that does not panic. When the program itself stops on the base, `aic` cannot know whether this is the defect that you mean, so the item has no answer until somebody accepts it.
+
+`regression.tests` has the results of each test. The report also has the two commits, the checksums, the seed and the time limit, and that is all that another run needs. Use `--head <commit>` when another person has to repeat the review.
+
 ## Accept a finding
 
 ```bash
@@ -156,7 +217,7 @@ There is no file for exceptions, because a change could bring its own. The repor
 
 An id belongs to one finding in one pair of versions. After one more change of a file, or with another base, each finding has another id. The old exception is then stale and the review is incomplete. So nobody accepts something that they did not see.
 
-Nobody can accept an item without an answer.
+Nobody can accept an item without an answer. The one exception is a test of a [bug fix](#a-bug-fix) that has no clear result on the base: such an item has `can_be_accepted`, and the text shows its id. To accept it says that this test shows the defect.
 
 ## Clauses and proofs
 
@@ -200,7 +261,8 @@ A report for `--evidence` is a JSON file:
 2. For `incomplete`, look at `unknown` first: a missing answer can hide a finding.
 3. For each finding with `proved`, change the code. An assertion or a contract goes back to what it was.
 4. For each finding with `review`, decide with the task in mind. Name the arm for a new variant instead of accepting `_`.
-5. Run the review again. Ask a person before you use `--accept`, and give the reason in the change too.
+5. For a bug fix, write the test first and use `--bug-fix`.
+6. Run the review again. Ask a person before you use `--accept`, and give the reason in the change too.
 
 [`examples/e7/review`](../../../examples/e7/review/README.md) has a change with three findings.
 
@@ -209,6 +271,6 @@ A report for `--evidence` is a JSON file:
 - The review compares the text of conditions. `x > 5` in place of `x > 3` is `requires_changed` or `ensures_changed`, not "stronger" or "weaker". For a type with one number, it knows the values.
 - It compares assertions as text, with their conditions and the values that they name. A function that only tests use is one of these values. A changed function of the program is not; `behavior` shows it.
 - In a file outside of a folder `tests`, a function is an assertion only when its name starts with `assert` or is `fail`, or when the file has tests. A weaker `must_be_paid` in `src/checks.aic` shows only as a changed function.
-- It does not run the tests of the base. A test that failed before is a finding too.
+- It does not run the tests of the base. A test that failed before is a finding too. `--bug-fix` runs the new tests of the candidate there.
 - It does not run or compare the packages outside of the project. For those in the repository it looks at C code and dependencies only. A package with a `path` outside of the repository is not in the copies, so the project does not compile there.
-- A test with random input or a race can pass once. `aic review` runs each test once.
+- A test with random input or a race can pass once. `aic review` runs each test once, and with `--bug-fix` the new ones twice more on each side.

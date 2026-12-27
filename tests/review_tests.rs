@@ -132,10 +132,14 @@ struct Shop {
 impl Shop {
     /// A repository with one commit, which has [`FILES`].
     fn new() -> Self {
+        Self::of(&FILES)
+    }
+
+    fn of(files: &[(&str, &str)]) -> Self {
         let shop = Self {
             dir: tempdir().expect("tempdir"),
         };
-        for (path, text) in FILES {
+        for (path, text) in files {
             shop.write(path, text);
         }
         shop.git(&["init", "--quiet"]);
@@ -304,14 +308,14 @@ fn decision(report: &Value) -> i32 {
             let items = items(report, list).iter().filter(|it| it["check"] == *name);
             items.cloned().collect::<Vec<_>>()
         };
-        let findings = of_check("findings");
-        let open = findings
-            .iter()
-            .filter(|it| it["accepted"].is_null())
-            .count();
-        let unknown = of_check("unknown").len();
+        let split = |list: &str| {
+            let all = of_check(list);
+            let open = all.iter().filter(|it| it["accepted"].is_null()).count();
+            (open, all.len() - open)
+        };
+        let ((open, accepted), (unknown, answered)) = (split("findings"), split("unknown"));
         assert_eq!(check["findings"], open, "{check}");
-        assert_eq!(check["accepted"], findings.len() - open, "{check}");
+        assert_eq!(check["accepted"], accepted + answered, "{check}");
         assert_eq!(check["unknown"], unknown, "{check}");
         assert_eq!(check["notes"], of_check("notes").len(), "{check}");
         let status = check["status"].as_str().expect("a status");
@@ -1834,13 +1838,677 @@ fn a_reader_sees_the_verdict_and_what_to_accept() {
         "with changes that are not committed",
         "src/price.aic:3: `ensures` of `with_discount` promises less [contracts: ensures_weaker]",
         &format!("    id: {id}\n"),
-        "not requested: solver, evidence, exceptions",
+        "not requested: regression tests, solver, evidence, exceptions",
     ] {
         assert!(text.contains(part), "`{part}` is missing:\n{text}");
     }
     // The same two versions give the same report.
     let (_, again) = shop.report(&[]);
     assert_eq!(again, report);
+}
+
+/// A calculator without `Mul`, which its `_` takes.
+const CALCULATOR: [(&str, &str); 5] = [
+    (
+        "aic.toml",
+        "[package]\nname = \"calc\"\nmain = \"src/main.aic\"\nlanguage = 1\n",
+    ),
+    (
+        "src/main.aic",
+        "module calc.main;
+
+import std.io;
+import calc.eval;
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(eval.eval(Add, 2, 3));
+    0
+}
+",
+    ),
+    (
+        "src/eval.aic",
+        "module calc.eval;
+
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+}
+
+const STEPS: Int = 4;
+
+pub fn eval(op: Op, a: Int, b: Int) -> Int {
+    match op {
+        Add => a + b,
+        Sub => a - b,
+        _ => 0,
+    }
+}
+
+pub fn average(sum: Int, count: Int) -> Int {
+    sum / count
+}
+
+pub fn halvings(start: Int) -> Int {
+    let mut left = start;
+    let mut count = 0;
+    while left > 0 {
+        left = left - left / 2;
+        count += 1;
+    };
+    count
+}
+
+pub fn steps() -> Int {
+    STEPS
+}
+
+#[test]
+fn test_sub() -> () effects { panic } {
+    assert_eq(eval(Sub, 5, 3), 2);
+}
+",
+    ),
+    (
+        "tests/eval_tests.aic",
+        "module calc.eval_tests;
+
+import std.testing;
+import calc.eval;
+
+#[test]
+fn test_add() -> () effects { panic } {
+    assert_eq(eval.eval(Add, 2, 3), 5);
+}
+",
+    ),
+    (
+        "rules.json",
+        "{ \"profile\": \"tests\", \"permissions\": { \"fs\": true, \"net\": false, \"proc\": false, \"time\": true } }\n",
+    ),
+];
+
+const EVAL: &str = "src/eval.aic";
+const EVAL_TESTS: &str = "tests/eval_tests.aic";
+
+/// Gives `Mul` its arm.
+fn repair(shop: &Shop) {
+    shop.edit(EVAL, "        _ => 0,\n", "        Mul => a * b,\n");
+}
+
+fn add_test(shop: &Shop, name: &str, body: &str) {
+    let test = format!("\n#[test]\nfn {name}() -> () effects {{ panic }} {{\n    {body}\n}}\n");
+    shop.append(EVAL_TESTS, &test);
+}
+
+/// The lines about the tests that show the defect.
+fn regression_lines(report: &Value) -> Vec<String> {
+    let mut lines = lines_of(report);
+    lines.retain(|line| line.contains("regression_tests "));
+    lines
+}
+
+/// Changes, and what `--bug-fix` says about their tests.
+const FIXES: [Change; 16] = [
+    (
+        "a test that finds the missing case",
+        |shop| {
+            repair(shop);
+            add_test(shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 3), 6);");
+        },
+        &["note regression_tests fails_on_base test_mul"],
+    ),
+    (
+        "a test that does not find it",
+        |shop| {
+            repair(shop);
+            add_test(shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 0), 0);");
+        },
+        &[
+            "regression_tests no_regression_test",
+            "regression_tests passes_on_base test_mul",
+        ],
+    ),
+    (
+        "one test of each kind",
+        |shop| {
+            repair(shop);
+            add_test(shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 3), 6);");
+            add_test(shop, "test_zero", "assert_eq(eval.eval(Mul, 2, 0), 0);");
+        },
+        &[
+            "regression_tests passes_on_base test_zero",
+            "note regression_tests fails_on_base test_mul",
+        ],
+    ),
+    (
+        "no test, and another one has a new name",
+        |shop| {
+            repair(shop);
+            shop.edit(EVAL_TESTS, "fn test_add", "fn test_addition");
+        },
+        &["regression_tests no_regression_test"],
+    ),
+    (
+        "a property with a helper that is new",
+        |shop| {
+            repair(shop);
+            shop.append(
+                EVAL_TESTS,
+                "
+fn assert_mul(a: Int, b: Int) -> () effects { panic } {
+    assert_eq(eval.eval(Mul, a, b), a * b);
+}
+
+#[property(iterations = 20)]
+fn prop_mul(a: Int8, b: Int8) -> () effects { panic } {
+    assert_mul(a as Int, b as Int);
+}
+",
+            );
+        },
+        &["note regression_tests fails_on_base prop_mul"],
+    ),
+    (
+        "the repair and the test in one file",
+        |shop| {
+            repair(shop);
+            shop.edit(
+                EVAL,
+                "module calc.eval;\n",
+                "module calc.eval;\n\nimport std.testing;\n",
+            );
+            shop.append(
+                EVAL,
+                "
+const WANT: Int = 6;
+
+fn same(got: Int) -> () effects { panic } {
+    assert_eq(got, WANT);
+}
+
+#[test]
+fn test_mul() -> () effects { panic } {
+    same(eval(Mul, 2, 3));
+}
+",
+            );
+        },
+        &["note regression_tests fails_on_base test_mul"],
+    ),
+    (
+        "the test in a new file, with a helper in another one",
+        |shop| {
+            repair(shop);
+            shop.write(
+                "tests/mul_tests.aic",
+                "module calc.mul_tests;
+
+import calc.eval;
+import calc.checks;
+
+#[test]
+fn test_mul() -> () effects { panic } {
+    checks.is_six(eval.eval(Mul, 2, 3));
+}
+",
+            );
+            shop.write(
+                "tests/checks.aic",
+                "module calc.checks;
+
+import std.testing;
+
+pub fn is_six(got: Int) -> () effects { panic } {
+    assert_eq(got, 6);
+}
+",
+            );
+        },
+        &["note regression_tests fails_on_base test_mul"],
+    ),
+    (
+        "a test that still fails",
+        |shop| {
+            add_test(shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 3), 6);");
+        },
+        &[
+            "regression_tests no_regression_test",
+            "regression_tests fails_on_candidate test_mul",
+        ],
+    ),
+    (
+        "the defect is a panic",
+        |shop| {
+            shop.edit(
+                EVAL,
+                "    sum / count\n",
+                "    if count == 0 { 0 } else { sum / count }\n",
+            );
+            add_test(shop, "test_average", "assert_eq(eval.average(6, 0), 0);");
+        },
+        &["unknown regression_tests panics_on_base test_average"],
+    ),
+    (
+        "the test panics itself, and not in an assertion",
+        |shop| {
+            repair(shop);
+            add_test(shop, "test_mul", "assert_eq(6 / eval.eval(Mul, 2, 3), 1);");
+        },
+        &["unknown regression_tests panics_on_base test_mul"],
+    ),
+    (
+        "a test that returns an error",
+        |shop| {
+            repair(shop);
+            shop.append(
+                EVAL_TESTS,
+                "
+#[test]
+fn test_mul() -> Result[Int, String] {
+    if eval.eval(Mul, 2, 3) == 6 { Ok(6) } else { Err(\"not six\") }
+}
+",
+            );
+        },
+        &["unknown regression_tests error_on_base test_mul"],
+    ),
+    (
+        "a new function next to a test that finds the defect",
+        |shop| {
+            repair(shop);
+            shop.write(
+                "src/power.aic",
+                "module calc.power;\n\npub fn squared(a: Int) -> Int {\n    a * a\n}\n",
+            );
+            shop.append(
+                EVAL,
+                "\npub fn product(a: Int, b: Int) -> Int {\n    eval(Mul, a, b)\n}\n",
+            );
+            shop.edit(
+                EVAL_TESTS,
+                "import calc.eval;",
+                "import calc.eval;\nimport calc.power;",
+            );
+            add_test(shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 3), 6);");
+            add_test(shop, "test_product", "assert_eq(eval.product(2, 3), 6);");
+            add_test(shop, "test_squared", "assert_eq(power.squared(3), 9);");
+        },
+        &[
+            "unknown regression_tests new_api test_product",
+            "unknown regression_tests new_api test_squared",
+            "note regression_tests fails_on_base test_mul",
+        ],
+    ),
+    (
+        "a function with one more parameter",
+        |shop| {
+            shop.edit(
+                EVAL,
+                "pub fn average(sum: Int, count: Int) -> Int {\n    sum / count\n",
+                "pub fn average(sum: Int, count: Int, rest: Int) -> Int {\n    if count == 0 { rest } else { sum / count }\n",
+            );
+            add_test(shop, "test_average", "assert_eq(eval.average(6, 0, 1), 1);");
+        },
+        &["unknown regression_tests does_not_compile test_average"],
+    ),
+    (
+        "a helper that is code of the program in the base",
+        |shop| {
+            repair(shop);
+            shop.edit(EVAL, "const STEPS: Int = 4;", "const STEPS: Int = 6;");
+            shop.edit(EVAL, "    STEPS\n", "    4\n");
+            shop.append(EVAL, "\n#[test]\nfn test_mul() -> () effects { panic } {\n    assert_eq(eval(Mul, 2, 3), STEPS);\n}\n");
+        },
+        &["unknown regression_tests not_separable test_mul"],
+    ),
+    (
+        "a program that is a test as a whole",
+        |shop| {
+            repair(shop);
+            shop.write("tests/run-pass/mul.aic", "// expect: 6\nimport std.io;\n\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(6);\n    0\n}\n");
+        },
+        &["unknown regression_tests unsupported tests/run-pass/mul.aic"],
+    ),
+    (
+        "a test that has to panic",
+        |shop| {
+            shop.edit(
+                EVAL,
+                "    sum / count\n",
+                "    if sum < 0 { sum / (count - count) } else { sum / count }\n",
+            );
+            shop.append(EVAL_TESTS, "\n#[test]\n#[should_panic]\nfn test_debt() -> () effects { panic } {\n    let _ = eval.average(0 - 6, 2);\n}\n");
+        },
+        &["note regression_tests fails_on_base test_debt"],
+    ),
+];
+
+#[test]
+fn a_bug_fix_needs_a_test_that_fails_on_the_base() {
+    let mut wrong = String::new();
+    let shop = Shop::of(&CALCULATOR);
+    for (name, change, expected) in FIXES {
+        change(&shop);
+        let before = shop.snapshot();
+        let (code, report) = shop.report(&["--bug-fix"]);
+        assert_eq!(code, decision(&report), "{name}");
+        assert_eq!(shop.snapshot(), before, "{name}: the checkout changed");
+        let found = regression_lines(&report);
+        let check = items(&report, "checks").iter();
+        let status = { check }.find(|it| it["check"] == "regression_tests");
+        let status = &status.expect("the check")["status"];
+        let expected_status = match () {
+            () if expected.iter().any(|it| it.starts_with("unknown")) => "unknown",
+            () if expected.iter().any(|it| it.starts_with("regression")) => "findings",
+            () => "passed",
+        };
+        if found != *expected || status != expected_status {
+            wrong += &format!("{name}: {status}\n{found:#?}\n{:#}\n", report["unknown"]);
+        }
+        shop.git(&["checkout", "--quiet", "."]);
+        shop.git(&["clean", "--quiet", "-fd"]);
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// No program imports the module `calc.area`, so the new file looks like one of the tests.
+#[test]
+fn code_that_moves_to_the_tests_is_not_put_into_the_base() {
+    let area = "module calc.area;\n\npub fn area(a: Int, b: Int) -> Int {\n    a + b\n}\n";
+    let mut files = CALCULATOR.to_vec();
+    files.push(("src/area.aic", area));
+    let shop = Shop::of(&files);
+    shop.remove("src/area.aic");
+    shop.write("tests/area.aic", &area.replace("a + b", "a * b"));
+    shop.write(
+        "tests/area_tests.aic",
+        "module calc.area_tests;
+
+import std.testing;
+import calc.area;
+
+#[test]
+fn test_area() -> () effects { panic } {
+    assert_eq(area.area(2, 3), 6);
+}
+",
+    );
+    let (_, report) = shop.report(&["--bug-fix"]);
+    let lines = regression_lines(&report);
+    assert_eq!(lines, ["note regression_tests fails_on_base test_area"]);
+    let files = report["regression"]["put_in_base"]
+        .as_array()
+        .expect("files");
+    let files: Vec<_> = files.iter().map(|it| &it["file"]).collect();
+    assert_eq!(files, ["tests/area_tests.aic"], "{report:#}");
+}
+
+#[test]
+fn only_a_bug_fix_needs_such_a_test() {
+    let shop = Shop::of(&CALCULATOR);
+    repair(&shop);
+    add_test(&shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 0), 0);");
+    let (_, report) = shop.report(&[]);
+    assert_eq!(regression_lines(&report), Vec::<String>::new());
+    let mut checks = items(&report, "checks").iter();
+    let check = checks.find(|it| it["check"] == "regression_tests");
+    assert_eq!(check.expect("the check")["status"], "not_requested");
+    assert_eq!(report["regression"]["tests"], json!([]));
+}
+
+#[test]
+fn the_report_of_a_bug_fix_is_enough_to_run_it_again() {
+    let shop = Shop::of(&CALCULATOR);
+    repair(&shop);
+    shop.append(
+        EVAL_TESTS,
+        "\n#[property]\nfn prop_mul(a: Int16) -> () effects { panic } {\n    assert_eq(eval.eval(Mul, a as Int, 2), (a as Int) * 2);\n}\n",
+    );
+    shop.commit("repair");
+    let options = [
+        "--bug-fix",
+        "--head",
+        "HEAD",
+        "--seed",
+        "7",
+        "--timeout",
+        "30",
+    ];
+    let (_, report) = shop.report(&options);
+    let test = &report["regression"]["tests"][0];
+    assert_eq!(
+        *test,
+        json!({
+            "kind": "property", "file": EVAL_TESTS, "name": "prop_mul",
+            "reason": "fails_on_base", "shows_defect": true,
+            "base": ["assertion_failed", "assertion_failed"], "candidate": ["passed", "passed"],
+        })
+    );
+    let put_in = json!([{ "file": EVAL_TESTS, "base_file": EVAL_TESTS, "items": [] }]);
+    assert_eq!(report["regression"]["put_in_base"], put_in);
+
+    // Another clone, and only what the report says.
+    let other = tempdir().expect("tempdir");
+    let folder = other.path().join("clone");
+    let from = shop.root().to_str().expect("a path");
+    shop.git(&["clone", "--quiet", from, folder.to_str().expect("a path")]);
+    let text = |value: &Value| value.as_str().map_or(value.to_string(), str::to_string);
+    let used = &report["options"];
+    assert_eq!(used["bug_fix"], true);
+    let mut command = Command::new(support::aic());
+    command
+        .current_dir(&folder)
+        .args(["review", "--json", "--bug-fix"]);
+    command.args(["--base", &text(&report["base"]["commit"])]);
+    command.args(["--head", &text(&report["candidate"]["commit"])]);
+    for option in ["seed", "timeout"] {
+        command.args([format!("--{option}"), text(&used[option])]);
+    }
+    let (_, again) = report_of(command);
+    for part in [
+        "base",
+        "candidate",
+        "findings",
+        "unknown",
+        "notes",
+        "regression",
+        "tests",
+    ] {
+        assert_eq!(again[part], report[part], "{part}");
+    }
+}
+
+/// The base does not compile, and the new test has nothing to do with it.
+#[test]
+fn an_error_of_the_base_is_no_evidence() {
+    let shop = Shop::of(&CALCULATOR);
+    shop.edit(EVAL, "    STEPS\n", "    STEP\n");
+    shop.commit("broken");
+    shop.git(&["branch", "--force", "base"]);
+    repair(&shop);
+    shop.edit(EVAL, "    STEP\n", "    STEPS\n");
+    add_test(&shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 3), 6);");
+    let (code, report) = shop.report(&["--bug-fix"]);
+    assert_eq!((code, decision(&report)), (3, 3));
+    let expected = ["unknown regression_tests does_not_compile test_mul"];
+    assert_eq!(regression_lines(&report), expected, "{report:#}");
+}
+
+#[test]
+fn a_test_without_an_end_is_no_evidence() {
+    let shop = Shop::of(&CALCULATOR);
+    shop.edit(EVAL, "left - left / 2", "left / 2");
+    add_test(&shop, "test_halvings", "assert_eq(eval.halvings(4), 3);");
+    let options = ["--bug-fix", "--timeout", "3"];
+    let (code, report) = shop.report(&options);
+    assert_eq!((code, decision(&report)), (3, 3));
+    let expected = ["unknown regression_tests timeout_on_base test_halvings"];
+    assert_eq!(regression_lines(&report), expected);
+    assert_eq!(report["regression"]["tests"][0]["base"], json!(["timeout"]));
+
+    shop.edit(EVAL, "left / 2", "left - left / 2");
+    let (code, report) = shop.report(&options);
+    assert_eq!((code, decision(&report)), (3, 3));
+    let expected = ["unknown regression_tests timeout test_halvings"];
+    assert_eq!(regression_lines(&report), expected);
+}
+
+/// The base decides what a test may do, and also when the test runs there.
+#[test]
+fn a_flaky_test_and_other_rules_are_no_evidence() {
+    let shop = Shop::of(&CALCULATOR);
+    let outside = tempdir().expect("tempdir");
+    let mark = outside.path().join("mark");
+    let mark = mark.to_str().expect("a path");
+    repair(&shop);
+    // It passes in each second run.
+    shop.edit(
+        EVAL_TESTS,
+        "import std.testing;",
+        "import std.testing;\nimport std.fs;",
+    );
+    shop.append(
+        EVAL_TESTS,
+        &format!(
+            "
+#[test]
+fn test_mark() -> () effects {{ fs, panic }} capabilities {{ fs }} {{
+    if fs.exists(\"{mark}\") {{
+        let _ = fs.delete(\"{mark}\");
+        fail(\"a mark\");
+    }} else {{
+        let _ = fs.write_text(\"{mark}\", \"x\");
+    }};
+}}
+"
+        ),
+    );
+    let options = ["--bug-fix", "--sandbox-config", "rules.json"];
+    let (code, report) = shop.report(&options);
+    assert_eq!((code, decision(&report)), (3, 3));
+    let expected = ["unknown regression_tests flaky test_mark"];
+    assert_eq!(regression_lines(&report), expected, "{report:#}");
+
+    // The change allows itself more than the base does.
+    shop.git(&["checkout", "--quiet", "."]);
+    shop.edit("rules.json", "\"fs\": true", "\"fs\": false");
+    shop.commit("no files");
+    shop.git(&["branch", "--force", "base"]);
+    shop.edit("rules.json", "\"fs\": false", "\"fs\": true");
+    shop.edit(
+        EVAL_TESTS,
+        "import std.testing;",
+        "import std.testing;\nimport std.fs;",
+    );
+    shop.append(EVAL_TESTS, "\n#[test]\nfn test_files() -> () effects { fs, panic } capabilities { fs } {\n    assert(fs.exists(\"/\"));\n}\n");
+    let (code, report) = shop.report(&options);
+    assert_eq!((code, decision(&report)), (1, 1));
+    assert_eq!(report["rules"]["policy"]["permissions"]["fs"], false);
+    let expected = [
+        "regression_tests no_regression_test",
+        "regression_tests fails_on_candidate test_files",
+    ];
+    assert_eq!(regression_lines(&report), expected);
+}
+
+#[test]
+fn a_person_can_say_that_a_panic_is_the_defect() {
+    let shop = Shop::of(&CALCULATOR);
+    shop.edit(
+        EVAL,
+        "    sum / count\n",
+        "    if count == 0 { 0 } else { sum / count }\n",
+    );
+    add_test(&shop, "test_average", "assert_eq(eval.average(6, 0), 0);");
+    let (code, report) = shop.report(&["--bug-fix"]);
+    assert_eq!((code, decision(&report)), (3, 3));
+    let item = &items(&report, "unknown")[0];
+    assert_eq!(item["reason"], "panics_on_base");
+    assert_eq!(item["can_be_accepted"], true);
+    let old = item["old"].as_str().expect("the panic");
+    assert!(old.contains("division_by_zero"), "{old}");
+    let id = item["id"].as_str().expect("an id");
+    let (_, text, _) = shop.run(&["--bug-fix"]);
+    assert!(text.contains(&format!("    id: {id}\n")), "{text}");
+
+    let accept = [
+        "--bug-fix",
+        "--accept",
+        id,
+        "--reason",
+        "issue 12 is this panic",
+    ];
+    let (code, report) = shop.report(&accept);
+    assert_eq!((code, decision(&report)), (0, 0), "{report:#}");
+    assert_eq!(report["unknown"][0]["accepted"], "issue 12 is this panic");
+    assert_eq!(report["regression"]["tests"][0]["shows_defect"], true);
+    assert_eq!(report["summary"]["accepted"], 1);
+    assert_eq!(report["summary"]["unknown"], 0);
+
+    // One more change, and nobody has accepted it.
+    shop.append(EVAL, "\npub fn zero() -> Int {\n    0\n}\n");
+    let (code, report) = shop.report(&accept);
+    assert_eq!((code, decision(&report)), (3, 3));
+    let lines = lines_of(&report);
+    for line in [
+        "unknown regression_tests panics_on_base test_average",
+        "unknown exceptions stale_exception",
+    ] {
+        assert!(lines.contains(&line.to_string()), "{lines:#?}");
+    }
+    assert_eq!(report["regression"]["tests"][0]["shows_defect"], false);
+}
+
+/// Only a result of the base can be the defect.
+#[test]
+fn nobody_accepts_a_test_without_a_result() {
+    let shop = Shop::of(&CALCULATOR);
+    add_test(&shop, "test_halvings", "assert_eq(eval.halvings(4), 3);");
+    let options = ["--bug-fix", "--timeout", "2"];
+    let (_, report) = shop.report(&options);
+    let mut unknown = items(&report, "unknown").iter();
+    let item = unknown.find(|it| it["check"] == "regression_tests");
+    let item = item.expect("an item");
+    assert_eq!(item["reason"], "timeout");
+    assert_eq!(item["can_be_accepted"], Value::Null);
+    let id = item["id"].as_str().expect("an id");
+    let accept = [&options[..], &["--accept", id, "--reason", "slow"]].concat();
+    let (code, report) = shop.report(&accept);
+    assert_eq!((code, decision(&report)), (3, 3));
+    assert_eq!(report["exceptions"][0]["is_used"], false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bug_fix_review_that_is_stopped_leaves_nothing() {
+    let shop = Shop::of(&CALCULATOR);
+    add_test(&shop, "test_halvings", "assert_eq(eval.halvings(4), 3);");
+    repair(&shop);
+    add_test(&shop, "test_mul", "assert_eq(eval.eval(Mul, 2, 3), 6);");
+    shop.edit(EVAL, "left - left / 2", "left / 2");
+    let before = shop.snapshot();
+    let temp = tempdir().expect("tempdir");
+    let mut command = shop.command(&["--json", "--bug-fix"]);
+    command
+        .env("TMPDIR", temp.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().expect("start aic");
+    // The base has the new tests now, and one of them does not end there.
+    wait_until("the base gets no test", || {
+        folders_of_review(temp.path()).iter().any(|folder| {
+            let copy = std::fs::read_to_string(folder.join("base_with_tests").join(EVAL_TESTS));
+            copy.is_ok_and(|copy| copy.contains("test_halvings"))
+        })
+    });
+    child.kill().expect("stop aic");
+    child.wait().expect("wait for aic");
+    wait_until("the copies stay", || {
+        folders_of_review(temp.path()).is_empty()
+    });
+    assert_eq!(shop.snapshot(), before);
 }
 
 #[test]

@@ -704,6 +704,7 @@ aic verify-intrinsics       # Verify intrinsic bindings
 aic diff --semantic <old> <new> # Semantic API/change diff in JSON
 aic diff --behavior <old> <new> # Which functions return something else, with the arguments
 aic review --base <commit>  # What a change does to contracts, tests and callers, with a verdict
+aic review --base <commit> --bug-fix  # Also: does a new test fail on the base?
 aic contract --json         # Emit CLI contract for tool negotiation
 aic run <file> --sandbox <none|ci|strict>  # Sandboxed execution
 aic check <file> --sarif    # SARIF diagnostics export

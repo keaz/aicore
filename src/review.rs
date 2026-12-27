@@ -9,6 +9,7 @@
 //! - [`api`] reads the changes that `aic diff --semantic` finds,
 //! - [`assertions`] compares the text of the tests,
 //! - [`rules`] says what the tests may do, and runs them,
+//! - [`regression`] runs the new tests on the base too,
 //! - [`evidence`] reads the reports of other tools.
 //!
 //! A check that was requested and has no answer makes the review incomplete. So a tool that
@@ -33,11 +34,13 @@ mod assertions;
 mod evidence;
 mod pairs;
 mod programs;
+mod regression;
 mod rules;
 mod version;
 
 pub use self::evidence::{EvidenceEntry, EvidenceStatus};
 pub use self::programs::{Clause, ClauseEvidence, Comparison};
+pub use self::regression::{PutIn, Regression, RegressionTest};
 pub use self::rules::{is_path_in_project, Rules, TestResult};
 
 /// The version of `docs/agent-tooling/schemas/review.schema.json`.
@@ -65,6 +68,8 @@ pub struct Options {
     #[serde(skip)]
     pub evidence: Vec<PathBuf>,
     pub require_evidence: Vec<String>,
+    /// Whether a new test has to fail on the base.
+    pub bug_fix: bool,
     /// The findings that a person accepts, with the reasons.
     #[serde(skip)]
     pub accept: Vec<(String, String)>,
@@ -98,6 +103,8 @@ pub enum Check {
     WeakChecks,
     /// The run of the tests.
     Tests,
+    /// The new tests, which fail on the base when they show the defect.
+    RegressionTests,
     OpenPlaces,
     Behavior,
     Solver,
@@ -105,7 +112,7 @@ pub enum Check {
     Exceptions,
 }
 
-const CHECKS: [Check; 15] = [
+const CHECKS: [Check; 16] = [
     Check::Sources,
     Check::Compile,
     Check::Contracts,
@@ -116,6 +123,7 @@ const CHECKS: [Check; 15] = [
     Check::Assertions,
     Check::WeakChecks,
     Check::Tests,
+    Check::RegressionTests,
     Check::OpenPlaces,
     Check::Behavior,
     Check::Solver,
@@ -152,6 +160,9 @@ pub struct Item {
     pub reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certainty: Option<Certainty>,
+    /// The item has no answer, and a person can give one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_be_accepted: bool,
     /// Why a person accepted it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accepted: Option<String>,
@@ -182,6 +193,7 @@ impl Item {
             check,
             reason,
             certainty: None,
+            can_be_accepted: false,
             accepted: None,
             module: String::new(),
             item: String::new(),
@@ -307,6 +319,8 @@ pub struct Report {
     pub changes: Vec<SemanticChange>,
     pub rules: Rules,
     pub tests: Vec<TestResult>,
+    /// The new tests on both sides, for `--bug-fix`.
+    pub regression: Regression,
     pub evidence: Vec<EvidenceEntry>,
 }
 
@@ -336,13 +350,27 @@ impl Found {
     /// Adds a finding. The answer says whether a person accepted it.
     fn finding(&mut self, mut item: Item, certainty: Certainty) -> bool {
         item.certainty = Some(certainty);
-        self.name(&mut item);
+        let is_accepted = self.decide(&mut item);
+        self.findings.push(item);
+        is_accepted
+    }
+
+    /// Adds something without an answer that a person can give. The result says whether a
+    /// person did.
+    fn open(&mut self, mut item: Item) -> bool {
+        item.can_be_accepted = true;
+        let is_accepted = self.decide(&mut item);
+        self.unknown.push(item);
+        is_accepted
+    }
+
+    fn decide(&mut self, item: &mut Item) -> bool {
+        self.name(item);
         item.accepted = self.accept.get(&item.id).cloned();
         let is_accepted = item.accepted.is_some();
         if is_accepted {
             self.used.insert(item.id.clone());
         }
-        self.findings.push(item);
         is_accepted
     }
 
@@ -399,6 +427,7 @@ pub fn review(options: Options) -> anyhow::Result<Report> {
         changes: Vec::new(),
         rules: Rules::default(),
         tests: Vec::new(),
+        regression: Regression::default(),
         evidence: Vec::new(),
     };
     let mut found = Found {
@@ -501,7 +530,21 @@ fn compare(report: &mut Report, found: &mut Found, work: &Path) -> Result<(), Mi
     report.clauses = programs.clauses;
     report.comparisons = programs.comparisons;
     assertions::check(&old, &new, &pairs, found);
-    (report.rules, report.tests) = rules::check(&old, &new, &pairs, &options, found);
+    let settings;
+    (report.rules, report.tests, settings) = rules::check(&old, &new, &pairs, &options, found);
+    if options.bug_fix {
+        let one_more = || {
+            let folder = "base_with_tests";
+            let files = checkout.write_commit(&base, &work.join(folder))?;
+            Version::new(work.join(folder), project, files)
+        };
+        let sides = regression::Sides {
+            old: &old,
+            new: &new,
+            pairs: &pairs,
+        };
+        report.regression = regression::check(&sides, one_more, settings.as_ref(), &options, found);
+    }
     let sides = [&report.base.checksum, &report.candidate.checksum];
     let sides = sides.map(|it| it.clone().unwrap_or_default());
     report.evidence = evidence::check(&options, &sides, found);
@@ -557,8 +600,8 @@ fn finish(report: &mut Report, mut found: Found) {
         let is_used = found.used.contains(id);
         if !is_used {
             let message = format!(
-                "no finding of this review has the id `{id}`; a finding gets another id when one \
-                 of the two versions changes"
+                "nothing in this review that a person can accept has the id `{id}`; an item gets \
+                 another id when one of the two versions changes"
             );
             found.unknown(Item::new(Check::Exceptions, "stale_exception", message));
         }
@@ -573,6 +616,7 @@ fn finish(report: &mut Report, mut found: Found) {
         Check::Solver => options.solver,
         Check::Evidence => !options.evidence.is_empty() || !options.require_evidence.is_empty(),
         Check::Exceptions => !options.accept.is_empty(),
+        Check::RegressionTests => options.bug_fix,
         _ => true,
     };
     let is_compared = report.candidate.checksum.is_some() && report.base.checksum.is_some();
@@ -582,7 +626,7 @@ fn finish(report: &mut Report, mut found: Found) {
             items.filter(|it| is_counted(it)).count()
         };
         let findings = count(&found.findings, |it| it.accepted.is_none());
-        let unknown = count(&found.unknown, |_| true);
+        let unknown = count(&found.unknown, |it| it.accepted.is_none());
         report.checks.push(CheckReport {
             check,
             status: match () {
@@ -592,18 +636,18 @@ fn finish(report: &mut Report, mut found: Found) {
                 () => Status::Passed,
             },
             findings,
-            accepted: count(&found.findings, |it| it.accepted.is_some()),
+            accepted: count(&found.findings, |it| it.accepted.is_some())
+                + count(&found.unknown, |it| it.accepted.is_some()),
             notes: count(&found.notes, |_| true),
             unknown,
         });
     }
-    let accepted = found.findings.iter().filter(|it| it.accepted.is_some());
-    let accepted = accepted.count();
+    let sum = |number: fn(&CheckReport) -> usize| report.checks.iter().map(number).sum();
     report.summary = Summary {
-        findings: found.findings.len() - accepted,
-        accepted,
-        notes: found.notes.len(),
-        unknown: found.unknown.len(),
+        findings: sum(|it| it.findings),
+        accepted: sum(|it| it.accepted),
+        notes: sum(|it| it.notes),
+        unknown: sum(|it| it.unknown),
     };
     let has = |status| report.checks.iter().any(|it| it.status == status);
     report.verdict = match () {
@@ -676,13 +720,17 @@ pub fn render(report: &Report) -> String {
             for (side, value) in [("old", &item.old), ("new", &item.new)] {
                 if let Some(value) = value {
                     let text = value.as_str().map_or(value.to_string(), str::to_string);
-                    let text = text.trim_end().replace('\n', "\n      ");
+                    let lines = text.lines().map(str::trim_end);
+                    let lines: Vec<_> = lines.filter(|it| !it.is_empty()).collect();
+                    let text = lines.join("\n      ");
                     line(format!("    {side}: {text}"));
                 }
             }
             match &item.accepted {
                 Some(reason) => line(format!("    accepted: {reason}")),
-                None if title == "findings" => line(format!("    id: {}", item.id)),
+                None if item.certainty.is_some() || item.can_be_accepted => {
+                    line(format!("    id: {}", item.id));
+                }
                 None => {}
             }
         }

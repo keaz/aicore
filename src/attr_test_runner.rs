@@ -72,6 +72,7 @@ pub fn run_attribute_tests_with_settings(
         let source = fs::read_to_string(&file)?;
         discovered.extend(discover_attribute_tests(&source, &file));
     }
+    discovered.retain(|case| settings.is_wanted(&case.file, &case.name));
 
     if let Some(raw_filter) = filter {
         let needle = raw_filter.trim().to_ascii_lowercase();

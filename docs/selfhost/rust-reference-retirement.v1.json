@@ -427,6 +427,8 @@
         "src/review/evidence.rs",
         "src/review/pairs.rs",
         "src/review/programs.rs",
+        "src/review/regression.rs",
+        "src/review/regression/parts.rs",
         "src/review/rules.rs",
         "src/review/version.rs",
         "src/sarif.rs",

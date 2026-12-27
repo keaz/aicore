@@ -87,6 +87,8 @@ pub struct RunSettings {
     pub opt_level: OptimizationLevel,
     /// What the programs may do. `None` for the rules of `aic test`.
     pub sandbox: Option<TestSandbox>,
+    /// The files and the names of the tests to run. `None` for all of them.
+    pub only: Option<Arc<BTreeSet<(PathBuf, String)>>>,
     /// The clauses and tests that say nothing, in the files of the tests.
     pub warnings: Arc<Mutex<Vec<Diagnostic>>>,
 }
@@ -100,8 +102,14 @@ impl RunSettings {
             jobs: default_jobs(),
             opt_level: OptimizationLevel::Debug,
             sandbox: None,
+            only: None,
             warnings: Arc::default(),
         }
+    }
+
+    pub(crate) fn is_wanted(&self, file: &Path, name: &str) -> bool {
+        let only = self.only.as_ref();
+        only.is_none_or(|it| it.contains(&(file.to_path_buf(), name.to_string())))
     }
 
     pub(crate) fn add_warnings(&self, found: Vec<Diagnostic>) {

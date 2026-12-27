@@ -202,7 +202,7 @@ pub(super) fn tokens(text: &str) -> String {
 }
 
 impl Source {
-    fn new(path: &str, text: String) -> Self {
+    pub(super) fn new(path: &str, text: String) -> Self {
         let (program, errors) = parser::parse(&text, path);
         let has_errors = errors.iter().any(|it| it.is_error());
         let program = program.filter(|_| !has_errors);

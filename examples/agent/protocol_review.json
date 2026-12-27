@@ -6,13 +6,13 @@
   "project": ".",
   "base": {
     "kind": "commit",
-    "commit": "cf4c2cb61c1d04ea140e9f92d1714328c379eae6",
+    "commit": "3fcf653984afb6273c06214329edd07e964bb7fc",
     "checksum": "sha256:b79bd739cbe23fb6b50d5074b1df05999341036d5de59aa1df48540316fac555",
     "files": 4
   },
   "candidate": {
     "kind": "working_tree",
-    "commit": "cf4c2cb61c1d04ea140e9f92d1714328c379eae6",
+    "commit": "3fcf653984afb6273c06214329edd07e964bb7fc",
     "checksum": "sha256:01fe61be87a5c14809854363822f935a597b7c63197605fad4b7338207972db0",
     "files": 4,
     "has_uncommitted_changes": true
@@ -26,7 +26,8 @@
     "seed": 0,
     "max_steps": 20000,
     "sandbox_config": null,
-    "require_evidence": []
+    "require_evidence": [],
+    "bug_fix": false
   },
   "changed_files": {
     "added": [],
@@ -118,6 +119,14 @@
     {
       "check": "tests",
       "status": "passed",
+      "findings": 0,
+      "accepted": 0,
+      "notes": 0,
+      "unknown": 0
+    },
+    {
+      "check": "regression_tests",
+      "status": "not_requested",
       "findings": 0,
       "accepted": 0,
       "notes": 0,
@@ -372,5 +381,10 @@
       "result": "passed"
     }
   ],
+  "regression": {
+    "runs": 0,
+    "put_in_base": [],
+    "tests": []
+  },
   "evidence": []
 }
