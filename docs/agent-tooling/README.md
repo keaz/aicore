@@ -25,6 +25,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)
 - Report of `aic check --report-ownership`: [ownership-report.schema.json](schemas/ownership-report.schema.json), see [The Ownership Report](ownership-report.md)
 - Report of `aic check --show-checks`: [checks-report.schema.json](schemas/checks-report.schema.json), see [the places that can stop a program](../reference/contracts.md#the-places-that-can-stop-a-program)
+- Report of `aic check --trust`: [trust-report.schema.json](schemas/trust-report.schema.json), see [what a program believes](../reference/contracts.md#what-a-program-believes-without-a-proof)
 - Comparison of `aic diff --ownership`: [ownership-diff.schema.json](schemas/ownership-diff.schema.json), see [Compare two ownership reports](commands/aic-diff.md#compare-two-ownership-reports)
 - Comparison of `aic diff --behavior`: [behavior-diff.schema.json](schemas/behavior-diff.schema.json), see [Compare the results of functions](commands/aic-diff.md#compare-the-results-of-functions)
 - Report of `aic review`: [review.schema.json](schemas/review.schema.json), see [the guide](commands/aic-review.md)

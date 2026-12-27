@@ -56,6 +56,7 @@ These are the command outputs automation should parse directly:
 | `aic check --show-panics --json` | Check result JSON with `panics[]`: which functions without effects stop, for which arguments, and which functions did not run |
 | `aic check --report-ownership --json` | What each function can cost (`possible`) and what the compiler does not know (`unknown`); add `--function <name>` for the places and the calls, see [The Ownership Report](ownership-report.md) |
 | `aic check --show-checks --json` | The places that can stop the program, with the condition that the compiler does not prove (`missing`) and what it knows (`known`), see [the reference](../reference/contracts.md#the-places-that-can-stop-a-program) |
+| `aic check --trust --json` | What a review has to look at by hand: C functions with their uses, `unsafe` code, accepted places with their reasons, checks without a proof, and packages that are not strict, see [the reference](../reference/contracts.md#what-a-program-believes-without-a-proof) |
 | `aic check --show-holes` | Typed-hole JSON (`holes[]` with line/inferred/context) |
 | `aic validate-call` | Fast-path callable conformance JSON (`resolved`, `suggestions`, `diagnostics`) |
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `modules`: where the type can be written, `diagnostics`) |

@@ -94,6 +94,7 @@ use aicore::test_jobs::default_jobs;
 use aicore::test_program::{RunSettings, DEFAULT_TIMEOUT};
 use aicore::testgen;
 use aicore::toolchain::install_std;
+use aicore::trust;
 use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
@@ -179,6 +180,11 @@ enum Command {
             conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership", "show_panics"]
         )]
         show_checks: Option<ChecksForm>,
+        /// Report what the program believes without a proof: C functions, `unsafe` code,
+        /// accepted places, checks at run time, packages that are not strict, and how many
+        /// functions of the runtime it reaches
+        #[arg(long, conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership", "show_panics", "show_checks"])]
+        trust: bool,
         /// Ask the program z3 about contracts and operations, and show arguments that break them
         #[arg(long)]
         solver: bool,
@@ -1744,6 +1750,7 @@ fn run_cli() -> anyhow::Result<i32> {
             function,
             profile,
             show_checks,
+            trust,
             solver,
             offline,
             warn_unused,
@@ -1774,6 +1781,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 report_shares,
                 report_ownership: request.as_ref(),
                 show_checks: show_checks.map(|_| root.as_path()),
+                trust: trust.then_some(root.as_path()),
                 solver,
             };
             let CheckData {
@@ -1782,9 +1790,26 @@ fn run_cli() -> anyhow::Result<i32> {
                 shares,
                 costs,
                 checks,
+                trusts,
                 trials,
             } = collect_check_data(&input, options)?;
             let has_any_errors = has_errors(&diagnostics);
+            if trust {
+                let programs = (!has_any_errors).then_some(trusts);
+                let diagnostics = diagnostics_to_show(diagnostics, max_errors);
+                let report = trust::Report::new(programs, diagnostics, &root);
+                if json {
+                    println!("{}", report.to_json()?);
+                } else {
+                    print!("{}", diagnostics_pretty(&report.diagnostics));
+                    print!("{}", trust::render(&report));
+                }
+                return Ok(if report.ok {
+                    EXIT_OK
+                } else {
+                    EXIT_DIAGNOSTIC_ERROR
+                });
+            }
             if let Some(form) = show_checks {
                 let form = match form {
                     ChecksForm::Open => checks::Form::Open,
@@ -5634,7 +5659,17 @@ struct CheckOptions<'a> {
     report_ownership: Option<&'a ownership_report::Request<'a>>,
     /// The folder of the program, for the names of the files.
     show_checks: Option<&'a Path>,
+    /// The same, for the report of what the program believes.
+    trust: Option<&'a Path>,
     solver: bool,
+}
+
+impl CheckOptions<'_> {
+    /// A report has the places that a strict package refuses. As errors, they would leave the
+    /// report empty.
+    fn is_report(&self) -> bool {
+        self.show_checks.is_some() || self.report_ownership.is_some() || self.trust.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -5647,6 +5682,8 @@ struct CheckData {
     costs: Vec<ownership_report::ProgramCosts>,
     /// Only on request, for each program without errors.
     checks: Vec<checks::ProgramChecks>,
+    /// Only on request, for each program without errors.
+    trusts: Vec<trust::ProgramTrust>,
     /// What the runs of the functions have shown. `None` when no program without errors
     /// is there.
     trials: Option<Vec<Trial>>,
@@ -5664,6 +5701,7 @@ impl CheckData {
         self.holes.extend(other.holes);
         self.costs.extend(other.costs);
         self.checks.extend(other.checks);
+        self.trusts.extend(other.trusts);
         if let Some(new) = other.trials {
             self.trials.get_or_insert_default().extend(new);
         }
@@ -5710,7 +5748,7 @@ fn collect_check_data_unpositioned(
     let mut reported = checks::Reported::default();
     let mut check = |file: &Path| {
         let mut front = run_frontend_with_options(file, frontend)?;
-        if options.show_checks.is_none() && options.report_ownership.is_none() {
+        if !options.is_report() {
             front.check_panic_setting(&ON_DISK);
         }
         let files = front.module_files.clone();
@@ -5760,7 +5798,7 @@ fn finalize_frontend_output(
     }
     // The list of the places has them all, also in a function that always fails. An error for
     // this function would leave the list empty.
-    let runs = options.show_checks.is_none() && has_no_errors;
+    let runs = options.show_checks.is_none() && options.trust.is_none() && has_no_errors;
     let trials = runs.then(|| aicore::contracts::trial::check_by_running(&mut front, trials));
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
@@ -5768,6 +5806,14 @@ fn finalize_frontend_output(
         .show_checks
         .filter(|_| !has_errors(&front.diagnostics))
         .map(|root| checks::program_checks(&front, root, reported));
+    let mut trusts = Vec::new();
+    if let Some(root) = options.trust.filter(|_| !has_errors(&front.diagnostics)) {
+        let link = resolve_native_link_options(&find_project_root(Path::new(&front.file)))?;
+        match trust::program_trust(&front, root, &link) {
+            Ok(program) => trusts.push(program),
+            Err(errors) => front.diagnostics.extend(errors),
+        }
+    }
     let mut costs = Vec::new();
     if let Some(request) = options.report_ownership {
         if !has_errors(&front.diagnostics) {
@@ -5784,6 +5830,7 @@ fn finalize_frontend_output(
         shares,
         costs,
         checks: checks.into_iter().collect(),
+        trusts,
         trials,
     })
 }

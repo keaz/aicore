@@ -254,6 +254,7 @@
         "src/template_lowering.rs",
         "src/test_functions.rs",
         "src/totality.rs",
+        "src/trust.rs",
         "src/type_names.rs",
         "src/type_names/effects.rs",
         "src/type_params.rs",

@@ -121,6 +121,14 @@ struct SourceDocMeta {
     source_line: usize,
 }
 
+/// The texts of the types of a program.
+pub(crate) fn type_texts(program: &ir::Program) -> BTreeMap<ir::TypeId, String> {
+    let types = program.types.iter();
+    let mut texts: BTreeMap<_, _> = types.map(|ty| (ty.id, ty.repr.clone())).collect();
+    texts.extend(program.types_with_effects.clone());
+    texts
+}
+
 pub fn generate_docs(
     front: &FrontendOutput,
     output_dir: &Path,
@@ -129,11 +137,7 @@ pub fn generate_docs(
 ) -> anyhow::Result<DocOutput> {
     fs::create_dir_all(output_dir)?;
 
-    let mut type_map = BTreeMap::new();
-    for ty in &front.ir.types {
-        type_map.insert(ty.id, ty.repr.clone());
-    }
-    type_map.extend(front.ir.types_with_effects.clone());
+    let type_map = type_texts(&front.ir);
     let source_meta = collect_source_doc_meta(input_path)?;
     let mut parameter_modes = front.parameter_modes().unwrap_or_default();
 
@@ -949,7 +953,10 @@ fn try_new_text(name: &str) -> String {
     format!("Makes a value of `{owner}`, or gives `None` when the condition of the type is false.")
 }
 
-fn render_function_signature(func: &ir::Function, types: &BTreeMap<ir::TypeId, String>) -> String {
+pub(crate) fn render_function_signature(
+    func: &ir::Function,
+    types: &BTreeMap<ir::TypeId, String>,
+) -> String {
     let mark = unstable::written_before_signature(&func.attrs);
     mark + &render_signature(func, &func.generics, types)
 }

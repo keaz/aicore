@@ -1316,6 +1316,13 @@
     "examples.tried_calls_invalid::last": {"index": "of 1"},
     "examples.tried_calls_invalid::reversed": {"ensures": "of 1", "index": "1 of 1", "overflow": "1 2 of 2"}
   },
+  "examples/verify/trust_report.aic": {
+    "verify.trust_report::add_points": {"overflow": "of 1"},
+    "verify.trust_report::distance": {"overflow": "1 of 1", "requires": "of 1"},
+    "verify.trust_report::labs": {"ensures": "of 1"},
+    "verify.trust_report::main": {"requires": "2 of 2"},
+    "verify.trust_report::pick": {"index": "of 1"}
+  },
   "examples/verify/used_up_values.aic": {
     "verify.used_up_values::start": {"overflow": "of 1"}
   },

@@ -34,7 +34,7 @@ use crate::suggest::closest_name;
 use crate::symbol_query::QueryError;
 
 pub use json::{one_line_from, to_json};
-pub(crate) use names::Files;
+pub(crate) use names::{name_below, Files};
 use names::{Declared, Functions};
 use sites::{Site, Sites};
 pub use text::render;

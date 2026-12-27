@@ -106,6 +106,7 @@ mod test_suite;
 pub mod testgen;
 pub mod toolchain;
 pub mod totality;
+pub mod trust;
 pub mod type_names;
 mod type_params;
 pub mod typecheck;

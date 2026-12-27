@@ -905,6 +905,87 @@ The compiler makes the code of the whole program with all checks for this answer
 
 Examples: [`no_panic.aic`](../../examples/verify/no_panic.aic) and [`no_panic_invalid.aic`](../../examples/verify/no_panic_invalid.aic).
 
+## What a program believes without a proof
+
+`aic check --trust` is for a person or an agent that reviews a program. It names the parts that the compiler only believes:
+
+```text
+$ aic check examples/verify/trust_report.aic --trust
+trust: trust_report.aic
+C functions: 2
+  trust_report.aic:14: extern "C" fn labs(value: Int) -> Int
+    requires value > -9_223_372_036_854_775_808
+    ensures result >= 0
+    call at trust_report.aic:28:9: `labs(from - to)` in verify.trust_report::distance
+    value at trust_report.aic:46:9: `labs` in verify.trust_report::main
+  trust_report.aic:19: extern "C" fn toupper(letter: Int32) -> Int32
+    no clause: nothing checks its calls
+    call at trust_report.aic:23:5: `toupper(letter)` in verify.trust_report::upper
+unsafe functions: 1
+  trust_report.aic:22: unsafe fn upper(letter: Int32) -> Int32
+    call at trust_report.aic:53:9: `upper(97)` in verify.trust_report::main
+unsafe blocks: 3
+  trust_report.aic:27:5: in verify.trust_report::distance, uses labs
+  trust_report.aic:45:16: in verify.trust_report::main, uses labs
+  trust_report.aic:52:17: in verify.trust_report::main, uses upper
+accepted places: 1
+  trust_report.aic:35:5: overflow: `points + more` in verify.trust_report::add_points
+    reason: the points of one game are small
+    not proved: points + more >= -9223372036854775808
+    not proved: points + more <= 9223372036854775807
+checks at run time without a proof: 4
+  trust_report.aic:16:13: ensures: `result >= 0` in verify.trust_report::labs
+    not proved: result >= 0
+  trust_report.aic:28:9: requires: `labs(from - to)` in verify.trust_report::distance
+    not proved: value > -9223372036854775808
+  trust_report.aic:40:5: index (element): `values[index]` in verify.trust_report::pick
+    not proved: index >= 0
+    not proved: index < values.len()
+  trust_report.aic:46:9: requires (function value): `labs` in verify.trust_report::main
+    not proved: value > -9223372036854775808
+  std: 177 places, 129 proved, 48 open
+    overflow  101 places, 69 proved, 32 open
+    index     15 places, 4 proved, 11 open
+    division  34 places, 33 proved, 1 open
+    requires  25 places, 23 proved, 2 open
+    ensures   1 place, 0 proved, 1 open
+    panic     1 place, 0 proved, 1 open
+packages without `panic = "deny"`: 0
+functions of the runtime that the program reaches: 4
+  std.io: 1
+  std.vec: 3
+what no report can show: docs/reference/contracts.md#what-the-trust-report-cannot-show
+```
+
+- **C functions.** Each `extern` declaration with its signature, its effects, its clauses and each use. The compiler believes the types and the effects. The program checks the clauses at each call.
+- **A use** is a `call`, or a `value` where the C function becomes a value. The report does not have the calls of such a value.
+- **`unsafe` functions and blocks**, with the functions that a block uses.
+- **Accepted places**: those with a [`#[may_panic(..)]`](#a-package-that-cannot-stop-by-mistake), with the reason.
+- **Checks at run time without a proof.** The answers are those of [`--show-checks`](#the-places-that-can-stop-a-program). A counter that needs more than 100 years to overflow is in this list too, because this is no proof. In a package without `main`, the list also has the places whose proof [counts on an invariant](#an-invariant-of-a-value-from-other-code).
+- **Packages without `panic = "deny"`**, other than your own.
+- **Functions of the runtime** that the program reaches, as a number for each module of `std`. Their code is a part of the compiler or written in C. The language itself needs a part of the runtime too, for example for memory, and to join texts. This part is not in the numbers.
+
+**Which code is in the report.** A package can have several entry files, and each one has a report of its own. It has the code of the program: the entry file and each module that it imports, directly or through another module, also from other packages. When a package has a module that nothing imports, its C functions are not in the report, because the program does not have them. A C function without a use is in the report when its module is imported. The report leaves out the functions for `aic test` and says how many there are.
+
+**Other packages.** The text lists their C functions, their `unsafe` code and their accepted places, and only counts their other places for each kind. `--json` lists each of these places too. For `std` there are only numbers, in both forms, for all functions of the imported modules.
+
+**A package without `main`.** Its generic functions have no code before a program uses them. So the numbers of functions of the runtime do not have what these functions reach, and the report names them.
+
+An entry is no error, and the exit code is 0. To refuse open places, use [`panic = "deny"`](#a-package-that-cannot-stop-by-mistake). The report is the same on each computer and has no path of it.
+
+Example: `examples/verify/trust_report.aic`. For tools: [the schema](../agent-tooling/schemas/trust-report.schema.json).
+
+### What the trust report cannot show
+
+- **A wrong contract.** The compiler proves what a clause says, not what its author wanted.
+- **No memory left, and no stack left.** Deep recursion can end a program.
+- **A program that does not end**, or tasks that wait for each other. Only a `total fn` has a proof that it ends.
+- **A wrong result without a panic**, for example after `saturating_add`.
+- **Errors in C code**: in the C functions that the program calls, in the runtime and in libraries such as OpenSSL. A declaration can also have a wrong type or miss an effect.
+- **The libraries and the C files of `[native]` in `aic.toml`.** The report has only the declarations in the program, not what is linked to it.
+- **Errors in the compiler, in its proofs, in LLVM and in `clang`.**
+- **The world outside**: a lost connection, a full disk, a signal.
+
 ## Clauses that say nothing
 
 A clause is a promise only when some value would break it. `aic check` warns about one that is true for each value (`E4018`):

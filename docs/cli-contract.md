@@ -24,6 +24,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/check-response.schema.json`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
 - `docs/agent-tooling/schemas/checks-report.schema.json`
+- `docs/agent-tooling/schemas/trust-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
 - `docs/agent-tooling/schemas/behavior-diff.schema.json`
 - `docs/agent-tooling/schemas/review.schema.json`
@@ -55,6 +56,7 @@ Published patch authoring schema:
 - `aic check --show-panics --json` emits an object conforming to the same schema, with `panics`.
 - `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
 - `aic check --show-checks --json` emits an object conforming to `docs/agent-tooling/schemas/checks-report.schema.json`.
+- `aic check --trust --json` emits an object conforming to `docs/agent-tooling/schemas/trust-report.schema.json`.
 - `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
 - `aic diff --behavior --json` emits an object conforming to `docs/agent-tooling/schemas/behavior-diff.schema.json`, also when a version has errors.
 - `aic review --json` emits an object conforming to `docs/agent-tooling/schemas/review.schema.json`, for each verdict.
@@ -1312,6 +1314,13 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 - `setting` is `null` without `[checks] panic` in `aic.toml`. With it, `panic` is `warn` or `deny`, `is_program` says whether a proof with an invariant is enough, `refused` is the number of places that `deny` does not allow, and `dependencies_that_can_stop` has the packages without `panic = "deny"`.
 - The exit code is `1` when the program has errors (`programs` is `null`), or when `refused` is not 0. In this case the list has the places, and there is no `E4021`. Other open places are no error.
 - With `--report-shares`, `--report-ownership`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
+
+`aic check --trust` names what a program believes without a proof: C functions, `unsafe` code, accepted places, checks that stay at run time, packages that are not strict, and how many functions of the runtime the program reaches. [What a program believes without a proof](reference/contracts.md#what-a-program-believes-without-a-proof) explains the parts and what no report can show.
+
+- Text: the parts one after the other. The places of another package are only counted there.
+- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `diagnostics` and `programs`. Each program has `package`, `input`, `is_program`, `tests_left_out`, `packages`, `c_functions`, `unsafe_functions`, `unsafe_blocks`, `accepted`, `open` and `intrinsics`. An entry in `accepted` and `open` is a place of `--show-checks` with its `package`, its function (`in`) and its `file`. The files have names from the folder of the check, also in `diagnostics`, and nothing depends on the time or the computer.
+- The exit code is `1` when the program has errors (`programs` is `null`). Nothing in the report is an error, also no place that `panic = "deny"` refuses.
+- With `--show-checks`, `--report-shares`, `--report-ownership`, `--show-panics`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
 Diagnostic JSON versioning notes:
 

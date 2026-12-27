@@ -72,6 +72,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--show-panics",
             "--report-ownership",
             "--show-checks",
+            "--trust",
             "--function",
             "--profile",
             "--solver",
@@ -489,6 +490,12 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "The places that can stop a program, with the condition that the compiler does not prove and what it knows.",
     },
     PhaseSchemaContract {
+        phase: "trust",
+        schema_path: "docs/agent-tooling/schemas/trust-report.schema.json",
+        example_path: "examples/agent/protocol_trust.json",
+        description: "What a program believes without a proof: C functions, `unsafe` code, accepted and open places, packages that are not strict, and functions of the runtime.",
+    },
+    PhaseSchemaContract {
         phase: "ownership_diff",
         schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
         example_path: "examples/agent/protocol_ownership_diff.json",
@@ -605,6 +612,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.check --show-checks --json",
         schema_path: "docs/agent-tooling/schemas/checks-report.schema.json",
         description: "The places that can stop a program, and what the compiler proves about them.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.check --trust --json",
+        schema_path: "docs/agent-tooling/schemas/trust-report.schema.json",
+        description: "What a program believes without a proof, in a form that is equal for the same program in another folder.",
     },
     SurfaceSchemaContract {
         surface: "cli.diff --ownership --json",

@@ -31,7 +31,7 @@ const PLACE_DEPTH: usize = 7;
 const MAX_SOURCE: usize = 60;
 
 /// The answer for an open place that the function accepts with `#[may_panic(..)]`.
-const ACCEPTED: &str = "accepted";
+pub(crate) const ACCEPTED: &str = "accepted";
 
 /// Which places the report has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -104,7 +104,7 @@ pub struct Counts {
 }
 
 impl Counts {
-    fn add(&mut self, other: Counts) {
+    pub(crate) fn add(&mut self, other: Counts) {
         self.proved += other.proved;
         self.not_reached += other.not_reached;
         self.proved_with_invariant += other.proved_with_invariant;
@@ -131,8 +131,9 @@ pub struct FunctionChecks {
     pub places: Vec<PlaceEntry>,
     #[serde(skip)]
     declared_at: DeclaredAt,
+    /// Also of the places that the report leaves out.
     #[serde(skip)]
-    counts: BTreeMap<Kind, Counts>,
+    pub(crate) counts: BTreeMap<Kind, Counts>,
 }
 
 /// The file of a function, its start there, and its name.
@@ -222,27 +223,42 @@ impl ProgramChecks {
 pub(crate) fn functions_with_places(
     front: &FrontendOutput,
 ) -> (Vec<(&ir::Function, usize)>, usize) {
+    let is_own = |module: &str| front.resolution.is_module_of_entry_package(module);
+    functions_of(front, |module| module.is_none_or(is_own))
+}
+
+/// The functions of the modules that `wants` names, each with the number of its item, and how
+/// many tests are not among them.
+pub(crate) fn functions_of(
+    front: &FrontendOutput,
+    wants: impl Fn(Option<&str>) -> bool,
+) -> (Vec<(&ir::Function, usize)>, usize) {
     let mut tests_left_out = 0;
     let mut functions: Vec<(&ir::Function, usize)> = Vec::new();
-    for (index, _) in front.package_items() {
-        // A method with the default body of its trait is only in the trait.
-        let written = front.ir.items[index].functions().iter();
-        let written = written.filter(|it| it.default_method.is_none());
-        match &front.ast.items[index] {
-            ast::Item::Function(func) if is_test(&func.attrs) => tests_left_out += 1,
-            ast::Item::Trait(_) => {}
-            _ => functions.extend(written.map(|func| (func, index))),
+    for (index, item) in front.ir.items.iter().enumerate() {
+        let module = front.item_modules.get(index).and_then(Option::as_ref);
+        let module = module.map(|module| module.join("."));
+        if !wants(module.as_deref()) {
+            continue;
         }
-    }
-    let of_traits: BTreeSet<_> = front
-        .package_functions_of_traits()
-        .map(|func| func.symbol)
-        .collect();
-    let items = front.ir.items.iter().enumerate();
-    for (index, item) in items.skip(front.ast.items.len()) {
-        let own = item.functions().iter();
-        let own = own.filter(|func| of_traits.contains(&func.symbol));
-        functions.extend(own.map(|func| (func, index)));
+        match front.ast.items.get(index) {
+            Some(ast::Item::Function(func)) if is_test(&func.attrs) => tests_left_out += 1,
+            // The default bodies and the contracts are functions of their own.
+            Some(ast::Item::Trait(_)) => {}
+            Some(_) => {
+                // A method with the default body of its trait is only in the trait.
+                let written = item.functions().iter();
+                let written = written.filter(|it| it.default_method.is_none());
+                functions.extend(written.map(|func| (func, index)));
+            }
+            None => {
+                if let ir::Item::Function(func) = item {
+                    if func.default_method.is_function_of_trait() {
+                        functions.push((func, index));
+                    }
+                }
+            }
+        }
     }
     (functions, tests_left_out)
 }
@@ -256,19 +272,40 @@ pub fn program_checks(
 ) -> ProgramChecks {
     let files = Files::new(front, root);
     let (mut functions, tests_left_out) = functions_with_places(front);
-    let declared_at = |func: &ir::Function, item| {
-        let file = front.file_of_item(item).to_string();
-        (file, func.span.start, written(&func.name).into_owned())
-    };
     let own = functions.iter().map(|(func, _)| func.symbol).collect();
-    functions.retain(|(func, item)| reported.0.insert(declared_at(func, *item)));
+    functions.retain(|(func, item)| reported.0.insert(declared_at(front, func, *item)));
+    let judge = Judge::of(front, &ON_DISK, Product::Program);
+    let (found, refused) = checks_of(front, &files, &own, &functions, judge.as_ref());
+    ProgramChecks {
+        package: files.package(&front.file),
+        input: files.name(&front.file),
+        counts: BTreeMap::new(),
+        tests_left_out,
+        setting: judge.map(|judge| Setting::new(front, &judge, refused)),
+        functions: found,
+    }
+}
+
+fn declared_at(front: &FrontendOutput, func: &ir::Function, item: usize) -> DeclaredAt {
+    let file = front.file_of_item(item).to_string();
+    (file, func.span.start, written(&func.name).into_owned())
+}
+
+/// The functions with a place among `functions`, which are of the package with the functions
+/// `own`, and how many of the places `judge` refuses.
+pub(crate) fn checks_of(
+    front: &FrontendOutput,
+    files: &Files,
+    own: &BTreeSet<ir::SymbolId>,
+    functions: &[(&ir::Function, usize)],
+    judge: Option<&Judge>,
+) -> (Vec<FunctionChecks>, usize) {
     let items: BTreeMap<_, _> = functions.iter().map(|(it, at)| (it.symbol, *at)).collect();
     let by_symbol: BTreeMap<_, _> = functions.iter().map(|(it, _)| (it.symbol, *it)).collect();
     let mut texts: BTreeMap<&str, String> = BTreeMap::new();
     let mut found = Vec::new();
-    let judge = Judge::of(front, &ON_DISK, Product::Program);
     let mut refused = 0;
-    for checks in places_of(&front.ir, &own, functions.iter().map(|(func, _)| *func)) {
+    for checks in places_of(&front.ir, own, functions.iter().map(|(func, _)| *func)) {
         if checks.places.is_empty() {
             continue;
         }
@@ -279,14 +316,13 @@ pub fn program_checks(
             .or_insert_with(|| source_text(&ON_DISK, file).unwrap_or_default());
         let lines = Lines::new(text);
         let module = front.item_modules[item].as_ref().map(|it| it.join("."));
-        let name = written(&func.name).into_owned();
         let mut numbers: BTreeMap<Kind, usize> = BTreeMap::new();
         let mut counts: BTreeMap<Kind, Counts> = BTreeMap::new();
         let places = checks.places.into_iter().map(|place| {
             let number = numbers.entry(place.kind).or_default();
             *number += 1;
             let accepted = accepted_for(&func.attrs, place.kind);
-            let judge = judge.as_ref().filter(|_| accepted.is_none());
+            let judge = judge.filter(|_| accepted.is_none());
             refused += usize::from(judge.is_some_and(|it| it.refuses(func, file, &place)));
             let reason = accepted.filter(|_| place.state == State::Open);
             let reason = reason.map(|(_, reason)| reason);
@@ -302,15 +338,12 @@ pub fn program_checks(
         });
         let places = places.collect();
         found.push(FunctionChecks {
-            key: match &module {
-                Some(module) => format!("{module}::{name}"),
-                None => name.clone(),
-            },
+            key: key_of(module.as_deref(), &written(&func.name)),
             file: files.name(file),
             line: lines.position(func.span.start).0,
             is_too_large: checks.is_cut,
             places,
-            declared_at: declared_at(func, item),
+            declared_at: declared_at(front, func, item),
             counts,
         });
     }
@@ -318,13 +351,14 @@ pub fn program_checks(
         let (a, b) = ((&a.file, &a.declared_at), (&b.file, &b.declared_at));
         a.cmp(&b)
     });
-    ProgramChecks {
-        package: files.package(&front.file),
-        input: files.name(&front.file),
-        counts: BTreeMap::new(),
-        tests_left_out,
-        setting: judge.map(|judge| Setting::new(front, &judge, refused)),
-        functions: found,
+    (found, refused)
+}
+
+/// The module and the name: `shop::Order::total`.
+pub(crate) fn key_of(module: Option<&str>, name: &str) -> String {
+    match module {
+        Some(module) => format!("{module}::{name}"),
+        None => name.to_string(),
     }
 }
 
@@ -344,7 +378,7 @@ impl Setting {
 }
 
 impl State {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             State::Proved => "proved",
             State::NotReached => "not_reached",
@@ -528,7 +562,7 @@ fn write_settings(
     }
 }
 
-fn written_counts(counts: Counts) -> String {
+pub(crate) fn written_counts(counts: Counts) -> String {
     let places = match counts.all() {
         1 => "1 place".to_string(),
         all => format!("{all} places"),

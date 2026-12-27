@@ -685,6 +685,7 @@ aic check <file> [--json]   # Type/effect check with structured diagnostics
 aic check <file> --solver   # Ask z3 about contracts and operations
 aic check <file> --report-ownership # Report what each function can cost
 aic check <file> --show-checks # List the places that can stop the program
+aic check <file> --trust    # List what the program believes without a proof
 aic check <file> --report-shares # List where a value gets a second owner
 aic fmt <file>              # Deterministic formatting from IR; keeps comments
 aic build <file> -o <out>   # Compile to native binary via LLVM

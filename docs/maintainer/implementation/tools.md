@@ -31,6 +31,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - `docs/agent-tooling/schemas/check-response.schema.json`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
 - `docs/agent-tooling/schemas/checks-report.schema.json`
+- `docs/agent-tooling/schemas/trust-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
 - `docs/agent-tooling/schemas/behavior-diff.schema.json`
 - `docs/agent-tooling/schemas/review.schema.json`
@@ -54,6 +55,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - `examples/agent/protocol_check.json`
 - `examples/agent/protocol_ownership.json`
 - `examples/agent/protocol_checks.json`
+- `examples/agent/protocol_trust.json`
 - `examples/agent/protocol_behavior_diff.json`
 - `examples/agent/protocol_review.json`
 - `examples/agent/protocol_build.json`
