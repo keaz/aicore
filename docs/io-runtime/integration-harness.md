@@ -1,5 +1,7 @@
 # External Protocol Integration Harness
 
+*For contributors to the compiler.*
+
 This document defines the generic container-backed integration harness used to validate external protocol client libraries without embedding protocol-specific logic into AICore core modules.
 
 ## Goals

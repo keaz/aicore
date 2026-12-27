@@ -1,5 +1,7 @@
 # Debugging AIC Programs with LLDB/GDB
 
+*For users of AICore.*
+
 This workflow uses compiler-emitted debug metadata from:
 
 ```bash

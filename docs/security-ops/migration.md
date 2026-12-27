@@ -1,5 +1,7 @@
 # Migration Tooling (`aic migrate`)
 
+*For users of AICore.*
+
 `aic migrate` provides deterministic upgrade assistance across source and IR artifacts.
 
 ## Command modes

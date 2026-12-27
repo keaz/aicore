@@ -1,5 +1,7 @@
 # Data/Text Stack Guide (DT-T6)
 
+*For users of AICore.*
+
 This is the agent-facing contract for `std.regex`, `std.json` (including serde helpers), and `std.time`.
 
 Use this guide when building log parsers, config loaders, API validators, and timestamp-normalization pipelines.

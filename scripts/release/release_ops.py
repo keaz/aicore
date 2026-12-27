@@ -7,7 +7,7 @@
     policy           check the documents, the workflows and the support table
     security-audit   check the threat model, the Rust code and the workflows
 
-`docs/release-security-ops.md` describes the checks. `release_files.py` makes the
+`docs/maintainer/release-security-ops.md` describes the checks. `release_files.py` makes the
 files that a user downloads.
 """
 
@@ -40,7 +40,7 @@ REQUIRED_DOCS = [
     "docs/compatibility-migration-policy.md",
     "docs/security-ops/migration.md",
     "docs/security-threat-model.md",
-    "docs/release-security-ops.md",
+    "docs/maintainer/release-security-ops.md",
     "docs/release/matrix.md",
     SUPPORT_PAGE,
     SUPPORT_TABLE,

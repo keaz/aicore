@@ -1,5 +1,7 @@
 # Runbook For The Self-Host Gates
 
+*For the maintainer of AICore.*
+
 This page is for the maintainers of AICore. It says how to run and to repair the gates of the self-host compiler in `compiler/aic/`.
 
 That compiler is a frozen demonstrator. It is not a compiler for user programs ([what it can and cannot do](README.md#what-it-can-and-cannot-do)), and no gate of this page changes that. "Supported" in the name of this file and in the names of modes and reports means "the evidence of the bootstrap is complete" ([why the names stay](port-decision.md#the-names-supported-and-default)).

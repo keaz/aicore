@@ -1,5 +1,7 @@
 # Self-Host Bootstrap Performance Baselines
 
+*For the maintainer of AICore.*
+
 This document defines the limits for time, memory and size of the self-host bootstrap. This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs. 
 
 The limits cover only the bootstrap: host preflight, stage0, stage1, stage2, Rust-vs-self-host parity, stage compiler matrix validation, stage1/stage2 reproducibility, produced artifact sizes, and child-process peak RSS. Application/runtime benchmarks belong in separate manifests.

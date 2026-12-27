@@ -1,5 +1,7 @@
 # Verification, Fuzzing, and Performance Gates (E8)
 
+*For the maintainer of AICore.*
+
 This document defines the E8 quality gates and where they are implemented.
 
 ## E8-T1: Conformance suite expansion

@@ -1,5 +1,7 @@
 # AICore Language: Analysis of AI Agent Code Generation Challenges
 
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
 > **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This analysis was written early in the project and is kept for history only. It is out of date: every tool it lists as missing in Part 2 and Part 3 exists now (`aic query`, `aic scaffold`, `aic patch`, `aic context`, `aic synthesize`, `aic testgen`, `aic checkpoint`, `aic session`, `aic validate-call`, `aic explain`; see [docs/agent-tooling/](../agent-tooling/README.md)). Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status) and the [language production-readiness roadmap](../prod-readiness/language-production-roadmap.md).
 
 

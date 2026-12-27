@@ -397,4 +397,4 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - Exact read APIs (`*_recv_exact*`) keep reading until `expected_bytes` is satisfied or the deadline budget is exhausted.
 - `examples/io/exact_reads.aic` uses an exact read for messages that start with their length.
 - `tls_version_code` exposes bounded negotiated protocol codes (`12` or `13`), and `tls_version` remains the compatibility enum wrapper.
-- Scalar taxonomy artifact for this wave: `docs/io-fixed-width-taxonomy-wave2.md`.
+- Scalar taxonomy artifact for this wave: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.

@@ -1,5 +1,7 @@
 # Diagnostics, Cross-Platform, and Test Infrastructure Coverage (PROD-T10, PROD-T11, PROD-T12)
 
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
 This document maps production-readiness tickets to concrete implementation evidence, tests, CI wiring, and runnable examples.
 
 ## PROD-T10: Diagnostic Quality

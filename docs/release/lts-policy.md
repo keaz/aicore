@@ -1,5 +1,7 @@
 # Support Policy
 
+*For users of AICore.*
+
 This page says which versions of AICore get corrections, and on which systems the project tests it. It has only promises that the project keeps today. The rules for changes that break programs are in the [compatibility policy](../compatibility-migration-policy.md).
 
 ## Supported Versions

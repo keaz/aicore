@@ -1883,8 +1883,9 @@ fn scaffold_help_and_docs_are_consistent() {
     let playbook =
         fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
             .expect("read playbook");
-    let ai_impl = fs::read_to_string(repo_root().join("docs/ai-agent-implementation.md"))
-        .expect("read ai agent implementation");
+    let ai_impl =
+        fs::read_to_string(repo_root().join("docs/maintainer/ai-agent-implementation.md"))
+            .expect("read ai agent implementation");
 
     assert!(readme.contains("scaffold-guide.md"));
     assert!(cli_contract_doc.contains("Stable `scaffold` flags include"));
@@ -5911,7 +5912,10 @@ fn grammar_command_help_and_outputs_are_contract_stable() {
     assert_eq!(grammar_value["version"], "mvp-grammar-v8");
     assert_eq!(grammar_value["format"], "ebnf");
     assert_eq!(grammar_value["source_path"], "docs/grammar.ebnf");
-    assert_eq!(grammar_value["source_contract_path"], "docs/syntax.md");
+    assert_eq!(
+        grammar_value["source_contract_path"],
+        "docs/reference/syntax.md"
+    );
     assert_eq!(grammar_value["grammar"], expected_grammar);
 
     let contract = run_aic(&["contract", "--json"]);
@@ -10037,7 +10041,6 @@ fn language_feature_playbook_is_discoverable_and_grounded_in_reference_docs() {
         "[`pattern-matching.md`](../reference/pattern-matching.md)",
         "[`effects.md`](../reference/effects.md)",
         "[`docs/diagnostic-codes.md`](../diagnostic-codes.md)",
-        "[`docs/reference/open-issue-contracts.md`](../reference/open-issue-contracts.md)",
         "aic fmt <file> --check",
         "aic check <file> --json",
         "aic ir <entry> --emit json",

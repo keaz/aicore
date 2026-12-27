@@ -1,5 +1,7 @@
 # Refactor Loop Recipe
 
+*For AI agents that write AICore programs.*
+
 ## Goal
 
 Perform behavior-preserving refactors while keeping deterministic formatting and build outputs.

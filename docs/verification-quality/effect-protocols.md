@@ -1,5 +1,7 @@
 # Effect Protocol Verification
 
+*For contributors to the compiler.*
+
 This runbook documents the effect rules and the check that no handle is used after its end. The ownership check (`src/ownership.rs`, `src/ownership/used_up.rs`) does the second part.
 
 ## Effect Rules

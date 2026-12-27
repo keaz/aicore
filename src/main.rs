@@ -104,7 +104,7 @@ const DEFAULT_MAX_ERRORS: usize = 20;
 const GRAMMAR_VERSION: &str = "mvp-grammar-v8";
 const GRAMMAR_FORMAT: &str = "ebnf";
 const GRAMMAR_SOURCE_PATH: &str = "docs/grammar.ebnf";
-const GRAMMAR_SOURCE_CONTRACT_PATH: &str = "docs/syntax.md";
+const GRAMMAR_SOURCE_CONTRACT_PATH: &str = "docs/reference/syntax.md";
 const GRAMMAR_EBNF: &str = include_str!("../docs/grammar.ebnf");
 const AST_RESPONSE_VERSION: &str = "1.0";
 

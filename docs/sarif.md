@@ -1,5 +1,7 @@
 # Diagnostics SARIF Export (E7)
 
+*For users of AICore.*
+
 AICore can export diagnostics as SARIF for code scanning workflows.
 
 ## Commands

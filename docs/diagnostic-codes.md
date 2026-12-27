@@ -1,5 +1,7 @@
 # Diagnostic Code Registry (MVP)
 
+*For users of AICore.*
+
 AICore diagnostics use stable codes in `E####` format.
 
 Registry source of truth:

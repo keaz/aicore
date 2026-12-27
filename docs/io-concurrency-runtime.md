@@ -1,5 +1,7 @@
 # Concurrency Runtime (IO-T5)
 
+*For users of AICore.*
+
 See also the complete IO runtime guide: `docs/io-runtime/README.md`.
 
 This document defines `std.concurrent` behavior, runtime ABI, and operational guarantees.
@@ -497,7 +499,7 @@ These parts are not in `std` any more. A program that uses one gets an error wit
   - `ConcurrencyCountU32` is the type of counters.
   - `arc_strong_count_u32` provides the fixed-width Arc strong-count surface.
   - Legacy `Int` signatures remain available for compatibility/runtime parity.
-- Scalar taxonomy artifact for this wave: `docs/io-fixed-width-taxonomy-wave2.md`.
+- Scalar taxonomy artifact for this wave: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
 - Cancellation:
   - `cancel_task` is cooperative and returns `Ok(true)` when cancellation was requested before completion.
   - `join_task` on a cancelled task returns `Err(Cancelled)`.

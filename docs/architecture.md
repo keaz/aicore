@@ -1,5 +1,7 @@
 # Architecture
 
+*For contributors to the compiler.*
+
 See also: [Contributing](./contributing.md), [Syntax Reference](./reference/syntax.md), [Type Reference](./reference/types.md)
 
 This document describes the current AICore compiler/runtime architecture as implemented in `src/`.

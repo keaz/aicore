@@ -1,5 +1,7 @@
 # Self-Hosted Driver
 
+*For the maintainer of AICore.*
+
 `compiler/aic/libs/driver` is the self-hosted compiler orchestration layer. It runs the implemented AIC compiler packages in process:
 
 - parse source text with `compiler.parser`

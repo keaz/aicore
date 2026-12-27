@@ -1,5 +1,7 @@
 # Intrinsic Runtime Bindings Guide
 
+*For contributors to the compiler.*
+
 This guide defines how to implement and verify runtime-bound standard-library APIs without placeholder behavior.
 
 ## Declaration Model

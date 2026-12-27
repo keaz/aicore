@@ -1,5 +1,7 @@
 # `aic diff` Agent Guide
 
+*For AI agents that write AICore programs.*
+
 `aic diff` compares two versions of a program in one of three ways:
 
 - `--semantic` compares two source files: what do they declare, and what breaks a caller? This is the first part of this guide.

@@ -1,5 +1,7 @@
 # AICore Language Production-Readiness Roadmap
 
+*For the maintainer of AICore.*
+
 Tracking epic: [#420](https://github.com/keaz/aicore/issues/420). Label: `lang-prod-readiness`.
 
 Order of the remaining work, the starting state and the rules for picking up an issue: [execution-plan.md](execution-plan.md).

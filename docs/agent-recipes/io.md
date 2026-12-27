@@ -1,5 +1,7 @@
 # IO Agent Guide
 
+*For AI agents that write AICore programs.*
+
 This guide is for autonomous agents implementing AIC programs that touch IO runtime modules.
 It is intentionally deterministic and aligned with current runtime/codegen behavior.
 
@@ -66,7 +68,7 @@ Treat error enums as control-flow boundaries, not exceptions.
 ## 5. Resource Lifecycle Rules
 
 - Close every `FileHandle` with `file_close`.
-- Give a function a `Dir` or a `ReadDir` when it works in one directory, above all when a name comes from outside of the program. It needs no `capabilities { fs }` then, and no name leads out of the directory ([One directory only](io-filesystem.md#one-directory-only)).
+- Give a function a `Dir` or a `ReadDir` when it works in one directory, above all when a name comes from outside of the program. It needs no `capabilities { fs }` then, and no name leads out of the directory ([One directory only](../io-filesystem.md#one-directory-only)).
 - Use `fs.scratch_dir()` for temporary files. It works in `aic test`, and the directory goes away with its value.
 - Sockets, listeners and TLS streams close with their owner, on success and error paths. Call `tcp_close`, `udp_close` or `tls_close` only to close one early.
 - Give a task its own stream by moving it into the closure. For a listener that several tasks use, put it into an `Arc` with `try_arc_new`, give each task a `try_arc_clone`, and call `arc_get` in the task (`examples/io/shared_listener.aic`). When the task has to close the socket or wait for a process, send the value to it through a channel.

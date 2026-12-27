@@ -1,5 +1,7 @@
 # IO API Reference
 
+*For users of AICore.*
+
 This file is the agent-facing reference for the current IO runtime surface.
 Source of truth is the current repository state in `std/*.aic` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
 It includes the direct IO primitives. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing).
@@ -26,9 +28,9 @@ Covered modules:
 
 ## Wave 5A Numeric Adoption Artifacts
 
-- Human-readable matrix: `docs/numeric-api-adoption-wave5.md`.
-- Machine-readable matrix: `docs/numeric-api-adoption-wave5.json`.
-- Prior fixed-width scalar baseline: `docs/io-fixed-width-taxonomy-wave2.md`.
+- Human-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.md`.
+- Machine-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.json`.
+- Prior fixed-width scalar baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
 
 ## Wave 5D Migration Notes (`#333`)
 
@@ -633,8 +635,8 @@ Notes:
 - Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.aic`.
 - Adaptive pressure-gating example: `examples/io/async_runtime_pressure_gating.aic`.
 - Typed endpoint migration example: `examples/data/net_typed_endpoint_u16.aic`.
-- Scalar taxonomy artifact for prior wave baseline: `docs/io-fixed-width-taxonomy-wave2.md`.
-- Wave 5A adoption matrix artifacts: `docs/numeric-api-adoption-wave5.md` and `docs/numeric-api-adoption-wave5.json`.
+- Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
+- Wave 5A adoption matrix artifacts: `docs/maintainer/numeric-api-adoption-wave5.md` and `docs/maintainer/numeric-api-adoption-wave5.json`.
 
 ## `std.tls`
 
@@ -801,8 +803,8 @@ Notes:
 - Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
 - A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
-- Scalar taxonomy artifact for prior wave baseline: `docs/io-fixed-width-taxonomy-wave2.md`.
-- Wave 5A adoption matrix artifacts: `docs/numeric-api-adoption-wave5.md` and `docs/numeric-api-adoption-wave5.json`.
+- Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
+- Wave 5A adoption matrix artifacts: `docs/maintainer/numeric-api-adoption-wave5.md` and `docs/maintainer/numeric-api-adoption-wave5.json`.
 
 ## `std.time`
 
@@ -971,7 +973,7 @@ Notes:
 - unsigned reads/writes (`u16/u32/u64`) use typed `UInt16`/`UInt32`/`UInt64` signatures, and signed variants use `Int16`/`Int32`/`Int64`. Every value of the type can be written and read.
 - An unsuffixed integer literal passed to a writer or patch helper takes the parameter's type: `buf_write_u8(buf, 1)`, `buf_write_i16_be(buf, -2)` and `buf_patch_u32_be(buf, 0, 9)` need no `u8`/`i16`/`u32` suffix. `aic check` rejects a literal outside the parameter's range (`buf_write_u8(buf, 256)` and `buf_write_u16_le(buf, -1)` are `E1204`). A narrower integer value widens into the parameter (`buf_write_u16_be(buf, b)` with `b: UInt8`); an `Int` value does not narrow (`E1214`), so convert it first (`buf_position_u32` for a position).
 - For explicit unsigned frame-length reads, prefer `buf_read_u32_be` + `buf_read_bytes_u32`; `buf_read_length_prefixed` stays as a signed-compatibility entrypoint.
-- Frame-length policy for Wave 5A treats protocol length prefixes as unsigned (`UInt32`) and tracks compatibility wrappers in `docs/numeric-api-adoption-wave5.md` (row `P1`).
+- Frame-length policy for Wave 5A treats protocol length prefixes as unsigned (`UInt32`) and tracks compatibility wrappers in `docs/maintainer/numeric-api-adoption-wave5.md` (row `P1`).
 - patch helpers (`buf_patch_u*_be/le`) seek-write-restore the cursor for deterministic backfill fields.
 - `buf_peek_u8` reads at absolute position without changing cursor state.
 - `buf_size` returns total bytes currently stored in the buffer.

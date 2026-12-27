@@ -1,5 +1,7 @@
 # Core Language Safety Coverage (PROD-T3, PROD-T7, PROD-T9)
 
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
 This document maps the core language safety tickets to concrete implementation evidence, tests, and runnable examples.
 
 ## PROD-T3: Drop Trait and RAII Cleanup

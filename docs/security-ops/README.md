@@ -1,5 +1,7 @@
 # Security and Operations Runbooks (OPS-T6)
 
+*For the maintainer of AICore.*
+
 This directory is the agent-grade operations manual for release, security, migration, and incident handling.
 
 ## Capability Map (OPS-T1..OPS-T5)

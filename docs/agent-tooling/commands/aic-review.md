@@ -1,5 +1,7 @@
 # `aic review` Agent Guide
 
+*For AI agents that write AICore programs.*
+
 `aic review --base <commit>` compares a change with a commit and says what the change does to contracts, tests, callers and to what the code may do. It has one verdict, for a person and for a program.
 
 Tests show that a change works. They do not show that somebody deleted a test, that a contract promises less, or that a new case falls into `_`. That is what this command looks for.

@@ -1,5 +1,7 @@
 # Release Runbook
 
+*For the maintainer of AICore.*
+
 This runbook describes how a release is checked, and what to do when a check fails. The steps to make one are in [Release Files And Systems](../release/matrix.md#make-a-release).
 
 ## Cross-Platform Pipeline

@@ -1,6 +1,8 @@
 # Capability-Safe Effects And Resource Protocols
 
-This guide says when a function needs a `capabilities` clause, and how the compiler checks the end of handles. The rules are in [Capabilities](reference/effects.md#capabilities).
+*For AI agents that write AICore programs.*
+
+This guide says when a function needs a `capabilities` clause, and how the compiler checks the end of handles. The rules are in [Capabilities](../reference/effects.md#capabilities).
 
 ## Capability Tokens
 
@@ -15,7 +17,7 @@ The capability tokens of the language:
 - `proc`
 - `concurrency`
 
-Each effect that a program declares (`effect db;`) is a capability token too: see [Declared effects](reference/effects.md#declared-effects).
+Each effect that a program declares (`effect db;`) is a capability token too: see [Declared effects](../reference/effects.md#declared-effects).
 
 Use them in function signatures:
 
@@ -53,9 +55,9 @@ A handle that a call closed, joined or consumed is gone. Using its variable afte
 - One owner, so the value moves into the call: `IntMutex` (`close_mutex`), `FileHandle` (`file_close`), `TcpStream`, `UdpSocket` and `TlsStream` (`tcp_close`, `udp_close`, `tls_close`), `ProcHandle` (`wait`, `kill`).
 - Shared, so only the variable is used up: `Sender[T]` (`close_sender`), `Receiver[T]` (`close_receiver`), `Task[T]` (`join`, `join_value`, `join_task`, `cancel_task`). A copy made before stays valid and gets `Closed` or `NotFound` at run time.
 
-See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
+See [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles).
 
-A type of your program can have a protocol of its own: `#[must_end(commit, rollback)]` before a struct or enum names the methods that end a value. A use afterwards is `E1277`, and a value that a path forgets is `E2025`. With a type parameter for the state (`Conn[Open]`), a method of another state is `E1214`. See [Values that must be ended](reference/memory.md#values-that-must-be-ended) and [States of a value](reference/memory.md#states-of-a-value).
+A type of your program can have a protocol of its own: `#[must_end(commit, rollback)]` before a struct or enum names the methods that end a value. A use afterwards is `E1277`, and a value that a path forgets is `E2025`. With a type parameter for the state (`Conn[Open]`), a method of another state is `E1214`. See [Values that must be ended](../reference/memory.md#values-that-must-be-ended) and [States of a value](../reference/memory.md#states-of-a-value).
 
 Diagnostic catalog references:
 

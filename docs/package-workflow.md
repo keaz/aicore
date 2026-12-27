@@ -1,5 +1,7 @@
 # Package Workflow (E6)
 
+*For users of AICore.*
+
 AICore package workflow is manifest-driven with deterministic lock/checksum behavior.
 
 ## Files

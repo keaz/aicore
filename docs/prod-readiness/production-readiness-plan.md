@@ -1,5 +1,7 @@
 # What Is Missing Before AICore Is Production Ready: Study And Plan
 
+*For the maintainer of AICore.*
+
 Status: proposal of 2026-12-26. The user has made the decisions 1, 3, 4, 6, 8 and 9 and approved the proposed issues 1 to 6 and 18 for the first release. These are #557 to #562 and #563 now. The proposed issues 7 to 17 for version 1.0 are #564 to #574. They start after the first release. The rest is a proposal, and no issue exists for it yet. The programs ran with a compiler of 2026-12-25. Numbers such as `#476` are issues of this repository.
 
 Each statement comes from a program that I ran or a measurement, unless it has the mark *(read)*. That mark means: I saw it in a file or in the CI results, and did not run it. The mark *(estimate)* means: I calculated it from other numbers.

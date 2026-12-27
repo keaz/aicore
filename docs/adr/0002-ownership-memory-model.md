@@ -1,5 +1,7 @@
 # ADR 0002: Ownership with inferred borrowing and reported sharing
 
+*For contributors to the compiler.*
+
 - Status: accepted (2026-12-23), with the three [decisions](#decisions-for-the-user) as recommended. Implemented so far: the ownership summaries (plan 3.6) and one owner for types with a `drop` method (3.7), and the rules for threads (4.9).
 - Date: 2026-12-22
 - Applies to: the Rust reference compiler (`src/`), the C runtime (`src/codegen/runtime/`), `std/`. The self-host compiler is frozen and out of scope.

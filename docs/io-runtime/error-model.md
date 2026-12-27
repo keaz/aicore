@@ -1,5 +1,7 @@
 # IO Runtime Error Model And Remediation
 
+*For users of AICore.*
+
 This document maps compile-time diagnostics and runtime errors to practical remediation actions for agents.
 
 ## Compile-Time Diagnostics (Structured)

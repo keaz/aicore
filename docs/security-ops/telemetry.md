@@ -1,5 +1,7 @@
 # Telemetry Guide
 
+*For users of AICore.*
+
 `OPS-T3` telemetry provides structured logs, metrics, and trace correlation IDs for compiler/runtime operations.
 
 ## Enable telemetry

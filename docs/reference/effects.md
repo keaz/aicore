@@ -35,7 +35,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - accepted effect sets are sorted by name, and equal names by module
 - Frontend normalization canonicalizes capability signatures:
   - unknown capability names are rejected
-  - duplicate capability names are rejected
+  - duplicate capability names are rejected (`E2008`)
   - accepted capability sets are sorted deterministically
 - Direct-call rule: callee declared effects must be a subset of caller declared effects. For a function value they are in [its type](#effects-in-function-types).
 - Drop rule: a function needs the effects of the `drop` methods that run in it, see [Effects of `drop` methods](#effects-of-drop-methods).

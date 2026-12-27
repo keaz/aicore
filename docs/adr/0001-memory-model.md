@@ -1,5 +1,7 @@
 # ADR 0001: Memory model — hybrid reference counting
 
+*For contributors to the compiler.*
+
 - Status: accepted (MEM-T1, #469)
 - Replaced in part by: [ADR 0002](0002-ownership-memory-model.md) (accepted 2026-12-23), which replaces rules 4, 5 and 6, the category table, the concurrency section and the parameter rule of the implementation outline. The rules here describe the compiler until the steps of ADR 0002 land.
 - Date: 2026-10-12

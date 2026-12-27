@@ -1,5 +1,7 @@
 # Support and Incident Response Playbook
 
+*For the maintainer of AICore.*
+
 This runbook says what the project supports, how it corrects security problems, and how it handles an incident.
 
 ## Supported Versions

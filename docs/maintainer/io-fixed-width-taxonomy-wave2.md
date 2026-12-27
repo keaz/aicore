@@ -1,5 +1,7 @@
 # Wave 2 Fixed-Width Scalar Taxonomy (`std.net` / `std.tls` / `std.concurrent`)
 
+*For the maintainer of AICore.*
+
 This artifact records phase-1 scalar migration choices for issues #311 and #315.
 
 ## Migration Policy

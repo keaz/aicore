@@ -1,5 +1,7 @@
 # Patch Authoring Guide
 
+*For AI agents that write AICore programs.*
+
 Use `aic patch` for deterministic symbol-aware edits that can be previewed before they are applied.
 
 ## Contracts

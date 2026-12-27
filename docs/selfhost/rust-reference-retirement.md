@@ -1,5 +1,7 @@
 # Rust Reference Compiler Retirement Decision Record
 
+*For the maintainer of AICore.*
+
 Removal Status: Deferred
 
 This record covers issue `#419`: deciding whether and when the Rust reference compiler can be deprecated or removed after the controlled self-host default cutover.

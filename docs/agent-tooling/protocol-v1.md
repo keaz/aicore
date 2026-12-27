@@ -1,5 +1,7 @@
 # Agent Compiler Protocol v1.0
 
+*For AI agents that write AICore programs.*
+
 This document defines machine-facing contracts for parse/ast/check/build/fix/testgen/session/patch workflows, context-window and semantic symbol query workflows, and fast API-conformance workflows and their compatibility guarantees.
 
 ## Version negotiation

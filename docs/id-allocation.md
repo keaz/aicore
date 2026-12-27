@@ -1,5 +1,7 @@
 # Deterministic ID Allocation Policy (MVP)
 
+*For contributors to the compiler.*
+
 Version: `id-policy-v1`
 
 AICore assigns stable IDs during AST -> IR lowering. This policy is part of the deterministic compiler contract.

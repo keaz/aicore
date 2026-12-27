@@ -1,5 +1,7 @@
 # Service and P2P Capability Boundary
 
+*For contributors to the compiler.*
+
 This document records the current assessment of AICore's suitability for real-world software such as database-backed REST services and P2P communication systems.
 
 The goal is to keep AICore focused on low-level language/runtime capabilities while leaving protocol stacks, frameworks, and service integrations to external libraries.

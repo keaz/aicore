@@ -1,5 +1,7 @@
 # Bugfix Loop Recipe
 
+*For AI agents that write AICore programs.*
+
 ## Goal
 
 Diagnose and resolve parser/type diagnostics with deterministic autofix planning.

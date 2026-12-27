@@ -1,5 +1,7 @@
 # ADR 0005: Language versions: what an update of `aic` may break
 
+*For contributors to the compiler.*
+
 - Status: accepted (2026-12-26), with the five [decisions](#decisions) as recommended. Implemented, except for the second number, which comes with the first break after 1.0 ([work](#work)).
 - Date: 2026-12-26
 - Applies to: the language, `std/`, `aic.toml` and the packages. The self-host compiler is frozen and out of scope.

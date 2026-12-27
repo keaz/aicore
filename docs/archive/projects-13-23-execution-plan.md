@@ -1,5 +1,7 @@
 # Projects #13-#23 Execution Plan (Multi-Agent)
 
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
 Date: 2026-02-23  
 Planning owner: Backlog orchestration  
 Scope: newly added 11 projects (`#13` to `#23`) with explicit coverage for 52 tracked issues.
@@ -90,8 +92,8 @@ Each issue must satisfy all gates before closure:
 
 | Issue family | Minimum targeted tests | Minimum docs touchpoints |
 | --- | --- | --- |
-| #115-#123 | `make test-unit` + `make test-exec` + `make test-e7` | `docs/io-filesystem.md`, `docs/io-api-reference.md`, `docs/io-agent-guide.md` |
-| #124 (carry-over evidence context) | `make test-e7` + `make docs-check` | `docs/ai-agent-rest-guide.md` |
+| #115-#123 | `make test-unit` + `make test-exec` + `make test-e7` | `docs/io-filesystem.md`, `docs/io-api-reference.md`, `docs/agent-recipes/io.md` |
+| #124 (carry-over evidence context) | `make test-e7` + `make docs-check` | `docs/agent-recipes/rest-services.md` |
 | #125-#130 | `make test-unit` + `make test-golden` + `make test-exec` | `docs/spec.md`, `docs/syntax.md` |
 | #131-#135 | `make test-unit` + `make test-exec` | `docs/std-compatibility.md`, std module docs touched by scope |
 | #136-#139 | `make test-unit` + `make test-golden` + `make test-exec` | `docs/type-system.md`, `docs/contracts.md` |
@@ -101,7 +103,7 @@ Each issue must satisfy all gates before closure:
 | #154-#156 | `make test-unit` + `make test-e7` + `make test-exec` | `docs/diagnostic-codes.md`, `docs/errors/catalog.md` |
 | #157-#159 | `make test-unit` + `make test-exec` + `make test-e8` | `docs/type-system.md`, runtime memory-safety sections |
 | #160-#162 | `make test-exec` + `make test-e9` | `docs/package-ecosystem/ffi-and-supply-chain.md`, interop target docs |
-| #163-#166 | `make test-e8` + `make test-e9` + `make test-exec` | `docs/release-security-ops.md`, `docs/security-ops/README.md` |
+| #163-#166 | `make test-e8` + `make test-e9` + `make test-exec` | `docs/maintainer/release-security-ops.md`, `docs/security-ops/README.md` |
 
 Global rule:
 - `make examples-check`, `make examples-run`, and `make ci` are required for every issue before `Done`.

@@ -1,3 +1,5 @@
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
 You are an expert programming language engineer and compiler architect. Build an **agent-native, verifiable, general-purpose programming language** with **Option<T> (no nulls)** and an **LLVM** backend. The primary author is **autonomous AI agents**, but humans may review and run the output.
 
 ## Mission

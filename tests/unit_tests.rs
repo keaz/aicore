@@ -5744,7 +5744,7 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         "io api reference must include async lifecycle controls example"
     );
     assert!(
-        io_api.contains("docs/io-fixed-width-taxonomy-wave2.md"),
+        io_api.contains("docs/maintainer/io-fixed-width-taxonomy-wave2.md"),
         "io api reference must link the fixed-width scalar taxonomy artifact"
     );
     assert!(
@@ -5882,7 +5882,7 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         "io api reference must include the runnable tls async submit/wait example"
     );
     assert!(
-        io_api.contains("docs/io-fixed-width-taxonomy-wave2.md"),
+        io_api.contains("docs/maintainer/io-fixed-width-taxonomy-wave2.md"),
         "io api reference must link fixed-width scalar taxonomy artifact"
     );
     assert!(
@@ -5890,7 +5890,7 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         "std tls docs must include the runnable tls async submit/wait example"
     );
     assert!(
-        tls_api.contains("docs/io-fixed-width-taxonomy-wave2.md"),
+        tls_api.contains("docs/maintainer/io-fixed-width-taxonomy-wave2.md"),
         "std tls docs must link fixed-width scalar taxonomy artifact"
     );
     assert!(
@@ -5907,8 +5907,8 @@ fn unit_tls_async_pressure_docs_match_slot_backed_runtime_contract() {
     let io_api =
         fs::read_to_string("docs/io-api-reference.md").expect("read docs/io-api-reference.md");
     let tls_api = fs::read_to_string("docs/std-api/tls.md").expect("read docs/std-api/tls.md");
-    let rest_guide = fs::read_to_string("docs/ai-agent-rest-guide.md")
-        .expect("read docs/ai-agent-rest-guide.md");
+    let rest_guide = fs::read_to_string("docs/agent-recipes/rest-services.md")
+        .expect("read docs/agent-recipes/rest-services.md");
     let io_runtime =
         fs::read_to_string("docs/io-runtime/README.md").expect("read docs/io-runtime/README.md");
 
@@ -5975,9 +5975,9 @@ fn unit_windows_std_net_support_contract_is_consistent_across_docs() {
     let async_runtime =
         fs::read_to_string("docs/async-event-loop.md").expect("read docs/async-event-loop.md");
     let io_agent =
-        fs::read_to_string("docs/io-agent-guide.md").expect("read docs/io-agent-guide.md");
-    let rest_guide = fs::read_to_string("docs/ai-agent-rest-guide.md")
-        .expect("read docs/ai-agent-rest-guide.md");
+        fs::read_to_string("docs/agent-recipes/io.md").expect("read docs/agent-recipes/io.md");
+    let rest_guide = fs::read_to_string("docs/agent-recipes/rest-services.md")
+        .expect("read docs/agent-recipes/rest-services.md");
     let io_migration =
         fs::read_to_string("docs/io-migration.md").expect("read docs/io-migration.md");
     let boundary = fs::read_to_string("docs/prod-readiness/service-and-p2p-capability-boundary.md")
@@ -6069,7 +6069,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
     let io_runtime =
         fs::read_to_string("docs/io-runtime/README.md").expect("read docs/io-runtime/README.md");
     let io_agent =
-        fs::read_to_string("docs/io-agent-guide.md").expect("read docs/io-agent-guide.md");
+        fs::read_to_string("docs/agent-recipes/io.md").expect("read docs/agent-recipes/io.md");
     let tls_api = fs::read_to_string("docs/std-api/tls.md").expect("read docs/std-api/tls.md");
     let example = fs::read_to_string("examples/io/tls_async_submit_wait.aic")
         .expect("read tls async example");
@@ -6130,7 +6130,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
 fn unit_concurrency_docs_include_fixed_width_capacity_and_index_wrappers() {
     let runtime_doc =
         fs::read_to_string("docs/io-concurrency-runtime.md").expect("read io concurrency runtime");
-    let taxonomy = fs::read_to_string("docs/io-fixed-width-taxonomy-wave2.md")
+    let taxonomy = fs::read_to_string("docs/maintainer/io-fixed-width-taxonomy-wave2.md")
         .expect("read fixed-width taxonomy wave-2 doc");
 
     assert!(
@@ -6171,7 +6171,7 @@ fn unit_concurrency_docs_include_fixed_width_capacity_and_index_wrappers() {
         "concurrency runtime docs must describe guard_kind using typed GuardKind"
     );
     assert!(
-        runtime_doc.contains("docs/io-fixed-width-taxonomy-wave2.md"),
+        runtime_doc.contains("docs/maintainer/io-fixed-width-taxonomy-wave2.md"),
         "concurrency runtime docs must link taxonomy artifact"
     );
     assert!(
@@ -6189,8 +6189,8 @@ fn unit_concurrency_docs_include_fixed_width_capacity_and_index_wrappers() {
 
 #[test]
 fn unit_wave2a_size_integer_docs_and_ci_contracts_are_wired() {
-    let spec_doc = fs::read_to_string("docs/spec.md").expect("read docs/spec.md");
-    let type_doc = fs::read_to_string("docs/type-system.md").expect("read docs/type-system.md");
+    let types_doc =
+        fs::read_to_string("docs/reference/types.md").expect("read docs/reference/types.md");
     let llvm_doc = fs::read_to_string("docs/llvm-backend.md").expect("read docs/llvm-backend.md");
     let migration_doc = fs::read_to_string("docs/fixed-width-primitives-migration.md")
         .expect("read docs/fixed-width-primitives-migration.md");
@@ -6198,14 +6198,9 @@ fn unit_wave2a_size_integer_docs_and_ci_contracts_are_wired() {
         fs::read_to_string("scripts/ci/examples.sh").expect("read scripts/ci/examples.sh");
 
     assert!(
-        spec_doc.contains("`UInt` is an alias of `USize`")
-            && spec_doc.contains("`ISize` and `USize` are pinned to 64-bit domains"),
-        "spec must document wave2a size-family policy"
-    );
-    assert!(
-        type_doc.contains("`UInt` aliases `USize`")
-            && type_doc.contains("`UInt`/`USize` are treated as the same integer kind"),
-        "type-system doc must document wave2a alias and operator policy"
+        types_doc.contains("`UInt` is an alias of `USize`")
+            && types_doc.contains("`ISize` and `USize` have 64 bits on each system"),
+        "the reference of types must document wave2a size-family policy"
     );
     assert!(
         llvm_doc.contains("`ISize` -> `i64`")
@@ -11597,12 +11592,12 @@ fn json_has_object_with_terms(value: &serde_json::Value, required_terms: &[&str]
 
 #[test]
 fn unit_wave5a_numeric_api_adoption_markdown_has_required_policy_markers() {
-    let markdown = fs::read_to_string("docs/numeric-api-adoption-wave5.md")
-        .expect("read docs/numeric-api-adoption-wave5.md");
+    let markdown = fs::read_to_string("docs/maintainer/numeric-api-adoption-wave5.md")
+        .expect("read docs/maintainer/numeric-api-adoption-wave5.md");
 
     for marker in [
         "# Wave 5A Numeric API Adoption Matrix (`#330`)",
-        "Machine-readable matrix: `docs/numeric-api-adoption-wave5.json`",
+        "Machine-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.json`",
         "Use `USize` for in-process count/length/capacity/index domains.",
         "frame lengths and protocol byte counts: `UInt32`",
         "network ports and compact protocol codes: `UInt16`",
@@ -11613,29 +11608,29 @@ fn unit_wave5a_numeric_api_adoption_markdown_has_required_policy_markers() {
     ] {
         assert!(
             markdown.contains(marker),
-            "docs/numeric-api-adoption-wave5.md missing required marker: {marker}"
+            "docs/maintainer/numeric-api-adoption-wave5.md missing required marker: {marker}"
         );
     }
 
     for issue in ["#331", "#332", "#333"] {
         assert!(
             markdown.contains(issue),
-            "docs/numeric-api-adoption-wave5.md must reference follow-up issue {issue}"
+            "docs/maintainer/numeric-api-adoption-wave5.md must reference follow-up issue {issue}"
         );
     }
 }
 
 #[test]
 fn unit_wave5a_numeric_api_adoption_json_has_required_rows_and_follow_up_links() {
-    let manifest_text = fs::read_to_string("docs/numeric-api-adoption-wave5.json")
-        .expect("read docs/numeric-api-adoption-wave5.json");
+    let manifest_text = fs::read_to_string("docs/maintainer/numeric-api-adoption-wave5.json")
+        .expect("read docs/maintainer/numeric-api-adoption-wave5.json");
     let manifest: serde_json::Value =
         serde_json::from_str(&manifest_text).expect("parse numeric api adoption wave5 json");
 
     for issue in ["#331", "#332", "#333"] {
         assert!(
             manifest_text.contains(issue),
-            "docs/numeric-api-adoption-wave5.json must reference follow-up issue {issue}"
+            "docs/maintainer/numeric-api-adoption-wave5.json must reference follow-up issue {issue}"
         );
     }
 
@@ -11644,11 +11639,11 @@ fn unit_wave5a_numeric_api_adoption_json_has_required_rows_and_follow_up_links()
             &manifest,
             &["std.buffer", "buffer.frame_length_count_domain"]
         ),
-        "docs/numeric-api-adoption-wave5.json must include std.buffer frame-length decision rows"
+        "docs/maintainer/numeric-api-adoption-wave5.json must include std.buffer frame-length decision rows"
     );
     assert!(
         json_has_object_with_terms(&manifest, &["std.net", "net.port_domain", "uint16"]),
-        "docs/numeric-api-adoption-wave5.json must include std.net port-domain decision rows"
+        "docs/maintainer/numeric-api-adoption-wave5.json must include std.net port-domain decision rows"
     );
 }
 
@@ -11656,14 +11651,14 @@ fn unit_wave5a_numeric_api_adoption_json_has_required_rows_and_follow_up_links()
 fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
     let migration_doc = fs::read_to_string("docs/fixed-width-primitives-migration.md")
         .expect("read docs/fixed-width-primitives-migration.md");
-    let adoption_doc = fs::read_to_string("docs/numeric-api-adoption-wave5.md")
-        .expect("read docs/numeric-api-adoption-wave5.md");
+    let adoption_doc = fs::read_to_string("docs/maintainer/numeric-api-adoption-wave5.md")
+        .expect("read docs/maintainer/numeric-api-adoption-wave5.md");
     let contributing_doc =
         fs::read_to_string("docs/contributing.md").expect("read docs/contributing.md");
     let io_doc =
         fs::read_to_string("docs/io-api-reference.md").expect("read docs/io-api-reference.md");
-    let implementation_doc = fs::read_to_string("docs/ai-agent-implementation.md")
-        .expect("read docs/ai-agent-implementation.md");
+    let implementation_doc = fs::read_to_string("docs/maintainer/ai-agent-implementation.md")
+        .expect("read docs/maintainer/ai-agent-implementation.md");
     let examples_ci =
         fs::read_to_string("scripts/ci/examples.sh").expect("read scripts/ci/examples.sh");
 
@@ -11689,7 +11684,7 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
     ] {
         assert!(
             adoption_doc.contains(marker),
-            "docs/numeric-api-adoption-wave5.md missing Wave 5D marker: {marker}"
+            "docs/maintainer/numeric-api-adoption-wave5.md missing Wave 5D marker: {marker}"
         );
     }
 
@@ -11713,7 +11708,7 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
     );
     assert!(
         implementation_doc.contains("## Wave 5D Migration Markers (`#333`)"),
-        "docs/ai-agent-implementation.md missing Wave 5D section marker"
+        "docs/maintainer/ai-agent-implementation.md missing Wave 5D section marker"
     );
 
     for marker in [
@@ -11726,7 +11721,7 @@ fn unit_wave5d_docs_examples_and_command_policy_markers_are_present() {
         );
         assert!(
             implementation_doc.contains(marker),
-            "docs/ai-agent-implementation.md missing Wave 5D marker: {marker}"
+            "docs/maintainer/ai-agent-implementation.md missing Wave 5D marker: {marker}"
         );
     }
 

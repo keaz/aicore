@@ -1,5 +1,7 @@
 # Async Event Loop Runtime
 
+*For users of AICore.*
+
 This document defines the runtime model used by async submit/wait APIs in `std.net`, `std.tls`, and `std.fs`.
 
 ## Scope

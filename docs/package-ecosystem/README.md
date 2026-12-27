@@ -1,5 +1,7 @@
 # Package Ecosystem Agent Guide (PKG-T6)
 
+*For AI agents that write AICore programs.*
+
 This guide is machine-first documentation for AICore package workflows.
 
 Use this when an agent must:

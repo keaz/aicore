@@ -1,5 +1,7 @@
 # Diagnostics Loop Recipe
 
+*For AI agents that write AICore programs.*
+
 ## Goal
 
 Triage failures quickly with machine-readable diagnostics and deterministic remediation steps.

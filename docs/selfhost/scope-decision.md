@@ -1,5 +1,7 @@
 # Self-Host Compiler Scope Decision
 
+*For the maintainer of AICore.*
+
 Status: Replaced on 2026-12-26 by [The Way To A Self-Hosted Compiler](port-decision.md) (`#563`)
 
 This page stays because issues, code comments and gates name it. The decision of `#447` (2026-10-11) in short:

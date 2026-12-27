@@ -1,5 +1,7 @@
 # Package Failure Playbooks
 
+*For AI agents that write AICore programs.*
+
 ## Resolver conflict (`E2114`)
 
 Symptom:

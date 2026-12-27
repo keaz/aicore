@@ -1,5 +1,7 @@
 # Agent-First Language Feature Playbook
 
+*For AI agents that write AICore programs.*
+
 Purpose: map implemented AICore language features to practical AI-agent authoring loops.
 
 Primary implementation references:
@@ -47,10 +49,9 @@ Guaranteed (ship-level) behavior comes from:
 - [`src/parser.rs`](../../src/parser.rs) + [`src/typecheck.rs`](../../src/typecheck.rs)
 - [`docs/diagnostic-codes.md`](../diagnostic-codes.md)
 
-Open/future behavior must be treated as non-guaranteed backlog and verified before automation depends on it:
-- [`docs/reference/open-issue-contracts.md`](../reference/open-issue-contracts.md)
+Behavior that only an open [issue](https://github.com/keaz/aicore/issues) describes does not exist yet. Do not write code that needs it.
 
-Rule for agents: if a workflow depends on an open-contract item, gate it behind explicit `aic check --json` and fail closed.
+Rule for agents: when you are not sure whether something exists, run `aic check --json` on a small program that uses it.
 
 ## Automation Guardrails
 

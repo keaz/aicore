@@ -1,5 +1,7 @@
 # Release Security and Operations (E9)
 
+*For the maintainer of AICore.*
+
 This document defines the production release controls for AICore.
 
 ## Scope
@@ -52,7 +54,7 @@ python3 scripts/release/release_ops.py sbom --output target/release/sbom.json --
 
 ### Checksums and attestations
 
-A release has one `SHA256SUMS` for all files, and an attestation of GitHub for the files of each system. A user needs no secret for the check: [Check And Install A Download](release/verify-download.md). How the workflow makes the files is in [Release Files And Systems](release/matrix.md).
+A release has one `SHA256SUMS` for all files, and an attestation of GitHub for the files of each system. A user needs no secret for the check: [Check And Install A Download](../release/verify-download.md). How the workflow makes the files is in [Release Files And Systems](../release/matrix.md).
 
 The self-host compiler has its own provenance file:
 
@@ -76,7 +78,7 @@ Checks include:
 
 ### Release policy
 
-Check that the documents and workflows of a release are there, that the workflows run this check, and that the table for scripts agrees with the [support policy](release/lts-policy.md):
+Check that the documents and workflows of a release are there, that the workflows run this check, and that the table for scripts agrees with the [support policy](../release/lts-policy.md):
 
 ```bash
 python3 scripts/release/release_ops.py policy
@@ -140,7 +142,7 @@ Disallowed runtime operations emit machine-readable diagnostics on stderr:
 {"code":"sandbox_policy_violation","trace_id":"ops-trace-001","profile":"ops-test","domain":"fs","operation":"read_text"}
 ```
 
-The program cannot change its own policy, and `aic run` refuses a program with C code when the policy denies something (`E5041`). Other programs, such as a shell, go around it: see [sandbox operations](security-ops/sandbox-operations.md).
+The program cannot change its own policy, and `aic run` refuses a program with C code when the policy denies something (`E5041`). Other programs, such as a shell, go around it: see [sandbox operations](../security-ops/sandbox-operations.md).
 
 ## Observability Telemetry
 
@@ -176,7 +178,7 @@ make release-preflight
 python3 scripts/release/release_ops.py policy
 ```
 
-`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the gates of the self-host [demonstrator](selfhost/README.md) for the current host: the bootstrap, its provenance, and the build of its own source, which checks the evidence of the gates. A release for users does not have the self-host compiler.
+`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the gates of the self-host [demonstrator](../selfhost/README.md) for the current host: the bootstrap, its provenance, and the build of its own source, which checks the evidence of the gates. A release for users does not have the self-host compiler.
 
 ## GitHub Actions
 

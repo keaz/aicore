@@ -1,5 +1,7 @@
 # Publish And Consume Packages
 
+*For AI agents that write AICore programs.*
+
 ## Create and publish a package (public registry)
 
 ```bash

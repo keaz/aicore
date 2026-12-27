@@ -1,11 +1,13 @@
 # Channel Slot Reclamation
 
+*For the maintainer of AICore.*
+
 Status: resolved by #500 (CORR-T12). This page records the design and the
 evidence. User-facing rules are in
 [`docs/io-concurrency-runtime.md#channels-and-locks-close-themselves`](../io-concurrency-runtime.md#channels-and-locks-close-themselves).
 
 Changed by MEM-T16 (step 3.15 of the roadmap): channels are in a slot table that
-grows ([Runtime Tables and Threads](../ai-agent-implementation.md#runtime-tables-and-threads-mem-t13)),
+grows ([Runtime Tables and Threads](ai-agent-implementation.md#runtime-tables-and-threads-mem-t13)),
 and a `Sender` or `Receiver` counts as an owner of its channel. A slot is free again
 when the last owner of both ends is gone, not when the channel is closed and empty.
 An id has 12 bits for the slot and 18 bits for its use counter, so it is still at

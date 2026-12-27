@@ -1,5 +1,7 @@
 # Self-Host Stage Compiler Matrix
 
+*For the maintainer of AICore.*
+
 The stage compiler matrix validates the latest self-hosted `aic_selfhost` executable through the command surfaces used by packages, examples, and release gates. It tests the demonstrator only. This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs.
 
 ## Scope

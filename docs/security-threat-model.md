@@ -1,5 +1,7 @@
 # AICore Threat Model
 
+*For users of AICore.*
+
 ## Scope
 
 In scope:

@@ -1,5 +1,7 @@
 # Bytes data API
 
+*For users of AICore.*
+
 `std.bytes` provides binary-safe payload handling for filesystem and networking APIs.
 
 ## Core type

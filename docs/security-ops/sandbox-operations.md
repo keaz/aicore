@@ -1,5 +1,7 @@
 # Sandbox Operations
 
+*For users of AICore.*
+
 This runbook documents sandbox profile design, enforcement semantics, and policy usage.
 
 ## Profile Model

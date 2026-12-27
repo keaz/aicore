@@ -1,5 +1,7 @@
 # Agent-First `aic` Command Playbook
 
+*For AI agents that write AICore programs.*
+
 Purpose: choose the right `aic` command at the right stage of an autonomous workflow.
 
 Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (stability contract).

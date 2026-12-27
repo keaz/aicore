@@ -1,5 +1,7 @@
 # Self-Host Conformance Coverage
 
+*For the maintainer of AICore.*
+
 This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs. 
 
 The manifest for the comparison with the Rust compiler is `tests/selfhost/rust_vs_selfhost_manifest.json`.

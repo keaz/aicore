@@ -58,8 +58,7 @@
           "or refactor to call a pure helper without side effects"
         ],
         "spec_refs": [
-          "docs/effect-system.md",
-          "docs/spec.md"
+          "docs/reference/effects.md"
         ]
       }
     }

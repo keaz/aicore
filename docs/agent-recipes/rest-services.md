@@ -1,5 +1,7 @@
 # AI Agent REST Implementation Guide (REST-T9)
 
+*For AI agents that write AICore programs.*
+
 HTTP and routing are packages, not parts of the language:
 
 | Package | Repository | What it has |
@@ -7,7 +9,7 @@ HTTP and routing are packages, not parts of the language:
 | `http` | <https://github.com/keaz/aicore-http> | the messages of HTTP/1.1, a server, a client, limits and timeouts, bodies in parts, TLS |
 | `routing` | <https://github.com/keaz/aicore-routing> | finds the target for a method and a path |
 
-Both are written in AICore, without intrinsic functions and without C code. Their documents, tests and examples are in their repositories. This guide tells an agent which part of this repository a service uses, and where a change belongs. The former modules `std.http`, `std.http_server` and `std.router` are gone; [HTTP and routing are packages](io-migration.md#14-http-and-routing-are-packages) has a table with the old and the new calls.
+Both are written in AICore, without intrinsic functions and without C code. Their documents, tests and examples are in their repositories. This guide tells an agent which part of this repository a service uses, and where a change belongs. The former modules `std.http`, `std.http_server` and `std.router` are gone; [HTTP and routing are packages](../io-migration.md#14-http-and-routing-are-packages) has a table with the old and the new calls.
 
 ## 1. Non-Negotiable Delivery Rules
 
@@ -30,13 +32,13 @@ A service uses these parts of the core. All of them are useful without HTTP.
 | Bytes, text and JSON | `std/bytes.aic`, `std/string.aic`, `std/json.aic`, `src/codegen/generator_json_regex.rs` |
 | Packages and their dependencies | `src/package_loader.rs`, `src/package_workflow.rs` |
 | Help for an `import` of a removed module | `REMOVED_MODULES` in `src/std_policy.rs` |
-| Implementation notes | `docs/ai-agent-implementation.md` |
+| Implementation notes | `docs/maintainer/ai-agent-implementation.md` |
 
 Machine-checkable file reference set:
 
 <!-- rest-guide:paths:start -->
 AGENTS.md
-docs/ai-agent-implementation.md
+docs/maintainer/ai-agent-implementation.md
 scripts/ci/examples.sh
 src/codegen/generator_json_regex.rs
 src/codegen/generator_net_tls_buffer.rs

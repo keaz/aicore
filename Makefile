@@ -606,20 +606,16 @@ docs-check:
 	$(CARGO) test --locked --test grammar_conformance_tests
 	$(CARGO) test --locked --test doc_links_tests
 	@test -f docs/spec.md
-	@test -f docs/syntax.md
 	@test -f docs/ir-schema.md
 	@test -f docs/id-allocation.md
-	@test -f docs/type-system.md
-	@test -f docs/effect-system.md
-	@test -f docs/capability-protocols.md
-	@test -f docs/contracts.md
+	@test -f docs/agent-recipes/capabilities.md
 	@test -f docs/diagnostic-codes.md
 	@test -f docs/cli-contract.md
 	@test -f docs/sarif.md
 	@test -f docs/ide-integration.md
 	@test -f docs/llvm-backend.md
-	@test -f docs/backend-llvm.md
-	@test -f docs/selfhost-driver.md
+	@test -f docs/selfhost/backend-llvm.md
+	@test -f docs/selfhost/driver.md
 	@test -f docs/agent-tooling/README.md
 	@test -f docs/agent-tooling/protocol-v1.md
 	@test -f docs/agent-tooling/incremental-daemon.md
@@ -634,7 +630,7 @@ docs-check:
 	@test -f docs/agent-tooling/schemas/fix-response.schema.json
 	@test -f docs/agent-tooling/schemas/testgen-response.schema.json
 	@test -f docs/package-workflow.md
-	@test -f docs/ai-agent-rest-guide.md
+	@test -f docs/agent-recipes/rest-services.md
 	@test -f docs/package-ecosystem/README.md
 	@test -f docs/package-ecosystem/publish-consume.md
 	@test -f docs/package-ecosystem/workspaces-and-locks.md
@@ -645,7 +641,7 @@ docs-check:
 	@test -f docs/io-concurrency-runtime.md
 	@test -f docs/io-api-reference.md
 	@test -f docs/io-cookbook.md
-	@test -f docs/io-agent-guide.md
+	@test -f docs/agent-recipes/io.md
 	@test -f docs/io-migration.md
 	@test -f docs/intrinsics-runtime-bindings.md
 	@test -f docs/io-runtime/README.md
@@ -656,7 +652,7 @@ docs-check:
 	@test -f docs/io-runtime/lifecycle-playbook.md
 	@test -f docs/data-regex.md
 	@test -f docs/std-compatibility.md
-	@test -f docs/e8-verification-gates.md
+	@test -f docs/maintainer/e8-verification-gates.md
 	@test -f docs/verification-quality/README.md
 	@test -f docs/verification-quality/contracts-proof-obligations.md
 	@test -f docs/verification-quality/effect-protocols.md
@@ -664,7 +660,7 @@ docs-check:
 	@test -f docs/verification-quality/concurrency-stress-replay.md
 	@test -f docs/verification-quality/perf-sla-playbook.md
 	@test -f docs/verification-quality/incident-reproduction.md
-	@test -f docs/release-security-ops.md
+	@test -f docs/maintainer/release-security-ops.md
 	@test -f docs/security-ops/README.md
 	@test -f docs/security-ops/release-runbook.md
 	@test -f docs/security-ops/sandbox-operations.md
@@ -760,7 +756,7 @@ docs-check:
 	@grep -q "aic test" README.md
 	@grep -q "aic run" README.md
 	@grep -q "aic contract" README.md
-	@grep -q "docs/ai-agent-rest-guide.md" README.md
+	@grep -q "docs/agent-recipes/rest-services.md" README.md
 	@$(CARGO) test --locked --test agent_recipe_tests tutorial_chapters_and_agent_steps_contract_is_deterministic -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_explain_human_and_machine_readable_outputs -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs -- --exact

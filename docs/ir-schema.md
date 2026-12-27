@@ -1,5 +1,7 @@
 # IR Schema
 
+*For contributors to the compiler.*
+
 Canonical serialization: JSON (`serde`), stable IDs and deterministic field ordering.
 
 Schema version: `1` (`CURRENT_IR_SCHEMA_VERSION`).

@@ -1,5 +1,7 @@
 # IO Cookbook
 
+*For users of AICore.*
+
 This cookbook provides deterministic implementation patterns for the current IO runtime.
 Use these patterns when writing examples, agent workflows, or production-oriented AIC programs.
 

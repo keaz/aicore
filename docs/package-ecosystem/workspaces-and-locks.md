@@ -1,5 +1,7 @@
 # Workspaces And Lockfiles
 
+*For AI agents that write AICore programs.*
+
 ## Workspace manifest
 
 ```toml

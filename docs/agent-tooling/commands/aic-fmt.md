@@ -1,8 +1,10 @@
 # `aic fmt` Guide
 
+*For AI agents that write AICore programs.*
+
 Related docs:
 - [Agent-First aic Command Playbook](../aic-command-playbook.md)
-- [`docs/syntax.md` canonical formatting contract](../../syntax.md#canonical-formatting-contract)
+- [Syntax reference](../../reference/syntax.md)
 - [`src/formatter.rs`](../../../src/formatter.rs), [`src/formatter/layout.rs`](../../../src/formatter/layout.rs), [`src/format_files.rs`](../../../src/format_files.rs)
 
 ## What it does

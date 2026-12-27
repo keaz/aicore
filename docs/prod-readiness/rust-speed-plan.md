@@ -1,5 +1,7 @@
 # How AICore Gets the Speed of Rust
 
+*For the maintainer of AICore.*
+
 Status: accepted by the user on 2026-12-26 with all recommendations. Item 2.40 of [the execution plan](execution-plan.md), whose Wave 6 has the steps. The numbers are measurements and trials of that day; nothing here was implemented then.
 
 - [Answer](#answer)

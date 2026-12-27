@@ -1,5 +1,7 @@
 # Configuration
 
+*For users of AICore.*
+
 ## Settings of a program
 
 Two ways do this.

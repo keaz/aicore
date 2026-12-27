@@ -1,5 +1,7 @@
 # Contributing
 
+*For contributors to the compiler.*
+
 See also: [Architecture](./architecture.md), [Spec](./spec.md), [Reference Manual](./reference/syntax.md)
 
 This is the detailed guide. [CONTRIBUTING.md](../CONTRIBUTING.md) is the short way from an idea to a pull request, and says which changes are welcome now. The first part is for everybody: build, change, test, pull request. The part [For Maintainers](#for-maintainers) has the full gate and the rules for `main`.

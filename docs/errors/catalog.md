@@ -1,5 +1,7 @@
 # Diagnostic Code Catalog
 
+*For users of AICore.*
+
 This catalog covers all registered diagnostics from `src/diagnostic_codes.rs` (449 codes).
 
 Each code has one row: what the compiler reports, how to produce it, and how to fix it.
@@ -7,7 +9,7 @@ Each code has one row: what the compiler reports, how to produce it, and how to 
 examples stay true as the compiler changes. `aic explain <code>` prints the row of a code (the
 catalog is compiled into the `aic` binary), so edit a row here to change its explanation.
 Open follow-ups (parity gaps, code reuse, untested package rows) are tracked in
-[`catalog-remaining-work.md`](catalog-remaining-work.md).
+[`catalog-remaining-work.md`](../maintainer/catalog-remaining-work.md).
 
 ## Reading a row
 

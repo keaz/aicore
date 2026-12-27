@@ -1,5 +1,7 @@
 # Memory And Ownership Recipe
 
+*For AI agents that write AICore programs.*
+
 How to write AICore code that passes the ownership checks at the first try. CI compiles every program on this page (`tests/doc_code_blocks_tests.rs`, part of `make docs-check`). The full rules are in the [Memory reference](../reference/memory.md).
 
 ## The Short Version

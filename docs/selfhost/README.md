@@ -1,5 +1,7 @@
 # The Self-Host Compiler
 
+*For the maintainer of AICore.*
+
 `compiler/aic/` has a compiler for a small part of AICore, written in AICore. It is a **bootstrap demonstrator**: it shows that AICore can build a program of 44,000 lines, and that this program can build itself.
 
 It is not a compiler for user programs. The Rust compiler in `src/` is the only one, and every command of `aic` uses it. The demonstrator is frozen: it does not get new features of the language.

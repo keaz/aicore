@@ -1,5 +1,7 @@
 # Tail Call Optimization
 
+*For users of AICore.*
+
 This runtime/compiler path enables automatic tail-call optimization (TCO) for eligible tail-position function calls.
 
 ## What Is Optimized

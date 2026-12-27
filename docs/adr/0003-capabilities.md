@@ -1,5 +1,7 @@
 # ADR 0003: The `capabilities` clause and values that need none
 
+*For contributors to the compiler.*
+
 - Status: accepted (2026-12-25). Implemented: the rule for the clause (part 1) and directories as values (part 2).
 - Date: 2026-12-25
 - Applies to: the Rust reference compiler (`src/`) and `std/`. The self-host compiler is frozen and out of scope.

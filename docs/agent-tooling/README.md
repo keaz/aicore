@@ -1,5 +1,7 @@
 # Agent Tooling Docs (AG-T6)
 
+*For AI agents that write AICore programs.*
+
 Machine-first reference for agent-native, IR-first compiler, diagnostic, and editor integration.
 
 ## Versioned protocol
@@ -106,7 +108,7 @@ Before merging command/feature documentation updates:
 2. Validate diagnostic references against `docs/diagnostic-codes.md`.
 3. Ensure README and `docs/agent-tooling/README.md` link to any new agent docs.
 4. Verify examples/command snippets use current flag shapes (`aic <command> --help`).
-5. Keep guaranteed behavior in `docs/reference/*`; keep forward-looking items in `docs/reference/open-issue-contracts.md`.
+5. Keep guaranteed behavior in `docs/reference/*`, and plans in the issues.
 
 ## Maintainer notes
 

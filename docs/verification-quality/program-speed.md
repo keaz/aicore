@@ -1,5 +1,7 @@
 # Speed of whole programs
 
+*For contributors to the compiler.*
+
 `make program-speed` measures 17 programs, compares them with the numbers of the last version that a person accepted, and shows how many times more than Rust they need. It runs each night in a workflow of its own (`.github/workflows/nightly-speed.yml`), so that a loss of speed does not fail a run of the memory gates. It takes about a minute on a Mac. It is not a part of `make ci`: for the memory management, `make ci` has the [speed gate](memory-gates.md#speed-gate).
 
 `benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same work in the same way. Both print a result at the end that depends on all of the work.

@@ -1,5 +1,7 @@
 # IO Runtime Guide (IO-T6)
 
+*For users of AICore.*
+
 This guide is the agent-facing entrypoint for the complete IO runtime surface in AICore.
 
 Use this when building CLI tools, network services, scheduled jobs, and concurrent workers.
@@ -141,7 +143,7 @@ Expected final line for each: `42`.
 - Resource lifecycle + long-running service guidance: `docs/io-runtime/lifecycle-playbook.md`
 - Pools of connections (a package): `docs/io-runtime/connection-pool.md`
 - Retries (a loop or a package): `docs/examples/retry-workflow.md`
-- Channel slot reclamation (design and evidence, #500): `docs/io-runtime/channel-slot-reclamation.md`; example `examples/io/channel_slot_reuse.aic`
+- Channel slot reclamation (design and evidence, #500): `docs/maintainer/channel-slot-reclamation.md`; example `examples/io/channel_slot_reuse.aic`
 - External protocol integration harness contract: `docs/io-runtime/integration-harness.md`
 - FS API contract: `docs/io-filesystem.md`
 - Proc/env/path contract: `docs/io-process-env-path.md`

@@ -1,5 +1,7 @@
 # Concurrency Stress Replay Gate (AGX3-T3)
 
+*For contributors to the compiler.*
+
 This runbook defines deterministic concurrency stress validation and replay for channels, mutexes, tasks, and select semantics.
 
 ## Scope

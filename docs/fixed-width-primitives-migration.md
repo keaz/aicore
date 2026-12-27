@@ -1,5 +1,7 @@
 # Fixed-Width Primitives Migration Guide
 
+*For users of AICore.*
+
 This guide covers practical migration from `Int`/`Float` usage to fixed-width primitives:
 
 - `Int8`, `Int16`, `Int32`, `Int64`, `Int128`
@@ -79,8 +81,8 @@ Canonical Wave 2B examples for CI wiring:
 
 ## Wave 5A numeric adoption matrix (`#330`)
 
-- Human-readable matrix: `docs/numeric-api-adoption-wave5.md`.
-- Machine-readable matrix: `docs/numeric-api-adoption-wave5.json`.
+- Human-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.md`.
+- Machine-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.json`.
 - Wave 5A policy categories:
   - counts/lengths/capacity/index -> `USize` or explicit unsigned fixed-width wrappers
   - protocol fields/frame lengths/ports/codes -> fixed-width unsigned domains

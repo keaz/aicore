@@ -1,5 +1,7 @@
 # Local Machine Setup
 
+*For users of AICore.*
+
 This guide shows how to build `aic` from the source on a local development machine. For the finished program of a release, see [Check And Install A Download](release/verify-download.md).
 
 ## 1. Prerequisites

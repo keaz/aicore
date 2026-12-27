@@ -1,5 +1,7 @@
 # The Ownership Report
 
+*For AI agents that write AICore programs.*
+
 `aic check --report-ownership` says what each function of a package can cost: memory, copies and owners. The compiler finds this without running the program. The terms come from [ADR 0004](../adr/0004-cost-model.md).
 
 ```bash

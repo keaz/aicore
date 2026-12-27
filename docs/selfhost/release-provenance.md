@@ -1,5 +1,7 @@
 # Self-Host Release Provenance
 
+*For the maintainer of AICore.*
+
 This document defines the gate that writes down where the files of the self-host bootstrap come from. This page is for the maintainers of the gates. The self-host compiler is a frozen [demonstrator](README.md), and no compiler for user programs. A release for users does not have these files. For the files of a release, see [check a download](../release/verify-download.md).
 
 The gate covers only the files and reports of the bootstrap. Library packages, services, editor tooling, and application packages use their own release processes.

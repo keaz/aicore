@@ -1,5 +1,7 @@
 # Feature Loop Recipe
 
+*For AI agents that write AICore programs.*
+
 ## Goal
 
 Ship a feature with deterministic check/build behavior and runnable validation.

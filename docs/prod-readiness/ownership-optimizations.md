@@ -1,5 +1,7 @@
 # Ownership Optimizations That Are Left (MEM-T12)
 
+*For the maintainer of AICore.*
+
 Decided on 2026-12-26 for [#585]. This page says what the compiler does already, where programs spend memory operations, what each remaining optimization would bring, and whether to build it. The numbers are instructions of `--release` programs (M: million), because other work ran on the machine and made times useless.
 
 ## Decisions

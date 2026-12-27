@@ -1,5 +1,7 @@
 # Data/Text Cookbook
 
+*For users of AICore.*
+
 This cookbook focuses on high-signal workflows that autonomous agents can implement without guessing runtime behavior.
 
 ## Workflow 1: Ingest -> Transform -> Emit

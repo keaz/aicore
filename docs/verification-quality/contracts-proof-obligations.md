@@ -1,5 +1,7 @@
 # Contracts Proof Obligations
 
+*For contributors to the compiler.*
+
 This runbook documents the static verifier model in the Rust compiler (`src/contracts.rs`).
 
 ## Obligation Types

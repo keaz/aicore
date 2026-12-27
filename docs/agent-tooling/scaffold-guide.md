@@ -1,5 +1,7 @@
 # Scaffold Guide
 
+*For AI agents that write AICore programs.*
+
 Reference guide for `aic scaffold` happy-path usage.
 
 ## Struct

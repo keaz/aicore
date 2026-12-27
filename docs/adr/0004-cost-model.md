@@ -1,5 +1,7 @@
 # ADR 0004: The cost model: operations, places and three answers
 
+*For contributors to the compiler.*
+
 - Status: accepted (2026-12-26). Implemented: the model, the trace of a program, the costs of a function together with its calls (`src/cost.rs`), and the promises `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` ([#579]). `aic check --report-ownership` shows the costs ([#578]), see [The Ownership Report](../agent-tooling/ownership-report.md), and `aic diff --ownership` compares two of its reports ([#580]).
 - Date: 2026-12-26
 - Applies to: the Rust reference compiler (`src/`), its runtime (`src/codegen/runtime/`) and `std/`. The self-host compiler is frozen and out of scope.

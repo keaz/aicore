@@ -1,5 +1,7 @@
 # IDE Integration Guide (E7)
 
+*For users of AICore.*
+
 AICore exposes an LSP server via:
 
 ```bash

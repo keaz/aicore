@@ -1,5 +1,7 @@
 # Check And Install A Download
 
+*For users of AICore.*
+
 This page is for a release of AICore on the [release page](https://github.com/keaz/aicore/releases). It shows how you can prove that a file is the one that this repository built, with public information only, and how you install it.
 
 There are two checks:

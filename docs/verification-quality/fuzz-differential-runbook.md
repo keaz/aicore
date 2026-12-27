@@ -1,5 +1,7 @@
 # Fuzzing and Differential Runbook
 
+*For contributors to the compiler.*
+
 This runbook covers QV-T3 and QV-T4 quality gates.
 
 ## Fuzzing Architecture (QV-T3)

@@ -1,5 +1,7 @@
 # IO Runtime Lifecycle And Service Playbook
 
+*For users of AICore.*
+
 This document provides agent-focused lifecycle rules, capability boundaries, and long-running service constraints.
 
 ## Resource Lifecycle Rules

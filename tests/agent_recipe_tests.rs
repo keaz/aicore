@@ -21,7 +21,7 @@ fn recipe_docs() -> Vec<PathBuf> {
 }
 
 fn rest_guide_doc() -> PathBuf {
-    repo_root().join("docs/ai-agent-rest-guide.md")
+    repo_root().join("docs/agent-recipes/rest-services.md")
 }
 
 fn tutorial_agent_steps_path() -> PathBuf {
@@ -662,9 +662,8 @@ fn wave2a_size_integer_example_contracts_are_ci_wired() {
 #[test]
 fn wave2b_float_example_contracts_are_ci_wired() {
     let root = repo_root();
-    let spec_doc = fs::read_to_string(root.join("docs/spec.md")).expect("read docs/spec.md");
-    let type_doc =
-        fs::read_to_string(root.join("docs/type-system.md")).expect("read docs/type-system.md");
+    let types_doc = fs::read_to_string(root.join("docs/reference/types.md"))
+        .expect("read docs/reference/types.md");
     let llvm_doc =
         fs::read_to_string(root.join("docs/llvm-backend.md")).expect("read docs/llvm-backend.md");
     let migration_doc = fs::read_to_string(root.join("docs/fixed-width-primitives-migration.md"))
@@ -698,25 +697,14 @@ fn wave2b_float_example_contracts_are_ci_wired() {
     );
 
     for required in [
-        "Float32",
-        "Float64",
-        "Float` is a compatibility alias to `Float64",
+        "| `Float32` | floating point with 32 bits | `f32` |",
+        "| `Float64` | floating point with 64 bits | `f64` |",
+        "`Float` is an alias of `Float64`",
+        "`Float32` with `Float64` is an error",
     ] {
         assert!(
-            spec_doc.contains(required),
-            "docs/spec.md must document wave2b float policy marker: {required}"
-        );
-    }
-
-    for required in [
-        "Float literal suffixes",
-        "f32",
-        "f64",
-        "Float32` with `Float64`/`Float` is rejected",
-    ] {
-        assert!(
-            type_doc.contains(required),
-            "docs/type-system.md must document wave2b float policy marker: {required}"
+            types_doc.contains(required),
+            "docs/reference/types.md must document wave2b float policy marker: {required}"
         );
     }
 
@@ -2074,7 +2062,7 @@ fn intrinsics_runtime_bindings_docs_test_commands_are_executable() {
 #[test]
 fn capability_protocols_doc_has_required_sections_and_examples() {
     let root = repo_root();
-    let doc_path = root.join("docs/capability-protocols.md");
+    let doc_path = root.join("docs/agent-recipes/capabilities.md");
     let text = fs::read_to_string(&doc_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", doc_path.display()));
 
@@ -2106,7 +2094,7 @@ fn capability_protocols_doc_has_required_sections_and_examples() {
 
 #[test]
 fn capability_protocols_docs_test_commands_are_executable() {
-    let doc_path = repo_root().join("docs/capability-protocols.md");
+    let doc_path = repo_root().join("docs/agent-recipes/capabilities.md");
     let text = fs::read_to_string(&doc_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", doc_path.display()));
     let commands = extract_docs_test_commands(&text);
@@ -2121,8 +2109,8 @@ fn capability_protocols_docs_test_commands_are_executable() {
 #[test]
 fn wave5a_numeric_api_artifacts_are_cross_linked_and_issue_linked() {
     let root = repo_root();
-    let markdown_path = root.join("docs/numeric-api-adoption-wave5.md");
-    let json_path = root.join("docs/numeric-api-adoption-wave5.json");
+    let markdown_path = root.join("docs/maintainer/numeric-api-adoption-wave5.md");
+    let json_path = root.join("docs/maintainer/numeric-api-adoption-wave5.json");
 
     let markdown = fs::read_to_string(&markdown_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", markdown_path.display()));
@@ -2132,8 +2120,8 @@ fn wave5a_numeric_api_artifacts_are_cross_linked_and_issue_linked() {
         .unwrap_or_else(|err| panic!("failed to parse {}: {err}", json_path.display()));
 
     for marker in [
-        "Human-readable matrix: `docs/numeric-api-adoption-wave5.md`",
-        "Machine-readable matrix: `docs/numeric-api-adoption-wave5.json`",
+        "Human-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.md`",
+        "Machine-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.json`",
         "### `#331` Counts/Lengths/Capacity/Index Rollout",
         "### `#332` Protocol Fields/Frame Lengths/Ports/Codes Rollout",
         "### `#333` Float Math/Serde/Format Rollout",
@@ -2174,13 +2162,13 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
     let fixed_width_path = root.join("docs/fixed-width-primitives-migration.md");
     let fixed_width_doc = fs::read_to_string(&fixed_width_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", fixed_width_path.display()));
-    let adoption_path = root.join("docs/numeric-api-adoption-wave5.md");
+    let adoption_path = root.join("docs/maintainer/numeric-api-adoption-wave5.md");
     let adoption_doc = fs::read_to_string(&adoption_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", adoption_path.display()));
     let io_doc_path = root.join("docs/io-api-reference.md");
     let io_doc = fs::read_to_string(&io_doc_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", io_doc_path.display()));
-    let implementation_doc_path = root.join("docs/ai-agent-implementation.md");
+    let implementation_doc_path = root.join("docs/maintainer/ai-agent-implementation.md");
     let implementation_doc = fs::read_to_string(&implementation_doc_path).unwrap_or_else(|err| {
         panic!(
             "failed to read {}: {err}",

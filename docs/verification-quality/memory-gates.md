@@ -1,5 +1,7 @@
 # Memory Gates (MEM-T14)
 
+*For contributors to the compiler.*
+
 The compiler decides where a value is freed, which names only borrow it, and which use takes it over. A mistake there is a use after free in a program that is correct. These gates look for such mistakes, and for data races in the runtime.
 
 ## What each gate finds
@@ -122,7 +124,7 @@ reduced program (output):
 3. If it is right with `--count-every-copy` and wrong without, the mistake is in the analysis or in the code that uses it: `src/ownership/data.rs`, `src/last_use.rs` or `src/codegen/generator_borrow.rs`. If it is wrong in both builds, look into `src/codegen/generator_memory.rs` and the runtime.
 4. Add the reduced program as a test to `tests/memory_management_tests.rs`.
 
-**Programs that panic.** With `--panics calls`, a helper function that most expressions use panics for one of 13 texts. With `--panics drops`, a `drop` method panics once in each case. Each case runs in a task, where the panic ends. The case then has to release everything exactly once, in the same order in all builds. A mistake here is often in the lines that say what a function owns, see "Panics and Unwinding" in [AI agent implementation](../ai-agent-implementation.md).
+**Programs that panic.** With `--panics calls`, a helper function that most expressions use panics for one of 13 texts. With `--panics drops`, a `drop` method panics once in each case. Each case runs in a task, where the panic ends. The case then has to release everything exactly once, in the same order in all builds. A mistake here is often in the lines that say what a function owns, see "Panics and Unwinding" in [AI agent implementation](../maintainer/ai-agent-implementation.md).
 
 Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
 
@@ -161,7 +163,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 **The allocator of the system.** The script sets `MallocSpaceEfficient=1` (macOS) and `MALLOC_ARENA_MAX=1` (Linux) for the server. Without it the server grows on macOS from 2,560 to 2,880 KiB in 1,000,000 requests, and to 3,296 KiB in 4,000,000. That is not a leak: `heap` shows 496 live blocks after 200,000 requests and 497 after 4,000,000. The allocator keeps free pages for each processor, and the threads of the server meet on more of them with time. With the setting, the memory stays at 1,600 KiB. So a server in production can be some hundred KiB larger than its live blocks.
 
-Small blocks are not in this: they come from [the pages of the runtime](../ai-agent-implementation.md#heap-memory-mem-t2-470).
+Small blocks are not in this: they come from [the pages of the runtime](../maintainer/ai-agent-implementation.md#heap-memory-mem-t2-470).
 
 **When it fails,** find out which request does it: leave only one kind in `KINDS`. `AIC_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
 

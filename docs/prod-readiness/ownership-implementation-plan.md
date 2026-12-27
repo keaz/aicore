@@ -1,5 +1,7 @@
 # Ownership model: implementation plan
 
+*For the maintainer of AICore.*
+
 - Status: accepted on 2026-12-23, together with [ADR 0002](../adr/0002-ownership-memory-model.md). All items can start, in the order below.
 - Date: 2026-12-22
 - Fits into: Wave 3 of the [execution plan](execution-plan.md). Its rules for every item apply here too.
@@ -113,7 +115,7 @@ In addition to the rules of the execution plan:
 3. The outputs are also the same under `--check-leaks`. That mode already fills a released block with a pattern and keeps it in quarantine, so a borrow that outlives its owner reads the pattern. The runtime reports a retain or release of such a block, but not a plain read of it. Therefore 3.8 makes the leak gate compare outputs with a normal run.
 4. The speed programs of the step are measured in `--release`, before and after, on the same machine, one at a time. Run them under a memory guard and with low parallelism.
 5. `aic bench` stays within its budgets.
-6. `docs/reference/memory.md` and `docs/ai-agent-implementation.md` describe the new behavior.
+6. `docs/reference/memory.md` and `docs/maintainer/ai-agent-implementation.md` describe the new behavior.
 
 ## Steps
 
@@ -188,7 +190,7 @@ Each section is the draft of its issue. Copy it into the "Language roadmap task"
 
 Do it in two commits. First, only functions that are never used as a value, trait method or `async fn` borrow, so no wrapper is needed. Then add the wrappers.
 
-**Files.** `src/codegen/generator_memory.rs`, `src/codegen/generator_core.rs`, `src/codegen/generator_control_flow.rs`, `src/codegen/generator_collections.rs`, `src/codegen/mod.rs`, `src/codegen/runtime/part01.c`, `scripts/ci/examples.sh`, `scripts/ci/leak-gate.py`, `docs/ai-agent-implementation.md`.
+**Files.** `src/codegen/generator_memory.rs`, `src/codegen/generator_core.rs`, `src/codegen/generator_control_flow.rs`, `src/codegen/generator_collections.rs`, `src/codegen/mod.rs`, `src/codegen/runtime/part01.c`, `scripts/ci/examples.sh`, `scripts/ci/leak-gate.py`, `docs/maintainer/ai-agent-implementation.md`.
 
 **Tests.** `src/codegen/tests.rs`: no retain and no release for a borrowed argument in a loop; `musttail` is still there for each present test. `tests/memory_management_tests.rs`: the same function called directly, as a `Fn` value, through a trait bound and through `dyn`; an argument that is also the receiver; the same value borrowed and taken in one call; recursion between two functions; early release of a large value before a later call. Run them with `--check-leaks` and compare the output.
 
@@ -366,7 +368,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 - Reading or changing one map takes no lock that all maps share. A map has one owner, so its entries need none. Where several threads can reach one object through ids, it gets its own lock.
 - This moves the item about the tables from 4.9 to here.
 
-**Files.** `src/codegen/runtime/part01.c` to `part05.c`, `docs/io-concurrency-runtime.md`, `docs/ai-agent-implementation.md`.
+**Files.** `src/codegen/runtime/part01.c` to `part05.c`, `docs/io-concurrency-runtime.md`, `docs/maintainer/ai-agent-implementation.md`.
 
 **Tests.** `tests/execution_tests.rs`: several tasks that open, use and close maps, sets, buffers and files at the same time, with checked results; a stale id is still refused. A run of these programs under ThreadSanitizer.
 

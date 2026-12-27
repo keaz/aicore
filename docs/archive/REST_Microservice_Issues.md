@@ -1,6 +1,8 @@
 # REST Microservice Readiness — GitHub Issues
 
-> **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This is an early issue list, kept for history only. The REST-T1 to REST-T8 work it proposes has landed in other forms: loops, `std.string`, `std.map`, `std.http_server`, `std.router` and `std.json` exist, and the proposed syntax and APIs below differ from the real ones. Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status), the [std API index](../std-api/index.md) and the [REST + async support matrix](../../README.md#rest--async-support-matrix).
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
+> **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This is an early issue list, kept for history only. The REST-T1 to REST-T8 work it proposes has landed in other forms: loops, `std.string`, `std.map`, `std.http_server`, `std.router` and `std.json` exist, and the proposed syntax and APIs below differ from the real ones. Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status), the [std API index](../std-api/index.md) and the [REST + async support matrix](../../README.md#async-support-matrix).
 
 
 > These issues track the missing language capabilities required to build REST microservices in AICore.

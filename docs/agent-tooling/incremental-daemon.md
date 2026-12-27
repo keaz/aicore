@@ -1,5 +1,7 @@
 # Incremental Daemon Protocol (AG-T4)
 
+*For AI agents that write AICore programs.*
+
 `aic daemon` exposes a line-delimited JSON-RPC 2.0 interface over stdio for long-lived check/build and collaboration-session workflows.
 
 Goals:

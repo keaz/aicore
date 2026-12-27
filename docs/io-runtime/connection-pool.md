@@ -1,5 +1,7 @@
 # Connection Pools
 
+*For users of AICore.*
+
 A pool of connections is a package, not a part of `std`: <https://github.com/keaz/aicore-pool>. The module was `std.pool` before ([#555](https://github.com/keaz/aicore/issues/555)). An `import std.pool;` is `E2100` now, and its help names the package.
 
 ```toml

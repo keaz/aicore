@@ -1,31 +1,57 @@
 # Documentation Index
 
-Start here if you want the shortest path to the right docs.
+Find the part for you. The first line of a page outside of `reference/`, `std-api/`, `tutorial/` and `examples/` says who it is for.
 
-## Paths
+- [I want to write programs](#i-want-to-write-programs)
+- [I want to contribute](#i-want-to-contribute)
+- [I am an AI agent, or I work with one](#i-am-an-ai-agent-or-i-work-with-one)
+- [I maintain AICore](#i-maintain-aicore)
 
-- Build and install `aic` on your computer: [local machine setup](local-machine-setup.md)
-- Take part in the project: [how to contribute](../CONTRIBUTING.md)
-- Work on the compiler: [contributing](contributing.md), [architecture](architecture.md)
-- Project overview, setup and feature status: [README](../README.md) ([status matrix](../README.md#status))
-- Language reference: [syntax](reference/syntax.md) and the full [grammar](grammar.ebnf), [types](reference/types.md), [expressions](reference/expressions.md), [statements](reference/statements.md), [pattern matching](reference/pattern-matching.md), [effects](reference/effects.md), [core traits](reference/core-traits.md), [maps and sets](reference/maps-and-sets.md), [JSON forms](reference/json.md) ([migration](json-migration.md)), [memory](reference/memory.md)
-- Standard library and IO: [Std API index](std-api/index.md), [IO API reference](io-api-reference.md), [IO cookbook](io-cookbook.md)
-- Runnable examples: [examples/README.md](../examples/README.md)
-- Documentation examples and workflows: [docs/examples/README.md](examples/README.md)
-- Test guidance and gates: [tests/README.md](../tests/README.md), [verification quality runbooks](verification-quality/README.md)
-- Self-host compiler, a demonstrator and not for user programs: [what it can do](selfhost/README.md), [the way to a complete one](selfhost/port-decision.md), [selfhost/supported-operation-runbook.md](selfhost/supported-operation-runbook.md) for the maintainers of its gates
-- Agent tooling: [agent-tooling/README.md](agent-tooling/README.md), [agent-recipes/README.md](agent-recipes/README.md)
-- Runtime and operations: [IO runtime](io-runtime/README.md), [security ops](security-ops/README.md)
+## I want to write programs
+
+- Start: [README](../README.md), [setup](local-machine-setup.md), [tutorial](tutorial/01-hello-world.md), [examples](../examples/README.md)
+- What works today: [status matrix](../README.md#status)
+- Rules of the language: [syntax](reference/syntax.md) and the full [grammar](grammar.ebnf), [types](reference/types.md), [expressions](reference/expressions.md), [integer arithmetic](reference/integer-arithmetic.md), [statements](reference/statements.md), [pattern matching](reference/pattern-matching.md), [modules](reference/modules.md), [generics](reference/generics.md), [core traits](reference/core-traits.md), [`dyn` objects](reference/dyn-trait-objects.md), [iterators](reference/iterators.md), [effects](reference/effects.md), [contracts](reference/contracts.md), [memory](reference/memory.md), [maps and sets](reference/maps-and-sets.md), [JSON forms](reference/json.md) ([migration](json-migration.md))
+- What AICore guarantees as a whole: [specification](spec.md)
+- Standard library: [Std API index](std-api/index.md), [IO API reference](io-api-reference.md), [IO cookbook](io-cookbook.md), [IO runtime](io-runtime/README.md), [data and text](data-text/README.md)
+- Tools: [CLI contract](cli-contract.md), [packages](package-workflow.md), [editors](ide-integration.md), [debugging](debugging.md), [workflows](examples/README.md)
+- Errors: [catalog](errors/catalog.md), [list of the codes](diagnostic-codes.md)
 - Releases: [check and install a download](release/verify-download.md), [change log](../CHANGELOG.md), [support policy](release/lts-policy.md), [report a security problem](../SECURITY.md), [licenses](../COPYRIGHT.md)
-- Architecture decision records: [ADR 0001: Memory model (hybrid reference counting)](adr/0001-memory-model.md), [ADR 0002: Ownership with inferred borrowing](adr/0002-ownership-memory-model.md), [ADR 0003: The `capabilities` clause and values that need none](adr/0003-capabilities.md), [ADR 0004: The cost model](adr/0004-cost-model.md), [ADR 0005: Language versions](adr/0005-language-versions.md)
 
-## What this tree contains
+## I want to contribute
 
-- `reference/` for language reference material
-- `adr/` for architecture decision records
-- `archive/` for the first brief of the project and early analysis documents, kept for history; they are out of date
-- `agent-tooling/` for protocol and workflow docs
-- `examples/` for workflow-oriented example docs
-- `verification-quality/` for gate and release runbooks
-- `selfhost/` for compiler self-hosting parity gates
-- `io-runtime/` and `security-ops/` for operational guidance
+1. [README](../README.md): what AICore is
+2. [How to contribute](../CONTRIBUTING.md): what is welcome now, and the way to a pull request
+3. [Setup](local-machine-setup.md): the tools and the first build
+4. [Architecture](architecture.md): where each part of the compiler is
+5. [Tests](contributing.md): build, change and test in detail
+6. [Tutorial](tutorial/01-hello-world.md): learn the language
+7. [Reference](reference/syntax.md): the rules of the language
+8. [Language features only](prod-readiness/service-and-p2p-capability-boundary.md#the-rule): what belongs in a package
+
+Decisions about the design are in `adr/`: [memory model](adr/0001-memory-model.md), [ownership](adr/0002-ownership-memory-model.md), [capabilities](adr/0003-capabilities.md), [cost model](adr/0004-cost-model.md), [language versions](adr/0005-language-versions.md).
+
+## I am an AI agent, or I work with one
+
+- [Commands and protocols](agent-tooling/README.md)
+- [Recipes](agent-recipes/README.md), also for [input and output](agent-recipes/io.md), [REST services](agent-recipes/rest-services.md) and [capabilities](agent-recipes/capabilities.md)
+
+## I maintain AICore
+
+- [Plans and the order of the work](prod-readiness/execution-plan.md)
+- [Notes on the implementation](maintainer/ai-agent-implementation.md), the longest page here: search in it
+- [Tests and gates](../tests/README.md), [runbooks for quality](verification-quality/README.md), [release gates](maintainer/release-security-ops.md), [security runbooks](security-ops/README.md)
+- The self-host compiler, a demonstrator and not for user programs: [what it can do](selfhost/README.md), [the way to a complete one](selfhost/port-decision.md), [supported-operation-runbook.md](selfhost/supported-operation-runbook.md)
+
+## Folders
+
+| Folder | For | Content |
+|---|---|---|
+| `reference/`, `std-api/` | users | Rules of the language, functions of `std` |
+| `tutorial/`, `examples/` | users | Lessons and workflows |
+| `errors/`, `release/`, `data-text/`, `io-runtime/`, `runtime-performance/` | users | Error codes, downloads, guides for one subject |
+| `adr/`, `verification-quality/` | contributors to the compiler | Decisions, tests and gates |
+| `agent-tooling/`, `agent-recipes/`, `package-ecosystem/` | AI agents | Protocols, recipes |
+| `maintainer/`, `prod-readiness/`, `selfhost/` | the maintainer | Notes, plans, the self-host compiler |
+| `security-ops/` | users and the maintainer | Sandbox, telemetry, migration; runbooks |
+| `archive/` | the maintainer | Old pages, out of date |

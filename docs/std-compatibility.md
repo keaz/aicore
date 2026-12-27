@@ -1,5 +1,7 @@
 # Std Compatibility And Deprecation Policy (E6)
 
+*For users of AICore.*
+
 This document defines how std APIs evolve without breaking consumers unexpectedly.
 
 ## Baseline

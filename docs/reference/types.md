@@ -180,6 +180,33 @@ fn main() -> Int effects { io } capabilities { io } {
 
 [`refinement_types.aic`](../../examples/verify/refinement_types.aic) is a complete program, and [`refinement_facts.aic`](../../examples/verify/refinement_facts.aic) has total functions with such values. [`refinement_types_invalid.aic`](../../examples/verify/refinement_types_invalid.aic) and [`refinement_values_invalid.aic`](../../examples/verify/refinement_values_invalid.aic) show what the check finds.
 
+## Number types
+
+| Type | Values | Suffix |
+|---|---|---|
+| `Int8` | `-128` to `127` | `i8` |
+| `Int16` | `-32768` to `32767` | `i16` |
+| `Int32` | `-2147483648` to `2147483647` | `i32` |
+| `Int64` | `-9223372036854775808` to `9223372036854775807` | `i64` |
+| `Int128` | `-170141183460469231731687303715884105728` to `170141183460469231731687303715884105727` | `i128` |
+| `UInt8` | `0` to `255` | `u8` |
+| `UInt16` | `0` to `65535` | `u16` |
+| `UInt32` | `0` to `4294967295` | `u32` |
+| `UInt64` | `0` to `18446744073709551615` | `u64` |
+| `UInt128` | `0` to `340282366920938463463374607431768211455` | `u128` |
+| `Int`, `ISize` | the values of `Int64` | – |
+| `USize` | the values of `UInt64` | – |
+| `Float32` | floating point with 32 bits | `f32` |
+| `Float64` | floating point with 64 bits | `f64` |
+
+- `Int` is the integer type for general use.
+- `ISize` and `USize` have 64 bits on each system.
+- `UInt` is an alias of `USize`, and `Float` is an alias of `Float64`. The two names are the same type.
+- `Int`, `Int64` and `ISize` have the same values and are three types, and so are `UInt64` and `USize`.
+- The operands of an operator have the same type. There is no conversion between them: `Float32` with `Float64` is an error, and so is `Int8` with `Int16`. The code is `E1230` for arithmetic, `&`, `|`, `^` and shifts, `E1231` for `==` and `!=`, and `E1232` for `<`, `<=`, `>` and `>=`.
+- Another suffix is `E0009` for an integer and `E0010` for a float: `1u7`, `1usize`, `1.5u8`.
+- [Conversions](./expressions.md) between number types are `as` and methods such as `checked_to_u8`.
+
 ## Number literals
 
 A number literal without a suffix has no type of its own. The checker looks for one in this order:

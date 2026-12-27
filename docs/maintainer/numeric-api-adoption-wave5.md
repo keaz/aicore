@@ -1,12 +1,14 @@
 # Wave 5A Numeric API Adoption Matrix (`#330`)
 
+*For the maintainer of AICore.*
+
 This document is the human-readable Wave 5A numeric typing matrix for std APIs.
 
 ## Canonical Artifacts
 
-- Human-readable matrix: `docs/numeric-api-adoption-wave5.md` (this file)
-- Machine-readable matrix: `docs/numeric-api-adoption-wave5.json`
-- Prior scalar taxonomy baseline: `docs/io-fixed-width-taxonomy-wave2.md`
+- Human-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.md` (this file)
+- Machine-readable matrix: `docs/maintainer/numeric-api-adoption-wave5.json`
+- Prior scalar taxonomy baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`
 
 ## Policy Categories
 

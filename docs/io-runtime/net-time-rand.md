@@ -1,5 +1,7 @@
 # Network, Time And Random APIs
 
+*For users of AICore.*
+
 This document provides the detailed contract for `std.net`, `std.time` and `std.rand`.
 
 ## `std.net` (`effects { net }`)

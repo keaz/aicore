@@ -1,5 +1,7 @@
 # Agent Cookbook (AG-T5)
 
+*For AI agents that write AICore programs.*
+
 This directory defines reproducible autonomous workflows for common development loops:
 
 - feature delivery (`feature-loop.md`)

@@ -1,5 +1,7 @@
 # FFI And Supply-Chain Safety
 
+*For AI agents that write AICore programs.*
+
 ## Native C ABI package pattern
 
 AICore supports explicit C ABI declarations and explicit unsafe boundaries.

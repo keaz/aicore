@@ -1,5 +1,7 @@
 # JSON Migration Guide
 
+*For users of AICore.*
+
 This guide covers two changes: the path in an error ([#570](https://github.com/keaz/aicore/issues/570)), and `Serialize` and `Deserialize` ([#482](https://github.com/keaz/aicore/issues/482)). [JSON Forms of Types](reference/json.md) has the rules of today.
 
 ## An error says where it is

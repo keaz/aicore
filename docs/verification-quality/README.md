@@ -1,5 +1,7 @@
 # Verification Quality Runbooks (QV-T6)
 
+*For contributors to the compiler.*
+
 This documentation set is for agents that need to write verifier-friendly AIC code and operate all verification gates in CI.
 
 ## Gate Map (QV-T1..QV-T6 + AGX3-T3)

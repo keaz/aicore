@@ -1,5 +1,7 @@
 # The Way To A Self-Hosted Compiler
 
+*For the maintainer of AICore.*
+
 Status: Accepted (2026-12-26)
 
 Issue: `#563` (SELF-T0). Roadmap: `#420`. Related: `#419` (Rust reference compiler retirement), `#447` (the decision before this one).

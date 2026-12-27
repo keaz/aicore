@@ -1,5 +1,7 @@
 # Data/Text Runtime Index (`std.regex` and related data modules)
 
+*For users of AICore.*
+
 This page preserves the `std.regex` API contract implemented for `[DT-T1] std regex engine integration` and acts as a compatibility index for the broader data/text stack.
 
 For the focused DT stack guides (regex/json/serde/url/http/datetime + cookbook), see:

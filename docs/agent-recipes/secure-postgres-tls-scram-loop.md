@@ -1,5 +1,7 @@
 # Secure Postgres TLS/SCRAM Loop
 
+*For AI agents that write AICore programs.*
+
 This recipe is the canonical AGX5 loop for implementing and validating a Postgres-like secure client flow.
 It maps implementation steps directly to deterministic checks and CI evidence.
 

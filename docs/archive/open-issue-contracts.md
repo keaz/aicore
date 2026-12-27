@@ -1,6 +1,8 @@
 # Open Issue Contracts Reference
 
-See also: [Spec](../spec.md), [Type System](../type-system.md), [Architecture](../architecture.md), [Contributing](../contributing.md), [Syntax](./syntax.md), [Types](./types.md), [Generics](./generics.md), [Memory](./memory.md), [Effects](./effects.md)
+*For the maintainer of AICore. An old page: it does not describe the present state.*
+
+See also: [Spec](../spec.md), [Architecture](../architecture.md), [Contributing](../contributing.md), [Syntax](../reference/syntax.md), [Types](../reference/types.md), [Generics](../reference/generics.md), [Memory](../reference/memory.md), [Effects](../reference/effects.md)
 
 This page is an AI-agent-facing contract for residual follow-up work in language areas that historically tracked through GitHub issues.
 
@@ -31,7 +33,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Tuple constructor/projection typing and tuple-pattern arity checks are implemented in the type checker.
   - Tuple values and projected elements participate in existing borrow/mutability checks.
-  - Code generation lowers every tuple pattern the checker accepts, nested to any depth (see [Pattern Matching](./pattern-matching.md)).
+  - Code generation lowers every tuple pattern the checker accepts, nested to any depth (see [Pattern Matching](../reference/pattern-matching.md)).
   - A tuple can have a `()` element: `((), 2)`.
 - Target behavior:
   - Preserve current behavior.
@@ -79,7 +81,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Method dispatch is static and receiver-aware (`receiver type + method name`) with deterministic unknown-method handling.
   - Method effects participate in normal effect propagation checks.
-  - `self` and `&self` take the receiver by value. `&mut self` takes the caller's storage: assignments to `self` and its fields inside the method update the caller's binding, the receiver must be a mutable, unborrowed place (`E1266`, `E1263`), and the receiver form must match the trait declaration (`E1108`). See [Statements](./statements.md).
+  - `self` and `&self` take the receiver by value. `&mut self` takes the caller's storage: assignments to `self` and its fields inside the method update the caller's binding, the receiver must be a mutable, unborrowed place (`E1266`, `E1263`), and the receiver form must match the trait declaration (`E1108`). See [Statements](../reference/statements.md).
 - Target behavior:
   - Preserve existing static dispatch behavior and deterministic effect accounting.
 
@@ -115,7 +117,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Traits can declare methods, and trait impl blocks can provide method bodies.
   - Trait-bound generic method invocation (`x.method()`) is supported for static dispatch. The bound trait takes the implementing type as its one type parameter (`trait Display[T] { fn to_string(self: T) -> String; }`).
-  - The bounded type parameter can have any name (`fn show[X: Display](x: X)`): the trait's own type parameter stands for it in the method's signature (see [Generics](./generics.md)).
+  - The bounded type parameter can have any name (`fn show[X: Display](x: X)`): the trait's own type parameter stands for it in the method's signature (see [Generics](../reference/generics.md)).
   - `dyn Trait` syntax is supported for object-safe trait method dispatch. A `dyn` trait has no type parameters, so one trait cannot be both a generic bound and a `dyn` type.
 - Target behavior:
   - Expand dyn dispatch coverage where needed without weakening current object-safety guarantees.
@@ -168,10 +170,10 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Type/effect/borrow behavior
 
 - Current behavior:
-  - A borrow ends at the last use of its reference, on every path through branches and loops ([#472](https://github.com/keaz/aicore/issues/472); rules in [Memory](./memory.md#references)). `E1263`-`E1269` report conflicts between places, also between fields.
+  - A borrow ends at the last use of its reference, on every path through branches and loops ([#472](https://github.com/keaz/aicore/issues/472); rules in [Memory](../reference/memory.md#references)). `E1263`-`E1269` report conflicts between places, also between fields.
   - A `Ref` or `RefMut` parameter is the address of the caller's place. A `RefMut` changes the caller's value, and no copy of it.
   - A reference is a parameter or a local name. `E1332` reports each way out, so signatures need no lifetimes.
-  - Move tracking covers values that hold a resource handle or a future, on every path: `let`, assignment, calls that take a value over, fields, payloads, containers, captures, `return`, branches and loops ([#471](https://github.com/keaz/aicore/issues/471); rules in [Memory](./memory.md#ownership-of-resource-handles)). Other values are shared and never moved: `let y = x;` leaves `x` usable.
+  - Move tracking covers values that hold a resource handle or a future, on every path: `let`, assignment, calls that take a value over, fields, payloads, containers, captures, `return`, branches and loops ([#471](https://github.com/keaz/aicore/issues/471); rules in [Memory](../reference/memory.md#ownership-of-resource-handles)). Other values are shared and never moved: `let y = x;` leaves `x` usable.
   - Each handle is closed once by its owner, and `drop` runs once, in an order that the program text fixes.
 
 ### Expected diagnostics

@@ -1,5 +1,7 @@
 # CLI Contract (E7)
 
+*For users of AICore.*
+
 AICore CLI command/flag behavior is versioned by the contract version emitted by:
 
 ```bash

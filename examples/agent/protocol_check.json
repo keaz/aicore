@@ -61,8 +61,7 @@
           "prefer building incrementally and re-running `aic check`"
         ],
         "spec_refs": [
-          "docs/spec.md",
-          "docs/syntax.md"
+          "docs/reference/syntax.md"
         ]
       }
     }

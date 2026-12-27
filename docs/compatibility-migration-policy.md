@@ -1,5 +1,7 @@
 # Compatibility and Migration Policy
 
+*For users of AICore.*
+
 This policy defines what AICore treats as compatibility guarantees and how migrations are handled.
 
 ## Stability Domains

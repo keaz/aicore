@@ -1,5 +1,7 @@
 # Performance SLA Playbook
 
+*For contributors to the compiler.*
+
 This runbook covers QV-T5 performance gates.
 
 ## Sources of Truth

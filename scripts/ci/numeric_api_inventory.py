@@ -20,7 +20,7 @@ REQUIRED_ROW_FIELDS = [
 ]
 
 CANONICAL_TOP_LEVEL_KEYS = ["wave", "source_issue", "ordering", "row_count", "rows"]
-DEFAULT_JSON_PATH = Path("docs/numeric-api-adoption-wave5.json")
+DEFAULT_JSON_PATH = Path("docs/maintainer/numeric-api-adoption-wave5.json")
 
 
 def normalize_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -70,7 +70,7 @@ def render_json(doc: dict[str, object]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Validate and normalize docs/numeric-api-adoption-wave5.json"
+        description="Validate and normalize docs/maintainer/numeric-api-adoption-wave5.json"
     )
     parser.add_argument(
         "--path",

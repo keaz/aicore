@@ -1,5 +1,7 @@
 # `aic lsp` Agent Guide
 
+*For AI agents that write AICore programs.*
+
 Related docs:
 - [Agent-First aic Command Playbook](../aic-command-playbook.md)
 - [`docs/cli-contract.md`](../../cli-contract.md)

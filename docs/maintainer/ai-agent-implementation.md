@@ -1,11 +1,13 @@
 # AI Agent Implementation Guide (E4 + E5 + E6 + E7 + E8 + E9)
 
+*For the maintainer of AICore.*
+
 This document is implementation-oriented and intended for autonomous contributors working on compiler/runtime/package changes.
 
 Wave 5 numeric adoption planning artifacts:
 
-- `docs/numeric-api-adoption-wave5.md`
-- `docs/numeric-api-adoption-wave5.json`
+- `docs/maintainer/numeric-api-adoption-wave5.md`
+- `docs/maintainer/numeric-api-adoption-wave5.json`
 
 ## Wave 5D Migration Markers (`#333`)
 
@@ -23,16 +25,13 @@ cargo test --locked --test unit_tests unit_wave5d_docs_examples_and_command_poli
 cargo test --locked --test agent_recipe_tests wave5d_numeric_docs_examples_and_ci_policy_are_consistent
 ```
 
-Core language-specific deep dive:
-
-- `docs/core-language-1.0.md`
-- `docs/ai-agent-rest-guide.md`
+The rules of the language are in [the reference](../reference/syntax.md). For services, see [the guide for REST services](../agent-recipes/rest-services.md).
 
 ## Pipeline Touch Points
 
 - Frontend orchestration: `src/driver.rs`
-- Build cache: `src/build_cache.rs` keeps the objects (checksum, size, rights) and never fails. `src/codegen/objects.rs` starts `clang` and makes the key of an object: the text that `clang` reads, the output of `clang -###`, the files of the compiler, and the variables in `VARIABLES_OF_CLANG`. The path of the work folder must not come into an object, because the next build has another one. So a new option for `clang` needs nothing, but a new input that is in neither of these (a file, a variable) must go into the key and gets a row in `tests/build_cache_tests.rs`. A release build joins the program with the C runtime (`Source::joined`, [how](llvm-backend.md#optimization-across-the-c-runtime)): the key of its object has the key of the runtime in it. Only the functions of the runtime that the LLVM IR names come in, so a function that LLVM calls by itself, such as `__muloti4`, needs `__attribute__((used))`. Never add a list of dependencies between functions or modules.
-- Large debug programs: `src/codegen/parts.rs` divides the finished LLVM IR into modules ([design](llvm-backend.md#large-programs-in-parts)). A build is fast after a small change only when the text of the other parts stays the same. So three things need care in the generator. A name with a number that counts through the program must be one that `number_in` finds. A runtime function that gets a line of the source must be in `PANICS`. A new kind of line in the module, such as metadata, needs a branch in `Module::read`, or large programs are not divided any more. Such a mistake makes builds slower and not wrong. The table in `a_changed_program_in_parts_is_the_one_of_a_clean_build` (`tests/build_cache_tests.rs`) shows it, and `make cached-builds` compares programs in parts with whole ones.
+- Build cache: `src/build_cache.rs` keeps the objects (checksum, size, rights) and never fails. `src/codegen/objects.rs` starts `clang` and makes the key of an object: the text that `clang` reads, the output of `clang -###`, the files of the compiler, and the variables in `VARIABLES_OF_CLANG`. The path of the work folder must not come into an object, because the next build has another one. So a new option for `clang` needs nothing, but a new input that is in neither of these (a file, a variable) must go into the key and gets a row in `tests/build_cache_tests.rs`. A release build joins the program with the C runtime (`Source::joined`, [how](../llvm-backend.md#optimization-across-the-c-runtime)): the key of its object has the key of the runtime in it. Only the functions of the runtime that the LLVM IR names come in, so a function that LLVM calls by itself, such as `__muloti4`, needs `__attribute__((used))`. Never add a list of dependencies between functions or modules.
+- Large debug programs: `src/codegen/parts.rs` divides the finished LLVM IR into modules ([design](../llvm-backend.md#large-programs-in-parts)). A build is fast after a small change only when the text of the other parts stays the same. So three things need care in the generator. A name with a number that counts through the program must be one that `number_in` finds. A runtime function that gets a line of the source must be in `PANICS`. A new kind of line in the module, such as metadata, needs a branch in `Module::read`, or large programs are not divided any more. Such a mistake makes builds slower and not wrong. The table in `a_changed_program_in_parts_is_the_one_of_a_clean_build` (`tests/build_cache_tests.rs`) shows it, and `make cached-builds` compares programs in parts with whole ones.
 - Types in the code generator: `LType::Struct` and `LType::Enum` share their layout (`Rc`), and `llvm_type` can give a name instead of a text (`src/codegen/type_names.rs`). Do not read the text of a type without `type_names::text_of`. After `Rc::make_mut` on a layout, set `llvm` to its default, or the copy keeps the old LLVM type.
 - Temporary folders: `src/work_dir.rs`. Never build a path from `std::env::temp_dir()` for a command; create a `WorkDir` and keep it as long as the files are used. Dropping it removes the folder. For the case that a signal ends `aic`, a small shell in a process group of its own waits for the end of a pipe that only `aic` holds, and removes the folder then (not on Windows). `tests/work_dir_tests.rs` counts the folders that are left after `run`, `build`, `test` and interrupted commands.
 - Package loading and imports: `src/package_loader.rs`
@@ -75,7 +74,7 @@ Core language-specific deep dive:
 - `format_source` re-parses its output and compares comment texts plus the span-free, canonicalized AST (`verify_formatted`). Any mismatch returns `FormatError::Verification`, and `aic fmt` exits `3` without writing.
 - `formatter::format_program(&ir)` remains the trivia-free printer for generated code (synthesize, scaffold, differential, fuzzing).
 - When adding syntax that the parser lowers, extend the printer to re-sugar it; `tests/formatter_tests.rs` formats every checked-in `.aic` file and fails on a guard trip, a changed comment, or a non-idempotent result.
-- User guide: [`docs/agent-tooling/commands/aic-fmt.md`](agent-tooling/commands/aic-fmt.md).
+- User guide: [`docs/agent-tooling/commands/aic-fmt.md`](../agent-tooling/commands/aic-fmt.md).
 
 ## Limits for Levels (`E1381`)
 
@@ -376,7 +375,7 @@ Notes:
   - `examples/io/worker_pool.aic`
   - `examples/io/generic_channel_types.aic`
   - `examples/io/structured_concurrency.aic`
-  - `examples/io/channel_slot_reuse.aic` (closed channels release their runtime slot; stale handles fail with `Closed`; see `docs/io-runtime/channel-slot-reclamation.md`)
+  - `examples/io/channel_slot_reuse.aic` (closed channels release their runtime slot; stale handles fail with `Closed`; see `docs/maintainer/channel-slot-reclamation.md`)
   - structured APIs: `try_scoped`, `try_scope_spawn`, `scope_join_all`, `timeout_task(Task, Int)`, `select2`, `select_any`
 - Complete IO agent playbooks:
   - `docs/io-runtime/README.md`
@@ -386,7 +385,7 @@ Notes:
 - Issue #123 IO reference set:
   - `docs/io-api-reference.md`
   - `docs/io-cookbook.md`
-  - `docs/io-agent-guide.md`
+  - `docs/agent-recipes/io.md`
   - `docs/io-migration.md`
   - `examples/io/interactive_greeter.aic`
   - `examples/io/file_processor.aic`
@@ -452,7 +451,7 @@ Diagnostics:
 - `E2132`-`E2134`: two versions of a package, a tag that moved, a repository that gives no package.
 - `E2106`: lockfile drift (`aic.toml` vs `aic.lock`).
 - `E2128`: a line of `aic.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `aic = "..."` in `[package]` does not have this version of `aic`.
-- `E2135`-`E2137`: `language = 1` and `unstable = [..]` in `[package]`. `src/language.rs` has the newest number, and `is_promised` says if the rules of version 1.0 hold. It takes the version of `aic`, so tests check both sides (`parse_manifest_for`). No part of the compiler asks for the number: add this with the second one ([ADR 0005](adr/0005-language-versions.md)).
+- `E2135`-`E2137`: `language = 1` and `unstable = [..]` in `[package]`. `src/language.rs` has the newest number, and `is_promised` says if the rules of version 1.0 hold. It takes the version of `aic`, so tests check both sides (`parse_manifest_for`). No part of the compiler asks for the number: add this with the second one ([ADR 0005](../adr/0005-language-versions.md)).
 - `E2107`: a dependency without its folder. `Walk` in `src/package_workflow/walk.rs` collects these errors in `LockedPackages::problems`; `aic lock` stops at the first one, and the other commands go on with the packages that are there.
 - `E2131`: the input of a command is not there. `load` in `src/package_loader.rs` reports it for a program; `input_of` in `src/main.rs` names the commands that check their path with `check_input` first. The daemon has `file_not_found` for it.
 
@@ -1104,7 +1103,7 @@ Agent-grade docs for all QV gates:
 - `docs/verification-quality/README.md`
 - `docs/verification-quality/contracts-proof-obligations.md`
 - `docs/verification-quality/effect-protocols.md`
-- `docs/capability-protocols.md`
+- `docs/agent-recipes/capabilities.md`
 - `docs/verification-quality/fuzz-differential-runbook.md`
 - `docs/verification-quality/concurrency-stress-replay.md`
 - `docs/verification-quality/perf-sla-playbook.md`
@@ -1218,7 +1217,7 @@ Verifier-focused examples:
 
 ## Memory Model Decision (MEM-T1, #469)
 
-- The memory model is hybrid reference counting: [ADR 0001](adr/0001-memory-model.md). Shared values (`String`, `Bytes`, `Vec`, closures, `Box[T]`, and aggregates containing them) are copied in O(1), changed copy-on-write, and freed when their last copy is gone; last uses transfer ownership without count updates; resource handles stay single-owner with moves and explicit close.
+- The memory model is hybrid reference counting: [ADR 0001](../adr/0001-memory-model.md). Shared values (`String`, `Bytes`, `Vec`, closures, `Box[T]`, and aggregates containing them) are copied in O(1), changed copy-on-write, and freed when their last copy is gone; last uses transfer ownership without count updates; resource handles stay single-owner with moves and explicit close.
 - Work in MEM-T2 to MEM-T6 and TRAIT-T8 follows the "Consequences for the follow-up issues" section of the ADR; do not introduce Rust-style move errors for shared values.
 
 ## Heap Memory (MEM-T2, #470)
@@ -1294,7 +1293,7 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 
 **Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. The gate runs each program once more without the option and once in the reference build (`--count-every-copy`), and compares the output, which finds a plain read of a released block and a wrong borrow; `NOT_COMPARED` lists the programs whose output changes from run to run. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
 
-**Counting runtime.** `aic run --count-memory` and `aic build --count-memory` compile the runtime with `AIC_RT_COUNT_MEMORY=1`. User-facing rules: [Counts of Memory Operations](reference/memory-counts.md).
+**Counting runtime.** `aic run --count-memory` and `aic build --count-memory` compile the runtime with `AIC_RT_COUNT_MEMORY=1`. User-facing rules: [Counts of Memory Operations](../reference/memory-counts.md).
 
 - The counters, the report and all their helpers are one block in `part01.c`, before the allocator. The places that count are calls of `aic_rt_count` and its helpers, which are empty macros in every other build. So a normal runtime has no code, no data and no names of them (`a_built_program_writes_its_report_and_a_normal_one_has_no_counters`).
 - `count_in_runtime` sends each `retain` and `release` of generated code to the runtime, as for `--check-leaks`. Generated code therefore counts nothing itself, and nothing is counted twice. The one operation that only generated code sees is the detach of a `Box`: `src/codegen/memory_counts.rs` adds a call of `aic_rt_count_detach` to `@aic_mem_box_own_*`.
@@ -1311,7 +1310,7 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 
 #### Limits for the memory of a test
 
-`#[allocation_limit(N)]` compares `N` with a report of the counting runtime. User-facing rules: [Memory](reference/memory.md#allocation_limit).
+`#[allocation_limit(N)]` compares `N` with a report of the counting runtime. User-facing rules: [Memory](../reference/memory.md#allocation_limit).
 
 - `src/allocation_limit.rs` has the attribute, the codes `E1387` to `E1389`, the sum of a report and the messages. `validate_allocation_limit` in `src/parser.rs` finds the wrong ones.
 - `build_programs` in `src/attr_test_runner.rs` puts the tests with a limit into a program of their own, with `RunSettings::count_memory`. Each run writes its report into the folder of the program (`CaseProgram::memory_counts`). `with_limit` puts the result of the test and the limit together.
@@ -1327,7 +1326,7 @@ Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_
 
 ## Memory Gates (MEM-T14)
 
-What each gate finds, how to work with a failure, and the limits: [Memory gates](verification-quality/memory-gates.md).
+What each gate finds, how to work with a failure, and the limits: [Memory gates](../verification-quality/memory-gates.md).
 
 - **Reference build.** `aic run --count-every-copy` (hidden) calls `Ownership::count_every_copy` before code generation. Parameters that are only used get the mode `Count` (the callee has a copy of its own), and `borrows_value` and `type_is_transferable` in the code generator refuse every borrow and every last use. Values that hold a channel or a lock are the exception, because a program can see when their last copy goes: they work as in the normal build. A new result of the analysis that saves a count has to be turned off for this build too, or no gate can find a mistake in it.
 - **Sanitizers.** `RuntimeInstrumentationOptions` has `check_leaks`, `asan` and `tsan`. `add_function_attribute` gives every generated function the attribute that clang needs to instrument it. Functions that the generator writes in another form than a line that starts with `define ` would not be checked.
@@ -1338,7 +1337,7 @@ Verification: `runtime_compile_flags_include_the_thread_sanitizer`, `sanitizers_
 
 ## Runtime Tables and Threads (MEM-T13)
 
-User-facing rules and the lock order: [Objects and Threads](io-concurrency-runtime.md#objects-and-threads). The code is at the top of `src/codegen/runtime/part01.c` (`AicSlotHeader`, `AicSlotTable`).
+User-facing rules and the lock order: [Objects and Threads](../io-concurrency-runtime.md#objects-and-threads). The code is at the top of `src/codegen/runtime/part01.c` (`AicSlotHeader`, `AicSlotTable`).
 
 **Slot table.** A table is a list of blocks with 64, 128, 256, ... slots. A block never moves and is never freed, so a pointer to a slot stays valid. Free slots are in a lock-free list, so taking and returning a slot is one step. The upper half of the list head counts the changes, which protects the compare-exchange from an old value. A handle is refused when the use counter in it is not that of the slot.
 
@@ -1385,7 +1384,7 @@ Verification: `exec_tasks_use_maps_sets_buffers_and_files_at_the_same_time` and 
 
 ## Values Between Threads (TRAIT-T8)
 
-User-facing rules: [Values that cross threads](reference/memory.md#values-that-cross-threads). The code is in `src/codegen/runtime/part01.c`, section "Values that leave their thread", and in the `hand_over` functions of `src/codegen/generator_memory.rs`.
+User-facing rules: [Values that cross threads](../reference/memory.md#values-that-cross-threads). The code is in `src/codegen/runtime/part01.c`, section "Values that leave their thread", and in the `hand_over` functions of `src/codegen/generator_memory.rs`.
 
 **Counts.** `AicRtBlock.count` has three ranges:
 
@@ -1440,7 +1439,7 @@ Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `
 
 ## Channels and Locks (MEM-T16)
 
-User-facing rules: [Channels and Locks Close Themselves](io-concurrency-runtime.md#channels-and-locks-close-themselves). The code: `src/codegen/generator_shared_objects.rs`, `src/codegen/runtime/part03.c` and `part04.c`.
+User-facing rules: [Channels and Locks Close Themselves](../io-concurrency-runtime.md#channels-and-locks-close-themselves). The code: `src/codegen/generator_shared_objects.rs`, `src/codegen/runtime/part03.c` and `part04.c`.
 
 **Counted types.** `COUNTED_TYPES` in `src/ownership.rs` lists `Mutex`, `Receiver`, `RwLock`, `Sender` and the types of the [next section](#tasks-scopes-atomics-and-thread-locals-mem-t16). Their category is data, so the analysis allows copies. `is_counted_declared` checks the shape of the declaration, because a program can have a type with the same name; the generated code does the same in `counted_handle`.
 
@@ -1470,7 +1469,7 @@ Verification: `exec_concurrency_everybody_who_waits_wakes_up` in `tests/executio
 
 ## Tasks, Scopes, Atomics and Thread-Locals (MEM-T16)
 
-User-facing rules: [Tasks, Atomics and Thread-Locals End by Themselves](io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). `Task`, `AtomicInt`, `AtomicBool` and `ThreadLocal` are in `COUNTED_TYPES`, so everything about counted types above holds for them.
+User-facing rules: [Tasks, Atomics and Thread-Locals End by Themselves](../io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). `Task`, `AtomicInt`, `AtomicBool` and `ThreadLocal` are in `COUNTED_TYPES`, so everything about counted types above holds for them.
 
 - **Slots with a count.** Their slots start with an `AicOwnedSlot`: the slot header and the number of owners. `aic_rt_owner_added` and `aic_rt_owner_is_last` work for all of them.
 - **The life of a task.** The comment of `AicConcTaskSlot` in `part03.c` has the rules. A task is *finished* when it has a result, *exited* when its thread runs no code of the program any more, *taken* when one thread has the duty to release the result and to end the thread, and *over* when that is done. The one that takes it is the first join, the last owner after the exit, or the thread itself. Nobody holds a lock while a result is released, because that can run a `drop` method.
@@ -1483,7 +1482,7 @@ Verification: `a_task_without_an_owner_runs_to_its_end_and_releases_its_result`,
 
 ## Async Operations of `std.net`, `std.tls` and `std.fs`
 
-User-facing rules: [Async Operations End by Themselves](io-concurrency-runtime.md#async-operations-end-by-themselves). The five types are in `COUNTED_TYPES`.
+User-facing rules: [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves). The five types are in `COUNTED_TYPES`.
 
 - **`std.fs`.** An operation is a task under another name: `concurrent.aic_conc_own_handle_intrinsic(AsyncFsTextOp { handle: concurrent.aic_conc_detach_intrinsic(task) })` moves the owner. `counted_handle` gives it the functions of `Task`.
 - **`std.net` and `std.tls`.** Both use `AsyncIntOp` and `AsyncStringOp`, but have a table each. The id of `std.tls` has the mark `AIC_RT_TLS_OP_MARK` (bit 61), so `aic_rt_async_op_retain`, `aic_rt_async_op_end` and `aic_rt_async_poll_*` know the table. The use counter in the handles of both tables has one bit less (`AIC_RT_ASYNC_OP_TABLE_INIT`). Use `aic_rt_tls_op_id_at` to walk over the table of `std.tls`.
@@ -1495,7 +1494,7 @@ Verification: `a_forgotten_receive_gives_its_place_and_its_data_back`, `a_forgot
 
 ## Sockets and Processes (MEM-T16)
 
-User-facing rules: [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles) and the [migration table](io-migration.md#9-sockets-and-processes-have-one-owner). `TcpListener`, `TcpStream`, `UdpSocket` and `ProcHandle` are in `HANDLE_TYPES` (`src/ownership.rs`), like `FileHandle`.
+User-facing rules: [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles) and the [migration table](../io-migration.md#9-sockets-and-processes-have-one-owner). `TcpListener`, `TcpStream`, `UdpSocket` and `ProcHandle` are in `HANDLE_TYPES` (`src/ownership.rs`), like `FileHandle`.
 
 - **Which name is a handle.** A type counts as a handle only when the module of `std` declares it. `own_handle_names` in the checker lists, for each module of the program, the names that mean a type of the program there, and `in_module_of` in the analysis uses that list. The generated code asks `handle_leaf`, which also needs exactly one field `handle: Int`. So a program can have its own `UdpSocket` or `Map`.
 - **Making the owner.** The intrinsics take and return plain ids. A wrapper of `std` turns the id into an owner with `aic_net_own_handle_intrinsic` or `aic_proc_own_handle_intrinsic`, exactly once for each id. `net.async_finish_accept` does it for the result of an async accept. No function that a program can call does it.
@@ -1564,7 +1563,7 @@ Verification: `tests/ownership_tests.rs` (every move path with its diagnostic, f
 
 ## Ownership of Data (MEM-T7)
 
-User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules come from [ADR 0002](adr/0002-ownership-memory-model.md). The report comes from `aic check --report-shares`, through `FrontendOutput::share_report`. Generated code uses the modes of the parameters, see [Borrowed Parameters](#borrowed-parameters-mem-t9). `aic check` without the flag does not run the analysis; the checker also records the types of plain expressions (`TypecheckOutput::plain_expr_types`).
+User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules come from [ADR 0002](../adr/0002-ownership-memory-model.md). The report comes from `aic check --report-shares`, through `FrontendOutput::share_report`. Generated code uses the modes of the parameters, see [Borrowed Parameters](#borrowed-parameters-mem-t9). `aic check` without the flag does not run the analysis; the checker also records the types of plain expressions (`TypecheckOutput::plain_expr_types`).
 
 - **Type categories (`ownership::category_of_name`).** Plain, data or unique, by the name of a type that no declaration explains. This is the only list: the handle pass (`Analysis::holds`), the data analysis (`DataAnalysis::category`) and the code generator (`leaf_category` in `src/codegen/generator_memory.rs`) all use it. Types with a `drop` method are unique; `Analysis::has_drop` decides that before the names do.
 - **Data analysis (`src/ownership/data.rs`).** `analyze_data` turns a function into `Step`s in evaluation order (`Lowering`), then walks them backward with the places that are read later (`Liveness`). A value that something keeps is taken when no later step reads it; otherwise it is a share. A binding or closure starts as a borrow of the place it comes from. When that place changes or moves while the binding is in use, the binding goes into `Owners` and the function is turned into steps again.
@@ -1578,7 +1577,7 @@ Verification: the tests from `a_parameter_is_borrowed_unless_the_body_keeps_it` 
 
 ## Cost Model (COST-T1, COST-T2, COST-T3, COST-T4)
 
-The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](adr/0004-cost-model.md). `aicore::cost::analyze` (`src/cost.rs`) gives the answers for each function, together with everything that it calls. The front end asks for them only when the program has a promise such as `#[no_alloc]`, and `aic check --report-ownership` shows them.
+The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](../adr/0004-cost-model.md). `aicore::cost::analyze` (`src/cost.rs`) gives the answers for each function, together with everything that it calls. The front end asks for them only when the program has a promise such as `#[no_alloc]`, and `aic check --report-ownership` shows them.
 
 - **`src/cost/llvm.rs`** reads the text for LLVM: the functions, their blocks with calls, and the debug information. A place is the line and the byte column of `!dbg`.
 - **`src/cost/runtime.rs`** has what each function of the runtime can do. `src/build.rs` writes this table, so `aic` reads no C source.
@@ -1592,9 +1591,9 @@ The operations that a program costs, their places and the answers "absent", "pos
   - *Which build.* `run_frontend_with_tests` judges the program (`Settings::of_program`), so `aic check`, the editor and each build have the same errors. `FrontendOutput::build_diagnostics` judges again for an object file, a library and `wasm32`. A command that makes one of them has to call it.
   - *Which code.* `CodegenOutput::instances` has the function and the types for each symbol. A generic function without an instance gives a warning, and only in a check with the tests: a build leaves them out, and so it can have no code for a function that only they use.
   - *Which text.* The places come from the debug information. `emit_llvm_of_sources` makes it for the text in the editor, which the file does not have yet.
-- **`src/cost/report.rs`** builds the report for `aic check --report-ownership`, and [its guide](agent-tooling/ownership-report.md) explains the fields. `names.rs` finds the function of the source for each function of the generated code, by the symbol in `CodegenOutput::instances`. The functions for the invariants and the closures have no symbol of the source: the names in the debug information find them. `sites.rs` puts the events at one place together, and `places.rs` names the place after the expression there. The keys of functions and sites must not depend on a line or on a folder: `tests/ownership_report_tests.rs` compares reports of moved lines and of two folders. After a change of the fields, change `docs/agent-tooling/schemas/ownership-report.schema.json` and `SCHEMA_VERSION`; after one of the operations, the reasons or their meaning, `MODEL_VERSION`.
+- **`src/cost/report.rs`** builds the report for `aic check --report-ownership`, and [its guide](../agent-tooling/ownership-report.md) explains the fields. `names.rs` finds the function of the source for each function of the generated code, by the symbol in `CodegenOutput::instances`. The functions for the invariants and the closures have no symbol of the source: the names in the debug information find them. `sites.rs` puts the events at one place together, and `places.rs` names the place after the expression there. The keys of functions and sites must not depend on a line or on a folder: `tests/ownership_report_tests.rs` compares reports of moved lines and of two folders. After a change of the fields, change `docs/agent-tooling/schemas/ownership-report.schema.json` and `SCHEMA_VERSION`; after one of the operations, the reasons or their meaning, `MODEL_VERSION`.
 - **`src/list_room.rs`** finds the loops that fill a list, for `lists` in the report. `Finder::lists_of` walks through one function and knows for each local variable its first value, whether something used it, and how many loops are around it. A loop counts only when `totality::range_for_loop` knows it. `Count` is about the loop alone, and the reasons are also about the list and the end of the range. A wrong "exact" gives wrong advice, so a new form of an expression has to end in a reason until somebody proves it. `FILLED` in `tests/ownership_report_tests.rs` has a row for each rule, and puts each suggestion into the program.
-- **`src/cost/compare.rs`** compares two saved reports for `aic diff --ownership`, and [its guide](agent-tooling/commands/aic-diff.md#compare-two-ownership-reports) explains the answer. It never reads a program. `read.rs` reads a report and refuses what does not fit: a new field that the comparison needs has to make an old report `not_a_report` or raise the first number, and never count as "nothing". `pairs.rs` matches the functions, from the surest rule to a guess (`is_guess`), which is never `worse`. `places.rs` compares the places by their work, with the code of the functions that only one report has in the place of the call. `changes.rs` has the kinds of changes, in the order of importance. `is_judged` in `contracts.rs` decides which operations count: those that a promise can forbid. `loses_more_than`, `costs_more_than` and `pair_shares` in `src/ownership/` also belong to `aic diff --semantic`. After a change of the output, change `docs/agent-tooling/schemas/ownership-diff.schema.json`, whose rules for each kind the tests check, and `SCHEMA_VERSION` in `compare.rs`.
+- **`src/cost/compare.rs`** compares two saved reports for `aic diff --ownership`, and [its guide](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports) explains the answer. It never reads a program. `read.rs` reads a report and refuses what does not fit: a new field that the comparison needs has to make an old report `not_a_report` or raise the first number, and never count as "nothing". `pairs.rs` matches the functions, from the surest rule to a guess (`is_guess`), which is never `worse`. `places.rs` compares the places by their work, with the code of the functions that only one report has in the place of the call. `changes.rs` has the kinds of changes, in the order of importance. `is_judged` in `contracts.rs` decides which operations count: those that a promise can forbid. `loses_more_than`, `costs_more_than` and `pair_shares` in `src/ownership/` also belong to `aic diff --semantic`. After a change of the output, change `docs/agent-tooling/schemas/ownership-diff.schema.json`, whose rules for each kind the tests check, and `SCHEMA_VERSION` in `compare.rs`.
 - **`src/cost/evidence.rs`** gives the costs of one declaration to `aic context --ownership`, `aic query --ownership` and the hover text. It chooses from the report and has no facts of its own: a new field of the report does not appear there by itself. `EvidenceIndex` finds a declaration by its file and position (`Declaration`), and `SHOWN` is the largest number of entries. `contracts::promises` reads the states of the promises from the diagnostics of the same check. A new field raises the version of the protocol (`OWNERSHIP_PROTOCOL_VERSION`), and answers without the flag must stay equal to the last byte. Tests: `tests/ownership_evidence_tests.rs`.
 - **`Sites`** (`tests/cost_model/trace.rs`) has the expressions, statements and blocks of the program. An operation at a place without one of them is an error.
 
@@ -1646,7 +1645,7 @@ Verification: `an_arm_for_many_variants_is_generated_once` in `tests/check_build
 
 ## `&&` and `||`
 
-The right operand runs only when the left one does not decide the result ([Expressions](reference/expressions.md)). Every pass treats it like a branch of an `if`:
+The right operand runs only when the left one does not decide the result ([Expressions](../reference/expressions.md)). Every pass treats it like a branch of an `if`:
 
 - **Code generation.** `gen_logical` (`src/codegen/generator_control_flow.rs`) makes the branch and keeps the result in a stack slot. The right operand has a region of its own (`open_region`, `close_region`), so its temporaries end there. A `phi` would need the label of the block that ends the operand, and `current_label` is not kept up to date by every expression (an `await` for example). LLVM turns the slot into a `phi` in `--release`. The left operand is no operand hazard: only its `Bool` is left when the right one runs.
 - **Ownership.** `src/ownership.rs` joins the states of both paths, `src/ownership/data.rs` does the same, and `src/last_use.rs` has a `Step::Choice`. A value with one owner that moves in the right operand gets a drop flag.
@@ -1678,7 +1677,7 @@ Verification: the tests from `a_box_owns_one_value` on in `tests/memory_manageme
 
 ## References (#472)
 
-User-facing rules: "References" in `docs/reference/memory.md`. The rules come from [ADR 0002](adr/0002-ownership-memory-model.md).
+User-facing rules: "References" in `docs/reference/memory.md`. The rules come from [ADR 0002](../adr/0002-ownership-memory-model.md).
 
 - **Representation.** `Ref[T]` and `RefMut[T]` are `LType::Ref`, a `T*`. `*r` is `ExprKind::FieldAccess` with the field `REFERENCE_FIELD` (`"*&"`), which is always the first step of a place; `DEREF_FIELD` (`"*"`) is the step into a box. `ast::is_dereference` covers both. The parser writes `*` for both, and the type checker knows which one it is.
 - **Looking through a reference.** `check_through_reference` (`src/typecheck/references.rs`) records an expression that is used through a reference (`r.x`, `r[0]`, `r.len()`, `match r`, `for x in r`), and the driver writes the dereference into the IR (`apply_dereferences`, `apply_reference_assignments`). So every later pass sees explicit dereferences only. Use this function where a new expression form should look through a reference.
@@ -2641,7 +2640,7 @@ Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the
 - `src/package_loader.rs` loads `std.iterator` for each program with a `for` loop. `COLLECTIONS` names the modules that it imports only for its functions and `impl` blocks about maps, sets and deques. The loader leaves these parts and imports out, unless the program can see the difference: a file outside of `std` imports `std.iterator` or one of the modules, or has one of the names in its text, or something else loads one of the modules. A new part of `std.iterator` about one of these types must have the type as a parameter or in the head of its `impl`, so that `is_about_collections` finds it. Test: `a_loop_loads_maps_sets_and_deques_only_for_a_program_that_can_use_them`.
 - `src/typecheck/for_loops.rs` decides what a loop calls first: `iter`, or nothing when the value is the iterator. For a type parameter or an associated type the bounds decide. When several bounds have the method, `choose_iteration` records the one of `std.iterator` in `chosen_bounds`. `loop_start` also finds an `impl` for all types with a bound. Code generation trusts the answer: `gen_iterator_of` calls the method whose symbol the checker recorded, and otherwise takes the value itself.
 - A loop in a generic function calls `next` in each pass, also for a `Vec`. The loop in place of `src/ownership/data.rs` is for a source that is a `Vec` in the source text.
-- `src/associated_types/former_iterators.rs` knows the traits as they were before, `impl Iterator[Counter, Int] { fn next[A, B](..) }`. It runs first in `associated_types::resolve`, reports one `E1345` for each such block with one edit, and changes the block in the tree to the new form. So the later passes check its body and say nothing about its old parts. The driver puts the written block back for the tools. The help of `E1350` has the new form for a supertrait `Iterator[S, Int]`.
+- `src/associated_types/former_iterators.rs` knows the traits as they were before, `impl Iterator[Counter, Int] { fn next[A, B](../..) }`. It runs first in `associated_types::resolve`, reports one `E1345` for each such block with one edit, and changes the block in the tree to the new form. So the later passes check its body and say nothing about its old parts. The driver puts the written block back for the tools. The help of `E1350` has the new form for a supertrait `Iterator[S, Int]`.
 - The adapters of `LazyIterOps` keep a closure in a `LazyIter`. Its type is `Fn(S) -> IterStep[T, S]`, so an adapter hides the type of the closure that it gets. And the `next` of an `impl` cannot have more effects than the one of the trait, which has none. So with effects in `Fn` types (#492), an adapter for closures with effects would need effect variables on types and on the trait. A function that runs the closure at once needs them only on itself.
 - Tests: `tests/iterator_protocol_tests.rs`. Examples: `examples/core/generic_iterators.aic` and `examples/core/generic_iterators_invalid.aic`.
 - `aic diff --semantic` compares methods, traits, `impl` blocks, constants and associated types too, in `src/semantic_diff/members.rs`. A method is a function there, with a name such as `Circle::area` or `Shape[Circle]::area`, and its `Place` says whether it is in a trait or in an `impl` of one: that decides what is breaking. The other items are in `Declarations::items`. A block that is new or gone is one change, without its members. Type parameters in the name of a block are `_`, so another name for one is no change of the block. `src/semantic_diff/types.rs` compares structs, enums and type aliases in `Declarations::types`; `src/semantic_diff/conditions.rs` compares the values that the conditions of newtypes and refinement types allow (`invariant_changed`); `join_struct_variants` gives the fields of `Circle { r: Int }`, which the parser puts into a hidden struct, back to the variant. A field counts for the callers as far as they can use it. Example: `examples/e7/semantic_diff_v1.aic` and `semantic_diff_v2.aic`.

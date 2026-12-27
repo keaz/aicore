@@ -1,5 +1,7 @@
 # Which Improvements Can The Compiler Make: Study And Proposal
 
+*For the maintainer of AICore.*
+
 Status: proposal of 2026-12-26. Nothing here is implemented, unless it says "today". No issue exists for these ideas yet. The user decides about them. The measurements ran with the compiler of commit `48a89e36`, and the trials with changed copies of the compiler of `baa30326`. Numbers such as `#565` are issues of this repository.
 
 Each statement comes from a program that I ran, unless it has the mark *(read)* or *(estimate)*. Speed is given in counted instructions, because other work ran on the machine. Each number is the best of three runs. The issues #575 to #585 about the cost of memory came after the first version. [A section of its own](#the-issues-about-cost-575-to-585) says what my evidence means for them.

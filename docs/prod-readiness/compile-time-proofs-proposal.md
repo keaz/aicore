@@ -1,5 +1,7 @@
 # Prove At Compile Time That A Program Does Not Stop: Study And Proposal
 
+*For the maintainer of AICore.*
+
 Status: proposal of 2026-12-26, accepted on the same day with all [five decisions](#decisions-for-the-user) as proposed. Nothing here is implemented, unless it says "today". The steps 1 to 9 are #607 to #615, and [the execution plan](execution-plan.md#wave-7-programs-that-cannot-stop) has their order. The measurements ran with changed copies of the compiler of commit `da32ce3a`. Numbers such as `#565` are issues of this repository.
 
 The user asked for as many mistakes as possible at compile time, with three points:

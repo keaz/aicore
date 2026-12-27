@@ -153,19 +153,16 @@ fn explain_row(row: &CatalogRow) -> DiagnosticExplanation {
 /// ranges" in `docs/diagnostic-codes.md`).
 fn subsystem(number: u32) -> (&'static str, &'static [&'static str]) {
     match number {
-        0..=999 => ("lexer diagnostic", &["docs/syntax.md"]),
-        1000..=1099 => ("parser diagnostic", &["docs/syntax.md", "docs/spec.md"]),
-        1100..=1199 => ("name resolution diagnostic", &["docs/spec.md"]),
-        1200..=1399 => ("type checker diagnostic", &["docs/type-system.md"]),
-        2000..=2099 => (
-            "effect checker diagnostic",
-            &["docs/reference/effects.md", "docs/effect-system.md"],
-        ),
+        0..=999 => ("lexer diagnostic", &["docs/reference/syntax.md"]),
+        1000..=1099 => ("parser diagnostic", &["docs/reference/syntax.md"]),
+        1100..=1199 => ("name resolution diagnostic", &["docs/reference/modules.md"]),
+        1200..=1399 => ("type checker diagnostic", &["docs/reference/types.md"]),
+        2000..=2099 => ("effect checker diagnostic", &["docs/reference/effects.md"]),
         2100..=2199 => (
             "module and package diagnostic",
             &["docs/package-workflow.md"],
         ),
-        4000..=4099 => ("contract diagnostic", &["docs/contracts.md"]),
+        4000..=4099 => ("contract diagnostic", &["docs/reference/contracts.md"]),
         5000..=5099 => ("code generation diagnostic", &["docs/llvm-backend.md"]),
         5100..=5299 => (
             "self-host backend and driver diagnostic",
