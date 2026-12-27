@@ -5,6 +5,7 @@
 //! there is none. When a part of a value fails, `@aic_json_error_in` puts the name of the
 //! part in front of the path: the innermost function first, and each one around it then.
 
+use super::generator_json_read::SLICE_TYPE;
 use super::generator_json_write::HAS_ERROR;
 use super::generator_memory::GlueKind;
 use super::generator_traits::TEXT_TYPE;
@@ -26,6 +27,8 @@ pub(super) const JSON_ERRORS: [(i64, &str); 7] = [
 #[derive(Clone, Copy)]
 pub(super) enum JsonPart<'a> {
     Field(&'a str),
+    /// The pointer and the length of the name of a field that the program finds out.
+    FieldNamed(&'a str),
     /// The `String` with the key of an entry in a map.
     Key(&'a str),
     /// The number of the item in a list.
@@ -57,9 +60,6 @@ impl Generator<'_> {
         if !lines[start..].iter().any(|line| line.ends_with(EXIT)) {
             return;
         }
-        let Some(error_ty) = self.json_error_type(crate::span::Span::new(0, 0)) else {
-            return;
-        };
         let [failed, next] = ["json_failed", "json"].map(|name| self.new_label(name));
         for line in &mut lines[start..] {
             if let Some(jump) = line.strip_suffix(EXIT) {
@@ -67,12 +67,31 @@ impl Generator<'_> {
             }
         }
         lines.extend([format!("  br label %{next}"), format!("{failed}:")]);
+        self.push_json_error_in(part, lines);
+        lines.push(format!("{next}:"));
+    }
+
+    /// Leaves the function with the error in `%code` and `%error`, which gets the name of
+    /// the part.
+    pub(super) fn push_json_error_in(&mut self, part: JsonPart<'_>, lines: &mut Vec<String>) {
+        let Some(error_ty) = self.json_error_type(crate::span::Span::new(0, 0)) else {
+            return;
+        };
         let [ptr, len, index] = match part {
             JsonPart::Field(name) => [
                 self.json_name_constant(name),
                 name.len().to_string(),
                 "-1".to_string(),
             ],
+            JsonPart::FieldNamed(name) => {
+                let [ptr, len] = [(); 2].map(|()| self.new_temp());
+                for (index, part) in [&ptr, &len].into_iter().enumerate() {
+                    lines.push(format!(
+                        "  {part} = extractvalue {SLICE_TYPE} {name}, {index}"
+                    ));
+                }
+                [ptr, len, "-1".to_string()]
+            }
             JsonPart::Key(key) => {
                 let [ptr, len] =
                     [0, 1].map(|part| self.push_part(&LType::String, key, part, lines));
@@ -89,8 +108,7 @@ impl Generator<'_> {
                 llvm_type(&error_ty)
             ),
             format!("  store i64 {placed}, i64* %code"),
-            format!("  br {EXIT}"),
-            format!("{next}:"),
+            "  br label %finish".to_string(),
         ]);
     }
 

@@ -153,6 +153,15 @@ static void test_copy(TestText text) {
     if (memcmp(old, copy, text.len + 1) != 0) {
         test_fail("a copy", text);
     }
+    int is_same = aic_rt_is_same_text(copy, text.ptr, text.len);
+    for (size_t at = 0; at < text.len; at += 1 + text.len / 64) {
+        copy[at] ^= 1;
+        is_same = is_same && !aic_rt_is_same_text(copy, text.ptr, text.len);
+        copy[at] ^= 1;
+    }
+    if (!is_same) {
+        test_fail("the comparison of two texts", text);
+    }
     aic_rt_sys_free(old);
     aic_rt_sys_free(copy);
 }

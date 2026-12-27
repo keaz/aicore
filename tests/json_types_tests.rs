@@ -975,3 +975,96 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// A text is read in one pass first, and a type with an invariant only after a check of the
+/// whole text. Both say the same for texts that have an error in any place: one letter is
+/// missing, another one, or one too many, or the text ends there.
+#[test]
+fn one_pass_finds_the_same_values_and_errors() {
+    let source = r#"
+import std.io;
+import std.json;
+import std.map;
+import std.string;
+import std.vec;
+
+#[derive(Serialize, Deserialize)]
+struct Tag { name: String, weight: Float }
+#[derive(Serialize, Deserialize)]
+enum Shape { Dot, Circle(Float), Many(Vec[Shape]) }
+#[derive(Serialize, Deserialize)]
+struct OnePass {
+    count: Int, small: UInt8, tags: Vec[Tag], shape: Shape, by_name: Map[String, Bool],
+    note: Option[String], raw: JsonValue, letter: Char, nothing: ()
+}
+#[derive(Serialize, Deserialize)]
+struct Checked {
+    count: Int, small: UInt8, tags: Vec[Tag], shape: Shape, by_name: Map[String, Bool],
+    note: Option[String], raw: JsonValue, letter: Char, nothing: ()
+} invariant self.count != 123456789
+
+fn said(error: JsonError) -> String {
+    match error {
+        InvalidJson => "json",
+        Internal => "internal",
+        InvalidType(path) => f"type {path}",
+        MissingField(path) => f"missing {path}",
+        InvalidNumber(path) => f"number {path}",
+        InvalidString(path) => f"string {path}",
+        InvalidInput(path) => f"input {path}",
+        UnknownVariant(path, text) => f"variant {path} {text}",
+    }
+}
+
+fn read[T: Serialize + Deserialize](text: String) -> String {
+    match T::from_json(JsonValue { raw: text, kind: NullValue() }) {
+        Ok(value) => match value.to_json() { Ok(json) => json.raw, Err(_) => "unwritten" },
+        Err(error) => said(error),
+    }
+}
+
+struct Seen { texts: Int, values: Int, different: Int }
+
+fn compare(text: String, seen: Seen) -> Seen effects { io } capabilities { io } {
+    let one = read::[OnePass](text);
+    let is_same = one == read::[Checked](text);
+    if !is_same { println_str(f"{text}: {one}"); };
+    Seen {
+        texts: seen.texts + 1,
+        values: seen.values + (if string.starts_with(one, "{") { 1 } else { 0 }),
+        different: seen.different + (if is_same { 0 } else { 1 }),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let in_order = "{\"count\":-12,\"small\":7,\"tags\":[{\"name\":\"a\\n\",\"weight\":1.5e1},{\"name\":\"\",\"weight\":0}],\"shape\":{\"tag\":\"Many\",\"value\":[{\"tag\":\"Dot\",\"value\":null},{\"tag\":\"Circle\",\"value\":2}]},\"by_name\":{\"k\":true,\"l\":false},\"note\":{\"tag\":\"Some\",\"value\":\"text\"},\"raw\":[1,{\"a\":\"b\"}],\"letter\":65,\"nothing\":null}";
+    let mixed = " { \"note\" : { \"value\" : null , \"tag\" : \"None\" } , \"x\" : [ { } ] , \"raw\" : 1 , \"by_name\" : { } , \"letter\" : 66 , \"shape\" : { \"tag\" : 0 , \"value\" : null } ,\n \"tags\" : [ ] , \"count\" : 3 , \"nothing\" : null , \"y\" : 0 , \"small\" : 0 } ";
+    let marks = ["", "{", "}", "[", "]", "\"", ",", ":", "\\", "0", "9", "-", ".", "e", "k", "y", " ", "\n", "\u{1}"];
+    let mut seen = Seen { texts: 0, values: 0, different: 0 };
+    for text in [in_order, mixed] {
+        let len = string.len(text);
+        for at in 0..len {
+            let before = string.substring(text, 0, at);
+            let after = string.substring(text, at + 1, len);
+            seen = compare(before, seen);
+            for mark in marks {
+                seen = compare(f"{before}{mark}{after}", seen);
+                seen = compare(f"{before}{mark}{string.substring(text, at, len)}", seen);
+            };
+        };
+    };
+    // A name twice, more names without a field than the first pass keeps, and a value as deep as
+    // the limit and one level deeper.
+    seen = compare(string.replace(in_order, "\"small\"", "\"count\":1,\"small\""), seen);
+    let names = "\"a\":0,\"b\":0,\"c\":0,\"d\":0,\"e\":0,\"f\":0,\"small\"";
+    seen = compare(string.replace(in_order, "\"small\"", names), seen);
+    for depth in [126, 127, 128, 129] {
+        let deep = string.repeat("[", depth) + string.repeat("]", depth);
+        seen = compare(string.replace(in_order, "[1,{\"a\":\"b\"}]", deep), seen);
+    };
+    println_str(f"{seen.texts} texts, {seen.values} values, {seen.different} different");
+    0
+}
+"#;
+    assert_lines(source, &["20091 texts, 2055 values, 0 different"]);
+}

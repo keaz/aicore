@@ -127,6 +127,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **Other fields are no error.** So a program can read what a newer one wrote with more fields. A field that is new in the program is `MissingField` in an older text.
 - **A variant can also be a number**, its place in the declaration. Older versions of `std.json` wrote numbers. **They cannot read the names** that this version writes: update the programs that read first. The [migration guide](../json-migration.md) has the other changes.
 - **Renaming a field or a variant changes the form**, and moving it does not. A renamed field keeps the form with `#[name("..")]` and the old name.
+- **One pass.** The program reads a text into a type and checks it at the same time. This is fastest for the text that `to_json` writes, with the fields in the order of the declaration. After an error, and for a type that has an `invariant` or an `impl Deserialize` in it, the program checks the whole text first and then reads it. So your code never runs for a text that is no JSON.
 - **No half value.** After an error, or a panic in an `impl`, the parts that were read are released, and their `drop` does not run.
 
 Values that are nested too deep are `Err(InvalidInput(path))` for `encode` and `to_json`, too, and no end of the program.

@@ -12,7 +12,7 @@ fn assert_prints(program: &str, options: &[&str], runs: &[(&[&str], &str)]) {
     let dir = tempdir().expect("tempdir");
     // `small_blocks.c` is the last part of the runtime, see `src/codegen/runtime.rs`.
     let parts = ["part01", "part02", "part03", "part04", "part05"];
-    let runtime: String = [&parts[..], &["json_path", "small_blocks"]]
+    let runtime: String = [&parts[..], &["json_path", "json_read", "small_blocks"]]
         .concat()
         .iter()
         .map(|part| root.join(format!("src/codegen/runtime/{part}.c")))

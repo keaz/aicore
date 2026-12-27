@@ -1,25 +1,41 @@
 //! `json.decode_with` and `from_json()`: reads a value of any type from JSON.
 //!
 //! Each type that is no number, `Bool`, `Char`, `String` or `()` gets one function,
-//! `i64 @aic_json_read_N(i8* %ptr, i64 %len, T* %out, E* %error)`. The text is a part of
-//! one that the runtime has checked. The function fills the slot `%out` in place and
-//! returns 0 or the code of an error, as the functions of `generator_json_write.rs` do.
+//! `i64 @aic_json_read_N(i8* %json, T* %out, E* %error)`. `%json` is the place in the text
+//! (`AicJsonReader` in `runtime/json_read.c`), which the function moves behind its value.
+//! It fills the slot `%out` in place and returns 0 or the code of an error, as the
+//! functions of `generator_json_write.rs` do.
+//!
+//! `@aic_json_decode_N`, which the call uses, first reads a text that nobody has checked,
+//! in one pass. When that does not work, it lets the runtime check the whole text and
+//! reads it again with the same functions, now in the order of the type. So an error is
+//! always the first one in that order, and a text that is no JSON has the error of the
+//! check. A type with code of the program in it (`from_json`, an invariant) only has the
+//! second way: the program would see values of a text that is no JSON, and some twice.
 //!
 //! The slot starts as zeros, and it is a value at each moment: an empty text, an empty
-//! `Vec`, a map with no handle. So `@aic_json_decode_N`, which the call uses, can release
-//! what is there after an error or a panic. The drop flags stay zero until the whole
+//! `Vec`, a map with no handle. So `@aic_json_decode_N` can release what is there after an
+//! error or a panic. The drop flags stay zero until the whole
 //! value is there ([`Generator::arm_drop_flags_fn`]): `drop` never runs for a value that
 //! the program did not get.
 
 use super::generator_json_path::JsonPart;
-use super::generator_json_write::{is_json_value, HAS_ERROR};
+use super::generator_json_write::{is_json_value, push_function_end, HAS_ERROR};
 use super::generator_memory::{drop_flag_index, is_vec_type, llvm_size_of, GlueKind};
 use super::generator_traits::{field_parts, is_named, payload_parts};
 use super::*;
 use crate::core_traits::CoreTrait;
 
-/// A part of the text, or a name: pointer and length.
-const SLICE_TYPE: &str = "{ i8*, i64 }";
+/// A name: pointer and length.
+pub(super) const SLICE_TYPE: &str = "{ i8*, i64 }";
+/// The code of the first way for a text that needs the second one,
+/// `AIC_RT_JSON_READ_AGAIN` in the runtime.
+const READ_AGAIN: i64 = 9;
+/// The code of `MissingField`.
+const MISSING_FIELD: i64 = 3;
+/// The room for an `AicJsonReader` and for an `AicJsonObject` without fields, in words.
+const READER_WORDS: usize = 6;
+const OBJECT_WORDS: usize = 11;
 /// The variants of `JsonKind` in the order of the numbers that the runtime has for them.
 const KINDS: [&str; 6] = [
     "NullValue",
@@ -61,8 +77,8 @@ impl Generator<'_> {
         self.json_result(result_ty, value, &code, &error, span, fctx)
     }
 
-    /// Like `@aic_json_read_N`, for a text that nobody has checked. `%out` gets a value
-    /// only without an error.
+    /// `define i64 @f(i8* %ptr, i64 %len, T* %out, E* %error)`: reads a whole text that
+    /// nobody has checked. `%out` gets a value only without an error.
     fn json_decode_fn(&mut self, ty: &LType, error_ty: &LType) -> String {
         let key = format!("json decode {ty:?}");
         if let Some(name) = self.memory_ops_globals.get(&key) {
@@ -70,42 +86,102 @@ impl Generator<'_> {
         }
         let name = format!("aic_json_decode_{}", self.memory_ops_globals.len());
         self.memory_ops_globals.insert(key, name.clone());
-        self.declare_runtime("declare i64 @aic_rt_json_document(i8*, i64, i8**, i64*)");
-        let llvm_ty = llvm_slot_type(ty);
-        let mut lines = self.json_read_head(&name, ty, error_ty);
+        for (function, params) in [("start", "i8*, i8*, i64, i64"), ("end", "i8*")] {
+            self.declare_runtime(&format!(
+                "declare i64 @aic_rt_json_read_{function}({params})"
+            ));
+        }
+        let (llvm_ty, error_llvm) = (llvm_slot_type(ty), llvm_type(error_ty));
+        let only_checked = i64::from(self.reads_with_program_code(ty));
+        let mut lines = self.json_read_head(&name, "i8* %ptr, i64 %len", ty, error_ty);
         lines.extend([
-            "  %start_slot = alloca i8*".to_string(),
-            "  %size_slot = alloca i64".to_string(),
+            format!("  %place = alloca [{READER_WORDS} x i64]"),
+            format!("  %json = bitcast [{READER_WORDS} x i64]* %place to i8*"),
+            "  %is_checked_slot = alloca i64".to_string(),
+            format!("  store i64 {only_checked}, i64* %is_checked_slot"),
             format!("  %slot = alloca {llvm_ty}"),
             format!("  store {llvm_ty} zeroinitializer, {llvm_ty}* %slot"),
         ]);
         let mut cleanup = Vec::new();
         self.push_owned_slot(ty, "%slot", &mut lines, &mut cleanup);
+        lines.extend([
+            "  br label %read".to_string(),
+            "read:".to_string(),
+            "  %is_checked = load i64, i64* %is_checked_slot".to_string(),
+        ]);
+        let start = lines.len();
         lines.push(
-            "  %checked = call i64 @aic_rt_json_document(i8* %ptr, i64 %len, i8** %start_slot, i64* %size_slot)"
+            "  %started = call i64 @aic_rt_json_read_start(i8* %json, i8* %ptr, i64 %len, i64 %is_checked)"
                 .to_string(),
         );
-        self.push_json_step("%checked", &mut lines);
-        lines.extend([
-            "  %start = load i8*, i8** %start_slot".to_string(),
-            "  %size = load i64, i64* %size_slot".to_string(),
-        ]);
-        self.push_json_read(ty, ["%start", "%size", "%slot"], &mut lines);
+        self.push_json_step("%started", &mut lines);
+        self.push_json_read(ty, "%slot", &mut lines);
+        lines.push("  %ended = call i64 @aic_rt_json_read_end(i8* %json)".to_string());
+        self.push_json_step("%ended", &mut lines);
+        for line in &mut lines[start..] {
+            if let Some(jump) = line.strip_suffix("label %finish") {
+                *line = format!("{jump}label %failed");
+            }
+        }
         self.push_arm(ty, "%slot", &mut lines);
         lines.extend([
             format!("  %value = load {llvm_ty}, {llvm_ty}* %slot"),
             format!("  store {llvm_ty} %value, {llvm_ty}* %out"),
             format!("  store {llvm_ty} zeroinitializer, {llvm_ty}* %slot"),
+            "  br label %finish".to_string(),
+            "failed:".to_string(),
+            "  %is_final = icmp ne i64 %is_checked, 0".to_string(),
+            "  br i1 %is_final, label %finish, label %again".to_string(),
+            "again:".to_string(),
+            format!("  %rest = load {llvm_ty}, {llvm_ty}* %slot"),
+            format!("  store {llvm_ty} zeroinitializer, {llvm_ty}* %slot"),
         ]);
-        self.push_json_end(cleanup, &mut lines);
+        if self.type_has_shared(ty) {
+            let release = self.memory_glue(GlueKind::Release, ty);
+            lines.push(format!("  call void @{release}({llvm_ty} %rest)"));
+        }
+        let release = self.memory_glue(GlueKind::Release, error_ty);
+        lines.extend([
+            format!("  %first_error = load {error_llvm}, {error_llvm}* %error"),
+            format!("  store {error_llvm} zeroinitializer, {error_llvm}* %error"),
+            format!("  call void @{release}({error_llvm} %first_error)"),
+            "  store i64 0, i64* %code".to_string(),
+            "  store i64 1, i64* %is_checked_slot".to_string(),
+            "  br label %read".to_string(),
+        ]);
+        push_function_end(cleanup, &mut lines);
         self.deferred_fn_defs.push(lines);
         name
     }
 
-    fn json_read_head(&mut self, name: &str, ty: &LType, error_ty: &LType) -> Vec<String> {
+    /// Whether reading a value of `ty` runs code of the program.
+    fn reads_with_program_code(&mut self, ty: &LType) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut left = vec![ty.clone()];
+        while let Some(part) = left.pop() {
+            if self.core_impl(CoreTrait::Deserialize, &part).is_some()
+                || self.has_checked_invariant(&part)
+            {
+                return true;
+            }
+            if seen.insert(render_type(&part)) {
+                left.extend(self.json_parts_of(&part));
+            }
+        }
+        false
+    }
+
+    /// `source` are the parameters for the text.
+    fn json_read_head(
+        &mut self,
+        name: &str,
+        source: &str,
+        ty: &LType,
+        error_ty: &LType,
+    ) -> Vec<String> {
         let mut lines = vec![
             format!(
-                "define internal i64 @{name}(i8* %ptr, i64 %len, {}* %out, {}* %error) {{",
+                "define internal i64 @{name}({source}, {}* %out, {}* %error) {{",
                 llvm_slot_type(ty),
                 llvm_type(error_ty)
             ),
@@ -137,9 +213,8 @@ impl Generator<'_> {
         ]);
     }
 
-    /// Reads the text at `ptr` with the length `len` into the slot `out`.
-    fn push_json_read(&mut self, ty: &LType, place: [&str; 3], lines: &mut Vec<String>) {
-        let [ptr, len, out] = place;
+    /// Reads the next value into the slot `out`.
+    fn push_json_read(&mut self, ty: &LType, out: &str, lines: &mut Vec<String>) {
         let llvm_ty = llvm_slot_type(ty);
         let raw = self.new_temp();
         let code = self.new_temp();
@@ -162,7 +237,7 @@ impl Generator<'_> {
                 };
                 let function = self.json_read_fn(ty, &error_ty);
                 lines.push(format!(
-                    "  {code} = call i64 @{function}(i8* {ptr}, i64 {len}, {llvm_ty}* {out}, {}* %error)",
+                    "  {code} = call i64 @{function}(i8* %json, {llvm_ty}* {out}, {}* %error)",
                     llvm_type(&error_ty)
                 ));
                 self.push_json_step(&code, lines);
@@ -170,13 +245,13 @@ impl Generator<'_> {
             }
         };
         self.declare_runtime(&format!(
-            "declare i64 @aic_rt_json_read_{name}(i8*, i64{params})"
+            "declare i64 @aic_rt_json_read_{name}(i8*{params})"
         ));
         if !args.is_empty() {
             lines.push(format!("  {raw} = bitcast {llvm_ty}* {out} to i8*"));
         }
         lines.push(format!(
-            "  {code} = call i64 @aic_rt_json_read_{name}(i8* {ptr}, i64 {len}{args})"
+            "  {code} = call i64 @aic_rt_json_read_{name}(i8* %json{args})"
         ));
         self.push_json_step(&code, lines);
     }
@@ -188,7 +263,7 @@ impl Generator<'_> {
         }
         let name = format!("aic_json_read_{}", self.memory_ops_globals.len());
         self.memory_ops_globals.insert(key, name.clone());
-        let mut lines = self.json_read_head(&name, ty, error_ty);
+        let mut lines = self.json_read_head(&name, "i8* %json", ty, error_ty);
         let leave = self.push_json_enter(CoreTrait::Deserialize, ty, &mut lines);
         let mut cleanup = self.push_json_read_body(ty, error_ty, &mut lines);
         cleanup.extend(leave);
@@ -207,14 +282,14 @@ impl Generator<'_> {
         if let Some(method) = self.core_impl(CoreTrait::Deserialize, ty) {
             self.push_from_json_method(ty, &method, error_ty, lines);
         } else if is_json_value(ty) {
-            let json = self.push_json_value_of_text(ty, lines).unwrap_or_default();
+            let json = self.push_next_json_value(ty, lines).unwrap_or_default();
             let llvm_ty = llvm_type(ty);
             lines.push(format!("  store {llvm_ty} {json}, {llvm_ty}* %out"));
         } else if let Some(contents) = self.box_contents(ty) {
             self.push_json_read_box(ty, &contents, lines);
         } else if let Some(contents) = self.newtype_contents(ty) {
             let part = self.push_place_of_part(ty, "%out", 0, lines);
-            self.push_json_read(&contents, ["%ptr", "%len", &part], lines);
+            self.push_json_read(&contents, &part, lines);
             self.push_json_invariant(ty, lines);
         } else if is_vec_type(ty) {
             self.push_json_read_vec(ty, lines);
@@ -223,7 +298,7 @@ impl Generator<'_> {
         } else if let LType::Struct(layout) = ty {
             self.push_json_read_struct(ty, layout, lines);
         } else if let LType::Enum(layout) = ty {
-            return self.push_json_read_enum(ty, layout, error_ty, lines);
+            self.push_json_read_enum(ty, layout, error_ty, lines);
         } else {
             self.refuse_json(ty);
         }
@@ -273,51 +348,16 @@ impl Generator<'_> {
         format!("bitcast ({list_ty}* @{list} to i8*)")
     }
 
-    /// Finds the values of the fields `names` in the object, as pointers and lengths.
-    fn push_json_fields(
-        &mut self,
-        names: &[&str],
-        lines: &mut Vec<String>,
-    ) -> Vec<(String, String)> {
-        self.declare_runtime("declare i64 @aic_rt_json_fields(i8*, i64, i8*, i64, i8*)");
-        let list = self.json_names_operand(names);
-        let slots_ty = format!("[{} x {SLICE_TYPE}]", names.len());
-        let [slots, raw, code] = [(); 3].map(|()| self.new_temp());
+    /// The room for an object with `count` fields that the function has a name for.
+    fn push_json_object(count: usize, lines: &mut Vec<String>) {
+        let object_ty = format!("[{} x i64]", OBJECT_WORDS + 2 * count);
         lines.extend([
-            format!("  {slots} = alloca {slots_ty}"),
-            format!("  {raw} = bitcast {slots_ty}* {slots} to i8*"),
-            format!(
-                "  {code} = call i64 @aic_rt_json_fields(i8* %ptr, i64 %len, i8* {list}, i64 {}, i8* {raw})",
-                names.len()
-            ),
+            format!("  %object_slot = alloca {object_ty}"),
+            format!("  %object = bitcast {object_ty}* %object_slot to i8*"),
         ]);
-        self.push_json_step(&code, lines);
-        let mut values = Vec::new();
-        for index in 0..names.len() {
-            let [place, slice, ptr, len] = [(); 4].map(|()| self.new_temp());
-            lines.extend([
-                format!(
-                    "  {place} = getelementptr inbounds {slots_ty}, {slots_ty}* {slots}, i64 0, i64 {index}"
-                ),
-                format!("  {slice} = load {SLICE_TYPE}, {SLICE_TYPE}* {place}"),
-                format!("  {ptr} = extractvalue {SLICE_TYPE} {slice}, 0"),
-                format!("  {len} = extractvalue {SLICE_TYPE} {slice}, 1"),
-            ]);
-            values.push((ptr, len));
-        }
-        values
     }
 
-    /// Ends with `MissingField` when the field was not there.
-    fn push_json_has_field(&mut self, ptr: &str, lines: &mut Vec<String>) {
-        let [is_missing, code] = [(); 2].map(|()| self.new_temp());
-        lines.extend([
-            format!("  {is_missing} = icmp eq i8* {ptr}, null"),
-            format!("  {code} = select i1 {is_missing}, i64 3, i64 0"),
-        ]);
-        self.push_json_step(&code, lines);
-    }
-
+    /// The fields come in the order of the runtime, and each one goes to its place.
     fn push_json_read_struct(
         &mut self,
         ty: &LType,
@@ -326,14 +366,61 @@ impl Generator<'_> {
     ) {
         let fields = self.json_fields(layout);
         let names: Vec<&str> = fields.iter().map(|(_, name)| name.as_str()).collect();
-        let values = self.push_json_fields(&names, lines);
-        for ((index, name), (ptr, len)) in fields.iter().zip(values) {
-            self.push_json_part(JsonPart::Field(name), lines, |this, lines| {
-                this.push_json_has_field(&ptr, lines);
-                let part = this.push_place_of_part(ty, "%out", *index, lines);
-                this.push_json_read(&layout.fields[*index].ty, [&ptr, &len, &part], lines);
-            });
+        let list = self.json_names_operand(&names);
+        let count = names.len();
+        for function in ["object", "field"] {
+            self.declare_runtime(&format!(
+                "declare i64 @aic_rt_json_read_{function}(i8*, i8*, i64, i8*)"
+            ));
         }
+        Self::push_json_object(count, lines);
+        lines.push(format!(
+            "  %opened = call i64 @aic_rt_json_read_object(i8* %json, i8* {list}, i64 {count}, i8* %object)"
+        ));
+        self.push_json_step("%opened", lines);
+        lines.extend([
+            "  br label %fields".to_string(),
+            "fields:".to_string(),
+            format!(
+                "  %field = call i64 @aic_rt_json_read_field(i8* %json, i8* {list}, i64 {count}, i8* %object)"
+            ),
+            "  switch i64 %field, label %no_field [".to_string(),
+        ]);
+        lines.extend((0..count).map(|index| format!("    i64 {index}, label %field_{index}")));
+        lines.extend([
+            format!("    i64 {count}, label %all_fields"),
+            "  ]".to_string(),
+        ]);
+        for (field, (index, name)) in fields.iter().enumerate() {
+            lines.push(format!("field_{field}:"));
+            self.push_json_part(JsonPart::Field(name), lines, |this, lines| {
+                let part = this.push_place_of_part(ty, "%out", *index, lines);
+                this.push_json_read(&layout.fields[*index].ty, &part, lines);
+            });
+            lines.push("  br label %fields".to_string());
+        }
+        lines.push("no_field:".to_string());
+        if count > 0 {
+            lines.extend([
+                "  %is_missing = icmp slt i64 %field, -1".to_string(),
+                "  br i1 %is_missing, label %missing, label %unread".to_string(),
+                "missing:".to_string(),
+                "  %missing_field = sub i64 -2, %field".to_string(),
+                format!("  %names = bitcast i8* {list} to {SLICE_TYPE}*"),
+                format!(
+                    "  %missing_place = getelementptr inbounds {SLICE_TYPE}, {SLICE_TYPE}* %names, i64 %missing_field"
+                ),
+                format!("  %missing_name = load {SLICE_TYPE}, {SLICE_TYPE}* %missing_place"),
+            ]);
+            lines.push(format!("  store i64 {MISSING_FIELD}, i64* %code"));
+            self.push_json_error_in(JsonPart::FieldNamed("%missing_name"), lines);
+            lines.push("unread:".to_string());
+        }
+        lines.extend([
+            format!("  store i64 {READ_AGAIN}, i64* %code"),
+            "  br label %finish".to_string(),
+            "all_fields:".to_string(),
+        ]);
         self.push_json_invariant(ty, lines);
     }
 
@@ -388,18 +475,38 @@ impl Generator<'_> {
         layout: &Rc<EnumLayoutType>,
         error_ty: &LType,
         lines: &mut Vec<String>,
-    ) -> Vec<String> {
+    ) {
         let string = llvm_type(&LType::String);
-        self.declare_runtime(
-            "declare i64 @aic_rt_json_read_variant(i8*, i64, i8*, i64, i64*, i8*)",
+        for (function, params) in [
+            ("enum", "i8*, i8*"),
+            ("variant", "i8*, i8*, i8*, i64, i64*, i8*"),
+            ("enum_end", "i8*, i8*"),
+        ] {
+            self.declare_runtime(&format!(
+                "declare i64 @aic_rt_json_read_{function}({params})"
+            ));
+        }
+        let parts = ["tag", "value"];
+        Self::push_json_object(parts.len(), lines);
+        lines.push(
+            "  %opened = call i64 @aic_rt_json_read_enum(i8* %json, i8* %object)".to_string(),
         );
-        let values = self.push_json_fields(&["tag", "value"], lines);
-        let [(tag_ptr, tag_len), (value_ptr, value_len)] = &values[..] else {
-            return Vec::new();
-        };
-        for (name, ptr) in [("tag", tag_ptr), ("value", value_ptr)] {
+        self.push_json_step("%opened", lines);
+        for (index, name) in parts.into_iter().enumerate() {
+            let object_ty = format!("[{} x i64]", OBJECT_WORDS + 2 * parts.len());
+            let [word, place, ptr, is_missing, code] = [(); 5].map(|()| self.new_temp());
             self.push_json_part(JsonPart::Field(name), lines, |this, lines| {
-                this.push_json_has_field(ptr, lines);
+                lines.extend([
+                    format!(
+                        "  {word} = getelementptr inbounds {object_ty}, {object_ty}* %object_slot, i64 0, i64 {}",
+                        OBJECT_WORDS + 2 * index
+                    ),
+                    format!("  {place} = bitcast i64* {word} to i8**"),
+                    format!("  {ptr} = load i8*, i8** {place}"),
+                    format!("  {is_missing} = icmp eq i8* {ptr}, null"),
+                    format!("  {code} = select i1 {is_missing}, i64 {MISSING_FIELD}, i64 0"),
+                ]);
+                this.push_json_step(&code, lines);
             });
         }
         let names: Vec<&str> = (layout.variants.iter())
@@ -414,7 +521,7 @@ impl Generator<'_> {
             format!("  store {string} zeroinitializer, {string}* %unknown_slot"),
             format!("  %unknown_raw = bitcast {string}* %unknown_slot to i8*"),
             format!(
-                "  %tag_code = call i64 @aic_rt_json_read_variant(i8* {tag_ptr}, i64 {tag_len}, i8* {names_list}, i64 {}, i64* %index_slot, i8* %unknown_raw)",
+                "  %tag_code = call i64 @aic_rt_json_read_variant(i8* %json, i8* %object, i8* {names_list}, i64 {}, i64* %index_slot, i8* %unknown_raw)",
                 names.len()
             ),
             format!("  %is_unknown = icmp eq i64 %tag_code, {HAS_ERROR}"),
@@ -445,15 +552,20 @@ impl Generator<'_> {
             lines.push(format!("variant_{index}:"));
             let part = self.push_place_of_part(ty, "%out", index + 1, lines);
             self.push_json_part(JsonPart::Field("value"), lines, |this, lines| {
-                this.push_json_read(&payload_ty, [value_ptr, value_len, &part], lines);
+                this.push_json_read(&payload_ty, &part, lines);
             });
-            lines.push("  br label %finish".to_string());
+            lines.push("  br label %has_value".to_string());
         }
         lines.push("plain:".to_string());
         self.push_json_part(JsonPart::Field("value"), lines, |this, lines| {
-            this.push_json_read(&LType::Unit, [value_ptr, value_len, ""], lines);
+            this.push_json_read(&LType::Unit, "", lines);
         });
-        Vec::new()
+        lines.extend([
+            "  br label %has_value".to_string(),
+            "has_value:".to_string(),
+            "  %closed = call i64 @aic_rt_json_read_enum_end(i8* %json, i8* %object)".to_string(),
+        ]);
+        self.push_json_step("%closed", lines);
     }
 
     /// The error `UnknownVariant` with an empty path and the owned text `text`.
@@ -497,7 +609,7 @@ impl Generator<'_> {
             format!("  store {llvm_ty} {value}, {llvm_ty}* %out"),
             format!("  %cell = inttoptr i64 {address} to {contents_llvm}*"),
         ]);
-        self.push_json_read(contents, ["%ptr", "%len", "%cell"], lines);
+        self.push_json_read(contents, "%cell", lines);
         self.push_hold_at(contents, "%cell", lines);
     }
 
@@ -511,30 +623,20 @@ impl Generator<'_> {
         }
     }
 
-    /// Starts the loop over the items of the list in the text. `next` is the call that
-    /// moves to the next one, or returns -1 at the end.
+    /// Starts the loop over the items of a list or a map. `next` is the call that moves to
+    /// the next one, or returns -1 behind the last one. It counts them in `%items_read`.
     fn push_json_loop_start(&mut self, next: &str, lines: &mut Vec<String>) {
         lines.extend([
+            "  %items_read = alloca i64".to_string(),
+            "  store i64 0, i64* %items_read".to_string(),
+            "  br label %loop".to_string(),
             "loop:".to_string(),
-            format!("  %next = call i64 @aic_rt_json_next_{next}"),
+            format!("  %next = call i64 @aic_rt_json_read_{next}"),
             "  %is_end = icmp eq i64 %next, -1".to_string(),
             "  br i1 %is_end, label %finish, label %item".to_string(),
             "item:".to_string(),
         ]);
         self.push_json_step("%next", lines);
-        lines.extend([
-            "  %item_ptr = load i8*, i8** %item_ptr_slot".to_string(),
-            "  %item_len = load i64, i64* %item_len_slot".to_string(),
-        ]);
-    }
-
-    fn push_json_loop_slots(&mut self, lines: &mut Vec<String>) {
-        lines.extend([
-            "  %cursor = alloca i64".to_string(),
-            "  store i64 0, i64* %cursor".to_string(),
-            "  %item_ptr_slot = alloca i8*".to_string(),
-            "  %item_len_slot = alloca i64".to_string(),
-        ]);
     }
 
     /// Each item is an empty value at the end of the `Vec` first.
@@ -548,8 +650,7 @@ impl Generator<'_> {
         };
         let item_llvm = llvm_slot_type(&item_ty);
         let ops = self.elem_ops_operand(&item_ty);
-        self.declare_runtime("declare i64 @aic_rt_json_next_item(i8*, i64, i64*, i8**, i64*)");
-        self.push_json_loop_slots(lines);
+        self.declare_runtime("declare i64 @aic_rt_json_read_item(i8*, i64*)");
         let [ptr, len, cap] =
             [0, 1, 2].map(|part| self.push_place_of_part(ty, "%out", part, lines));
         lines.extend([
@@ -557,12 +658,8 @@ impl Generator<'_> {
             format!("  store {item_llvm} zeroinitializer, {item_llvm}* %empty"),
             format!("  %empty_raw = bitcast {item_llvm}* %empty to i8*"),
             format!("  %buffer = bitcast i64* {ptr} to i8**"),
-            "  br label %loop".to_string(),
         ]);
-        self.push_json_loop_start(
-            "item(i8* %ptr, i64 %len, i64* %cursor, i8** %item_ptr_slot, i64* %item_len_slot)",
-            lines,
-        );
+        self.push_json_loop_start("item(i8* %json, i64* %items_read)", lines);
         lines.extend([
             format!(
                 "  call void @aic_rt_vec_push_counted(i8** %buffer, i64* {len}, i64* {cap}, i64 {}, i8* %empty_raw, i8* {ops})",
@@ -575,7 +672,7 @@ impl Generator<'_> {
             format!("  %place = getelementptr inbounds {item_llvm}, {item_llvm}* %items, i64 %last"),
         ]);
         self.push_json_part(JsonPart::Item("%last"), lines, |this, lines| {
-            this.push_json_read(&item_ty, ["%item_ptr", "%item_len", "%place"], lines);
+            this.push_json_read(&item_ty, "%place", lines);
         });
         self.push_hold_at(&item_ty, "%place", lines);
         lines.extend(["  br label %loop".to_string(), "done:".to_string()]);
@@ -603,13 +700,12 @@ impl Generator<'_> {
             ]);
             self.push_owned_slot(ty, slot, lines, &mut cleanup);
         }
-        // The object, and no key twice.
-        self.push_json_fields(&[], lines);
+        self.declare_runtime("declare i64 @aic_rt_json_read_map(i8*)");
+        self.declare_runtime("declare i64 @aic_rt_json_read_entry(i8*, i64*, i64, i8*)");
+        lines.push("  %started = call i64 @aic_rt_json_read_map(i8* %json)".to_string());
+        self.push_json_step("%started", lines);
         let descriptor = self.map_type_operand(&types);
         let handle_place = self.push_place_of_part(ty, "%out", 0, lines);
-        self.declare_runtime(
-            "declare i64 @aic_rt_json_next_entry(i8*, i64, i64*, i8*, i8**, i64*)",
-        );
         lines.extend([
             format!("  %opened = call i64 @aic_rt_map_new(i8* {descriptor}, i64* {handle_place})"),
             "  %is_open_map = icmp eq i64 %opened, 0".to_string(),
@@ -617,20 +713,14 @@ impl Generator<'_> {
         ]);
         self.push_json_step("%open_code", lines);
         lines.push(format!("  %handle = load i64, i64* {handle_place}"));
-        self.push_json_loop_slots(lines);
-        lines.push("  br label %loop".to_string());
         self.push_json_loop_start(
-            "entry(i8* %ptr, i64 %len, i64* %cursor, i8* %key_raw, i8** %item_ptr_slot, i64* %item_len_slot)",
+            "entry(i8* %json, i64* %items_read, i64 %handle, i8* %key_raw)",
             lines,
         );
         let string = llvm_type(&LType::String);
         lines.push(format!("  %name = load {string}, {string}* %key"));
         self.push_json_part(JsonPart::Key("%name"), lines, |this, lines| {
-            this.push_json_read(
-                &types.value,
-                ["%item_ptr", "%item_len", "%entry_value"],
-                lines,
-            );
+            this.push_json_read(&types.value, "%entry_value", lines);
         });
         let hash = self.push_map_hash(&types.key, "%name", lines);
         lines.extend([
@@ -651,8 +741,8 @@ impl Generator<'_> {
         cleanup
     }
 
-    /// The `JsonValue` for the text of the function.
-    fn push_json_value_of_text(&mut self, ty: &LType, lines: &mut Vec<String>) -> Option<String> {
+    /// The next value as a `JsonValue`.
+    fn push_next_json_value(&mut self, ty: &LType, lines: &mut Vec<String>) -> Option<String> {
         let span = crate::span::Span::new(0, 0);
         let (_, raw_index, kind_index, kind_ty) = self.json_value_layout(ty, span)?;
         let has_kinds = matches!(&kind_ty, LType::Enum(layout)
@@ -661,26 +751,33 @@ impl Generator<'_> {
             self.refuse_json(ty);
             return None;
         }
-        self.declare_runtime("declare void @aic_rt_json_read_value(i8*, i64, i8*, i64*)");
+        self.declare_runtime("declare i64 @aic_rt_json_read_value(i8*, i8*, i64*)");
         let (llvm_ty, kind_llvm) = (llvm_type(ty), llvm_type(&kind_ty));
         let string = llvm_type(&LType::String);
         lines.extend([
             format!("  %raw_slot = alloca {string}"),
             "  %kind_slot = alloca i64".to_string(),
             format!("  %raw_slot_raw = bitcast {string}* %raw_slot to i8*"),
-            "  call void @aic_rt_json_read_value(i8* %ptr, i64 %len, i8* %raw_slot_raw, i64* %kind_slot)"
+            "  %value_code = call i64 @aic_rt_json_read_value(i8* %json, i8* %raw_slot_raw, i64* %kind_slot)"
                 .to_string(),
+        ]);
+        self.push_json_step("%value_code", lines);
+        lines.extend([
             format!("  %raw = load {string}, {string}* %raw_slot"),
             "  %kind_code = load i64, i64* %kind_slot".to_string(),
             "  %kind_tag = trunc i64 %kind_code to i32".to_string(),
             format!("  %kind = insertvalue {kind_llvm} zeroinitializer, i32 %kind_tag, 0"),
-            format!("  %with_raw = insertvalue {llvm_ty} zeroinitializer, {string} %raw, {raw_index}"),
-            format!("  %json = insertvalue {llvm_ty} %with_raw, {kind_llvm} %kind, {kind_index}"),
+            format!(
+                "  %with_raw = insertvalue {llvm_ty} zeroinitializer, {string} %raw, {raw_index}"
+            ),
+            format!(
+                "  %read_value = insertvalue {llvm_ty} %with_raw, {kind_llvm} %kind, {kind_index}"
+            ),
         ]);
-        Some("%json".to_string())
+        Some("%read_value".to_string())
     }
 
-    /// Calls `from_json` of the program with a `JsonValue` for the text.
+    /// Calls `from_json` of the program with the next value.
     fn push_from_json_method(
         &mut self,
         ty: &LType,
@@ -701,7 +798,7 @@ impl Generator<'_> {
         let Some(name) = self.method_llvm_name(method, span) else {
             return;
         };
-        let Some(json) = self.push_json_value_of_text(&json_ty, lines) else {
+        let Some(json) = self.push_next_json_value(&json_ty, lines) else {
             return;
         };
         let is_borrowed = self.modes_of_symbol(method.callee).first() == Some(&ParamMode::Use);

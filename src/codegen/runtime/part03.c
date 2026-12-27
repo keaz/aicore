@@ -1361,7 +1361,7 @@ void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
     if (!aic_rt_string_slice_valid(ptr, len) || len == 0) {
         return;
     }
-    memcpy(aic_rt_text_room(text, len), ptr, (size_t)len);
+    aic_rt_copy_text(aic_rt_text_room(text, len), ptr, (size_t)len);
     text->len += len;
 }
 

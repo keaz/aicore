@@ -546,6 +546,39 @@ static void test_put_value(int depth) {
     test_put(is_object ? "}" : "]");
 }
 
+static size_t test_quick_objects;
+
+/* When the quick way takes an object, it has the same values, in any order. `fields` is
+ * NULL for a value that is no object, or one with a key that is there twice. */
+static void test_quick_fields(TestText text, const AicJsonSlice* names, int64_t count, const AicJsonSlice* fields) {
+    int64_t room[11 + 2 * 8];
+    AicJsonReader json;
+    int64_t rc = aic_rt_json_read_start(&json, text.ptr, (int64_t)text.len, 0);
+    int64_t field = -1;
+    int64_t read = 0;
+    if (rc == 0 && aic_rt_json_read_object(&json, names, count, room) == 0) {
+        while ((field = aic_rt_json_read_field(&json, names, count, room)) >= 0 && field < count) {
+            AicString value = { NULL, 0, 0 };
+            int64_t kind = 0;
+            int64_t start = json.pos;
+            if (aic_rt_json_read_value(&json, &value, &kind) != 0) {
+                test_fail("a value of the quick way", text);
+            }
+            free((void*)value.ptr);
+            if (fields != NULL && (fields[field].ptr != text.ptr + start || fields[field].len != value.len)) {
+                test_fail("a field of the quick way", text);
+            }
+            read += 1;
+        }
+    }
+    if (field == count) {
+        if (fields == NULL || read != count || aic_rt_json_read_end(&json) != 0) {
+            test_fail("an object of the quick way", text);
+        }
+        test_quick_objects += 1;
+    }
+}
+
 /* Goes through a checked value like the generated code. */
 static void test_read_value(const char* ptr, size_t len) {
     TestText text = { (char*)ptr, len };
@@ -555,23 +588,31 @@ static void test_read_value(const char* ptr, size_t len) {
         || aic_rt_json_value_end(ptr, len, 0) != len || aic_rt_json_kind_of(ptr[0]) != kind) {
         test_fail("the end or the kind of a JSON value", text);
     }
-    int64_t cursor = 0;
-    const char* item = NULL;
-    int64_t item_len = 0;
-    if (ptr[0] == '[') {
-        while (aic_rt_json_next_item(ptr, (int64_t)len, &cursor, &item, &item_len) == 0) {
-            test_read_value(item, (size_t)item_len);
-        }
-    }
-    AicString key;
-    if (ptr[0] == '{') {
-        while (aic_rt_json_next_entry(ptr, (int64_t)len, &cursor, &key, &item, &item_len) == 0) {
+    /* Both ways find the same items. Without a map, the quick way has no entries. */
+    int64_t counts[2] = { 0, 0 };
+    for (int64_t is_checked = ptr[0] == '{'; is_checked < 2 && (ptr[0] == '{' || ptr[0] == '['); ++is_checked) {
+        AicJsonReader json;
+        int64_t rc = aic_rt_json_read_start(&json, ptr, (int64_t)len, is_checked);
+        while (rc == 0) {
+            AicString key = { NULL, 0, 0 };
+            AicString item = { NULL, 0, 0 };
+            rc = ptr[0] == '[' ? aic_rt_json_read_item(&json, &counts[is_checked])
+                               : aic_rt_json_read_entry(&json, &counts[is_checked], 0, &key);
             free((void*)key.ptr);
-            test_read_value(item, (size_t)item_len);
+            if (rc == 0) {
+                rc = aic_rt_json_read_value(&json, &item, &kind);
+                if (is_checked && rc == 0) {
+                    test_read_value(item.ptr, (size_t)item.len);
+                }
+                free((void*)item.ptr);
+            }
+        }
+        if (rc != AIC_RT_JSON_END || aic_rt_json_read_end(&json) != 0) {
+            test_fail("the items of a JSON value", text);
         }
     }
-    if ((ptr[0] == '{' || ptr[0] == '[') && cursor == 0 && len > 2 && !aic_rt_json_is_space(ptr[1])) {
-        test_fail("the items of a JSON value", text);
+    if (ptr[0] == '[' && counts[0] != counts[1]) {
+        test_fail("the number of items of a JSON value", text);
     }
     /* All names, some, or none, in the order of the list. The last two are no names of the text. */
     AicJsonSlice names[8];
@@ -593,6 +634,7 @@ static void test_read_value(const char* ptr, size_t len) {
             test_fail("a field of an object", text);
         }
     }
+    test_quick_fields(text, names, count, old_rc == 0 ? old : NULL);
 }
 
 static void test_json_number(const char* bytes, size_t len) {
@@ -602,9 +644,20 @@ static void test_json_number(const char* bytes, size_t len) {
         unsigned char old[16] = { 0 };
         unsigned char new[16] = { 0 };
         int64_t old_rc = old_json_read_int(text.ptr, (int64_t)len, old, sizes[i / 2], (int64_t)(i % 2));
-        int64_t new_rc = aic_rt_json_read_int(text.ptr, (int64_t)len, new, sizes[i / 2], (int64_t)(i % 2));
+        int64_t new_rc = aic_rt_json_int_of(text.ptr, (int64_t)len, new, sizes[i / 2], (int64_t)(i % 2));
         if (new_rc != old_rc || memcmp(new, old, sizeof(old)) != 0) {
             test_fail("an integer of a JSON text", text);
+        }
+        /* The quick way also checks the form. */
+        size_t end = 0;
+        int is_number = aic_rt_json_parse_number_token_typed(text.ptr, len, &end) == 0 && end == len;
+        AicJsonReader json;
+        memset(new, 0, sizeof(new));
+        int is_read = aic_rt_json_read_start(&json, text.ptr, (int64_t)len, 0) == 0
+            && aic_rt_json_read_int(&json, new, sizes[i / 2], (int64_t)(i % 2)) == 0
+            && aic_rt_json_read_end(&json) == 0;
+        if (is_read != (is_number && old_rc == 0) || (is_read && memcmp(new, old, sizeof(old)) != 0)) {
+            test_fail("an integer of the quick way", text);
         }
     }
     /* The functions for the types of a program only get values of a checked text. */
@@ -615,7 +668,7 @@ static void test_json_number(const char* bytes, size_t len) {
         unsigned char old[8] = { 0 };
         unsigned char new[8] = { 0 };
         int64_t old_rc = old_json_read_float(text.ptr, (int64_t)len, old, bits);
-        int64_t new_rc = aic_rt_json_read_float(text.ptr, (int64_t)len, new, bits);
+        int64_t new_rc = aic_rt_json_float_of(text.ptr, (int64_t)len, new, bits);
         if (new_rc != old_rc || memcmp(new, old, sizeof(old)) != 0) {
             test_fail("a float of a JSON text", text);
         }
@@ -679,6 +732,9 @@ static void test_json_texts(void) {
         TestText text = test_text(test_json, test_json_len);
         test_read_value(text.ptr, text.len);
         test_free(text);
+    }
+    if (test_quick_objects < 5000) {
+        test_fail("the number of objects of the quick way", test_text("", 0));
     }
 
     static const char* const numbers[] = {

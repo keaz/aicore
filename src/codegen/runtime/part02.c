@@ -1727,6 +1727,20 @@ static AIC_RT_INLINE void aic_rt_copy_text(char* out, const char* src, size_t le
     }
 }
 
+/* Whether two texts of `len` bytes are equal, for texts that are short in the same way. */
+static AIC_RT_INLINE int aic_rt_is_same_text(const char* a, const char* b, size_t len) {
+    if (len > 16) {
+        return memcmp(a, b, len) == 0;
+    }
+    if (len >= 8) {
+        return memcmp(a, b, 8) == 0 && memcmp(a + len - 8, b + len - 8, 8) == 0;
+    }
+    if (len >= 4) {
+        return memcmp(a, b, 4) == 0 && memcmp(a + len - 4, b + len - 4, 4) == 0;
+    }
+    return len == 0 || (a[0] == b[0] && a[len / 2] == b[len / 2] && a[len - 1] == b[len - 1]);
+}
+
 static char* aic_rt_copy_bytes(const char* src, size_t len) {
     char* out = (char*)malloc(len + 1);
     if (src != NULL) {

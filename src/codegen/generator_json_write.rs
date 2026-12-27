@@ -211,16 +211,8 @@ impl Generator<'_> {
     /// The end of the function, also for the way without an error. `cleanup` gives back
     /// what the function owns.
     pub(super) fn push_json_end(&mut self, cleanup: Vec<String>, lines: &mut Vec<String>) {
-        lines.extend(["  br label %finish".to_string(), "finish:".to_string()]);
-        lines.extend(cleanup);
-        lines.extend([
-            "  %result = load i64, i64* %code".to_string(),
-            "  ret i64 %result".to_string(),
-            "}".to_string(),
-        ]);
-        let mut body = lines.split_off(1);
-        hoist_allocas(&mut body);
-        lines.extend(body);
+        lines.push("  br label %finish".to_string());
+        push_function_end(cleanup, lines);
     }
 
     /// For a type that can contain itself, and for one with an `impl`: counts the calls
@@ -537,4 +529,18 @@ impl Generator<'_> {
             crate::span::Span::new(0, 0),
         ));
     }
+}
+
+/// Like [`Generator::push_json_end`], after a block that has its end already.
+pub(super) fn push_function_end(cleanup: Vec<String>, lines: &mut Vec<String>) {
+    lines.push("finish:".to_string());
+    lines.extend(cleanup);
+    lines.extend([
+        "  %result = load i64, i64* %code".to_string(),
+        "  ret i64 %result".to_string(),
+        "}".to_string(),
+    ]);
+    let mut body = lines.split_off(1);
+    hoist_allocas(&mut body);
+    lines.extend(body);
 }
