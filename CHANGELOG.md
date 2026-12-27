@@ -28,6 +28,7 @@ This file has a section for each release. The newest is at the top. Each section
 - A comparison of what two versions return: `aic diff --behavior` calls the changed functions with the same arguments, and shows the shortest ones with two different results ([guide](docs/agent-tooling/commands/aic-diff.md#compare-the-results-of-functions)).
 - A review of a change: `aic review --base <commit>` says when a test or an assertion is gone, a contract promises less, code may do more than before, a new variant falls into `_`, or a caller suffers. It has one verdict, for people and for programs ([guide](docs/agent-tooling/commands/aic-review.md)).
 - `aic review --bug-fix` runs the new tests of a change on the base too. A test that passes there does not show the defect, and a bug fix without a test that fails there is a finding ([guide](docs/agent-tooling/commands/aic-review.md#a-bug-fix)).
+- A declaration of a C function can have `requires` and `ensures` clauses. The program checks them before and after each call of the C code, and the proofs of the caller use `ensures` ([rules](docs/reference/contracts.md#contracts-of-c-functions)).
 
 ### Changes that break older programs
 

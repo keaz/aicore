@@ -134,6 +134,7 @@
         "src/contracts/constructors.rs",
         "src/contracts/counters.rs",
         "src/contracts/failed_elements.rs",
+        "src/contracts/foreign.rs",
         "src/contracts/inherit.rs",
         "src/contracts/intervals.rs",
         "src/contracts/linear.rs",

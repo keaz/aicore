@@ -16,6 +16,7 @@ pub mod checked_proofs;
 mod constructors;
 mod counters;
 mod failed_elements;
+pub(crate) mod foreign;
 mod inherit;
 mod intervals;
 mod linear;
@@ -927,7 +928,7 @@ fn says_something(func: &ir::Function, types: &dyn TypeNames) -> bool {
 /// exists and the static range prover cannot discharge it. A call to such a
 /// function can panic with `contract_violation{kind:requires,...}`.
 pub(crate) fn requires_checked_at_runtime(func: &ir::Function, types: &dyn TypeNames) -> bool {
-    if func.is_extern || func.is_intrinsic {
+    if func.is_intrinsic {
         return false;
     }
     func.requires
@@ -937,10 +938,11 @@ pub(crate) fn requires_checked_at_runtime(func: &ir::Function, types: &dyn TypeN
 
 /// Whether `func`'s `ensures` clause stays a runtime check on return: it
 /// exists and the static range prover cannot discharge it, so the function
-/// can panic with `contract_violation{kind:ensures,...}`.
+/// can panic with `contract_violation{kind:ensures,...}`. The program always checks what an
+/// `extern` function promises.
 pub(crate) fn ensures_checked_at_runtime(func: &ir::Function, types: &dyn TypeNames) -> bool {
     if func.is_extern || func.is_intrinsic {
-        return false;
+        return func.is_extern && func.ensures.is_some();
     }
     func.ensures
         .as_ref()
@@ -974,9 +976,14 @@ pub(crate) fn lower_with_proofs(
         false => Constructors::of(&invariant_specs, operations::proved_values(program)),
     };
 
+    let mut c_functions = Vec::new();
     for item in &mut lowered.items {
         match item {
             ir::Item::Function(func) => {
+                if let Some(c_function) = foreign::lower(func, &constructors, &mut alloc) {
+                    c_functions.push(ir::Item::Function(c_function));
+                    continue;
+                }
                 checks.lower(func, int, &mut alloc);
                 lower_function_contracts(
                     func,
@@ -1004,6 +1011,7 @@ pub(crate) fn lower_with_proofs(
         }
     }
 
+    lowered.items.append(&mut c_functions);
     let helper_functions =
         build_invariant_helpers(&mut lowered, &invariant_specs, &constructors, &mut alloc);
     for helper in helper_functions {

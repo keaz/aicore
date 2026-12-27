@@ -16,6 +16,7 @@ Safety rules:
 
 - only `extern "C"` ABI is supported (`E2120`)
 - extern declarations must state their effects (`E2010`); callers inherit them, so a pure function cannot call an effectful extern even inside `unsafe { ... }` (`E2001`)
+- extern declarations can have `requires` and `ensures` clauses, which the program checks [at each call](../reference/contracts.md#contracts-of-c-functions)
 - extern declarations must otherwise remain plain (`E2121`)
 - extern calls require explicit `unsafe` boundary (`E2122`)
 - `aic run` with a sandbox policy that denies something refuses programs with extern functions or `[native]` entries (`E5041`)

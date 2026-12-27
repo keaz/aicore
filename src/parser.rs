@@ -1889,29 +1889,12 @@ impl<'a> Parser<'a> {
             );
         }
 
-        if self.at_kind(|k| {
-            matches!(
-                k,
-                TokenKind::KwEffects
-                    | TokenKind::KwCapabilities
-                    | TokenKind::KwRequires
-                    | TokenKind::KwEnsures
-            )
-        }) || self.at_decreases()
-        {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1066",
-                    "extern function declarations cannot have capabilities/contracts or a second effects clause",
-                    self.file,
-                    self.current_span(),
-                )
-                .with_help("declare `extern` signatures with one `effects { ... }` clause only; callers hold the capabilities, and contracts belong on wrapper functions"),
-            );
-            while !self.at_kind(|k| matches!(k, TokenKind::Semi | TokenKind::Eof)) {
-                self.bump();
-            }
-        }
+        self.refuse_extern_clause();
+        let contract = self.parse_contract_clauses(Some((
+            "an `extern` function has no body in AICore, so it cannot have a `decreases` clause",
+            "remove the clause; the compiler does not know whether C code ends",
+        )))?;
+        self.refuse_extern_clause();
 
         let semi = self.expect(
             |k| matches!(k, TokenKind::Semi),
@@ -1938,10 +1921,10 @@ impl<'a> Parser<'a> {
             ret_type,
             effects,
             capabilities: Vec::new(),
-            requires: None,
-            ensures: None,
-            requires_clause_count: 0,
-            ensures_clause_count: 0,
+            requires: contract.requires,
+            ensures: contract.ensures,
+            requires_clause_count: contract.requires_count,
+            ensures_clause_count: contract.ensures_count,
             body: Block {
                 stmts: Vec::new(),
                 tail: None,
@@ -1949,6 +1932,26 @@ impl<'a> Parser<'a> {
             },
             span,
         })
+    }
+
+    /// The one `effects` clause of an `extern` declaration comes before its contract, and it
+    /// has no `capabilities`. The rest of the declaration is skipped after another clause.
+    fn refuse_extern_clause(&mut self) {
+        if !self.at_kind(|k| matches!(k, TokenKind::KwEffects | TokenKind::KwCapabilities)) {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1066",
+                "extern function declarations cannot have capabilities or a second effects clause",
+                self.file,
+                self.current_span(),
+            )
+            .with_help("declare `extern` signatures with one `effects { ... }` clause, and `requires` and `ensures` after it; callers hold the capabilities"),
+        );
+        while !self.at_kind(|k| matches!(k, TokenKind::Semi | TokenKind::Eof)) {
+            self.bump();
+        }
     }
 
     fn parse_intrinsic_function(
@@ -9864,10 +9867,23 @@ struct Point { x: Int }
     }
 
     #[test]
-    fn reports_extern_capabilities_and_contracts() {
+    fn reads_the_contract_of_an_extern_function() {
+        let clauses = "effects { } requires x > 0 requires x < 9 ensures result == old(x)";
+        let src = format!(r#"extern "C" fn f(x: Int) -> Int {clauses};"#);
+        let (program, diagnostics) = parse(&src, "test.aic");
+        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        let program = program.expect("a program");
+        let Item::Function(func) = &program.items[0] else {
+            panic!("no function: {:#?}", program.items);
+        };
+        assert!(func.is_extern && func.requires.is_some() && func.ensures.is_some());
+    }
+
+    #[test]
+    fn reports_extern_capabilities_and_a_second_effects_clause() {
         for clause in [
             "effects { io } capabilities { io }",
-            "effects { } requires true",
+            "effects { } requires x > 0 capabilities { io }",
             "effects { io } effects { fs }",
         ] {
             let src = format!(r#"extern "C" fn f(x: Int) -> Int {clause};"#);

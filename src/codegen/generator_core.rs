@@ -45,11 +45,11 @@ impl<'a> Generator<'a> {
                     .module_function_infos
                     .iter()
                     .map(|((module, _), info)| (info.symbol, module.clone()))
-                    .chain(modules_of_invariants(program, resolution))
+                    .chain(modules_of_contracts(program, resolution))
                     .collect::<BTreeMap<_, _>>()
             })
             .unwrap_or_default();
-        let callers = Callers::of_std(program, &function_modules_by_symbol);
+        let callers = Callers::of(program, &function_modules_by_symbol);
         // `file` can be the folder of a package.
         let entry_file = resolution.and_then(|resolution| {
             let module = resolution.entry_module.as_deref().unwrap_or("<root>");
@@ -1012,11 +1012,7 @@ impl<'a> Generator<'a> {
             }
             let sig = FnSig {
                 is_extern: func.is_extern,
-                extern_symbol: if func.is_extern {
-                    Some(func.name.clone())
-                } else {
-                    None
-                },
+                extern_symbol: name_in_c(func),
                 extern_abi: func.extern_abi.clone(),
                 is_intrinsic: func.is_intrinsic,
                 intrinsic_abi: func.intrinsic_abi.clone(),
@@ -1041,11 +1037,7 @@ impl<'a> Generator<'a> {
         }
         Some(FnSig {
             is_extern: func.is_extern,
-            extern_symbol: if func.is_extern {
-                Some(func.name.clone())
-            } else {
-                None
-            },
+            extern_symbol: name_in_c(func),
             extern_abi: func.extern_abi.clone(),
             is_intrinsic: func.is_intrinsic,
             intrinsic_abi: func.intrinsic_abi.clone(),
@@ -9425,4 +9417,10 @@ fn reads_destructured(stmt: &ir::Stmt) -> bool {
         place = base;
     }
     matches!(&place.kind, ir::ExprKind::Var(name) if crate::parser::is_destructured_temporary(name))
+}
+
+/// The name of an `extern` function in C code.
+fn name_in_c(func: &ir::Function) -> Option<String> {
+    let name = crate::contracts::foreign::behind_checks(&func.name).map_or(&*func.name, |it| it.1);
+    func.is_extern.then(|| name.to_string())
 }

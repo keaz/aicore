@@ -1596,7 +1596,7 @@ impl<'p> Walk<'p, '_> {
                 .program
                 .trait_contracts
                 .contains_key(&callee.symbol);
-        let has_checks = !callee.is_async && !callee.is_extern && !callee.is_intrinsic;
+        let has_checks = !callee.is_async && !callee.is_intrinsic;
         let clauses = callee.requires_clauses();
         let is_known = self.talk.is_some() && is_exact && has_checks && !clauses.is_empty();
         if !is_known || self.inlined >= MAX_INLINED || self.is_brief() {

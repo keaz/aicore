@@ -223,7 +223,8 @@ Rules enforced by diagnostics:
 
 - only `extern "C"` is supported (`E2120`, backend guard `E5024`)
 - every extern declares its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function, and callers inherit declared effects through normal effect analysis (`E2001`, `E2005`, `E2009`)
-- extern signatures must otherwise be plain declarations (no async/generics/capabilities/contracts) (`E1066`, `E2121`)
+- `requires` and `ensures` clauses can follow the effects; the program checks them before and after each call of the C function (see [Contracts of C functions](reference/contracts.md#contracts-of-c-functions))
+- extern signatures must otherwise be plain declarations (no async/generics/capabilities) (`E1066`, `E2121`)
 - currently supported raw C ABI value types are `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `Float`, `Char`, and `()` (`E2123`)
 - calls to `extern` (and `unsafe fn`) require an explicit unsafe boundary (`unsafe { ... }` or `unsafe fn`) (`E2122`)
 - extern parameters additionally accept `String`, using the current target's `ptr-len-cap` value layout at the C boundary; see `docs/llvm-backend.md` for the exact LLVM shape.

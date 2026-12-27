@@ -17,7 +17,8 @@ fn_type         = "Fn" "(" ( type ("," type)* )? ")" "->" type effects_clause? ;
 
 fn_decl         = "total"? "unsafe"? "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
 async_fn_decl   = "async" "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
-extern_fn_decl  = "extern" string "fn" ident "(" params ")" "->" type extern_effects ";" ;
+extern_fn_decl  = "extern" string "fn" ident "(" params ")" "->" type extern_effects
+                  (requires_clause | ensures_clause)* ";" ;
 extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 ```
 
@@ -417,7 +418,8 @@ The checker cannot see inside C code, so an `extern` declaration must state its 
 - Every `extern "C" fn` declaration needs an `effects { ... }` clause. A declaration without one reports `E2010`.
 - `effects { }` (empty) declares a pure C function, such as `abs`. It is a trusted claim, like the effects on an `intrinsic fn`: the compiler cannot verify it, so only use it for functions with no observable side effects.
 - Extern effects use the same names as other functions (`E2003` for an unknown name, `E2004` for a duplicate).
-- `capabilities`, `requires` and `ensures` stay off extern declarations (`E1066`). Authority belongs to the callers: the direct-call rule (`E2001`), the transitive rule (`E2005`), the [capability rule](#capabilities) (`E2009`) and contract purity (`E2002`) apply to an extern call exactly as to any other call.
+- `requires` and `ensures` clauses can follow the effects: see [Contracts of C functions](./contracts.md#contracts-of-c-functions).
+- `capabilities` stay off extern declarations (`E1066`). Authority belongs to the callers: the direct-call rule (`E2001`), the transitive rule (`E2005`), the [capability rule](#capabilities) (`E2009`) and contract purity (`E2002`) apply to an extern call exactly as to any other call.
 - `unsafe` still marks the call boundary (`E2122`); it does not waive effects.
 
 Design note: the alternative was one implicit `ffi` effect on every extern call. Declared per-function effects were chosen because they reuse the existing effect and capability names, let a pure C helper stay callable from pure code, and tell callers what the foreign code actually does (`io`, `fs`, `net`, ...) instead of one opaque bucket.

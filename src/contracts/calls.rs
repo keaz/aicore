@@ -50,9 +50,8 @@ pub(super) struct Callees<'p> {
 impl<'p> Callees<'p> {
     /// `None` when no function of the program has such a clause.
     pub(super) fn of_program(program: &'p ir::Program) -> Option<Self> {
-        let has_requires = |func: &&ir::Function| {
-            func.requires.is_some() && !func.is_extern && !is_never_callable(func, program)
-        };
+        let has_requires =
+            |func: &&ir::Function| func.requires.is_some() && !is_never_callable(func, program);
         let functions = functions(program).filter(has_requires);
         let functions = functions.map(|func| (func.symbol, func));
         let mut functions = functions.collect::<BTreeMap<_, _>>();

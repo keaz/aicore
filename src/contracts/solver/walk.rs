@@ -1425,8 +1425,12 @@ impl<'p, 'c> Walk<'p, 'c> {
             values[0] = self.any(&values[0].ty(), &short_text(expr));
         }
         let func = symbol.and_then(|symbol| self.program.function(symbol));
-        // Nothing checks a contract of code that is not AICore.
-        let is_code = |func: &&ir::Function| !func.is_extern && !func.is_intrinsic;
+        // The program checks the clauses of an `extern` function around its call. Nothing
+        // checks a contract of the runtime.
+        let is_code = |func: &&ir::Function| match func.is_extern {
+            true => super::super::foreign::is_checked(func),
+            false => !func.is_intrinsic,
+        };
         let func = func.filter(|func| values.len() == func.params.len());
         let func = func.filter(is_code);
         let args = func.and_then(|func| all_args(func, name, args));
@@ -1465,7 +1469,7 @@ impl<'p, 'c> Walk<'p, 'c> {
             Type::Other(_) if !func.is_async => self.type_of(expr),
             ty => ty,
         };
-        let inlined = match is_generic {
+        let inlined = match is_generic || func.is_extern {
             true => None,
             false => self.inline(func, &type_args, &entry, expr),
         };

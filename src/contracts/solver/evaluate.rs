@@ -1873,7 +1873,6 @@ impl<'p, 'c> Run<'p, 'c> {
         if func.is_intrinsic {
             return self.intrinsic(expr, func, args);
         }
-        let is_known = !func.is_extern;
         let receiver = written_receiver(self.program, expr, name, args);
         if receiver.is_some_and(|receiver| is_written_by(self.program, receiver, args)) {
             // The method gets the receiver as the arguments leave it.
@@ -1887,7 +1886,7 @@ impl<'p, 'c> Run<'p, 'c> {
         let type_args =
             type_args.or_else(|| is_trait_method.then(|| self.known.numbered(&TypeArgs::new())));
         let type_args = type_args.ok_or(Stop::Unknown)?;
-        let args = all_args(func, name, args).filter(|_| is_known);
+        let args = all_args(func, name, args);
         let mut entry = Vec::new();
         for (param, arg) in func.params.iter().zip(args.ok_or(Stop::Unknown)?) {
             let value = self.value(arg)?;
@@ -1917,7 +1916,8 @@ impl<'p, 'c> Run<'p, 'c> {
                     return Err(run.broken(clause, site, run.depth - 1, None, at));
                 }
             }
-            if is_trait_method {
+            // Nothing here calls C code.
+            if is_trait_method || func.is_extern {
                 return Err(Stop::Unknown);
             }
             let value = run.body(func, outer)?;

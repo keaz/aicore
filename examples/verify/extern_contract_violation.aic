@@ -1,0 +1,20 @@
+module examples.verify.extern_contract_violation;
+
+import std.io;
+
+// The C function `labs` gives back 5 for -5, so this declaration makes a wrong claim
+// about C code. `aic check` cannot see that. The program stops right after the call,
+// at the place of the call, and does not go on with a value that nobody expects:
+//   contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function
+extern "C" fn labs(x: Int) -> Int effects { } ensures result <= 0;
+
+fn below_zero(x: Int) -> Int {
+    unsafe {
+        labs(x)
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(below_zero(-5));
+    0
+}

@@ -200,6 +200,7 @@ STD_AND_CLI_TESTS := \
 	test_time_limit_tests \
 	default_method_tests \
 	e7_build_hermetic_tests \
+	extern_contract_tests \
 	ffi_string_return_interop_tests \
 	fixed_width_primitives_tests \
 	hidden_files_tests \

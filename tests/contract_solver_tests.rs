@@ -40,6 +40,7 @@ struct Named { name: String, age: Int }
 fn sum(n: Int) -> Int requires n < 1000 { let mut s = 0; for i in 0..n { s += i; } s }
 fn top(n: Int) -> Int ensures result >= n { let mut s = n; for i in 0..3 { s += i; } s }
 fn half(o: Option[Int]) -> Option[Int] { let v = o?; if v % 2 == 0 { Some(v / 2) } else { None } }
+extern "C" fn labs(x: Int) -> Int effects { } requires x > -100 ensures result >= x && result >= 0;
 "#;
 
 /// What the solver says about the clauses of `function` and about its calls, with
@@ -117,6 +118,24 @@ fn clauses_that_need_more_than_intervals_are_proved() {
         "fn f(n: Int) -> Int { if n > 5 && n < n - 3 { pos(n - n - 1) } else { 0 } }",
         "fn f(n: Int) -> Int effects { panic } { if n < 0 { unreachable(\"no\"); } pos(n) }",
     ]);
+}
+
+/// `ensures` of a C function is a fact after the call, and `requires` has to be true before.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn the_clauses_of_a_c_function_count_at_the_call() {
+    assert_proved(&[
+        "fn f(x: Int) -> Int requires x > 0 ensures result >= x { unsafe { labs(x) } }",
+        "fn f(x: Int) -> Int requires x > 0 { pos(unsafe { labs(x) }) }",
+    ]);
+    let broken = findings("fn f(x: Int) -> Int { unsafe { labs(x) } }");
+    let [broken] = broken.as_slice() else {
+        panic!("{broken:#?}");
+    };
+    assert!(
+        broken.starts_with("E4007 'labs' requires `x > -100`"),
+        "{broken}"
+    );
 }
 
 /// Each clause is false for some float, because of NaN or because a sum is rounded.

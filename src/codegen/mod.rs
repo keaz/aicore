@@ -38,7 +38,7 @@ use self::generator_arith::{ArithOp, OverflowOperand};
 pub(crate) use self::generator_box::BOX_OWN;
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
 use self::objects::{Objects, Source};
-use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
+use self::panic_place::{modules_of_contracts, Callers, PanicPlace, SourceFiles};
 use self::type_names::TypeText;
 
 mod async_keep;

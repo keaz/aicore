@@ -81,7 +81,7 @@ function_decl  = "fn" ident signature effects_clause? capabilities_clause?
 signature      = fn_generics? "(" param_list? ")" "->" return_type
                | "[" fn_where_list "]" "(" param_list? ")" "->" return_type where_clause ;
 extern_decl    = "extern" string "fn" ident "(" param_list? ")" "->" return_type
-                 effects_clause ";" ;
+                 effects_clause contract* ";" ;
 intrinsic_decl = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" return_type
                  effects_clause? capabilities_clause? ";" ;
 
@@ -159,7 +159,7 @@ highest
 - `#[name("userId")]` before a field of a struct, or of a variant with `{ .. }`, gives the field [another name in written data](./json.md#names-of-fields). Another argument is `E1396`, and two fields with one name are `E1395`.
 - The other attributes are `#[test]`, `#[should_panic]` and `#[property]` for [`aic test`](../examples/test-framework-workflow.md). A package cannot define an attribute. An attribute that would do nothing is `E1376`: another name (`#[tset]`), or an attribute of a test on something that `aic test` cannot run, for example a method, or a `#[test]` function with parameters. A function with `#[test]` or `#[property]` needs no result type: `#[test] fn adds() { .. }`.
 - `#[unstable]` marks a part of `std` that can change in each version (see [the compatibility policy](../compatibility-migration-policy.md#unstable-parts-of-std)). Only `std` can have it. In a program it is `E1376`.
-- An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. Generics (`E1065`), capabilities and contracts (`E1066`) are errors.
+- An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. `requires` and `ensures` clauses can follow: the program checks them [at each call](./contracts.md#contracts-of-c-functions). Generics (`E1065`) and capabilities (`E1066`) are errors.
 - An `intrinsic fn` declaration is a signature that ends with `;`. A body or a contract is an error (`E1093`). It may declare generic parameters and effects. The type checker rejects capabilities on it (`E2121`), and its name must have a runtime lowering in the code generator (`E1315`); see `docs/intrinsics-runtime-bindings.md`.
 - `effect db;` declares an effect of the program (see [Declared effects](./effects.md#declared-effects)). It has a name and nothing else: a body, type parameters, a list of other effects and two names in one line are `E2021`.
 - `impl` declarations:

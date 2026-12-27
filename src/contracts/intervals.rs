@@ -186,6 +186,10 @@ pub(super) fn prove_ensures(
         // It only repeats what `requires` says.
         return EnsuresProof::SaysNothing;
     }
+    if func.is_extern {
+        // The compiler does not see what C code returns.
+        return EnsuresProof::Unknown;
+    }
     let mut paths = Vec::new();
     for start in starts {
         collect_block_paths(&func.body, start, &mut paths);

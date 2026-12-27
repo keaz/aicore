@@ -3654,6 +3654,8 @@ impl<'a> Checker<'a> {
 
         if func.is_extern {
             self.check_extern_function_signature(func, &ret_type, &locals);
+            // The clauses run in the program, before and after the C function.
+            self.check_clauses(func, &ret_type, &locals, &declared_effects);
             self.effect_usage
                 .insert(current_function_key.clone(), BTreeSet::new());
             self.current_param_positions.clear();
@@ -3692,61 +3694,7 @@ impl<'a> Checker<'a> {
         }
         self.check_property_params(func);
 
-        // Each written clause must be `Bool` on its own (#504); the folded
-        // `&&` that joins repeated clauses is not checked as one operator.
-        for requires in func.requires_clauses() {
-            let mut contract_ctx = ExprContext::default();
-            let errors = self.error_count();
-            let ty = self.check_expr(
-                requires,
-                &mut locals.clone(),
-                &declared_effects,
-                &mut contract_ctx,
-                true,
-            );
-            let ty = self.operand_type(requires, ty);
-            if self.normalize_type(&ty) != "Bool" {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1200",
-                        "requires contract must have type Bool",
-                        self.file,
-                        requires.span,
-                    )
-                    .with_help(format!("found `{}`", ty)),
-                );
-            }
-            self.check_contract_changes(requires, &locals, errors);
-        }
-
-        for ensures in func.ensures_clauses() {
-            let mut contract_locals = locals.clone();
-            contract_locals.insert("result".to_string(), ret_type.clone());
-            let names = contract_locals.clone();
-            let mut contract_ctx = ExprContext::default();
-            let errors = self.error_count();
-            let ty = self.check_expr(
-                ensures,
-                &mut contract_locals,
-                &declared_effects,
-                &mut contract_ctx,
-                true,
-            );
-            let ty = self.operand_type(ensures, ty);
-            if self.normalize_type(&ty) != "Bool" {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1201",
-                        "ensures contract must have type Bool",
-                        self.file,
-                        ensures.span,
-                    )
-                    .with_help(format!("found `{}`", ty)),
-                );
-            }
-            self.check_contract_changes(ensures, &names, errors);
-            self.check_old_values(ensures, &names);
-        }
+        self.check_clauses(func, &ret_type, &locals, &declared_effects);
 
         let mut body_ctx = ExprContext {
             fn_ret: Some(ret_type.clone()),
@@ -4619,6 +4567,71 @@ impl<'a> Checker<'a> {
         self.call_arg_orders.insert(node, order);
     }
 
+    /// Checks the `requires` and `ensures` clauses in the head of `func`.
+    fn check_clauses(
+        &mut self,
+        func: &ir::Function,
+        ret_type: &str,
+        locals: &BTreeMap<String, String>,
+        declared_effects: &BTreeSet<String>,
+    ) {
+        // Each written clause must be `Bool` on its own (#504); the folded
+        // `&&` that joins repeated clauses is not checked as one operator.
+        for requires in func.requires_clauses() {
+            let mut contract_ctx = ExprContext::default();
+            let errors = self.error_count();
+            let ty = self.check_expr(
+                requires,
+                &mut locals.clone(),
+                declared_effects,
+                &mut contract_ctx,
+                true,
+            );
+            let ty = self.operand_type(requires, ty);
+            if self.normalize_type(&ty) != "Bool" {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1200",
+                        "requires contract must have type Bool",
+                        self.file,
+                        requires.span,
+                    )
+                    .with_help(format!("found `{}`", ty)),
+                );
+            }
+            self.check_contract_changes(requires, locals, errors);
+        }
+
+        for ensures in func.ensures_clauses() {
+            let mut contract_locals = locals.clone();
+            contract_locals.insert("result".to_string(), ret_type.to_string());
+            let names = contract_locals.clone();
+            let mut contract_ctx = ExprContext::default();
+            let errors = self.error_count();
+            let ty = self.check_expr(
+                ensures,
+                &mut contract_locals,
+                declared_effects,
+                &mut contract_ctx,
+                true,
+            );
+            let ty = self.operand_type(ensures, ty);
+            if self.normalize_type(&ty) != "Bool" {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1201",
+                        "ensures contract must have type Bool",
+                        self.file,
+                        ensures.span,
+                    )
+                    .with_help(format!("found `{}`", ty)),
+                );
+            }
+            self.check_contract_changes(ensures, &names, errors);
+            self.check_old_values(ensures, &names);
+        }
+    }
+
     fn check_extern_function_signature(
         &mut self,
         func: &ir::Function,
@@ -4659,17 +4672,12 @@ impl<'a> Checker<'a> {
 
         // `effects { ... }` is part of an extern signature (E2010 makes it
         // mandatory); everything else must stay on wrapper functions.
-        if func.is_async
-            || !func.generics.is_empty()
-            || !func.capabilities.is_empty()
-            || func.requires.is_some()
-            || func.ensures.is_some()
-        {
+        if func.is_async || !func.generics.is_empty() || !func.capabilities.is_empty() {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E2121",
                     format!(
-                        "extern function '{}' must be a plain signature without async/generics/capabilities/contracts",
+                        "extern function '{}' must be a plain signature without async/generics/capabilities",
                         func.name
                     ),
                     self.file,

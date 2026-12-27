@@ -16,7 +16,7 @@ use super::inherit::TraitContracts;
 use super::operations::methods_with_clauses_of_traits;
 use super::rounds::{examine_places, Answer, Lookup, LookupForm, Question, Scope, Wanted};
 use super::rounds::{Fact, Note, Source};
-use super::{head_of, measures, prove_ensures, requires_checked_at_runtime, text};
+use super::{foreign, head_of, measures, prove_ensures, requires_checked_at_runtime, text};
 use crate::ast::{BinOp, UnaryOp, INDEX_VALUE_BINDING};
 use crate::codegen::overflow_facts::{self, Range};
 use crate::const_eval::IntKind;
@@ -130,7 +130,10 @@ pub(crate) fn places_of<'p>(
     let no_cycle = BTreeSet::new();
     let functions = functions.into_iter().filter(|func| {
         let is_const = func.is_const || crate::ast::decode_internal_const(&func.name).is_some();
-        let has_code = !func.is_extern && !func.is_intrinsic;
+        let has_code = match func.is_extern {
+            true => foreign::is_checked(func),
+            false => !func.is_intrinsic,
+        };
         has_code && !is_const && !crate::ir_builder::is_generated_try_new(func, program)
     });
     let found = functions.map(|func| {
@@ -367,7 +370,11 @@ impl<'p> Finder<'_, 'p> {
                 kind: Kind::Ensures,
                 detail: "",
                 span,
-                questions: vec![Question::Ensured(clause.node)],
+                // Nothing proves what C code returns, so its clause stays open.
+                questions: match func.is_extern {
+                    true => Vec::new(),
+                    false => vec![Question::Ensured(clause.node)],
+                },
                 condition: text::expr(clause),
                 is_without_check: prove_ensures(func, clause, self.program).is_proved(),
                 check: Some(Check::Clause),

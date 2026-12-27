@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::debug_info::folder_and_name;
 use super::{escape_c_string_bytes, EditedSource, FnCtx, Generator, SourceMap};
-use crate::contracts::{INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
+use crate::contracts::{foreign, INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
 use crate::ir;
 use crate::project_root::{find_project_root, project_dir, shown_path};
 use crate::span::Span;
@@ -49,15 +49,16 @@ pub(super) struct Callers {
 }
 
 impl Callers {
-    /// The functions of `std` that declare the effect `panic`.
-    pub(super) fn of_std(program: &ir::Program, modules: &BTreeMap<ir::SymbolId, String>) -> Self {
-        let functions = functions(program)
+    /// The functions of `std` that declare the effect `panic`, and those that check the
+    /// clauses of a C function.
+    pub(super) fn of(program: &ir::Program, modules: &BTreeMap<ir::SymbolId, String>) -> Self {
+        let of_std = functions(program)
             .filter(|func| func.effects.iter().any(|effect| effect == "panic"))
             .filter(|func| modules.get(&func.symbol).is_some_and(|it| is_std(it)))
-            .map(|func| func.symbol)
-            .collect();
+            .map(|func| func.symbol);
+        let of_c = functions(program).filter_map(|func| foreign::behind_checks(&func.name));
         Self {
-            functions,
+            functions: of_std.chain(of_c.map(|(checks, _)| checks)).collect(),
             ..Self::default()
         }
     }
@@ -70,9 +71,10 @@ fn functions(program: &ir::Program) -> impl Iterator<Item = &ir::Function> {
     })
 }
 
-/// The module of each function that checks the invariant of a struct. The resolver does
-/// not know these functions: they come from the contracts.
-pub(super) fn modules_of_invariants(
+/// The module of each function that checks the invariant of a struct, and of each C function
+/// behind the checks of its clauses. The resolver does not know these functions: they come
+/// from the contracts.
+pub(super) fn modules_of_contracts(
     program: &ir::Program,
     resolution: &crate::resolver::Resolution,
 ) -> Vec<(ir::SymbolId, String)> {
@@ -86,8 +88,14 @@ pub(super) fn modules_of_invariants(
         _ => None,
     });
     let structs: BTreeMap<_, _> = structs.collect();
+    let of_functions = resolution.module_function_infos.iter();
+    let of_functions = of_functions.map(|((module, _), info)| (info.symbol, module));
+    let of_functions: BTreeMap<_, _> = of_functions.collect();
     functions(program)
         .filter_map(|func| {
+            if let Some((checks, _)) = foreign::behind_checks(&func.name) {
+                return Some((func.symbol, of_functions.get(&checks)?.to_string()));
+            }
             let name = func.name.strip_prefix(INVARIANT_HELPER_PREFIX);
             let name = name.or_else(|| func.name.strip_prefix(INVARIANT_HOLDS_PREFIX))?;
             Some((func.symbol, structs.get(name)?.to_string()))

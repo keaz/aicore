@@ -14,6 +14,8 @@ decreases_clause  = "decreases" expr ;
 
 fn_decl           = ... "->" type where_clause? effects_clause? capabilities_clause?
                     (requires_clause | ensures_clause | decreases_clause)* block ;
+extern_decl       = "extern" string "fn" ident "(" params ")" "->" type effects_clause
+                    (requires_clause | ensures_clause)* ";" ;
 trait_method      = ... "->" type where_clause? effects_clause? capabilities_clause?
                     (requires_clause | ensures_clause)* (";" | block) ;
 struct_decl       = "struct" ident ... "{" ... "}" invariant_clause? ;
@@ -45,7 +47,7 @@ fn main() -> Int {
 
 ## Semantics and Rules
 
-- `requires` and `ensures` apply to non-extern functions, including methods in inherent `impl Type { ... }` blocks and trait impl blocks `impl Trait[Type] { ... }`.
+- `requires` and `ensures` apply to functions, to [declarations of C functions](#contracts-of-c-functions), and to methods in inherent `impl Type { ... }` blocks and trait impl blocks `impl Trait[Type] { ... }`.
 - Method contracts are verified and lowered exactly like free-function contracts. Inside a method, `self` and the other parameters are in scope, and `ensures` sees `result`.
 - A method in a `trait` block can have a contract too, with a default body or without one. Each `impl` takes it over: see [Contracts of trait methods](#contracts-of-trait-methods).
 - Repeated clauses mean "and". `requires x > 0 requires x < 10` checks both conditions, like `requires x > 0 && x < 10`, and the same holds for `ensures`, on free functions and on methods. Every clause is type-checked on its own (`E1200`/`E1201` point at the clause that is not `Bool`) and verified on its own (`E4001`/`E4002`/`E4003`/`E4005` point at that clause). At run time each clause that the verifier cannot discharge is checked in source order, so a call panics at the first clause that is false, and the panic location is that clause.
@@ -86,7 +88,7 @@ fn main() -> Int {
   - struct invariant checks: struct literal rewrites through synthesized helper functions (`__aic_invariant_ctor_<Struct>`), and a second function that only says whether the invariant holds (`__aic_invariant_holds_<Struct>`), for JSON decoding
 - Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant|loop_invariant|decreases>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`). When a [quantifier](#quantifiers) breaks the clause, the message ends with the value: ``requires failed in area for `side` = -4``.
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
-- Extern declarations cannot carry contracts (`E1066`).
+- An `intrinsic fn` declaration cannot have a contract (`E1093`).
 
 ## Values from before the call
 
@@ -367,6 +369,46 @@ error[E4015]: 'Small::drain' requires `liters > 0`, but the trait method 'Tank::
 
 Examples: `examples/verify/trait_contracts.aic` and `examples/verify/trait_contracts_invalid.aic`.
 
+## Contracts of C functions
+
+An `extern` declaration can have `requires` and `ensures` clauses after its effects. They say what the C function needs and what it gives back. The compiler cannot read C code, so the program checks both at each call:
+
+```aic
+extern "C" fn labs(x: Int) -> Int effects { }
+    requires x > -1_000_000
+    ensures result >= 0;
+
+fn share(total: Int, x: Int) -> Int requires x > -100 {
+    total / (unsafe { labs(x) } + 1)
+}
+
+fn main() -> Int { share(12, -3) }
+```
+
+- **`requires` is checked before the C function runs.** When a clause is false, the program stops and the C function does not start.
+- **`ensures` is checked right after the C function returns.** It is a claim about C code, and nothing proves it. So the check is in each build, also with `--release`, and also where a proof uses the clause. No option switches it off.
+- After the call, the clause is a fact for the proofs of the caller. In the example, the compiler knows that the division is right, because the program stops before it when `labs` gives back a negative number.
+- The message names the clause and the C function, and the place is the call. When `labs` gives back a negative number, it is:
+
+```text
+AICore panic at main.aic:6:23: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function: `result >= 0` is false
+```
+
+- `aic check` reads the clauses like those of other functions: a call that always breaks one is `E4006`, two that are never true together are `E4001`, and one that says nothing is `E4018`. Each clause that stays a check has the note `E4003`. `aic check --solver` proves calls, and uses `ensures` as a fact.
+- `aic check --show-checks` lists a call as open when `requires` has no proof there, and each `ensures` clause of a C function as open.
+- A clause can use what other clauses can use: the parameters with their methods (`text.len() > 0`), `result`, `old`, quantifiers, and functions without effects. C functions often use the number 0 for "no handle": `ensures result != 0`.
+- `aic check` never calls C code when it [runs functions](#functions-that-fail-when-they-run). It only checks the `requires` clauses of such a call.
+- `aic diff --semantic` reports a changed clause.
+- An `extern` function can have no `decreases` clause (`E4011`), and it cannot be `total`.
+
+**Limits:**
+
+- A clause cannot say that a handle is still open, that the C code keeps no pointer to a text, or that it ends. Write such a rule in a comment at the declaration.
+- A clause that is wrong after the C code has written outside of its memory does not help: the damage is done.
+- For a call through a function value (`let f = unsafe { labs };`), the checks run too, and the message names the clause and the C function, but not the place of the call.
+
+Examples: `examples/verify/extern_contracts.aic`, and `examples/verify/extern_contract_violation.aic` for a wrong claim.
+
 ## The solver
 
 `aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, about each place that makes or changes a struct with an `invariant`, and about each clause of a loop and each measure that has the note `E4003`.
@@ -476,6 +518,8 @@ Examples: `examples/verify/tried_calls_invalid.aic` has one function for each of
 | `requires` at a call | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | no check of its own: the called function checks its clauses |
 | `requires` of an `impl` against its trait | broken by values that the trait allows: `E4015`; proved: nothing; else `E4016` | the same for the clauses with `E4016` | no check of its own: the method checks its clauses |
 | `ensures` | true for each result: `E4018`; proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
+| `requires` of a C function | as for a function; also `E4006` at a call | at a call: `E4005`, `E4007` or `E4003` | a check before each call of the C code, always |
+| `ensures` of a C function | true for each result: `E4018`; never true: `E4002`; else `E4003` | nothing: no proof about C code | a check after each call of the C code, always |
 | `invariant` of a struct | true for each value: `E4018`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause, or `aic build` proved it for this literal |
 | the condition of a type | true for each value: `E4018`; never true: `E4004`; else `E4003` | nothing | a check for each `Port(n)`, unless the interval verifier proved the condition for all values |
 | the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above, unless `aic build` proved the condition there |

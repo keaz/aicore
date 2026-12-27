@@ -256,7 +256,7 @@ There is no raw pointer that a program can read. `unsafe` allows a call of an `u
 So "verify unsafe code" means: verify each call.
 
 - **`unsafe fn` with `requires`.** Today the clause is a check at run time, and a call that always breaks it is an error (`E4006`). In the strict form it must be proved at the call.
-- **`extern` with `requires`.** Today this is an error (`E1066`). I propose to allow it. The compiler checks the clause before the call, because C cannot do it. In the strict form it must be proved.
+- **`extern` with `requires`.** (Done with [#614](https://github.com/keaz/aicore/issues/614), except for the strict form.) Before, this was an error (`E1066`). I propose to allow it. The compiler checks the clause before the call, because C cannot do it. In the strict form it must be proved.
 - **`extern` with `ensures`.** This is a claim about C code. I propose to check it after each call, always, also in the strict form. Then a wrong claim stops the program at the right place, and the proofs may use the clause as a fact. It is never only believed.
 - **What a clause cannot say**, such as "C keeps no copy of this text", belongs in a reason. The trust report shows it.
 

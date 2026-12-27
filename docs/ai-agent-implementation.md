@@ -464,11 +464,12 @@ Diagnostics:
 - Typechecker/diagnostic contract:
   - `E2120`: missing/unsupported extern ABI
   - `E2010`: extern declaration has no `effects { ... }` clause (VERIFY-T7, #488)
-  - `E2121`: extern signature must be plain (no async/generics/capabilities/contracts)
+  - `E2121`: extern signature must be plain (no async/generics/capabilities)
   - extern effects join normal effect analysis: callers get `E2001`/`E2005` for undeclared effects and `E2009` for missing capabilities, and an effectful extern call inside a contract reports `E2002`
   - `E2122`: calling `extern` or `unsafe fn` requires an explicit unsafe boundary
   - `E2123`: unsupported C-ABI signature type (MVP support: `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `Float`, `Char`, `()`)
 - Backend contract:
+  - clauses of extern functions (#614): `contracts/foreign.rs` makes the `extern` function a normal function with the checks, which calls the raw declaration `__aic_c_<symbol>_<name>`. So calls by name, from other modules and through function values all reach the checks. No proof removes them: `prove_ensures` answers `Unknown` for an extern function. `rounds.rs` and the solver use `ensures` as a fact after the call. `panic_place.rs` gives a failed check the place of the caller
   - extern declarations lower to wrapper functions + raw native symbol declarations
   - backend emits `E5024` for unsupported extern ABI/lowering mismatches
 - Manifest native linkage:

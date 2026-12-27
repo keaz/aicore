@@ -1459,13 +1459,14 @@ impl<'a> Printer<'a> {
             self.out.push_str(&self.display_return_type(&f.ret_type));
             // Every extern declares its effects, so an empty set prints as
             // `effects { }` (a declared pure C function), never as nothing.
-            if f.effects.is_empty() {
-                self.out.push_str(" effects { }");
-            } else {
-                self.out.push_str(" effects { ");
-                self.out.push_str(&sorted_unique(&f.effects).join(", "));
-                self.out.push_str(" }");
-            }
+            let effects = match f.effects.is_empty() {
+                true => " effects { }".to_string(),
+                false => format!(" effects {{ {} }}", sorted_unique(&f.effects).join(", ")),
+            };
+            self.out.push_str(&effects);
+            self.layout.open(self.out.len(), GroupKind::Chain, 0);
+            self.written_contract(f, 0);
+            self.layout.close(self.out.len());
             self.out.push(';');
             self.trailing(f.span.end);
             self.out.push('\n');
@@ -1538,13 +1539,17 @@ impl<'a> Printer<'a> {
         self.layout.open(end, GroupKind::Chain, indent);
         self.where_clause(generics);
         self.effects_and_capabilities(f);
-        // Repeated clauses were folded into one `&&` chain by the parser;
-        // print them as the clauses the source wrote (#504).
+        self.written_contract(f, indent);
+        self.contract_clauses(measure_clause(&f.body), indent);
+        self.end_clauses(end, has_body);
+    }
+
+    /// Repeated clauses were folded into one `&&` chain by the parser;
+    /// print them as the clauses the source wrote (#504).
+    fn written_contract(&mut self, f: &ir::Function, indent: usize) {
         let requires = f.requires_clauses().into_iter().map(|it| ("requires", it));
         let ensures = f.ensures_clauses().into_iter().map(|it| ("ensures", it));
         self.contract_clauses(requires.chain(ensures), indent);
-        self.contract_clauses(measure_clause(&f.body), indent);
-        self.end_clauses(end, has_body);
     }
 
     /// Ends the group of clauses that started at `start`, with the space before a body.
