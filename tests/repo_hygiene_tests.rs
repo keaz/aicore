@@ -7,7 +7,7 @@
 //! make sure that `make check` runs every file in `tests/`, and that these
 //! files start a copy of the compiler.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -211,57 +211,38 @@ fn artefact_classifier_matches_expected_paths() {
     }
 }
 
-/// The test files that `make check` runs, found in the text of the Makefile.
-fn test_files_of_check(makefile: &str) -> BTreeSet<String> {
-    let makefile = makefile.replace("\\\n", " ");
-    let variables = makefile
-        .lines()
-        .filter_map(|line| line.split_once(" := "))
-        .collect::<BTreeMap<_, _>>();
-    let mut targets: BTreeMap<&str, (Vec<&str>, Vec<&str>)> = BTreeMap::new();
-    let mut current = "";
-    for line in makefile.lines() {
-        if let Some(command) = line.strip_prefix('\t') {
-            targets.entry(current).or_default().1.push(command);
-        } else if let Some((name, needs)) = line.split_once(':').filter(|_| !line.contains('=')) {
-            current = name.trim();
-            let entry = targets.entry(current).or_default();
-            entry.0.extend(needs.split_whitespace());
-        }
-    }
-    let mut files = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut open = vec!["check"];
-    while let Some(target) = open.pop() {
-        if !seen.insert(target) {
-            continue;
-        }
-        let Some((needs, commands)) = targets.get(target) else {
-            continue;
-        };
-        open.extend(needs);
-        for command in commands {
-            for name in command.split("--test ").skip(1) {
-                let end = name.find(|c: char| c != '_' && !c.is_ascii_alphanumeric());
-                files.insert(name[..end.unwrap_or(name.len())].to_string());
-            }
-            for list in command.split("$(addprefix --test ,$(").skip(1) {
-                let name = list.split(')').next().unwrap_or_default();
-                let files_of_list = variables.get(name).copied().unwrap_or_default();
-                files.extend(files_of_list.split_whitespace().map(str::to_string));
-            }
-        }
-    }
-    // What precedes the comma of `$(addprefix --test ,...)`.
-    files.remove("");
-    files
+/// The test files that `make check` runs, from the commands that `make` would start.
+fn test_files_of_check(root: &Path) -> BTreeSet<String> {
+    let output = Command::new("make")
+        .args(["--dry-run", "check"])
+        .current_dir(root)
+        // `make` gives its own options to the tests that it starts.
+        .env_remove("MAKEFLAGS")
+        .env_remove("MFLAGS")
+        .env_remove("MAKELEVEL")
+        .output()
+        .expect("run make --dry-run check");
+    assert!(
+        output.status.success(),
+        "make --dry-run check: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .split("--test ")
+        .skip(1)
+        .map(|command| {
+            command
+                .chars()
+                .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+                .collect()
+        })
+        .collect()
 }
 
 #[test]
 fn make_check_runs_every_test_file() {
     let root = repo_root();
-    let makefile = std::fs::read_to_string(root.join("Makefile")).expect("read Makefile");
-    let in_check = test_files_of_check(&makefile);
+    let in_check = test_files_of_check(&root);
     let present = std::fs::read_dir(root.join("tests"))
         .expect("read tests/")
         .map(|entry| entry.expect("read an entry of tests/").path())
@@ -276,8 +257,8 @@ fn make_check_runs_every_test_file() {
     let not_run = present.difference(&in_check).collect::<Vec<_>>();
     assert!(
         not_run.is_empty(),
-        "no target of `make check` runs these files in tests/; \
-         add them to one, for example to STD_AND_CLI_TESTS in the Makefile: {not_run:?}"
+        "`make test-std-and-cli` runs the files in tests/ that no other target names. The Makefile \
+         names these files, but only in targets outside of `make check`: {not_run:?}"
     );
     let missing = in_check.difference(&present).collect::<Vec<_>>();
     assert!(
@@ -318,29 +299,5 @@ fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
     assert!(
         !makefile.contains("target/debug/aic "),
         "use $(COPY_AIC) and \"$$aic\" in the Makefile"
-    );
-}
-
-#[test]
-fn test_files_are_found_through_the_targets_of_check() {
-    let makefile = "\
-A_TESTS := \\
-\tone_tests \\
-\ttwo_tests
-
-check: build test-a
-build:
-\t$(CARGO) build
-test-a: test-b
-\t$(CARGO) test $(addprefix --test ,$(A_TESTS))$(if $(N), -- --test-threads=\"$(N)\",)
-test-b:
-\t$(CARGO) test --locked --test three_tests$(if $(N), -- --test-threads=\"$(N)\",)
-nightly:
-\t$(CARGO) test --test four_tests
-";
-    let found = test_files_of_check(makefile);
-    assert_eq!(
-        found.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["one_tests", "three_tests", "two_tests"]
     );
 }

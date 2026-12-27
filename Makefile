@@ -29,7 +29,8 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update cached-builds cached-builds-all ownership-check ownership-update proofs-check proofs-check-nightly checks-gate checks-update cost-summary program-speed agent-tasks-check agent-pairs-check agent-pairs-check-nightly packages-check packages-update last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
+# Every target of this file: none of them is a file.
+.PHONY: $(shell sed -n 's/^\([a-z][a-z0-9-]*\):.*/\1/p' Makefile)
 
 help:
 	@echo "AICore developer commands"
@@ -174,96 +175,10 @@ test-exec:
 	$(CARGO) test --locked --test out_of_memory_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test reference_tests --test type_name_tests --test equal_names_tests --test debug_info_tests --test trace_lines_tests --test number_literal_tests --test unused_result_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
-# A file in tests/ that no target of `check` runs fails repo_hygiene_tests.
-STD_AND_CLI_TESTS := \
-	ci_jobs_tests \
-	cost_calls_tests \
-	cost_contracts_tests \
-	cost_model_tests \
-	dead_code_tests \
-	check_package_tests \
-	panic_place_tests \
-	contract_data_proof_tests \
-	dir_tests \
-	file_buffer_tests \
-	contract_proof_tests \
-	contract_call_tests \
-	contract_solver_tests \
-	solver_operations_tests \
-	debugger_tests \
-	evaluator_comparison_tests \
-	tried_call_tests \
-	behavior_diff_tests \
-	review_tests \
-	contract_language_tests \
-	contract_loop_proof_tests \
-	show_checks_tests \
-	trust_report_tests \
-	panic_setting_tests \
-	patch_command_tests \
-	checked_proof_tests \
-	known_length_tests \
-	loop_limit_proof_tests \
-	invariant_proof_tests \
-	contract_condition_proof_tests \
-	testgen_tests \
-	test_time_limit_tests \
-	default_method_tests \
-	e7_build_hermetic_tests \
-	extern_contract_tests \
-	ffi_string_return_interop_tests \
-	fixed_width_primitives_tests \
-	hidden_files_tests \
-	build_cache_tests \
-	installed_std_tests \
-	impact_tests \
-	internal_names_tests \
-	skeleton_tests \
-	unused_items_tests \
-	map_backend_expansion_tests \
-	metrics_tests \
-	semantic_diff_cli_tests \
-	std_argument_tests \
-	std_clause_tests \
-	std_doc_examples_tests \
-	std_essentials_tests \
-	suggest_contracts_cli_tests \
-	supertrait_tests \
-	error_conversion_tests \
-	derive_tests \
-	arbitrary_tests \
-	json_types_tests \
-	generic_impl_tests \
-	user_effects_tests \
-	capability_tests \
-	drop_effects_tests \
-	function_effects_tests \
-	map_change_tests \
-	associated_items_tests \
-	constant_pattern_tests \
-	field_name_tests \
-	associated_types_tests \
-	iterator_protocol_tests \
-	trait_contract_tests \
-	newtype_tests \
-	trait_method_tests \
-	test_programs_tests \
-	programs_with_tests_tests \
-	check_and_test_agree_tests \
-	run_options_tests \
-	runtime_functions_tests \
-	git_packages_tests \
-	weak_tests_tests \
-	other_languages_tests \
-	deep_code_tests \
-	program_arguments_tests \
-	shift_tests \
-	allocation_limit_tests \
-	memory_count_tests \
-	ownership_compare_tests \
-	ownership_evidence_tests \
-	ownership_report_tests \
-	work_dir_tests
+# Every file in tests/ that no other target names, so a new file needs no line here.
+STD_AND_CLI_TESTS = $(sort $(filter-out \
+	$(shell grep -oE -- '--test [a-z0-9_]+' Makefile | cut -d ' ' -f 2), \
+	$(patsubst tests/%.rs,%,$(wildcard tests/*.rs))))
 
 test-std-and-cli:
 	$(CARGO) test --locked $(addprefix --test ,$(STD_AND_CLI_TESTS))$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
