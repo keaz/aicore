@@ -216,6 +216,41 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_text_shows_a_value_with_the_type_of_a_later_use() {
+    // The text said that each value was a `String`. So `aic check` refused some of these
+    // lines, and it accepted the one with `Some(n) = o`, but the build failed.
+    assert_lines(
+        r#"
+import std.io;
+import std.string;
+import std.traits;
+
+#[derive(Display)]
+struct Tile { side: Int }
+fn pick[T](values: Option[T], other: T) -> T { match values { Some(v) => v, None => other } }
+fn blank[T]() -> Option[T] { None }
+fn size(t: Tile) -> Int { t.side }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(match Right(4) { Left(n) => n, Right(m) => { println_str(f"{m}"); m + 1 } });
+    println_int(match Right(Tile { side: 6 }) { Left(n) => n, Right(t) => { println_str(f"{t}"); size(t) } });
+    println_int(match Left(7) { Left(n) => { println_str(f"{n}"); n }, Right(t) => { println_str(f"{t}"); size(t) } });
+    if let Some(t) = blank() { println_str(f"{t}"); println_int(size(t)); };
+    println_int(match Ok(10) { Ok(v) => v, Err(e) => { println_str(f"{e}"); len(e) } });
+    let o = blank();
+    if let Some(n) = o { println_str(f"{n}"); };
+    let p: Option[Int] = o;
+    println_int(pick(p, 11));
+    0
+}
+
+enum Side[A, B] { Left(A), Right(B) }
+"#,
+        &["4", "5", "6", "6", "7", "7", "10", "11"],
+    );
+}
+
+#[test]
 fn a_later_use_types_a_call_in_a_struct_literal() {
     // The field expects a `Vec[T]`, and that does not say what `T` is. The call
     // was `E1212` at once, and the later use came too late.

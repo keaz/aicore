@@ -96,6 +96,7 @@ impl Checker<'_> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) -> String {
+        self.use_shown_name(expr, locals);
         let ty = self.check_expr(expr, locals, allowed_effects, ctx, contract_mode);
         let Some(target) = self.reference_target(&ty) else {
             return ty;

@@ -64,6 +64,7 @@ mod states;
 mod std_fields;
 mod struct_values;
 mod supertraits;
+mod text_types;
 mod trait_methods;
 mod type_size;
 mod unknown_names;
@@ -242,6 +243,8 @@ pub struct TypecheckOutput {
     pub types_with_effects: BTreeMap<ir::NodeId, String>,
     /// The closures whose type has the effect `change`.
     pub changing_closures: crate::ownership::ChangingClosures,
+    /// What the uses of values say that a text shows first. A further check needs it too.
+    pub(crate) types_of_uses: text_types::TypesOfUses,
     /// For the check with the effects of `drop` methods.
     pub(crate) first_check: Option<drop_effects::FirstCheck>,
     /// Type aliases by name: their type parameters and their target.
@@ -378,6 +381,14 @@ struct OpenNames {
     failed: BTreeSet<String>,
     /// The name is a parameter without a type of a closure.
     of_closure: BTreeSet<String>,
+    /// A text showed the value, and the text said nothing about the type.
+    shown: BTreeSet<String>,
+}
+
+impl OpenNames {
+    fn has_reason(&self, name: &str) -> bool {
+        self.failed.contains(name) || self.of_closure.contains(name)
+    }
 }
 
 /// An unannotated `let` whose initializer type still has holes
@@ -474,9 +485,7 @@ pub fn check_with_context(
     module_files: Option<&BTreeMap<String, String>>,
     open: &Sources,
 ) -> TypecheckOutput {
-    let mut checker = Checker::new(program, resolution, file, item_modules, module_files, open);
-    checker.run();
-    checker.finish()
+    text_types::check(|| Checker::new(program, resolution, file, item_modules, module_files, open))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -909,6 +918,7 @@ struct Checker<'a> {
     failed_values: usize,
     /// The local names around the current place whose missing type has a known reason.
     open_names: OpenNames,
+    text_types: text_types::TextTypes,
     /// As `failed_values`, but a name counts only when it is a failed one. A check of
     /// an open value reports errors too, and the next check of it can take them back.
     failed_sources: usize,
@@ -1749,6 +1759,7 @@ impl<'a> Checker<'a> {
             call_type_args: BTreeMap::new(),
             failed_values: 0,
             open_names: OpenNames::default(),
+            text_types: text_types::TextTypes::default(),
             failed_sources: 0,
             open_loop_values: BTreeSet::new(),
             open_calls: BTreeMap::new(),
@@ -2821,6 +2832,7 @@ impl<'a> Checker<'a> {
             plain_expr_types: self.plain_expr_types,
             types_with_effects,
             changing_closures: self.changes.closures,
+            types_of_uses: self.text_types.known,
             first_check,
             type_aliases: self
                 .type_aliases
@@ -3636,6 +3648,7 @@ impl<'a> Checker<'a> {
                     .or_insert_with(|| param_ty.clone());
             }
             self.current_param_positions.insert(param.name.clone(), idx);
+            let param_ty = self.parameter_type_from_uses(&func.name, idx, param_ty);
             locals.insert(param.name.clone(), param_ty);
         }
 
@@ -5749,6 +5762,7 @@ impl<'a> Checker<'a> {
     /// Remembers whether the type of the new local `name` has a hole because of an error.
     fn bind_name(&mut self, name: &str, is_failed: bool) {
         self.open_names.of_closure.remove(name);
+        self.open_names.shown.remove(name);
         if is_failed {
             self.open_names.failed.insert(name.to_string());
         } else {
@@ -5771,23 +5785,6 @@ impl<'a> Checker<'a> {
                 .is_some_and(|ty| contains_unresolved_type(ty));
             self.bind_name(&name, has_failed_value && is_open);
         }
-    }
-
-    /// The type that `f"{expr}"` expects. A text shows values of many types, so it says
-    /// nothing about a failed value, and nothing about a parameter of a closure that has no
-    /// type yet: the call with the closure can give it one. Another value without a type
-    /// is a `String`.
-    fn expected_in_text(
-        &self,
-        expr: &ir::Expr,
-        locals: &BTreeMap<String, String>,
-    ) -> Option<&'static str> {
-        let ir::ExprKind::Var(name) = &expr.kind else {
-            return Some("String");
-        };
-        let ty = locals.get(name).map_or("", String::as_str);
-        let is_open = ty == "<?>" && self.open_names.of_closure.contains(name);
-        (!is_open && !self.is_failed_local(name, ty)).then_some("String")
     }
 
     fn refine_variable_with_expected(
@@ -5996,6 +5993,7 @@ impl<'a> Checker<'a> {
                             if is_of_closure {
                                 self.open_names.of_closure.insert(name.clone());
                             }
+                            expr_ty = self.type_from_uses(span.start, name, expr_ty);
                             let previous = scope.insert(name.clone(), expr_ty.clone());
                             hidden.insert(name.clone(), previous);
                         }
@@ -6253,6 +6251,7 @@ impl<'a> Checker<'a> {
         let Some(final_ty) = scope.get(&pending.name).cloned() else {
             return;
         };
+        self.note_type_of_uses(pending.span.start, &pending.name, &final_ty);
         if contains_unresolved_type(&final_ty) {
             if pending.has_failed_value || pending.is_part_of_open_value(scope) {
                 return;
@@ -7267,14 +7266,19 @@ impl<'a> Checker<'a> {
             ir::ExprKind::String(_) => "String".to_string(),
             ir::ExprKind::TemplateLiteral { args, .. } => {
                 for (idx, arg) in args.iter().enumerate() {
+                    let open_names = text_types::open_names_in(arg, locals);
+                    let expected = self.expected_in_text(&open_names, locals);
                     let arg_ty = self.check_expr_with_expected(
                         arg,
                         locals,
                         allowed_effects,
                         ctx,
                         contract_mode,
-                        self.expected_in_text(arg, locals),
+                        expected,
                     );
+                    if expected.is_some() {
+                        self.note_text_types(&open_names, locals);
+                    }
                     let arg_ty = self.operand_type(arg, arg_ty);
                     // Integers, floats, Bool and Char are shown as text.
                     let arg_norm = self.normalize_type(&arg_ty);
@@ -10157,6 +10161,12 @@ impl<'a> Checker<'a> {
                             &mut arm_scope,
                             &mut bound_names,
                         );
+                        for (name, ty) in &mut arm_scope {
+                            if bound_names.contains(name) {
+                                let start = arm.pattern.span.start;
+                                *ty = self.type_from_uses(start, name, std::mem::take(ty));
+                            }
+                        }
                         // The arms after a wrong name cannot be judged.
                         has_constant_arm |= self.constant_patterns.failed > failed_constants;
                     }
@@ -10237,6 +10247,9 @@ impl<'a> Checker<'a> {
                         other_arm.as_deref().or(expected_ty),
                     );
                     self.open_names = outer_names;
+                }
+                for (arm, scope) in arms.iter().zip(&arm_scopes) {
+                    self.note_types_of_arm(arm, scope);
                 }
                 if let Some(findings) = open_findings {
                     let results = expected_ty.into_iter();
@@ -24154,6 +24167,79 @@ fn call[T, U](f: Fn(T) -> U, x: T) -> U { f(x) }
             let source = source.replace("fn main() -> Int {", "fn main() -> Int { let _ = half(true);");
             let found = diagnostics_for(&source);
             assert_eq!(error_codes(&found), ["E1214"], "{body}\n{found:#?}");
+        }
+    }
+
+    /// `f"{v}"` shows a value of each type. So it says that an open `v` is a `String` only
+    /// when no other use says what `v` is.
+    #[test]
+    fn a_text_decides_a_type_only_when_no_other_use_does() {
+        let parts = "enum Side[A, B] { Left(A), Right(B) }
+fn make[T]() -> T { make() }
+fn blank[T]() -> Option[T] { None }
+fn same[T](x: T) -> T { x }
+fn call[T, U](f: Fn(T) -> U, x: T) -> U { f(x) }
+fn next(p: _) -> Int { let s = f\"{p}\"; p + 1 }
+fn text(p: _) -> String { f\"{p}\" }
+";
+        for body in [
+            // The text is before, between and after the other uses.
+            "let v = make(); let s = f\"{v}\"; let x = half(v);",
+            "let v = make(); let x = half(v); let s = f\"{v}\"; let y = half(v);",
+            "let v = make(); let s = f\"{v}\"; let t = f\"{v} {v}\"; let x = half(v); let u = f\"{v}\";",
+            "let v = make(); let s = f\"{v}\"; let n = v + 1;",
+            "let v = make(); let s = f\"{v} {half(v)}\";",
+            "let v = make(); let s = f\"{same(v)}\"; let x = half(v);",
+            "let mut v = make(); let s = f\"{v}\"; v = 3; let n = v + 1;",
+            "let v = make(); let s = f\"{v}\"; if s.len() > 1 { let x = half(v); };",
+            // The other use is the one of another name for the value.
+            "let v = make(); let s = f\"{v}\"; let w = v; let x = half(w);",
+            "let v = make(); let w = v; let s = f\"{v}\"; let x = half(w);",
+            "let v = make(); let s = f\"{v}\"; let w = Some(same(v)); let y: Option[Float] = w;",
+            // The names of a pattern.
+            "let n = match Left(4) { Left(n) => 1.0, Right(t) => { let s = f\"{t}\"; half(t) } };",
+            "let n = match Left(4) { Left(n) => n, Right(t) => { let s = f\"{t}\"; t + 1 } };",
+            "if let Some(t) = blank() { let s = f\"{t}\"; let x = half(t); };",
+            "while let Some(t) = blank() { let s = f\"{t}\"; let x = half(t); let u = f\"{t}\"; };",
+            "let Some(t) = blank() else { return 1; }; let s = f\"{t}\"; let x = half(t);",
+            "let o = blank(); if let Some(t) = o { let s = f\"{t}\"; }; let y: Option[Float] = o;",
+            // Closures.
+            "let n = call(|x| { let v = make(); let s = f\"{v}\"; let y = half(v); x + 1 }, 1);",
+            "let n: Int = call(|x| { let s = f\"{same(x)}\"; x }, 1);",
+            // A value with another use, and one that only a text uses.
+            "let v = make(); let e = make(); let s = f\"{v} {e}\"; let x = half(v);",
+            "let v = make(); let e = make(); let s = f\"{v} {e}\"; let x = half(v); let n = len(e);",
+            "let v = make(); let e = make(); let s = f\"{v} {e}\"; let n = e.len(); let x = half(v);",
+            // The type of `v` comes from a use that needs the `String` of `e`.
+            "let v = make(); let e = make(); let s = f\"{v} {e}\"; let n = e.len(); let k = v + n;",
+            "let v = make(); let e = make(); let s = f\"{v} {e}\"; let n = match e { \"a\" => 1, _ => 2 }; let k = v + n;",
+        ] {
+            let source = format!("import std.vec;\n{}{parts}", program_with(body));
+            let found = diagnostics_for(&source);
+            assert!(error_codes(&found).is_empty(), "{body}\n{found:#?}");
+
+            let source = source.replace("fn main() -> Int {", "fn main() -> Int { let _ = half(true);");
+            let found = diagnostics_for(&source);
+            assert_eq!(error_codes(&found), ["E1214"], "{body}\n{found:#?}");
+        }
+
+        // A text can show the later type or not, and two uses can disagree.
+        for (body, code) in [
+            (
+                "let v = make(); let s = f\"{v}\"; let x = side_of(v);",
+                "E1204",
+            ),
+            (
+                "let v = make(); let s = f\"{v}\"; let x = half(v); let n = len(v);",
+                "E1214",
+            ),
+            (
+                "let v = make(); let s = f\"{v}\"; let n = len(v); let x = half(v);",
+                "E1214",
+            ),
+        ] {
+            let found = diagnostics_for(&(program_with(body) + parts));
+            assert_eq!(error_codes(&found), [code], "{body}\n{found:#?}");
         }
     }
 

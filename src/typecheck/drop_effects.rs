@@ -62,6 +62,7 @@ pub fn add_drop_effects(
     } else if !drops.is_empty() {
         let mut checker = Checker::of(program, around);
         checker.changes.closures = output.changing_closures.clone();
+        checker.text_types.known = output.types_of_uses.clone();
         checker.drops.first = first;
         checker.drops.effects = drops;
         checker.run();

@@ -302,6 +302,7 @@
         "src/typecheck/std_fields.rs",
         "src/typecheck/struct_values.rs",
         "src/typecheck/supertraits.rs",
+        "src/typecheck/text_types.rs",
         "src/typecheck/trait_methods.rs",
         "src/typecheck/type_size.rs",
         "src/typecheck/unknown_names.rs",

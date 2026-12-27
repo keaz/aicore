@@ -59,6 +59,7 @@ pub fn add_change_effects(
         }
         let mut checker = Checker::of(program, around);
         checker.changes.closures = closures;
+        checker.text_types.known = output.types_of_uses.clone();
         checker.run();
         *output = checker.finish();
         applied.clone_from(program);
