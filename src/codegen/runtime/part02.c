@@ -1702,7 +1702,11 @@ int64_t aic_rt_env_set_cwd(const char* path_ptr, int64_t path_len, int64_t path_
 static AIC_RT_INLINE void aic_rt_copy_text(char* out, const char* src, size_t len) {
     if (len > 16) {
         memcpy(out, src, len);
-    } else if (len >= 8) {
+        return;
+    }
+    /* `memcpy` with a constant size does not count. */
+    aic_rt_count_copy(len);
+    if (len >= 8) {
         char first[8];
         char last[8];
         memcpy(first, src, 8);

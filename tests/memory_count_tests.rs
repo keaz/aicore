@@ -333,6 +333,15 @@ fn texts_and_growing_vectors_count_their_bytes() {
         "allocate.bytes=6 allocate.count=1 check_unique.count=1 copy.bytes=5 copy.count=2 \
          free.count=1 release.last=1 release.local=1 static_data.release=1",
     );
+    // Each part and each separator is a copy, also a short one.
+    check(
+        "fn main() -> Int {
+            string.join([\"ab\", \"cde\", \"a text of 20 bytes..\"], \"-\").len() - 27
+        }",
+        "allocate.bytes=100 allocate.count=2 check_unique.count=2 check_unique.unique=2 \
+         copy.bytes=27 copy.count=5 free.count=2 release.last=2 release.local=2 \
+         static_data.release=3",
+    );
     // From 1 element to 4 and to 8: the elements move, so nothing is copied. A `push`
     // that needs a larger block asks a second time whether they can.
     check(
