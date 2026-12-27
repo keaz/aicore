@@ -305,6 +305,7 @@ In `src/codegen/`:
 - `reach::only_reached` runs last, before clang. It leaves out routines for memory that turned out to have no use.
 - `CodegenOptions::functions` is `FunctionSet::All` for `aic build --all-functions`, the tests that compare `aic check` with `aic build`, and the unit tests that read the text of a function. Then each function is visible, as if C code could call it. The option is part of the compiler and not of a package, because only the code generator can report its own errors.
 - The compiler passes `-dead_strip` or `--gc-sections` to the linker (`CompileOptions::dead_code_flag`). A function of the C runtime that only the linker would keep, such as one for `dlsym`, needs `__attribute__((used, retain))`. There is none today.
+- On Linux clang puts constants that end with a zero byte into one section, also with `-fdata-sections`, and GNU `ld` keeps or drops it as a whole. So give a table of characters in the C runtime its length without the zero byte: `static const char digits[64] = "..."`. Lengths of 4, 8, 16 and 32 bytes share a section too. The texts of messages have no such way, and about 5 KB of them are in each program.
 - Tests: `tests/dead_code_tests.rs`
 
 ### WebAssembly target (`[INTEROP-T2]`)

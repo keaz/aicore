@@ -241,6 +241,14 @@ fn a_program_that_prints_a_number_is_small() {
             let part = format!("aic_rt{part}");
             assert!(!symbols.contains(&part), "{level} {part}: {symbols}");
         }
+        // On Linux constants can stay when the function that uses them goes away.
+        for line in symbols.lines() {
+            let Some((_, name)) = line.split_once(" r aic_rt_") else {
+                continue;
+            };
+            let used = ["stack_overflow_message", "two_digits"];
+            assert!(used.contains(&name), "{level}: aic_rt_{name}");
+        }
     }
 }
 

@@ -10085,7 +10085,9 @@ int64_t aic_rt_crypto_hex_decode(
 // Base64 as in RFC 4648, section 4: the standard alphabet, with padding.
 // 3 bytes are 24 bits, and 24 bits are 4 digits of 6 bits each.
 
-static const char aic_rt_base64_digits[] =
+/* A table has no zero byte at the end. On Linux clang puts constants with one into a section
+   that all functions share, and the linker keeps that section whole. */
+static const char aic_rt_base64_digits[64] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 // Set in each entry of the table below that belongs to a digit.

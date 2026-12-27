@@ -579,18 +579,20 @@ static int64_t aic_rt_json_decode_string_token(
 
 /* Writes the escape sequence of a byte that a JSON string cannot have. Returns its length. */
 static size_t aic_rt_json_escape_byte(unsigned char ch, char out[6]) {
-    static const char hex[] = "0123456789abcdef";
-    static const char from[] = "\"\\\b\f\n\r\t";
-    static const char to[] = "\"\\bfnrt";
+    /* Without a zero byte at the end, see aic_rt_base64_digits. */
+    static const char from[7] = "\"\\\b\f\n\r\t";
+    static const char to[7] = "\"\\bfnrt";
     out[0] = '\\';
-    const char* known = memchr(from, ch, sizeof(from) - 1);
+    const char* known = memchr(from, ch, sizeof(from));
     if (known != NULL) {
         out[1] = to[known - from];
         return 2;
     }
     memcpy(out + 1, "u00", 3);
-    out[4] = hex[ch >> 4];
-    out[5] = hex[ch & 0x0F];
+    for (int at = 4; at < 6; at++) {
+        int digit = at == 4 ? ch >> 4 : ch & 0x0F;
+        out[at] = (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
+    }
     return 6;
 }
 
