@@ -190,6 +190,23 @@ fn borrowed_and_moved_values_count_no_reference() {
 }
 
 #[test]
+fn a_name_for_a_number_in_a_value_does_not_keep_the_value() {
+    // `n` is a copy of the number, so `next` gets the only owner of the list.
+    check(
+        "struct Bag { count: Int, items: Vec[Int] }
+         fn change(bag: Bag) -> Bag {
+             let n = bag.count;
+             let mut next = bag;
+             next.items[0] = n;
+             next
+         }
+         fn main() -> Int { change(Bag { count: 0, items: [1] }).items[0] }",
+        "allocate.bytes=8 allocate.count=1 check_unique.count=1 check_unique.unique=1 \
+         free.count=1 release.last=1 release.local=1",
+    );
+}
+
+#[test]
 fn a_write_copies_a_shared_block_once() {
     let unique = "fn main() -> Int {
         let mut v = vec.new_vec_with_capacity(4);
