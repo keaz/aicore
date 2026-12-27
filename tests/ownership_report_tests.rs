@@ -505,3 +505,340 @@ fn a_check_without_the_report_stays_as_it_was() {
     assert!(shares.get("programs").is_none());
     assert_eq!(shares["shares"].as_array().map(Vec::len), Some(3));
 }
+
+/// A loop that fills a list, and what the report says about it.
+struct Filled {
+    name: &'static str,
+    parameters: &'static str,
+    body: &'static str,
+    count: &'static str,
+    bound: Option<&'static str>,
+    suggestion: Option<&'static str>,
+    reasons: &'static [&'static str],
+}
+
+const fn filled(
+    name: &'static str,
+    parameters: &'static str,
+    body: &'static str,
+    count: &'static str,
+    bound: Option<&'static str>,
+) -> Filled {
+    Filled {
+        name,
+        parameters,
+        body,
+        count,
+        bound,
+        suggestion: None,
+        reasons: &[],
+    }
+}
+
+impl Filled {
+    const fn suggests(self, suggestion: &'static str) -> Self {
+        Self {
+            suggestion: Some(suggestion),
+            ..self
+        }
+    }
+
+    const fn because(self, reasons: &'static [&'static str]) -> Self {
+        Self { reasons, ..self }
+    }
+}
+
+/// Each function starts with an empty list `v` and returns it, unless the body says
+/// something else.
+const FILLED: &[Filled] = &[
+    // The number is known.
+    filled("open", "n: Int", "for i in 0..n { v = vec.push(v, i); }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);"),
+    filled("closed", "n: Int", "for i in 0..=n { v = v.push(i); }", "exact", Some("n + 1"))
+        .suggests("v = v.reserve(n + 1);"),
+    filled("from_one", "n: Int", "for i in 1..=n { v = vec.push(v, i); }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);"),
+    filled("from_below", "n: Int", "for i in -2..n { v = vec.push(v, i); }", "exact", Some("n + 2"))
+        .suggests("v = vec.reserve(v, n + 2);"),
+    filled("product", "n: Int, m: Int", "for i in 0..=(n + 1) * m { v = vec.push(v, i); }", "exact", Some("((n + 1) * m) + 1"))
+        .suggests("v = vec.reserve(v, ((n + 1) * m) + 1);"),
+    filled("in_parentheses", "n: Int, m: Int", "for i in 0..(n + 1) * (m + 1) { v = vec.push(v, i); }", "exact", Some("(n + 1) * (m + 1)"))
+        .suggests("v = vec.reserve(v, (n + 1) * (m + 1));"),
+    filled("two_lines", "n: Int, m: Int", "for i in 0..n\n        + m { v = vec.push(v, i); }", "exact", Some("n + m"))
+        .suggests("v = vec.reserve(v, n + m);"),
+    filled("field", "size: Size", "for i in 0..size.width { v = vec.push(v, i); }", "exact", Some("size.width"))
+        .suggests("v = vec.reserve(v, size.width);"),
+    filled("constant", "", "for i in 0..LIMIT { v = vec.push(v, i); }", "exact", Some("LIMIT"))
+        .suggests("v = vec.reserve(v, LIMIT);"),
+    filled("numbers", "", "for i in 10..110 { v = vec.push(v, i); }", "exact", Some("100"))
+        .suggests("v = vec.reserve(v, 100);"),
+    filled("length", "o: Vec[Int]", "for i in 0..o.len() { v = vec.push(v, o[i]); }", "exact", Some("o.len()"))
+        .suggests("v = vec.reserve(v, o.len());"),
+    // A length is not below 0, so this cannot overflow.
+    filled("rest", "o: Vec[Int]", "for i in 1..o.len() { v = vec.push(v, o[i]); }", "exact", Some("o.len() - 1"))
+        .suggests("v = vec.reserve(v, o.len() - 1);"),
+    filled("reads", "n: Int", "for i in 0..n { v = vec.push(v, if v.len() > 1 { v[i - 1] } else { v.len }); }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);"),
+    filled("next_after", "n: Int", "for i in 0..n { v = vec.push(v, i); if i > 7 { continue; } }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);"),
+    filled("inner_exits", "n: Int", "'all: for i in 0..n { v = vec.push(v, i); while i > 7 { break; } for j in 0..i { if j > 3 { continue 'all; } } }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);"),
+    filled("own_return", "n: Int", "for i in 0..n { let f = |x: Int| -> Int { return x; }; v = vec.push(v, f(i)); }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);"),
+    // The room makes no difference.
+    filled("few", "", "for i in 0..4 { v = vec.push(v, i); }", "exact", Some("4"))
+        .because(&["few_elements"]),
+    filled("empty", "", "for i in 3..3 { v = vec.push(v, i); }", "exact", Some("0"))
+        .because(&["few_elements"]),
+    filled("descending", "", "for i in 9..2 { v = vec.push(v, i); }", "exact", Some("0"))
+        .because(&["few_elements"]),
+    // The program has the statement already.
+    filled("reserved", "n: Int", "v = vec.reserve(v, n); for i in 0..n { v = vec.push(v, i); }", "exact", Some("n"))
+        .because(&["has_room"]),
+    filled("with_capacity", "n: Int", "let mut w: Vec[Int] = vec.new_vec_with_capacity(9); for i in 0..n { w = vec.push(w, i); }; v = w;", "exact", Some("n"))
+        .because(&["has_room"]),
+    // The number can be too large for an `Int`, and the loop has no turn.
+    filled("two_ends", "a: Int, b: Int", "for i in a..b { v = vec.push(v, i); }", "exact", Some("b - a"))
+        .because(&["count_can_overflow"]),
+    filled("both_ends", "a: Int, b: Int", "for i in a..=b { v = vec.push(v, i); }", "exact", Some("b - a + 1"))
+        .because(&["count_can_overflow"]),
+    filled("less_one", "n: Int", "for i in 1..n { v = vec.push(v, i); }", "exact", Some("n - 1"))
+        .because(&["count_can_overflow"]),
+    // The end of the range has no text for the place before the loop.
+    filled("called", "n: Int", "for i in 0..twice(n) { v = vec.push(v, i); }", "exact", None)
+        .because(&["bound_has_work"]),
+    filled("small_type", "n: UInt8", "for i in 0..n { v = vec.push(v, i as Int); }", "exact", None)
+        .because(&["bound_not_int"]),
+    // The list is not a new one.
+    filled("older", "o: Vec[Int], n: Int", "v = o; for i in 0..n { v = vec.push(v, i); }", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);")
+        .because(&["used_before"]),
+    filled("has_other_name", "n: Int", "let w = v; for i in 0..n { v = vec.push(v, i); }; v = vec.append(v, w);", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);")
+        .because(&["used_before"]),
+    filled("in_a_closure", "n: Int", "let f = || -> Int { v.len() }; for i in 0..n { v = vec.push(v, i); }; let _ = f();", "exact", Some("n"))
+        .suggests("v = vec.reserve(v, n);")
+        .because(&["used_before"]),
+    filled("not_empty", "n: Int", "let mut w = [1, 2]; for i in 0..n { w = vec.push(w, i); }; v = w;", "exact", Some("n"))
+        .suggests("w = vec.reserve(w, n);")
+        .because(&["not_empty"]),
+    filled("inner", "n: Int", "for i in 0..n { for j in 0..n { v = vec.push(v, i * j); } }", "exact", Some("n"))
+        .because(&["inner_loop"]),
+    // The loop can push fewer.
+    filled("sometimes", "n: Int", "for i in 0..n { if i % 2 == 0 { v = vec.push(v, i); } }", "at_most", Some("n"))
+        .because(&["conditional_push"]),
+    filled("arm", "n: Int", "for i in 0..n { match i { 0 => (), _ => { v = vec.push(v, i); }, }; }", "at_most", Some("n"))
+        .because(&["conditional_push"]),
+    filled("breaks", "n: Int", "for i in 0..n { if i == 7 { break; } v = vec.push(v, i); }", "at_most", Some("n"))
+        .because(&["early_exit"]),
+    filled("breaks_after", "n: Int", "for i in 0..n { v = vec.push(v, i); if i == 7 { break; } }", "at_most", Some("n"))
+        .because(&["early_exit"]),
+    filled("next_before", "n: Int", "for i in 0..n { if i == 7 { continue; } v = vec.push(v, i); }", "at_most", Some("n"))
+        .because(&["early_exit"]),
+    filled("returns", "n: Int", "for i in 0..n { if i == 7 { return v; } v = vec.push(v, i); }", "at_most", Some("n"))
+        .because(&["early_exit"]),
+    // Nobody knows the number.
+    filled("two_pushes", "n: Int", "for i in 0..n { v = vec.push(v, i); v = vec.push(v, i); }", "unknown", None)
+        .because(&["several_pushes"]),
+    filled("chain", "n: Int", "for i in 0..n { v = v.push(i).push(i); }", "unknown", None)
+        .because(&["several_pushes"]),
+    filled("push_in_both", "n: Int", "for i in 0..n { v = vec.push(v, i); for j in 0..i { v = vec.push(v, j); } }", "unknown", None)
+        .because(&["several_pushes"]),
+    filled("sees_capacity", "n: Int", "for i in 0..n { v = vec.push(v, vec.vec_cap(v)); }", "unknown", None)
+        .because(&["list_used"]),
+    filled("keeps", "n: Int", "let mut all: Vec[Vec[Int]] = []; for i in 0..n { v = vec.push(v, i); all = vec.push(all, v); }; let _ = all;", "unknown", None)
+        .because(&["list_used"]),
+    filled("cleared", "n: Int", "for i in 0..n { if i == 7 { v = []; } v = vec.push(v, i); }", "unknown", None)
+        .because(&["list_used"]),
+    filled("while_loop", "n: Int", "let mut i = 0; while i < n { v = vec.push(v, i); i += 1; }", "unknown", None)
+        .because(&["not_a_range"]),
+    filled("items", "o: Vec[Int]", "for x in o { v = vec.push(v, x); }", "unknown", None)
+        .because(&["not_a_range"]),
+    filled(
+        "plain_loop",
+        "n: Int",
+        "let mut i = 0; loop { if i == n { break; } v = vec.push(v, i); i += 1; }",
+        "unknown",
+        None,
+    )
+    .because(&["not_a_range"]),
+];
+
+impl Filled {
+    fn function(&self, body: &str) -> String {
+        format!(
+            "fn {}({}) -> Vec[Int] {{\n    let mut v: Vec[Int] = [];\n    {body}\n    v\n}}\n",
+            self.name, self.parameters
+        )
+    }
+
+    /// The function with the statement before its loop.
+    fn advised(&self, suggestion: &str) -> String {
+        let label = self.body.find("'all: ");
+        let around = label.or_else(|| self.body.find("for "));
+        let (before, after) = self.body.split_at(around.expect("a loop"));
+        self.function(&format!("{before}{suggestion} {after}"))
+    }
+
+    /// A line of `main` that shows the elements for the number `n`. The capacity too when
+    /// the list is a new one.
+    fn shown(&self) -> String {
+        let arguments = match self.parameters {
+            "" => "",
+            "n: Int" => "n",
+            "n: Int, m: Int" => "n, 3",
+            "size: Size" => "Size { width: n }",
+            "o: Vec[Int]" => "some(n)",
+            "o: Vec[Int], n: Int" => "some(3), n",
+            other => panic!("no arguments for `{other}`"),
+        };
+        let name = self.name;
+        let capacity = match self.reasons {
+            [] => "vec.vec_cap(v)",
+            _ => "0",
+        };
+        format!(
+            "        let v = {name}({arguments});\n        \
+             println_str(f\"{name} {{n}} {{v.len()}} {{sum(v)}} {{{capacity}}}\");\n"
+        )
+    }
+}
+
+fn output_of(folder: &Path, source: &str) -> String {
+    write(folder, "lists.aic", source);
+    let out = Command::new(support::aic())
+        .args(["run", "lists.aic"])
+        .current_dir(folder)
+        .output()
+        .expect("run aic");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}\n{source}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn a_loop_that_fills_a_list_has_its_number_or_the_reason() {
+    let shown = FILLED.iter().filter(|it| it.suggestion.is_some());
+    let shown: String = shown.map(Filled::shown).collect();
+    let mut source = format!(
+        "module lists;
+import std.io;
+import std.vec;
+struct Size {{ width: Int }}
+const LIMIT: Int = 100;
+fn twice(n: Int) -> Int {{ n * 2 }}
+fn some(n: Int) -> Vec[Int] {{
+    let mut v: Vec[Int] = [];
+    while v.len() < n {{ v = vec.push(v, 7); }}
+    v
+}}
+fn sum(v: Vec[Int]) -> Int {{
+    let mut sum = 0;
+    for i in 0..v.len() {{ sum += v[i] * (i + 1); }}
+    sum
+}}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    for n in [-9, -1, 0, 1, 4, 5, 8, 9, 100, 1025] {{
+{shown}    }}
+    0
+}}
+"
+    );
+    let mut lines = Vec::new();
+    for it in FILLED {
+        lines.push(source.lines().count() + 3);
+        source += &it.function(it.body);
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    write(folder.path(), "lists.aic", &source);
+    let (full, code) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    assert_eq!(code, Some(0), "{:#}", full["diagnostics"]);
+    let mut advised = source.clone();
+    for (it, line) in FILLED.iter().zip(lines) {
+        let lists = &function(&full, &format!("lists::{}", it.name))["lists"];
+        // `keeps` fills a second list.
+        let list = lists.as_array().expect("lists").first();
+        let list = list.unwrap_or_else(|| panic!("no list in `{}`", it.name));
+        let expected = json!([it.count, it.bound, it.suggestion, it.reasons]);
+        let found = json!([
+            list["count"],
+            list["bound"],
+            list["suggestion"],
+            list["reasons"]
+        ]);
+        assert_eq!(found, expected, "{}: {}", it.name, it.body);
+        assert_eq!(list["type"], "Vec[Int]", "{}", it.name);
+        assert_eq!(list["loop"]["line"], line, "{}", it.name);
+        if let Some(suggestion) = it.suggestion {
+            advised = advised.replace(&it.function(it.body), &it.advised(suggestion));
+        }
+    }
+    // The statements change no element, no length and no capacity after the loop.
+    let before = output_of(folder.path(), &source);
+    assert_ne!(source, advised);
+    assert_eq!(before, output_of(folder.path(), &advised));
+    assert_eq!(
+        before.lines().count(),
+        10 * shown.matches("println_str").count()
+    );
+}
+
+#[test]
+fn a_loop_in_a_closure_belongs_to_the_function_and_a_type_parameter_keeps_its_name() {
+    let folder = tempfile::tempdir().expect("a folder");
+    write(
+        folder.path(),
+        "lists.aic",
+        r#"module lists;
+import std.vec;
+
+fn copies[T](item: T, n: Int) -> Vec[T] {
+    let mut all: Vec[T] = [];
+    for _ in 0..n { all = vec.push(all, item); }
+    all
+}
+
+fn main() -> Int {
+    let make = |m: Int| -> Int {
+        let mut v: Vec[Int] = [];
+        for i in 0..1000 { v = vec.push(v, i + m); }
+        v.len()
+    };
+    make(1) + copies("a", 3).len() + copies(1, 3).len()
+}
+"#,
+    );
+    let (full, code) = report(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    assert_eq!(code, Some(0));
+    let list = json!([{
+        "list": "v",
+        "type": "Vec[Int]",
+        "loop": {"line": 13, "column": 9},
+        "push": {"line": 13, "column": 32},
+        "count": "exact",
+        "bound": "1000",
+        "elements": 1000,
+        "suggestion": "v = vec.reserve(v, 1000);",
+        "reasons": []
+    }]);
+    assert_eq!(function(&full, "lists::main")["lists"], list);
+    assert_eq!(
+        function(&full, "lists::main::closure#1")["lists"],
+        json!([])
+    );
+    for instance in ["lists::copies[Int]", "lists::copies[String]"] {
+        assert_eq!(
+            function(&full, instance)["lists"][0]["type"],
+            "Vec[T]",
+            "{instance}"
+        );
+    }
+    let text = check(folder.path(), &["lists.aic", "--report-ownership=full"]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    let line =
+        "  13:9 a loop fills 'v' with exactly 1000; before the loop: v = vec.reserve(v, 1000);\n";
+    assert!(text.contains(line), "{text}");
+    // The short form has no places.
+    let (short, _) = report(folder.path(), &["lists.aic", "--report-ownership"]);
+    assert_eq!(function(&short, "lists::main").get("lists"), None);
+}

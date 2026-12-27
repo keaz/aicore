@@ -38,6 +38,10 @@ impl Lines {
         }
     }
 
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     /// Debug information counts bytes in a line, not characters.
     pub fn offset(&self, place: Place) -> usize {
         let start = self.starts.get(place.0 - 1).copied();

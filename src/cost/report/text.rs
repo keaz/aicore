@@ -2,7 +2,8 @@
 
 use std::fmt::Write;
 
-use super::{Details, FunctionCosts, Report, ShareSite, Way};
+use super::{Details, FunctionCosts, ListEntry, Report, ShareSite, Way};
+use crate::list_room::{Count, Reason};
 
 pub fn render(report: &Report) -> String {
     let mut text = String::new();
@@ -83,6 +84,9 @@ fn render_details(details: &Details, text: &mut String) {
     for share in &details.shares {
         render_share(share, text);
     }
+    for list in &details.lists {
+        render_list(list, text);
+    }
     for (operation, way) in &details.witnesses {
         let _ = writeln!(text, "  {operation}: {}", way_text(way));
     }
@@ -111,6 +115,29 @@ fn render_share(share: &ShareSite, text: &mut String) {
         let _ = write!(text, " at {}:{}", later.line, later.column);
     }
     let _ = writeln!(text, "{}", if share.in_loop { ", in a loop" } else { "" });
+}
+
+fn render_list(list: &ListEntry, text: &mut String) {
+    let _ = write!(
+        text,
+        "  {}:{} a loop fills '{}'",
+        list.loop_at.line, list.loop_at.column, list.list
+    );
+    let _ = match (list.count, &list.bound) {
+        (Count::Exact, Some(bound)) => write!(text, " with exactly {bound}"),
+        (Count::Exact, None) => write!(text, ", one element on each turn"),
+        (Count::AtMost, Some(bound)) => write!(text, " with at most {bound}"),
+        (Count::AtMost, None) => write!(text, ", at most one element on each turn"),
+        (Count::Unknown, _) => write!(text, ", and the number is not known"),
+    };
+    if !list.reasons.is_empty() {
+        let reasons: Vec<&str> = list.reasons.iter().map(|it| Reason::name(*it)).collect();
+        let _ = write!(text, " ({})", reasons.join(", "));
+    }
+    let _ = match &list.suggestion {
+        Some(statement) => writeln!(text, "; before the loop: {statement}"),
+        None => writeln!(text),
+    };
 }
 
 fn way_text(way: &Way) -> String {

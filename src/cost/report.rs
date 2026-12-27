@@ -25,6 +25,8 @@ use super::{analyze_with_sources, Profile, Settings};
 use crate::codegen::{ArtifactKind, LinkOptions};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::driver::FrontendOutput;
+use crate::ir;
+use crate::list_room::{Count, Finder, Reason};
 use crate::ownership::{KeptBy, ParameterMode, ShareEntry};
 use crate::package_loader::Sources;
 use crate::span::Span;
@@ -39,7 +41,7 @@ pub use text::render;
 
 /// The version of the form of the report. The first number changes when a reader of the
 /// old form cannot read the new one.
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 /// The version of the cost model. Another one can give another answer for the same
 /// program.
@@ -150,6 +152,25 @@ pub struct Details {
     /// The places in the function itself, in the order of the source.
     pub sites: Vec<SiteEntry>,
     pub shares: Vec<ShareSite>,
+    pub lists: Vec<ListEntry>,
+}
+
+/// A list that a loop of the function fills.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListEntry {
+    pub list: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(rename = "loop")]
+    pub loop_at: Point,
+    pub push: Point,
+    /// How sure `bound` is as the number of elements.
+    pub count: Count,
+    pub bound: Option<String>,
+    pub elements: Option<u128>,
+    /// The statement to write before the loop.
+    pub suggestion: Option<String>,
+    pub reasons: BTreeSet<Reason>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -391,6 +412,14 @@ pub fn program_costs(
         files: &files,
         sites: Sites::new(summaries.trace(), &functions, &places),
         shares: shares_by_function(&functions, shares),
+        finder: Finder::new(front),
+        bodies: front
+            .ir
+            .items
+            .iter()
+            .flat_map(ir::Item::functions)
+            .map(|function| (function.symbol, function))
+            .collect(),
         is_full,
     };
     let mut costs = Vec::new();
@@ -463,6 +492,8 @@ struct Builder<'a> {
     files: &'a Files,
     sites: Sites<'a>,
     shares: HashMap<usize, Vec<ShareEntry>>,
+    finder: Finder<'a>,
+    bodies: HashMap<ir::SymbolId, &'a ir::Function>,
     is_full: bool,
 }
 
@@ -478,6 +509,7 @@ impl Builder<'_> {
             reasons: vec![reason],
             sites: Vec::new(),
             shares: self.shares_of(at, &[]),
+            lists: self.lists_of(at),
         };
         let unknown = vec![Unknown::NoInstance.name()];
         self.entry(at, &[], parameters, Vec::new(), unknown, details)
@@ -554,6 +586,7 @@ impl Builder<'_> {
             witnesses: witnesses.collect(),
             reasons: reasons.collect(),
             shares: self.shares_of(at, &sites),
+            lists: self.lists_of(at),
             sites: sites.iter().map(|site| self.site(at, site)).collect(),
         }
     }
@@ -637,6 +670,31 @@ impl Builder<'_> {
             calls: calls.into_iter().collect(),
             unknown,
         }
+    }
+
+    fn lists_of(&self, at: usize) -> Vec<ListEntry> {
+        let function = &self.functions.all[at];
+        let body = function.symbol.and_then(|symbol| self.bodies.get(&symbol));
+        let (Some(body), Some(places)) = (body, self.places_of(&function.file)) else {
+            return Vec::new();
+        };
+        let point = |offset| {
+            let (line, column) = places.lines.position(offset);
+            Point { line, column }
+        };
+        let lists = self.finder.lists_of(body, places.lines.text());
+        let lists = lists.into_iter().map(|it| ListEntry {
+            list: it.list,
+            ty: it.ty,
+            loop_at: point(it.loop_span.start),
+            push: point(it.push_span.start),
+            count: it.count,
+            bound: it.bound,
+            elements: it.elements,
+            suggestion: it.suggestion,
+            reasons: it.reasons,
+        });
+        lists.collect()
     }
 
     fn shares_of(&self, at: usize, sites: &[Site]) -> Vec<ShareSite> {

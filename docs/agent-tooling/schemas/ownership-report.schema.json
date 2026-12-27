@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://aicore.dev/schemas/agent/ownership-report-1.0.schema.json",
-  "title": "AIC Ownership Report v1.0",
+  "$id": "https://aicore.dev/schemas/agent/ownership-report-1.1.schema.json",
+  "title": "AIC Ownership Report v1.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -752,6 +752,91 @@
         }
       }
     },
+    "filled_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "list",
+        "type",
+        "loop",
+        "push",
+        "count",
+        "bound",
+        "elements",
+        "suggestion",
+        "reasons"
+      ],
+      "properties": {
+        "list": {
+          "type": "string",
+          "description": "The name of the variable."
+        },
+        "type": {
+          "type": "string"
+        },
+        "loop": {
+          "$ref": "#/$defs/point"
+        },
+        "push": {
+          "$ref": "#/$defs/point",
+          "description": "The first `push` for the list in the loop."
+        },
+        "count": {
+          "type": "string",
+          "enum": [
+            "exact",
+            "at_most",
+            "unknown"
+          ],
+          "description": "`exact`: the loop pushes `bound` elements, when no panic ends it. `at_most`: it can push fewer. `unknown`: it can push more, or nobody knows how many turns it has."
+        },
+        "bound": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The number of turns as an expression before the loop. A number that is not above 0 stands for no turn."
+        },
+        "elements": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The number of turns when both ends of the range are numbers."
+        },
+        "suggestion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A statement for the place before the loop. Only when `count` is `exact`, the list belongs to the same turn of each loop around it, and `bound` fits an `Int` in each program that has memory for the list."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "not_a_range",
+              "several_pushes",
+              "conditional_push",
+              "list_used",
+              "early_exit",
+              "inner_loop",
+              "not_empty",
+              "used_before",
+              "has_room",
+              "few_elements",
+              "bound_not_int",
+              "bound_has_work",
+              "count_can_overflow"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "What is missing for a loop that fills a new list with a number of elements that is known before."
+        }
+      }
+    },
     "function": {
       "type": "object",
       "additionalProperties": false,
@@ -850,6 +935,13 @@
             "$ref": "#/$defs/share"
           },
           "description": "Only in the full form."
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/filled_list"
+          },
+          "description": "The lists that a loop of the function fills with `push`, in the order of the loops. Only in the full form, since version 1.1."
         }
       }
     },

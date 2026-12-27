@@ -188,7 +188,7 @@ I looked for facts that AICore knows and Rust does not. Two ideas worked, and th
 
 - **Telling LLVM that two lists never overlap.** For ten lists in a struct, LLVM finds this out itself with a test before the loop. The program is as fast as Rust when the owner question and the index checks are gone (145 against 156 million cycles), and the extra facts add nothing.
 - **Telling LLVM that lists of different types never overlap.** Rust cannot promise this. For a sum in a field of a row, a value in a register would be 8 times faster. LLVM lost the marks on the way, because the generated code loads a list as a whole, and the program did not get faster. It could work in a pass of `aic` before LLVM. That is an idea without a proof, so it is not a step.
-- **Reserving the exact size of a list before a loop** ([#596]). `sieve` needs the same cycles with it. It needs 6.4 instead of 15.0 MB, which is less than the 8.6 of Rust. So [#596] and [#595] are worth doing for memory, and not for speed.
+- **Reserving the exact size of a list before a loop** ([#596]). `sieve` needs the same cycles with it. It needs 6.4 instead of 15.0 MB, which is less than the 8.6 of Rust. So for large lists [#596] and [#595] are worth doing for memory, and not for speed. A list with 5 to 2,000 elements is different: with a `reserve`, the loop that fills it needs [25 to 67 % fewer cycles](ownership-optimizations.md#15-room-for-a-list-before-a-loop).
 
 ## The Issues
 
@@ -198,7 +198,7 @@ I looked for facts that AICore knows and Rust does not. Two ideas worked, and th
 - [#566]: add steps 4 and 11, and the new targets of step 3.
 - [#568]: note that the gain in speed is about 7 % for trees. Its reason is memory and the size of the code.
 - [#574]: after step 3 a small program builds in 0.4 s, so [#574] matters only for large ones. Objects for each package must keep the optimization across the runtime.
-- [#596]: note that it saves memory and no time.
+- [#596]: note that it saves memory and no time for large lists.
 - [#610]: note the numbers of step 13, and the sums above.
 
 **New:** buffered writes ([#617]), an allocator for small blocks ([#618]), wake-ups ([#619]), the end of a `Box` ([#620]), callbacks that borrow ([#621]) and one owner in a local ([#622]). Step 5 and step 10 reverse a "no" of [the earlier study](ownership-optimizations.md#decisions):

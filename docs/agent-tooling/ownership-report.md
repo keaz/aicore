@@ -18,6 +18,7 @@ A check without the option does no work for it.
 | Where does a value get a second owner, and what keeps it? | `aic check --report-shares` |
 | What can this function do, together with all that it calls? Which call allocates? | `aic check --report-ownership` |
 | What does one function cost, next to its callers and what it calls? | `aic context --for function <name> --ownership`, see [the reference](../cli-contract.md#costs-in-aic-context-and-aic-query) |
+| Does a list grow in a loop although its length is known before? | `lists` in the full form of this report, see [below](#lists-that-a-loop-fills) |
 | Does a function take or borrow its parameter? | `aic context --for function <name>`, `aic symbols --json`, and `parameters` in this report |
 | What did a change of the source do to the owners? | `aic diff --semantic`, see [its guide](commands/aic-diff.md#ownership) |
 | A function must never get a second owner of data | [`#[no_share]`](../reference/memory.md#no_share) |
@@ -59,6 +60,7 @@ A number in the report counts places in the source. It never says how often a pl
 
 - `sites`: the places of the function where something costs or where another function runs, with `operations` (`always` or `sometimes` when the place runs), `calls`, `span` and `origin`. `reaches` has the operations that the functions in `calls` can do.
 - `shares`: the values that get a second owner, with `kept_by`, `reason`, `later_use`, the `site` with the code for it, and `hints`. They belong to the source of the function, so each instance of a generic function has them. Without `site`, the code is in a closure, or the instance has none: a second owner of an `Int` costs nothing.
+- `lists`: the lists that a loop of the function fills with `push`, see [below](#lists-that-a-loop-fills).
 - `witnesses`: for each possible operation, the calls that lead to one place that does it.
 - `reasons`: the same for each reason in `unknown`.
 
@@ -75,6 +77,63 @@ A hint comes from the owners alone, so check what else the expression does befor
 `functions` also has the invariants, with keys such as `shop::Order::invariant`: a program checks the invariant of a struct each time when it makes or changes a value of the struct. An invariant that the compiler proves has no code, so it is not there. A constant is not in the list either: a function that uses the constant has the costs of its value.
 
 A name that the program does not have gives `ok: false` and `error` with `code: "function_not_found"`. `details` then has the closest name, if one is similar.
+
+## Lists that a loop fills
+
+A list that grows asks for memory several times: 9 times for 1,000 elements. When the number of elements is known before the loop, one request is enough. The full form names each loop that fills a list with `push`, says how many elements it adds, and gives the statement to write before the loop:
+
+```aic
+import std.vec;
+
+fn squares(n: Int) -> Vec[Int] {
+    let mut all: Vec[Int] = [];
+    for i in 0..n {
+        all = vec.push(all, i * i);
+    }
+    all
+}
+```
+
+```text
+squares.aic:3: squares: allocate, reallocate, copy, detach, retain, release, free, check_unique
+  5:5 a loop fills 'all' with exactly n; before the loop: all = vec.reserve(all, n);
+```
+
+```json
+{"list":"all","type":"Vec[Int]","loop":{"line":5,"column":5},"push":{"line":6,"column":15},"count":"exact","bound":"n","elements":null,"suggestion":"all = vec.reserve(all, n);","reasons":[]}
+```
+
+| `count` | Meaning |
+|---|---|
+| `exact` | The loop adds one element on each turn, so it adds `bound` elements. Only a panic can end it earlier. |
+| `at_most` | The loop can add fewer, because a turn can leave the `push` out or end the loop. |
+| `unknown` | The loop can add more, or nobody knows how many turns it has. |
+
+`bound` is an expression for the place directly before the loop. A value that is not above 0 stands for a loop without a turn, and `reserve` then does nothing. `elements` has the number when both ends of the range are numbers.
+
+| Reason | What the compiler found |
+|---|---|
+| `not_a_range` | A `while`, a `loop`, or a `for` over something else than `a..b` or `a..=b`. |
+| `several_pushes` | More than one `push` for the list, also in a loop inside. |
+| `list_used` | The loop does more with the list than reading an element (`v[i]`) or the length. It can keep the list, set it to another one, or read its capacity. |
+| `conditional_push` | The `push` is in an `if`, a `match` or another block. |
+| `early_exit` | `break`, `return`, `?` or `.await` in the loop, or a `continue` that jumps over the `push`. |
+| `inner_loop` | The list is older than a loop or a closure around this loop, so each turn of that one adds to it. |
+| `not_empty` | The list does not start as `[]` or `vec.new_vec()`. |
+| `used_before` | Something uses the list between its `let` and the loop. |
+| `has_room` | The program made room for the list already, with `vec.reserve` or `vec.new_vec_with_capacity`. |
+| `few_elements` | At most 4 elements: the first `push` makes room for them. |
+| `bound_not_int` | The ends of the range have another type than `Int`. |
+| `bound_has_work` | An end of the range is a call. Give the result a name before the loop, and use the name in the range. |
+| `count_can_overflow` | `b - a` can be too large for an `Int` when the loop has no turn. The statement would then stop a program that ran before. |
+
+`suggestion` is there when `count` is `exact` and no reason speaks against the statement. With `not_empty` and `used_before` it is still right, because `reserve` makes room for the elements that come.
+
+**Do not follow the advice for a number from outside.** The loop asks for memory as the elements arrive, and `reserve` asks for all of it at once. A wrong length in a file or a request then ends the program before the first element. Compare the number with a limit of your own first, or use [`vec.try_reserve`](../reference/memory.md#vec-capacity-apis), which returns an error.
+
+With the statement, a program without enough memory ends before the first turn, and not in the middle of the loop. So the output of the earlier turns is missing.
+
+The report never changes the program, and the compiler never adds the statement itself. A loop in a closure belongs to the function around it.
 
 ## Compare two reports
 

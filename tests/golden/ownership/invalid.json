@@ -32,6 +32,6 @@
   "phase": "ownership",
   "profile": "program",
   "programs": null,
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "target": "native"
 }

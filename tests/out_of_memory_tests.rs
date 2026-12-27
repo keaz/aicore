@@ -361,3 +361,53 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     assert_eq!(lines.len(), 3, "{stdout}");
     assert_eq!(lines[1], lines[2]);
 }
+
+#[test]
+fn room_before_a_loop_fails_before_the_first_turn() {
+    // The report on the ownership says that `reserve` belongs before such a loop. It then
+    // also fails there: none of the output of the loop is written, and no memory is asked
+    // for when the loop has no turn.
+    let program = |room: &str, count: &str| {
+        format!(
+            "module main;
+import std.io;
+import std.vec;
+
+fn fill(n: Int) -> Vec[Int] effects {{ io }} capabilities {{ io }} {{
+    let mut v: Vec[Int] = [];
+    {room}
+    for i in 0..n {{
+        if i % 4 == 0 {{ print_int(i); }}
+        v = vec.push(v, i);
+    }}
+    v
+}}
+
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    let v = fill({count});
+    print_int(100 + v.len());
+    0
+}}
+"
+        )
+    };
+    let dir = tempdir().expect("tempdir");
+    let ends = |room: &str, count: &str, number: &str| {
+        let file = dir.path().join("main.aic");
+        std::fs::write(&file, program(room, count)).expect("write source");
+        let binary = build(&file, &[], &[("AIC_CHECK_LEAKS", "1")]);
+        let output = run(&binary, &[("AIC_TEST_FAIL_ALLOCATION", number)]);
+        let text = String::from_utf8_lossy(&output.stdout).replace('\n', " ");
+        (output.status.code(), text)
+    };
+    let room = "v = vec.reserve(v, n);";
+    let failed = Some(OUT_OF_MEMORY);
+    let text = |text: &str| text.to_string();
+    // The first allocation belongs to the runtime.
+    assert_eq!(ends("", "9", "3"), (failed, text("0 4 ")));
+    assert_eq!(ends(room, "9", "2"), (failed, text("")));
+    assert_eq!(ends(room, "9", "3"), (Some(0), text("0 4 8 109 ")));
+    for count in ["0", "-5"] {
+        assert_eq!(ends(room, count, "2"), (Some(0), text("100 ")));
+    }
+}

@@ -50,6 +50,7 @@ pub mod json_text;
 pub mod language;
 pub mod last_use;
 pub mod lexer;
+pub mod list_room;
 mod loop_clauses;
 pub mod lsp;
 mod lsp_names;

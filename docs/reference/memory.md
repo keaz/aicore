@@ -1055,6 +1055,8 @@ Runtime behavior contract:
 - Growth factor remains 2x when capacity must grow.
 - A removal can reduce the capacity of a large vector (see [Value semantics of collections](#value-semantics-of-collections)).
 
+To find the loops where `reserve` helps, use `aic check --report-ownership=full`. It names each loop that fills a list, with the number of elements and the statement for the place before the loop, or [the reason why there is none](../agent-tooling/ownership-report.md#lists-that-a-loop-fills).
+
 AI-friendly pattern:
 
 ```aic

@@ -796,3 +796,55 @@ fn main() -> Int {
     }
     assert!(more.is_balanced(), "{:#}", more.report);
 }
+
+/// The place for the advice of the ownership report in the program below.
+const PLACE: &str = "/*the place*/";
+
+#[test]
+fn the_advice_for_a_loop_that_fills_a_list_saves_every_growth() {
+    // The sum also shows that the elements are the same.
+    let plain = format!(
+        "fn numbers(n: Int) -> Vec[Int] {{
+    let mut all: Vec[Int] = [];
+    {PLACE}
+    for i in 0..n {{ all = vec.push(all, i * 3); }}
+    all
+}}
+fn main() -> Int {{
+    let all = numbers(4000000);
+    let mut sum = 0;
+    for x in all {{ sum += x; }}
+    print_int(sum);
+    print_int(all.len());
+    0
+}}"
+    );
+    let folder = tempdir().expect("a folder");
+    let program = write_program(folder.path(), &plain);
+    let report = Command::new(support::aic())
+        .args(["check", "--report-ownership", "--json", "--function"])
+        .args(["numbers"])
+        .arg(&program)
+        .output()
+        .expect("run aic");
+    let report: Value = serde_json::from_slice(&report.stdout).expect("a report in JSON");
+    let list = &report["programs"][0]["functions"][0]["lists"][0];
+    assert_eq!(list["count"], "exact", "{report:#}");
+    let advice = list["suggestion"].as_str().expect("a suggestion");
+    let before = count_with(&plain, &[], &[]);
+    let by_hand = plain.replace("= [];", "= vec.new_vec_with_capacity(n);");
+    let by_hand = count_with(&by_hand, &[], &[]);
+    let advised = count_with(&plain.replace(PLACE, advice), &[], &[]);
+    let growths = |it: &Counted| (it.blocks(), it.number("reallocate.count"));
+    // 4, 8, 16, ... 4,194,304 elements: a block for each size, or another size for one.
+    let (blocks, resized) = growths(&before);
+    assert_eq!(blocks + resized, 21);
+    assert_eq!(growths(&advised), (1, 0));
+    assert_eq!(growths(&by_hand), (1, 0));
+    for other in [&by_hand, &advised] {
+        assert_eq!(other.stdout(), before.stdout());
+        assert_eq!(other.number("copy.bytes"), 0);
+        assert!(other.is_balanced());
+    }
+    assert_eq!(before.stdout(), "23999994000000\n4000000\n");
+}

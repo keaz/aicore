@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "phase": "ownership",
   "ok": true,
   "complete": true,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "ownership_report.aic",
-      "digest": "3636112894a0fa1e65c52f84f6692abd0b16a01f99eefd8ec46d8870cb3d668e",
+      "digest": "4e4e819c60a07fa0096b1599923fb7a08a1b546ad397e5281ae355fff13bb28b",
       "functions": [
         {
           "key": "core.ownership_report::with_total",
@@ -57,7 +57,8 @@
           ],
           "shares": [
             {"value":"'names'","type":"Vec[String]","kept_by":{"kind":"call","name":"vec.push"},"reason":"read_again","in_loop":false,"at":{"line":37,"column":27},"later_use":{"line":38,"column":8},"site":"call:vec.push#1","hints":["move_later_use","build_new"]}
-          ]
+          ],
+          "lists": []
         }
       ]
     }

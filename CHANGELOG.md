@@ -11,6 +11,7 @@ This file has a section for each release. The newest is at the top. Each section
 - A debug build of a large program compiles only the parts that changed ([how](docs/llvm-backend.md#large-programs-in-parts)). In a stack trace of such a program, some names end with a checksum instead of a number.
 - A small program is about five times as fast without `--release`, because a debug build of it has `-O1` now. Stack traces still have a line for each call. Large programs, `--debug-info` and builds with a check such as `--asan` keep `-O0` ([levels](docs/llvm-backend.md#optimization-levels-perf-t1)). The report of `aic test` has `"opt_level": "debug"` when no option chose a level.
 - A program that writes a file line by line is about three times as fast, because writes to an open file wait in a buffer. `fs.file_flush` writes them at once ([rules](docs/io-filesystem.md#when-a-write-reaches-the-file)).
+- `aic check --report-ownership=full` names each loop that fills a list with `push`, says how many elements it adds, and gives the `vec.reserve` for the place before the loop ([guide](docs/agent-tooling/ownership-report.md#lists-that-a-loop-fills)).
 - `vec.sort` needs about half of the time and less memory. Equal elements keep their order, as before.
 - Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.
 - Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.

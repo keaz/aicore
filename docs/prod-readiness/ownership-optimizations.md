@@ -22,6 +22,7 @@ The candidates, the largest gain in usual programs first. "Now" is the compiler 
 | 12 | [Views of a part of a vector](#12-views-of-a-part) | 1,000 elements of 100,000 | 107 M | 105 M | M | **no**: nothing to gain |
 | 13 | [A cheaper way to another thread](#13-the-way-to-another-thread) | 100,000 texts, 200 times | 791 M | – | L | **no** |
 | 14 | [A later end of large values](#14-the-end-of-large-values) | 1,000,000 values | up to 38 ms | – | M | **no** |
+| 15 | [Room for a list before a loop](#15-room-for-a-list-before-a-loop) | lists of 5 to 2,000 numbers | – | 25 to 67 % fewer cycles | M | advice in the report: **yes, done** ([#596]); by the compiler itself: **no** |
 
 "Size" is the work in the compiler, as in the execution plan. No candidate costs a program anything that does not use it, except where the text says so.
 
@@ -68,7 +69,7 @@ These paths exist, so none of them is a candidate.
 | Direct access to the elements of a `Vec` and the bytes of a text | [#565], Wave 6 |
 | A value ends without recursion, however deep it is | `aic_rt_releases` in `src/codegen/runtime/part01.c` |
 
-Other issues own these: the size of an enum ([#568]), sort, JSON and the text of numbers ([#571]), and the room for a loop that fills a vector ([#596]).
+Other issues own these: the size of an enum ([#568]), sort, JSON and the text of numbers ([#571]), and the room for a loop that fills a vector ([#596], [candidate 15](#15-room-for-a-list-before-a-loop)).
 
 ## Where the Operations Are
 
@@ -203,6 +204,25 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 **Measured.** On the busy machine, the end of 1,000,000 texts takes 14 ms, of a map with 1,000,000 texts 14 ms, of a list with 1,000,000 boxes 38 ms, and of 1,000,000 numbers less than 1 ms. Making these values takes 8 to 144 ms.
 
 **No.** A program that cannot wait can send the value to a task that ends it. A runtime that ends values later would give up a promise of the language: a value ends when its last owner goes.
+
+### 15. Room for a list before a loop
+
+**Question.** `for i in 0..n { v = vec.push(v, x); }` adds `n` elements, and the compiler knows this. Should it reserve the room itself? ([#596])
+
+**Measured.** Median of 7 runs on macOS with `--release`, against the same loop without a `reserve`:
+
+| Elements | Cycles with `vec.reserve(v, n)` | Cycles with room for at most 16 KB |
+|---|---|---|
+| 0 | about 3 cycles more for each loop | about 3 cycles more for each loop |
+| 5, 10, 20, 100 | 54, 64, 67, 56 % less | 56, 61, 68, 56 % less |
+| 1,000 and 2,048 | 30 and 25 % less | 25 and 22 % less |
+| 100,000 and more | no clear difference | no clear difference |
+
+2,097,153 numbers need 17.3 instead of 34.5 MB with the whole `reserve`, and the same as before with the limit.
+
+**Now.** The report on the ownership finds these loops and gives [the statement to write](../agent-tooling/ownership-report.md#lists-that-a-loop-fills), or the reason why there is none.
+
+**No** for a compiler that does it itself. It could only reserve up to 16 KB, because `n` can come from outside, and only in a loop without effects. The report finds 4 such loops outside of `benchmarks/`: 3 in the 594 files of `examples/`, 1 in `tests/`, and none in `std` and in three larger projects outside of this repository. `benchmarks/` has 32. Most lists grow in a `while`, in a loop that can end early, or by a condition. That is too little for a change that every program carries, and which moves the place where a program without memory ends. Ask again when loops over a list (`for x in xs`) and `while` with a counter have a known number too.
 
 ## Values With a Second Owner, a Capture or a `drop` Method
 

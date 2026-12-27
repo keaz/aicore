@@ -17,6 +17,7 @@
           "file": "src/main.aic",
           "key": "shop.main::main",
           "line": 9,
+          "lists": [],
           "possible": [],
           "reasons": [
             {
@@ -78,6 +79,7 @@
           "file": "src/main.aic",
           "key": "shop.main::run",
           "line": 7,
+          "lists": [],
           "parameters": [
             {
               "mode": "borrows",
@@ -235,6 +237,7 @@
           "file": "src/main.aic",
           "key": "shop.main::size",
           "line": 5,
+          "lists": [],
           "possible": [],
           "reasons": [
             {
@@ -286,6 +289,6 @@
       "package": "shop"
     }
   ],
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "target": "native"
 }

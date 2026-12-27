@@ -243,9 +243,15 @@ pub fn for_each_child<'a>(expr: &'a ir::Expr, f: &mut dyn FnMut(Child<'a>)) {
 ///
 /// The step runs only while `cur < end`, so it never passes the counter
 /// type's maximum.
-pub struct RangeForLoop {
+pub struct RangeForLoop<'a> {
     /// The hidden name of the counter.
     pub counter: String,
+    /// The hidden name of the value after `..` or `..=`.
+    pub end: String,
+    pub is_inclusive: bool,
+    /// The body as the source has it.
+    pub body: &'a [ir::Stmt],
+    pub tail: Option<&'a ir::Expr>,
     /// `true` when the body never assigns the hidden counter, end or done
     /// binding, so the counter strictly grows toward the fixed end and the
     /// loop terminates.
@@ -253,7 +259,7 @@ pub struct RangeForLoop {
 }
 
 /// Recognizes the loop body of a desugared range `for` loop.
-pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
+pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop<'_>> {
     let ([ir::Stmt::Expr { expr: step, .. }], None) = (body.stmts.as_slice(), &body.tail) else {
         return None;
     };
@@ -317,7 +323,8 @@ pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
         }
         _ => return None,
     }
-    let mut hidden = BTreeSet::from([cur.clone(), end]);
+    let is_inclusive = done.is_some();
+    let mut hidden = BTreeSet::from([cur.clone(), end.clone()]);
     hidden.extend(done);
     let tail_assigns = then_block
         .tail
@@ -326,6 +333,10 @@ pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
     let terminates = !user_body.iter().any(|stmt| stmt_assigns_any(stmt, &hidden)) && !tail_assigns;
     Some(RangeForLoop {
         counter: cur,
+        end,
+        is_inclusive,
+        body: user_body,
+        tail: then_block.tail.as_deref(),
         terminates,
     })
 }
