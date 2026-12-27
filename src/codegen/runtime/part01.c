@@ -711,14 +711,53 @@ typedef enum {
     AIC_RT_OP_COUNT
 } AicRtOperation;
 
-static const struct {
-    const char* operation;
+/* What happened when a Vec needed another buffer to get more elements. All of it is a part
+ * of the operations above, so these counters never change those. A request has one of the
+ * outcomes FIRST, RESIZE, TRANSFER, SHARED and FAILED, and a TRANSFER has one reason. */
+#define AIC_RT_GROWTHS(X) \
+    X(REQUEST, "requests", "count") \
+    X(CAPACITY, "requests", "capacity") \
+    X(BYTES, "requests", "bytes") \
+    X(FIRST, "first_buffer", "count") \
+    X(RESIZE, "resize", "count") \
+    X(TRANSFER, "transfer", "count") \
+    X(TRANSFER_BYTES, "transfer", "copied_bytes") \
+    X(SMALL, "transfer_reasons", "small_buffer") \
+    X(SKIPPED, "transfer_reasons", "skipped_elements") \
+    X(BEHIND, "transfer_reasons", "elements_behind") \
+    X(GIVEN, "transfer_reasons", "crossed_threads") \
+    X(HELD, "transfer_reasons", "was_in_block") \
+    X(EMPTY, "transfer_reasons", "mostly_empty") \
+    X(SHARED, "shared_copy", "count") \
+    X(SHARED_BYTES, "shared_copy", "copied_bytes") \
+    X(FAILED_SIZE, "failed", "too_large") \
+    X(FAILED_MEMORY, "failed", "no_memory") \
+    X(SAME_ADDRESS, "allocator", "same_address") \
+    X(NEW_ADDRESS, "allocator", "new_address") \
+    X(ALLOCATOR_COPY, "allocator", "copied_bytes") /* no counter, see the report */
+
+typedef enum {
+#define AIC_RT_GROWTH_ID(id, group, field) AIC_RT_GROWTH_##id,
+    AIC_RT_GROWTHS(AIC_RT_GROWTH_ID)
+#undef AIC_RT_GROWTH_ID
+    AIC_RT_GROWTH_COUNT
+} AicRtGrowth;
+
+typedef struct {
+    const char* group; /* the operation */
     const char* field;
-} aic_rt_operation_names[AIC_RT_OP_COUNT] = {
-#define AIC_RT_OPERATION_NAME(id, operation, field) {operation, field},
-    AIC_RT_OPERATIONS(AIC_RT_OPERATION_NAME)
-#undef AIC_RT_OPERATION_NAME
+} AicRtCountName;
+
+#define AIC_RT_COUNT_NAME(id, group, field) {group, field},
+static const AicRtCountName aic_rt_operation_names[AIC_RT_OP_COUNT] = {
+    AIC_RT_OPERATIONS(AIC_RT_COUNT_NAME)
 };
+static const AicRtCountName aic_rt_growth_names[AIC_RT_GROWTH_COUNT] = {
+    AIC_RT_GROWTHS(AIC_RT_COUNT_NAME)
+};
+#undef AIC_RT_COUNT_NAME
+/* The report has the text "unknown" for this number. */
+#define AIC_RT_COUNT_UNKNOWN UINT64_MAX
 
 /* The compiler writes these: a JSON object that says what was built, and where
  * the report goes when the environment does not say it. */
@@ -742,6 +781,9 @@ typedef _Atomic uint64_t AicRtCounts[AIC_RT_COUNT_PARTS][AIC_RT_OP_COUNT];
 /* The counts of what belongs to no place, and those of each place. */
 static AicRtCounts aic_rt_counts_elsewhere;
 static AicRtCounts* aic_rt_counts_of_places;
+typedef _Atomic uint64_t AicRtGrowthCounts[AIC_RT_GROWTH_COUNT];
+static AicRtGrowthCounts aic_rt_growth_elsewhere;
+static AicRtGrowthCounts* aic_rt_growth_of_places;
 static size_t aic_rt_place_count; /* 0 without memory for their counts */
 /* The number of the place that runs: 1 is the first one, and 0 is none. */
 static _Thread_local int32_t aic_rt_place;
@@ -766,6 +808,28 @@ static _Atomic uint64_t* aic_rt_counts_now(void) {
 
 static void aic_rt_count(AicRtOperation operation, uint64_t n) {
     (void)atomic_fetch_add_explicit(&aic_rt_counts_now()[operation], n, memory_order_relaxed);
+}
+
+static void aic_rt_growth_add(AicRtGrowth growth, uint64_t n) {
+    _Atomic uint64_t* counts = aic_rt_place == 0 || aic_rt_place_count == 0
+        ? aic_rt_growth_elsewhere
+        : aic_rt_growth_of_places[aic_rt_place - 1];
+    (void)atomic_fetch_add_explicit(&counts[growth], n, memory_order_relaxed);
+}
+
+/* A request for a buffer of `bytes` bytes with `cap` slots got it. */
+static void aic_rt_growth_request(AicRtGrowth outcome, size_t cap, size_t bytes) {
+    aic_rt_growth_add(AIC_RT_GROWTH_REQUEST, 1);
+    aic_rt_growth_add(AIC_RT_GROWTH_CAPACITY, cap);
+    aic_rt_growth_add(AIC_RT_GROWTH_BYTES, bytes);
+    aic_rt_growth_add(outcome, 1);
+}
+
+/* `try_reserve` told the program that there is no room. The size can be too large for a
+ * sum, so the report does not have it. */
+static void aic_rt_growth_failed(AicRtGrowth reason) {
+    aic_rt_growth_add(AIC_RT_GROWTH_REQUEST, 1);
+    aic_rt_growth_add(reason, 1);
 }
 
 static void aic_rt_count_allocate(size_t bytes) {
@@ -835,7 +899,7 @@ static int aic_rt_count_write_overflows(FILE* out, AicRtCountValues counts) {
                     "%s\"%s.%s.%s\"",
                     separator,
                     aic_rt_count_parts[part],
-                    aic_rt_operation_names[i].operation,
+                    aic_rt_operation_names[i].group,
                     aic_rt_operation_names[i].field
                 );
                 separator = ", ";
@@ -845,36 +909,66 @@ static int aic_rt_count_write_overflows(FILE* out, AicRtCountValues counts) {
     return separator[0] != '\0';
 }
 
-/* Writes the counts of one part. Those of the whole run have a line for each
- * operation. Those of a place have only the operations that happened. */
-static void aic_rt_count_write_part(FILE* out, const uint64_t* counts, int is_whole_run) {
+/* Writes the counts of one part, which have these names. Those of the whole run have a line
+ * for each operation. Those of a place have only the operations that happened. */
+static void aic_rt_count_write_part(
+    FILE* out,
+    const AicRtCountName* names,
+    int names_len,
+    const uint64_t* counts,
+    int is_whole_run
+) {
     const char* before = is_whole_run ? "{\n    " : "{";
-    for (int next = 0; next < AIC_RT_OP_COUNT;) {
-        const char* operation = aic_rt_operation_names[next].operation;
+    for (int next = 0; next < names_len;) {
+        const char* group = names[next].group;
         int first = next;
         uint64_t is_shown = (uint64_t)is_whole_run;
-        while (next < AIC_RT_OP_COUNT &&
-               strcmp(aic_rt_operation_names[next].operation, operation) == 0) {
+        while (next < names_len && strcmp(names[next].group, group) == 0) {
             is_shown |= counts[next];
             ++next;
         }
         if (is_shown == 0) {
             continue;
         }
-        fprintf(out, "%s\"%s\": ", before, operation);
+        fprintf(out, "%s\"%s\": ", before, group);
         for (int i = first; i < next; ++i) {
-            fprintf(
-                out,
-                "%s\"%s\": %" PRIu64,
-                i == first ? "{" : ", ",
-                aic_rt_operation_names[i].field,
-                counts[i] > INT64_MAX ? (uint64_t)INT64_MAX : counts[i]
-            );
+            fprintf(out, "%s\"%s\": ", i == first ? "{" : ", ", names[i].field);
+            if (counts[i] == AIC_RT_COUNT_UNKNOWN) {
+                fputs("\"unknown\"", out);
+            } else {
+                fprintf(
+                    out,
+                    "%" PRIu64,
+                    counts[i] > INT64_MAX ? (uint64_t)INT64_MAX : counts[i]
+                );
+            }
         }
         fputc('}', out);
         before = is_whole_run ? ",\n    " : ", ";
     }
     fputs(is_whole_run ? "\n  }" : before[0] == '{' ? "{}" : "}", out);
+}
+
+typedef uint64_t AicRtGrowthValues[AIC_RT_GROWTH_COUNT];
+
+/* As aic_rt_count_add_to. */
+static int aic_rt_growth_add_to(AicRtGrowthValues sum, AicRtGrowthCounts counts) {
+    uint64_t any = 0;
+    for (int i = 0; i < AIC_RT_GROWTH_COUNT; ++i) {
+        uint64_t value = atomic_load(&counts[i]);
+        sum[i] += value;
+        any |= value;
+    }
+    return any != 0;
+}
+
+/* The allocator does not tell what it copies. A buffer that kept its address did not move.
+ * For another address it can have copied the bytes, or given the same pages new addresses. */
+static void aic_rt_growth_write(FILE* out, AicRtGrowthValues growth, int is_whole_run) {
+    growth[AIC_RT_GROWTH_ALLOCATOR_COPY] =
+        growth[AIC_RT_GROWTH_NEW_ADDRESS] == 0 ? 0 : AIC_RT_COUNT_UNKNOWN;
+    fputs("\"vector_growth\": ", out);
+    aic_rt_count_write_part(out, aic_rt_growth_names, AIC_RT_GROWTH_COUNT, growth, is_whole_run);
 }
 
 static void aic_rt_count_write_parts(FILE* out, AicRtCountValues counts, int is_whole_run) {
@@ -885,7 +979,9 @@ static void aic_rt_count_write_parts(FILE* out, AicRtCountValues counts, int is_
             part == 0 ? "" : is_whole_run ? ",\n  " : ", ",
             aic_rt_count_parts[part]
         );
-        aic_rt_count_write_part(out, counts[part], is_whole_run);
+        aic_rt_count_write_part(
+            out, aic_rt_operation_names, AIC_RT_OP_COUNT, counts[part], is_whole_run
+        );
     }
 }
 
@@ -894,14 +990,25 @@ static void aic_rt_count_write_places(FILE* out) {
     (void)aic_rt_count_add_to(elsewhere, aic_rt_counts_elsewhere);
     fputs("  \"unattributed\": {", out);
     aic_rt_count_write_parts(out, elsewhere, 0);
+    AicRtGrowthValues growth_elsewhere = {0};
+    if (aic_rt_growth_add_to(growth_elsewhere, aic_rt_growth_elsewhere)) {
+        fputs(", ", out);
+        aic_rt_growth_write(out, growth_elsewhere, 0);
+    }
     fputs("},\n  \"places\": [", out);
     const char* before = "\n";
     const char* place = aic_count_places;
     for (size_t i = 0; i < aic_rt_place_count; ++i) {
         AicRtCountValues counts = {{0}};
-        if (aic_rt_count_add_to(counts, aic_rt_counts_of_places[i])) {
+        AicRtGrowthValues growth = {0};
+        int has_growth = aic_rt_growth_add_to(growth, aic_rt_growth_of_places[i]);
+        if (aic_rt_count_add_to(counts, aic_rt_counts_of_places[i]) || has_growth) {
             fprintf(out, "%s    {\"place\": %s, ", before, place);
             aic_rt_count_write_parts(out, counts, 0);
+            if (has_growth) {
+                fputs(", ", out);
+                aic_rt_growth_write(out, growth, 0);
+            }
             fputc('}', out);
             before = ",\n";
         }
@@ -916,15 +1023,18 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
     rewind(out);
     int status = ftruncate(fileno(out), 0);
     AicRtCountValues counts = {{0}};
+    AicRtGrowthValues growth = {0};
     if (has_counts) {
         (void)aic_rt_count_add_to(counts, aic_rt_counts_elsewhere);
+        (void)aic_rt_growth_add_to(growth, aic_rt_growth_elsewhere);
         for (size_t i = 0; i < aic_rt_place_count; ++i) {
             (void)aic_rt_count_add_to(counts, aic_rt_counts_of_places[i]);
+            (void)aic_rt_growth_add_to(growth, aic_rt_growth_of_places[i]);
         }
     }
     fprintf(
         out,
-        "{\n  \"kind\": \"aicore_memory_counts\",\n  \"schema_version\": \"1.1\",\n"
+        "{\n  \"kind\": \"aicore_memory_counts\",\n  \"schema_version\": \"1.2\",\n"
         "  \"build\": %s,\n  \"overflowed\": [",
         aic_count_build
     );
@@ -940,12 +1050,14 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
     fputs(has_overflow ? "\"overflow\"],\n  " : "],\n  ", out);
     if (has_counts) {
         aic_rt_count_write_parts(out, counts, 1);
+        fputs(",\n  ", out);
+        aic_rt_growth_write(out, growth, 1);
         fputs(",\n", out);
         aic_rt_count_write_places(out);
     } else {
         fputs(
             "\"counts\": null,\n  \"counts_while_unwinding\": null,\n"
-            "  \"unattributed\": null,\n  \"places\": null",
+            "  \"vector_growth\": null,\n  \"unattributed\": null,\n  \"places\": null",
             out
         );
     }
@@ -1006,7 +1118,9 @@ __attribute__((constructor)) static void aic_rt_count_start(void) {
         ++places;
     }
     aic_rt_counts_of_places = (AicRtCounts*)calloc(places, sizeof(AicRtCounts));
-    aic_rt_place_count = aic_rt_counts_of_places == NULL ? 0 : places;
+    aic_rt_growth_of_places = (AicRtGrowthCounts*)calloc(places, sizeof(AicRtGrowthCounts));
+    aic_rt_place_count =
+        aic_rt_counts_of_places == NULL || aic_rt_growth_of_places == NULL ? 0 : places;
     aic_rt_count_report("interrupted", 0);
     (void)atexit(aic_rt_count_end);
 }
@@ -1023,6 +1137,7 @@ static void aic_rt_copy_value(void* out, const void* value, size_t size) {
 #define aic_rt_count_bookkeeping(bytes) ((void)0)
 #define aic_rt_count_copy(bytes) ((void)0)
 #define aic_rt_count_as_reallocate(bytes, releases) ((void)0)
+#define aic_rt_growth_failed(reason) ((void)0)
 #endif
 
 /* The allocator of the C library. The runtime uses it for its own lists and
@@ -4925,6 +5040,9 @@ typedef struct {
     size_t cap;    /* slots from `ptr` to the end of the buffer */
     size_t offset; /* slots from `base` to `ptr` */
     size_t elem;
+#ifdef AIC_RT_COUNT_MEMORY
+    int gets_elements; /* another buffer is for more elements, see aic_rt_growth_moves */
+#endif
 } AicVecParts;
 
 static int64_t aic_rt_vec_pack_cap(size_t cap, size_t offset) {
@@ -5166,6 +5284,64 @@ static unsigned char* aic_rt_vec_copy_buffer(
 #define AIC_RT_VEC_RESIZE_BYTES (16 * 1024)
 #endif
 
+#ifdef AIC_RT_COUNT_MEMORY
+/* The program adds elements to the value, or asks for room for them. Another buffer from
+ * here on is a growth. A write to an element and a removal can need one too, and do not
+ * say this. */
+static void aic_rt_growth_starts(AicVecParts* value) {
+    value->gets_elements = 1;
+}
+
+/* Why aic_rt_vec_can_resize says no to a value with the only reference and with elements to
+ * move. The order is the one of its conditions, and the first reason counts. */
+static AicRtGrowth aic_rt_growth_reason(const AicVecParts* value) {
+    const AicRtBlock* block = aic_rt_block_of(value->base);
+    if (value->cap * value->elem < AIC_RT_VEC_RESIZE_BYTES) {
+        return AIC_RT_GROWTH_SMALL;
+    }
+    if (value->offset != 0) {
+        return AIC_RT_GROWTH_SKIPPED;
+    }
+    if (aic_rt_vec_committed(block) != (int64_t)value->len) {
+        return AIC_RT_GROWTH_BEHIND;
+    }
+    if ((block->meta.committed & AIC_RT_VEC_GIVEN) != 0) {
+        return AIC_RT_GROWTH_GIVEN;
+    }
+    return (block->meta.committed & AIC_RT_VEC_HELD) != 0 ? AIC_RT_GROWTH_HELD
+                                                          : AIC_RT_GROWTH_EMPTY;
+}
+
+/* The value, which is as before, gets a new buffer with `cap` slots. */
+static void aic_rt_growth_moves(const AicVecParts* value, size_t cap, int unique) {
+    if (!value->gets_elements) {
+        return;
+    }
+    size_t used = value->len * value->elem;
+    if (value->base == NULL) {
+        aic_rt_growth_request(AIC_RT_GROWTH_FIRST, cap, cap * value->elem);
+    } else if (unique) {
+        aic_rt_growth_request(AIC_RT_GROWTH_TRANSFER, cap, cap * value->elem);
+        aic_rt_growth_add(AIC_RT_GROWTH_TRANSFER_BYTES, used);
+        aic_rt_growth_add(aic_rt_growth_reason(value), 1);
+    } else {
+        aic_rt_growth_request(AIC_RT_GROWTH_SHARED, cap, cap * value->elem);
+        aic_rt_growth_add(AIC_RT_GROWTH_SHARED_BYTES, used);
+    }
+}
+
+/* The allocator gave the buffer room for `cap` slots. */
+static void aic_rt_growth_resized(const AicVecParts* value, size_t cap, int has_same_address) {
+    aic_rt_growth_request(AIC_RT_GROWTH_RESIZE, cap, cap * value->elem);
+    aic_rt_growth_add(
+        has_same_address ? AIC_RT_GROWTH_SAME_ADDRESS : AIC_RT_GROWTH_NEW_ADDRESS, 1
+    );
+}
+#else
+#define aic_rt_growth_starts(value) ((void)0)
+#define aic_rt_growth_moves(value, cap, unique) ((void)0)
+#endif
+
 /* Whether `realloc` can give the buffer room for `cap` elements. The caller holds the
  * only reference.
  *
@@ -5194,6 +5370,9 @@ static int aic_rt_vec_try_resize(AicVecParts* value, size_t cap) {
     *aic_rt_block_of(out) = *aic_rt_block_of(value->base);
     free(value->base);
 #else
+#ifdef AIC_RT_COUNT_MEMORY
+    uintptr_t before = (uintptr_t)aic_rt_block_of(value->base);
+#endif
     AicRtBlock* block = (AicRtBlock*)aic_rt_sys_try_realloc(
         aic_rt_block_of(value->base),
         AIC_RT_BLOCK_HEADER + bytes
@@ -5202,6 +5381,9 @@ static int aic_rt_vec_try_resize(AicVecParts* value, size_t cap) {
         return 0;
     }
     unsigned char* out = (unsigned char*)(block + 1);
+#ifdef AIC_RT_COUNT_MEMORY
+    aic_rt_growth_resized(value, cap, (uintptr_t)block == before);
+#endif
     aic_rt_count(AIC_RT_OP_REALLOCATE, 1);
     aic_rt_count(AIC_RT_OP_REALLOCATE_BYTES, bytes);
     aic_rt_count(AIC_RT_OP_FREE, 1);
@@ -5224,6 +5406,7 @@ static void aic_rt_vec_move_into(
     const AicRtElemOps* ops
 ) {
     unsigned char* before = value->base;
+    aic_rt_growth_moves(value, cap, unique);
     aic_rt_vec_fill_buffer(out, value->ptr, value->len, value->elem, unique ? NULL : ops);
     if (unique) {
         aic_rt_count_as_reallocate(cap * value->elem, 1);
@@ -5337,6 +5520,8 @@ static void aic_rt_vec_extend(
     }
     size_t next_cap =
         aic_rt_vec_grown_capacity(value->cap > value->len ? value->cap : value->len, need);
+    aic_rt_growth_starts(value);
+    aic_rt_growth_moves(value, next_cap, 0);
     unsigned char* out =
         aic_rt_vec_copy_buffer(value->ptr, value->len, next_cap, value->elem, ops);
     aic_rt_block_of(out)->meta.committed = (int64_t)need;
@@ -5371,6 +5556,7 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
     if (base != NULL && aic_rt_own(base)) {
         size_t min_cap =
             need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
+        aic_rt_growth_starts(value);
         aic_rt_vec_take(value, min_cap, ops);
         aic_rt_vec_set_committed(aic_rt_block_of(value->base), (int64_t)(value->offset + need));
         return;
@@ -5888,6 +6074,7 @@ void aic_rt_vec_insert(
         return;
     }
     size_t min_cap = need <= value.cap ? value.cap : aic_rt_vec_grown_capacity(value.cap, need);
+    aic_rt_growth_starts(&value);
     aic_rt_vec_take(&value, min_cap, ops);
     unsigned char* slot = value.ptr + (idx * value.elem);
     memmove(slot + value.elem, slot, (value.len - idx) * value.elem);
@@ -6066,6 +6253,7 @@ void aic_rt_vec_reserve(
     size_t need = value.len + (size_t)additional;
     if (need > value.cap) {
         AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+        aic_rt_growth_starts(&value);
         aic_rt_vec_take(&value, aic_rt_vec_grown_capacity(value.cap, need), ops);
     }
 }
@@ -6090,8 +6278,10 @@ int64_t aic_rt_vec_try_reserve(
         return 0;
     }
     if (!aic_rt_vec_capacity_exists(need, value.elem)) {
+        aic_rt_growth_failed(AIC_RT_GROWTH_FAILED_SIZE);
         return 1;
     }
+    aic_rt_growth_starts(&value);
     size_t cap = aic_rt_vec_grown_capacity(value.cap, need);
     int unique = value.base != NULL && aic_rt_own(value.base);
     if (unique && aic_rt_vec_can_resize(&value, cap)) {
@@ -6099,7 +6289,11 @@ int64_t aic_rt_vec_try_reserve(
         if (aic_rt_vec_capacity_exists(cap, value.elem) && aic_rt_vec_try_resize(&value, cap)) {
             return 0;
         }
-        return cap != need && aic_rt_vec_try_resize(&value, need) ? 0 : 2;
+        if (cap != need && aic_rt_vec_try_resize(&value, need)) {
+            return 0;
+        }
+        aic_rt_growth_failed(AIC_RT_GROWTH_FAILED_MEMORY);
+        return 2;
     }
     unsigned char* out = NULL;
     if (aic_rt_vec_capacity_exists(cap, value.elem)) {
@@ -6110,6 +6304,7 @@ int64_t aic_rt_vec_try_reserve(
         out = (unsigned char*)aic_rt_try_malloc(cap * value.elem);
     }
     if (out == NULL) {
+        aic_rt_growth_failed(AIC_RT_GROWTH_FAILED_MEMORY);
         return 2;
     }
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);

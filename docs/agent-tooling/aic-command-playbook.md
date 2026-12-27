@@ -42,7 +42,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 | Safe to hand over a change | `aic review --base <commit> --json` | `verdict` is `pass` | `incomplete`: read `unknown` first. `findings`: repair each one with `proved`, and decide about those with `review` ([steps](commands/aic-review.md#steps-for-an-agent)) |
 | Build artifact production | `aic build <entry> ...` | Exit `0`, artifact emitted | Re-run `aic check --json`; fix frontend/backend diagnostics |
 | Runtime confirmation | `aic run <entry> ...` | Exit `0` | Use sandbox/profile flags + `aic check --json` for root cause |
-| Memory cost of a change | `aic run --count-memory --count-memory-output <file> <entry>` before and after | `complete: true` in both reports, and the same `build` options | Compare `counts`: a `detach` or a `copy` that is new needs a look with `aic check --report-shares`. The counts are exact, so one run is enough |
+| Memory cost of a change | `aic run --count-memory --count-memory-output <file> <entry>` before and after | `complete: true` in both reports, and the same `build` options | Compare `counts`: a `detach` or a `copy` that is new needs a look with `aic check --report-shares`, and `vector_growth` says [why a vector got another buffer](../reference/memory-counts.md#why-a-vector-got-another-buffer). The counts are exact, so one run is enough |
 | Editor-assisted refactor loop | `aic lsp` | JSON-RPC initialize + diagnostics stream | Fall back to one-shot `check/fmt` commands |
 
 ## Machine-output expectations
@@ -65,7 +65,7 @@ These are the command outputs automation should parse directly:
 | `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
 | `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`; with `--protocol 1.1` also `sections`, `revision`, `skipped_files`; with `--ownership` also `ownership`) |
 | `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`, which names each part of a clause without a test); failures report original spec-file spans and remediation hints on stderr |
-| `aic run --count-memory` | A file with `counts` and `counts_while_unwinding` of the run ([schema](schemas/memory-counts.schema.json), [meaning](../reference/memory-counts.md)). The output of the program stays as it is |
+| `aic run --count-memory` | A file with `counts`, `counts_while_unwinding` and `vector_growth` of the run ([schema](schemas/memory-counts.schema.json), [meaning](../reference/memory-counts.md)). The output of the program stays as it is |
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |
 | `aic checkpoint --json` | Checkpoint JSON (`checkpoint`, `checkpoints[]`, `summary`, `files[]`, `restored_paths[]`) |
 | `aic session --json` | Session JSON (`session`, `sessions[]`, `locks[]`, `operations[]`, `conflicts[]`, `diagnostics[]`) |

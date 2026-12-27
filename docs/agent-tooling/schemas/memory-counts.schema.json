@@ -14,12 +14,13 @@
     "overflowed",
     "counts",
     "counts_while_unwinding",
+    "vector_growth",
     "unattributed",
     "places"
   ],
   "properties": {
     "kind": { "const": "aicore_memory_counts" },
-    "schema_version": { "const": "1.1" },
+    "schema_version": { "const": "1.2" },
     "build": { "$ref": "#/definitions/build" },
     "complete": {
       "description": "Whether the counts have every operation of the run, each with its exact number.",
@@ -48,6 +49,25 @@
       "description": "The operations while a panic leaves functions, with the `drop` methods that it runs.",
       "$ref": "#/definitions/counts_or_null"
     },
+    "vector_growth": {
+      "description": "Why each `Vec` that needed room got a new buffer, for the whole run and with what a panic runs. The same work is in `counts`, so do not add the two.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "allOf": [{ "$ref": "#/definitions/vector_growth" }],
+          "required": [
+            "requests",
+            "first_buffer",
+            "resize",
+            "transfer",
+            "transfer_reasons",
+            "shared_copy",
+            "failed",
+            "allocator"
+          ]
+        }
+      ]
+    },
     "unattributed": {
       "description": "The operations that belong to no place in the source: those of the runtime and of threads that it starts for itself.",
       "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/counts_of_place" }]
@@ -65,7 +85,8 @@
             "properties": {
               "place": { "$ref": "#/definitions/place" },
               "counts": { "$ref": "#/definitions/used_counts" },
-              "counts_while_unwinding": { "$ref": "#/definitions/used_counts" }
+              "counts_while_unwinding": { "$ref": "#/definitions/used_counts" },
+              "vector_growth": { "$ref": "#/definitions/vector_growth" }
             }
           }
         }
@@ -77,6 +98,7 @@
     "properties": {
       "counts": { "type": "null" },
       "counts_while_unwinding": { "type": "null" },
+      "vector_growth": { "type": "null" },
       "unattributed": { "type": "null" },
       "places": { "type": "null" }
     }
@@ -85,6 +107,7 @@
     "properties": {
       "counts": { "type": "object" },
       "counts_while_unwinding": { "type": "object" },
+      "vector_growth": { "type": "object" },
       "unattributed": { "type": "object" },
       "places": { "type": "array" }
     }
@@ -157,7 +180,8 @@
       "required": ["counts", "counts_while_unwinding"],
       "properties": {
         "counts": { "$ref": "#/definitions/used_counts" },
-        "counts_while_unwinding": { "$ref": "#/definitions/used_counts" }
+        "counts_while_unwinding": { "$ref": "#/definitions/used_counts" },
+        "vector_growth": { "$ref": "#/definitions/vector_growth" }
       }
     },
     "counts_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/counts" }] },
@@ -191,6 +215,94 @@
         "bookkeeping",
         "static_data"
       ]
+    },
+    "copies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "copied_bytes"],
+      "properties": {
+        "count": { "$ref": "#/definitions/number" },
+        "copied_bytes": { "$ref": "#/definitions/number" }
+      }
+    },
+    "vector_growth": {
+      "description": "A place has only the groups that happened there. `requests.count` is the sum of the counts of `first_buffer`, `resize`, `transfer`, `shared_copy` and both numbers of `failed`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "description": "`capacity` and `bytes` are the size of the buffers that the requests got: all of the new buffer, not only what is added.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "capacity", "bytes"],
+          "properties": {
+            "count": { "$ref": "#/definitions/number" },
+            "capacity": { "$ref": "#/definitions/number" },
+            "bytes": { "$ref": "#/definitions/number" }
+          }
+        },
+        "first_buffer": {
+          "description": "The vector had no buffer. `allocate` has it too.",
+          "allOf": [{ "$ref": "#/definitions/count" }]
+        },
+        "resize": {
+          "description": "The allocator gave the buffer another size. `reallocate` has it too.",
+          "allOf": [{ "$ref": "#/definitions/count" }]
+        },
+        "transfer": {
+          "description": "The runtime moved the elements to a new buffer. `reallocate` has it too, but no `copy` has the bytes.",
+          "allOf": [{ "$ref": "#/definitions/copies" }]
+        },
+        "transfer_reasons": {
+          "description": "Why it was a `transfer` and no `resize`, one reason for each.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "small_buffer",
+            "skipped_elements",
+            "elements_behind",
+            "crossed_threads",
+            "was_in_block",
+            "mostly_empty"
+          ],
+          "properties": {
+            "small_buffer": { "$ref": "#/definitions/number" },
+            "skipped_elements": { "$ref": "#/definitions/number" },
+            "elements_behind": { "$ref": "#/definitions/number" },
+            "crossed_threads": { "$ref": "#/definitions/number" },
+            "was_in_block": { "$ref": "#/definitions/number" },
+            "mostly_empty": { "$ref": "#/definitions/number" }
+          }
+        },
+        "shared_copy": {
+          "description": "Another owner keeps the old buffer. `allocate`, `copy` and mostly `detach` have it too.",
+          "allOf": [{ "$ref": "#/definitions/copies" }]
+        },
+        "failed": {
+          "description": "`vec.try_reserve` returned an error.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["too_large", "no_memory"],
+          "properties": {
+            "too_large": { "$ref": "#/definitions/number" },
+            "no_memory": { "$ref": "#/definitions/number" }
+          }
+        },
+        "allocator": {
+          "description": "What each `resize` looked like from outside. It can differ in each run and on each machine, so no check for equal numbers may have it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["same_address", "new_address", "copied_bytes"],
+          "properties": {
+            "same_address": { "$ref": "#/definitions/number" },
+            "new_address": { "$ref": "#/definitions/number" },
+            "copied_bytes": {
+              "description": "0 when every buffer kept its address. Else the allocator does not tell it.",
+              "enum": [0, "unknown"]
+            }
+          }
+        }
+      }
     },
     "used_counts": {
       "description": "Without the operations that did not happen.",

@@ -1,0 +1,1 @@
+- `aic run --count-memory` says why a `Vec` that grew got another buffer: whether the allocator gave it a new size, the runtime moved the elements or another owner made a copy necessary, with the reason and the copied bytes for each place ([how to read it](../docs/reference/memory-counts.md#why-a-vector-got-another-buffer)).

@@ -97,8 +97,8 @@ fn numbers(counts: &Value) -> BTreeMap<String, u64> {
 
 /// The places, with what belongs to none, have all of the counts.
 fn check_sums(report: &Value) {
+    let places = report["places"].as_array().expect("places");
     for part in ["counts", "counts_while_unwinding"] {
-        let places = report["places"].as_array().expect("places");
         let counts = places.iter().chain([&report["unattributed"]]);
         let mut sums = BTreeMap::new();
         for (name, number) in counts.flat_map(|place| numbers(&place[part])) {
@@ -106,6 +106,54 @@ fn check_sums(report: &Value) {
         }
         assert_eq!(sums, numbers(&report[part]), "{part}\n{report:#}");
     }
+    let all = growth_numbers(&report["vector_growth"]);
+    let mut sums = BTreeMap::new();
+    let growths = places.iter().chain([&report["unattributed"]]);
+    for growth in growths.filter_map(|place| place.get("vector_growth")) {
+        for (name, number) in growth_numbers(growth) {
+            *sums.entry(name).or_default() += number;
+        }
+    }
+    assert_eq!(sums, all, "{report:#}");
+    // Each request has one outcome, and each transfer has one reason.
+    let number = |name: &str| all.get(name).copied().unwrap_or_default();
+    let group = |group: &str| {
+        let of_group = |name: &str| name.split('.').next() == Some(group);
+        let numbers = all.iter().filter(|(name, _)| of_group(name));
+        numbers.map(|(_, number)| number).sum::<u64>()
+    };
+    let resized = number("resize.count");
+    let moved = number("transfer.count");
+    let new = number("first_buffer.count") + number("shared_copy.count");
+    let ended = new + resized + moved + group("failed");
+    assert_eq!(number("requests.count"), ended, "{report:#}");
+    assert_eq!(group("transfer_reasons"), moved, "{report:#}");
+    assert_eq!(group("allocator"), resized, "{report:#}");
+    // The counts have the same work, so nobody has to add the two.
+    let counts = |name: &str| {
+        let parts = ["counts", "counts_while_unwinding"].map(|part| numbers(&report[part]));
+        let of_part = |part: &BTreeMap<String, u64>| part.get(name).copied().unwrap_or_default();
+        parts.iter().map(of_part).sum::<u64>()
+    };
+    assert!(counts("reallocate.count") >= resized + moved, "{report:#}");
+    assert!(counts("allocate.count") >= new, "{report:#}");
+    assert!(counts("copy.bytes") >= number("shared_copy.copied_bytes"));
+}
+
+/// The numbers of `vector_growth` that are not 0. The copy of the allocator is no number:
+/// it is unknown as soon as a buffer has another address.
+fn growth_numbers(growth: &Value) -> BTreeMap<String, u64> {
+    let mut growth = growth.clone();
+    if let Some(allocator) = growth.get_mut("allocator") {
+        let allocator = allocator.as_object_mut().expect("fields");
+        let copied = allocator.remove("copied_bytes").expect("copied_bytes");
+        let expected = match allocator["new_address"] == 0 {
+            true => json!(0),
+            false => json!("unknown"),
+        };
+        assert_eq!(copied, expected);
+    }
+    numbers(&growth)
 }
 
 fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Counted {
@@ -363,6 +411,305 @@ fn texts_and_growing_vectors_count_their_bytes() {
         "allocate.bytes=8 allocate.count=1 check_unique.count=5011 check_unique.unique=5011 \
          free.count=13 reallocate.bytes=131040 reallocate.count=12 release.last=1 \
          release.local=1",
+    );
+}
+
+/// What `vector_growth` says about `body`, without the part that depends on the allocator.
+/// It is the same with and without the optimizer, and in a second run.
+fn growth_of(body: &str) -> String {
+    let [first, second, optimized] = [&[][..], &[], &["--release"]].map(|options| {
+        let counted = count_with(body, options, &[]);
+        let status = counted.output.status.code();
+        assert_eq!(status, Some(0), "{}{body}", counted.stderr());
+        assert!(counted.is_balanced());
+        let mut growth = growth_numbers(&counted.report["vector_growth"]);
+        growth.retain(|name, _| !name.starts_with("allocator."));
+        let growth = growth
+            .iter()
+            .map(|(name, number)| format!("{name}={number}"));
+        growth.collect::<Vec<_>>().join(" ")
+    });
+    assert_eq!(first, second, "{body}");
+    assert_eq!(first, optimized, "{body}");
+    first
+}
+
+#[test]
+fn a_growing_vector_says_how_it_got_its_room() {
+    // Room for 4, 8, and so on to 8192. The buffers with 2048 and 4096 numbers have 16 KB
+    // and more, so the allocator gives them another size. The runtime moves the smaller ones.
+    let growing = "fn main() -> Int {
+        let mut v = vec.vec_of(0);
+        for i in 1..5000 { v = v.push(i); };
+        v.len() - 5000
+    }";
+    assert_eq!(
+        growth_of(growing),
+        "requests.bytes=131040 requests.capacity=16380 requests.count=12 resize.count=2 \
+         transfer.copied_bytes=16360 transfer.count=10 transfer_reasons.small_buffer=10"
+    );
+    // With the room from the start there is no growth.
+    let reserved = "fn main() -> Int {
+        let mut v = vec.new_vec_with_capacity(5000);
+        for i in 0..5000 { v = v.push(i); };
+        v.len() - 5000
+    }";
+    assert_eq!(growth_of(reserved), "");
+    // `reserve` asks once. The empty vector has no buffer that anything could move from.
+    let asked = "fn main() -> Int {
+        let start: Vec[Int] = vec.new_vec();
+        let mut v = start.reserve(5000);
+        for i in 0..5000 { v = v.push(i); };
+        v.len() - 5000
+    }";
+    assert_eq!(
+        growth_of(asked),
+        "first_buffer.count=1 requests.bytes=65536 requests.capacity=8192 requests.count=1"
+    );
+    // `insert` and `append` need room too.
+    let inserted = "fn main() -> Int {
+        let v = [1, 2, 3, 4].insert(0, 0).append([5, 6, 7, 8]);
+        v.len() - 9
+    }";
+    assert_eq!(
+        growth_of(inserted),
+        "requests.bytes=192 requests.capacity=24 requests.count=2 transfer.copied_bytes=72 \
+         transfer.count=2 transfer_reasons.small_buffer=2"
+    );
+}
+
+#[test]
+fn a_shared_vector_that_grows_is_a_shared_copy() {
+    // The size does not matter: `before` keeps the old buffer, so it cannot change.
+    let full = "fn main() -> Int {
+        let mut v = vec.new_vec_with_capacity(4096);
+        for i in 0..4096 { v = v.push(i); };
+        let before = v;
+        v = v.push(1);
+        v.len() - before.len() - 1
+    }";
+    assert_eq!(
+        growth_of(full),
+        "requests.bytes=65536 requests.capacity=8192 requests.count=1 \
+         shared_copy.copied_bytes=32768 shared_copy.count=1"
+    );
+    // A write to an element changes no length, so it is a `detach` and no growth.
+    let set = "fn main() -> Int {
+        let mut v = [1, 2, 3];
+        let before = v;
+        v = v.set(0, 5);
+        v[0] - before[0] - 4
+    }";
+    assert_eq!(growth_of(set), "");
+}
+
+#[test]
+fn a_transfer_names_what_kept_the_allocator_from_a_new_size() {
+    let transfer = |change: &str, reason: &str, copied: usize, capacity: usize| {
+        let body = format!(
+            "fn numbers(room: Int, len: Int) -> Vec[Int] {{
+                 let mut v = vec.new_vec_with_capacity(room);
+                 for i in 0..len {{ v = v.push(i); }};
+                 v
+             }}
+             fn shorter() -> Vec[Int] {{
+                 let v = numbers(4096, 4096);
+                 let shorter = v.pop();
+                 if v.len() == 4096 {{ shorter }} else {{ [] }}
+             }}
+             fn main() -> Int {{ {change} }}"
+        );
+        assert_eq!(
+            growth_of(&body),
+            format!(
+                "requests.bytes={} requests.capacity={capacity} requests.count=1 \
+                 transfer.copied_bytes={} transfer.count=1 transfer_reasons.{reason}=1",
+                capacity * 8,
+                copied * 8
+            ),
+            "{change}"
+        );
+    };
+    transfer(
+        "let v = numbers(2047, 2047).push(1); v.len() - 2048",
+        "small_buffer",
+        2047,
+        4094,
+    );
+    // The first element is gone, but its slot is still there.
+    transfer(
+        "let v = numbers(4096, 4096).remove_at(0).push(1); v.len() - 4096",
+        "skipped_elements",
+        4095,
+        8190,
+    );
+    // `v` still used the last element when `shorter` got the buffer too.
+    transfer(
+        "shorter().reserve(5000).len() - 4095",
+        "elements_behind",
+        4095,
+        16384,
+    );
+    // Few elements in much room: the allocator would copy the room too.
+    transfer(
+        "let v = numbers(4096, 10).reserve(5000); v.len() - 10",
+        "mostly_empty",
+        10,
+        8192,
+    );
+    // Several threads could use the texts, so their counts need atomic operations.
+    let crossed =
+        "fn filled() -> Vec[String] effects { concurrency } capabilities { concurrency } {
+        let mut v = vec.new_vec_with_capacity(1024);
+        for i in 0..1024 { v = v.push(f\"text {i}\"); };
+        let Ok(shared) = try_arc_new(v) else { return []; };
+        arc_get(shared).unwrap_or([])
+    }
+    fn main() -> Int { let v = filled().push(\"last\"); v.len() - 1025 }";
+    // An element of such a list can hold the list itself, so a block that has it marks it.
+    let in_block = "struct State { id: Int, past: Vec[State] }
+    fn filled() -> Vec[State] {
+        let mut v = vec.new_vec_with_capacity(1024);
+        for i in 0..1024 { v = v.push(State { id: i, past: [] }); };
+        let kept = box.new_box(State { id: 1, past: v });
+        (*kept).past
+    }
+    fn main() -> Int { let v = filled().push(State { id: 1, past: [] }); v.len() - 1025 }";
+    for (body, reason) in [(crossed, "crossed_threads"), (in_block, "was_in_block")] {
+        let growth = growth_of(body);
+        let end = format!(" transfer.count=1 transfer_reasons.{reason}=1");
+        assert!(growth.starts_with("requests."), "{growth}");
+        assert!(growth.ends_with(&end), "{growth}");
+    }
+}
+
+#[test]
+fn nested_and_sliced_vectors_grow_on_their_own() {
+    // The outer vector has 5 elements of 24 bytes, each inner one goes from 1 to 4 numbers.
+    let nested = "fn main() -> Int {
+        let mut rows: Vec[Vec[Int]] = vec.new_vec_with_capacity(4);
+        for i in 0..5 { rows = rows.push(vec.vec_of(i).push(i)); };
+        rows.len() - 5
+    }";
+    assert_eq!(
+        growth_of(nested),
+        "requests.bytes=352 requests.capacity=28 requests.count=6 transfer.copied_bytes=136 \
+         transfer.count=6 transfer_reasons.small_buffer=6"
+    );
+    // A slice has a buffer of its own with room for its elements only.
+    let sliced = "fn main() -> Int {
+        let v = [1, 2, 3, 4, 5, 6];
+        let part = v.slice(1, 5).push(9);
+        part.len() + v.len() - 11
+    }";
+    assert_eq!(
+        growth_of(sliced),
+        "requests.bytes=64 requests.capacity=8 requests.count=1 transfer.copied_bytes=32 \
+         transfer.count=1 transfer_reasons.small_buffer=1"
+    );
+}
+
+#[test]
+fn a_refused_growth_is_a_failure_and_changes_nothing() {
+    let refused = "fn room(v: Vec[Int], count: Int) -> Int {
+        match vec.try_reserve(v, count) {
+            Ok(more) => more.len(),
+            Err(TooLarge) => 100,
+            Err(OutOfMemory) => 200,
+        }
+    }
+    fn main() -> Int {
+        let empty: Vec[Int] = vec.new_vec();
+        let v = [1, 2, 3];
+        room(empty, 9223372036854775807) + room(v, 9223372036854775807) + room(v, 1)
+            + v.len() - 206
+    }";
+    // The last request finds `v` in use, so its elements are copied.
+    assert_eq!(
+        growth_of(refused),
+        "failed.too_large=2 requests.bytes=32 requests.capacity=4 requests.count=3 \
+         shared_copy.copied_bytes=24 shared_copy.count=1"
+    );
+    // No process has so many addresses. The first buffer is small, the second one is large.
+    let without_memory = "struct Four { a: Int, b: Int, c: Int, d: Int }
+    struct Sixteen { a: Four, b: Four, c: Four, d: Four }
+    struct Wide { a: Sixteen, b: Sixteen, c: Sixteen, d: Sixteen }
+    fn wide(n: Int) -> Wide {
+        let four = Four { a: n, b: n, c: n, d: n };
+        let sixteen = Sixteen { a: four, b: four, c: four, d: four };
+        Wide { a: sixteen, b: sixteen, c: sixteen, d: sixteen }
+    }
+    fn main() -> Int {
+        let mut failed = 0;
+        for room in [4, 64] {
+            let mut v = vec.new_vec_with_capacity(room);
+            for i in 0..room { v = v.push(wide(i)); };
+            match vec.try_reserve(v, 1000000000000) {
+                Err(OutOfMemory) => { failed += 1; },
+                _ => (),
+            };
+        };
+        failed - 2
+    }";
+    assert_eq!(
+        growth_of(without_memory),
+        "failed.no_memory=2 requests.count=2"
+    );
+}
+
+#[test]
+fn a_growth_belongs_to_its_place() {
+    let counted = count_with(
+        "fn add(v: Vec[Int], n: Int) -> Vec[Int] { v.push(n) }
+        fn main() -> Int {
+            let v = add(add([1, 2, 3, 4], 5), 6);
+            let w = v.append([7, 8, 9]);
+            w.len() - 9
+        }",
+        &[],
+        &[],
+    );
+    let places = counted.report["places"].as_array().expect("places");
+    let growths = places.iter().filter(|at| at.get("vector_growth").is_some());
+    let growths = growths.map(|at| {
+        let number = |group: &str| at["vector_growth"][group]["count"].to_string();
+        let function = at["place"]["function"].as_str().expect("a function");
+        format!("{function} {} {}", number("requests"), number("transfer"))
+    });
+    assert_eq!(growths.collect::<Vec<_>>(), ["add 1 1", "main 1 1"]);
+}
+
+#[test]
+fn the_example_shows_a_growth_of_each_kind() {
+    let folder = tempdir().expect("a folder");
+    let path = folder.path().join("counts.json");
+    let output = Command::new(support::aic())
+        .args(["run", "--count-memory", "--count-memory-output"])
+        .arg(&path)
+        .arg("examples/core/vector_growth.aic")
+        .output()
+        .expect("run aic");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "42");
+    let report = read_report(&path);
+    let places = report["places"].as_array().expect("places");
+    let growths = places.iter().filter_map(|at| {
+        let mut growth = growth_numbers(at.get("vector_growth")?);
+        growth.retain(|name, _| !name.starts_with("allocator."));
+        let growth = growth
+            .iter()
+            .map(|(name, number)| format!(" {name}={number}"));
+        let function = at["place"]["function"].as_str().expect("a function");
+        Some(format!("{function}:{}\n", growth.collect::<String>()))
+    });
+    assert_eq!(
+        growths.collect::<String>(),
+        "filled: first_buffer.count=1 requests.bytes=65504 requests.capacity=8188 \
+         requests.count=11 resize.count=1 transfer.copied_bytes=16352 transfer.count=9 \
+         transfer_reasons.small_buffer=9\n\
+         and_one_more: requests.bytes=65536 requests.capacity=8192 requests.count=1 \
+         shared_copy.copied_bytes=32768 shared_copy.count=1\n\
+         next_turn: requests.bytes=47984 requests.capacity=5998 requests.count=1 \
+         transfer.copied_bytes=23992 transfer.count=1 transfer_reasons.skipped_elements=1\n"
     );
 }
 
@@ -719,6 +1066,7 @@ fn a_report_says_when_it_is_not_complete() {
     );
     problem(&interrupted, "interrupted");
     assert_eq!(interrupted.report["counts"], Value::Null);
+    assert_eq!(interrupted.report["vector_growth"], Value::Null);
 
     let running = count_with(
         "fn main() -> Int { let _task = concurrent.spawn(|| -> Int { sleep_ms(100000); 1 }); 0 }",
@@ -783,7 +1131,12 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
         let text = text.as_bytes();
         program.windows(text.len()).any(|window| window == text)
     };
-    let names = ["aicore_memory_counts", "aic_rt_count", "aic_count_build"];
+    let names = [
+        "aicore_memory_counts",
+        "aic_rt_count",
+        "aic_rt_growth",
+        "aic_count_build",
+    ];
     let normal = build("normal", &[]);
     let counting = build("counting", &["--count-memory"]);
     for name in names {

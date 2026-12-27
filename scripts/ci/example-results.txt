@@ -298,6 +298,8 @@ examples/core/variant_fields.aic fmt
 examples/core/variant_fields.aic prints 42
 examples/core/vec_capacity.aic prints 42
 examples/core/vec_value_semantics.aic prints 1
+examples/core/vector_growth.aic fmt
+examples/core/vector_growth.aic prints 42
 examples/core/visibility_modifiers_demo prints 42
 examples/core/visibility_modifiers_demo/src/api.aic fmt
 examples/core/written_type_arguments.aic prints 42
