@@ -1,0 +1,165 @@
+{
+  "format": 1,
+  "about": "What scripts/ci/rust-comparison.py compares, see docs/verification-quality/rust-comparison.md.",
+  "profiles": {
+    "program-speed": {
+      "opt_level": 2,
+      "overflow_checks": false,
+      "about": "Rust as `make program-speed` builds it. Its arithmetic wraps, and that of AICore stops at an overflow."
+    },
+    "release": {
+      "opt_level": 3,
+      "overflow_checks": false,
+      "about": "An ordinary `cargo build --release`. Its arithmetic wraps, and that of AICore stops at an overflow."
+    },
+    "checked-o2": {
+      "opt_level": 2,
+      "overflow_checks": true,
+      "about": "Both stop at an overflow. The comparison of commit 2efa4857 used these settings."
+    },
+    "checked": {
+      "opt_level": 3,
+      "overflow_checks": true,
+      "about": "Both stop at an overflow, and Rust has the optimization of a release build."
+    }
+  },
+  "sets": {
+    "lists": {
+      "about": "Loops over lists and texts, each one small. The 11 cases of the comparison of commit 2efa4857.",
+      "cases": [
+        "for_in", "read_fields", "change_element", "push", "pass_string", "verify_updates",
+        "compound", "one", "two", "preone", "pretwo"
+      ]
+    },
+    "program-speed": {
+      "about": "The programs of `make program-speed`.",
+      "cases": [
+        "bodies", "calc", "closures", "collatz", "enums", "files", "groups", "json", "mandelbrot",
+        "maps", "orders", "sieve", "sort", "strings", "trees", "updates", "words"
+      ]
+    },
+    "speed-plan": {
+      "about": "The 21 programs of docs/prod-readiness/rust-speed-plan.md.",
+      "cases": [
+        "bodies", "calc", "closures", "collatz", "enums", "files", "grid", "groups", "json",
+        "mandelbrot", "maps", "orders", "server", "shapes", "sieve", "sort", "strings", "tasks",
+        "trees", "updates", "words"
+      ]
+    }
+  },
+  "origins": {
+    "repository": "Both programs were in the repository before this list.",
+    "rust reconstructed": "The AICore program was in the repository. The Rust program is written again from its description.",
+    "reconstructed": "Both programs are written again from the description of the comparison. Its own sources are not in the repository.",
+    "recovered": "Both programs are the ones of the comparison, which kept them outside of the repository. Only their layout changed."
+  },
+  "cases": {
+    "for_in": {
+      "folder": "benchmarks/memory/speed",
+      "origin": "rust reconstructed",
+      "work": { "items": 3000, "rounds": 20000 },
+      "output": "209880000\n"
+    },
+    "read_fields": {
+      "folder": "benchmarks/memory/speed",
+      "origin": "rust reconstructed",
+      "work": { "users": 3000, "rounds": 6000 },
+      "output": "322020000\n"
+    },
+    "change_element": {
+      "folder": "benchmarks/memory/speed",
+      "origin": "rust reconstructed",
+      "work": { "items and rounds": 3000 },
+      "output": "8999\n"
+    },
+    "push": {
+      "folder": "benchmarks/memory/speed",
+      "origin": "rust reconstructed",
+      "work": { "lists": 30, "items": 300000 },
+      "output": "17999970\n"
+    },
+    "pass_string": {
+      "folder": "benchmarks/memory/speed",
+      "origin": "rust reconstructed",
+      "work": { "calls": 50000000 },
+      "output": "150000003\n"
+    },
+    "verify_updates": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "reconstructed",
+      "work": { "items": 3000, "rounds": 30000 },
+      "output": "94498500\n"
+    },
+    "compound": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "reconstructed",
+      "work": { "items": 3000, "rounds": 30000 },
+      "output": "94498500\n"
+    },
+    "one": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "reconstructed",
+      "work": { "items": 4000000 },
+      "output": "4000122\n"
+    },
+    "two": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "reconstructed",
+      "work": { "items": 4000000 },
+      "output": "4000122\n"
+    },
+    "preone": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "reconstructed",
+      "work": { "items": 4000000 },
+      "output": "4000122\n"
+    },
+    "pretwo": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "reconstructed",
+      "work": { "items": 4000000 },
+      "output": "4000122\n"
+    },
+    "grid": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "recovered",
+      "work": { "size": 300, "words of the first text": 100, "words of the second text": 120 },
+      "output": "2025000.0 1760\n"
+    },
+    "server": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "recovered",
+      "work": { "requests of a client": 10000 },
+      "output": "40000 275676\n"
+    },
+    "shapes": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "recovered",
+      "work": { "shapes": 3000, "rounds": 10000 },
+      "output": "16047600000.0\n"
+    },
+    "tasks": {
+      "folder": "benchmarks/comparison/programs",
+      "origin": "recovered",
+      "work": { "jobs": 200000 },
+      "output": "200000 1999994\n"
+    },
+    "bodies": { "folder": "benchmarks/speed", "origin": "repository", "work": { "steps": 1000000 } },
+    "calc": { "folder": "benchmarks/speed", "origin": "repository", "work": { "formulas": 200000 } },
+    "closures": { "folder": "benchmarks/speed", "origin": "repository", "work": { "sales": 2000, "rounds": 5000 } },
+    "collatz": { "folder": "benchmarks/speed", "origin": "repository", "work": { "numbers": 3000000 }, "changed": { "numbers": 4000000 } },
+    "enums": { "folder": "benchmarks/speed", "origin": "repository", "work": { "steps": 30000000 } },
+    "files": { "folder": "benchmarks/speed", "origin": "repository", "work": { "lines": 200000 } },
+    "groups": { "folder": "benchmarks/speed", "origin": "repository", "work": { "values": 1000000 } },
+    "json": { "folder": "benchmarks/speed", "origin": "repository", "work": { "items": 200, "rounds": 300 } },
+    "mandelbrot": { "folder": "benchmarks/speed", "origin": "repository", "work": { "size": 1200 } },
+    "maps": { "folder": "benchmarks/speed", "origin": "repository", "work": { "numbers": 500000, "words": 20000 }, "not_in_output": { "changes of the words": 300000 } },
+    "orders": { "folder": "benchmarks/speed", "origin": "repository", "work": { "orders": 1000, "rounds": 20 } },
+    "sieve": { "folder": "benchmarks/speed", "origin": "repository", "work": { "size": 5000000 } },
+    "sort": { "folder": "benchmarks/speed", "origin": "repository", "work": { "items": 1000000 } },
+    "strings": { "folder": "benchmarks/speed", "origin": "repository", "work": { "rounds": 300, "words": 2000 } },
+    "trees": { "folder": "benchmarks/speed", "origin": "repository", "work": { "trees": 40, "depth": 16 } },
+    "updates": { "folder": "benchmarks/speed", "origin": "repository", "work": { "items": 5000, "rounds": 4000 } },
+    "words": { "folder": "benchmarks/speed", "origin": "repository", "work": { "words": 60000 } }
+  }
+}

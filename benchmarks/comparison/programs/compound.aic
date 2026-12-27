@@ -1,0 +1,22 @@
+import std.io;
+import std.vec;
+
+// The same as verify_updates, with a compound assignment.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items: Vec[Int] = [];
+    for i in 0..3000 {
+        items = vec.push(items, i);
+    };
+    for _ in 0..30000 {
+        for i in 0..items.len {
+            items[i] += 1;
+        };
+    };
+    let mut sum = 0;
+    for item in items {
+        sum += item;
+    };
+    println_int(sum);
+    0
+}

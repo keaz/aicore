@@ -36,6 +36,7 @@ With the steps D and E the average would be about 1.14.
 - **Programs:** the 17 pairs of [`make program-speed`](../verification-quality/program-speed.md), and `shapes` (traits, `dyn` and generic), `grid` (floats), `tasks` (channels and a lock) and `server` (TCP with small requests). The Rust side uses the standard library as a Rust programmer would, for example `BufWriter` and iterators. Both sides print the same. The programs of AICore have 54 to 112 KB, and those of Rust 436 to 579.
 - **A cause counts as proved** when a changed copy of the runtime, of the generated code, of `std` or of the program removes it and the number falls. Where I only have an idea, the text says so.
 - **Average** is the geometric mean of the factors.
+- **To repeat it:** `python3 scripts/ci/rust-comparison.py run --set speed-plan --profile release --statistic best` measures these 21 programs with the same settings of Rust. `--profile checked` is Rust with overflow checks. [Comparing with Rust](../verification-quality/rust-comparison.md) says how to read the numbers. Do not compare a factor of this page with one of another set or profile.
 
 ## Where AICore Is Today
 

@@ -1,0 +1,15 @@
+import std.io;
+import std.vec;
+
+// Fills a large list that grows, keeps the whole list, and writes to it. The write must copy.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items: Vec[Int] = [];
+    for i in 0..4000000 {
+        items = vec.push(items, i);
+    };
+    let kept = items;
+    items[0] = 123;
+    println_int(kept[0] + items[0] + items[items.len - 1]);
+    0
+}

@@ -1,0 +1,12 @@
+import std.io;
+
+// Doubles a number until it does not fit. A program with checked arithmetic stops.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut number = 1;
+    for _ in 0..64 {
+        number = number + number;
+    };
+    println_int(number);
+    0
+}

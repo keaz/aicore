@@ -1,0 +1,79 @@
+import std.bytes;
+import std.io;
+import std.math;
+import std.string;
+import std.vec;
+
+// Lists of lists: multiplies matrices, and computes the distance between texts.
+
+fn matrix(size: Int, seed: Int) -> Vec[Vec[Float]] {
+    let mut rows: Vec[Vec[Float]] = [];
+    for i in 0..size {
+        let mut row: Vec[Float] = [];
+        for j in 0..size {
+            row = vec.push(row, ((i * seed + j) % 10).to_f64());
+        };
+        rows = vec.push(rows, row);
+    };
+    rows
+}
+
+fn product(a: Vec[Vec[Float]], b: Vec[Vec[Float]]) -> Vec[Vec[Float]] {
+    let mut out: Vec[Vec[Float]] = [];
+    for i in 0..a.len {
+        let mut row: Vec[Float] = [];
+        for j in 0..b[0].len {
+            let mut sum = 0.0;
+            for k in 0..b.len {
+                sum += a[i][k] * b[k][j];
+            };
+            row = vec.push(row, sum);
+        };
+        out = vec.push(out, row);
+    };
+    out
+}
+
+// How many changes make `a` from `b`, with a table of rows.
+fn distance(a: Vec[UInt8], b: Vec[UInt8]) -> Int {
+    let mut table: Vec[Vec[Int]] = [];
+    for i in 0..=a.len {
+        let mut row: Vec[Int] = [];
+        for j in 0..=b.len {
+            row = vec.push(row, if i == 0 {
+                j
+            } else if j == 0 {
+                i
+            } else {
+                0
+            });
+        };
+        table = vec.push(table, row);
+    };
+    for i in 1..=a.len {
+        for j in 1..=b.len {
+            let change = if a[i - 1] == b[j - 1] {
+                0
+            } else {
+                1
+            };
+            table[i][j] = min(
+                min(table[i - 1][j] + 1, table[i][j - 1] + 1),
+                table[i - 1][j - 1] + change,
+            );
+        };
+    };
+    table[a.len][b.len]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let c = product(matrix(300, 3), matrix(300, 7));
+    let mut trace = 0.0;
+    for i in 0..c.len {
+        trace += c[i][i];
+    };
+    let a = bytes.to_byte_values(bytes.from_string(string.repeat("the quick brown fox ", 100)));
+    let b = bytes.to_byte_values(bytes.from_string(string.repeat("a lazy dog jumps ", 120)));
+    println_str(f"{trace} {distance(a, b)}");
+    0
+}

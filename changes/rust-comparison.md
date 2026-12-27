@@ -1,0 +1,1 @@
+- `scripts/ci/rust-comparison.py` compares AICore with Rust for a named set of programs and a named profile, with or without overflow checks in Rust. Its report says how each number was made, and two reports that do not fit are not compared ([page](../docs/verification-quality/rust-comparison.md)).

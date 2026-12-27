@@ -28,6 +28,7 @@ This documentation set is for agents that need to write verifier-friendly AIC co
 | MEM-T14 nightly memory fuzz | `.github/workflows/nightly-fuzz.yml` / `memory-fuzz` | `make memory-fuzz-nightly` | `target/e8/memory-fuzz` (uploaded as `memory-fuzz-${os}-${part}`) |
 | MEM-T14 nightly memory gates on Linux and macOS | `.github/workflows/nightly-fuzz.yml` / `sanitizers` | the three example gates, `make test-tsan`, `make cached-builds-all`, `make memory-soak-nightly` and `make memory-speed` | `target/e8/memory-speed.json` (uploaded as `memory-speed-${os}`) |
 | SPEED-T2 [speed of whole programs](program-speed.md) | `.github/workflows/nightly-speed.yml` / `program-speed` | `make program-speed` | `target/e8/program-speed.json` (uploaded as `program-speed-${os}`) |
+| SPEED-T24 [comparison with Rust](rust-comparison.md), no gate | not in CI; `make memory-speed` runs its tests | `python3 scripts/ci/rust-comparison.py run --set SET --profile PROFILE` | `target/e8/rust-comparison/SET-PROFILE.json` |
 | QV-T3 nightly fuzz stress | `.github/workflows/nightly-fuzz.yml` / `fuzz-nightly` | `make test-e8-nightly-fuzz` | `target/e8/nightly-fuzz-report.json`, `target/e8/fuzz-crashers` (uploaded as `nightly-fuzz-report`) |
 
 ## Release-Blocking Policy

@@ -1,0 +1,99 @@
+import std.io;
+import std.vec;
+
+// Traits: calls through `dyn`, and the same calls in a generic function.
+
+trait Shape[T] {
+    fn area(self: T) -> Float;
+    fn scaled(self: T, factor: Float) -> T;
+}
+
+trait Drawn {
+    fn weight(self: Self) -> Float;
+}
+
+struct Circle {
+    radius: Float,
+}
+
+struct Rect {
+    width: Float,
+    height: Float,
+}
+
+struct Triangle {
+    base: Float,
+    height: Float,
+}
+
+impl Shape[Circle] {
+    fn area(self: Circle) -> Float {
+        self.radius * self.radius * 3.0
+    }
+    fn scaled(self: Circle, factor: Float) -> Circle {
+        Circle {radius: self.radius * factor}
+    }
+}
+
+impl Shape[Rect] {
+    fn area(self: Rect) -> Float {
+        self.width * self.height
+    }
+    fn scaled(self: Rect, factor: Float) -> Rect {
+        Rect {width: self.width * factor, height: self.height * factor}
+    }
+}
+
+impl Drawn[Circle] {
+    fn weight(self: Circle) -> Float {
+        self.area()
+    }
+}
+
+impl Drawn[Rect] {
+    fn weight(self: Rect) -> Float {
+        self.area()
+    }
+}
+
+impl Drawn[Triangle] {
+    fn weight(self: Triangle) -> Float {
+        self.base * self.height * 0.5
+    }
+}
+
+fn total[S: Shape](shapes: Vec[S], factor: Float) -> Float {
+    let mut sum = 0.0;
+    for shape in shapes {
+        sum += shape.scaled(factor).area();
+    };
+    sum
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut drawn: Vec[dyn Drawn] = [];
+    let mut circles: Vec[Circle] = [];
+    let mut rects: Vec[Rect] = [];
+    for i in 0..3000 {
+        let size = (i % 7).to_f64() + 1.0;
+        circles = vec.push(circles, Circle {radius: size});
+        rects = vec.push(rects, Rect {width: size, height: 2.0});
+        if i % 3 == 0 {
+            drawn = vec.push(drawn, Circle {radius: size});
+        } else if i % 3 == 1 {
+            drawn = vec.push(drawn, Rect {width: size, height: 2.0});
+        } else {
+            drawn = vec.push(drawn, Triangle {base: size, height: 4.0});
+        };
+    };
+    let mut sum = 0.0;
+    for round in 0..10000 {
+        let factor = (round % 4).to_f64() + 1.0;
+        for one in drawn {
+            sum += one.weight();
+        };
+        sum += total(circles, factor) + total(rects, factor);
+    };
+    println_str(f"{sum}");
+    0
+}

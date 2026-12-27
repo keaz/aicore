@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""Compares AICore programs with the same programs in Rust, for a named set and profile (#656).
+
+    rust-comparison.py list                          show the sets and the profiles
+    rust-comparison.py run --set SET --profile PROFILE    measure, and write a report
+    rust-comparison.py compare BEFORE AFTER          compare two reports that fit together
+    rust-comparison.py check-work --set SET          check that both programs of each pair
+                                                     follow a change of their amount of work
+
+`benchmarks/comparison/manifest.json` has the sets, the profiles, the programs and what they
+print. This is no gate: a slower program does not make it fail. `program-speed.py` compares
+with a baseline. docs/verification-quality/rust-comparison.md says how to read the numbers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import resource
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import example_programs as examples
+import gate_report
+import speed_gate
+from gate_report import Result, failed
+
+FORMAT = "rust-comparison-1"
+FOLDER = examples.ROOT / "benchmarks/comparison"
+RESULTS = examples.ROOT / "target/e8/rust-comparison"
+SPEED = examples.ROOT / "benchmarks/speed"
+
+SIDES = ("aic", "rust")
+UNITS = {
+    "user_cpu": "seconds",
+    "system_cpu": "seconds",
+    "elapsed": "seconds",
+    "peak_rss": "bytes",
+    "instructions": "count",
+    "cycles": "count",
+}
+TIMES = ("user_cpu", "system_cpu", "elapsed", "peak_rss")
+COUNTS = ("instructions", "cycles")
+# The time in the system is often 0, so it has no useful average.
+AVERAGED = ("user_cpu", "elapsed", "peak_rss", "instructions", "cycles")
+STATISTICS = {"median": statistics.median, "best": min}
+ORDER = "all rounds with times, then all with counts; in turns through the pairs; AICore first in even rounds"
+# When the middle half of the runs is further apart, the number is noisy.
+NOISE_LIMIT = 0.05
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    aic: Path
+    rust: Path
+    output: str
+    # The numbers in both sources that say how much work there is, and other values for
+    # them when 10% more does not change the output.
+    work: dict[str, int]
+    changed: dict[str, int]
+    # Work that the output does not show, so `check-work` cannot check it.
+    not_in_output: dict[str, int]
+    origin: str
+
+    @property
+    def crate(self) -> Path:
+        return self.rust.parent.parent.parent
+
+    def fingerprints(self) -> dict[str, str]:
+        crate = [self.crate / "Cargo.toml", self.crate / "Cargo.lock"]
+        return {"aic": digest(self.aic), "rust": digest(self.rust), "crate": digest(*crate)}
+
+
+def digest(*files: Path) -> str:
+    found = hashlib.sha256()
+    for file in files:
+        content = file.read_bytes()
+        found.update(f"{file.name} {len(content)}\n".encode())
+        found.update(content)
+    return found.hexdigest()
+
+
+def read_manifest() -> dict:
+    return json.loads((FOLDER / "manifest.json").read_text(encoding="utf-8"))
+
+
+def case_of(name: str, entry: dict, outputs: dict[str, str]) -> Case:
+    folder = examples.ROOT / entry["folder"]
+    # `benchmarks/speed` has its Rust programs next to it. The others are in one crate.
+    crate = folder / "rust" if folder == SPEED else FOLDER / "rust"
+    output = entry["output"] if "output" in entry else outputs[name]
+    return Case(
+        name,
+        folder / f"{name}.aic",
+        crate / "src/bin" / f"{name}.rs",
+        output,
+        entry["work"],
+        entry.get("changed", {}),
+        entry.get("not_in_output", {}),
+        entry["origin"],
+    )
+
+
+def cases_of(manifest: dict, names: list[str]) -> list[Case]:
+    outputs = json.loads(SPEED.with_suffix(".json").read_text(encoding="utf-8"))["outputs"]
+    return [case_of(name, manifest["cases"][name], outputs) for name in names]
+
+
+def helper(name: str) -> Case:
+    """A program that no set has."""
+    return Case(name, FOLDER / f"programs/{name}.aic", FOLDER / f"rust/src/bin/{name}.rs", "", {}, {}, {}, "")
+
+
+@dataclass
+class Builder:
+    """Builds both programs of a pair."""
+
+    aic: str
+    std: Path
+    profile: dict
+    scratch: Path
+
+    def build_aic(self, case: Case) -> Path:
+        program = self.scratch / f"{case.name}-aic"
+        arguments = ("build", str(case.aic), "--release", "-o", str(program))
+        env = {"AIC_STD_ROOT": str(self.std)}
+        try:
+            result = examples.run_aic(self.aic, *arguments, scratch=self.scratch, env=env)
+        except subprocess.TimeoutExpired:
+            raise failed(f"{case.aic.name}: the build did not end") from None
+        if result.returncode != 0:
+            raise failed(f"{case.aic.name} does not compile: {gate_report.first_error(result)}")
+        return program
+
+    def build_rust(self, case: Case) -> Path:
+        # One folder for each profile and crate. Two crates can have a program with one name.
+        target = RESULTS / "cargo" / self.settings() / case.crate.parent.name
+        command = ["cargo", "build", "--release", "--locked", "--bin", case.name]
+        command += ["--manifest-path", str(case.crate / "Cargo.toml"), "--target-dir", str(target)]
+        checks = "true" if self.profile["overflow_checks"] else "false"
+        env = {
+            **os.environ,
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL": str(self.profile["opt_level"]),
+            "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS": checks,
+        }
+        # These would change the build without a trace in the report.
+        for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET"):
+            env.pop(name, None)
+        result = subprocess.run(command, capture_output=True, env=env)
+        if result.returncode != 0:
+            raise failed(f"{case.rust.name} does not compile: {gate_report.first_error(result)}")
+        program = self.scratch / f"{case.name}-rust"
+        shutil.copy2(target / "release" / case.name, program)
+        return program
+
+    def settings(self) -> str:
+        return f"o{self.profile['opt_level']}-{'checked' if self.profile['overflow_checks'] else 'wrapping'}"
+
+    def build(self, case: Case) -> dict[str, Path]:
+        return {"aic": self.build_aic(case), "rust": self.build_rust(case)}
+
+
+def launch(program: Path) -> tuple[int, str, str, dict[str, float]]:
+    """Runs the program once, without a shell or a tool around it. Returns its exit code,
+    its output, its errors and what the system says about it."""
+    env = {name: value for name, value in os.environ.items() if name != "MallocNanoZone"}
+    env["TMPDIR"] = str(program.parent)
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [str(program)],
+            cwd=program.parent,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=errors,
+            start_new_session=True,
+        )
+        is_late = threading.Event()
+
+        def stop() -> None:
+            is_late.set()
+            os.killpg(process.pid, signal.SIGKILL)
+
+        timer = threading.Timer(examples.TIMEOUT_SECONDS, stop)
+        timer.start()
+        try:
+            _, status, usage = os.wait4(process.pid, 0)
+        finally:
+            timer.cancel()
+        elapsed = time.monotonic() - started
+        process.returncode = os.waitstatus_to_exitcode(status)
+        if is_late.is_set():
+            raise failed(f"{program.name} did not end after {examples.TIMEOUT_SECONDS} s")
+        output.seek(0)
+        errors.seek(0)
+        texts = [file.read().decode("utf-8", "replace") for file in (output, errors)]
+    numbers = {
+        "user_cpu": usage.ru_utime,
+        "system_cpu": usage.ru_stime,
+        "elapsed": elapsed,
+        # macOS says bytes, and Linux says KiB.
+        "peak_rss": usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
+    }
+    return process.returncode, *texts, numbers
+
+
+def measure_times(program: Path, expected: str) -> dict[str, float]:
+    code, output, errors, numbers = launch(program)
+    if code != 0:
+        raise failed(f"{program.name} ended with {code}: {errors[:200]}")
+    if output != expected:
+        raise failed(f"{program.name} printed {output[:200]!r} instead of {expected!r}")
+    return numbers
+
+
+def check_overflow(builder: Builder) -> dict[str, str]:
+    """What an overflow does in both languages. A profile that says something else than
+    its programs do would make the whole report wrong."""
+    found = {}
+    for side, program in builder.build(helper("overflow")).items():
+        code, output, errors, _ = launch(program)
+        if code == 0 and output == "0\n":
+            found[side] = "wraps"
+        elif code != 0 and "overflow" in errors:
+            found[side] = "stops"
+        else:
+            raise failed(f"{program.name} ended with {code}, printed {output!r} and said {errors[:200]!r}")
+    expected = {"aic": "stops", "rust": "stops" if builder.profile["overflow_checks"] else "wraps"}
+    if found != expected:
+        raise failed(f"an overflow does {found}, and the profile says {expected}")
+    return found
+
+
+def spread_of(values: list[float]) -> float | None:
+    """How far the middle half of the runs is apart. One run says nothing about it."""
+    if len(values) < 2:
+        return None
+    low, middle, high = statistics.quantiles(values, n=4, method="inclusive")
+    return (high - low) / middle if middle else 0.0
+
+
+def summary_of(runs: list[dict], name: str, statistic: str, missing: dict[str, str]) -> dict:
+    """For each metric, both values with their factor, or the reason why there is none."""
+    metrics = {}
+    for metric in UNITS:
+        values = {
+            side: [
+                run[metric]
+                for run in runs
+                if (run["case"], run["side"]) == (name, side) and not run["warmup"] and metric in run
+            ]
+            for side in SIDES
+        }
+        if metric in missing or not all(values.values()):
+            reason = "less than this script needs, so Linux does not say it" if metric == "peak_rss" else "no run"
+            metrics[metric] = {"unavailable": missing.get(metric, reason)}
+            continue
+        entry = {side: STATISTICS[statistic](values[side]) for side in SIDES}
+        entry["ratio"] = entry["aic"] / entry["rust"] if entry["rust"] else None
+        entry["spread"] = {side: spread_of(values[side]) for side in SIDES}
+        entry["noisy"] = any((spread or 0) > NOISE_LIMIT for spread in entry["spread"].values())
+        metrics[metric] = entry
+    return metrics
+
+
+def averages_of(pairs: dict[str, dict]) -> dict:
+    """The geometric mean of the factors, only over the whole set."""
+    averages = {}
+    without = [name for name, pair in pairs.items() if pair["status"] != "measured"]
+    for metric in AVERAGED:
+        if without:
+            averages[metric] = {"unavailable": f"no numbers for {', '.join(without)}"}
+            continue
+        entries = {name: pair["metrics"][metric] for name, pair in pairs.items()}
+        if no_ratio := [name for name, entry in entries.items() if not entry.get("ratio")]:
+            reason = entries[no_ratio[0]].get("unavailable", "a value is 0")
+            averages[metric] = {"unavailable": f"{', '.join(no_ratio)}: {reason}"}
+            continue
+        logarithms = [math.log(entry["ratio"]) for entry in entries.values()]
+        averages[metric] = {
+            "ratio": math.exp(statistics.fmean(logarithms)),
+            "noisy": [name for name, entry in entries.items() if entry["noisy"]],
+        }
+    return averages
+
+
+class Measurement:
+    """Runs all programs of a set in turns."""
+
+    def __init__(self, cases: list[Case], programs: dict[str, dict[str, Path]], rounds: int, warmups: int):
+        self.cases, self.programs = cases, programs
+        self.rounds, self.warmups = rounds, warmups
+        self.runs: list[dict] = []
+        self.errors: dict[str, str] = {}
+        self.missing: dict[str, str] = {}
+
+    def all_rounds(self, kind: str, rounds: int, warmups: int, measure) -> None:
+        for number in range(warmups + rounds):
+            sides = SIDES if number % 2 == 0 else SIDES[::-1]
+            for case in self.cases:
+                for side in sides:
+                    if case.name in self.errors:
+                        break
+                    try:
+                        numbers = measure(self.programs[case.name][side], case.output)
+                    except Result as result:
+                        if result.status != "failed":
+                            raise
+                        self.errors[case.name] = str(result)
+                        break
+                    run = {"kind": kind, "round": number, "warmup": number < warmups}
+                    self.runs.append({**run, "case": case.name, "side": side, **numbers})
+
+    def times(self) -> None:
+        self.all_rounds("times", self.rounds, self.warmups, measure_times)
+        if sys.platform != "darwin":
+            drop_inherited_peaks(self.runs, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
+
+    def counts(self) -> None:
+        """Instructions and cycles, in runs of their own: the counter needs time too."""
+        try:
+            host = speed_gate.this_host()
+
+            def measure(program: Path, expected: str) -> dict[str, int]:
+                return speed_gate.run(host, program, expected, must_count=False, folder=program.parent)
+
+            # Cachegrind gives the same count each time, and takes long.
+            is_exact = host.most_rounds == 1
+            rounds, warmups = (1, 0) if is_exact else (self.rounds, self.warmups)
+            self.all_rounds("counts", rounds, warmups, measure)
+            for metric in COUNTS:
+                if metric not in host.metrics:
+                    self.missing[metric] = f"{host.name} does not count them"
+        except Result as result:
+            self.missing.update(dict.fromkeys(COUNTS, str(result)))
+
+
+def drop_inherited_peaks(runs: list[dict], own_peak: int) -> None:
+    """Linux gives a new program the peak memory of the process that started it. So a number
+    up to the peak of this script says nothing about the program."""
+    unknown = {(run["case"], run["side"]) for run in runs if run["peak_rss"] <= own_peak}
+    for run in runs:
+        if (run["case"], run["side"]) in unknown:
+            del run["peak_rss"]
+
+
+def measure_set(options: argparse.Namespace, report: dict) -> None:
+    manifest = read_manifest()
+    names = manifest["sets"][options.set]["cases"]
+    profile = {key: manifest["profiles"][options.profile][key] for key in ("opt_level", "overflow_checks")}
+    if unknown := sorted(set(options.skip) - set(names)):
+        raise failed(f"the set {options.set} has no {', '.join(unknown)}")
+    cases = cases_of(manifest, names)
+    report["set"] = {"name": options.set, "cases": names}
+    report["profile"] = {"name": options.profile, **profile}
+    report["method"] = {
+        "order": ORDER,
+        "warmups": options.warmups,
+        "rounds": options.rounds,
+        "statistic": options.statistic,
+        "units": UNITS,
+        "noise_limit": NOISE_LIMIT,
+    }
+    report["sources"] = {case.name: {"origin": case.origin, **case.fingerprints()} for case in cases}
+    report["tools"]["rustc"] = gate_report.first_line("rustc", "--version")
+
+    aic = examples.compiler(options)
+    std = options.std.resolve()
+    # With `--aic`, the commit of the report is the one of this script, and not of the compiler.
+    report["compiler_was_given"] = bool(options.aic)
+    report["compiler"] = {
+        "sha256": digest(Path(aic)),
+        "std_sha256": digest(*sorted(std.rglob("*.aic"))),
+    }
+    pairs: dict[str, dict] = {}
+    report["pairs"] = pairs
+    with tempfile.TemporaryDirectory(prefix="aic-comparison.") as folder:
+        builder = Builder(aic, std, profile, Path(folder).resolve())
+        report["overflow"] = check_overflow(builder)
+        empty = helper("empty")
+        programs = {empty.name: builder.build(empty)}
+        for case in cases:
+            if case.name in options.skip:
+                pairs[case.name] = {"status": "skipped", "reason": "left out with --skip"}
+                continue
+            try:
+                programs[case.name] = builder.build(case)
+            except Result as result:
+                pairs[case.name] = {"status": "failed", "reason": str(result)}
+        running = [case for case in (empty, *cases) if case.name in programs]
+        measurement = Measurement(running, programs, options.rounds, options.warmups)
+        report["load"] = [round(os.getloadavg()[0], 1)]
+        measurement.times()
+        measurement.counts()
+        report["load"].append(round(os.getloadavg()[0], 1))
+        sizes = {
+            name: {side: program.stat().st_size for side, program in both.items()}
+            for name, both in programs.items()
+        }
+    report["runs"] = measurement.runs
+    if empty.name in measurement.errors:
+        raise failed(measurement.errors[empty.name])
+
+    def summary(name: str) -> dict:
+        return summary_of(measurement.runs, name, options.statistic, measurement.missing)
+
+    report["startup"] = summary(empty.name)
+    for case in cases:
+        if case.name in pairs:
+            continue
+        if reason := measurement.errors.get(case.name):
+            pairs[case.name] = {"status": "failed", "reason": reason}
+        else:
+            pairs[case.name] = {
+                "status": "measured",
+                "file_bytes": sizes[case.name],
+                "metrics": summary(case.name),
+            }
+    report["averages"] = averages_of(pairs)
+
+
+def shown(metric: str, value: float) -> str:
+    unit = UNITS[metric]
+    if unit == "seconds":
+        return f"{value * 1000:.1f} ms"
+    return f"{value / 1e6:.1f} MB" if unit == "bytes" else f"{value / 1e6:.1f} M"
+
+
+def factor(entry: dict) -> str:
+    if not entry.get("ratio"):
+        return "-"
+    return f"{entry['ratio']:.2f}" + ("~" if entry["noisy"] else "")
+
+
+def print_report(report: dict) -> None:
+    profile, method = report["profile"], report["method"]
+    checks = "stops" if profile["overflow_checks"] else "wraps"
+    print(
+        f"rust-comparison: set {report['set']['name']}, profile {profile['name']}:"
+        f" Rust with opt-level {profile['opt_level']}, an overflow {checks}; AICore with --release,"
+        f" an overflow stops"
+    )
+    print(f"  {method['statistic']} of {method['rounds']} rounds, load average {report['load']}")
+    print("  AICore / Rust, `~` is noisy:")
+    print(f"  {'':16}{''.join(f'{metric:>14}' for metric in UNITS)}")
+    rows = {name: pair.get("metrics") for name, pair in report["pairs"].items()}
+    for name, metrics in rows.items():
+        if metrics is None:
+            print(f"  {name:16}{report['pairs'][name]['status']}: {report['pairs'][name]['reason']}")
+        else:
+            print(f"  {name:16}{''.join(f'{factor(metrics[metric]):>14}' for metric in UNITS)}")
+    averages = report["averages"]
+    cells = []
+    for metric in UNITS:
+        ratio = averages.get(metric, {}).get("ratio")
+        cells.append(f"{ratio:.2f}" + ("~" if averages[metric]["noisy"] else "") if ratio else "-")
+    print(f"  {'average':16}{''.join(f'{cell:>14}' for cell in cells)}")
+    reasons = {entry["unavailable"] for entry in averages.values() if "unavailable" in entry}
+    for reason in sorted(reasons):
+        print(f"  no average: {reason}")
+    startup = [
+        f"{metric} {shown(metric, entry['aic'])} and {shown(metric, entry['rust'])}"
+        for metric, entry in report["startup"].items()
+        if "aic" in entry
+    ]
+    print(f"  An empty program, AICore and Rust, not subtracted above: {'; '.join(startup)}")
+
+
+def run(options: argparse.Namespace) -> int:
+    output = options.output or RESULTS / f"{options.set}-{options.profile}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # The report of an older run must not pass for one of this run.
+    output.unlink(missing_ok=True)
+    report = {**gate_report.about_this_run(), "format": FORMAT}
+    try:
+        report["machine"]["host"] = host_name()
+        measure_set(options, report)
+        states = {pair["status"] for pair in report["pairs"].values()}
+        status = "failed" if "failed" in states else "incomplete" if "skipped" in states else "measured"
+        bad = [
+            f"{name}: {pair['reason']}"
+            for name, pair in report["pairs"].items()
+            if pair["status"] != "measured"
+        ]
+        reason = "; ".join(bad) or f"all {len(report['pairs'])} pairs"
+        print_report(report)
+    except Result as result:
+        status, reason = "failed", str(result)
+    report.update({"status": status, "reason": reason})
+    output.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+    sys.stdout.flush()
+    print(f"rust-comparison: {status.upper()}: {reason}", flush=True)
+    return int(status == "failed")
+
+
+def host_name() -> str:
+    """The processor. `this_host` also asks for a counter, which can be missing."""
+    try:
+        return speed_gate.this_host().name
+    except Result:
+        return f"{sys.platform} {os.uname().machine}"
+
+
+def read_report(file: Path) -> dict:
+    try:
+        report = json.loads(file.read_text(encoding="utf-8"))
+        if report["format"] != FORMAT:
+            raise failed(f"{file} is no report in the form {FORMAT}")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise failed(f"{file} is no report: {error!r}") from error
+    if report.get("status") not in ("measured", "incomplete"):
+        raise failed(f"{file} has no complete result: {report.get('reason')}")
+    return report
+
+
+def differences_between(before: dict, after: dict) -> list[str]:
+    """Why the numbers of two reports do not belong together. Only the compiler of AICore,
+    its `std` and the commit may differ."""
+    reasons = []
+
+    def same(what: str, one, two) -> None:
+        if one != two:
+            reasons.append(f"{what}: {one} and {two}")
+
+    same("set", before["set"]["name"], after["set"]["name"])
+    if not reasons:
+        same("programs of the set", before["set"]["cases"], after["set"]["cases"])
+    for key in ("name", "opt_level", "overflow_checks"):
+        same(f"profile, {key}", before["profile"][key], after["profile"][key])
+    for key in ("statistic", "rounds", "warmups", "order", "units", "noise_limit"):
+        same(f"method, {key}", before["method"][key], after["method"][key])
+    for key in ("host", "system", "release", "processor"):
+        same(f"machine, {key}", before["machine"][key], after["machine"][key])
+    for tool in ("clang", "rustc", "valgrind"):
+        same(tool, before["tools"][tool], after["tools"][tool])
+    for name in sorted(before["sources"].keys() & after["sources"].keys()):
+        one, two = before["sources"][name], after["sources"][name]
+        if changed := [key for key in ("aic", "rust", "crate") if one[key] != two[key]]:
+            reasons.append(f"{name}: another source ({', '.join(changed)})")
+    return reasons
+
+
+def change_of(metric: str, before: dict, after: dict) -> dict:
+    """How one metric of a pair changed, and what a reader must know about it."""
+    for when, entry in (("before", before), ("after", after)):
+        if "unavailable" in entry:
+            return {"note": f"no number {when}: {entry['unavailable']}"}
+    if not (before["aic"] and before["rust"]):
+        return {"note": "a value is 0"}
+    aic, rust = after["aic"] / before["aic"], after["rust"] / before["rust"]
+    noise = max((spread or 0) for entry in (before, after) for spread in entry["spread"].values())
+    notes = []
+    if before["noisy"] or after["noisy"]:
+        notes.append("noisy")
+    if abs(aic - 1) <= noise:
+        notes.append("not more than the noise")
+    if abs(rust - 1) > NOISE_LIMIT:
+        # Its program and its compiler are the same.
+        notes.append(f"Rust changed by {rust - 1:+.1%}, so the machine was different")
+    return {"aic": aic, "rust": rust, "note": ", ".join(notes)}
+
+
+def compare(options: argparse.Namespace) -> int:
+    try:
+        before, after = read_report(options.before), read_report(options.after)
+        if reasons := differences_between(before, after):
+            raise failed("the reports do not fit together:\n  " + "\n  ".join(reasons))
+    except Result as result:
+        print(f"rust-comparison: NOT COMPARED: {result}", file=sys.stderr)
+        return 1
+    set_name, profile = after["set"]["name"], after["profile"]["name"]
+    print(f"rust-comparison: set {set_name}, profile {profile}, {after['method']['statistic']}")
+    for when, report in (("before", before), ("after", after)):
+        revision = report["revision"]
+        changed = " with changed files" if revision["changed_files"] else ""
+        given = f", with another compiler ({report['compiler']['sha256'][:10]})" * report["compiler_was_given"]
+        print(f"  {when}: commit {str(revision['commit'])[:10]}{changed}{given}, load average {report['load']}")
+    if before["compiler"] == after["compiler"]:
+        print("  Both have the same compiler and `std`, so each change is noise.")
+    for metric in UNITS:
+        print(f"  {metric}")
+        logarithms, noisy = [], 0
+        for name in after["set"]["cases"]:
+            one, two = before["pairs"][name], after["pairs"][name]
+            if off := [it for it in (one, two) if it["status"] != "measured"]:
+                print(f"    {name:16} not compared, {off[0]['status']}: {off[0]['reason']}")
+                logarithms.append(None)
+                continue
+            change = change_of(metric, one["metrics"][metric], two["metrics"][metric])
+            if "aic" not in change:
+                print(f"    {name:16} not compared, {change['note']}")
+                logarithms.append(None)
+                continue
+            values = " to ".join(shown(metric, it["metrics"][metric]["aic"]) for it in (one, two))
+            factors = " to ".join(factor(it["metrics"][metric]) for it in (one, two))
+            note = f" ({change['note']})" if change["note"] else ""
+            print(f"    {name:16} {values}, {change['aic'] - 1:+.1%}; times Rust {factors}{note}")
+            logarithms.append(math.log(change["aic"]))
+            noisy += bool(change["note"])
+        if metric in AVERAGED:
+            if None in logarithms:
+                print("    average          none, a pair is missing")
+            else:
+                average = math.exp(statistics.fmean(logarithms)) - 1
+                note = f" (with {noisy} of {len(logarithms)} changes that have a note)" if noisy else ""
+                print(f"    average          {average:+.1%}{note}")
+    return 0
+
+
+NUMBER = re.compile(
+    r"(?<!\w)(?<!\d\.)(?P<number>\d[\d_]*)(?=(?:[iu](?:8|16|32|64|size))?(?!\w))(?!\.\d)"
+)
+
+
+def with_number(source: str, old: int, new: int) -> tuple[str, int]:
+    """The source with `new` in each place of `old`, and how many places it had."""
+    places = 0
+
+    def replaced(found: re.Match[str]) -> str:
+        nonlocal places
+        if int(found["number"].replace("_", "")) != old:
+            return found[0]
+        places += 1
+        return str(new)
+
+    return NUMBER.sub(replaced, source), places
+
+
+def changed_case(case: Case, what: str, folder: Path) -> Case:
+    """The pair with another amount of work, in a folder of its own."""
+    old = case.work[what]
+    new = case.changed.get(what, old + max(1, old // 10))
+    texts = {}
+    for file in (case.aic, case.rust):
+        texts[file], places = with_number(file.read_text(encoding="utf-8"), old, new)
+        if not places:
+            raise failed(f"{file.name} has no {old}, but the list says that it is its {what}")
+    crate = folder / "rust"
+    (crate / "src/bin").mkdir(parents=True)
+    for name in ("Cargo.toml", "Cargo.lock"):
+        shutil.copy2(case.crate / name, crate / name)
+    aic, rust = folder / case.aic.name, crate / "src/bin" / case.rust.name
+    aic.write_text(texts[case.aic], encoding="utf-8")
+    rust.write_text(texts[case.rust], encoding="utf-8")
+    return replace(case, aic=aic, rust=rust)
+
+
+def check_work(options: argparse.Namespace) -> int:
+    """With each number of the work changed, both programs must print the same, and
+    something else than before. So the output depends on this work in both."""
+    manifest = read_manifest()
+    cases = cases_of(manifest, manifest["sets"][options.set]["cases"])
+    profile = manifest["profiles"][options.profile]
+    aic, errors, checked = examples.compiler(options), [], 0
+    for case in cases:
+        for what in case.work:
+            checked += 1
+            with tempfile.TemporaryDirectory(prefix="aic-comparison.") as scratch:
+                # The folder of the crate gives its name to the target folder of cargo.
+                folder = Path(scratch).resolve() / f"work-{case.crate.parent.name}"
+                folder.mkdir()
+                try:
+                    builder = Builder(aic, options.std.resolve(), profile, folder)
+                    both = builder.build(changed_case(case, what, folder))
+                    outputs = {}
+                    for side, program in both.items():
+                        code, outputs[side], error, _ = launch(program)
+                        if code != 0:
+                            raise failed(f"{program.name} ended with {code}: {error[:200]}")
+                    if outputs["aic"] != outputs["rust"]:
+                        raise failed(f"AICore printed {outputs['aic']!r}, and Rust {outputs['rust']!r}")
+                    if outputs["aic"] == case.output:
+                        raise failed("the output is the same as before")
+                    print(f"  {case.name}, {what}: both follow the change", flush=True)
+                except Result as result:
+                    errors.append(f"{case.name}, {what}: {result}")
+        for what in case.not_in_output:
+            print(f"  {case.name}, {what}: not checked, the output does not show it", flush=True)
+    for error in errors:
+        print(f"  {error}", file=sys.stderr)
+    print(f"rust-comparison: {checked - len(errors)} of {checked} amounts of work are checked by the output")
+    return int(bool(errors))
+
+
+def show_list(_: argparse.Namespace) -> int:
+    manifest = read_manifest()
+    for name, entry in manifest["sets"].items():
+        print(f"set {name}: {entry['about']}\n  {', '.join(entry['cases'])}")
+    for name, entry in manifest["profiles"].items():
+        print(f"profile {name}: {entry['about']}")
+    return 0
+
+
+def positive(text: str) -> int:
+    if (number := int(text)) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def main() -> int:
+    manifest = read_manifest()
+    parser = argparse.ArgumentParser(description="Compares AICore programs with the same ones in Rust.")
+    commands = parser.add_subparsers(required=True)
+    command = commands.add_parser("list", help="show the sets and the profiles")
+    command.set_defaults(work=show_list)
+
+    command = commands.add_parser("run", help="measure a set, and write a report")
+    command.set_defaults(work=run)
+    command.add_argument("--set", required=True, choices=manifest["sets"])
+    command.add_argument("--profile", required=True, choices=manifest["profiles"])
+    command.add_argument("--rounds", type=positive, default=11)
+    command.add_argument("--warmups", type=int, choices=range(10), default=1)
+    command.add_argument("--statistic", choices=STATISTICS, default="median")
+    command.add_argument("--skip", action="append", default=[], metavar="NAME", help="leave out a pair")
+    command.add_argument("--output", type=Path, help="the file of the report")
+
+    check = commands.add_parser("check-work", help="check that the output of each pair follows its work")
+    check.set_defaults(work=check_work)
+    check.add_argument("--set", required=True, choices=manifest["sets"])
+    check.add_argument("--profile", choices=manifest["profiles"], default="checked")
+    for command in (command, check):
+        command.add_argument("--aic", help="use this compiler instead of building one")
+        command.add_argument(
+            "--std", type=Path, default=examples.ROOT / "std", help="the `std` of this compiler"
+        )
+
+    command = commands.add_parser("compare", help="compare two reports of one set and profile")
+    command.set_defaults(work=compare)
+    command.add_argument("before", type=Path)
+    command.add_argument("after", type=Path)
+    options = parser.parse_args()
+    # Variables for AICore programs can change what a program does.
+    gate_report.set_environment()
+    return options.work(options)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

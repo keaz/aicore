@@ -1,0 +1,5 @@
+// Does nothing. Its time is what a program needs to start and to end.
+
+fn main() -> Int {
+    0
+}

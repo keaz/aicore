@@ -1,0 +1,15 @@
+import std.io;
+import std.vec;
+
+// The same as one, with room for the whole list from the start.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items: Vec[Int] = vec.reserve([], 4000000);
+    for i in 0..4000000 {
+        items = vec.push(items, i);
+    };
+    let kept = items[0];
+    items[0] = 123;
+    println_int(kept + items[0] + items[items.len - 1]);
+    0
+}

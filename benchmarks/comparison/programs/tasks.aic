@@ -1,0 +1,59 @@
+import std.concurrent;
+import std.io;
+import std.vec;
+
+// Four tasks take jobs from one channel, and add their results behind one lock.
+
+struct Job {
+    id: Int,
+    values: Vec[Int],
+}
+
+fn work(jobs: Receiver[Job], sums: Mutex[Int]) -> Int effects { concurrency } {
+    let mut done = 0;
+    while let Ok(job) = recv(jobs) {
+        let mut sum = 0;
+        for value in job.values {
+            sum += value * job.id % 7;
+        };
+        if let Ok(guard) = lock(sums) {
+            let mut mine = guard;
+            mine.value += sum;
+            unlock_guard(mine);
+        };
+        done += 1;
+    };
+    done
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let Ok(tx, rx) = try_buffered_channel::[Job](64) else {
+        return 1;
+    };
+    let Ok(sums) = try_new_mutex(0) else {
+        return 1;
+    };
+    let mut tasks: Vec[Task[Int]] = [];
+    for _ in 0..4 {
+        let Ok(task) = try_spawn(|| -> Int {
+            work(rx, sums)
+        }) else {
+            return 1;
+        };
+        tasks = vec.push(tasks, task);
+    };
+    for id in 0..200000 {
+        let _ = send(tx, Job {id: id, values: [id, id + 1, id + 2, id + 3]});
+    };
+    let _ = close_sender(tx);
+    let mut done = 0;
+    for task in tasks {
+        done += join(task).unwrap_or(0);
+    };
+    let total = match lock(sums) {
+        Ok(guard) => guard.value,
+        Err(_) => -1,
+    };
+    println_str(f"{done} {total}");
+    0
+}

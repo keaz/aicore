@@ -1,0 +1,10 @@
+# The Rust programs of scripts/ci/rust-comparison.py that `benchmarks/speed/rust` does not have.
+# The script sets the optimization level and the check for overflow, see ../manifest.json.
+[package]
+name = "comparison"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Not a part of the compiler.
+[workspace]

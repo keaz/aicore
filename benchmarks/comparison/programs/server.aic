@@ -1,0 +1,97 @@
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.string;
+import std.vec;
+
+// A TCP server with four clients: each request is one line, and so is each answer.
+
+fn answer(line: String) -> String {
+    let parts = string.split(string.trim(line), " ");
+    match parts[0] {
+        "ADD" => f"{string.parse_int(parts[1]).unwrap_or(0) + string.parse_int(parts[2]).unwrap_or(0)}\n",
+        "ECHO" => f"{parts[1]}\n",
+        _ => "ERROR\n",
+    }
+}
+
+fn serve(shared: Arc[TcpListener]) -> Int effects { concurrency, net } {
+    let Ok(listener) = arc_get(shared) else {
+        return 0;
+    };
+    let Ok(stream) = tcp_accept(listener, 5000) else {
+        return 0;
+    };
+    let _ = tcp_stream_set_nodelay(stream, true);
+    let mut served = 0;
+    while let Ok(data) = tcp_recv(stream, 256, 5000) {
+        if bytes.is_empty(data) {
+            break;
+        };
+        let _ = tcp_send(stream, bytes.from_string(answer(bytes.to_string_lossy(data))));
+        served += 1;
+    };
+    served
+}
+
+fn ask(address: String, count: Int) -> Int effects { net } capabilities { net } {
+    let Ok(stream) = tcp_connect(address, 5000) else {
+        return 0;
+    };
+    let _ = tcp_stream_set_nodelay(stream, true);
+    let mut size = 0;
+    for i in 0..count {
+        let request = if i % 2 == 0 {
+            f"ADD {i} 17\n"
+        } else {
+            f"ECHO text{i}\n"
+        };
+        let _ = tcp_send(stream, bytes.from_string(request));
+        if let Ok(data) = tcp_recv(stream, 256, 5000) {
+            size += bytes.byte_len(data);
+        };
+    };
+    size
+}
+
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io, net } {
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else {
+        return 1;
+    };
+    let Ok(address) = tcp_local_addr(listener) else {
+        return 1;
+    };
+    let Ok(shared) = try_arc_new(listener) else {
+        return 1;
+    };
+    let mut servers: Vec[Task[Int]] = [];
+    let mut clients: Vec[Task[Int]] = [];
+    for _ in 0..4 {
+        let Ok(mine) = try_arc_clone(shared) else {
+            return 1;
+        };
+        let Ok(server) = try_spawn(|| -> Int {
+            serve(mine)
+        }) else {
+            return 1;
+        };
+        let Ok(client) = try_spawn(|| -> Int {
+            ask(address, 10000)
+        }) else {
+            return 1;
+        };
+        servers = vec.push(servers, server);
+        clients = vec.push(clients, client);
+    };
+    let mut size = 0;
+    for client in clients {
+        size += concurrent.join(client).unwrap_or(0);
+    };
+    let mut served = 0;
+    for server in servers {
+        served += concurrent.join(server).unwrap_or(0);
+    };
+    println_str(f"{served} {size}");
+    0
+}
