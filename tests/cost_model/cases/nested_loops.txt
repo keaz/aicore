@@ -25,4 +25,4 @@ main (aic_main)
     allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?
   17:1 scope_end
     2 times release?, free?
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)

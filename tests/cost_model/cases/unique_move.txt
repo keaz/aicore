@@ -11,4 +11,4 @@ main (aic_main)
     calls stamp: nothing
   16:1 scope_end
     release?, free?
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)

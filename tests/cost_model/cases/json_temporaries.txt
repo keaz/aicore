@@ -42,4 +42,4 @@ main (aic_main)
     calls vec_len: nothing
   28:1 scope_end
     2 times release?, free?
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)

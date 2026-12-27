@@ -55,4 +55,4 @@ main (aic_main)
   29:1 scope_end
     release?, free?
 wrapper: __aic_spawn_entry_: allocate
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)

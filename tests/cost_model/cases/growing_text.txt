@@ -26,4 +26,4 @@ main (aic_main)
     calls hidden: allocate?, copy?, release?, free?
   25:1 scope_end
     2 times release?, free?
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)

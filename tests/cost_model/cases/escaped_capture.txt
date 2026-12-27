@@ -22,4 +22,4 @@ main (aic_main)
     can run closure: nothing
   13:1 scope_end
     2 times release?, free?
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)

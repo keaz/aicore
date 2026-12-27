@@ -12,4 +12,4 @@ main (aic_main)
   in all: allocate, copy, free
   15:5 source
     calls checked: allocate?, copy?, free?
-wrapper: main: allocate?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?, unknown (runtime: before_stop)
