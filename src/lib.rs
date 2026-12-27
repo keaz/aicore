@@ -41,6 +41,7 @@ mod field_names;
 mod fn_effects;
 pub mod format_files;
 pub mod formatter;
+pub mod full_check;
 pub mod fuzzing;
 pub mod impact;
 mod impl_heads;

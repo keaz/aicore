@@ -200,6 +200,7 @@ STD_AND_CLI_TESTS := \
 	show_checks_tests \
 	trust_report_tests \
 	panic_setting_tests \
+	patch_command_tests \
 	checked_proof_tests \
 	known_length_tests \
 	loop_limit_proof_tests \

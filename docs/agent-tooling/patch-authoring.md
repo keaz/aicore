@@ -26,7 +26,7 @@ aic patch --preview examples/e7/patch_protocol/patches/valid_patch.json --projec
 aic patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
 ```
 
-4. Re-run `aic check <project>` after apply if the patch is part of a larger edit batch.
+4. Run `aic test <project>`. The patch has the errors of `aic check` already, so the check needs no run of its own.
 
 These two calls know nothing of each other: when somebody changes the file between them, the apply plans its edits for the new text and can replace a change that you have not seen. Use a [receipt](#apply-only-what-you-previewed) when other people or agents work in the project.
 
@@ -411,16 +411,33 @@ Common conflict kinds:
 - `plan`: requested symbol/arm/field could not be planned
 - `overlap`: two operations target the same semantic location
 - `validate`: patched source no longer parses
-- `validate_semantics`: patched source parses but fails frontend type/effect validation. `operation_index` is the operation that brought the error. The message says so when the project has the error without the patch too.
+- `validate_semantics`: `aic check` would refuse the project after the last operation, see [the check of a patch](#the-check-of-a-patch). `operation_index` is the operation that brought the error. The message has up to three errors, each with its code and its place in the new text
 - `write_prepare`: failed to stage temporary patch output before commit
 - `precondition`: source changed between planning and commit; apply aborted before writes
 - `commit`: atomic commit/replace phase failed; rollback attempted automatically
+
+## The check of a patch
+
+A preview and an apply refuse a patch when `aic check` without options would refuse the project afterwards. The check covers the programs that `aic check <project>` covers: the main program, each file under `src` that it does not use, and the members of a workspace. It also covers each changed file that is in none of them, such as one in `tests`. It finds:
+
+- errors of syntax, names, types, effects and contracts;
+- with [`[checks] panic = "deny"`](../reference/contracts.md#a-package-that-cannot-stop-by-mistake) in `aic.toml`, each place that can stop the program (`E4021`);
+- functions that fail when the check runs them (`E4026` to `E4028`), such as a function that breaks its own `ensures`.
+
+Warnings are not in the answer, and the check does not use `z3`. Run `aic check --solver` for its answers.
+
+An error that the project had before the patch:
+
+- In the main program, or in the program of a changed file, it refuses the patch, and the message says `the project has this error without the patch too`. Correct it in the same document.
+- In another file it does not matter.
+
+`examples/e7/patch_protocol/patches/failing_contract_patch.json` adds a function that breaks its own `ensures`, so both modes refuse it.
 
 ## Determinism and safety
 
 - `preview` never mutates the workspace.
 - `apply` writes only when every operation is valid. A document with a conflict changes no file and creates none.
-- The type check reads the project in its place, with the new texts in memory. It covers the main program and each changed file that the main program does not use. It runs once for the whole document, after the last operation, and only when every operation could be planned.
+- The check reads the project in its place, with the new texts in memory. It runs once for the whole document, after the last operation, and only when every operation could be planned
 - A changed file keeps its permissions.
 - `apply` uses staged temp files plus atomic rename commit per target file.
 - Multi-file apply is transactional: precondition/prepare failures abort before commit and commit failures trigger deterministic rollback to the original workspace state.

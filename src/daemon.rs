@@ -346,7 +346,7 @@ impl DaemonState {
             Ok(front.module_files.clone())
         };
         if input.is_dir() {
-            check_package(&input, check)?;
+            check_package(&input, &ON_DISK, check)?;
             dedup_diagnostics(&mut diagnostics);
         } else {
             check(&input)?;

@@ -1,0 +1,17 @@
+{
+  "operations": [
+    {
+      "kind": "add_function",
+      "target_file": "src/main.aic",
+      "after_symbol": "handle_result",
+      "function": {
+        "name": "half",
+        "params": [{ "name": "k", "ty": "Float64" }],
+        "return_type": "Float64",
+        "requires": "k >= 0.0",
+        "ensures": "result >= 1.0",
+        "body": "k"
+      }
+    }
+  ]
+}

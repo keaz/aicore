@@ -268,7 +268,7 @@ Behavior:
 - apply precondition/prepare failures (`precondition`, `write_prepare`) abort before commit, and commit failures (`commit`) trigger rollback
 - overlapping semantic targets are rejected as `conflicts[].kind = "overlap"` before any write
 - with `--protocol 1.1`, an apply needs the receipt of a preview and writes nothing when the project changed after it (`conflicts[].kind = "receipt"`, with `reason`, `paths[]` and `recovery`)
-- parse-invalid or type/effect-invalid candidate states are rejected with stable `conflicts[]` entries that include `operation_index`, `message`, and optional `file`
+- candidate states with an error of syntax, or with an error that `aic check` finds, are rejected with stable `conflicts[]` entries that include `operation_index`, `message`, and optional `file`
 
 ## API conformance fast-path workflow
 

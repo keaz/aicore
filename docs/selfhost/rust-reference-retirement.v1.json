@@ -197,6 +197,7 @@
         "src/formatter.rs",
         "src/formatter/layout.rs",
         "src/formatter/lists.rs",
+        "src/full_check.rs",
         "src/impl_heads.rs",
         "src/import_fix.rs",
         "src/ir.rs",

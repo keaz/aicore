@@ -46,6 +46,7 @@ use aicore::driver::{
 };
 use aicore::format_files::{format_path, not_verified_message, Outcome};
 use aicore::formatter::format_program;
+use aicore::full_check::{complete_check, Steps};
 use aicore::intrinsic_verifier::verify_intrinsics;
 use aicore::ir::migrate_json_to_current;
 use aicore::lsp;
@@ -53,7 +54,7 @@ use aicore::machine_paths::canonical_machine_path;
 use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
 use aicore::ownership::{render_share_report, ShareEntry};
-use aicore::package_check::check_package;
+use aicore::package_check::{check_package, packages_of};
 use aicore::package_loader::{check_input, ON_DISK};
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
@@ -5747,10 +5748,7 @@ fn collect_check_data_unpositioned(
     let mut all = CheckData::default();
     let mut reported = checks::Reported::default();
     let mut check = |file: &Path| {
-        let mut front = run_frontend_with_options(file, frontend)?;
-        if !options.is_report() {
-            front.check_panic_setting(&ON_DISK);
-        }
+        let front = run_frontend_with_options(file, frontend)?;
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();
         let new = finalize_frontend_output(front, frontend, options, trials, &mut reported)?;
@@ -5761,13 +5759,12 @@ fn collect_check_data_unpositioned(
         check(input)?;
         return Ok(all);
     }
-    match workspace_build_plan(input) {
-        Ok(Some(plan)) => {
-            for member in &plan.members {
-                check_package(&member.root, &mut check)?;
+    match packages_of(input) {
+        Ok(packages) => {
+            for package in packages {
+                check_package(&package, &ON_DISK, &mut check)?;
             }
         }
-        Ok(None) => check_package(input, &mut check)?,
         Err(diag) => all.diagnostics.push(diag),
     }
     Ok(all)
@@ -5780,26 +5777,24 @@ fn finalize_frontend_output(
     trials: &[Trial],
     reported: &mut checks::Reported,
 ) -> anyhow::Result<CheckData> {
-    if options.warn_unused {
-        if let Ok(source) = fs::read_to_string(&front.file) {
-            let warnings =
-                aicore::unused_analysis::analyze_unused_warnings(&front, frontend, &source);
-            front.diagnostics.extend(warnings);
+    let steps = Steps {
+        panics: !options.is_report(),
+        // The list of the places has them all, also in a function that always fails. An error
+        // for this function would leave the list empty.
+        runs: options.show_checks.is_none() && options.trust.is_none(),
+        known: trials,
+        solver: options.solver.then_some(frontend),
+    };
+    let trials = complete_check(&mut front, steps, &ON_DISK, |front| {
+        if !options.warn_unused {
+            return aicore::unused_analysis::unused_variables(front);
         }
-    } else {
-        let warnings = aicore::unused_analysis::unused_variables(&front);
-        front.diagnostics.extend(warnings);
-    }
-    sort_diagnostics(&mut front.diagnostics);
-    let has_no_errors = !has_errors(&front.diagnostics);
-    if options.solver && has_no_errors {
-        aicore::contracts::check_with_solver(&mut front);
-        aicore::contracts::ask_about_operations(&mut front, frontend)?;
-    }
-    // The list of the places has them all, also in a function that always fails. An error for
-    // this function would leave the list empty.
-    let runs = options.show_checks.is_none() && options.trust.is_none() && has_no_errors;
-    let trials = runs.then(|| aicore::contracts::trial::check_by_running(&mut front, trials));
+        let source = fs::read_to_string(&front.file);
+        let warnings = source.map(|source| {
+            aicore::unused_analysis::analyze_unused_warnings(front, frontend, &source)
+        });
+        warnings.unwrap_or_default()
+    })?;
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
     let checks = options

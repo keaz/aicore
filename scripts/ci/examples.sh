@@ -1960,6 +1960,13 @@ PY
     fi
     python3 -m json.tool "$ARTIFACT_DIR/patch_invalid.json" >/dev/null
     grep -q '"kind": "validate_semantics"' "$ARTIFACT_DIR/patch_invalid.json"
+    # The function breaks its own contract, which `aic check` finds when it runs it.
+    if "${AIC[@]}" patch --apply "$invalid_patch_project/patches/failing_contract_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_contract.json"; then
+      echo "expected a patch with a broken contract to fail but passed" >&2
+      exit 1
+    fi
+    grep -q 'E4027' "$ARTIFACT_DIR/patch_contract.json"
+    diff -r "examples/e7/patch_protocol" "$invalid_patch_project"
     overlap_patch_project="$ARTIFACT_DIR/patch_protocol_overlap_project"
     cp -R "examples/e7/patch_protocol" "$overlap_patch_project"
     if "${AIC[@]}" patch --preview "$overlap_patch_project/patches/overlap_patch.json" --project "$overlap_patch_project" --json >"$ARTIFACT_DIR/patch_overlap.json"; then

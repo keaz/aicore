@@ -6,9 +6,12 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::ast;
+use crate::contracts::trial::Trial;
 use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_sources, FrontendOptions};
+use crate::full_check::{complete_check, Steps};
 use crate::machine_paths;
+use crate::package_check::{check_package, packages_of};
 use crate::package_loader::Sources;
 use crate::package_workflow::read_manifest;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
@@ -364,10 +367,28 @@ struct Progress {
     steps: Vec<Sources>,
 }
 
-/// The errors of a type check, and the files that it read.
+/// An error of the project with the texts of a patch.
+#[derive(Debug, Clone)]
+struct ProjectError {
+    /// The code, the text and the file, which stay when the lines above get other ones.
+    key: (String, String),
+    /// The message, with the line in the new text.
+    text: String,
+}
+
+/// The errors of a program, and the files that its check read.
 struct Check {
-    errors: Vec<String>,
+    /// The main file of the program.
+    program: String,
+    errors: Vec<ProjectError>,
+    module_files: BTreeMap<String, String>,
     files: BTreeSet<String>,
+}
+
+/// The first program with errors that a search looks for.
+struct FoundErrors {
+    program: String,
+    errors: Vec<ProjectError>,
 }
 
 pub fn read_patch_document(path: &Path) -> anyhow::Result<PatchDocument> {
@@ -717,9 +738,9 @@ impl PatchedProject {
         })
     }
 
-    /// Checks the program with the texts after the last operation, and each changed file
-    /// that the program does not use. Gives the files that this read. The error has the
-    /// operation that brought it.
+    /// Finds the errors that `aic check` finds for the project with the texts after the last
+    /// operation, and those of each changed file that no other program has. Gives the files
+    /// that this read. The error has the operation that brought it.
     fn check(
         &self,
         changed: &[PathBuf],
@@ -729,17 +750,33 @@ impl PatchedProject {
         let (Some(after), false) = (steps.last(), changed.is_empty()) else {
             return Ok(BTreeSet::new());
         };
-        let main = self
-            .main_file()
-            .map_err(|error| (0, format!("semantic validation failed: {error:#}")))?;
-        let inputs: Vec<&PathBuf> = main.iter().chain(changed).collect();
-        let (input, errors) = match find_errors(&inputs, after, |errors| !errors.is_empty()) {
+        let broken = |error: anyhow::Error| (0, format!("semantic validation failed: {error:#}"));
+        let main = self.main_file().map_err(broken)?;
+        let main = main.map(|path| display_path(&path));
+        let changed_files: Vec<String> = changed.iter().map(|path| display_path(path)).collect();
+        // The patch is not guilty of an old error in a program that it does not change.
+        let is_refused = |check: &Check| {
+            let mut errors = check.errors.clone();
+            let is_part = Some(&check.program) == main.as_ref();
+            if !errors.is_empty() && !is_part && !changed_files.contains(&check.program) {
+                for old in check_program(Path::new(&check.program), before, &mut Vec::new()).errors
+                {
+                    let same = errors.iter().position(|error| error.key == old.key);
+                    same.map(|index| errors.remove(index));
+                }
+            }
+            errors
+        };
+        let found = match self.search(changed, after, is_refused).map_err(broken)? {
             Ok(files) => return Ok(files),
             Err(found) => found,
         };
         let has_error = |sources| {
-            let is_there = |found: &[String]| found.contains(&errors[0]);
-            find_errors(&inputs, sources, is_there).is_err()
+            let is_there = |check: &Check| {
+                let same = |error: &&ProjectError| error.key == found.errors[0].key;
+                check.errors.iter().filter(same).cloned().collect()
+            };
+            matches!(self.search(changed, sources, is_there), Ok(Err(_)))
         };
         let mut since = steps.len() - 1;
         while since > 0 && has_error(&steps[since - 1]) {
@@ -749,14 +786,68 @@ impl PatchedProject {
             true => " (the project has this error without the patch too)",
             false => "",
         };
+        let texts = found.errors.iter().take(3).map(|error| error.text.as_str());
         Err((
             since,
             format!(
                 "semantic validation failed for {}: {}{note}",
-                display_path(input),
-                errors[..errors.len().min(3)].join(" | ")
+                found.program,
+                texts.collect::<Vec<_>>().join(" | ")
             ),
         ))
+    }
+
+    /// Checks the programs of `aic check`, and then each file of `changed` that none of them
+    /// has. Stops at the first program for which `wanted` gives errors, and otherwise gives
+    /// the files that the checks read.
+    fn search(
+        &self,
+        changed: &[PathBuf],
+        sources: &Sources,
+        wanted: impl Fn(&Check) -> Vec<ProjectError>,
+    ) -> anyhow::Result<Result<BTreeSet<String>, FoundErrors>> {
+        let mut found = None;
+        let mut trials = Vec::new();
+        let mut files = BTreeSet::new();
+        let mut covered = BTreeSet::new();
+        let mut visit = |input: &Path| {
+            if found.is_some() || covered.contains(&display_path(input)) {
+                return Ok(BTreeMap::new());
+            }
+            let check = check_program(input, sources, &mut trials);
+            let errors = wanted(&check);
+            files.extend(check.files);
+            covered.insert(check.program.clone());
+            if !errors.is_empty() {
+                let program = check.program;
+                found = Some(FoundErrors { program, errors });
+                return Ok(BTreeMap::new());
+            }
+            // An error can hide others, so the files of this program get their own check.
+            if !check.errors.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            covered.extend(check.module_files.values().cloned());
+            Ok(check.module_files)
+        };
+        let packages = packages_of(&self.root)
+            .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
+        for package in packages {
+            let has_main = || {
+                let main = machine_paths::canonical_machine_path_buf(&package.join("src/main.aic"));
+                main.exists() || sources.contains_key(&main)
+            };
+            if package.join("aic.toml").exists() || has_main() {
+                check_package(&package, sources, &mut visit)?;
+            }
+        }
+        for path in changed {
+            visit(path)?;
+        }
+        Ok(match found {
+            Some(found) => Err(found),
+            None => Ok(files),
+        })
     }
 
     fn writes(&self, edits: &[PatchEdit]) -> Vec<write::FileWrite> {
@@ -908,52 +999,67 @@ fn plan_operation(
     }
 }
 
-/// Stops at the first of `inputs` with the errors that `is_wanted` looks for, and gives it
-/// with its errors. Otherwise gives the files that the checks read. A file that an earlier
-/// input uses is a part of that check.
-fn find_errors<'a>(
-    inputs: &[&'a PathBuf],
-    sources: &Sources,
-    is_wanted: impl Fn(&[String]) -> bool,
-) -> Result<BTreeSet<String>, (&'a PathBuf, Vec<String>)> {
-    let mut checked = BTreeSet::new();
-    for input in inputs {
-        if checked.contains(&display_path(input)) {
-            continue;
+/// Checks the program of `input` as `aic check` does. `trials` has the functions that ran for
+/// another program with the same texts, and gets those of this one.
+fn check_program(input: &Path, sources: &Sources, trials: &mut Vec<Trial>) -> Check {
+    let run = || {
+        let mut front = run_frontend_with_sources(input, FrontendOptions::default(), sources)?;
+        let steps = Steps {
+            known: trials,
+            ..Steps::default()
+        };
+        let new = complete_check(&mut front, steps, sources, |_| Vec::new())?;
+        anyhow::Ok((front, new))
+    };
+    let (output, new) = match run() {
+        Ok(result) => result,
+        Err(error) => {
+            let text = format!("{error:#}");
+            let key = (text.clone(), String::new());
+            return Check {
+                program: display_path(input),
+                errors: vec![ProjectError { key, text }],
+                module_files: BTreeMap::new(),
+                files: BTreeSet::new(),
+            };
         }
-        let check = check_program(input, sources);
-        if is_wanted(&check.errors) {
-            return Err((input, check.errors));
+    };
+    trials.extend(new.into_iter().flatten());
+    let packages = output.module_files.iter().filter_map(|(module, file)| {
+        let folders = Path::new(file).ancestors().skip(1);
+        let mut manifests = folders.map(|folder| folder.join("aic.toml"));
+        match module.split('.').next() {
+            Some("std") => None,
+            _ => manifests.find(|path| path.is_file()),
         }
-        checked.extend(check.files);
+    });
+    let mut files: BTreeSet<String> = packages.map(|path| display_path(&path)).collect();
+    files.extend(output.module_files.values().cloned());
+    files.insert(output.file.clone());
+    let errors = output.diagnostics.iter().filter(|diag| diag.is_error());
+    Check {
+        errors: errors.map(ProjectError::of).collect(),
+        program: output.file,
+        module_files: output.module_files,
+        files,
     }
-    Ok(checked)
 }
 
-fn check_program(input: &Path, sources: &Sources) -> Check {
-    match run_frontend_with_sources(input, FrontendOptions::default(), sources) {
-        Ok(output) => {
-            let packages = output.module_files.iter().filter_map(|(module, file)| {
-                let folders = Path::new(file).ancestors().skip(1);
-                let mut manifests = folders.map(|folder| folder.join("aic.toml"));
-                match module.split('.').next() {
-                    Some("std") => None,
-                    _ => manifests.find(|path| path.is_file()),
-                }
-            });
-            let mut files: BTreeSet<String> = packages.map(|path| display_path(&path)).collect();
-            files.extend(output.module_files.into_values());
-            files.insert(output.file);
-            let errors = output.diagnostics.iter().filter(|diag| diag.is_error());
-            Check {
-                errors: errors.map(describe_diagnostic).collect(),
-                files,
-            }
+impl ProjectError {
+    fn of(diagnostic: &Diagnostic) -> Self {
+        let message = format!("{}: {}", diagnostic.code, diagnostic.message);
+        let Some(span) = diagnostic.spans.first() else {
+            let key = (message.clone(), String::new());
+            return Self { key, text: message };
+        };
+        let place = match (span.start_line, span.start_column) {
+            (Some(line), Some(column)) => format!("{}:{line}:{column}", span.file),
+            _ => span.file.clone(),
+        };
+        Self {
+            text: format!("{message} (at {place})"),
+            key: (message, span.file.clone()),
         }
-        Err(error) => Check {
-            errors: vec![format!("{error:#}")],
-            files: BTreeSet::new(),
-        },
     }
 }
 

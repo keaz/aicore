@@ -942,7 +942,7 @@ Patch behavior:
 - supported operation kinds are `create_file`, `add_import`, `add_function`, `add_item`, `add_doc_comment`, `replace_function_body`, `add_match_arm`, `modify_match_arm`, and `add_field`
 - operations with the same anchor keep the order of the document, and an operation can name what an earlier one added
 - `preview` is deterministic and write-free for a fixed project + patch document
-- `apply` writes only after every operation parses cleanly and the patched project passes frontend type/effect validation
+- `apply` writes only after every operation parses cleanly and the patched project has no error of `aic check`, also none of `[checks] panic = "deny"` and of the functions that the check runs ([which checks run](agent-tooling/patch-authoring.md#the-check-of-a-patch))
 - a project that is semantically invalid after the last operation is rejected as `conflicts[].kind = "validate_semantics"` with the `operation_index` that brought the error; the states in between may be invalid
 - overlapping semantic targets are rejected as `conflicts[].kind = "overlap"` before any write is attempted
 - apply uses staged temp outputs plus atomic rename commit per touched file

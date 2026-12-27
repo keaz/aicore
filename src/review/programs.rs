@@ -23,9 +23,8 @@ use crate::impact::Graph;
 use crate::ir;
 use crate::machine_paths::canonical_machine_path;
 use crate::ownership::visit_block;
-use crate::package_check::check_package;
+use crate::package_check::{check_package, packages_of};
 use crate::package_loader::ON_DISK;
-use crate::package_workflow::workspace_build_plan;
 use crate::semantic_diff::project::Project;
 use crate::semantic_diff::SemanticChange;
 
@@ -168,12 +167,11 @@ pub(super) fn check(
             checked.extend(files.values().map(|file| new.short(file)));
             Ok(files)
         };
-        let result = match workspace_build_plan(&root) {
-            Ok(Some(plan)) => {
-                let mut members = plan.members.iter();
-                members.try_for_each(|member| check_package(&member.root, &mut check))
+        let result = match packages_of(&root) {
+            Ok(packages) => {
+                let mut packages = packages.iter();
+                packages.try_for_each(|package| check_package(package, &ON_DISK, &mut check))
             }
-            Ok(None) => check_package(&root, &mut check),
             Err(error) => {
                 state.errors.push(error);
                 Ok(())
