@@ -152,8 +152,7 @@ pub fn analyze_data(
     let analysis = Analysis::new(program, checked, file, item_modules, module_files);
     let mut data = DataAnalysis::new(&analysis, program, checked, None);
     data.solve();
-    let kept = data.kept_values();
-    let params = data.params;
+    let (params, kept) = data.modes_and_kept_values();
     program.ownership.data = DataOwnership { params, kept };
 }
 
@@ -322,6 +321,8 @@ pub(super) struct DataAnalysis<'a> {
     params_read: RefCell<BTreeSet<ir::SymbolId>>,
     /// Where each function borrows, for generated code.
     borrows: BTreeMap<ir::SymbolId, Borrows>,
+    /// What each function keeps, when the modes are not for generated code.
+    kept: BTreeMap<ir::SymbolId, Vec<KeptValue>>,
     known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
     /// The type parameters of each function that an instance binds to a type whose values have
     /// an end that a program can see, see `lends`.
@@ -355,6 +356,7 @@ impl<'a> DataAnalysis<'a> {
             params: BTreeMap::new(),
             caught_params: BTreeMap::new(),
             borrows: BTreeMap::new(),
+            kept: BTreeMap::new(),
             owning: roots.map(|roots| roots.exported),
             params_read: RefCell::default(),
             known_categories: RefCell::default(),
@@ -424,12 +426,17 @@ impl<'a> DataAnalysis<'a> {
         while let Some((_, symbol)) = pending.pop_first() {
             let Analyzed {
                 takes,
+                kept,
                 caught_params,
                 borrows,
                 ..
             } = self.analyze(symbol);
+            // A function is analyzed again when the modes that it read change. So the last
+            // result for each one is the result with the final modes.
             if self.owning.is_some() {
                 self.borrows.insert(symbol, borrows);
+            } else {
+                self.kept.insert(symbol, kept);
             }
             for callee in self.params_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
@@ -482,19 +489,15 @@ impl<'a> DataAnalysis<'a> {
         !param.mutable_receiver && self.category(&ty, &generics_of(func)) == ValueCategory::Data
     }
 
-    fn kept_values(&self) -> Vec<KeptValue> {
-        let mut kept = Vec::new();
-        for (symbol, info) in &self.analysis.functions {
-            if !info.func.is_intrinsic && !info.func.is_extern {
-                kept.extend(self.analyze(*symbol).kept);
-            }
-        }
+    /// After [`Self::solve`]: the modes of all functions, and the values that they keep.
+    fn modes_and_kept_values(self) -> (CallModes, Vec<KeptValue>) {
+        let mut kept: Vec<KeptValue> = self.kept.into_values().flatten().collect();
         kept.sort_by(|a, b| {
             let key = |kept: &KeptValue| (kept.span.start, kept.span.end);
             (&a.file, key(a), &a.keeper).cmp(&(&b.file, key(b), &b.keeper))
         });
         kept.dedup();
-        kept
+        (self.params, kept)
     }
 
     /// Turns the function into steps and walks them, until no other binding or
@@ -3416,5 +3419,68 @@ fn replace(place: &Place, live: &mut Live) {
             let part = place.path[read.path.len()..].to_vec();
             later.replaced.insert(part);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::driver::{run_frontend, run_on_compiler_stack, FrontendOutput};
+
+    /// `relay` and `Shelf::hold` get their first result before the function that they call
+    /// has its final modes, because the functions call each other.
+    const CIRCLES: &str = "import std.io;\nimport std.string;\nimport std.vec;\n\n\
+        struct Shelf { items: Vec[String] }\n\n\
+        fn relay(name: String, n: Int) -> Vec[String] {\n    \
+        let kept = keep(name, n);\n    vec.push(kept, name)\n}\n\n\
+        fn keep(name: String, n: Int) -> Vec[String] {\n    \
+        if n > 0 { relay(name, n - 1) } else { [name] }\n}\n\n\
+        impl Shelf {\n    fn hold(self, name: String, n: Int) -> Shelf {\n        \
+        let next = self.put(name, n);\n        if n > name.len() { next.put(name, 0) } else { next }\n    }\n\n    \
+        fn put(self, name: String, n: Int) -> Shelf {\n        \
+        if n > 0 { self.hold(name, n - 1) } else { Shelf { items: self.items.push(name) } }\n    }\n}\n\n\
+        fn main() -> Int effects { io } capabilities { io } {\n    \
+        let shelf = Shelf { items: relay(\"a\", 2) };\n    \
+        print_int(shelf.hold(\"b\", 2).items.len());\n    0\n}\n";
+
+    fn checked(source: &str) -> FrontendOutput {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("main.aic");
+        std::fs::write(&path, source).expect("write the program");
+        let front = run_on_compiler_stack("ownership", || run_frontend(&path));
+        let front = front.expect("a thread").expect("the front end");
+        assert!(front.diagnostics.is_empty(), "{:#?}", front.diagnostics);
+        front
+    }
+
+    #[test]
+    fn the_last_result_for_each_function_has_the_final_modes() {
+        let front = checked(CIRCLES);
+        let analysis = Analysis::new(&front.ir, &front.typecheck, "", None, None);
+        let mut data = DataAnalysis::new(&analysis, &front.ir, &front.typecheck, None);
+        data.solve();
+        for (symbol, info) in &analysis.functions {
+            let kept = data.kept.get(symbol).cloned().unwrap_or_default();
+            if info.func.is_intrinsic || info.func.is_extern {
+                assert!(kept.is_empty(), "{}", info.func.name);
+            } else {
+                assert_eq!(kept, data.analyze(*symbol).kept, "{}", info.func.name);
+            }
+        }
+        // Without the second look at `relay`, nothing would keep the name in the first call.
+        let relay = analysis.function_named("relay")[0];
+        let keepers: Vec<&Keeper> = data.kept[&relay].iter().map(|it| &it.keeper).collect();
+        let by_call = |name: &str| keepers.contains(&&Keeper::Call(name.to_string()));
+        assert!(by_call("keep"), "{keepers:?}");
+    }
+
+    #[test]
+    fn one_analysis_has_the_answers_of_two() {
+        let mut front = checked(CIRCLES);
+        let alone = front.parameter_modes().expect("a program without errors");
+        let (shares, modes) = front.all_shares_and_modes();
+        assert_eq!(modes, alone);
+        assert_eq!(shares, front.all_shares_and_modes().0);
+        assert!(shares.iter().any(|share| share.function == "relay"));
     }
 }

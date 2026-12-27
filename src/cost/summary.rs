@@ -84,6 +84,7 @@ struct Next {
 }
 
 /// The costs of each function that has code.
+#[derive(Debug)]
 pub struct Summaries {
     trace: Trace,
     symbols: Vec<String>,

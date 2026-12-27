@@ -199,7 +199,8 @@ The **witness** is a shortest list of calls from the function to a place that do
 gives the same list. A list longer than 32 calls shows the first 31 and the last one, and says how many are left out.
 
 Nothing is kept from one run to the next. Each run reads the whole program again, so a change in one function reaches all
-of its callers, also those in other modules. [What the analysis takes](#what-the-analysis-takes) has the times. `aic check`
+of its callers, also those in other modules. [Decision 9](#9-nothing-is-kept-between-runs) has the reason, and [What the
+analysis takes](#what-the-analysis-takes) the times. `aic check`
 runs it only when a report or an attribute asks for it.
 
 ### 8. A limit in bytes is measured, and not proven
@@ -235,6 +236,36 @@ So the limit is a test. It gives an exact answer for the arguments of the test, 
   is in its limit.
 - **Properties have no limit.** Each case has other values. The sum over all cases depends on the seed, and a limit for
   each case is a statement about the largest random value.
+
+### 9. Nothing is kept between runs
+
+[#648] asked whether a report after a small change can use parts of the one before. The answer of 2026-12-28 is no, with
+these measurements of the self-host compiler (44,000 lines, 39 MB of code for LLVM in 2,619 functions):
+
+| Change in one function | Functions with other code | The same without the numbers in it |
+|---|---:|---:|
+| Its body | 1,097 | 1 |
+| Its parameters, and one call | 1,116 | 8 |
+| A parameter that it keeps now | 1,346 | 23 |
+
+- **There is something to save, and no safe key for it.** Few functions really change. But the generator has one state for
+  the whole program: the numbers of texts and debug entries, the helpers that an earlier function needed, and what the
+  called functions do with their arguments. The key of a function would have to name all of this. A key that forgets one
+  thing gives a wrong "proven absent", and nobody sees it.
+- **It would save about a third at most.** Only the code for LLVM and reading it belong to one function: 1.2 s of 3.2 s.
+  The check, the plan of the calls, the search through the calls and the report need the whole program in each run. The
+  store itself takes time and room too: 39 MB of text for each state of a program, or 5 MB when it is packed, and
+  something has to remove the old ones.
+- **A store for a program without a change** would save more, and nobody waits for it: whoever has the report can keep it
+  with `--json`, and `aic diff --ownership` reads it.
+- **What one run did more than once is gone.** The report found the second owners and the modes of the parameters with
+  the same analysis of all functions, and did it more than once. Now it is one. And a program with `#[no_alloc]`,
+  `#[no_copy]` or `#[no_rc]` had two analyses of its costs, one for the promise and one for the report. The report now
+  takes those of the check (`KnownCosts`), when both are for the same build. This helps the first run as much as each
+  later one. There is nothing to clean up, and no entry can be old or broken.
+
+This can change when the generator writes each function without the state of the others, for example to use several
+threads. Then the key is the input of one function.
 
 ## What this means for the next tasks
 
@@ -329,17 +360,36 @@ functions with a plain type share nothing, as the case `generic_values` shows wi
 Measured with a release build of `aic` on macOS and arm64, in milliseconds. "Check" is the front end, which `aic check`
 runs in any case. The other columns are what the analysis adds.
 
-| Program | Check | Code for LLVM | Reading it | Calls and answers | Added |
-|---|---:|---:|---:|---:|---:|
-| `examples/core/costs_of_calls` (40 KB of code) | 57 | 13 | 1 | 1 | 15 |
-| `examples/io/postgres_tls_scram_reference.aic` (235 KB) | 80 | 22 | 1 | 1 | 24 |
-| The self-host compiler (81 MB) | 540 | 2,570 | 160 | 81 | 2,810 |
+Measured again on 2026-12-28 for [#648], the median of five runs. "Small" is a program of 36 lines that uses `std`,
+and "large" is the self-host compiler with 44,000 lines. "Before" is the compiler without the changes of [decision
+9](#9-nothing-is-kept-between-runs), and both ran in turn.
 
-- A normal `aic check` does not run the analysis, so its time stays the same: 0.54 s for the self-host compiler. With the
-  analysis it needs 3.4 s and 580 MB of memory instead of 190 MB.
-- Nine tenths of the added time are the code generator. An analysis of the source would be faster, and it would need a
-  second list of all operations that the code generator adds, which can differ from the code.
-- After a change the analysis takes the same time as at first: it keeps nothing.
+| Run | Small, before | Small | Large, before | Large | Memory, large |
+|---|---:|---:|---:|---:|---:|
+| `aic check` | 124 | 123 | 786 | 814 | 200 MB |
+| `aic check --report-ownership=full --json` | 232 | 209 | 4,202 | 3,515 | 465 MB |
+| The same again, nothing changed | 228 | 200 | 4,047 | 3,216 | 465 MB |
+| After a change of one body | 232 | 198 | 3,946 | 3,254 | 465 MB |
+| After a change of a signature and its call | 230 | 203 | 3,955 | 3,414 | 465 MB |
+| After a parameter is kept that was only read | 230 | 198 | 3,854 | 3,161 | 465 MB |
+| `aic check` of a program with a promise | 158 | 151 | 2,721 | 2,553 | 420 MB |
+| The report for a program with a promise | 248 | 201 | 5,669 | 3,124 | 456 MB |
+
+Two runs of `aic check` differ by up to 7 %. Both compilers do the same work there.
+
+| Part of the report, before | Small | Large |
+|---|---:|---:|
+| Second owners and modes of the parameters (now about half) | 41 | 1,150 |
+| Plan of the calls | 5 | 480 |
+| Code for LLVM | 13 | 1,080 |
+| Reading it | 1 | 150 |
+| Trace, calls and answers | 1 | 70 |
+| The report itself | 15 | 240 |
+
+- A normal `aic check` does not run the analysis.
+- A report takes the same time after a change as at first.
+- The code generator is the largest part. An analysis of the source would be faster, and it would need a second list of
+  all operations that the code generator adds, which can differ from the code.
 
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568
@@ -352,3 +402,4 @@ runs in any case. The other columns are what the analysis adds.
 [#581]: https://github.com/keaz/aicore/issues/581
 [#583]: https://github.com/keaz/aicore/issues/583
 [#613]: https://github.com/keaz/aicore/issues/613
+[#648]: https://github.com/keaz/aicore/issues/648

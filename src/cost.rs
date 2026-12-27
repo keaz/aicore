@@ -80,6 +80,34 @@ impl<'a> Settings<'a> {
     }
 }
 
+/// The costs that the check of the promises found (see `contracts`), for a report about the
+/// same program. They hold as long as nothing changes the program.
+#[derive(Debug)]
+pub struct KnownCosts {
+    artifact: ArtifactKind,
+    link: LinkOptions,
+    is_wasm: bool,
+    summaries: Summaries,
+}
+
+impl KnownCosts {
+    pub(crate) fn new(settings: &Settings, summaries: Summaries) -> Self {
+        Self {
+            artifact: settings.artifact,
+            link: settings.link.clone(),
+            is_wasm: settings.is_wasm,
+            summaries,
+        }
+    }
+
+    /// The costs, when they are those of this build.
+    fn of_build(self, settings: &Settings) -> Option<Summaries> {
+        let is_same = (self.artifact, &self.link, self.is_wasm)
+            == (settings.artifact, settings.link, settings.is_wasm);
+        is_same.then_some(self.summaries)
+    }
+}
+
 /// What the functions of the runtime cost. The build script has read their source.
 pub fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -124,4 +152,71 @@ pub fn analyze_with_sources(
     let trace = Trace::read(&module, &text, runtime, Subject::Costs, is_whole);
     let summaries = Summaries::new(trace).with_instances(instances);
     Ok(summaries.with_closures(closures))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::report::{program_costs, Form, Request};
+    use super::*;
+    use crate::driver::{
+        run_frontend, run_frontend_for_costs, run_on_compiler_stack, FrontendOptions,
+    };
+
+    const PROMISES: &str = "import std.io;\nimport std.vec;\n\n\
+        #[no_alloc]\nfn last(all: Vec[Int]) -> Int { all[all.len() - 1] }\n\n\
+        pub fn apply(change: Fn(Int) -> Int, n: Int) -> Int { change(n) }\n\n\
+        fn main() -> Int effects { io } capabilities { io } {\n    \
+        print_int(apply(|n| n + last([1, 2]), 3));\n    0\n}\n";
+
+    fn report(front: &mut FrontendOutput, link: &LinkOptions, profile: Profile) -> String {
+        let request = Request {
+            form: Form::Full,
+            function: None,
+            declared_at: None,
+            profile,
+            root: Path::new("/"),
+            sources: &ON_DISK,
+        };
+        let costs = program_costs(front, link, &request).expect("the costs");
+        serde_json::to_string_pretty(&costs).expect("JSON")
+    }
+
+    #[test]
+    fn the_costs_of_the_check_are_those_of_a_new_analysis() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("main.aic");
+        std::fs::write(&path, PROMISES).expect("write the program");
+        let work = || {
+            let options = FrontendOptions::default();
+            let load = || run_frontend_for_costs(&path, options).expect("the front end");
+            let new = || run_frontend(&path).expect("the front end");
+            assert!(new().known_costs.is_none(), "only a report needs them");
+
+            let link = LinkOptions::default();
+            let mut front = load();
+            assert!(front.diagnostics.is_empty(), "{:#?}", front.diagnostics);
+            assert!(front.known_costs.is_some());
+            let first = report(&mut front, &link, Profile::Program);
+            assert!(front.known_costs.is_none(), "the report takes them");
+            assert_eq!(first, report(&mut front, &link, Profile::Program));
+            assert_eq!(first, report(&mut new(), &link, Profile::Program));
+
+            // The costs of another build are not those of the check: other code can call
+            // `apply` with any function.
+            let library = report(&mut load(), &link, Profile::Library);
+            assert_eq!(library, report(&mut new(), &link, Profile::Library));
+            assert_ne!(library, first);
+            let other = LinkOptions {
+                libs: vec!["other".to_string()],
+                ..LinkOptions::default()
+            };
+            let known = load().known_costs.expect("the costs of the check");
+            assert!(known.of_build(&Settings::of_program(&other)).is_none());
+            let known = load().known_costs.expect("the costs of the check");
+            assert!(known.of_build(&Settings::of_program(&link)).is_some());
+        };
+        run_on_compiler_stack("costs", work).expect("a thread");
+    }
 }

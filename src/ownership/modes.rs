@@ -6,6 +6,8 @@
 //! rules of the language, not the calling convention of generated code, see
 //! `calls.rs`.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use super::data::DataAnalysis;
@@ -139,6 +141,23 @@ pub fn parameter_modes(
     program: &ir::Program,
     checked: &TypecheckOutput,
 ) -> BTreeMap<ir::SymbolId, Vec<ParameterMode>> {
+    modes_with(program, checked, None)
+}
+
+/// Like [`parameter_modes`], when [`analyze_data`] has just looked at `program`. Both need
+/// the same analysis of all functions, which takes most of their time.
+pub fn parameter_modes_after_analysis(
+    program: &ir::Program,
+    checked: &TypecheckOutput,
+) -> BTreeMap<ir::SymbolId, Vec<ParameterMode>> {
+    modes_with(program, checked, Some(&program.ownership.data.params))
+}
+
+fn modes_with(
+    program: &ir::Program,
+    checked: &TypecheckOutput,
+    known: Option<&CallModes>,
+) -> BTreeMap<ir::SymbolId, Vec<ParameterMode>> {
     let analysis = Analysis::new(program, checked, "", None, None);
     let data = DataAnalysis::new(&analysis, program, checked, None);
     let mut functions = Vec::new();
@@ -166,7 +185,10 @@ pub fn parameter_modes(
             func.params.iter().map(kind_of).collect()
         })
         .collect();
-    let (data_modes, ..) = data.call_plan();
+    let data_modes = match known {
+        Some(known) => Cow::Borrowed(known),
+        None => Cow::Owned(data.call_plan().0),
+    };
 
     let mut found = BTreeMap::new();
     for ((func, is_declaration), kinds) in functions.into_iter().zip(kinds) {

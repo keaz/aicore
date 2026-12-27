@@ -73,7 +73,7 @@ pub use drop_effects::{
     check_drop_circles, drop_effects, has_drop_with_effects, DropEffects, DropPoint, Ending,
 };
 pub use intrinsics::known_summary;
-pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
+pub use modes::{parameter_modes, parameter_modes_after_analysis, Mode, ParameterMode, ValueKind};
 pub use must_end::{ending_methods, MUST_END};
 pub(crate) use must_end::{names_with, with_article};
 pub use no_share::{check_no_share, NO_SHARE};

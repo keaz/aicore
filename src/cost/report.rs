@@ -392,8 +392,7 @@ pub fn program_costs(
     link: &LinkOptions,
     request: &Request,
 ) -> Result<ProgramCosts, Vec<Diagnostic>> {
-    let shares = front.all_shares();
-    let modes = front.parameter_modes().unwrap_or_default();
+    let (shares, modes) = front.all_shares_and_modes();
     let settings = Settings {
         artifact: match request.profile {
             Profile::Program => ArtifactKind::Exe,
@@ -403,7 +402,11 @@ pub fn program_costs(
         is_wasm: false,
     };
     let sources = request.sources;
-    let summaries = analyze_with_sources(front, &settings, sources)?;
+    let known = front.known_costs.take().filter(|_| sources.is_empty());
+    let summaries = match known.and_then(|known| known.of_build(&settings)) {
+        Some(summaries) => summaries,
+        None => analyze_with_sources(front, &settings, sources)?,
+    };
     let files = Files::new(front, request.root);
     let functions = Functions::new(front, &summaries, sources);
     let is_full = request.form() == Form::Full;

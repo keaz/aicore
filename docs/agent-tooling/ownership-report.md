@@ -196,4 +196,4 @@ A tool that compares reports itself can only do it when these fields are equal i
 - `target` is always `native`. On `wasm32` the host has the memory functions, and nobody knows what they do.
 - The report has the functions of the package in the folder, and not those of its dependencies. Ask for these with `--function`.
 - A file that `main` does not import is a program of its own in `programs`. A function that several of them have is only in the first one. Two such files can each have a `main` without a module: `file` and `input` say which one an entry is about.
-- `--report-ownership` needs the code of the whole program, so it takes longer than a check.
+- `--report-ownership` needs the code of the whole program, so it takes longer than a check: about 0.1 s more for a small program, and 2.4 s more for one with 44,000 lines. It takes the same time after a small change, because the compiler keeps nothing between two runs. Save the JSON when you need the answers again.

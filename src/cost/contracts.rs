@@ -248,6 +248,15 @@ pub fn is_used(program: &ir::Program) -> bool {
 /// checked its promise. The program must have no errors. The files in `sources` have the
 /// text there.
 pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> Vec<Diagnostic> {
+    check_and_keep(front, settings, sources).0
+}
+
+/// Like [`check`], with the costs of the program when a promise needs them.
+pub(crate) fn check_and_keep(
+    front: &FrontendOutput,
+    settings: &Settings,
+    sources: &Sources,
+) -> (Vec<Diagnostic>, Option<Summaries>) {
     let functions = || front.ir.items.iter().flat_map(functions);
     let has = |is_about_panics: bool| {
         let mut contracts = functions().flat_map(|function| contracts_of(&function.attrs));
@@ -255,10 +264,14 @@ pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> 
     };
     // The code generator can refuse the program. Then a build fails with these errors.
     let mut found = Vec::new();
+    let mut costs = None;
     if has(false) {
         match super::analyze_with_sources(front, settings, sources) {
-            Ok(summaries) => found.extend(judge(front, settings, sources, &summaries, None)),
-            Err(diagnostics) => return diagnostics,
+            Ok(summaries) => {
+                found.extend(judge(front, settings, sources, &summaries, None));
+                costs = Some(summaries);
+            }
+            Err(diagnostics) => return (diagnostics, None),
         }
     }
     if has(true) {
@@ -267,10 +280,10 @@ pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> 
                 let summaries = &panics.summaries;
                 found.extend(judge(front, settings, sources, summaries, Some(&panics)));
             }
-            Err(diagnostics) => return diagnostics,
+            Err(diagnostics) => return (diagnostics, None),
         }
     }
-    found
+    (found, costs)
 }
 
 /// The answers for the promises about panics when there are `panics`, or for all others.

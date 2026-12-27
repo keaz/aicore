@@ -53,6 +53,8 @@ pub struct FrontendOutput {
     /// The file of the items without a module.
     pub file: String,
     pub timings: FrontendTimings,
+    /// Only from [`run_frontend_for_costs`]. What changes the program has to remove them.
+    pub(crate) known_costs: Option<cost::KnownCosts>,
 }
 
 impl FrontendOutput {
@@ -134,10 +136,18 @@ impl FrontendOutput {
         ownership::share_report(&self.ir)
     }
 
-    /// Like `share_report`, with the shares in all modules of `std`.
-    pub fn all_shares(&mut self) -> Vec<ownership::ShareEntry> {
+    /// Like [`Self::share_report`], with the shares in all modules of `std`, and the answer
+    /// of [`Self::parameter_modes`]. One analysis gives both. The program must have no errors.
+    pub fn all_shares_and_modes(
+        &mut self,
+    ) -> (
+        Vec<ownership::ShareEntry>,
+        BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>,
+    ) {
         self.analyze_data();
-        ownership::all_shares(&self.ir)
+        let shares = ownership::all_shares(&self.ir);
+        let modes = ownership::parameter_modes_after_analysis(&self.ir, &self.typecheck);
+        (shares, modes)
     }
 
     fn analyze_data(&mut self) {
@@ -382,6 +392,20 @@ pub fn run_frontend_with_options(
     run_frontend_with_sources(path, options, &ON_DISK)
 }
 
+/// Like [`run_frontend_with_options`], for a report about the costs of the program
+/// ([`cost::report`]). The check of a promise such as `#[no_alloc]` needs the costs of all
+/// functions too. This keeps them, so that the report does not have to find them again.
+pub fn run_frontend_for_costs(
+    path: &Path,
+    options: FrontendOptions,
+) -> anyhow::Result<FrontendOutput> {
+    let mut costs = None;
+    let keep = |found| costs = Some(found);
+    let mut front = run_frontend_and_keep_costs(path, options, &ON_DISK, Tests::Checked, keep)?;
+    front.known_costs = costs;
+    Ok(front)
+}
+
 /// Like [`run_frontend_with_options`], with the text of `sources` for the files
 /// that have one there.
 pub fn run_frontend_with_sources(
@@ -431,6 +455,17 @@ fn run_frontend_with_tests(
     sources: &Sources,
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
+    run_frontend_and_keep_costs(path, options, sources, tests, |_| ())
+}
+
+/// `keep` gets the costs of the program when a promise needs them.
+fn run_frontend_and_keep_costs(
+    path: &Path,
+    options: FrontendOptions,
+    sources: &Sources,
+    tests: Tests,
+    keep: impl FnOnce(cost::KnownCosts),
+) -> anyhow::Result<FrontendOutput> {
     let mut front = run_frontend_passes(path, options, sources, tests)?;
     if !has_errors(&front.diagnostics) {
         let started = Instant::now();
@@ -442,7 +477,10 @@ fn run_frontend_with_tests(
         let started = Instant::now();
         let link = resolve_native_link_options(&find_project_root(path))?;
         let build = cost::Settings::of_program(&link);
-        let mut found = cost::contracts::check(&front, &build, sources);
+        let (mut found, costs) = cost::contracts::check_and_keep(&front, &build, sources);
+        if let Some(costs) = costs {
+            keep(cost::KnownCosts::new(&build, costs));
+        }
         // Without its tests, a program can have no code for a function that only they use.
         found.retain(|found| tests == Tests::Checked || found.is_error());
         front.diagnostics.extend(found);
@@ -559,6 +597,7 @@ fn run_frontend_passes(
             traits_of_paths: Default::default(),
             file,
             timings,
+            known_costs: None,
         });
     };
     let mut item_modules = load.item_modules.clone();
@@ -631,6 +670,7 @@ fn run_frontend_passes(
             traits_of_paths,
             file,
             timings,
+            known_costs: None,
         });
     }
     let around = typecheck::drop_effects::Surroundings {
@@ -805,6 +845,7 @@ fn run_frontend_passes(
         traits_of_paths,
         file,
         timings,
+        known_costs: None,
     })
 }
 
