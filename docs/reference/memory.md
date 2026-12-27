@@ -1165,6 +1165,17 @@ It prints `failed: division_by_zero{op:div,type:Int}: integer division by zero` 
 
 Runnable examples: [`examples/core/catch_panic.aic`](../../examples/core/catch_panic.aic), and [`examples/core/catch_many_panics.aic`](../../examples/core/catch_many_panics.aic) with 10,000 panics that leave no memory behind. [`empty_place_after_panic.aic`](../../examples/core/empty_place_after_panic.aic) gives a lock a new value after a panic took the old one. [`catch_panic_invalid.aic`](../../examples/core/catch_panic_invalid.aic) and [`catch_panic_reference_invalid.aic`](../../examples/core/catch_panic_reference_invalid.aic) show the errors.
 
+## Where memory comes from
+
+Texts, lists, boxes, closures and all other values with storage have a block of memory. A block of up to 496 bytes comes from the runtime, because the allocator of the system needs more time for a small block than most programs need to use it. Larger blocks come from the system.
+
+- A thread gets its small blocks from pages of its own, so threads do not wait for each other. A value that ends on another thread gives its block back to the thread that made it.
+- Pages without a block go to the next thread that needs one, and after a moment back to the system.
+- A program can use up to 64 GB in small blocks. After that, small blocks come from the system too. This is also so when the system does not give the program a range of 66 GB of addresses, for example under `ulimit -v`. The range needs no memory before the program uses it, but tools show it as virtual memory.
+- The first 128 small blocks of each thread come from the system, so a task that only waits needs no pages.
+
+**`--system-allocator`.** `aic build --system-allocator` and `aic run --system-allocator` take every block from the system. The program does the same. Use it for a tool that looks at each block, such as `leaks` and `heap` on macOS or Valgrind on Linux, and to replace the allocator of the system, for example with `LD_PRELOAD`. A build with `--check-leaks`, `--asan` or `--tsan`, and one for WebAssembly, always takes all blocks from the system.
+
 ## Running out of memory
 
 An allocation never fails silently. When there is no memory for a value, the program ends at once with exit code **71** and a message that names the size:
@@ -1242,7 +1253,7 @@ These limits belong to the model. No later version is planned to remove them.
 | A closure or `dyn` value stays until the end of its scope, also after its last use. | Put it into a block of its own. |
 | A program cannot use a socket, file or process that it inherits from the process that started it: no function makes a handle out of a number. | Open the resource in the program, for example connect to an address that the other process passes on. |
 | The compiler does not see what C code does. | A function called through `extern "C"` must not free its arguments or keep them. `--asan` finds many mistakes. |
-| Freed memory goes back to the allocator of the system, which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `AIC_LEAK_STATS=1`, and not the size of the process. |
+| Freed memory goes back to [an allocator](#where-memory-comes-from), which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `AIC_LEAK_STATS=1`, and not the size of the process. |
 
 ## Tail Calls
 

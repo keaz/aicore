@@ -1223,6 +1223,14 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 
 **Blocks.** Every heap block of the runtime has a 16-byte header in front of its data (`AicRtBlock` in `src/codegen/runtime/part01.c`): the reference count, then one word that a `Vec` buffer uses for the number of initialized elements (`meta.committed`) and a type-erased box for its routines (`meta.ops`). A count of -1 marks static data: a string literal is emitted as `{ i64 -1, i64 0, [L x i8] }`, and retain and release ignore it. A count below -1 marks a block that several threads can see, see [Values Between Threads](#values-between-threads-trait-t8). Inside the runtime `malloc`, `calloc`, `realloc` and `free` are macros for counted blocks. Memory that libc or another library allocated must go back through `aic_rt_sys_free`.
 
+**Small blocks (#618).** `src/codegen/runtime/small_blocks.c` allocates blocks of up to 512 bytes with their header. Its first comment has the design: pages of 4 KB with blocks of one size, a pool of pages for each thread, a list for blocks that another thread ends, and chunks of pages that go back to the system.
+
+- Only the macros for counted blocks use it (`aic_rt_small_*` in `aic_rt_block_try_alloc`, `_calloc`, `_realloc` and `aic_rt_block_free`). `aic_rt_sys_*`, the memory of the runtime for itself, stays with the system.
+- `AIC_RT_HAS_SMALL_BLOCKS` is not set with `--check-leaks`, a sanitizer or `--system-allocator` (`AIC_RT_SYSTEM_ALLOCATOR`), on Windows and on WebAssembly. Then the same names are macros for `aic_rt_sys_*`.
+- About a page of another pool, a thread reads only `pool` and the size of the blocks, and only while it has a block of that page. Everything without a pool, and the list of pools, belongs to `aic_rt_pages_lock`. No code of a program runs while a thread has this lock.
+- A child after `fork` runs no code that allocates before its `exec`, so no lock stays closed in it.
+- `tests/runtime/small_blocks.c` tests it alone, also with ThreadSanitizer. `make memory-soak` and the normal builds of `make memory-fuzz` test it in programs.
+
 **Two layers.** They are independent, and a value can need both.
 
 - *Counted layer*: `String`, `Bytes`, `Vec`, closure environments and `dyn` boxes. `type_has_shared` is true for every type that holds one, and for every type of the resource layer.

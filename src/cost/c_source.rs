@@ -77,14 +77,19 @@ const RELEASE_STEPS: &[&str] = &["aic_rt_block_drop_reference", "aic_rt_release_
 
 /// The text that `RELEASES`, `PUTS_OFF` and `NOT_FOLLOWED` rely on.
 const RELIES_ON: &[(&str, &str)] = &[
-    // Without a routine, this ends before it can use the list. The third argument of
-    // `aic_rt_release` is that there is a routine.
+    // Without a routine, this ends before it can use the list, and `aic_rt_release` does
+    // not call it.
     (
         "aic_rt_block_drop_reference",
         "if (fn == NULL && (elem_ops == NULL || aic_rt_vec_committed(block) == 0)) { \
          free(ptr); return; }",
     ),
-    ("aic_rt_release", "NULL, 0, release_fn != NULL )"),
+    ("aic_rt_release", "if (ptr != NULL && release_fn == NULL) {"),
+    (
+        "aic_rt_release",
+        "} else if (aic_rt_block_count_down(block, count)) { free(ptr); } } \
+         else if (ptr != NULL) { aic_rt_block_drop_reference(",
+    ),
     ("aic_rt_vec_drop_buffer", "int ordered = ops != NULL && "),
     // The list gets its first item only when so many releases run inside each other.
     (
@@ -325,10 +330,11 @@ const FOLLOWED: &[&str] = &[
     "share",
 ];
 
-/// The parts for Windows, for `--check-leaks` and for `--count-memory` are left out.
-/// The checks and the counters do the same operations at the same places.
+/// The parts for Windows, for `--check-leaks`, for `--count-memory` and for the allocator
+/// of small blocks are left out. They do the same operations at the same places.
 const LEFT_OUT: &[&str] = &[
     "_WIN32",
+    "AIC_RT_HAS_SMALL_BLOCKS",
     "AIC_RT_CHECK_LEAKS",
     "AIC_RT_COUNT_MEMORY",
     "AIC_RT_CHECK_PROOFS",

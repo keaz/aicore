@@ -1,30 +1,34 @@
-//! Functions of the C runtime give the same results as the ones that they replaced (#571).
-//! `tests/runtime/compare_old.c` has the old functions and the comparison.
+//! The C runtime without a compiler around it. `tests/runtime/` has the programs.
 
 use std::path::Path;
 use std::process::Command;
 
 use tempfile::tempdir;
 
-#[test]
-fn faster_functions_give_the_old_results() {
+/// Builds `tests/runtime/<program>.c` together with the runtime, runs it once for each
+/// expected line, with the arguments in front of it, and compares what it prints.
+fn assert_prints(program: &str, options: &[&str], runs: &[(&[&str], &str)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempdir().expect("tempdir");
-    let runtime: String = (1..=5)
-        .map(|part| root.join(format!("src/codegen/runtime/part0{part}.c")))
+    // `small_blocks.c` is the last part of the runtime, see `src/codegen/runtime.rs`.
+    let parts = ["part01", "part02", "part03", "part04", "part05"];
+    let runtime: String = [&parts[..], &["json_path", "small_blocks"]]
+        .concat()
+        .iter()
+        .map(|part| root.join(format!("src/codegen/runtime/{part}.c")))
         .map(|file| std::fs::read_to_string(file).expect("read the runtime"))
         .collect();
     std::fs::write(dir.path().join("runtime.c"), runtime).expect("write the runtime");
 
-    let program = dir.path().join("compare");
+    let binary = dir.path().join(program);
     let build = Command::new("clang")
-        .args(["-std=c11", "-O1", "-g", "-w", "-fno-sanitize-recover=all"])
-        .arg("-fsanitize=address,undefined")
+        .args(["-std=c11", "-O1", "-g", "-w", "-fexceptions"])
+        .args(options)
         .arg("-I")
         .arg(dir.path())
-        .arg(root.join("tests/runtime/compare_old.c"))
+        .arg(root.join(format!("tests/runtime/{program}.c")))
         .args(["-lm", "-lpthread", "-o"])
-        .arg(&program)
+        .arg(&binary)
         .output()
         .expect("run clang");
     assert!(
@@ -32,14 +36,45 @@ fn faster_functions_give_the_old_results() {
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let run = Command::new(&program).output().expect("run the comparison");
-    assert_eq!(
-        (
-            String::from_utf8_lossy(&run.stdout).as_ref(),
-            run.status.code()
-        ),
-        ("the same\n", Some(0)),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
+    for (args, text) in runs {
+        let run = Command::new(&binary)
+            .args(*args)
+            .output()
+            .expect("run the program");
+        assert_eq!(
+            (
+                String::from_utf8_lossy(&run.stdout).as_ref(),
+                run.status.code()
+            ),
+            (*text, Some(0)),
+            "{options:?} {args:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
+/// The functions that #571 replaced are in `compare_old.c`.
+#[test]
+fn faster_functions_give_the_old_results() {
+    assert_prints(
+        "compare_old",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        &[(&[], "the same\n")],
+    );
+}
+
+/// Threads that make, give away and end blocks (#618). A build with a sanitizer uses the
+/// allocator of the system otherwise, so the option asks for the one of the runtime.
+#[test]
+fn small_blocks_have_one_owner_and_go_back() {
+    let runs: &[(&[&str], &str)] = &[
+        (&[], "fine\n"),
+        (&["without pages"], "fine without pages\n"),
+    ];
+    assert_prints("small_blocks", &[], runs);
+    assert_prints(
+        "small_blocks",
+        &["-fsanitize=thread", "-DAIC_RT_HAS_SMALL_BLOCKS=1"],
+        runs,
     );
 }

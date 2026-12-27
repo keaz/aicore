@@ -2512,9 +2512,20 @@ pub struct RuntimeInstrumentationOptions {
     /// For a program that keeps the checks that are proved (see
     /// `contracts::checked_proofs`).
     pub check_proofs: bool,
+    /// Without the runtime's own allocator for small blocks. This checks nothing, so the
+    /// code of the program stays the same.
+    pub system_allocator: bool,
 }
 
 impl RuntimeInstrumentationOptions {
+    /// Whether the build checks or counts what the program does.
+    fn is_observed(self) -> bool {
+        self != Self {
+            system_allocator: self.system_allocator,
+            ..Self::default()
+        }
+    }
+
     /// What the environment asks for. The gates build programs with these checks.
     pub fn from_env() -> Self {
         Self {
@@ -2523,6 +2534,7 @@ impl RuntimeInstrumentationOptions {
             tsan: env_flag_enabled("AIC_TSAN"),
             count_memory: false,
             check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
+            system_allocator: false,
         }
     }
 
@@ -2715,7 +2727,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     mut options: CompileOptions,
     runtime: RuntimeInstrumentationOptions,
 ) -> anyhow::Result<PathBuf> {
-    if options.debug_info || runtime != RuntimeInstrumentationOptions::default() {
+    if options.debug_info || runtime.is_observed() {
         options.opt_level = options.opt_level.of_observed_program();
     }
     if options.static_link && artifact != ArtifactKind::Exe {
@@ -2992,6 +3004,10 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             ("asan".to_string(), json!(runtime.asan)),
             ("tsan".to_string(), json!(runtime.tsan)),
             ("count_memory".to_string(), json!(runtime.count_memory)),
+            (
+                "system_allocator".to_string(),
+                json!(runtime.system_allocator),
+            ),
             ("objects".to_string(), json!(sources.len())),
             ("objects_from_cache".to_string(), json!(from_cache)),
         ]);
@@ -3035,6 +3051,9 @@ fn runtime_compile_flags(
     }
     if runtime.check_proofs {
         flags.push("-DAIC_RT_CHECK_PROOFS=1");
+    }
+    if runtime.system_allocator {
+        flags.push("-DAIC_RT_SYSTEM_ALLOCATOR=1");
     }
     if runtime.asan {
         flags.push("-fsanitize=address");

@@ -135,6 +135,7 @@ fn a_failure_of_aic_does_not_look_like_an_exit_code_of_the_program() {
         (&["linked.aic"], 3),
         (&["missing.aic"], 1),
         (&["good.aic", "--profile", "--check-leaks"], 2),
+        (&["good.aic", "--profile", "--system-allocator"], 2),
         (&["good.aic", "--sandbox-config", "policy.json"], 3),
         (&["good.aic", "--profile", "--profile-output", "."], 3),
     ];
@@ -169,6 +170,9 @@ fn a_run_has_the_level_of_its_options() {
         (&["--check-leaks"], "O0"),
         (&["--count-memory"], "O0"),
         (&["--profile"], "O1"),
+        // It checks nothing, so the program has the code of a normal build.
+        (&["--system-allocator"], "O1"),
+        (&["--release", "--system-allocator"], "O2"),
     ];
     for (options, level) in cases {
         let output = project.aic(&[&["run", "ends.aic"], options].concat());

@@ -471,6 +471,10 @@ enum Command {
         /// Build a program that counts its memory operations and writes a report when it ends
         #[arg(long)]
         count_memory: bool,
+        /// Take each block of memory from the allocator of the system, for tools that look at
+        /// blocks or replace the allocator. Without it, small blocks come from the runtime
+        #[arg(long)]
+        system_allocator: bool,
         /// Only for the maintainers of AICore: the compiler that builds the source of the self-host demonstrator. Every program needs `reference`, which is the default
         #[arg(long, value_enum)]
         compiler_mode: Option<BuildCompilerModeArg>,
@@ -704,6 +708,9 @@ struct RunArgs {
     /// The file for the report of `--count-memory`
     #[arg(long, value_name = "FILE", default_value = count_memory::DEFAULT_OUTPUT, requires = "count_memory")]
     count_memory_output: PathBuf,
+    /// Take each block of memory from the allocator of the system, as in `aic build`
+    #[arg(long)]
+    system_allocator: bool,
     #[arg(long)]
     check_leaks: bool,
     #[arg(long)]
@@ -2738,10 +2745,12 @@ fn run_cli() -> anyhow::Result<i32> {
             verify_hash,
             manifest,
             count_memory,
+            system_allocator,
             compiler_mode,
         } => {
             let allow_controlled_default = !all_functions
                 && !count_memory
+                && !system_allocator
                 && build_request_supports_controlled_selfhost_default(
                     &input,
                     artifact,
@@ -2768,6 +2777,10 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
                 if count_memory {
                     eprintln!("--count-memory needs --compiler-mode reference");
+                    return Ok(EXIT_USAGE_ERROR);
+                }
+                if system_allocator {
+                    eprintln!("--system-allocator needs --compiler-mode reference");
                     return Ok(EXIT_USAGE_ERROR);
                 }
                 return run_selfhost_build(
@@ -2810,6 +2823,7 @@ fn run_cli() -> anyhow::Result<i32> {
             }
             let runtime = RuntimeInstrumentationOptions {
                 count_memory,
+                system_allocator,
                 ..RuntimeInstrumentationOptions::from_env()
             };
             if let Some(problem) =
@@ -3869,6 +3883,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
         (options.tsan, "--tsan"),
         (options.count_every_copy, "--count-every-copy"),
         (options.count_memory, "--count-memory"),
+        (options.system_allocator, "--system-allocator"),
     ];
     for (is_set, flag) in not_with_profile {
         if options.profile && is_set {
@@ -3895,6 +3910,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
         tsan: options.tsan,
         count_memory: options.count_memory,
         check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
+        system_allocator: options.system_allocator,
     };
     let counts = std::path::absolute(&options.count_memory_output)?;
     let work = WorkDir::new("run")?;

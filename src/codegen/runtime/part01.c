@@ -45,6 +45,7 @@
 #include <signal.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -2012,6 +2013,29 @@ static void aic_rt_file_unlock(FILE* file) {
 #endif
 }
 
+/* The allocator for blocks of a few hundred bytes is in small_blocks.c. In builds that
+ * check something and on other systems, the allocator of the system has all blocks. */
+#if !defined(AIC_RT_HAS_SMALL_BLOCKS) && (defined(__APPLE__) || defined(__linux__)) && \
+    !defined(AIC_RT_CHECK_LEAKS) && !defined(AIC_RT_HAS_SANITIZER) && \
+    !defined(AIC_RT_SYSTEM_ALLOCATOR)
+#define AIC_RT_HAS_SMALL_BLOCKS 1
+#endif
+
+#ifdef AIC_RT_HAS_SMALL_BLOCKS
+/* The largest small block, together with its header. */
+#define AIC_RT_SMALL_BYTES ((size_t)512)
+/* As `malloc`, `calloc`, `realloc` and `free`. The first three return NULL without memory. */
+static void* aic_rt_small_alloc(size_t bytes);
+static void* aic_rt_small_calloc(size_t bytes);
+static void* aic_rt_small_realloc(void* block, size_t bytes);
+static void aic_rt_small_free(void* block);
+#else
+#define aic_rt_small_alloc(bytes) aic_rt_sys_try_malloc(bytes)
+#define aic_rt_small_calloc(bytes) aic_rt_sys_try_calloc(1, (bytes))
+#define aic_rt_small_realloc(block, bytes) aic_rt_sys_try_realloc((block), (bytes))
+#define aic_rt_small_free(block) aic_rt_sys_free(block)
+#endif
+
 /*
  * Counted heap blocks.
  *
@@ -2419,7 +2443,7 @@ static AIC_RT_INLINE void* aic_rt_block_try_alloc(size_t bytes) {
     if (bytes > SIZE_MAX - AIC_RT_BLOCK_HEADER) {
         return NULL;
     }
-    AicRtBlock* block = (AicRtBlock*)aic_rt_sys_try_malloc(AIC_RT_BLOCK_HEADER + bytes);
+    AicRtBlock* block = (AicRtBlock*)aic_rt_small_alloc(AIC_RT_BLOCK_HEADER + bytes);
     if (block == NULL) {
         return NULL;
     }
@@ -2440,7 +2464,7 @@ static AIC_RT_INLINE void* aic_rt_block_alloc(size_t bytes) {
 static void* aic_rt_block_calloc(size_t count, size_t bytes) {
     AicRtBlock* block = NULL;
     if (count == 0 || bytes <= (SIZE_MAX - AIC_RT_BLOCK_HEADER) / count) {
-        block = (AicRtBlock*)aic_rt_sys_try_calloc(1, AIC_RT_BLOCK_HEADER + count * bytes);
+        block = (AicRtBlock*)aic_rt_small_calloc(AIC_RT_BLOCK_HEADER + count * bytes);
     }
     if (block == NULL) {
         aic_rt_out_of_memory(count, bytes);
@@ -2453,7 +2477,7 @@ static void* aic_rt_block_calloc(size_t count, size_t bytes) {
 static void aic_rt_block_free(void* ptr) {
     if (ptr != NULL) {
         aic_rt_count(AIC_RT_OP_FREE, 1);
-        aic_rt_sys_free(aic_rt_block_of(ptr));
+        aic_rt_small_free(aic_rt_block_of(ptr));
     }
 }
 
@@ -2463,7 +2487,7 @@ static void* aic_rt_block_realloc(void* ptr, size_t bytes) {
     }
     AicRtBlock* grown = NULL;
     if (bytes <= SIZE_MAX - AIC_RT_BLOCK_HEADER) {
-        grown = (AicRtBlock*)aic_rt_sys_try_realloc(
+        grown = (AicRtBlock*)aic_rt_small_realloc(
             aic_rt_block_of(ptr),
             AIC_RT_BLOCK_HEADER + bytes
         );
@@ -2917,13 +2941,22 @@ void aic_rt_retain(void* ptr) {
 /* Drops a reference. The last one runs `release_fn` (when given) on the block
  * and frees it. */
 void aic_rt_release(void* ptr, void (*release_fn)(void*)) {
-    if (ptr != NULL) {
+    if (ptr != NULL && release_fn == NULL) {
+        /* Only bytes, as in a text: nothing in it has to end first. */
+        AicRtBlock* block = aic_rt_block_checked(ptr, "release");
+        int64_t count = aic_rt_block_count(block);
+        if (count == AIC_RT_COUNT_STATIC) {
+            aic_rt_count(AIC_RT_OP_STATIC_RELEASE, 1);
+        } else if (aic_rt_block_count_down(block, count)) {
+            free(ptr);
+        }
+    } else if (ptr != NULL) {
         aic_rt_block_drop_reference(
             ptr,
             (AicRtReleaseFn)release_fn,
             NULL,
             0,
-            release_fn != NULL
+            1
         );
     }
 }

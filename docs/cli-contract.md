@@ -278,11 +278,12 @@ Stable `run` flags include:
 - `--tsan` (compile/run with ThreadSanitizer, which reports data races; not together with `--asan`)
 - `--count-memory` (counts allocations, copies and references, and writes a [report](reference/memory-counts.md) to a file; not together with `--check-leaks`, the sanitizers and `--profile`)
 - `--count-memory-output <FILE>` (the file for that report; the default is `memory-counts.json`)
+- `--system-allocator` (every block of memory comes from [the allocator of the system](reference/memory.md#where-memory-comes-from))
 
 - `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`; also with `--profile`
 - `--propagate-exit-code` (end with the [exit code of the program](#exit-codes))
 
-`run --profile` accepts none of the two sanitizers. When `aic run` or `aic test`
+`run --profile` accepts none of the two sanitizers and no `--system-allocator`. When `aic run` or `aic test`
 is stopped, by a signal or a time limit, the programs that it started are stopped too (Linux
 and macOS).
 
@@ -319,6 +320,7 @@ Stable `build` flags include:
 - `--verify-hash <sha256>`
 - `--manifest <path>` (writes a [manifest of the build](#files-that-aic-build-and-aic-test-write); without it there is none)
 - `--count-memory` (the program [counts its memory operations](reference/memory-counts.md) and writes a report when it runs; for `exe` and `lib` of one program, not for a workspace, `wasm32` or Windows)
+- `--system-allocator` (every block of memory comes from [the allocator of the system](reference/memory.md#where-memory-comes-from), for tools that look at each block)
 
 `aic build` prints the warnings of the program to the standard error, and `built <path>` to the standard output. `aic run` prints no warnings, because the standard error belongs to the program: use `aic check` for them.
 

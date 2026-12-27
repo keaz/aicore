@@ -13,10 +13,10 @@ Each program runs three times:
 
 In these builds the runtime does each read, write and count of a value, so that
 it can check them. In a normal build, generated code does most of them itself. So
-the first cases of some programs also run in normal builds, with and without
-`--release`, and must print the same again. The system overwrites released memory
-there, so a late read changes the output. These are few cases, because clang needs
-about a second for each of them with `--release`.
+the first cases of some programs also run in normal builds, with `--release` and with
+`--system-allocator`, and must print the same again. In the second one the system
+overwrites released memory, so a late read changes the output. These are few cases,
+because clang needs about a second for each of them with `--release`.
 
 `memory_programs.py` makes the programs. Every case in them depends only on its
 seed. For a failure the gate prints the seed, the command that repeats it, and
@@ -67,7 +67,7 @@ MOST_SEARCHES = 10
 REFERENCE = ("--check-leaks", "--count-every-copy")
 CHECKED = ("--check-leaks",)
 ADDRESS = ("--asan",)
-NORMAL = [(), ("--release",)]
+NORMAL = [("--system-allocator",), ("--release",)]
 NORMAL_CASES = 10
 
 # Released memory gets a pattern, on macOS and with the C library of GNU.
