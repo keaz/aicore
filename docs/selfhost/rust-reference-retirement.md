@@ -64,6 +64,8 @@ The retirement audit classifies tracked Rust and Cargo-owned paths into these cl
 
 The audit fails if a tracked Rust or Cargo path is not covered by at least one documented ownership decision. Overlap is allowed only where the path participates in more than one review surface; any such overlap is visible in the generated report.
 
+The classes have a rule for each folder, such as `src/contracts/**/*.rs`, so a new file in one of these folders needs no entry. A new file directly in `src/`, and a new folder, needs a line in `rust_path_classes` of `rust-reference-retirement.v1.json`. The lines of a class are in alphabetical order, and the audit fails for another order.
+
 ## Class Decision Evidence
 
 Each `rust_path_classes` entry must declare a `retirement_decision`:

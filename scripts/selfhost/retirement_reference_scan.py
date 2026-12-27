@@ -8,6 +8,7 @@ import re
 import json
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -86,11 +87,21 @@ def line_path_candidates(line: str) -> list[str]:
     return candidates
 
 
+def parts_match(parts: list[str], pattern: list[str]) -> bool:
+    """`**` stands for any number of folders, also none, as in `Path.glob`."""
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return any(parts_match(parts[start:], pattern[1:]) for start in range(len(parts)))
+    return bool(parts) and fnmatchcase(parts[0], pattern[0]) and parts_match(parts[1:], pattern[1:])
+
+
 def line_matches_pattern(line: str, pattern: str) -> bool:
     if not has_glob(pattern):
         return pattern in line
     for candidate in line_path_candidates(line):
-        if Path(candidate).match(pattern):
+        # A path in a text can start with other folders, such as `../src/lib.rs`.
+        if parts_match(candidate.split("/"), ["**", *pattern.split("/")]):
             return True
     return False
 

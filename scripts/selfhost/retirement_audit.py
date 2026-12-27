@@ -583,6 +583,13 @@ def audit_classes(
             and retirement_decision.get("status") == "approved"
             and removal_allowed is True
         )
+        # Two changes that add a file then rarely touch the same place of the list.
+        for before, after in zip(patterns, patterns[1:]):
+            if after <= before:
+                problems.append(
+                    f"rust path class {class_id}: `{after}` belongs before `{before}`; "
+                    "each pattern is there once, in alphabetical order"
+                )
         for pattern in patterns:
             matches = expand_pattern(repo_root, pattern)
             if not matches:
