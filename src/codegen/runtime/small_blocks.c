@@ -19,8 +19,10 @@
  *   that still have blocks in use.
  *
  * A thread that waits for a long time does not look into its list. So a thread that
- * needs more memory first takes the blocks out of the lists of other pools, and uses them
- * for its own values. They stay blocks of the other pool.
+ * needs more memory first looks there for blocks of the size it needs, and uses them for
+ * its own values. They stay blocks of the other pool. It takes no more than a page has,
+ * and sorts the others for the next one that looks, because nobody else can reach the
+ * blocks that a thread keeps for itself.
  *
  * The system allocates everything in builds that check memory or threads, in builds with
  * `--system-allocator`, on other systems than macOS and Linux, and when the range of
@@ -82,15 +84,18 @@ typedef struct AicRtPool {
     AicRtFreeBlocks* current[AIC_RT_SMALL_SIZES];
     /* Other pages that have free blocks. A page without one is in no list. */
     AicRtPage* partial[AIC_RT_SMALL_SIZES];
-    AicRtFreeBlocks borrowed[AIC_RT_SMALL_SIZES]; /* blocks of other pools */
+    /* Blocks of other pools. An entry has none when it is not in `current`. */
+    AicRtFreeBlocks borrowed[AIC_RT_SMALL_SIZES];
     AicRtPage* empty;
     int empty_len;
-    /* These three belong to the lock. */
+    /* These four belong to the lock. */
     int has_thread;
     struct AicRtPool* next; /* the ring of all pools */
     struct AicRtPool* next_idle;
+    void* sorted[AIC_RT_SMALL_SIZES]; /* blocks of this pool from `returned`, by size */
     unsigned char gap[128];
     _Atomic(void*) returned;
+    atomic_int has_sorted;
     unsigned char end_gap[128];
 } AicRtPool;
 
@@ -120,6 +125,7 @@ static struct {
     size_t empty_len;
     size_t empty_least;  /* the smallest `empty_len` since `rest_from` */
     int64_t rest_from;
+    size_t sorted_len[AIC_RT_SMALL_SIZES]; /* the blocks in `sorted` of all pools */
     AicRtPool* pools;    /* any pool of the ring */
     AicRtPool* idle;     /* the pools without a thread */
     pthread_key_t key;   /* tells when a thread ends */
@@ -301,13 +307,61 @@ static void* aic_rt_pool_take_returned(AicRtPool* pool) {
     return atomic_exchange_explicit(&pool->returned, NULL, memory_order_acquire);
 }
 
-static void aic_rt_pool_collect(AicRtPool* pool) {
-    void* block = aic_rt_pool_take_returned(pool);
+static void aic_rt_pool_put_all(AicRtPool* pool, void* block) {
     while (block != NULL) {
         void* next = *(void**)block;
         aic_rt_pool_put(pool, aic_rt_page_at(aic_rt_small_offset(block)), block);
         block = next;
     }
+}
+
+static void aic_rt_pool_collect(AicRtPool* pool) {
+    aic_rt_pool_put_all(pool, aic_rt_pool_take_returned(pool));
+}
+
+/* Another thread looks for blocks of one size. The caller has the lock. */
+static void aic_rt_pool_sort(AicRtPool* pool) {
+    void* block = aic_rt_pool_take_returned(pool);
+    if (block != NULL) {
+        atomic_store_explicit(&pool->has_sorted, 1, memory_order_relaxed);
+    }
+    while (block != NULL) {
+        void* next = *(void**)block;
+        size_t size = aic_rt_page_at(aic_rt_small_offset(block))->blocks.size;
+        *(void**)block = pool->sorted[size];
+        pool->sorted[size] = block;
+        aic_rt_pages.sorted_len[size] += 1;
+        block = next;
+    }
+}
+
+/* All sorted blocks as one list. The caller has the lock. */
+static void* aic_rt_pool_take_sorted(AicRtPool* pool) {
+    if (!atomic_load_explicit(&pool->has_sorted, memory_order_relaxed)) {
+        return NULL;
+    }
+    atomic_store_explicit(&pool->has_sorted, 0, memory_order_relaxed);
+    void* blocks = NULL;
+    for (size_t size = 1; size < AIC_RT_SMALL_SIZES; ++size) {
+        void* block = pool->sorted[size];
+        pool->sorted[size] = NULL;
+        while (block != NULL) {
+            void* next = *(void**)block;
+            *(void**)block = blocks;
+            blocks = block;
+            aic_rt_pages.sorted_len[size] -= 1;
+            block = next;
+        }
+    }
+    return blocks;
+}
+
+/* The thread of the pool takes back what other threads sorted and did not use. */
+static AIC_RT_NOINLINE void aic_rt_pool_collect_sorted(AicRtPool* pool) {
+    (void)pthread_mutex_lock(&aic_rt_pages_lock);
+    void* blocks = aic_rt_pool_take_sorted(pool);
+    (void)pthread_mutex_unlock(&aic_rt_pages_lock);
+    aic_rt_pool_put_all(pool, blocks);
 }
 
 /* The block belongs to the pool of another thread, or to one without a thread. */
@@ -356,6 +410,7 @@ static void aic_rt_pool_end(void* raw) {
         }
     }
     aic_rt_pool_collect(pool);
+    aic_rt_pool_collect_sorted(pool);
     aic_rt_pool_give(pool, 0);
     aic_rt_pool = &aic_rt_no_pool;
     (void)pthread_mutex_lock(&aic_rt_pages_lock);
@@ -457,14 +512,17 @@ static AicRtPool* aic_rt_pool_start(void) {
 }
 
 /* Looks for blocks that wait in the lists of other pools. A pool without a thread takes
- * them back, which can give pages. The blocks of a pool with a thread are for `pool`.
- * The caller has the lock. */
-static void aic_rt_pools_ask(AicRtPool* pool) {
-    AicRtPool* other = aic_rt_pages.pools;
+ * them back, which can give pages. From a pool with a thread, `pool` borrows blocks of one
+ * size, at most as many as a page has. The caller has the lock. */
+static void aic_rt_pools_ask(AicRtPool* pool, size_t size) {
+    size_t wanted = AIC_RT_PAGE_BYTES / (size * AIC_RT_SMALL_STEP);
+    AicRtFreeBlocks* borrowed = &pool->borrowed[size];
+    AicRtPool* last = aic_rt_pages.pools;
     for (int i = 0; i < AIC_RT_POOLS_TO_ASK; ++i) {
-        other = other->next;
+        AicRtPool* other = aic_rt_pages.pools->next;
         if (other != pool && !other->has_thread) {
             aic_rt_pool_collect(other);
+            aic_rt_pool_put_all(other, aic_rt_pool_take_sorted(other));
             while (other->empty != NULL) {
                 AicRtPage* page = other->empty;
                 other->empty = page->next;
@@ -472,20 +530,24 @@ static void aic_rt_pools_ask(AicRtPool* pool) {
             }
             other->empty_len = 0;
         } else if (other != pool) {
-            void* block = aic_rt_pool_take_returned(other);
-            while (block != NULL) {
-                void* next = *(void**)block;
-                size_t size = aic_rt_page_at(aic_rt_small_offset(block))->blocks.size;
-                *(void**)block = pool->borrowed[size].first;
-                pool->borrowed[size].first = block;
-                block = next;
+            aic_rt_pool_sort(other);
+            while (other->sorted[size] != NULL) {
+                if (wanted == 0) {
+                    return; /* and the next one starts with the same pool */
+                }
+                void* block = other->sorted[size];
+                other->sorted[size] = *(void**)block;
+                *(void**)block = borrowed->first;
+                borrowed->first = block;
+                aic_rt_pages.sorted_len[size] -= 1;
+                wanted -= 1;
             }
         }
-        if (other == aic_rt_pages.pools) {
+        aic_rt_pages.pools = other;
+        if (other == last) {
             return;
         }
     }
-    aic_rt_pages.pools = other;
 }
 
 /* A page without a pool. The caller has the lock. NULL when there is no memory. */
@@ -531,8 +593,9 @@ static AicRtPage* aic_rt_page_take(AicRtPool* pool, size_t size) {
         pool->empty_len -= 1;
     } else {
         (void)pthread_mutex_lock(&aic_rt_pages_lock);
-        if (aic_rt_pages.partial == NULL && aic_rt_pages.empty == NULL) {
-            aic_rt_pools_ask(pool);
+        int has_page = aic_rt_pages.partial != NULL || aic_rt_pages.empty != NULL;
+        if (!has_page || aic_rt_pages.sorted_len[size] != 0) {
+            aic_rt_pools_ask(pool, size);
         }
         if (pool->borrowed[size].first == NULL) {
             page = aic_rt_page_find();
@@ -575,6 +638,10 @@ static AIC_RT_NOINLINE void* aic_rt_small_alloc_more(size_t size) {
     }
     aic_rt_pool_collect(pool);
     AicRtFreeBlocks* blocks = pool->current[size];
+    if (blocks->first == NULL && pool->partial[size] == NULL && pool->empty == NULL &&
+        atomic_load_explicit(&pool->has_sorted, memory_order_relaxed)) {
+        aic_rt_pool_collect_sorted(pool);
+    }
     if (blocks->first == NULL) {
         if (blocks != &aic_rt_no_blocks && blocks != &pool->borrowed[size]) {
             blocks->used -= 1;

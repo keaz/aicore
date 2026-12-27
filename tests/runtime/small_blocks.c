@@ -199,6 +199,71 @@ static void test_waiting(void) {
     test_list_end();
 }
 
+static void* test_mixed_change(void* raw) {
+    uint64_t random = 5;
+    for (int i = 0; i < TEST_LIST; ++i) {
+        test_end(test_list[i]);
+        test_list[i] = test_make(&random);
+    }
+    return raw;
+}
+
+/* The same with blocks of all sizes. */
+static void test_waiting_mixed(void) {
+    uint64_t random = 9;
+    for (int i = 0; i < TEST_LIST; ++i) {
+        test_list[i] = test_make(&random);
+    }
+    size_t before = aic_rt_pages.used;
+    test_run(test_mixed_change, NULL);
+    test_check(aic_rt_pages.used - before <= before / 10, "the mixed blocks of a thread that waits");
+    test_list_end();
+}
+
+static atomic_int test_step;
+
+static void test_wait_for(int step) {
+    while (atomic_load(&test_step) != step) {
+        sched_yield();
+    }
+}
+
+static void* test_make_twice(void* raw) {
+    test_list_make();
+    atomic_store(&test_step, 1);
+    test_wait_for(2);
+    /* All blocks came back, so this needs no other page. */
+    size_t before = aic_rt_pages.used;
+    test_list_make();
+    test_check(aic_rt_pages.used - before <= (size_t)1024 * 1024, "blocks that another thread keeps");
+    test_list_end();
+    return raw;
+}
+
+/* A thread that looks for blocks of one size leaves the other sizes to the other threads. */
+static void test_other_size(void) {
+    pthread_t thread;
+    test_check(pthread_create(&thread, NULL, test_make_twice, NULL) == 0, "thread");
+    test_wait_for(1);
+    test_list_end();
+    /* A block from a page that no thread had before: the thread looked everywhere else. */
+    size_t before = aic_rt_pages.used;
+    TestBlock* blocks = NULL;
+    while (aic_rt_pages.used == before) {
+        TestBlock* block = (TestBlock*)aic_rt_small_alloc(200);
+        test_fill(block, 200);
+        *(TestBlock**)(void*)block->rest = blocks;
+        blocks = block;
+    }
+    atomic_store(&test_step, 2);
+    test_check(pthread_join(thread, NULL) == 0, "join");
+    while (blocks != NULL) {
+        TestBlock* next = *(TestBlock**)(void*)blocks->rest;
+        aic_rt_small_free(blocks);
+        blocks = next;
+    }
+}
+
 static size_t test_chunks(const AicRtPage* chunk) {
     size_t count = 0;
     for (; chunk != NULL; chunk = chunk->next_chunk) {
@@ -223,9 +288,11 @@ static void test_rest(void) {
     }
     size_t resting = test_chunks(aic_rt_pages.resting);
     test_check(resting * AIC_RT_CHUNK_BYTES >= (size_t)TEST_LIST * 48 * 9 / 10, "memory stays");
-    /* The program can use it again. */
+    /* The program can use it again. How much of it rests then depends on the threads before. */
+    size_t before = aic_rt_pages.used;
     test_list_make();
-    test_check(test_chunks(aic_rt_pages.resting) < resting / 4, "the resting memory is not used");
+    test_check(test_chunks(aic_rt_pages.resting) < resting, "the resting memory is not used");
+    test_check(aic_rt_pages.used - before <= (size_t)1024 * 1024, "the resting memory is not enough");
     test_list_end();
 }
 
@@ -234,7 +301,7 @@ static void* test_nothing_left(void* raw) {
     uint64_t random = 3;
     test_end(test_make(&random));
     (void)pthread_mutex_lock(&aic_rt_pages_lock);
-    aic_rt_pools_ask(aic_rt_pool);
+    aic_rt_pools_ask(aic_rt_pool, 1);
     (void)pthread_mutex_unlock(&aic_rt_pages_lock);
     return NULL;
 }
@@ -266,6 +333,15 @@ static void test_all_free(void) {
     aic_rt_pool_end(aic_rt_pool);
     (void)pthread_setspecific(aic_rt_pages.key, NULL);
     test_run(test_nothing_left, NULL);
+    AicRtPool* pool = aic_rt_pages.pools;
+    do {
+        for (size_t size = 1; size < AIC_RT_SMALL_SIZES; ++size) {
+            test_check(pool->borrowed[size].first == NULL, "a thread that ended keeps blocks");
+            test_check(pool->sorted[size] == NULL && aic_rt_pages.sorted_len[size] == 0, "sorted");
+        }
+        test_check(atomic_load(&pool->returned) == NULL, "returned");
+        pool = pool->next;
+    } while (pool != aic_rt_pages.pools);
     size_t chunks = test_chunks(aic_rt_pages.empty) + test_chunks(aic_rt_pages.resting);
     test_check(aic_rt_pages.partial == NULL, "a page that no block uses");
     test_check(chunks * AIC_RT_CHUNK_BYTES == aic_rt_pages.used, "each chunk is in a list");
@@ -285,6 +361,8 @@ int main(int argc, char** argv) {
     test_threads();
     test_pipeline();
     test_waiting();
+    test_waiting_mixed();
+    test_other_size();
     test_rest();
     test_full();
     test_all_free();
