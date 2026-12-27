@@ -52,11 +52,12 @@ The production gate (3.17 in the [ownership implementation plan](../prod-readine
 - 50,000 random programs with seeds that no run had before
 - the three example gates and `make test-tsan`
 - the soak test with 1,000,000 requests to each of the two builds, with at most 5% more memory at the end and no open handle or block
-- `make memory-speed` does not fail; on Linux on x86-64 it needs a result
-- `make program-speed` does not fail
+- `make memory-speed` does not fail; on Linux on x86-64 it must measure and pass. "Skipped" and "unmeasured" are no evidence there
 - the parser fuzz (only on Linux)
 
 On GitHub this is one run of `nightly-fuzz.yml` in which all seven jobs are green. On local machines it is one `GREEN` of `nightly-local.sh` on each system for the same commit.
+
+[The speed of whole programs](program-speed.md) is not on this list. It has a workflow of its own (`nightly-speed.yml`), because a slower program is no error of the memory. So a loss there does not start the row again, and a green run there adds nothing to it. When you compare the two, use the results of one commit: each report has its commit under `revision`, and the two workflows often start from different ones.
 
 - **A failure starts the row again,** also when a new run stops the run later and GitHub shows it as "cancelled". Save the seed, and add a test for it.
 - **A run that did not end does not count,** and does not start the row again when none of its jobs failed.
@@ -65,11 +66,20 @@ On GitHub this is one run of `nightly-fuzz.yml` in which all seven jobs are gree
 
 ### Full runs on a local machine
 
-`scripts/ci/nightly-local.sh COMMIT FIRST_SEED COUNT` does all steps of the nightly workflow in a clean checkout and ends with `GREEN` or `RED`. A full run is one call on Linux and one on macOS, with 50,000 programs each. With fewer programs the last line is `GREEN but no full run`. Take seeds that no run had: the nightly job uses 100,000 times the number of its run, so local runs start at 900,000,000.
+`scripts/ci/nightly-local.sh COMMIT FIRST_SEED COUNT` does all steps of the nightly workflow in a clean checkout. A full run is one call on Linux and one on macOS, with 50,000 programs each. Take seeds that no run had: the nightly job uses 100,000 times the number of its run, so local runs start at 900,000,000.
 
 ```bash
 scripts/ci/nightly-local.sh main 900150000 50000
 ```
+
+| Last line | Meaning | Exit code |
+|---|---|---|
+| `GREEN` | All steps are green, and the memory speed was measured for this commit. | 0 |
+| `GREEN without a measured memory speed: ...` | All steps are green, on a machine that needs no result, such as Linux on ARM. It counts for this system, but it says nothing about the speed. | 0 |
+| `GREEN but no full run: ...` | Fewer than 50,000 random programs. It does not count. | 0 |
+| `RED ...` | The steps that failed. On Linux on x86-64, `speed` also stands here when nothing was measured. | 1 |
+
+The line `memory-speed:` has the result, the commit and the reason, for example `memory-speed: skipped at 1a2b3c4d: no baseline for Linux x86_64`. The script reads them from the report of this run. A report of an older run or of another commit does not count. When `make program-speed` fails, the script says so in a line with `NOTE`, and the last line does not change.
 
 For the Linux half on a Mac, [Lima](https://lima-vm.io) starts a machine with 4 processors, 8 GB of memory, clang, valgrind and OpenSSL. It sees no files of the Mac, and the ports of its test servers stay inside:
 

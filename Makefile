@@ -521,6 +521,7 @@ memory-soak-nightly:
 memory-speed:
 	python3 scripts/ci/memory_speed_tests.py
 	python3 scripts/ci/program_speed_tests.py
+	python3 scripts/ci/nightly_local_tests.py
 	python3 scripts/ci/memory-speed.py
 
 # AGAINST=REF also compares with the commit where this branch left REF.

@@ -1,0 +1,1 @@
+- `scripts/ci/nightly-local.sh` ends with `GREEN` only when `make memory-speed` measured this commit. On Linux on x86-64 a run without a result is `RED`, and on other machines the last line says that nothing was measured ([page](../docs/verification-quality/memory-gates.md#full-runs-on-a-local-machine)).
