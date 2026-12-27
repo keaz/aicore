@@ -15513,8 +15513,9 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, "100\n200\n1\n");
 }
 
-/// Each length has its own mix of groups of 4, a rest and merges, so all short ones run. A
-/// `less` that contradicts itself has no right order, but no element may be there twice.
+/// Each length has its own mix of groups of 4, a rest and merges, so all short ones run. Equal
+/// elements keep their order, which `at` shows. A `less` that contradicts itself has no right
+/// order, but no element may be there twice.
 #[test]
 fn exec_vec_sort_is_right_for_each_length_and_loses_no_element() {
     let src = r#"
@@ -15522,23 +15523,23 @@ import std.io;
 import std.traits;
 import std.vec;
 
-struct Item { key: Int, at: Int }
+struct Item { key: Int, at: Int, name: String, more: Vec[Int] }
 
 fn items(n: Int, keys: Int, order: Int) -> Vec[Item] {
     let mut list: Vec[Item] = [];
     for at in 0..n {
         let key = if order == 0 { (at * 7919 + n * 31) % keys } else { if order == 1 { at / keys } else { (n - at) / keys } };
-        list = list.push(Item { key: key, at: at });
+        list = list.push(Item { key: key, at: at, name: f"name {key}", more: [key, at] });
     };
     list
 }
 
 // The slow and simple way: each element goes behind those that are not larger.
-fn simple(list: Vec[Item]) -> Vec[Item] {
+fn simple(list: Vec[Item], less: Fn(Item, Item) -> Bool) -> Vec[Item] {
     let mut out: Vec[Item] = [];
     for item in list {
         let mut place = out.len;
-        while place > 0 && item.key < out[place - 1].key { place -= 1; };
+        while place > 0 && less(item, out[place - 1]) { place -= 1; };
         out = vec.insert(out, place, item);
     };
     out
@@ -15547,7 +15548,7 @@ fn simple(list: Vec[Item]) -> Vec[Item] {
 fn is_same(a: Vec[Item], b: Vec[Item]) -> Bool {
     let mut same = a.len == b.len;
     for i in 0..a.len {
-        if a[i].key != b[i].key || a[i].at != b[i].at { same = false; };
+        if a[i].at != b[i].at || a[i].name != b[i].name || a[i].more != b[i].more { same = false; };
     };
     same
 }
@@ -15567,7 +15568,9 @@ fn main() -> Int effects { io } capabilities { io } {
             for order in 0..3 {
                 let list = items(n, keys, order);
                 let by_key = vec.sort(list, |a: Item, b: Item| -> Bool { a.key < b.key });
-                if !is_same(by_key, simple(list)) { wrong += 1; };
+                if !is_same(by_key, simple(list, |a: Item, b: Item| -> Bool { a.key < b.key })) { wrong += 1; };
+                let by_name = vec.sort(list, |a: Item, b: Item| -> Bool { a.name < b.name });
+                if !is_same(by_name, simple(list, |a: Item, b: Item| -> Bool { a.name < b.name })) { wrong += 1; };
                 let or_equal = vec.sort(list, |a: Item, b: Item| -> Bool { a.key <= b.key });
                 let always = vec.sort(list, |_a: Item, _b: Item| -> Bool { true });
                 let nonsense = vec.sort(list, |a: Item, b: Item| -> Bool { (a.at * 5 + b.at * 3 + a.key) % 7 < 3 });

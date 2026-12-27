@@ -3087,6 +3087,61 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     );
 }
 
+/// `less` panics at its first call, then at its second one, and so on until the sort is done, so
+/// each place of the sort is left once with two lists that are half full.
+#[test]
+fn a_panic_in_the_comparison_of_a_sort_releases_both_lists() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.traits;
+import std.vec;
+
+#[derive(Debug)]
+struct Part { key: Int, name: String, more: Option[Vec[String]] }
+
+fn parts(n: Int, order: Int) -> Vec[Part] {
+    let mut list: Vec[Part] = [];
+    for at in 0..n {
+        let key = if order == 0 { at * 7 % 11 } else { if order == 1 { at } else { n - at } };
+        let more = if at % 3 == 0 { None } else { Some([f"{at}"]) };
+        list = list.push(Part { key: key, name: f"part {at}", more: more });
+    };
+    list
+}
+
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let calls = atomic_int(0);
+    let mut panics = 0;
+    let mut changed = 0;
+    for n in [2, 3, 4, 5, 7, 8, 9, 13, 16, 19, 32] {
+        for order in 0..3 {
+            let list = parts(n, order);
+            let before = list.debug();
+            let mut last = 0;
+            let mut is_sorted = false;
+            while !is_sorted {
+                last += 1;
+                atomic_store(calls, 0);
+                let result = panic.catch(|| vec.sort(list, |a: Part, b: Part| -> Bool {
+                    if atomic_add(calls, 1) + 1 == last { io.panic("no order"); };
+                    a.key < b.key
+                }));
+                if result.is_ok() { is_sorted = true; } else { panics += 1; };
+                if list.debug() != before { changed += 1; };
+            };
+        };
+    };
+    println_str(f"{panics} panics, {changed} changed");
+    0
+}
+"#,
+        &["907 panics, 0 changed"],
+    );
+}
+
 #[test]
 fn one_value_can_be_borrowed_changed_and_taken_in_the_same_call() {
     assert_clean_output(
