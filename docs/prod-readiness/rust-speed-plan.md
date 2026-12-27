@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [a proposal for the next steps](#the-next-steps). The proposal waits for a decision: it has no issues, and nothing of it is implemented.
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27, and they are in the compiler. D, E and F wait for a decision: they have no issues, and nothing of them is implemented.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -17,14 +17,16 @@ Status: the user accepted the first plan on 2026-12-26. Its steps are in the com
 
 ## Answer
 
-**AICore needs 1.28 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33.** Five programs are faster than Rust, and seven more need at most 1.2 times its cycles. Nine need more.
+**AICore needs about 1.16 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the four programs that changed since then.
 
-1. **Two of the nine have a cause that is easy to remove.** `sort` (4.8 times) is a merge sort with a branch that the processor often guesses wrong. `files` (3.7 times) takes a lock for each character that it reads. Two small steps bring the average to about 1.19.
-2. **A condition with `n += 1` costs too much.** The check for overflow keeps LLVM from code without a branch. The compiler and `std` can write it so that the branch goes away. This helps `closures` and `sieve`.
+After the first plan, five programs were faster than Rust, and seven more needed at most 1.2 times its cycles. Nine needed more:
+
+1. **Two of the nine had a cause that was easy to remove.** `sort` (4.8 times) was a merge sort with a branch that the processor often guesses wrong. `files` (3.7 times) took a lock for each character that it reads. Now `sort` needs about 1.9 times the cycles of Rust, and `files` 1.8 times.
+2. **A condition with `n += 1` cost too much.** The check for overflow keeps LLVM from code without a branch. The compiler and `std` write it without one now, which helps `closures` and `sieve`.
 3. **Two are a decision of the language:** `collatz` and `updates` pay only for the check for overflow. Rust with the same check needs nearly the same cycles. The lists between the steps of `closures` are a decision too.
 4. **`bodies` has no fault.** Rust sees that the list has five items and unrolls the loop. When Rust cannot see it, both need the same.
 
-With the steps A to E of the proposal the average is about 1.15.
+With the steps D and E the average would be about 1.14.
 
 ## How It Was Measured
 
@@ -36,6 +38,8 @@ With the steps A to E of the proposal the average is about 1.15.
 - **Average** is the geometric mean of the factors.
 
 ## Where AICore Is Today
+
+This is the state after the first plan and before the steps A, B and C.
 
 | Program | Million instructions | Million cycles | Instructions, times Rust | Cycles, times Rust | Before the first plan | Cycles, times Rust with overflow checks | Peak memory, MB, AICore / Rust |
 |---|---|---|---|---|---|---|---|
@@ -70,7 +74,7 @@ Rust with overflow checks needs 1.06 times the cycles of Rust on average. Only `
 
 ## The Causes of What Is Left
 
-Each number is million cycles, of a trial that changes one thing. "Today" is from the same run as the trial, so it can differ a little from the table above.
+Also this table is from before the steps A, B and C. Each number is million cycles, of a trial that changes one thing. "Today" is from the same run as the trial, so it can differ a little from the table above.
 
 | Program | Today | Cause, and the trial that shows it | Rust |
 |---|---|---|---|
@@ -92,24 +96,40 @@ Each number is million cycles, of a trial that changes one thing. "Today" is fro
 
 The gain is the change of the average over all 21 programs, in cycles on macOS. "Measured" means with a changed copy.
 
-| # | Step | Size | Gain | Single programs, times Rust |
-|---|---|---|---|---|
-| A | `sort` merges without a branch | S, about 60 lines in `std/vec.aic` | −4 %, measured | `sort` 4.8 to 1.9 |
-| B | Reading a line takes the lock once | S, 3 functions of the runtime | −3 %, measured | `files` 3.7 to 2.0 |
-| C | `if c { n += 1 }` adds 0 or 1 | S in `std` (`vec.count`), S–M in the compiler | −2 %, measured | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
-| D | A loop asks for the one owner before it starts | M | −0.8 %, measured | `sieve` 1.4 to 1.2, and to 1.1 together with C |
-| E | A map changes a value in place | M, a new function in `std.map` | −1 %, *estimate* from the Rust copy | `groups` 1.5 to about 1.2 |
-| F | Values go through a channel without a second table | M–L | at most −1.5 %, *estimate* | `tasks` 2.0 to about 1.5 |
+| # | Step | State | Size | Gain | Single programs, times Rust |
+|---|---|---|---|---|---|
+| A | `sort` merges without a branch | done | S, about 60 lines in `std/vec.aic` | −4 % | `sort` 4.8 to 1.9 |
+| B | Reading a line takes the lock once | done | S, 3 functions of the runtime | −3 % | `files` 3.7 to 1.8 |
+| C | `if c { n += 1 }` adds 0 or 1 | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
+| D | A loop asks for the one owner before it starts | not decided | M | −0.8 %, measured | `sieve` to 1.1 |
+| E | A map changes a value in place | not decided | M, a new function in `std.map` | −1 %, *estimate* from the Rust copy | `groups` 1.5 to about 1.2 |
+| F | Values go through a channel without a second table | not decided | M–L | at most −1.5 %, *estimate* | `tasks` 2.0 to about 1.5 |
 
-A, B and C together: 1.28 to about 1.17. With D and E: about 1.15.
+A, B and C together: 1.28 to about 1.16. With D and E: about 1.14.
 
-**My recommendation:** A, B and C now. They are small, they do not change the language, and they bring most of what is left. D and E when there is time. F only after a trial in the real runtime.
+What the finished steps changed, as the best of 12 runs in turn. **The cycles are provisional**, because other programs ran at the same time (load about 17 on 14 cores).
+
+| Program | Million cycles, before and now | Million instructions, before and now |
+|---|---|---|
+| `sort` | 297 to 117 | 567 to 706 |
+| `files` | 318 to 151 | 1,862 to 894 |
+| `closures` | 68 to 52 | 268 to 278 |
+| `sieve` | 56 to 48 | 278 to 278 |
+
+On Linux (processor time, median of 9 runs), `sort` goes from 99 to 39 ms, `closures` from 21 to 16 and `sieve` from 21 to 18. I did not measure `files` there.
+
+`sort` needs a quarter more instructions, because it computes each choice instead of guessing it. The 13 other programs of `make program-speed` have the same instructions as before, with a difference below 0.5 %.
+
+**My recommendation for the rest:** D and E when there is time. F only after a trial in the real runtime.
+
+### What changed for programs
+
+- **A. Sort.** Equal items keep their order. A comparison that gives broken answers, such as `<=`, still ends and loses no item: a test tries each length up to 100. A list that is sorted already needs about the same cycles as before, and a list of 200,000 texts 15 % fewer. A comparison function with effects runs in another order than before, and `std` never promised one.
+- **B. Reading.** A line still belongs to one reader. The standard input has the same change.
+- **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs.
 
 ### Risks and acceptance
 
-- **A. Sort.** *Risk:* low. A comparison that gives broken answers, such as `<=`, must still end and must not lose an item, so the index checks stay. Equal items keep their order. A list that is sorted already needs about 5 % more cycles than today, with one comparison before each merge; without that comparison, 18 % more. A comparison function with effects runs in another order than today, and `std` never promised one. *Done when:* `sort` needs at most 130 million cycles; a list of 200,000 texts needs less than today (166 to 145 million cycles in the trial); tests compare it with a simple sort for all lengths up to 100, for equal items and for broken comparisons.
-- **B. Reading.** *Risk:* low. The lock is still taken, once for each line. The same change belongs into the two functions that read the standard input. *Done when:* `files` needs at most 170 million cycles; the tests for `\r`, `\r\n` and a last line without an end pass; two tasks that read one file still get whole lines.
-- **C. Count.** *Risk:* low: `n + 0` never overflows, so the panic comes at the same place. Only a constant may move out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). *Done when:* `closures` needs at most 57 million cycles and `sieve` 50; a test shows that an overflow still panics at the same place.
 - **D. One owner.** *Risk:* medium: when the question comes too early, a write can change a list that has another owner by then. The question may move only when nothing in the loop can make another owner, and the first pass must still ask when the loop may not write at all. *Done when:* the loop of `sieve` that writes has no question inside, and the memory tests with shares inside of loops pass.
 - **E. Maps.** *Risk:* low for the code. It is a new function that everybody has to know, such as `map.update(m, key, first, change)`. It needs the runtime, so a package cannot have it. *A decision for the user.*
 - **F. Channels.** *Risk:* high: a lost wake-up stops a program forever. The numbers of `tasks` change by up to 50 % between runs, and the trial was a copy in Rust and not the real runtime. I would not start with this.
