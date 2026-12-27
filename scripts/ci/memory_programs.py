@@ -34,7 +34,11 @@ trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
 trait Say { fn say(self: Self, z: String) -> String effects { io } capabilities { io }; }
 
-struct User { name: String, tags: Vec[String], best: Option[String] }
+type Level = Int where 1 <= self && self <= 9;
+
+type Code = String where self.len() > 0;
+
+struct User { name: String, tags: Vec[String], best: Option[String], level: Level, code: Code }
 
 struct Home { one: Box[User], two: Box[User] }
 
@@ -42,7 +46,7 @@ struct Ints { items: Vec[Int], label: String }
 
 struct Quiet { text: String }
 
-struct Noisy { name: String, tags: Vec[String] }
+struct Noisy { name: String, tags: Vec[String], who: User }
 
 struct Hidden { name: String }
 
@@ -58,11 +62,13 @@ impl Say[User] { fn say(self: User, z: String) -> String { both(z, self.name) } 
 
 impl Say[Hidden] { fn say(self: Hidden, z: String) -> String { both(self.name, z) } }
 
-impl Drop[Noisy] { fn drop(self: Noisy) -> () effects { io } capabilities { io } { println_str(f"drop {self.name} {sv(self.tags)}"); } }
+impl Drop[Noisy] { fn drop(self: Noisy) -> () effects { io } capabilities { io } { println_str(f"drop {self.name} {sv(self.tags)}"); right(self.who); } }
 
 impl Drop[Hidden] { fn drop(self: Hidden) -> () effects { io } capabilities { io } { println_str(f"~drop {self.name}"); } }
 
 fn sl(s: String) -> Int { string.len(s) }
+
+fn right(u: User) -> () { let shown = f"{u.level}{u.code}"; same(string.substring(shown, 1, 2), "c"); same(if string.starts_with(shown, "0") { "0" } else { "" }, ""); }
 
 fn cut(s: String) -> String { let n = sl(s); if n > 40 { f"{n}:{string.substring(s, n - 30, n)}" } else { s } }
 
@@ -78,7 +84,7 @@ fn so(o: Option[String]) -> String { match o { Some(s) => s, None => "-" } }
 
 fn sv(v: Vec[String]) -> String { let mut r = f"{v.len}"; for s in v { r = both(r, s); }; r }
 
-fn su(u: User) -> String { both(both(u.name, sv(u.tags)), so(u.best)) }
+fn su(u: User) -> String { right(u); both(both(u.name, sv(u.tags)), so(u.best)) }
 
 fn sw(v: Vec[User]) -> String { let mut r = f"{v.len}"; for u in v { r = both(r, su(u)); }; r }
 
@@ -86,9 +92,9 @@ fn st(t: (String, Vec[String])) -> String { let (a, b) = t; both(a, sv(b)) }
 
 fn se(e: Shape) -> String { match e { Nothing => "nothing", One(s) => s, Pair(s, v) => both(s, sv(v)), Whole(u) => su(u), Maybe(o) => so(o) } }
 
-fn mk(k: Int) -> User { User { name: f"n{k}", tags: [f"t{k}", f"u{k}"], best: if k % 2 == 0 { Some(f"b{k}") } else { None() } } }
+fn mk(k: Int) -> User { User { name: f"n{k}", tags: [f"t{k}", f"u{k}"], best: if k % 2 == 0 { Some(f"b{k}") } else { None() }, level: Level(k % 9 + 1), code: Code(f"c{k}") } }
 
-fn swap(u: User, s: String) -> User { User { name: s, tags: vec.push(u.tags, u.name), best: Some(u.name) } }
+fn swap(u: User, s: String) -> User { User { name: s, tags: vec.push(u.tags, u.name), best: Some(u.name), level: u.level, code: u.code } }
 
 fn pick[T](a: T, b: T, first: Bool) -> T { if first { a } else { b } }
 
@@ -104,7 +110,11 @@ fn test(s: String, b: Bool, t: String) -> Bool { if b { sl(s) != sl(t) } else { 
 
 fn flag(k: Int) -> Bool { (k * 31 + 7) % 3 == 0 }
 
-fn noisy(s: String, v: Vec[String]) -> Noisy { Noisy { name: s, tags: v } }
+fn noisy(s: String, v: Vec[String]) -> Noisy { let mut d = Noisy { name: s, tags: v, who: mk(sl(s)) }; grow_in(&mut d.who, s); d }
+
+fn grown(u: User, s: String) -> User { let t = both(u.name, s); let mut v = swap(u, t); v.tags = [t]; v }
+
+fn grow_in(u: RefMut[User], s: String) -> () { *u = grown(*u, s); }
 
 fn peek(d: Noisy) -> String { d.name }
 
@@ -144,11 +154,11 @@ fn under(v: Ref[Vec[String]], all: User) -> String { let c = change(all); both(s
 
 fn late(all: User, f: Fn(Int) -> String) -> String { let c = change(all); both(f(1), c) }
 
-fn mark(d: RefMut[Noisy], s: String) -> () { d.name = both(d.name, s); d.tags = vec.push(d.tags, s); }
+fn mark(d: RefMut[Noisy], s: String) -> () { grow_in(&mut d.who, s); d.name = both(d.name, s); d.tags = vec.push(d.tags, s); }
 
 fn renew(d: RefMut[Noisy], new: Noisy) -> () effects { io } capabilities { io } { *d = new; }
 
-fn add(d: Noisy, s: String) -> Noisy { let mut e = d; e.tags = vec.push(e.tags, both(e.name, s)); e }
+fn add(d: Noisy, s: String) -> Noisy { let mut e = d; grow_in(&mut e.who, s); e.tags = vec.push(e.tags, both(e.name, s)); e }
 
 fn add_in(d: RefMut[Noisy], s: String) -> () { *d = add(*d, s); }
 
@@ -586,7 +596,7 @@ class Generator:
                                  self.string(env, deeper), ")")),
                 (1, lambda: Node("U", "User { name: ", self.string(env, deeper), ", tags: ",
                                  self.vector(env, deeper), ", best: ",
-                                 self.option(env, deeper), " }")),
+                                 self.option(env, deeper), ", level: Level(3), code: Code(\"cnew\") }")),
                 (0.5, lambda: Node("U", "first_or(", self.users(env, deeper), ", ",
                                    self.user(env, deeper), ")")),
             ]

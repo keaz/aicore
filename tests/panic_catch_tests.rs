@@ -64,13 +64,17 @@ const OUT_OF_BOUNDS: &str = "panic: index_out_of_bounds{op:index}: index is out 
 const EMPTY_PLACE: &str = "panic: empty_place: an earlier panic left this place without a value";
 
 fn run_program(source: &str) -> Output {
+    run_with(source, "--check-leaks")
+}
+
+fn run_with(source: &str, flag: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
     Command::new(support::aic())
         .arg("run")
         .arg(&file)
-        .arg("--check-leaks")
+        .arg(flag)
         .current_dir(dir.path())
         .env("AIC_LEAK_TRACE", "1")
         .output()
@@ -81,14 +85,22 @@ fn run_program(source: &str) -> Output {
 /// `PANIC` stands for the message of `fail`, and `EMPTY` for that of a read in a
 /// place without a value.
 fn assert_output_with(items: &str, body: &str, expected: &[&str], code: i32) -> String {
-    let output = run_program(&format!(
+    let source = with_main(items, body);
+    assert_lines(&run_program(&source), expected, code)
+}
+
+fn with_main(items: &str, body: &str) -> String {
+    format!(
         "{items}
 fn main() -> Int effects {{ concurrency, fs, io, net, panic, time }} capabilities {{ concurrency, fs, io, net, time }} {{
 {body}
 0
 }}
 "
-    ));
+    )
+}
+
+fn assert_lines(output: &Output, expected: &[&str], code: i32) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let expected: Vec<&str> = expected
@@ -549,12 +561,21 @@ fn show(m: Mutex[Names]) -> () effects { concurrency, io } capabilities { concur
     );
 }
 
+/// `assert_output_with` with the leak check, without the optimizer, with all of it, and
+/// with AddressSanitizer.
+fn assert_in_each_build(items: &str, body: &str, expected: &[&str]) {
+    for flag in ["--check-leaks", "-O0", "--release", "--asan"] {
+        println!("{flag}");
+        assert_lines(&run_with(&with_main(items, body), flag), expected, 0);
+    }
+}
+
 /// The compiler leaves out checks that follow from the condition of a type: `share` has
 /// none for 0. So a place that waits for its new value keeps such parts, and only the
 /// rest of it is empty. `gone` shows it after a panic, and `back` after no panic.
 #[test]
 fn a_place_without_its_value_keeps_the_conditions_of_its_types() {
-    assert_output_with(
+    assert_in_each_build(
         r#"
 type Port = Int where 1 <= self && self <= 65535;
 newtype Odd = Int where self % 2 == 1;
@@ -566,7 +587,8 @@ enum Way { Known(Entry), Open(Int, Vec[Int]) }
 
 fn entry() -> Entry { Entry { all: [1], port: Port(80), odd: Odd(3), name: Name(f"n{1}") } }
 fn share(port: Port) -> Int { 100 / port }
-fn show(e: Entry) -> String { f"{e.all.len()} {e.port as Int} {share(e.port)} {e.odd.0} {e.name.len()}" }
+fn at_least_one(port: Port) -> Int ensures result >= 1 { port as Int }
+fn show(e: Entry) -> String { f"{e.all.len()} {at_least_one(e.port)} {share(e.port)} {e.odd.0} {e.name.len()}" }
 fn next(e: Entry, n: Int) -> Entry {
     let more = 10 / n;
     Entry { all: vec.push(e.all, more), port: e.port, odd: e.odd, name: e.name }
@@ -669,9 +691,110 @@ fn in_a_lock(n: Int) -> () effects { concurrency, io, panic } capabilities { con
             "2 80 1 3 2",
             "2 80 1 3 2",
         ],
-        0,
     );
 }
+
+/// The same for a value with a `drop` method in it, which ends once, an `Option`, a tuple,
+/// a value that a closure has, and the frame of an `async fn`.
+#[test]
+fn an_empty_place_ends_each_value_once_and_keeps_conditions() {
+    assert_in_each_build(
+        CONDITIONS,
+        r#"
+        println_str("gone");
+        all(0);
+        println_str("back");
+        all(1);
+        "#,
+        &[
+            "gone",
+            "drop 4",
+            "1 80 n1, lease 0, 1 80 n1, 5 1",
+            "1 80 n1, lease 4, none, 5 1",
+            "drop 4",
+            "1 80 n1, lease 4, 1 80 n1, 5 0",
+            "drop 4",
+            "0 80 n1",
+            "1 80 n1",
+            "back",
+            "2 80 n1, lease 4, 1 80 n1, 5 1",
+            "drop 4",
+            "1 80 n1, lease 4, 2 80 n1, 5 1",
+            "drop 4",
+            "1 80 n1, lease 4, 1 80 n1, 5 2",
+            "drop 4",
+            "2 80 n1",
+            "1 80 n1",
+        ],
+    );
+    let frame = format!(
+        "{CONDITIONS}{}",
+        r#"async fn later(n: Int) -> Int { n }
+async fn in_a_frame(n: Int) -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let mut o = Owner { entry: entry() };
+    let first = await later(1);
+    change(&mut o.entry, first);
+    let zero = await later(n);
+    change(&mut o.entry, zero);
+    let last = await later(3);
+    last + o.entry.all.len()
+}
+
+async fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    println_str(f"{await in_a_frame(1)}");
+    await in_a_frame(0)
+}
+"#
+    );
+    for flag in ["--check-leaks", "--release"] {
+        assert_lines(&run_with(&frame, flag), &["3 80 n1", "6", "0 80 n1"], 1);
+    }
+}
+
+const CONDITIONS: &str = r#"
+type Port = Int where 1 <= self && self <= 65535;
+type Name = String where self.len() > 0;
+struct Entry { all: Vec[Int], port: Port, name: Name }
+struct Own { entry: Entry, lease: Lease }
+struct Owner { entry: Entry }
+struct Many { own: Own, maybe: Option[Entry], pair: (Port, Vec[Int]) }
+
+fn entry() -> Entry { Entry { all: [1], port: Port(80), name: Name(f"n{1}") } }
+fn show(e: Entry) -> String { f"{e.all.len()} {e.port as Int} {e.name}" }
+fn next(e: Entry, n: Int) -> Entry { let more = 10 / n; Entry { all: vec.push(e.all, more), port: e.port, name: e.name } }
+fn next_own(own: Own, n: Int) -> Own effects { concurrency, io } capabilities { concurrency, io } {
+    let more = 10 / n;
+    Own { entry: next(own.entry, more), lease: own.lease }
+}
+fn next_pair(pair: (Port, Vec[Int]), n: Int) -> (Port, Vec[Int]) { (pair.0, vec.push(pair.1, 10 / n)) }
+fn next_maybe(maybe: Option[Entry], n: Int) -> Option[Entry] { match maybe { Some(e) => Some(next(e, n)), None => None } }
+
+fn change(e: RefMut[Entry], n: Int) -> () { *e = next(*e, n); }
+fn change_own(own: RefMut[Own], n: Int) -> () effects { concurrency, io } capabilities { concurrency, io } { *own = next_own(*own, n); }
+fn change_pair(pair: RefMut[(Port, Vec[Int])], n: Int) -> () { *pair = next_pair(*pair, n); }
+fn change_maybe(maybe: RefMut[Option[Entry]], n: Int) -> () { *maybe = next_maybe(*maybe, n); }
+
+impl Drop[Owner] {
+    fn drop(self: Owner) -> () effects { concurrency, io } capabilities { concurrency, io } { println_str(show(self.entry)); }
+}
+impl Drop[Many] {
+    fn drop(self: Many) -> () effects { concurrency, io } capabilities { concurrency, io } {
+        let maybe = match self.maybe { Some(e) => show(e), None => "none" };
+        println_str(f"{show(self.own.entry)}, lease {self.own.lease.id}, {maybe}, {self.pair.0 as Int} {self.pair.1.len()}");
+    }
+}
+fn many() -> Many { Many { own: Own { entry: entry(), lease: lease(4) }, maybe: Some(entry()), pair: (Port(5), [1]) } }
+
+fn all(n: Int) -> () effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let _ = panic.catch(|| -> () { let mut m = many(); change_own(&mut m.own, n); });
+    let _ = panic.catch(|| -> () { let mut m = many(); change_maybe(&mut m.maybe, n); });
+    let _ = panic.catch(|| -> () { let mut m = many(); change_pair(&mut m.pair, n); });
+    let shared = entry();
+    let work = |k: Int| -> () { let mut o = Owner { entry: shared }; change(&mut o.entry, k); };
+    let _ = panic.catch(|| work(n));
+    println_str(show(shared));
+}
+"#;
 
 /// The acceptance of #474: the loop holds each kind of value when it panics.
 #[test]
