@@ -1,0 +1,1 @@
+- An enum is as large as its largest variant and at most 8 bytes more. Before, it had a place for each variant. `Option[Box[T]]` is as large as `Box[T]` ([how](../docs/llvm-backend.md#enum--adt-layout)). A list of enums with 7 variants needs a third of the memory.

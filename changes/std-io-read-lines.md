@@ -1,0 +1,1 @@
+- Reading a file or the standard input line by line needs about half of the time.

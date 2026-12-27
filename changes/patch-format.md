@@ -1,0 +1,1 @@
+- The text that `aic patch` adds has the layout of `aic fmt`. A file that passes `aic fmt --check` also passes after the patch, and in another file only the lines of the patch change ([rules](../docs/agent-tooling/patch-authoring.md#the-layout-of-the-new-text)).

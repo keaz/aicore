@@ -13,7 +13,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The pages with checked links, from the root of the repository.
+/// The pages with checked links, from the root of the repository. The files in
+/// `changes/` have checked links too, because they become a part of `CHANGELOG.md`.
 const PAGES: &[&str] = &[
     "README.md",
     "CHANGELOG.md",
@@ -207,7 +208,11 @@ fn links_of_the_first_pages_lead_to_files_and_headings() {
         return;
     };
     let mut broken = Vec::new();
-    for page in PAGES {
+    let changes = files
+        .iter()
+        .map(String::as_str)
+        .filter(|file| file.starts_with("changes/") && repo_root().join(file).is_file());
+    for page in PAGES.iter().copied().chain(changes) {
         broken.extend(broken_links(page, &read(page), &files, read));
     }
     assert!(broken.is_empty(), "broken links:\n{}", broken.join("\n"));

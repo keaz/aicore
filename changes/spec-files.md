@@ -1,0 +1,1 @@
+- A file with only `spec fn` declarations no longer counts as a broken program: `aic coverage`, `context`, `query`, `symbols`, `impact` and `review` leave it out, also below `src`, and `aic patch` can create one ([spec files](../docs/cli-contract.md#spec-files)).

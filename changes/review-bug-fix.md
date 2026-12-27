@@ -1,0 +1,1 @@
+- `aic review --bug-fix` runs the new tests of a change on the base too. A test that passes there does not show the defect, and a bug fix without a test that fails there is a finding ([guide](../docs/agent-tooling/commands/aic-review.md#a-bug-fix)).

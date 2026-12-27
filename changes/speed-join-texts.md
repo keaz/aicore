@@ -1,0 +1,1 @@
+- Joining texts, and values inside of `f"..."`, need fewer instructions when the parts are short.

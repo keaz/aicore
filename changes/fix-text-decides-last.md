@@ -1,0 +1,1 @@
+- A text such as `f"{v}"` says that a value without a type is a `String` only when no other use says its type. `let v = make(); let s = f"{v}"; half(v)` was `E1214`, and now the call gives `v` its type. The same holds for the names of a pattern and for parameters with the type `_`.

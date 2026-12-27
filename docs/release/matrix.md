@@ -64,9 +64,10 @@ Only a maintainer who may publish does this. A tag starts the release, and a pub
    gh run list --repo keaz/aicore --workflow release.yml --limit 1
    ```
 
-3. In `CHANGELOG.md`, replace `(not released yet)` with the date, such as `(2027-01-15)`. The number has to be the version of `Cargo.toml`. This command shows the text of the release, and fails when something is missing:
+3. Set the version in `Cargo.toml`. Then move the files of [`changes/`](../../changes/README.md) into `CHANGELOG.md`, with the date of the release, and read the new section. The second command shows the text of the release, and fails when something is missing:
 
    ```bash
+   python3 scripts/release/release_files.py collect --version v0.1.0 --date 2026-12-27
    python3 scripts/release/release_files.py changes --version v0.1.0 --repository keaz/aicore
    ```
 

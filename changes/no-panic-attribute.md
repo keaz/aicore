@@ -1,0 +1,1 @@
+- `#[no_panic]` before a function promises that no panic leaves a call of it. The compiler checks the function and everything that it calls, and an error shows the way to the place that can panic ([rules](../docs/reference/contracts.md#a-function-that-never-panics)).

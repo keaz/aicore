@@ -1,0 +1,1 @@
+- A large `Vec` that grows needs up to half less memory at its peak, because its buffer grows in place or its pages move without a copy ([costs](../docs/reference/memory.md#value-semantics-of-collections)).

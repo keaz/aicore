@@ -79,7 +79,7 @@ The [roadmap](docs/roadmap.md) says what comes next.
 
 1. [Take an issue](#take-an-issue), or open one, and write there that you want to do it. For a wrong word or a broken link, you need no issue.
 2. Fork the repository, and make a branch from the newest `main`. A change of a package goes to the repository of the package.
-3. Make one change for one purpose, and run the check for it.
+3. Make one change for one purpose, and run the check for it. When a user sees the change, add [a file with one line](changes/README.md) for the change log.
 4. Open a pull request against `main`. Say what changes and why, and which checks you ran.
 5. If this is your first pull request here, GitHub waits for the maintainer before it runs the checks. They need about 40 minutes, and the one that counts is `CI Status Summary`.
 

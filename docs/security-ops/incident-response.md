@@ -24,7 +24,7 @@ python3 scripts/release/release_ops.py policy
 - Reports come as private vulnerability reports of GitHub, as [SECURITY.md](../../SECURITY.md) says. A maintainer finds them in the tab **Security** of the repository, under **Advisories**.
 - A confirmed problem goes before other work. The project promises no number of days.
 - Work on the correction in the private fork of the advisory, so that the problem stays private until the correction is in `main` and in a release.
-- Then publish the advisory, and add the correction to [CHANGELOG.md](../../CHANGELOG.md).
+- Then publish the advisory, and add the correction to [the changes](../../changes/README.md) of the next version.
 
 ## Incident Classes
 

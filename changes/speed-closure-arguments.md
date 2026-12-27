@@ -1,0 +1,1 @@
+- A call through a closure or function value borrows its arguments when the result cannot hold them, as in `vec.count`, `vec.find` and `vec.filter_vec` ([rule](../docs/reference/memory.md#ownership-of-data)). A program that goes through lists of structs with closures needs about half of the instructions.

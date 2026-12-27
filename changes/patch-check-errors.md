@@ -1,0 +1,1 @@
+- `aic patch` refuses a patch for each error that `aic check` would have afterwards, also for a function that breaks its own `ensures`, an open place in a package with `panic = "deny"`, and a file that the main program does not use. The message has the place of the error ([rules](../docs/agent-tooling/patch-authoring.md#the-check-of-a-patch)).

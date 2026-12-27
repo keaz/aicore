@@ -6,7 +6,7 @@ This page says what comes next. It has no dates: a version comes when its work i
 
 ## The next release: 0.2.0
 
-- Everything that is finished on `main`. The [change log](../CHANGELOG.md) has the list, and what breaks older programs.
+- Everything that is finished on `main`. The folder [changes](../changes/README.md) has the list, and what breaks older programs.
 - Faster programs: enums that need less memory, a faster runtime for texts, lists and JSON.
 - More proofs: `aic check --show-checks` lists [the places that can stop a program](reference/contracts.md#the-places-that-can-stop-a-program). A package can demand that there are none ([setting](reference/contracts.md#a-package-that-cannot-stop-by-mistake)), and `aic check --trust` names [what a program believes without a proof](reference/contracts.md#what-a-program-believes-without-a-proof) ([design](prod-readiness/compile-time-proofs-proposal.md)). No version waits for this.
 

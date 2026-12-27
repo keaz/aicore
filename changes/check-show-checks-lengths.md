@@ -1,0 +1,1 @@
+- `aic check --show-checks` knows the length of a `Vec`, a `String` and `Bytes`, and the number of characters of a `String`, so it proves more indexes ([what it knows](../docs/reference/contracts.md#what-the-list-knows-about-lengths)).

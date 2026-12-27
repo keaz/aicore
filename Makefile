@@ -607,6 +607,7 @@ docs-check:
 	@test -f scripts/selfhost/retirement_evidence.py
 	@test -f scripts/selfhost/retirement_reference_scan.py
 	@test -f docs/compatibility-migration-policy.md
+	@python3 scripts/release/release_files.py open >/dev/null
 	@test -f docs/std-api-baseline.json
 	@python3 -m json.tool tests/selfhost/parity_manifest.json >/dev/null
 	@python3 -m json.tool tests/selfhost/stage_matrix_manifest.json >/dev/null

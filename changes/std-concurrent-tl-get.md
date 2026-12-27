@@ -1,0 +1,1 @@
+| `concurrent.tl_get` has the clause `requires tl.handle != 0`, which only the result of a `thread_local` that failed breaks. The program stopped there before, too, with another message. | Use `try_thread_local` and handle its error ([row in the table](../docs/std-compatibility.md#migration-notes)). |

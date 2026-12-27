@@ -114,7 +114,8 @@ Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, fo
 - Push the branch to your fork, and open the pull request against `main`. One topic for each pull request.
 - For your first pull request, the checks start after the maintainer allows them.
 - One check is required: `CI Status Summary`. It needs all other jobs of `ci.yml`.
-- A change that breaks older programs gets a line in [CHANGELOG.md](../CHANGELOG.md), and one in the table of [std compatibility](std-compatibility.md#migration-notes) when it is a change of `std`.
+- A change that a user sees gets a file in [changes](../changes/README.md) with one line of text. The release puts these files into [CHANGELOG.md](../CHANGELOG.md).
+- A change that breaks older programs says there what to do, and gets a line in the table of [std compatibility](std-compatibility.md#migration-notes) when it is a change of `std`.
 
 ### When `main` is red
 

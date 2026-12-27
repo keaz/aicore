@@ -3,10 +3,11 @@
 # `scripts/release/last_release.py examples` checks and builds the examples of the last
 # release with this compiler, and `packages` does the same with the packages of that time
 # (`package:<name>`). Each one that fails now is here, with exactly the codes that
-# the compiler reports, and with the line of CHANGELOG.md that tells users what to change.
+# the compiler reports, and with the line of a file in `changes/` that tells users what to
+# change.
 # An entry goes away after the next release. From version 1.0 the list stays empty.
 #
-# Format: <path> <code>[,<code>...] # <the line in CHANGELOG.md>
+# Format: <path> <code>[,<code>...] # <the line in changes/>
 
 examples/contracts_abs_fail.aic E4003,E4027 # `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
 examples/data/data_stack_negative_cases.aic E1242 # Six variants of `JsonError` have the path of the error as a value.

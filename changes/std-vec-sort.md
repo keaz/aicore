@@ -1,0 +1,1 @@
+- `vec.sort` needs about a fifth of the time and less memory. Equal elements keep their order, as before. It calls `less` in another order and a different number of times, which only a `less` with effects can see.

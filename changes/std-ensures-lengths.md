@@ -1,0 +1,1 @@
+- The `ensures` clauses in `std` say what a function does with a length, such as `vec_len(result) == vec_len(v) + 1` for `vec.push`. `aic doc` shows them, and `aic check --show-checks` reads them for its proofs ([rules](../docs/intrinsics-runtime-bindings.md#clauses-about-c-code)). They cost nothing in a program.

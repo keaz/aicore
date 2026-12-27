@@ -1,0 +1,1 @@
+- Lists and trees with `Box` end faster: a program that builds and drops trees needs a fifth fewer instructions.

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Make the files of a release from the programs that the release workflow built.
 
+    open     write the changes since the last release, from the files in changes/
+    collect  move them into CHANGELOG.md, as the section of a new version
     changes  write the section of a version in CHANGELOG.md, when it is ready for a release
     pack     write one archive with `aic` and the licenses
     sums     write SHA256SUMS for all files of a release
@@ -35,6 +37,9 @@ TEXTS = ["LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT.md"]
 EPOCH = 1577836800
 VERSION = re.compile(r"v[0-9A-Za-z][0-9A-Za-z.+-]*")
 TARGET = re.compile(r"(linux|macos|windows)-(x64|arm64)")
+# A link of the repository, in a text of Markdown.
+LINK = re.compile(r"\]\((?!https?://|#)")
+CHANGE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.md")
 
 
 def fail(message: str) -> None:
@@ -113,14 +118,72 @@ def sums(folder: Path) -> Path:
     return folder / SUMS
 
 
+def change_files() -> list[Path]:
+    """One file for each change since the last release."""
+    files = sorted((ROOT / "changes").glob("*"), key=lambda path: path.name)
+    return [path for path in files if path.name != "README.md"]
+
+
+def open_changes() -> str:
+    """The text of these files, as CHANGELOG.md has it. `changes/README.md` has their form."""
+    news, breaks = [], []
+    for path in change_files():
+        name = f"changes/{path.name}"
+        if not CHANGE_NAME.fullmatch(path.name):
+            fail(f"{name}: a name has small letters, digits and `-`, and ends with `.md`")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if not any(line.strip() for line in lines):
+            fail(f"{name} is empty")
+        for number, line in enumerate(lines, 1):
+            # The links in CHANGELOG.md start at the root of the repository.
+            moved = line.replace("](../", "](")
+            if re.fullmatch(r"- \S.*", line):
+                news.append(moved)
+            elif re.fullmatch(r"\| \S.* \| \S.* \|", line):
+                breaks.append(moved)
+            elif line.strip():
+                fail(f"{name}:{number}: write `- what is new` or `| what breaks | what to do |`, "
+                     "each in one line")
+    parts = []
+    if news:
+        parts.append("### What is new\n\n" + "\n".join(news))
+    if breaks:
+        parts.append("### Changes that break older programs\n\n| Change | What to do |\n|---|---|\n"
+                     + "\n".join(breaks))
+    return "\n\n".join(parts)
+
+
+def collect(version: str, date: str) -> None:
+    if not VERSION.fullmatch(version) or version.startswith("vtest-"):
+        fail(f"`{version}` is no version such as `v0.1.0`")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        fail(f"`{date}` is no date such as `2027-01-15`")
+    text = open_changes()
+    if not text:
+        fail("there are no files in changes/")
+    log = ROOT / "CHANGELOG.md"
+    head, first, rest = log.read_text(encoding="utf-8").partition("\n## ")
+    if f"{first}{rest}".count(f"\n## {version[1:]} "):
+        fail(f"CHANGELOG.md has a section for {version[1:]} already")
+    section = f"\n## {version[1:]} ({date})\n\n{text}\n"
+    log.write_text(f"{head}{section}{first}{rest}", encoding="utf-8")
+    for path in change_files():
+        path.unlink()
+
+
 def changes(version: str, repository: str) -> str:
-    """The section of `version` in CHANGELOG.md. A test version takes the newest one."""
+    """The section of `version` in CHANGELOG.md. A test version takes the open changes, or
+    the newest section when there are none."""
     if not VERSION.fullmatch(version):
         fail(f"`{version}` is no version such as `v0.1.0`")
     sections = re.split(r"^## ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), flags=re.M)
     if version.startswith("vtest-"):
-        section = sections[1]
+        waiting = open_changes()
+        section = f"next\n{waiting}" if waiting else sections[1]
     else:
+        if waiting := change_files():
+            fail(f"changes/{waiting[0].name} is not in CHANGELOG.md yet: "
+                 "`release_files.py collect` moves all files of changes/ there")
         section = next((it for it in sections if it.startswith(f"{version[1:]} ")), None)
         if section is None:
             fail(f"CHANGELOG.md has no section `## {version[1:]} (date)`")
@@ -132,7 +195,7 @@ def changes(version: str, repository: str) -> str:
     # A link in the file starts at the root of the repository.
     base = f"https://github.com/{repository}/blob/{version}/"
     text = section.split("\n", 1)[1].strip()
-    return re.sub(r"\]\((?!https?://|#)", f"]({base}", text)
+    return LINK.sub(f"]({base}", text)
 
 
 def notes(folder: Path, version: str, repository: str) -> str:
@@ -155,6 +218,10 @@ def notes(folder: Path, version: str, repository: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("open")
+    command = commands.add_parser("collect")
+    command.add_argument("--version", required=True)
+    command.add_argument("--date", required=True)
     command = commands.add_parser("changes")
     command.add_argument("--version", required=True)
     command.add_argument("--repository", required=True)
@@ -172,6 +239,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "pack":
         print(pack(args.program, args.version, args.target, args.output))
+    elif args.command == "open":
+        print(open_changes())
+    elif args.command == "collect":
+        collect(args.version, args.date)
     elif args.command == "changes":
         print(changes(args.version, args.repository))
     elif args.command == "sums":

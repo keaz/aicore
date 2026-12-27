@@ -40,6 +40,8 @@ import packages as package_gate  # noqa: E402
 BASELINE = "docs/std-api-baseline.json"
 POLICY = "src/std_policy.rs"
 CHANGES = "CHANGELOG.md"
+# One file for each change since the last release.
+OPEN_CHANGES = "changes"
 EXPECTED = "scripts/release/expected-breaks.txt"
 PACKAGES = "scripts/ci/packages.txt"
 # How a package is called in `EXPECTED`.
@@ -151,6 +153,9 @@ def removal_problems(root: Path, release: Release) -> list[str]:
     warned = deprecated(before(POLICY))
     modules, items = helps(now(POLICY))
     new_changes = now(CHANGES).split(f"\n## {release.tag[1:]} ")[0]
+    for file in sorted((root / OPEN_CHANGES).glob("*.md")):
+        if file.name != "README.md":
+            new_changes += file.read_text(encoding="utf-8")
     here = version_here(root)
 
     problems = []
@@ -169,8 +174,7 @@ def removal_problems(root: Path, release: Release) -> list[str]:
         owner = it.name.split("::")[0]
         if not any(f"`{name}`" in new_changes for name in (owner, it.name, it.module,
                                                           f"{it.module}.{owner}")):
-            problems.append(f"{it} is gone: {CHANGES} needs a line with its name, above "
-                            f"`## {release.tag[1:]}`")
+            problems.append(f"{it} is gone: a file in {OPEN_CHANGES}/ needs a line with its name")
     return problems
 
 
@@ -195,7 +199,7 @@ def expected_breaks(root: Path) -> dict[str, frozenset[str]]:
         match = ENTRY.fullmatch(line.strip())
         if match is None or match[1] in entries:
             sys.exit(f"{EXPECTED}:{number}: write each name once, as "
-                     f"`path E1234[,E5678] # the line in {CHANGES}`")
+                     f"`path E1234[,E5678] # the line in {OPEN_CHANGES}/`")
         entries[match[1]] = frozenset(match[2].split(","))
     return entries
 
@@ -258,7 +262,7 @@ def example_problems(
         if outcome.codes is not None and outcome.example not in expected:
             problems.append(
                 f"{outcome.example}: it worked in {release.tag}, and `aic {outcome.step}` fails now. "
-                f"Correct the compiler, or put it with its line of {CHANGES} into "
+                f"Correct the compiler, or put it with its line of {OPEN_CHANGES}/ into "
                 f"{EXPECTED}\n{outcome.output.rstrip()}"
             )
     return problems

@@ -1,0 +1,1 @@
+- A constant can be a pattern of `match`, also as an end of a range ([rules](../docs/reference/pattern-matching.md#constants-as-patterns)).

@@ -112,6 +112,14 @@ class LastRelease(unittest.TestCase):
         self.version("0.2.0", [NOW_MS], items=HELP, changes="## 0.2.0\n\n`now` is gone\n")
         self.assertEqual(self.removals(), (0, "last_release.py removals: ok, compared with v0.1.0\n"))
 
+    def test_a_change_that_is_in_no_release_yet_has_a_file(self) -> None:
+        self.version("0.1.0", [NOW, NOW_MS], tag=True, deprecated=WARNED)
+        self.write("changes/README.md", "`now`\n")
+        self.version("0.2.0", [NOW_MS], items=HELP)
+        self.assertIn("a file in changes/ needs a line", self.removals()[1])
+        self.write("changes/std-time-now.md", "| `now` is gone. | Use `now_ms`. |\n")
+        self.assertEqual(self.removals()[0], 0)
+
     def test_a_function_without_a_warning_stays(self) -> None:
         self.version("0.1.0", [NOW, NOW_MS], tag=True)
         self.version("0.2.0", [NOW_MS], items=HELP, changes="## 0.2.0\n\n`now` is gone\n")
@@ -127,7 +135,7 @@ class LastRelease(unittest.TestCase):
         text = self.removals()[1]
         for name in ("function `std.time.now`", "struct `std.time.Clock`"):
             self.assertIn(f"the {name} is gone: say in `REMOVED_ITEMS`", text)
-            self.assertIn(f"the {name} is gone: CHANGELOG.md needs a line", text)
+            self.assertIn(f"the {name} is gone: a file in changes/ needs a line", text)
         self.assertNotIn("the method `std.time.Clock::ticks` is gone: say", text)
         # A type needs no warning before 1.0, and a whole module has a table of its own.
         self.version("0.2.0", [], modules='    (\n        "std.time",\n        Advice("x"),\n    ),\n',

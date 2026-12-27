@@ -1,0 +1,1 @@
+- A debug build of a large program compiles only the parts that changed ([how](../docs/llvm-backend.md#large-programs-in-parts)). In a stack trace of such a program, some names end with a checksum instead of a number.

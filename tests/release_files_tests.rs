@@ -409,9 +409,9 @@ fn a_package_with_an_unknown_license_or_without_a_text_is_an_error() {
     }
 }
 
-/// The text of a release with this change log. The scripts look for it in their own
-/// repository, so they get one.
-fn text_of_a_release(folder: &Path, changes: &str, version: &str) -> Output {
+/// A repository of version 1.2.0 with this change log and these files in `changes/`. The
+/// scripts look for them in their own repository, so they get one.
+fn repository_with(change_log: &str, changes: &[(&str, &str)]) -> TempDir {
     let root = tempdir().expect("tempdir");
     let scripts = root.path().join("scripts/release");
     fs::create_dir_all(&scripts).expect("create folder");
@@ -419,19 +419,35 @@ fn text_of_a_release(folder: &Path, changes: &str, version: &str) -> Output {
         let source = repo_root().join("scripts/release").join(name);
         fs::copy(source, scripts.join(name)).expect("copy script");
     }
-    fs::write(root.path().join("CHANGELOG.md"), changes).expect("write change log");
+    fs::write(root.path().join("CHANGELOG.md"), change_log).expect("write change log");
+    fs::create_dir(root.path().join("changes")).expect("create changes/");
+    for (name, text) in changes {
+        fs::write(root.path().join("changes").join(name), text).expect("write a change");
+    }
     fs::write(
         root.path().join("Cargo.toml"),
         "[package]\nname = \"aicore\"\nversion = \"1.2.0\"\n",
     )
     .expect("write manifest");
+    root
+}
+
+/// Runs the copy of the script in this repository.
+fn release_files_of(repository: &TempDir, arguments: &[&str]) -> Output {
     Command::new("python3")
-        .arg(scripts.join("release_files.py"))
-        .arg("notes")
-        .arg(folder)
-        .args(["--version", version, "--repository", "keaz/aicore"])
+        .arg(repository.path().join("scripts/release/release_files.py"))
+        .args(arguments)
         .output()
         .expect("run release_files.py")
+}
+
+fn text_of_a_release(folder: &Path, change_log: &str, version: &str) -> Output {
+    let folder = folder.to_str().expect("path");
+    let repository = ["--version", version, "--repository", "keaz/aicore"];
+    release_files_of(
+        &repository_with(change_log, &[]),
+        &[&["notes", folder][..], &repository].concat(),
+    )
 }
 
 #[test]
@@ -475,6 +491,90 @@ fn a_version_that_is_not_ready_has_no_text() {
         ),
     ] {
         let output = text_of_a_release(&folder, changes, version);
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains(reason), "{}", text(&output));
+    }
+}
+
+const OLD_CHANGE_LOG: &str = "# Change Log\n\nText.\n\n## 1.1.0 (2027-01-02)\n\nOlder.\n";
+
+/// Each change has a file of its own until the release.
+#[test]
+fn a_release_moves_the_files_of_the_changes_into_the_change_log() {
+    let repository = repository_with(
+        OLD_CHANGE_LOG,
+        &[
+            ("README.md", "How to write a change.\n"),
+            (
+                "std-vec-sort.md",
+                "- `vec.sort` is faster ([rules](../docs/a.md#b)).\n| `less` runs more often. | Nothing. |\n",
+            ),
+            ("build-cache.md", "- A cache.\n"),
+        ],
+    );
+    let changes = ["changes", "--repository", "keaz/aicore", "--version"];
+    let test_run = release_files_of(&repository, &[&changes[..], &["vtest-7"]].concat());
+    assert!(
+        text(&test_run).starts_with("### What is new\n\n- A cache.\n- `vec.sort`"),
+        "{}",
+        text(&test_run)
+    );
+    let too_early = release_files_of(&repository, &[&changes[..], &["v1.2.0"]].concat());
+    assert!(!too_early.status.success());
+    assert!(
+        text(&too_early).contains("changes/build-cache.md is not in CHANGELOG.md yet"),
+        "{}",
+        text(&too_early)
+    );
+
+    let collect = ["collect", "--version", "v1.2.0", "--date", "2027-01-15"];
+    let collected = release_files_of(&repository, &collect);
+    assert!(collected.status.success(), "{}", text(&collected));
+    assert_eq!(
+        fs::read_to_string(repository.path().join("CHANGELOG.md")).expect("read change log"),
+        "# Change Log\n\nText.\n\n## 1.2.0 (2027-01-15)\n\n### What is new\n\n- A cache.\n\
+         - `vec.sort` is faster ([rules](docs/a.md#b)).\n\n### Changes that break older programs\n\n\
+         | Change | What to do |\n|---|---|\n| `less` runs more often. | Nothing. |\n\n\
+         ## 1.1.0 (2027-01-02)\n\nOlder.\n"
+    );
+    let left = fs::read_dir(repository.path().join("changes"))
+        .expect("read changes/")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect::<Vec<_>>();
+    assert_eq!(left, ["README.md"]);
+    let ready = release_files_of(&repository, &[&changes[..], &["v1.2.0"]].concat());
+    assert!(ready.status.success(), "{}", text(&ready));
+
+    let again = release_files_of(&repository, &collect);
+    assert!(text(&again).contains("there are no files in changes/"));
+}
+
+#[test]
+fn a_file_of_a_change_has_one_of_two_forms() {
+    for (name, change, reason) in [
+        (
+            "a.md",
+            "- One line\nand a second one.\n",
+            "changes/a.md:2: write",
+        ),
+        ("a.md", "## A heading\n", "changes/a.md:1: write"),
+        ("a.md", "| Only one cell. |\n", "changes/a.md:1: write"),
+        ("a.md", "\n", "changes/a.md is empty"),
+        (
+            "A_b.md",
+            "- New.\n",
+            "changes/A_b.md: a name has small letters",
+        ),
+        (
+            "a.txt",
+            "- New.\n",
+            "changes/a.txt: a name has small letters",
+        ),
+    ] {
+        let output = release_files_of(
+            &repository_with(OLD_CHANGE_LOG, &[(name, change)]),
+            &["open"],
+        );
         assert!(!output.status.success(), "{}", text(&output));
         assert!(text(&output).contains(reason), "{}", text(&output));
     }

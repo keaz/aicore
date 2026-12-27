@@ -44,7 +44,7 @@ python3 scripts/selfhost/release_provenance.py verify --provenance target/selfho
 ## Failure Response
 
 - `Version and change log` in `release-preflight`:
-  - correct the date in `CHANGELOG.md` or the version in `Cargo.toml`; the message names the file
+  - correct the date in `CHANGELOG.md` or the version in `Cargo.toml`, or collect the files of `changes/`; the message names the file
 - checksum mismatch in `release-check`:
   - do not publish the files; run the workflow again for the same tag
 - attestation failure in `release-check`:

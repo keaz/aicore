@@ -1,0 +1,1 @@
+- `aic synthesize` writes tests for a contract that compares parameters with each other, such as `k <= n`, and names each part of a clause that has no test ([rules](../docs/cli-contract.md#aic-synthesize-output-modes)).
