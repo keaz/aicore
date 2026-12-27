@@ -37,13 +37,14 @@ pub type CallModes = BTreeMap<ir::SymbolId, Vec<ParamMode>>;
 /// Finds the modes of the functions in `program`, which must have passed
 /// [`check`], and the places where they borrow. The functions in `exported` can
 /// be called from C, so they own their parameters. Those in `with_code` get code also
-/// when nothing calls them.
+/// when nothing calls them. The third part of the result has the functions that the program
+/// can call, as far as names tell.
 pub fn call_plan(
     program: &ir::Program,
     checked: &TypecheckOutput,
     exported: &BTreeSet<ir::SymbolId>,
     with_code: &BTreeSet<ir::SymbolId>,
-) -> (CallModes, Borrows) {
+) -> (CallModes, Borrows, BTreeSet<ir::SymbolId>) {
     let analysis = Analysis::new(program, checked, "", None, None);
     let roots = Roots {
         exported,

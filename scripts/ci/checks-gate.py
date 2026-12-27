@@ -7,11 +7,12 @@
 `aic check --show-checks` says for each place that can stop a program whether the compiler
 proves that it does not. A change of the compiler can lose such a proof, and nobody sees it,
 because the program still has its check. This gate fails then. A place with a new proof is
-only a note.
+only a note, except when the program has no check there any more: then somebody has to look at
+the proof, and the gate fails until the list has it.
 
 The list has the examples and the modules of `std`. For each function and each kind of
-place, it has the numbers of the proved places and how many places there are: `1 3 of 4`. A
-number counts the places of that kind in the function, so another line changes nothing. When
+place, it has the numbers of the proved places and how many places there are: `1* 3 of 4`. The
+program has no check at the places with a `*`. A number counts the places of that kind in the function, so another line changes nothing. When
 a function gets another number of places, the gate only compares how many are proved.
 """
 
@@ -24,7 +25,15 @@ import time
 from pathlib import Path
 
 import example_programs as examples
-from proved_places import Functions, all_places, compared, read_programs, report_of, written
+from proved_places import (
+    Functions,
+    all_places,
+    compared,
+    read_programs,
+    report_of,
+    without_check,
+    written,
+)
 
 REVIEWED = examples.ROOT / "benchmarks/checks/examples.json"
 UPDATE = "make checks-update"
@@ -70,6 +79,8 @@ def main() -> int:
         lost, others = compared(name, before[name], found[name])
         (notes if options.update else failures).extend(f"lost a proof: {it}" for it in lost)
         notes.extend(others)
+        gone = without_check(name, before[name], found[name])
+        (notes if options.update else failures).extend(gone)
     if options.update:
         REVIEWED.parent.mkdir(parents=True, exist_ok=True)
         REVIEWED.write_text(written(found), encoding="utf-8")

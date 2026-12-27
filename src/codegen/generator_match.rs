@@ -552,7 +552,7 @@ impl<'a> Generator<'a> {
                     value.clone(),
                     literal,
                     DivisorFact::Unknown,
-                    false,
+                    Fit::Unknown,
                     fctx,
                     pattern.span,
                 )?;

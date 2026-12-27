@@ -164,6 +164,10 @@ pub struct Program {
     /// not part of the serialized IR.
     #[serde(skip)]
     pub checked_proofs: Option<Box<crate::contracts::checked_proofs::CheckedProofs>>,
+    /// The additions and subtractions without a check at run time. Filled for the code
+    /// generator; not part of the serialized IR.
+    #[serde(skip)]
+    pub proved_steps: crate::contracts::proved_steps::ProvedSteps,
     /// The function with the contract of each trait method that has one (see
     /// `ir_builder::default_methods`). Not part of the serialized IR.
     #[serde(skip)]

@@ -588,8 +588,8 @@ show_checks.aic:17:5: index (element): `values[index]` in verify.show_checks::pi
     not proved: index >= 0
            and: index < values.len()
     known: index is any Int (a parameter); values.len() is from 0 to 72057594037927936
-checks: 7 places, 5 proved, 1 needs more than 100 years, 1 open
-  overflow  2 places, 1 proved, 1 needs more than 100 years, 0 open
+checks: 7 places, 5 proved (1 without a check), 1 needs more than 100 years, 1 open
+  overflow  2 places, 1 proved (1 without a check), 1 needs more than 100 years, 0 open
   index     3 places, 2 proved, 1 open
   requires  2 places, 2 proved, 0 open
 ```
@@ -609,7 +609,7 @@ To close an open place, make the missing condition true on each way to it: with 
 
 There are six answers:
 
-- **proved**: this place cannot stop the program. `--show-checks=all` lists these places too.
+- **proved**: this place cannot stop the program. `--show-checks=all` lists these places too. **Proved, without a check** says that the program does not test an overflow there ([which ones](#overflow-checks-that-a-build-leaves-out)).
 - **proved, with the invariant of `Cursor`**: the same, when each `Cursor` that the function gets fulfills its `invariant`. The numbers at the end keep these places apart ([when it counts](#an-invariant-of-a-value-from-other-code)).
 - **never reached**: no way through the function leads to the place. It counts as proved.
 - **needs more than 100 years**: a counter such as `found += 1`. It can overflow, but not in the life of the program. The compiler says this for a local name with 64 bits or more that starts with a constant and that each pass of a loop changes by 1. A pass cannot be faster than a nanosecond, except when the optimizer replaces a loop without other work by its result. So this is no proof. It does not hold for a field, or for a name that a closure or a `&mut` can change, because the compiler does not see all changes of it.
@@ -622,7 +622,36 @@ What the list does not have:
 - What happens inside a function of `std` that does not have the effect `panic`. For example, `string.repeat` stops when the length of its result is too large for an `Int`. The list has only the `requires` clauses of such a function.
 - What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
 
-The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths) and [more limits of loops and results](#what-the-list-knows-about-loops-and-results). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0, except in a [package with `panic = "deny"`](#a-package-that-cannot-stop-by-mistake). The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
+The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths) and [more limits of loops and results](#what-the-list-knows-about-loops-and-results). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0, except in a [package with `panic = "deny"`](#a-package-that-cannot-stop-by-mistake). The command changes nothing in the program. Most checks stay in the program also when their place is proved. The exceptions are [clauses](#what-is-proved-and-what-stays-a-check) and overflow checks.
+
+### Overflow checks that a build leaves out
+
+A build uses the proofs of the list for one kind of place: `+`, `-`, `+=` and `-=` with integers of at most 64 bits. When such a step is proved, the program has no check there. This is so in each build, also without `--release`, and the list says which steps it is:
+
+```aic
+import std.vec;
+
+fn count_below(values: Vec[Int], limit: Int) -> Int {
+    let mut found = 0;
+    let mut i = 0;
+    while i < values.len() {
+        if values[i] < limit {
+            found += 1; // no check: `found` is at most `i`
+        };
+        i += 1; // no check: `i` is less than the length
+    };
+    found
+}
+```
+
+A proof counts only when each fact in it comes from the compiler, or from something that the program tests before the step. So the check stays, and the list says only "proved", when the proof needs one of these:
+
+- the `ensures` clause of a C function, or of a function of the runtime of `std`, such as `string.index_of`;
+- the [`invariant` of a value from other code](#an-invariant-of-a-value-from-other-code).
+
+An overflow that needs more than 100 years has no proof, so its check stays too. All other kinds keep their checks. For an index this is a decision after a measurement: without the proved index checks, the programs of `make program-speed` need about 3 % more cycles, because LLVM then arranges some loops in a worse way.
+
+`AIC_CHECK_PROOFS=1 aic run` keeps all these checks, and stops the program with a message of its own when a proof is wrong. `make proofs-check` runs the examples and random programs this way.
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
@@ -681,7 +710,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Use `string.char_count(s)` as the end of the loop. Then `s[i]` and `string.char_at(s, i)` have a proof, as long as nothing changes `s` between. For all characters in their order, `for c in char.chars(s)` (`std.char`) is faster, because `s[i]` counts from the start of the text each time. For the bytes, use `bytes.from_string(s)[i]`.
 
-A normal `aic check` or `aic build` does not follow the lengths, because this needs more time. It leaves out the same checks as without this section.
+A normal `aic check` does not follow the lengths, because this needs more time. `aic build` follows them only for [steps of integers](#overflow-checks-that-a-build-leaves-out).
 
 Example: `examples/verify/known_lengths.aic`.
 
@@ -943,8 +972,8 @@ checks at run time without a proof: 4
     not proved: index < values.len()
   trust_report.aic:46:9: requires (function value): `labs` in verify.trust_report::main
     not proved: value > -9223372036854775808
-  std: 235 places, 180 proved, 55 open
-    overflow  131 places, 95 proved, 36 open
+  std: 235 places, 180 proved (87 without a check), 55 open
+    overflow  131 places, 95 proved (87 without a check), 36 open
     index     43 places, 29 proved, 14 open
     division  34 places, 33 proved, 1 open
     requires  25 places, 23 proved, 2 open

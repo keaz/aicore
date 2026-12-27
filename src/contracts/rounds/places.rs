@@ -123,6 +123,11 @@ impl Note {
 pub(in crate::contracts) struct Asked<'c> {
     pub(in crate::contracts) wanted: &'c Wanted,
     pub(in crate::contracts) counts_on: &'c BTreeSet<String>,
+    /// The `ensures` clauses of C functions are facts, although no proof stands behind them.
+    /// They are not when an answer decides which checks the program has.
+    pub(in crate::contracts) believes_c: bool,
+    /// Without notes, the answers are the same and take less time.
+    pub(in crate::contracts) writes_notes: bool,
 }
 
 /// What the walk found out about all places of a function.
@@ -140,6 +145,8 @@ pub(in crate::contracts) struct Findings {
 pub(super) struct Talk<'c> {
     pub(super) wanted: &'c Wanted,
     pub(super) counts_on: &'c BTreeSet<String>,
+    believes_c: bool,
+    writes_notes: bool,
     pub(super) met: BTreeSet<String>,
     pub(super) notes: BTreeMap<Question, Note>,
     /// Whether the lists of a type have a limit for their length.
@@ -154,6 +161,8 @@ impl<'c> Talk<'c> {
         Self {
             wanted: asked.wanted,
             counts_on: asked.counts_on,
+            believes_c: asked.believes_c,
+            writes_notes: asked.writes_notes,
             met: BTreeSet::new(),
             notes: BTreeMap::new(),
             limited: BTreeMap::new(),
@@ -218,6 +227,16 @@ impl<'p> Walk<'p, '_> {
     /// Whether the walk asks about all places, and is at one of the function itself.
     fn is_asking(&self) -> bool {
         self.talk.is_some() && self.silent == 0 && !self.is_strict
+    }
+
+    fn writes_notes(&self) -> bool {
+        self.talk.as_ref().is_some_and(|talk| talk.writes_notes)
+    }
+
+    /// Whether the walk may use what the C function `callee` says about its result.
+    pub(super) fn believes(&self, callee: &ir::Function) -> bool {
+        let is_c = callee.is_intrinsic || callee.is_extern;
+        !is_c || self.talk.as_ref().is_none_or(|talk| talk.believes_c)
     }
 
     fn fact(&self, way: &Way, name: String, value: &Known) -> Option<Fact> {
@@ -289,6 +308,9 @@ impl<'p> Walk<'p, '_> {
             return;
         }
         ways.unknown = true;
+        if !self.writes_notes() {
+            return;
+        }
         let facts = values
             .into_iter()
             .filter_map(|(name, value)| self.fact(way, name, &value))
@@ -304,6 +326,9 @@ impl<'p> Walk<'p, '_> {
         values: [&Known; 2],
         operands: [Operand<'_>; 2],
     ) {
+        if !self.writes_notes() {
+            return;
+        }
         let [a, b] = operands.map(|operand| operand.text());
         let is_negation = matches!(operands[0], Operand::Zero);
         let written = match is_negation {
@@ -389,7 +414,7 @@ impl<'p> Walk<'p, '_> {
         in_type: Option<&ir::StructDef>,
         can_panic: bool,
     ) {
-        if self.talk.is_none() || self.silent > 1 {
+        if !self.writes_notes() || self.silent > 1 {
             return;
         }
         let write = |expr: &ir::Expr| {

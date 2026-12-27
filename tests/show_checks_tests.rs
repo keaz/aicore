@@ -185,7 +185,7 @@ fn an_open_place_has_its_condition_and_what_is_known() {
     let counts = json!({
         "index": {
             "proved": 0, "not_reached": 0, "proved_with_invariant": 0, "counter": 0,
-            "accepted": 0, "open": 1,
+            "accepted": 0, "open": 1, "without_check": 0,
         }
     });
     assert_eq!(program["counts"], counts);

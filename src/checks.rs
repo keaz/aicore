@@ -101,6 +101,9 @@ pub struct Counts {
     /// Not proved, and the function has a `#[may_panic(..)]` for this kind.
     pub accepted: usize,
     pub open: usize,
+    /// How many of the proved places of the kind `overflow` have no check in the program, see
+    /// [`PlaceEntry::has_check`]. They are in the other numbers too.
+    pub without_check: usize,
 }
 
 impl Counts {
@@ -111,6 +114,7 @@ impl Counts {
         self.counter += other.counter;
         self.accepted += other.accepted;
         self.open += other.open;
+        self.without_check += other.without_check;
     }
 
     fn all(self) -> usize {
@@ -153,6 +157,10 @@ pub struct PlaceEntry {
     /// The number of the place among those of its kind in the function, from 1.
     pub number: usize,
     pub answer: &'static str,
+    /// Whether the program checks the place when it runs. Only for the kind `overflow`: a
+    /// build leaves out the checks of some proved operations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_check: Option<bool>,
     pub line: usize,
     pub column: usize,
     /// The first line of the place in the source.
@@ -334,6 +342,7 @@ pub(crate) fn checks_of(
                 },
                 None => place.state.counts(),
             });
+            of_kind.without_check += usize::from(place.has_check == Some(false));
             entry(place, *number, reason, text, &lines, module.as_deref())
         });
         let places = places.collect();
@@ -397,6 +406,7 @@ impl State {
             counter: is(State::Counter),
             accepted: 0,
             open: is(State::Open),
+            without_check: 0,
         }
     }
 }
@@ -425,6 +435,7 @@ pub(crate) fn entry(
             Some(_) => ACCEPTED,
             None => place.state.name(),
         },
+        has_check: place.has_check,
         line,
         column,
         source: one_line(source.unwrap_or_default()),
@@ -575,6 +586,9 @@ pub(crate) fn written_counts(counts: Counts) -> String {
             counts.proved_with_invariant
         );
     }
+    if counts.without_check > 0 {
+        let _ = write!(text, " ({} without a check)", counts.without_check);
+    }
     let _ = match counts.counter {
         0 => Ok(()),
         1 => write!(text, ", 1 needs more than 100 years"),
@@ -622,6 +636,9 @@ fn write_function(out: &mut String, function: &FunctionChecks, form: Form) {
             let _ = write!(out, " {answer}");
             if !place.relies_on.is_empty() {
                 let _ = write!(out, ", with {}", invariants_of(&place.relies_on));
+            }
+            if place.has_check == Some(false) {
+                let _ = write!(out, ", without a check");
             }
         }
         let _ = writeln!(out, ": `{}` in {}", place.source, function.key);

@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They and D are in the compiler. E and F are [tried, and not in the compiler](#what-the-trials-of-e-and-f-showed): both need a decision.
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler. The last one, [a proved step has no overflow check](#the-steps), came on 2026-12-28 and is not in the numbers below. This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They and D are in the compiler. E and F are [tried, and not in the compiler](#what-the-trials-of-e-and-f-showed): both need a decision.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -189,7 +189,7 @@ Both ran in copies of the runtime, on a quiet Mac, in turn with the programs of 
 | `filter_vec` and `map_vec` make a list | 36 million cycles in `closures`. Rust without lists needs 14, or 29 with overflow checks. | Rust with `collect` between the steps. The lazy `iter()` of AICore avoids the list and has [a cost of its own](ownership-optimizations.md#5-closures-that-move). |
 | `string.split` gives texts and not views | about 25 million cycles in `files`, and its memory | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
 
-- **Leaving out proved checks will not change the first line much.** The compiler has the proofs since [#610], and it uses them only for reports. A proved range needs no check, but these two programs have none: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It would help loops with counters, such as `sieve`: 56 to 45 at most. That is less than the first plan said.
+- **Leaving out proved checks does not change the first line.** A proved step has no overflow check ([#653]), but the slow steps of these two programs have no proof: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It helps loops with counters, such as `sieve`. That is less than the first plan said.
 - **`sort` stays at about 2.** Rust uses years of work with `unsafe` code, and finds parts that are sorted already.
 - **`bodies` stays at 1.5.** I know no change that is worth it for a list with a fixed length.
 
@@ -216,7 +216,7 @@ The first plan. The gain is what its trial had measured before the work. Cycles 
 | 10 | A local remembers that it is the only owner | [#622] | done | −2.5 % | `updates` 67 to 53, `bodies` 178 to 139 |
 | 11 | `min` and `max` are instructions | [#566] | done | −0.3 % | `grid` 158 to 142 |
 | 12 | JSON is read in one pass | [#571], third part | done | −2 %, *estimate* | `orders` 601 to 95, together with step 1 |
-| 13 | A proved range needs no check | the proofs are done ([#610]); leaving the checks out has no issue | open | at most −5.5 % | – |
+| 13 | A proved range needs no check | [#653], with the proofs of [#610] | done for overflow checks of `+` and `-` | −1.6 % | −1.4 % for 17 programs: `closures` 53 to 48, `sieve` 48 to 44, `calc` 197 to 188, `sort` 119 to 114 |
 | 14 | An enum is as large as its largest variant | [#568] | done | −0.3 % | for memory more than for speed |
 
 Two decisions belong to these steps:
@@ -232,6 +232,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 - **Waiting in a loop before a task sleeps.** Fewer tasks sleep, but `tasks` needs more cycles and more time, with 5, 20 and 50 tries.
 - **Telling LLVM that two lists never overlap.** For ten lists in a struct, LLVM finds this out itself with a test before the loop.
 - **Telling LLVM that lists of different types never overlap.** Rust cannot promise this. For a sum in a field of a row, a value in a register would be 8 times faster. LLVM lost the marks on the way, because the generated code loads a list as a whole. It could work in a pass of `aic` before LLVM. That is an idea without a proof, so it is not a step.
+- **Leaving out index checks that are proved** ([#653]). Seventeen programs needed 2.9 % more cycles and 4.4 % more instructions on average: `enums` 97 to 128, `updates` 55 to 65, `sort` 120 to 127. The branch of the check tells LLVM the range of the index, and without it some loops get worse code. `sieve` and `closures` gained nothing from it.
 - **Reserving the exact size of a list before a loop** ([#596]). For large lists it saves memory and no time. A list with 5 to 2,000 elements is different: with a `reserve`, the loop that fills it needs [25 to 67 % fewer cycles](ownership-optimizations.md#15-room-for-a-list-before-a-loop).
 
 ## Limits of These Numbers
@@ -260,3 +261,4 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#620]: https://github.com/keaz/aicore/issues/620
 [#621]: https://github.com/keaz/aicore/issues/621
 [#622]: https://github.com/keaz/aicore/issues/622
+[#653]: https://github.com/keaz/aicore/issues/653

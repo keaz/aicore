@@ -2,7 +2,8 @@
 
 For each function of a program and each kind of place, a list has the numbers of the proved
 places and how many places there are: `1 3 of 4`. A proof that counts on the invariant of a
-struct from other code is less, so its number is behind a `+`: `1 3 + 2 of 4`.
+struct from other code is less, so its number is behind a `+`: `1 3 + 2 of 4`. A `*` behind a
+number says that the program has no check there: `1* 3 of 4`.
 """
 
 from __future__ import annotations
@@ -22,17 +23,24 @@ class Places(NamedTuple):
     proved: set[int]
     with_invariant: set[int]
     count: int
+    without_check: set[int]
 
     @staticmethod
     def read(text: str) -> Places:
         numbers, count = text.split("of")
         proved, _, others = numbers.partition("+")
-        numbers = [{int(number) for number in part.split()} for part in (proved, others)]
-        return Places(*numbers, int(count))
+        bare = {int(number[:-1]) for number in numbers.split() if number.endswith("*")}
+        numbers = [
+            {int(number.rstrip("*")) for number in part.split()} for part in (proved, others)
+        ]
+        return Places(*numbers, int(count), bare)
 
     def __str__(self) -> str:
-        others = ["+", *map(str, sorted(self.with_invariant))] if self.with_invariant else []
-        return " ".join([*map(str, sorted(self.proved)), *others, "of", str(self.count)])
+        def texts(numbers: set[int]) -> list[str]:
+            return [f"{it}*" if it in self.without_check else str(it) for it in sorted(numbers)]
+
+        others = ["+", *texts(self.with_invariant)] if self.with_invariant else []
+        return " ".join([*texts(self.proved), *others, "of", str(self.count)])
 
     def claimed(self) -> set[int]:
         return self.proved | self.with_invariant
@@ -44,11 +52,13 @@ def functions_of(report: dict) -> Functions:
         for function in program["functions"]:
             kinds: dict[str, Places] = {}
             for place in function["places"]:
-                places = kinds.get(place["kind"], Places(set(), set(), 0))
+                places = kinds.get(place["kind"], Places(set(), set(), 0, set()))
                 if place["answer"] in PROVED:
                     places.proved.add(place["number"])
                 elif place["answer"] == WITH_INVARIANT:
                     places.with_invariant.add(place["number"])
+                if place.get("has_check") is False:
+                    places.without_check.add(place["number"])
                 kinds[place["kind"]] = places._replace(count=places.count + 1)
             # Two functions can have one name, such as a method in two `impl` blocks.
             key = function["key"]
@@ -85,9 +95,25 @@ def compared(name: str, before: Functions, now: Functions) -> tuple[list[str], l
                 lost.append(f"{where}: the proof of number {number} needs an invariant now")
             for number in sorted(places.proved - old.proved):
                 notes.append(f"{where}: number {number} is proved now")
+            for number in sorted(old.without_check - places.without_check):
+                notes.append(f"{where}: the program checks number {number} again")
             for number in sorted(places.with_invariant - old.claimed()):
                 notes.append(f"{where}: number {number} is proved with an invariant now")
     return lost, notes
+
+
+def without_check(name: str, before: Functions, now: Functions) -> list[str]:
+    """The checks that the program had before and has not now."""
+    found = []
+    for function, kinds in before.items():
+        for kind, text in kinds.items():
+            old, places = Places.read(text), now.get(function, {}).get(kind)
+            places = Places.read(places) if places else old
+            if old.count == places.count:
+                where = f"{name}: {function}: {kind}"
+                for number in sorted(places.without_check - old.without_check):
+                    found.append(f"{where}: the program does not check number {number} any more")
+    return found
 
 
 def report_of(output: str | bytes, code: int) -> Functions | str:

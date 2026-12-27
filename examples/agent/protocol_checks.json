@@ -55,7 +55,8 @@
           "proved_with_invariant": 0,
           "counter": 0,
           "accepted": 0,
-          "open": 1
+          "open": 1,
+          "without_check": 0
         },
         "overflow": {
           "proved": 1,
@@ -63,7 +64,8 @@
           "proved_with_invariant": 0,
           "counter": 1,
           "accepted": 0,
-          "open": 0
+          "open": 0,
+          "without_check": 1
         },
         "requires": {
           "proved": 2,
@@ -71,7 +73,8 @@
           "proved_with_invariant": 0,
           "counter": 0,
           "accepted": 0,
-          "open": 0
+          "open": 0,
+          "without_check": 0
         }
       },
       "tests_left_out": 0,
@@ -110,7 +113,7 @@
           "line": 30,
           "is_too_large": false,
           "places": [
-            {"kind":"overflow","number":1,"answer":"proved","line":34,"column":9,"source":"points + more"}
+            {"kind":"overflow","number":1,"answer":"proved","has_check":false,"line":34,"column":9,"source":"points + more"}
           ]
         },
         {
@@ -119,7 +122,7 @@
           "line": 39,
           "is_too_large": false,
           "places": [
-            {"kind":"overflow","number":1,"answer":"counter","line":43,"column":13,"source":"found += 1;"}
+            {"kind":"overflow","number":1,"answer":"counter","has_check":true,"line":43,"column":13,"source":"found += 1;"}
           ]
         },
         {

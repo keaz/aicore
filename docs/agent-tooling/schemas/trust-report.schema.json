@@ -577,6 +577,10 @@
           ],
           "description": "`proved_with_invariant` is only in the list of a package without `main`, because another program can break the invariant. `counter`: it needs more than 100 years to overflow."
         },
+        "has_check": {
+          "type": "boolean",
+          "description": "Only for `overflow`: whether the program checks the operation when it runs. A build leaves out the checks of some proved operations."
+        },
         "line": {
           "type": "integer",
           "minimum": 1
@@ -625,7 +629,8 @@
         "proved_with_invariant",
         "counter",
         "accepted",
-        "open"
+        "open",
+        "without_check"
       ],
       "properties": {
         "proved": {
@@ -655,6 +660,11 @@
         "open": {
           "type": "integer",
           "minimum": 0
+        },
+        "without_check": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only for `overflow`: how many of these places have no check in the program, because the compiler proves them. The other numbers have them too."
         }
       }
     },

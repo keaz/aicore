@@ -14,6 +14,7 @@ use crate::codegen::{
     CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::contracts::checked_proofs::CheckedProofs;
+use crate::contracts::proved_steps::ProvedSteps;
 use crate::contracts::{self, lower_with_proofs, verify_static_with_context};
 use crate::cost;
 use crate::diagnostics::{
@@ -296,9 +297,15 @@ impl FrontendOutput {
         proofs: Option<CheckedProofs>,
     ) -> ir::Program {
         let exported = self.exported(artifact, link);
+        let keeps_all = proofs.is_some();
         let mut lowered = lower_with_proofs(&self.ir, proofs);
-        (lowered.ownership.calls, lowered.ownership.borrows) =
+        let (calls, borrows, reached) =
             ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code);
+        lowered.ownership.calls = calls;
+        lowered.ownership.borrows = borrows;
+        if !keeps_all {
+            lowered.proved_steps = ProvedSteps::of(&self.ir, &reached);
+        }
         lowered.ownership.exported = exported;
         lowered.ownership.with_code = with_code;
         lowered
@@ -510,6 +517,7 @@ fn run_frontend_passes(
                 dyn_supertraits: Default::default(),
                 measured_calls: Default::default(),
                 checked_proofs: None,
+                proved_steps: Default::default(),
                 projections: Default::default(),
                 trait_contracts: Default::default(),
                 inherited_contracts: Default::default(),

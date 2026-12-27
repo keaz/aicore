@@ -365,7 +365,7 @@ impl<'a> DataAnalysis<'a> {
     }
 
     /// The modes and borrows for generated code.
-    pub(super) fn call_plan(mut self) -> (CallModes, Borrows) {
+    pub(super) fn call_plan(mut self) -> (CallModes, Borrows, BTreeSet<ir::SymbolId>) {
         self.solve();
         let mut borrows = Borrows::default();
         for mut found in self.borrows.into_values() {
@@ -377,7 +377,7 @@ impl<'a> DataAnalysis<'a> {
             borrows.loops.append(&mut found.loops);
             borrows.refilled.append(&mut found.refilled);
         }
-        (self.params, borrows)
+        (self.params, borrows, self.reached.unwrap_or_default())
     }
 
     /// Computes the modes of all functions, callees first. They only change

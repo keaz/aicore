@@ -1966,7 +1966,7 @@ impl<'p> Walk<'p, '_> {
         let mut entry = self.enter(&way, callee, values);
         let ty = self.type_of_result(callee, values);
         let own = self.atoms.len() as Atom;
-        let has_clauses = is_plain && callee.ensures.is_some();
+        let has_clauses = is_plain && callee.ensures.is_some() && self.believes(callee);
         let results = match self.talk.is_some() && has_clauses && ty.as_deref() == Some("Bool") {
             // A clause such as `!result || at < len` says something about one of them.
             true => vec![Known::Truth(true), Known::Truth(false)],
@@ -1981,7 +1981,7 @@ impl<'p> Walk<'p, '_> {
                 can_change: false,
             });
             let mut ends = vec![entry];
-            if is_plain && result != Known::Nothing {
+            if has_clauses && result != Known::Nothing {
                 for clause in callee.ensures_clauses() {
                     if old_values(clause).is_empty() {
                         ends = self.promised_ways(ends, clause, own);

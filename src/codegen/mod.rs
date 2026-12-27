@@ -23,6 +23,7 @@ use crate::ownership::ParamMode;
 use crate::package_loader::Sources;
 use crate::projection;
 use crate::telemetry;
+use crate::totality::Operation;
 
 mod runtime;
 pub use self::memory_counts::{code_fingerprint, CountedCode, CountedFile};
@@ -35,7 +36,7 @@ pub(crate) mod overflow_facts;
 pub(crate) use self::c_callers::CCode;
 pub(crate) use self::checked_proofs::PROVED_CALL;
 pub(crate) use self::edited_source::EditedSource;
-use self::generator_arith::{ArithOp, OverflowOperand};
+use self::generator_arith::{ArithOp, Fit, OverflowOperand};
 pub(crate) use self::generator_box::{BOX_OWN, PANIC_IF_EMPTY, PANIC_OF_EMPTY_PLACE};
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
 use self::objects::{Objects, Source, AS_BITCODE, FIRST_CLANG_THAT_JOINS};

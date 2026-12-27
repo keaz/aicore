@@ -4836,13 +4836,16 @@ impl<'a> Generator<'a> {
                             });
                         }
                         let repr = value.repr.unwrap_or_else(|| default_value(&ty));
-                        let proven = self.negation_overflow_proven(inner, &ty, fctx);
+                        let fit = match self.negation_overflow_proven(inner, &ty, fctx) {
+                            true => Fit::InRange,
+                            false => Fit::Unknown,
+                        };
                         let reg = self.emit_trapping_int_op(
                             ArithOp::Neg,
                             &ty,
                             "0",
                             &repr,
-                            proven,
+                            fit,
                             expr.span,
                             fctx,
                         );
@@ -4929,15 +4932,14 @@ impl<'a> Generator<'a> {
                 } else {
                     DivisorFact::Unknown
                 };
-                let proven = lv.ty == rv.ty
-                    && self.arith_overflow_proven(
-                        *op,
-                        OverflowOperand::Expr(lhs),
-                        rhs,
-                        &lv.ty,
-                        fctx,
-                    );
-                self.gen_binary(*op, lv, rv, divisor, proven, fctx, expr.span)
+                let fit = match lv.ty == rv.ty {
+                    true => {
+                        let operands = (OverflowOperand::Expr(lhs), rhs.as_ref());
+                        self.fit_of(Operation::Value(expr.node), *op, operands, &lv.ty, fctx)
+                    }
+                    false => Fit::Unknown,
+                };
+                self.gen_binary(*op, lv, rv, divisor, fit, fctx, expr.span)
             }
             ir::ExprKind::Call {
                 callee,
@@ -5381,7 +5383,7 @@ impl<'a> Generator<'a> {
         Some(self.temp_value(joined, fctx))
     }
 
-    /// `lhs op rhs`. Unless `is_proven`, integer `+`, `-` and `*` trap on overflow, and a
+    /// `lhs op rhs`. When `fit` is unknown, integer `+`, `-` and `*` trap on overflow, and a
     /// shift traps on an amount out of range; integer `/` and `%` are guarded per `divisor`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gen_binary(
@@ -5390,7 +5392,7 @@ impl<'a> Generator<'a> {
         lhs: Value,
         rhs: Value,
         divisor: DivisorFact,
-        is_proven: bool,
+        fit: Fit,
         fctx: &mut FnCtx,
         span: crate::span::Span,
     ) -> Option<Value> {
@@ -5460,7 +5462,7 @@ impl<'a> Generator<'a> {
                         let mut rhs_repr = rhs.repr.unwrap_or_else(|| "0".to_string());
                         if let Some(arith) = ArithOp::from_bin_op(op) {
                             let reg = self.emit_trapping_int_op(
-                                arith, lhs_ty, &lhs_repr, &rhs_repr, is_proven, span, fctx,
+                                arith, lhs_ty, &lhs_repr, &rhs_repr, fit, span, fctx,
                             );
                             return Some(Value {
                                 ty: lhs_ty.clone(),
@@ -5555,6 +5557,7 @@ impl<'a> Generator<'a> {
                 };
                 let lhs_repr = lhs.repr.unwrap_or_else(|| "0".to_string());
                 let rhs_repr = rhs.repr.unwrap_or_else(|| "0".to_string());
+                let is_proven = fit != Fit::Unknown;
                 if op.is_shift() && (!is_proven || self.checks_proofs()) {
                     let check = (span, CheckOf::place(Check::Operation, is_proven));
                     self.emit_shift_guard(op, &lhs.ty, &rhs_repr, check, fctx);

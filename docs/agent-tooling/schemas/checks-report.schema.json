@@ -277,7 +277,8 @@
         "proved_with_invariant",
         "counter",
         "accepted",
-        "open"
+        "open",
+        "without_check"
       ],
       "properties": {
         "proved": {
@@ -307,6 +308,11 @@
         "open": {
           "type": "integer",
           "minimum": 0
+        },
+        "without_check": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only for `overflow`: how many of these places have no check in the program, because the compiler proves them. The other numbers have them too."
         }
       }
     },
@@ -388,6 +394,10 @@
             "accepted",
             "open"
           ]
+        },
+        "has_check": {
+          "type": "boolean",
+          "description": "Only for `overflow`: whether the program checks the operation when it runs. A build leaves out the checks of some proved operations."
         },
         "line": {
           "type": "integer",

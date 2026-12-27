@@ -550,10 +550,14 @@ impl<'a> Generator<'a> {
                 } else {
                     OverflowOperand::Unknown
                 };
-                let proven = current.ty == value.ty
-                    && self.arith_overflow_proven(op, lhs, expr, &current.ty, fctx);
-                let Some(combined) =
-                    self.gen_binary(op, current, value, divisor, proven, fctx, span)
+                let fit = match current.ty == value.ty {
+                    true => {
+                        let operation = Operation::Change(expr.node);
+                        self.fit_of(operation, op, (lhs, expr), &current.ty, fctx)
+                    }
+                    false => Fit::Unknown,
+                };
+                let Some(combined) = self.gen_binary(op, current, value, divisor, fit, fctx, span)
                 else {
                     return;
                 };

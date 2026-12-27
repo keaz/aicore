@@ -9,8 +9,8 @@ import unittest
 import proved_places
 
 
-def place(kind: str, number: int, answer: str) -> dict:
-    return {"kind": kind, "number": number, "answer": answer}
+def place(kind: str, number: int, answer: str, **others: bool) -> dict:
+    return {"kind": kind, "number": number, "answer": answer, **others}
 
 
 class ProvedPlaces(unittest.TestCase):
@@ -46,6 +46,22 @@ class ProvedPlaces(unittest.TestCase):
         self.assertEqual((len(lost), new), (1, []))
         found = proved_places.all_places({"p": before, "q": before})
         self.assertEqual(found, (2, 2, 6))
+
+    def test_a_star_marks_a_place_without_a_check(self) -> None:
+        places = [
+            place("overflow", 1, "proved", has_check=False),
+            place("overflow", 2, "proved", has_check=True),
+            place("overflow", 3, "open", has_check=True),
+        ]
+        report = {"programs": [{"functions": [{"key": "f", "places": places}]}]}
+        now = proved_places.functions_of(report)
+        self.assertEqual(now, {"f": {"overflow": "1* 2 of 3"}})
+        before = {"f": {"overflow": "1 2* of 3"}}
+        lost, notes = proved_places.compared("p", before, now)
+        self.assertEqual((lost, notes), ([], ["p: f: overflow: the program checks number 2 again"]))
+        gone = proved_places.without_check("p", before, now)
+        self.assertEqual(gone, ["p: f: overflow: the program does not check number 1 any more"])
+        self.assertEqual(proved_places.without_check("p", before, {}), [])
 
     def test_another_number_of_places_compares_only_how_many_are_proved(self) -> None:
         before = {"f": {"index": "1 2 of 3"}}

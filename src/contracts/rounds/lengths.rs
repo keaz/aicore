@@ -199,7 +199,9 @@ impl<'p> Walk<'p, '_> {
         let text = values.first().unwrap_or(&Known::Nothing);
         match callee.name.as_str() {
             LENGTH => Some(self.part(way, text, LEN)),
-            CHARACTERS if self.talk.is_some() => self.list_of_characters(way, text),
+            CHARACTERS if self.talk.is_some() && self.believes(callee) => {
+                self.list_of_characters(way, text)
+            }
             _ => None,
         }
     }

@@ -27,6 +27,7 @@ pub(crate) mod old;
 mod open_operations;
 pub(crate) mod operations;
 pub(crate) mod places;
+pub mod proved_steps;
 mod rounds;
 pub(crate) use rounds::has_empty_places;
 pub(crate) mod solver;

@@ -153,9 +153,11 @@ above) LLVM removes further checks that its own range analysis proves.
 
 `aic check --show-checks` lists the operations that can still stop a program, and
 what the compiler does not know about their values. It proves more than the list
-above, for example from the conditions of `if` and `while`; the program keeps the
-checks of these operations. See
-[the places that can stop a program](./contracts.md#the-places-that-can-stop-a-program).
+above, for example from the conditions of `if` and `while`. For `+` and `-` with at
+most 64 bits, a build leaves these checks out too
+([which ones](./contracts.md#overflow-checks-that-a-build-leaves-out)). The program
+keeps the other checks with such a proof: of `*`, of a negation, of 128-bit steps,
+of divisions and of shifts.
 
 ## Cost
 

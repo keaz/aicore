@@ -6,8 +6,9 @@
 //!   result does not fit the type, with the panic message
 //!   `integer_overflow{op:<op>,type:<T>}: <T> <operation> overflows`. They
 //!   lower to `llvm.{s,u}{add,sub,mul}.with.overflow` and a branch to the
-//!   panic; the check is skipped when `overflow_facts` proves the result
-//!   fits. (`/` traps on `MIN / -1` in `emit_integer_division_guards`.)
+//!   panic; the check is skipped when `overflow_facts` or, for `+` and `-`,
+//!   `contracts::proved_steps` proves the result fits. (`/` traps on
+//!   `MIN / -1` in `emit_integer_division_guards`.)
 //! - `if cond { n += 1 }` with a check adds 1 or 0 and has no branch on `cond`
 //!   (`gen_conditional_step`).
 //! - `<<`, `>>` and `>>>` panic when the amount is negative or not smaller than the bit
@@ -22,6 +23,17 @@
 use super::divisor_facts::plain_int_literal;
 use super::overflow_facts::{self, Range};
 use super::*;
+
+/// Why an integer operation cannot overflow, or why a shift has an allowed amount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fit {
+    /// Nothing is known, so the program has a check.
+    Unknown,
+    /// The ranges of `overflow_facts` show it.
+    InRange,
+    /// The proofs of `contracts::proved_steps` show it.
+    Proved,
+}
 
 /// An integer operation that can overflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +51,7 @@ struct ConditionalStep<'a> {
     target: &'a str,
     op: BinOp,
     amount: &'a ir::Expr,
+    operation: Operation,
     /// The operation, for the text of the panic.
     span: crate::span::Span,
     /// The start of the statement.
@@ -69,12 +82,13 @@ impl<'a> ConditionalStep<'a> {
         if !is_step {
             return None;
         }
-        let (op, amount, operation) = match (op, &expr.kind) {
-            (Some(op), _) => (*op, expr, *span),
+        let (op, amount, operation, at) = match (op, &expr.kind) {
+            (Some(op), _) => (*op, expr, Operation::Change(expr.node), *span),
             // `n = n + 1`
             (None, ir::ExprKind::Binary { op, lhs, rhs }) => {
                 let is_target = matches!(&lhs.kind, ir::ExprKind::Var(name) if name == target);
-                is_target.then_some((*op, rhs.as_ref(), expr.span))?
+                let operation = Operation::Value(expr.node);
+                is_target.then_some((*op, rhs.as_ref(), operation, expr.span))?
             }
             _ => return None,
         };
@@ -83,7 +97,8 @@ impl<'a> ConditionalStep<'a> {
             target,
             op,
             amount,
-            span: operation,
+            operation,
+            span: at,
             place: span.start,
         })
     }
@@ -218,7 +233,7 @@ impl<'a> Generator<'a> {
 
     /// Whether `lhs op rhs` on `ty` provably cannot overflow, or is a shift by an amount that
     /// is provably allowed. `lhs` is a place name for `place op= rhs`.
-    pub(super) fn arith_overflow_proven(
+    fn arith_overflow_proven(
         &self,
         op: BinOp,
         lhs: OverflowOperand<'_>,
@@ -245,6 +260,33 @@ impl<'a> Generator<'a> {
         };
         let rhs_range = overflow_facts::expr_range(rhs, ty_range, &lookup);
         overflow_facts::proves_binary(op, lhs_range, rhs_range, ty_range)
+    }
+
+    /// What is known about `lhs op rhs` on `ty`, which is `operation` in the program.
+    pub(super) fn fit_of(
+        &self,
+        operation: Operation,
+        op: BinOp,
+        (lhs, rhs): (OverflowOperand<'_>, &ir::Expr),
+        ty: &LType,
+        fctx: &FnCtx,
+    ) -> Fit {
+        match self.arith_overflow_proven(op, lhs, rhs, ty, fctx) {
+            true => Fit::InRange,
+            false => self.walk_proves(operation, op, ty),
+        }
+    }
+
+    /// Whether the step `operation` has a proof from `contracts::proved_steps`. A build that
+    /// checks the proofs keeps its check.
+    fn walk_proves(&self, operation: Operation, op: BinOp, ty: &LType) -> Fit {
+        let steps = &self.program.proved_steps;
+        let is_proved =
+            int_shape(ty).is_some_and(|(signed, bits)| steps.has(operation, op, signed, bits));
+        match is_proved && !self.checks_proofs() {
+            true => Fit::Proved,
+            false => Fit::Unknown,
+        }
     }
 
     /// Whether `-operand` on `ty` provably cannot overflow.
@@ -304,7 +346,10 @@ impl<'a> Generator<'a> {
             ));
             amount.repr = Some(chosen);
             let unknown = DivisorFact::Unknown;
-            let sum = self.gen_binary(step.op, current, amount, unknown, false, fctx, step.span);
+            // The step is there on each way now. Where the condition is false it adds 0,
+            // which never overflows.
+            let fits = self.walk_proves(step.operation, step.op, &current.ty);
+            let sum = self.gen_binary(step.op, current, amount, unknown, fits, fctx, step.span);
             if let Some(sum) = sum {
                 self.assign_local(&local, &sum, fctx);
             }
@@ -348,8 +393,8 @@ impl<'a> Generator<'a> {
         (value, overflow)
     }
 
-    /// `lhs op rhs` (or `0 - rhs` for `Neg`) that panics on overflow unless
-    /// `proven`. Returns the result register.
+    /// `lhs op rhs` (or `0 - rhs` for `Neg`) that panics on overflow when `fit` is
+    /// [`Fit::Unknown`]. Returns the result register.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_trapping_int_op(
         &mut self,
@@ -357,20 +402,22 @@ impl<'a> Generator<'a> {
         ty: &LType,
         lhs: &str,
         rhs: &str,
-        proven: bool,
+        fit: Fit,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> String {
         let llvm_ty = llvm_type(ty);
-        if proven && !self.checks_proofs() {
+        if fit != Fit::Unknown && !self.checks_proofs() {
             let reg = self.new_temp();
-            let flags = if is_unsigned_integer_type(ty) {
-                "nuw"
-            } else {
-                "nsw"
+            // With `nsw`, a fault in the walk could make LLVM leave out the check of an index
+            // too. The programs are not faster with it.
+            let flags = match (fit, is_unsigned_integer_type(ty)) {
+                (Fit::Proved, _) => "",
+                (_, true) => " nuw",
+                (_, false) => " nsw",
             };
             fctx.lines.push(format!(
-                "  {reg} = {} {flags} {llvm_ty} {lhs}, {rhs}",
+                "  {reg} = {}{flags} {llvm_ty} {lhs}, {rhs}",
                 op.plain_inst()
             ));
             return reg;
@@ -389,7 +436,7 @@ impl<'a> Generator<'a> {
                 op.name(),
                 op.noun()
             ),
-            (span, CheckOf::place(Check::Operation, proven)),
+            (span, CheckOf::place(Check::Operation, fit != Fit::Unknown)),
             fctx,
         );
         fctx.lines.push(format!("{ok_label}:"));

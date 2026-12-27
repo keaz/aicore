@@ -474,7 +474,8 @@ proofs-check:
 proofs-check-nightly:
 	$(CARGO) build --locked --release --bin aic
 	python3 scripts/ci/proofs-gate.py --aic target/release/aic --compare
-	python3 scripts/ci/proof-fuzz.py --aic target/release/aic --output target/e8/proof-fuzz \
+	python3 scripts/ci/proof-fuzz.py --aic target/release/aic --compare \
+		--output target/e8/proof-fuzz \
 		--first-seed "$(PROOF_FUZZ_FIRST_SEED)" --count "$(PROOF_FUZZ_COUNT)"
 	AIC_CHECK_PROOFS=1 $(MAKE) test-exec
 

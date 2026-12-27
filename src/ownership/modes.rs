@@ -166,7 +166,7 @@ pub fn parameter_modes(
             func.params.iter().map(kind_of).collect()
         })
         .collect();
-    let (data_modes, _) = data.call_plan();
+    let (data_modes, ..) = data.call_plan();
 
     let mut found = BTreeMap::new();
     for ((func, is_declaration), kinds) in functions.into_iter().zip(kinds) {

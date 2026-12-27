@@ -9,6 +9,9 @@ fails, the program ends with "AICore compiler error: a proof is wrong at ...".
 The first program also runs with `AIC_CHECK_PROOFS=wrong`, which says that each place is
 proved. It must end with this message. So the run also shows that it would find a fault.
 
+With `--compare`, each program also runs in a normal build, which leaves out the overflow
+checks of proved steps. It must print the same line, which also depends on each result and on the place of each panic.
+
 For a failure, the run prints the seed and a reduced program that still fails.
 
     proof-fuzz.py                               the programs of `make ci`
@@ -84,12 +87,14 @@ def without_mistakes(aic: str, text: str, scratch: Path) -> tuple[str, dict]:
     raise SystemExit("proof-fuzz: a program still has mistakes")
 
 
-def run(aic: str, text: str, scratch: Path, mode: str = "1") -> tuple[str, str]:
+def run(aic: str, text: str, scratch: Path, mode: str = "1", *flags: str) -> tuple[str, str]:
     """What the program prints, and the message about a wrong proof or nothing."""
     file = scratch / "program.aic"
     file.write_text(text, encoding="utf-8")
     env = {"AIC_CHECK_PROOFS": mode, "AIC_BACKTRACE": "0"}
-    result = examples.run_aic(aic, "run", str(file), scratch=scratch, env=env, timeout=120)
+    result = examples.run_aic(
+        aic, "run", str(file), *flags, scratch=scratch, env=env, timeout=120
+    )
     output = result.stdout.decode("utf-8", "replace")
     stderr = result.stderr.decode("utf-8", "replace")
     for line in stderr.splitlines():
@@ -130,13 +135,27 @@ def reduced(aic: str, text: str, message: str, scratch: Path) -> str:
     return "\n".join(line for line in lines if line.strip())
 
 
-def one_program(aic: str, seed: int, functions: int) -> tuple[int, dict, str, str]:
+def difference(aic: str, text: str, output: str, scratch: Path) -> str:
+    """What a normal build does in another way than the one with all checks."""
+    for flags in [(), ("--release",)]:
+        normal, message = run(aic, text, scratch, "0", *flags)
+        if message or normal != output:
+            build = " ".join(["a normal build", *flags])
+            return f"{build} prints {normal!r}, and not {output!r}. {message}"
+    return ""
+
+
+def one_program(
+    aic: str, seed: int, functions: int, compares: bool
+) -> tuple[int, dict, str, str]:
     with tempfile.TemporaryDirectory(prefix="aic-proofs.") as name:
         scratch = Path(name)
         text, report = without_mistakes(aic, program(seed, functions), scratch)
         counts = report["programs"][0]["counts"]
         try:
-            _, message = run(aic, text, scratch)
+            output, message = run(aic, text, scratch)
+            if compares and not message:
+                message = difference(aic, text, output, scratch)
         except subprocess.TimeoutExpired:
             message = "the program does not end"
         return seed, counts, message, text
@@ -148,6 +167,7 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=24)
     parser.add_argument("--functions", type=int, default=40, help="functions in each program")
     parser.add_argument("--output", type=Path, help="folder for the programs that fail")
+    parser.add_argument("--compare", action="store_true", help="also run normal builds")
     examples.add_common_options(parser)
     options = parser.parse_args()
 
@@ -155,14 +175,16 @@ def main() -> int:
     started = time.monotonic()
     seeds = range(options.first_seed, options.first_seed + options.count)
     failures = []
-    places = proved = 0
+    places = proved = without_check = 0
     results = examples.map_parallel(
-        lambda seed: one_program(aic, seed, options.functions), seeds, options.jobs
+        lambda seed: one_program(aic, seed, options.functions, options.compare), seeds, options.jobs
     )
     first_text = None
     for seed, counts, message, text in results:
         first_text = first_text or text
         for of_kind in counts.values():
+            without = of_kind.pop("without_check")
+            without_check += without
             places += sum(of_kind.values())
             proved += of_kind["proved"] + of_kind["not_reached"]
             proved += of_kind["proved_with_invariant"]
@@ -181,7 +203,7 @@ def main() -> int:
             failures.append("AIC_CHECK_PROOFS=wrong did not report a wrong proof")
     print(
         f"proof-fuzz: {options.count} programs in {time.monotonic() - started:.0f} s: "
-        f"{proved} of {places} places proved, {len(failures)} failures"
+        f"{proved} of {places} places proved, {without_check} without a check, {len(failures)} failures"
     )
     for failure in failures:
         print(f"proof-fuzz: FAILED {failure}", file=sys.stderr)

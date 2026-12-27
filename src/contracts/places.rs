@@ -108,6 +108,8 @@ pub(crate) struct Place {
     pub(crate) known: Vec<String>,
     /// The check in the code and its place, for a build that checks the proofs.
     pub(crate) check: Option<(Check, Span)>,
+    /// Whether the program has the check. Only for [`Kind::Overflow`].
+    pub(crate) has_check: Option<bool>,
 }
 
 /// The places of one function, in the order of the source.
@@ -126,6 +128,39 @@ pub(crate) fn places_of<'p>(
     own: &BTreeSet<ir::SymbolId>,
     functions: impl IntoIterator<Item = &'p ir::Function>,
 ) -> Vec<PlacesOfFunction> {
+    with_open_places(program, own, functions, |scope, open| {
+        // The functions of a program have nothing to do with each other.
+        in_parallel(&open, |it| it.answered(scope))
+    })
+}
+
+/// The steps in `functions` that a build does not check, see
+/// [`ProvedSteps`](super::proved_steps::ProvedSteps).
+pub(super) fn steps_without_check<'p>(
+    program: &'p ir::Program,
+    functions: impl IntoIterator<Item = &'p ir::Function>,
+) -> Vec<(Step, bool)> {
+    with_open_places(program, &BTreeSet::new(), functions, |scope, mut open| {
+        open.retain(|it| it.has_steps());
+        let found = in_parallel(&open, |it| {
+            let findings = it.shown(scope);
+            let steps = it.found.iter().filter_map(|found| {
+                let step = found.step.filter(|_| !found.is_without_check)?;
+                Some((step, found.is_shown(&findings)))
+            });
+            steps.collect::<Vec<_>>()
+        });
+        found.concat()
+    })
+}
+
+/// Looks for the places of `functions` and calls `work` with them.
+fn with_open_places<'p, R>(
+    program: &'p ir::Program,
+    own: &BTreeSet<ir::SymbolId>,
+    functions: impl IntoIterator<Item = &'p ir::Function>,
+    work: impl for<'s, 'q> FnOnce(&Scope<'q>, Vec<OpenFunction<'s, 'q>>) -> R,
+) -> R {
     let contracts = TraitContracts::of(program).of_methods();
     let of_traits = methods_with_clauses_of_traits(program, &contracts);
     let scope = Scope::of_program(program).with(&of_traits).for_places();
@@ -182,8 +217,7 @@ pub(crate) fn places_of<'p>(
             wanted,
         });
     }
-    // The functions of a program have nothing to do with each other.
-    in_parallel(&open, |it| it.answered(&scope))
+    work(&scope, open)
 }
 
 /// The places of a function without their answers.
@@ -205,6 +239,18 @@ impl Found {
         let mut questions = self.questions.iter();
         !self.questions.is_empty() && questions.all(|it| findings.answers.to(*it) == Answer::Yes)
     }
+
+    /// Whether `findings`, which come from [`OpenFunction::shown`], are enough to leave the
+    /// check of this step out. A place that the walk never reached keeps its check, because
+    /// that brings nothing. So do all places of a function that is too large.
+    fn is_shown(&self, findings: &Findings) -> bool {
+        let answers = &findings.answers;
+        let mut questions = self.questions.iter();
+        self.step.is_some()
+            && !findings.is_cut
+            && self.has_answers(findings)
+            && !questions.any(|it| answers.is_never_reached(*it))
+    }
 }
 
 impl<'p> OpenFunction<'_, 'p> {
@@ -212,8 +258,29 @@ impl<'p> OpenFunction<'_, 'p> {
         let asked = Asked {
             wanted: &self.wanted,
             counts_on,
+            believes_c: true,
+            writes_notes: true,
         };
         examine_places(scope, self.func, self.cycle, asked)
+    }
+
+    /// The answers from facts that the compiler shows or the program checks: no invariant of a
+    /// value from other code, and no clause of a C function. A build and the list of places
+    /// both ask here, so they agree about the checks in the program.
+    fn shown(&self, scope: &Scope<'p>) -> Findings {
+        let asked = Asked {
+            wanted: &self.wanted,
+            counts_on: &BTreeSet::new(),
+            believes_c: false,
+            writes_notes: false,
+        };
+        examine_places(scope, self.func, self.cycle, asked)
+    }
+
+    /// Whether the function has a step that the ranges do not prove.
+    fn has_steps(&self) -> bool {
+        let mut found = self.found.iter();
+        found.any(|it| it.step.is_some() && !it.is_without_check)
     }
 
     /// Looks again at the places that `findings` leaves open, with the invariants of the
@@ -254,6 +321,7 @@ impl<'p> OpenFunction<'_, 'p> {
         // Most functions have no open place, or no counter.
         let mut counters = None;
         let is_cut = findings.as_ref().is_some_and(|it| it.is_cut);
+        let shown = self.has_steps().then(|| self.shown(scope));
         let places = self.found.iter().map(|it| {
             let (answers, notes) = match &findings {
                 Some(findings) => (&findings.answers, &findings.notes),
@@ -264,7 +332,9 @@ impl<'p> OpenFunction<'_, 'p> {
             let has_questions = !it.questions.is_empty();
             let is_never_reached =
                 has_questions && questions.all(|it| answers.is_never_reached(*it));
-            let state = match it.is_without_check || has_questions && is_proved {
+            let is_shown = shown.as_ref().is_some_and(|shown| it.is_shown(shown));
+            let is_without_check = it.is_without_check || is_shown;
+            let state = match is_without_check || has_questions && is_proved {
                 _ if is_never_reached => State::NotReached,
                 true => State::Proved,
                 false => {
@@ -297,6 +367,7 @@ impl<'p> OpenFunction<'_, 'p> {
                 missing: Vec::new(),
                 known: Vec::new(),
                 check: it.check.map(|check| (check, it.check_at)),
+                has_check: (it.kind == Kind::Overflow).then_some(!is_without_check),
             };
             if state == State::Open {
                 let open = it.questions.iter();
@@ -385,6 +456,12 @@ fn written(fact: &Fact, scope: &Scope) -> String {
     }
 }
 
+/// An addition or a subtraction of integers: the operation, its operator and its type.
+pub(super) type Step = (Operation, BinOp, IntKind);
+
+/// The largest integers whose steps the walk can prove without a check.
+const MAX_BITS_OF_STEP: u8 = 64;
+
 /// A place without its answer.
 struct Found {
     kind: Kind,
@@ -395,6 +472,8 @@ struct Found {
     condition: String,
     /// The ranges already prove it, so the program has no check there.
     is_without_check: bool,
+    /// The program has no check either when the walk proves this step.
+    step: Option<Step>,
     check: Option<Check>,
     /// The place that the message of the check names.
     check_at: Span,
@@ -430,6 +509,7 @@ impl<'p> Finder<'_, 'p> {
             questions: vec![question],
             condition: String::new(),
             is_without_check: false,
+            step: None,
             check: Some(check),
             check_at: span,
         });
@@ -451,6 +531,7 @@ impl<'p> Finder<'_, 'p> {
             questions: questions.to_vec(),
             condition,
             is_without_check: false,
+            step: None,
             check: Some(Check::Clause),
             check_at: clause.span,
         });
@@ -476,6 +557,7 @@ impl<'p> Finder<'_, 'p> {
                 },
                 condition: text::expr(clause),
                 is_without_check: prove_ensures(func, clause, self.program).is_proved(),
+                step: None,
                 check: Some(Check::Clause),
                 check_at: span,
             });
@@ -559,6 +641,7 @@ impl<'p> Finder<'_, 'p> {
                 questions: vec![Question::Kept(change)],
                 condition: "the invariant of the struct is true after the change".to_string(),
                 is_without_check: false,
+                step: None,
                 check: Some(Check::Change),
                 check_at: span,
             });
@@ -624,7 +707,9 @@ impl<'p> Finder<'_, 'p> {
             _ => return,
         };
         self.wanted.operations.insert(operation, Some(kind));
+        let is_step = matches!(op, BinOp::Add | BinOp::Sub) && kind.bits <= MAX_BITS_OF_STEP;
         self.found.push(Found {
+            step: is_step.then_some((operation, op, kind)),
             kind: what,
             detail: "",
             span,
@@ -657,6 +742,9 @@ impl<'p> Finder<'_, 'p> {
                     let operands = (zero, "0".to_string(), positive.as_ref());
                     let operation = Operation::Value(expr.node);
                     self.operation(BinOp::Sub, expr.span, operation, kind, operands);
+                    if let Some(found) = self.found.last_mut() {
+                        found.step = None;
+                    }
                 }
             }
             ir::ExprKind::StructInit { name, .. } => {
@@ -724,6 +812,7 @@ impl<'p> Finder<'_, 'p> {
                         questions: Vec::new(),
                         condition: self.clauses_of(symbol),
                         is_without_check: false,
+                        step: None,
                         check: None,
                         check_at: expr.span,
                     });
@@ -776,6 +865,7 @@ impl<'p> Finder<'_, 'p> {
                     questions: Vec::new(),
                     condition: "the called function does not panic".to_string(),
                     is_without_check: false,
+                    step: None,
                     check: None,
                     check_at: expr.span,
                 });
@@ -803,6 +893,7 @@ impl<'p> Finder<'_, 'p> {
                     questions: vec![Question::Call(expr.node)],
                     condition: "the measure is 0 or more, and smaller in this call".to_string(),
                     is_without_check: false,
+                    step: None,
                     check: Some(Check::Measure(symbol)),
                     check_at: expr.span,
                 });
