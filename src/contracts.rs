@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
+use crate::diagnostics::{
+    ClauseKind, ClauseProof, Diagnostic, DiagnosticSpan, ProofMethod, Severity,
+};
 use crate::driver::{sort_diagnostics, FrontendOutput};
 use crate::ir;
 use crate::ownership::MovedParts;
@@ -120,11 +122,13 @@ pub fn verify_static_with_context(
                             }),
                         ),
                         ProofState::True => diagnostics.push(empty_clause_warning(
+                            ClauseKind::Invariant,
                             item_file,
                             inv.span,
                             format!("{condition} is true for each value"),
                         )),
                         ProofState::Unknown => diagnostics.push(residual_note(
+                            ClauseKind::Invariant,
                             item_file,
                             inv.span,
                             format!("{condition} kept as residual runtime obligation"),
@@ -421,12 +425,14 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
         (_, Place::Recursion { callee, .. }) => {
             recursion_diagnostic(finding, span, callee, &text, files)
         }
-        (Verdict::Proved, Place::Return) => discharge_note(
+        (Verdict::Proved, Place::Return) => solver_note(
+            ClauseKind::Ensures,
             file,
             span,
             format!("ensures contract for '{name}' is proved by the solver; {stays}"),
         ),
-        (Verdict::Proved, Place::Call { callee, .. }) => discharge_note(
+        (Verdict::Proved, Place::Call { callee, .. }) => solver_note(
+            ClauseKind::Call,
             file,
             span,
             format!(
@@ -435,7 +441,8 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
                 callee.name
             ),
         ),
-        (Verdict::Proved, Place::Struct { owner, .. }) => discharge_note(
+        (Verdict::Proved, Place::Struct { owner, .. }) => solver_note(
+            ClauseKind::Value,
             file,
             span,
             format!(
@@ -445,11 +452,13 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
             ),
         ),
         (Verdict::Open(reason), Place::Return) => residual_note(
+            ClauseKind::Ensures,
             file,
             span,
             format!("ensures contract for '{name}' kept as residual runtime obligation; {reason}"),
         ),
         (Verdict::Open(reason), Place::Call { callee, .. }) => residual_note(
+            ClauseKind::Call,
             file,
             span,
             format!(
@@ -458,6 +467,7 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
             ),
         ),
         (Verdict::Open(reason), Place::Struct { owner, .. }) => residual_note(
+            ClauseKind::Value,
             file,
             span,
             format!(
@@ -510,6 +520,10 @@ fn loop_diagnostic(finding: &Finding, question: Question, text: &str, file: &str
     let name = &finding.func.name;
     let span = finding.clause.span;
     let is_invariant = matches!(question, Question::Start(_) | Question::Again(_));
+    let about = match is_invariant {
+        true => ClauseKind::LoopInvariant,
+        false => ClauseKind::Measure,
+    };
     let what = match is_invariant {
         true => format!("loop invariant in '{name}'"),
         false => format!("measure of a loop in '{name}'"),
@@ -520,11 +534,11 @@ fn loop_diagnostic(finding: &Finding, question: Question, text: &str, file: &str
     match &finding.verdict {
         Verdict::Proved => {
             let message = format!("{what} is proved by the solver; the check at run time stays");
-            discharge_note(file, span, message)
+            solver_note(about, file, span, message)
         }
         Verdict::Open(reason) => {
             let message = format!("{what} kept as residual runtime obligation; {when}{reason}");
-            residual_note(file, span, message)
+            residual_note(about, file, span, message)
         }
         Verdict::Broken(example) => {
             let values = example_text(example);
@@ -568,14 +582,14 @@ fn recursion_diagnostic(
                 "the measure of this call of '{callee_name}' is always smaller than that of \
                  '{name}'; the solver proved it, and the check at run time stays"
             );
-            discharge_note(file, span, message)
+            solver_note(ClauseKind::Measure, file, span, message)
         }
         Verdict::Open(reason) => {
             let message = format!(
                 "smaller measure of this call in '{name}' kept as residual runtime obligation; \
                  {reason}"
             );
-            residual_note(file, span, message)
+            residual_note(ClauseKind::Measure, file, span, message)
         }
         Verdict::Broken(example) => {
             let values = example_text(example);
@@ -794,6 +808,7 @@ fn verify_function_contracts(
             ),
             ProofState::True if of_trait.is_some_and(OfTrait::requires_something) => {
                 diagnostics.push(discharge_note(
+                    ClauseKind::Requires,
                     item_file,
                     req.span,
                     format!(
@@ -803,6 +818,7 @@ fn verify_function_contracts(
                 ));
             }
             ProofState::True => diagnostics.push(empty_clause_warning(
+                ClauseKind::Requires,
                 item_file,
                 req.span,
                 format!(
@@ -811,6 +827,7 @@ fn verify_function_contracts(
                 ),
             )),
             ProofState::Unknown => diagnostics.push(residual_note(
+                ClauseKind::Requires,
                 item_file,
                 req.span,
                 format!(
@@ -867,6 +884,7 @@ fn verify_function_contracts(
                 diagnostics.push(diagnostic);
             }
             EnsuresProof::SaysNothing => diagnostics.push(empty_clause_warning(
+                ClauseKind::Ensures,
                 item_file,
                 ens.span,
                 format!(
@@ -875,6 +893,7 @@ fn verify_function_contracts(
                 ),
             )),
             EnsuresProof::True => diagnostics.push(discharge_note(
+                ClauseKind::Ensures,
                 item_file,
                 ens.span,
                 format!(
@@ -883,6 +902,7 @@ fn verify_function_contracts(
                 ),
             )),
             EnsuresProof::Unknown => diagnostics.push(residual_note(
+                ClauseKind::Ensures,
                 item_file,
                 ens.span,
                 format!(
@@ -1076,22 +1096,51 @@ fn lower_function_contracts(
     }
 }
 
-fn discharge_note(file: &str, span: crate::span::Span, message: String) -> Diagnostic {
+/// A clause that the compiler proves in each build, so the program does not check it.
+fn discharge_note(about: ClauseKind, file: &str, span: Span, message: String) -> Diagnostic {
     let mut diag = Diagnostic::error("E4005", message, file, span);
     diag.severity = Severity::Note;
+    diag.clause = Some(ClauseProof {
+        about,
+        proof: ProofMethod::Compiler,
+        runtime_check: false,
+    });
+    diag
+}
+
+/// A clause that only the solver proved. A build does not ask it, so the program still
+/// checks the clause.
+fn solver_note(about: ClauseKind, file: &str, span: Span, message: String) -> Diagnostic {
+    let mut diag = discharge_note(about, file, span, message);
+    diag.clause = Some(ClauseProof {
+        about,
+        proof: ProofMethod::Solver,
+        runtime_check: true,
+    });
     diag
 }
 
 /// A clause that no value breaks. It is proved too, so there is no check at run time.
-fn empty_clause_warning(file: &str, span: Span, fact: String) -> Diagnostic {
+fn empty_clause_warning(about: ClauseKind, file: &str, span: Span, fact: String) -> Diagnostic {
     let message = format!("{fact}, so it says nothing");
-    Diagnostic::warning("E4018", message, file, span)
-        .with_help("write what a wrong value breaks, or remove the clause")
+    let mut diag = Diagnostic::warning("E4018", message, file, span)
+        .with_help("write what a wrong value breaks, or remove the clause");
+    diag.clause = Some(ClauseProof {
+        about,
+        proof: ProofMethod::Compiler,
+        runtime_check: false,
+    });
+    diag
 }
 
-fn residual_note(file: &str, span: crate::span::Span, message: String) -> Diagnostic {
+fn residual_note(about: ClauseKind, file: &str, span: Span, message: String) -> Diagnostic {
     let mut diag = Diagnostic::error("E4003", message, file, span);
     diag.severity = Severity::Note;
+    diag.clause = Some(ClauseProof {
+        about,
+        proof: ProofMethod::None,
+        runtime_check: true,
+    });
     diag
 }
 

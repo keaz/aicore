@@ -188,6 +188,7 @@ STD_AND_CLI_TESTS := \
 	evaluator_comparison_tests \
 	tried_call_tests \
 	behavior_diff_tests \
+	review_tests \
 	contract_language_tests \
 	contract_loop_proof_tests \
 	show_checks_tests \

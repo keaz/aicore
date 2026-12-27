@@ -76,6 +76,7 @@ pub mod projection;
 pub mod property_test_runner;
 mod quantifiers;
 pub mod resolver;
+pub mod review;
 pub mod sandbox;
 pub mod sarif;
 pub mod scaffold;

@@ -694,6 +694,7 @@ fn make_diag(code: &str, message: &str, file: &str, start: usize, end: usize) ->
         suggested_fixes: vec![],
         reasoning: None,
         tried_call: None,
+        clause: None,
     }
 }
 
@@ -799,6 +800,7 @@ fn cli_help_snapshots_are_stable() {
         "grammar",
         "contract",
         "diff",
+        "review",
         "run",
     ] {
         assert!(

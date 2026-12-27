@@ -25,6 +25,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - Report of `aic check --show-checks`: [checks-report.schema.json](schemas/checks-report.schema.json), see [the places that can stop a program](../reference/contracts.md#the-places-that-can-stop-a-program)
 - Comparison of `aic diff --ownership`: [ownership-diff.schema.json](schemas/ownership-diff.schema.json), see [Compare two ownership reports](commands/aic-diff.md#compare-two-ownership-reports)
 - Comparison of `aic diff --behavior`: [behavior-diff.schema.json](schemas/behavior-diff.schema.json), see [Compare the results of functions](commands/aic-diff.md#compare-the-results-of-functions)
+- Report of `aic review`: [review.schema.json](schemas/review.schema.json), see [the guide](commands/aic-review.md)
 - Report of `aic run --count-memory`: [memory-counts.schema.json](schemas/memory-counts.schema.json), see [Counts of Memory Operations](../reference/memory-counts.md)
 - [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `aic check --json` / `aic diag --json` diagnostics array)
 
@@ -58,6 +59,7 @@ Diagnostic transport note:
   - [commands/aic-init.md](commands/aic-init.md)
   - [commands/aic-lsp.md](commands/aic-lsp.md)
   - [commands/aic-diff.md](commands/aic-diff.md)
+  - [commands/aic-review.md](commands/aic-review.md)
   - [commands/aic-fmt.md](commands/aic-fmt.md)
 - What a function costs, for agents and tools:
   - [ownership-report.md](ownership-report.md)

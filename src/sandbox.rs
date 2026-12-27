@@ -88,6 +88,40 @@ impl SandboxPolicy {
         Ok(())
     }
 
+    /// No files, no network and no other programs. A program can still write its output.
+    pub(crate) fn without_io() -> Self {
+        Self {
+            profile: "review".to_string(),
+            limits: None,
+            permissions: SandboxPermissions {
+                fs: false,
+                net: false,
+                proc: false,
+                time: true,
+            },
+        }
+    }
+
+    /// Whether this system can hold the limits of the policy.
+    pub(crate) fn can_limit(&self) -> bool {
+        self.limits.is_none() || cfg!(target_os = "linux")
+    }
+
+    /// Starts `executable` with the limits of the policy.
+    pub(crate) fn command(&self, executable: &Path) -> Command {
+        let Some(limits) = &self.limits else {
+            return Command::new(executable);
+        };
+        let mut command = Command::new("prlimit");
+        command.args(prlimit_args(limits)).arg("--").arg(executable);
+        command
+    }
+
+    /// Gives the permissions of the policy to a program.
+    pub(crate) fn set_permissions(&self, command: &mut Command) {
+        apply_policy_env(command, self, None);
+    }
+
     /// An error for all C code of a program, when the policy denies something. The runtime of
     /// AICore checks the permissions, and C code calls the system without it. An object file
     /// can run code before `main`, also when the program declares no C function. `manifest`
@@ -231,36 +265,16 @@ pub fn run_with_policy(
 ) -> anyhow::Result<ExitStatus> {
     policy.validate()?;
 
-    if policy.limits.is_none() {
-        let mut command = Command::new(executable);
-        command.args(args);
-        apply_policy_env(&mut command, policy, trace_id);
-        command.envs(variables.iter().copied());
-        return Ok(Program::start(&mut command)?.wait()?);
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let limits = policy.limits.as_ref().expect("checked above");
-        let mut command = Command::new("prlimit");
-        command.args(prlimit_args(limits));
-        command.arg("--");
-        command.arg(executable);
-        command.args(args);
-        apply_policy_env(&mut command, policy, trace_id);
-        command.envs(variables.iter().copied());
-        return Ok(Program::start(&mut command)?.wait()?);
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = executable;
-        let _ = args;
-        let _ = variables;
-        Err(anyhow::anyhow!(
+    if !policy.can_limit() {
+        anyhow::bail!(
             "sandbox profiles require Linux `prlimit`; use --sandbox none on this platform"
-        ))
+        );
     }
+    let mut command = policy.command(executable);
+    command.args(args);
+    apply_policy_env(&mut command, policy, trace_id);
+    command.envs(variables.iter().copied());
+    Ok(Program::start(&mut command)?.wait()?)
 }
 
 fn apply_policy_env(command: &mut Command, policy: &SandboxPolicy, trace_id: Option<&str>) {
@@ -288,7 +302,6 @@ fn bool_env(value: bool) -> &'static str {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub fn prlimit_args(limits: &SandboxLimits) -> Vec<String> {
     vec![
         format!("--cpu={}", limits.cpu_seconds),
@@ -394,7 +407,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn linux_prlimit_args_are_stable() {
         let limits = SandboxProfile::Ci.limits().expect("ci");

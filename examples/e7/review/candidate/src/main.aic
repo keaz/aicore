@@ -1,0 +1,9 @@
+module parcels.main;
+
+import std.io;
+import parcels.price;
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(price.with_discount(200, price.discount(Late)));
+    0
+}

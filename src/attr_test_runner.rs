@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use crate::diagnostics::Diagnostic;
 use crate::driver::diagnostics_pretty;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
-use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::RunSettings;
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
+/// A test that failed, with the reason.
+type Failure = (String, CaseEnd);
+
 /// The case of a file with attributes that do nothing.
 const ATTRIBUTES_CASE: &str = "<attributes>";
 
@@ -112,12 +115,13 @@ pub fn run_attribute_tests_with_settings(
             files.entry(case.file.clone()).or_default().push(case);
         } else {
             let errors = diagnostics_pretty(&case.attribute_errors);
-            finished.push((case, Err(errors)));
+            finished.push((case, Err((errors, CaseEnd::NotBuilt))));
         }
     }
     let build = |file: &Path, cases: &[AttributeTestCase]| build_programs(file, cases, settings);
     let run = |case: &AttributeTestCase, program: &CaseProgram| {
-        run_attribute_case(case, program, seed).map_err(|error| error.to_string())
+        let result = run_attribute_case(case, program, seed);
+        result.map_err(|error| (error.to_string(), CaseEnd::of_error(&error)))
     };
     finished.extend(run_files(files, settings.jobs, build, run)?);
     finished.sort_by(|lhs, rhs| {
@@ -129,7 +133,10 @@ pub fn run_attribute_tests_with_settings(
 
     for (case, result) in finished {
         let passed = result.is_ok();
-        let details = result.unwrap_or_else(|error| error);
+        let (details, end) = match result {
+            Ok(details) => (details, CaseEnd::Passed),
+            Err(failure) => failure,
+        };
         report.total += 1;
         *report
             .by_category
@@ -153,6 +160,7 @@ pub fn run_attribute_tests_with_settings(
             passed,
             details,
             assertion,
+            end,
         });
     }
 
@@ -195,7 +203,7 @@ fn build_programs(
     file: &Path,
     cases: &[AttributeTestCase],
     settings: &RunSettings,
-) -> Vec<Result<CaseProgram, Result<String, String>>> {
+) -> Vec<Result<CaseProgram, Result<String, Failure>>> {
     let calls = cases.iter().map(|case| Case {
         function: case.function,
         call: case.call.clone(),
@@ -214,13 +222,14 @@ fn build_programs(
     let programs = test_suite::build(&calls.collect::<Vec<_>>(), &options);
     let programs = programs.into_iter().map(|program| {
         program.map_err(|error| {
-            Err(match error {
+            let details = match error {
                 BuildError::Diagnostics(errors) => {
                     let errors = diagnostics_pretty(&errors);
                     format!("attribute test typecheck failed: {}", errors.trim_end())
                 }
                 BuildError::Other(error) => error,
-            })
+            };
+            Err((details, CaseEnd::NotBuilt))
         })
     });
     programs.collect()

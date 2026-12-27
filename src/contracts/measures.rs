@@ -13,7 +13,7 @@ use super::rounds::{examine, Answer, Answers, Question, Scope};
 use super::{contract_message, discharge_note, intern_type, residual_note, text, with_place};
 use super::{IdAlloc, SourceFiles};
 use crate::ast::{BinOp, UnaryOp, OUTER_MEASURE_BUILTIN};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{ClauseKind, Diagnostic};
 use crate::ir;
 use crate::loop_clauses::{condition, measure};
 use crate::span::Span;
@@ -242,15 +242,15 @@ impl Report<'_, '_> {
     }
 
     /// Says that a clause is proved, or that it stays a check at run time.
-    fn note(&mut self, is_proved: bool, what: String, span: Span) {
+    fn note(&mut self, about: ClauseKind, is_proved: bool, what: String, span: Span) {
         self.diagnostics.push(match is_proved {
             true => {
                 let message = format!("{what} discharged at compile time");
-                discharge_note(self.file, span, message)
+                discharge_note(about, self.file, span, message)
             }
             false => {
                 let message = format!("{what} kept as residual runtime obligation");
-                residual_note(self.file, span, message)
+                residual_note(about, self.file, span, message)
             }
         });
     }
@@ -279,7 +279,12 @@ impl Report<'_, '_> {
             self.error("E2015", message, span, help);
         } else {
             let what = format!("loop invariant in '{name}'");
-            self.note(known.is_proved(questions), what, span);
+            self.note(
+                ClauseKind::LoopInvariant,
+                known.is_proved(questions),
+                what,
+                span,
+            );
         }
     }
 
@@ -307,7 +312,7 @@ impl Report<'_, '_> {
             self.error("E2014", message, span, UNPROVED_MEASURE);
         } else {
             let what = format!("measure of a loop in '{name}'");
-            self.note(known.is_proved(questions), what, span);
+            self.note(ClauseKind::Measure, known.is_proved(questions), what, span);
         }
     }
 
@@ -368,13 +373,18 @@ impl Report<'_, '_> {
                 }
                 Answer::Unknown => {
                     let what = format!("smaller measure of this call in '{name}'");
-                    self.note(false, what, call.span);
+                    self.note(ClauseKind::Measure, false, what, call.span);
                     is_proved = false;
                 }
             }
         }
         if is_proved {
-            self.note(true, format!("measure of '{name}'"), own.value.span);
+            self.note(
+                ClauseKind::Measure,
+                true,
+                format!("measure of '{name}'"),
+                own.value.span,
+            );
         }
     }
 }

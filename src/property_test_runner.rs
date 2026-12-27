@@ -17,7 +17,7 @@ use crate::diagnostics::Severity;
 use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
 use crate::test_functions::{TestFile, TestFunction, TestKind};
-use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_aic_files, CaseEnd, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings};
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
@@ -77,6 +77,7 @@ struct CaseFailure {
     details: String,
     /// What the failing run wrote to the standard error.
     stderr: String,
+    end: CaseEnd,
 }
 
 impl From<anyhow::Error> for CaseFailure {
@@ -84,6 +85,7 @@ impl From<anyhow::Error> for CaseFailure {
         Self {
             details: error.to_string(),
             stderr: String::new(),
+            end: CaseEnd::NotBuilt,
         }
     }
 }
@@ -189,15 +191,19 @@ pub fn run_property_tests_with_settings(
             .or_default() += 1;
 
         let passed = result.is_ok();
-        let (details, assertion) = match result {
+        let (details, assertion, end) = match result {
             Ok(details) => {
                 report.passed += 1;
-                (details, None)
+                (details, None, CaseEnd::Passed)
             }
-            Err(CaseFailure { details, stderr }) => {
+            Err(CaseFailure {
+                details,
+                stderr,
+                end,
+            }) => {
                 report.failed += 1;
                 let assertion = crate::test_harness::parse_assertion_failure(&stderr);
-                (details, assertion)
+                (details, assertion, end)
             }
         };
         report.cases.push(HarnessCase {
@@ -206,6 +212,7 @@ pub fn run_property_tests_with_settings(
             passed,
             details,
             assertion,
+            end,
         });
     }
 
@@ -250,6 +257,10 @@ fn run_property_case(
             Some(format!(" hint={hint}"))
         });
         return Err(CaseFailure {
+            end: match &failure {
+                PropertyRunFailure::Exited(_) => CaseEnd::Failed,
+                PropertyRunFailure::NoResult(error) => CaseEnd::of_run_error(error),
+            },
             details: format!(
                 "iteration={iteration} seed={} counterexample={} shrunk={} failure={}{}",
                 run.seed,
@@ -301,7 +312,11 @@ fn build_programs(
                 BuildError::Other(error) => error,
             };
             let stderr = String::new();
-            Err(CaseFailure { details, stderr })
+            Err(CaseFailure {
+                details,
+                stderr,
+                end: CaseEnd::NotBuilt,
+            })
         })
     });
     programs.collect()

@@ -1,4 +1,4 @@
-//! The only place that runs `git`.
+//! The only place that runs `git`, together with [`checkout`](super::checkout).
 //!
 //! `git` never makes a checkout for `aic`. It fetches into an empty repository in a scratch
 //! folder, and `aic` writes the files from its objects. So no hook, no filter and no setting
@@ -33,9 +33,25 @@ const OF_ANOTHER_REPOSITORY: [&str; 9] = [
     "GIT_CEILING_DIRECTORIES",
 ];
 
-/// A repository without a working folder, only for one fetch.
+/// A repository without a working folder, for one fetch, or the `.git` folder of a
+/// checkout (see [`Checkout`](super::checkout::Checkout)).
 pub(super) struct Repository {
     folder: PathBuf,
+}
+
+/// A file of a commit.
+pub(super) struct Entry {
+    pub(super) kind: EntryKind,
+    pub(super) object: String,
+    /// The path in the repository, with `/`.
+    pub(super) path: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryKind {
+    File,
+    Link,
+    Submodule,
 }
 
 impl Repository {
@@ -100,40 +116,59 @@ impl Repository {
         self.commit(WANTED)
     }
 
-    fn commit(&self, name: &str) -> Result<String, Problem> {
+    /// The repository in the existing folder `folder`.
+    pub(super) fn at(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    pub(super) fn commit(&self, name: &str) -> Result<String, Problem> {
         let mut git = self.git(["rev-parse", "--verify", "--quiet", "--end-of-options"]);
         let output = run(git.arg(format!("{name}^{{commit}}")))?;
         Ok(String::from_utf8_lossy(&output).trim().to_string())
     }
 
-    /// Writes the files of `commit` into the new folder `to`.
-    pub(super) fn write_files(&self, commit: &str, to: &Path) -> Result<(), Problem> {
-        fs::create_dir_all(to).map_err(|error| cannot("create", to, &error))?;
+    /// The files of `commit`.
+    pub(super) fn entries(&self, commit: &str) -> Result<Vec<Entry>, Problem> {
         let list = run(self.git(["ls-tree", "-r", "-z", "--full-tree"]).arg(commit))?;
-        let mut objects = Objects::of(self)?;
-        for entry in list.split(|byte| *byte == 0).filter(|it| !it.is_empty()) {
+        let entries = list.split(|byte| *byte == 0).filter(|it| !it.is_empty());
+        let entries = entries.map(|entry| {
             let entry = std::str::from_utf8(entry)
                 .map_err(|_| "it has a file whose name is no UTF-8".to_string())?;
             // `100644 blob <object>\t<path>`
             let (about, path) = entry.split_once('\t').unwrap_or((entry, ""));
             let mut about = about.split(' ');
-            let mode = about.next().unwrap_or_default();
-            let object = about.nth(1).unwrap_or_default();
-            if mode == "160000" {
-                return Err(format!(
-                    "it has the submodule `{path}`, and `aic` gets no submodules"
-                ));
-            }
+            let kind = match about.next().unwrap_or_default() {
+                "160000" => EntryKind::Submodule,
+                "120000" => EntryKind::Link,
+                _ => EntryKind::File,
+            };
+            let object = about.nth(1).unwrap_or_default().to_string();
             let mut parts = path.split('/');
             if parts.any(|part| matches!(part, "" | "." | "..") || part.contains('\\')) {
                 return Err(format!(
                     "it has a file with the name `{path}`, which is no path"
                 ));
             }
+            let path = path.to_string();
+            Ok(Entry { kind, object, path })
+        });
+        entries.collect()
+    }
+
+    /// Writes the files of `commit` into the new folder `to`.
+    pub(super) fn write_files(&self, commit: &str, to: &Path) -> Result<(), Problem> {
+        fs::create_dir_all(to).map_err(|error| cannot("create", to, &error))?;
+        let mut objects = Objects::of(self)?;
+        for Entry { kind, object, path } in self.entries(commit)? {
+            if kind == EntryKind::Submodule {
+                return Err(format!(
+                    "it has the submodule `{path}`, and `aic` gets no submodules"
+                ));
+            }
             if !path.split('/').all(is_name_in_package) {
                 continue;
             }
-            if mode == "120000" {
+            if kind == EntryKind::Link {
                 // It can lead out of the package.
                 if path.ends_with(".aic") || path.ends_with("aic.toml") {
                     return Err(format!(
@@ -142,46 +177,54 @@ impl Repository {
                 }
                 continue;
             }
-            objects.write(object, path, &to.join(path))?;
+            objects.write(&object, &path, &to.join(&path))?;
         }
         Ok(())
     }
 
     fn git<const N: usize>(&self, arguments: [&str; N]) -> Command {
-        let mut git = Command::new("git");
-        for name in OF_ANOTHER_REPOSITORY {
-            git.env_remove(name);
-        }
-        // An address can name another transport only through a setting of the user, for
-        // example `insteadOf`. This holds then too.
-        git.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
-        git.env("GIT_NO_REPLACE_OBJECTS", "1");
-        git.env("LC_ALL", "C");
-        if !io::stdin().is_terminal() {
-            // Nobody can answer a question.
-            git.env("GIT_TERMINAL_PROMPT", "0");
-            set_unless_there(&mut git, "SSH_ASKPASS_REQUIRE", "force");
-            if std::env::var_os("SSH_ASKPASS_REQUIRE").is_none() {
-                git.env("SSH_ASKPASS", "false");
-            }
-        }
-        // A server that sends nothing for a minute has stopped.
-        set_unless_there(&mut git, "GIT_HTTP_LOW_SPEED_LIMIT", "1");
-        set_unless_there(&mut git, "GIT_HTTP_LOW_SPEED_TIME", "60");
-        for setting in [
-            "core.hooksPath=/dev/null",
-            "core.fsmonitor=false",
-            "submodule.recurse=false",
-            "fetch.recurseSubmodules=false",
-            "gc.auto=0",
-            "maintenance.auto=false",
-        ] {
-            git.args(["-c", setting]);
-        }
-        git.current_dir(&self.folder);
+        let mut git = git_in(&self.folder);
         git.arg("--git-dir=.").args(arguments);
         git
     }
+}
+
+/// A call of `git` in `folder` with the settings that all calls have.
+pub(super) fn git_in(folder: &Path) -> Command {
+    let mut git = Command::new("git");
+    for name in OF_ANOTHER_REPOSITORY {
+        git.env_remove(name);
+    }
+    // An address can name another transport only through a setting of the user, for
+    // example `insteadOf`. This holds then too.
+    git.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
+    git.env("GIT_NO_REPLACE_OBJECTS", "1");
+    git.env("LC_ALL", "C");
+    // A question about a checkout must not change its index.
+    git.env("GIT_OPTIONAL_LOCKS", "0");
+    if !io::stdin().is_terminal() {
+        // Nobody can answer a question.
+        git.env("GIT_TERMINAL_PROMPT", "0");
+        set_unless_there(&mut git, "SSH_ASKPASS_REQUIRE", "force");
+        if std::env::var_os("SSH_ASKPASS_REQUIRE").is_none() {
+            git.env("SSH_ASKPASS", "false");
+        }
+    }
+    // A server that sends nothing for a minute has stopped.
+    set_unless_there(&mut git, "GIT_HTTP_LOW_SPEED_LIMIT", "1");
+    set_unless_there(&mut git, "GIT_HTTP_LOW_SPEED_TIME", "60");
+    for setting in [
+        "core.hooksPath=/dev/null",
+        "core.fsmonitor=false",
+        "submodule.recurse=false",
+        "fetch.recurseSubmodules=false",
+        "gc.auto=0",
+        "maintenance.auto=false",
+    ] {
+        git.args(["-c", setting]);
+    }
+    git.current_dir(folder);
+    git
 }
 
 fn set_unless_there(git: &mut Command, name: &str, value: &str) {
@@ -190,7 +233,7 @@ fn set_unless_there(git: &mut Command, name: &str, value: &str) {
     }
 }
 
-fn cannot(what: &str, path: &Path, error: &io::Error) -> Problem {
+pub(super) fn cannot(what: &str, path: &Path, error: &io::Error) -> Problem {
     format!("`aic` cannot {what} `{}`: {error}", path.display())
 }
 
@@ -203,7 +246,7 @@ fn start(git: &mut Command) -> Result<Program, Problem> {
 }
 
 /// The output of `git`, or its error text.
-fn run(git: &mut Command) -> Result<Vec<u8>, Problem> {
+pub(super) fn run(git: &mut Command) -> Result<Vec<u8>, Problem> {
     git.stdin(Stdio::null());
     git.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut program = start(git)?;
@@ -240,14 +283,14 @@ fn first_paragraph(text: &str) -> String {
 }
 
 /// A `git` that gives the content of objects.
-struct Objects {
+pub(super) struct Objects {
     program: Program,
     questions: ChildStdin,
     answers: BufReader<ChildStdout>,
 }
 
 impl Objects {
-    fn of(repository: &Repository) -> Result<Self, Problem> {
+    pub(super) fn of(repository: &Repository) -> Result<Self, Problem> {
         let mut git = repository.git(["cat-file", "--batch"]);
         git.stdin(Stdio::piped()).stdout(Stdio::piped());
         git.stderr(Stdio::null());
@@ -261,7 +304,7 @@ impl Objects {
 
     /// Writes the content of `object` into the new file `file`, which is `path` in the
     /// repository.
-    fn write(&mut self, object: &str, path: &str, file: &Path) -> Result<(), Problem> {
+    pub(super) fn write(&mut self, object: &str, path: &str, file: &Path) -> Result<(), Problem> {
         if let Some(folder) = file.parent() {
             fs::create_dir_all(folder).map_err(|error| cannot("create", folder, &error))?;
         }

@@ -24,6 +24,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/checks-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
 - `docs/agent-tooling/schemas/behavior-diff.schema.json`
+- `docs/agent-tooling/schemas/review.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -54,6 +55,7 @@ Published patch authoring schema:
 - `aic check --show-checks --json` emits an object conforming to `docs/agent-tooling/schemas/checks-report.schema.json`.
 - `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
 - `aic diff --behavior --json` emits an object conforming to `docs/agent-tooling/schemas/behavior-diff.schema.json`, also when a version has errors.
+- `aic review --json` emits an object conforming to `docs/agent-tooling/schemas/review.schema.json`, for each verdict.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
   - `parse` -> `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -92,7 +94,7 @@ A file or folder that the command line names is used all the same: `aic check .n
 - `0`: success
 - `1`: diagnostic/runtime failure (compile/type/effect/contracts/codegen or harness assertion failure)
 - `2`: command-line usage error (argument parsing/conflicting flags)
-- `3`: internal/tooling failure (unexpected IO/process/runtime error)
+- `3`: internal/tooling failure (unexpected IO/process/runtime error), and an [`aic review`](#aic-review-output-modes) in which a check has no answer
 
 A file or folder that is not there is the diagnostic `E2131` and exit code `1`. No command falls back to the project around it.
 
@@ -139,6 +141,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 - `aic doc`
 - `aic std-compat`
 - `aic diff`
+- `aic review`
 - `aic lsp`
 - `aic debug` (`dap`)
 - `aic daemon`
@@ -1199,6 +1202,26 @@ It calls the changed functions without effects in both versions with the same ar
 - `equal` stands only for a proof by `z3`, which `proof` names. The exit code never depends on `z3`.
 - Exit code `0`: the comparison is complete, also with differences. `1`: with `--fail-on-difference`, when a run found a difference; or a version has errors (`ok` is `false`, and `summary` and `functions` are `null`). `2`: an option is wrong. A change of the contract does not count: `aic diff --semantic --fail-on-breaking` is for it.
 - `--max-steps`: the most steps of one call, 20,000 without the option. All calls of a function have 25 times as many.
+
+## `aic review` output modes
+
+```bash
+aic review [PATH] --base <revision>
+aic review [PATH] --base <revision> --head <revision>
+aic review [PATH] --base <revision> --json
+aic review [PATH] --base <revision> --accept <id> --reason <text>
+```
+
+It compares a change with a commit. [The guide](agent-tooling/commands/aic-review.md) has the checks, each `reason`, and the rules for the tests.
+
+- Text: the verdict with numbers, the two versions, then the findings with their ids, what has no answer, and the notes.
+- `--json`: one object with `schema_version`, `phase` (`review`), `compiler_version`, `verdict`, `project`, `base`, `candidate`, `options`, `changed_files`, `summary`, `checks`, `findings`, `unknown`, `notes`, `exceptions`, `clauses`, `comparisons`, `changes`, `rules`, `tests` and `evidence`.
+  - `checks[]` has each check once: `check`, `status` (`passed`, `findings`, `unknown`, `not_requested`) and the numbers of its items
+  - `findings[]`, `unknown[]` and `notes[]` have the same form: `id`, `check`, `reason` and `message`; when there is something to say also `certainty`, `accepted`, `module`, `item`, `file`, `line`, `old` and `new`
+  - `verdict` follows from `checks`: `incomplete` with an `unknown`, else `findings` with a `findings`, else `pass`
+- Exit code `0`: `pass`. `1`: `findings`. `3`: `incomplete`, also next to findings. `2`: an option is wrong, and there is no report.
+- The same two versions with the same options and the same compiler give the same report, as long as the tests do.
+- The command writes nothing into the checkout.
 
 ## Diagnostics output modes
 

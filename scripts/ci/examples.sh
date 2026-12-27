@@ -171,6 +171,8 @@ check_pass=(
   "examples/e7/ownership_diff_v2.aic"
   "examples/e7/behavior_diff_v1.aic"
   "examples/e7/behavior_diff_v2.aic"
+  "examples/e7/review/base"
+  "examples/e7/review/candidate"
   "examples/e7/ownership_patch"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
@@ -554,6 +556,12 @@ fmt_roundtrip=(
   "examples/e7/ownership_diff_v2.aic"
   "examples/e7/behavior_diff_v1.aic"
   "examples/e7/behavior_diff_v2.aic"
+  "examples/e7/review/base/src/main.aic"
+  "examples/e7/review/base/src/price.aic"
+  "examples/e7/review/base/tests/price_tests.aic"
+  "examples/e7/review/candidate/src/main.aic"
+  "examples/e7/review/candidate/src/price.aic"
+  "examples/e7/review/candidate/tests/price_tests.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -901,6 +909,8 @@ run_pass=(
   "examples/e7/ownership_diff_v2.aic"
   "examples/e7/behavior_diff_v1.aic"
   "examples/e7/behavior_diff_v2.aic"
+  "examples/e7/review/base/src/main.aic"
+  "examples/e7/review/candidate/src/main.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -1229,6 +1239,41 @@ check_run_value() {
     echo "unexpected output for $file: expected '$expected' got '$got'" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+}
+
+# `aic review` for a change from `<folder>/base` to `<folder>/candidate` prints
+# `<folder>/review.txt`. The names of the commits and the ids are left out, because they
+# depend on the time and on the texts of the report.
+expect_review() {
+  in_parallel check_review "$@"
+}
+
+check_review() {
+  local example="$PWD/$1"
+  local folder="$TMPDIR/review"
+  local code=0
+  cp -R "$example/base" "$folder"
+  # The checks can run in a hook of git, which names the repository of the compiler.
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  (
+    cd "$folder"
+    git init --quiet
+    git add --all
+    git -c user.name=example -c user.email=example@example.invalid \
+      commit --quiet --message "Version 0.1.0"
+    cp -R "$example/candidate/." .
+    "${AIC[@]}" review --base HEAD
+  ) >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  if [[ "$code" != 1 ]]; then
+    echo "expected exit code 1, got $code: aic review $1" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | grep -v -E '^ +(base|candidate|id): ' | diff "$example/review.txt" - >&2; then
+    echo "unexpected review of $1" >&2
     exit 1
   fi
 }
@@ -1736,6 +1781,7 @@ case "$MODE" in
     expect_ownership_report "examples/core/ownership_report.aic"
     expect_ownership_diff "examples/e7/ownership_diff"
     expect_behavior_diff "examples/e7/behavior_diff"
+    expect_review "examples/e7/review"
     for f in "${fmt_check_pass[@]}"; do
       in_parallel check_format "$f"
     done
@@ -1966,6 +2012,8 @@ fi
     expect_run_value "examples/e7/ownership_diff_v2.aic" "tea: 3 sold, 7 letters"
     expect_run_value "examples/e7/behavior_diff_v1.aic" "7"
     expect_run_value "examples/e7/behavior_diff_v2.aic" "7"
+    expect_run_value "examples/e7/review/base/src/main.aic" "150"
+    expect_run_value "examples/e7/review/candidate/src/main.aic" "150"
     expect_run_value "examples/e7/ownership_patch/src/main.aic" "3 sold"
     expect_run_value "examples/core/hidden_copies.aic" "17"
     expect_run_value "examples/core/no_share.aic" "42"

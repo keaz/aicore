@@ -320,6 +320,26 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         output_modes: &["json", "text"],
     },
     CommandContract {
+        name: "review",
+        description: "Compare a change with a commit: contracts, tests, callers and what the code may do",
+        stable_flags: &[
+            "--base",
+            "--head",
+            "--json",
+            "--solver",
+            "--offline",
+            "--timeout",
+            "--seed",
+            "--max-steps",
+            "--accept",
+            "--reason",
+            "--sandbox-config",
+            "--evidence",
+            "--require-evidence",
+        ],
+        output_modes: &["text", "json"],
+    },
+    CommandContract {
         name: "run",
         description: "Build and execute entry program",
         stable_flags: &[
@@ -480,6 +500,12 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "Which functions return something else in the new version, each with the shortest arguments that show it.",
     },
     PhaseSchemaContract {
+        phase: "review",
+        schema_path: "docs/agent-tooling/schemas/review.schema.json",
+        example_path: "examples/agent/protocol_review.json",
+        description: "What a change does to contracts, tests, callers and authority, with one verdict and an id for each finding.",
+    },
+    PhaseSchemaContract {
         phase: "build",
         schema_path: "docs/agent-tooling/schemas/build-response.schema.json",
         example_path: "examples/agent/protocol_build.json",
@@ -588,6 +614,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.diff --behavior --json",
         schema_path: "docs/agent-tooling/schemas/behavior-diff.schema.json",
         description: "Results of the changed functions in two versions; with `ok: false` a version has errors and nothing was compared.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.review --json",
+        schema_path: "docs/agent-tooling/schemas/review.schema.json",
+        description: "Review of a change against a commit; the verdict `incomplete` says that a check has no answer.",
     },
     SurfaceSchemaContract {
         surface: "cli.context --json",

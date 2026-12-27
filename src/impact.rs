@@ -142,20 +142,22 @@ pub fn analyze(
 /// `app.shapes.Sq::area`, `main` in the input without a `module` line, and
 /// `tests/math_test.aic::doubles` in another file without one.
 #[derive(Default)]
-struct Graph {
+pub(crate) struct Graph {
     functions: BTreeMap<String, FunctionNode>,
     callers: BTreeMap<String, BTreeSet<String>>,
     /// The methods that implement a trait method.
     implementations: BTreeMap<String, BTreeSet<String>>,
 }
 
-struct FunctionNode {
+pub(crate) struct FunctionNode {
     /// The name without the module.
     name: String,
     in_std: bool,
-    is_test: bool,
+    pub(crate) is_test: bool,
     has_contract: bool,
     is_public: bool,
+    /// The file and the start of the function there.
+    pub(crate) at: Option<(String, usize)>,
     /// A method of a trait of `std` such as `Eq`, or of `Drop`: operators and
     /// the end of a value run it, and the code there does not name it.
     runs_without_name: bool,
@@ -171,9 +173,14 @@ impl FunctionNode {
 }
 
 impl Graph {
+    /// The functions by their full names.
+    pub(crate) fn functions(&self) -> &BTreeMap<String, FunctionNode> {
+        &self.functions
+    }
+
     /// Adds the functions and calls of a checked program. `label` stands for
     /// the module of the functions in a file without a `module` line.
-    fn add(&mut self, front: &FrontendOutput, label: Option<&str>) {
+    pub(crate) fn add(&mut self, front: &FrontendOutput, label: Option<&str>) {
         let modules = (front.item_modules.iter().flatten())
             .map(|module| module.join("."))
             .collect::<BTreeSet<_>>();
@@ -212,6 +219,8 @@ impl Graph {
                 let mut node = FunctionNode::new(module, &shown_in(name, module), function, label);
                 if let Some(function) = function {
                     names.insert(function.symbol, full.clone());
+                    let file = canonical_machine_path(Path::new(front.file_of_item(index)));
+                    node.at = Some((file, function.span.start));
                     let contracts = &front.ir.trait_contracts;
                     node.has_contract |= contracts.contains_key(&function.symbol);
                 }
@@ -377,7 +386,7 @@ impl Graph {
 
     /// The callers of `function`. A trait method also has the callers of its
     /// implementations.
-    fn direct_callers(&self, function: &str) -> BTreeSet<String> {
+    pub(crate) fn direct_callers(&self, function: &str) -> BTreeSet<String> {
         let implementations = self.implementations.get(function).into_iter().flatten();
         std::iter::once(function)
             .chain(implementations.map(String::as_str))
@@ -388,7 +397,7 @@ impl Graph {
     }
 
     /// `function`, its callers, their callers and so on.
-    fn affected_by(&self, function: &str) -> BTreeSet<String> {
+    pub(crate) fn affected_by(&self, function: &str) -> BTreeSet<String> {
         let mut affected = BTreeSet::from([function.to_string()]);
         let implementations = self.implementations.get(function).into_iter().flatten();
         affected.extend(implementations.cloned());
@@ -428,6 +437,7 @@ impl FunctionNode {
             has_contract: function
                 .is_none_or(|function| function.requires.is_some() || function.ensures.is_some()),
             is_public: function.is_some_and(|function| function.visibility == Visibility::Public),
+            at: None,
             runs_without_name: false,
             is_drop: false,
             value_users: BTreeSet::new(),

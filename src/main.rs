@@ -72,6 +72,7 @@ use aicore::perf_gate::{
 use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
+use aicore::review;
 use aicore::sandbox::{
     load_policy as load_sandbox_policy, run_with_policy, SandboxPolicy, SandboxProfile,
 };
@@ -540,6 +541,54 @@ enum Command {
         old_file: Option<PathBuf>,
         #[arg(conflicts_with = "ownership")]
         new_file: Option<PathBuf>,
+    },
+    /// Compare a change with a commit: contracts, tests, callers and what the code may do.
+    /// Exit code 0: nothing to decide; 1: findings; 3: a check has no answer
+    Review {
+        /// The folder of the project
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The commit, the branch or the tag to compare with
+        #[arg(long, value_name = "REVISION")]
+        base: String,
+        /// Review this commit, and not the files of the checkout
+        #[arg(long, value_name = "REVISION")]
+        head: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Ask `z3` about the contracts too
+        #[arg(long)]
+        solver: bool,
+        #[arg(long)]
+        offline: bool,
+        /// The most seconds for each run of a test program
+        #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+        #[arg(long)]
+        seed: Option<u64>,
+        /// The most steps of one call when a changed function runs in both versions
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = behavior_diff::DEFAULT_MAX_STEPS,
+            value_parser = clap::value_parser!(u32).range(1..)
+        )]
+        max_steps: u32,
+        /// Accept the finding with this id. Each one needs a `--reason`
+        #[arg(long, value_name = "ID", requires = "reason")]
+        accept: Vec<String>,
+        /// Why the finding is accepted
+        #[arg(long, value_name = "TEXT", requires = "accept")]
+        reason: Vec<String>,
+        /// The policy for the tests: a path in the project. The base decides what it says
+        #[arg(long, value_name = "PATH")]
+        sandbox_config: Option<String>,
+        /// A report of another tool about the same two versions
+        #[arg(long, value_name = "FILE")]
+        evidence: Vec<PathBuf>,
+        /// A report with this name has to be there
+        #[arg(long, value_name = "NAME")]
+        require_evidence: Vec<String>,
     },
     Lsp,
     Daemon,
@@ -3226,6 +3275,60 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
                 None if fail_on_difference && report.has_difference() => EXIT_DIAGNOSTIC_ERROR,
                 None => EXIT_OK,
+            }
+        }
+        Command::Review {
+            path,
+            base,
+            head,
+            json,
+            solver,
+            offline,
+            timeout,
+            seed,
+            max_steps,
+            accept,
+            reason,
+            sandbox_config,
+            evidence,
+            require_evidence,
+        } => {
+            if accept.len() != reason.len() || reason.iter().any(|it| it.trim().is_empty()) {
+                eprintln!("review: each `--accept` needs its own `--reason` with a text");
+                return Ok(EXIT_USAGE_ERROR);
+            }
+            if let Some(path) = &sandbox_config {
+                if !review::is_path_in_project(path) {
+                    eprintln!(
+                        "review: `--sandbox-config` needs a path in the project, and `{path}` is \
+                         none"
+                    );
+                    return Ok(EXIT_USAGE_ERROR);
+                }
+            }
+            let report = review::review(review::Options {
+                path,
+                base,
+                head,
+                solver,
+                offline,
+                timeout,
+                seed: resolve_test_seed(seed),
+                max_steps,
+                sandbox_config,
+                evidence,
+                require_evidence,
+                accept: accept.into_iter().zip(reason).collect(),
+            })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", review::render(&report));
+            }
+            match report.verdict {
+                review::Verdict::Pass => EXIT_OK,
+                review::Verdict::Findings => EXIT_DIAGNOSTIC_ERROR,
+                review::Verdict::Incomplete => EXIT_INTERNAL_ERROR,
             }
         }
         Command::Diff {

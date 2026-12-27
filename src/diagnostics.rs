@@ -186,6 +186,45 @@ pub struct Diagnostic {
     /// `E4028`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried_call: Option<Box<TriedCall>>,
+    /// What a note about a clause says, for `aic review`. No other command shows it.
+    #[serde(skip)]
+    pub clause: Option<ClauseProof>,
+}
+
+/// Who proved a clause, and whether the program still checks it. The two do not depend on
+/// each other: the program checks a clause that only the solver proved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ClauseProof {
+    pub about: ClauseKind,
+    pub proof: ProofMethod,
+    pub runtime_check: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClauseKind {
+    Requires,
+    Ensures,
+    /// The condition of a type.
+    Invariant,
+    /// The `requires` clause of a function, at a call of it.
+    Call,
+    /// The condition of a type, where the program makes a value.
+    Value,
+    /// `invariant` of a loop.
+    LoopInvariant,
+    /// `decreases` of a loop or of a function.
+    Measure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofMethod {
+    /// The compiler, in each check and each build.
+    Compiler,
+    /// `z3`, in `aic check --solver`.
+    Solver,
+    None,
 }
 
 /// A call that the compiler ran to find an error.
@@ -251,6 +290,7 @@ impl Diagnostic {
             suggested_fixes: Vec::new(),
             reasoning: None,
             tried_call: None,
+            clause: None,
         };
         diagnostic.refresh_reasoning();
         diagnostic
@@ -273,6 +313,7 @@ impl Diagnostic {
             suggested_fixes: Vec::new(),
             reasoning: None,
             tried_call: None,
+            clause: None,
         };
         diagnostic.refresh_reasoning();
         diagnostic

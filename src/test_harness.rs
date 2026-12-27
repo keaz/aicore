@@ -15,7 +15,7 @@ use crate::ir_builder;
 use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::test_jobs::run_all;
-use crate::test_program::{RunSettings, TestProgram};
+use crate::test_program::{RunError, RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +44,37 @@ pub struct HarnessCase {
     /// panic output (see `parse_assertion_failure`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assertion: Option<AssertionFailure>,
+    /// How the case ended, for `aic review`.
+    #[serde(skip)]
+    pub end: CaseEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CaseEnd {
+    Passed,
+    /// The test ran, and it failed.
+    #[default]
+    Failed,
+    /// The test does not compile.
+    NotBuilt,
+    /// The time limit stopped the test.
+    TooLong,
+}
+
+impl CaseEnd {
+    /// How a case ended whose run has no result because of `error`.
+    pub(crate) fn of_error(error: &anyhow::Error) -> Self {
+        error
+            .downcast_ref::<RunError>()
+            .map_or(Self::Failed, Self::of_run_error)
+    }
+
+    pub(crate) fn of_run_error(error: &RunError) -> Self {
+        match error {
+            RunError::TooLong { .. } => Self::TooLong,
+            RunError::Io(_) | RunError::TooMuch { .. } => Self::Failed,
+        }
+    }
 }
 
 /// A failed `std.testing` assertion. The module panics with
@@ -186,9 +217,9 @@ pub fn run_harness_with_settings(
     results.sort_by_key(|(index, ..)| *index);
 
     for (_, file, category, result) in results {
-        let (passed, details) = match result {
-            Ok(msg) => (true, msg),
-            Err(err) => (false, err.to_string()),
+        let (passed, details, end) = match result {
+            Ok(msg) => (true, msg, CaseEnd::Passed),
+            Err(err) => (false, err.to_string(), CaseEnd::of_error(&err)),
         };
 
         report.total += 1;
@@ -204,6 +235,7 @@ pub fn run_harness_with_settings(
             passed,
             details,
             assertion: None,
+            end,
         });
     }
 

@@ -116,6 +116,12 @@ impl TypeItem {
     }
 }
 
+impl TypeItem {
+    pub(super) fn is_public(&self) -> bool {
+        self.visibility == Visibility::Public
+    }
+}
+
 impl Declarations {
     /// `values` are those of [`super::conditions::allowed_values`].
     pub(super) fn add_struct(

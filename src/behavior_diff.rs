@@ -185,6 +185,20 @@ pub struct Proof {
 }
 
 impl BehaviorReport {
+    fn new(max_steps: u32) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            phase: "behavior_diff",
+            ok: true,
+            max_steps,
+            solver: SolverUse {
+                name: Z3,
+                ..SolverUse::default()
+            },
+            ..Self::default()
+        }
+    }
+
     /// Whether a run found a difference. The answer is the same with and without `z3`.
     pub fn has_difference(&self) -> bool {
         let mut examples = self
@@ -201,19 +215,8 @@ const Z3: &str = "z3";
 
 /// Compares two versions of a program or a package.
 pub fn diff_files(old: &Path, new: &Path, max_steps: u32) -> anyhow::Result<BehaviorReport> {
-    let mut report = BehaviorReport {
-        schema_version: SCHEMA_VERSION,
-        phase: "behavior_diff",
-        ok: true,
-        old: old.display().to_string(),
-        new: new.display().to_string(),
-        max_steps,
-        solver: SolverUse {
-            name: Z3,
-            ..SolverUse::default()
-        },
-        ..BehaviorReport::default()
-    };
+    let mut report = BehaviorReport::new(max_steps);
+    (report.old, report.new) = (old.display().to_string(), new.display().to_string());
     let load = |path: &Path| run_frontend_with_options(path, FrontendOptions::default());
     let (old, new) = (load(old)?, load(new)?);
     for (front, version) in [(&old, "old"), (&new, "new")] {
@@ -227,8 +230,25 @@ pub fn diff_files(old: &Path, new: &Path, max_steps: u32) -> anyhow::Result<Beha
             return Ok(report);
         }
     }
-    compare(&old, &new, &mut report);
+    compare(&old, &new, Prover::find(), &mut report);
     Ok(report)
+}
+
+/// Compares two versions of a program that the caller compiled, for `aic review`. Both have
+/// no errors. The solver runs only when `uses_solver` says so.
+pub(crate) fn diff_programs(
+    old: &FrontendOutput,
+    new: &FrontendOutput,
+    max_steps: u32,
+    uses_solver: bool,
+) -> BehaviorReport {
+    let mut report = BehaviorReport::new(max_steps);
+    let prover = match uses_solver {
+        true => Prover::find(),
+        false => Err("it was not requested".to_string()),
+    };
+    compare(old, new, prover, &mut report);
+    report
 }
 
 /// The functions of the package, with their files. The default bodies of traits are the last
@@ -251,7 +271,12 @@ fn functions(front: &FrontendOutput) -> BTreeMap<ir::SymbolId, (&ir::Function, &
     functions.collect()
 }
 
-fn compare(old: &FrontendOutput, new: &FrontendOutput, report: &mut BehaviorReport) {
+fn compare(
+    old: &FrontendOutput,
+    new: &FrontendOutput,
+    prover: Result<Prover, String>,
+    report: &mut BehaviorReport,
+) {
     let (old_definitions, new_definitions) =
         (Definitions::of_program(old), Definitions::of_program(new));
     let changes = new_definitions.changes_since(&old_definitions);
@@ -260,7 +285,6 @@ fn compare(old: &FrontendOutput, new: &FrontendOutput, report: &mut BehaviorRepo
     let mut entries = Vec::new();
     let mut lines = Lines::default();
     let mut pairs = Vec::new();
-    let prover = Prover::find();
     let (prover, reason) = match prover {
         Ok(prover) => (Some(prover), None),
         Err(reason) => (None, Some(reason)),
