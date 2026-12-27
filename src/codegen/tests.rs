@@ -4767,3 +4767,59 @@ fn total(shapes: Vec[dyn Shape], cells: Vec[Box[Int]]) -> Int {
     let checks = body.matches("@aic_mem_panic_if_empty(").count();
     assert!(checks >= 3, "{checks} checks: {body}");
 }
+
+/// `Option[dyn T]` cost 13 % of the time of a loop on Linux when its items were chosen as a whole
+/// (#646). LLVM 18 kept that choice, and with it a second test for each item. Newer versions
+/// remove it. The number of instructions hardly changes, so `make program-speed` cannot see it.
+#[test]
+fn clang_removes_the_choice_of_an_item_from_each_loop() {
+    let source = r#"
+import std.box;
+import std.string;
+import std.vec;
+
+trait Shape { fn area(self: Self) -> Int; }
+struct Row { name: String, cells: Vec[Int], at: Int }
+enum Kind { Empty, Number(Int), Text(String), Many(Vec[Int]) }
+
+fn shapes(items: Vec[dyn Shape]) -> Int { let mut sum = 0; for it in items { sum += it.area(); }; sum }
+fn boxes(items: Vec[Box[Int]]) -> Int { let mut sum = 0; for it in items { sum += *it; }; sum }
+fn maybe(items: Vec[Option[Box[Int]]]) -> Int {
+    let mut sum = 0;
+    for it in items { sum += match it { Some(one) => *one, None => 1 }; };
+    sum
+}
+fn texts(items: Vec[String]) -> Int { let mut sum = 0; for it in items { sum += len(it); }; sum }
+fn lists(items: Vec[Vec[Int]]) -> Int { let mut sum = 0; for it in items { sum += it.len; }; sum }
+fn rows(items: Vec[Row]) -> Int { let mut sum = 0; for it in items { sum += it.at + it.cells.len; }; sum }
+fn kinds(items: Vec[Kind]) -> Int {
+    let mut sum = 0;
+    for it in items {
+        sum += match it { Empty => 0, Number(n) => n, Text(text) => len(text), Many(list) => list.len };
+    };
+    sum
+}
+fn pairs(items: Vec[(String, Int)]) -> Int { let mut sum = 0; for it in items { sum += it.1; }; sum }
+fn main() -> Int { 0 }
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("loops.ll");
+    fs::write(&file, emit_checked(source)).expect("write the code");
+    let (clang, _) = super::resolve_clang_binary().expect("clang");
+    let mut command = std::process::Command::new(&clang);
+    command.args(["-O2", "-w", "-S", "-emit-llvm", "-o", "-"]);
+    let output = command.arg(&file).output().expect("run clang");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    let optimized = String::from_utf8_lossy(&output.stdout);
+    for name in [
+        "shapes", "boxes", "maybe", "texts", "lists", "rows", "kinds", "pairs",
+    ] {
+        let body = function_body(&optimized, &format!("aic_{name}"));
+        let is_whole = |line: &str| {
+            let choice = line.split_once(" = select i1 ");
+            choice.is_some_and(|(_, choice)| choice.contains(", { ") || choice.contains(", %type."))
+        };
+        assert!(!body.lines().any(is_whole), "{name}: {body}");
+    }
+}

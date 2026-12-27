@@ -69,7 +69,7 @@ This is the state after the first plan and before the steps A, B and C.
 
 Rust with overflow checks needs 1.06 times the cycles of Rust on average. Only `closures` (1.75), `collatz` (1.42) and `updates` (1.28) get slower. `tasks` changes from run to run.
 
-**Linux** (arm64, a virtual machine, clang 18), in processor time: `closures` needs 2.8 times the time of Rust, `files` 1.7 and `groups` 1.3. I did not measure the others again. `shapes` was 12 % slower there after the step for enums, because LLVM 18 made two tests for each item where LLVM 23 makes one. That is corrected: 83 ms, as before.
+**Linux** (arm64, a virtual machine, clang 18), in processor time: `closures` needs 2.8 times the time of Rust, `files` 1.7 and `groups` 1.3. I did not measure the others again. `shapes` was 12 % slower there after the step for enums, because LLVM 18 made two tests for each item where LLVM 23 makes one. That is corrected: 83 ms, as before ([#646]). Only 4 % more instructions came with it, so `make program-speed` cannot find such a loss. A unit test of the code generator looks at the optimized code of loops instead.
 
 **Debug builds** need 1.26 times the cycles of a release build of AICore, as an average of 17 programs. It was 5.4 times. Two are above 1.4: `closures` (2.9) and `enums` (2.0).
 
@@ -198,6 +198,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568
 [#571]: https://github.com/keaz/aicore/issues/571
+[#646]: https://github.com/keaz/aicore/issues/646
 [#649]: https://github.com/keaz/aicore/issues/649
 [#650]: https://github.com/keaz/aicore/issues/650
 [#651]: https://github.com/keaz/aicore/issues/651
