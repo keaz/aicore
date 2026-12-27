@@ -4339,11 +4339,13 @@ impl<'a> Generator<'a> {
         else {
             return false;
         };
+        let outer = self.note_place(expr.span.start, fctx);
         self.enter_measured_call(expr);
         self.enter_proved_call(expr);
         let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
         self.leave_proved_call();
         self.call_measures.pop();
+        fctx.set_place(outer);
         is_emitted
     }
 
@@ -4352,25 +4354,7 @@ impl<'a> Generator<'a> {
         expr: &ir::Expr,
         fctx: &mut FnCtx,
     ) -> bool {
-        if !fctx.tail_return_mode || fctx.async_inner_ret.is_some() || fctx.async_poll_ctx.is_some()
-        {
-            return false;
-        }
-        let ir::ExprKind::Call {
-            callee,
-            args,
-            symbol,
-            ..
-        } = &expr.kind
-        else {
-            return false;
-        };
-        self.enter_measured_call(expr);
-        self.enter_proved_call(expr);
-        let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
-        self.leave_proved_call();
-        self.call_measures.pop();
-        is_emitted
+        fctx.tail_return_mode && self.try_emit_musttail_return(expr, fctx)
     }
 
     pub(super) fn try_emit_musttail_call(
