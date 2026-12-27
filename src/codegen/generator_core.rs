@@ -72,6 +72,7 @@ impl<'a> Generator<'a> {
             callers,
             debug,
             instances: BTreeMap::new(),
+            closures: BTreeMap::new(),
             functions: options.functions,
             exported_names: exported_names(program, resolution, &function_modules_by_symbol),
             diagnostics: Vec::new(),
@@ -8853,6 +8854,13 @@ impl<'a> Generator<'a> {
 
         let closure_name = format!("__aic_closure_{}", self.closure_counter);
         self.closure_counter += 1;
+        let around = &fctx.current_fn_llvm_name;
+        let around = self.closures.get(around).map_or(around, |it| &it.within);
+        let code = ClosureCode {
+            within: around.clone(),
+            node: closure.node,
+        };
+        self.closures.insert(closure_name.clone(), code);
         self.emit_closure_helper(&closure_name, params, &param_tys, &ret, body, &captures);
         let closure = self.build_fn_value_from_symbol(&closure_name, &layout, &env_ptr, fctx)?;
         if !is_counted {

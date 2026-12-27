@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "change_element.aic",
-      "digest": "c6c68dffd0cc23afce31665b7805bfab53f3bdc33f8747fcb9e6c74eedb92392",
+      "digest": "3595f523a31472525c49e94cfbeb48eb80d0738b8dc012dd6270d523d65ee5ae",
       "functions": [
         {
           "key": "main",
@@ -119,21 +119,35 @@
           "reasons": [
             {
               "reason": "library",
-              "name": "fwrite",
+              "name": "abort",
               "witness": {
                 "steps": [
                   {
                     "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "change_element.aic", "line": 16, "column": 5},
-                    "in_loop": false
+                    "site": "assign:items#2",
+                    "at": {"file": "change_element.aic", "line": 13, "column": 13},
+                    "in_loop": true
                   }
                 ]
               }
             },
             {
               "reason": "library",
-              "name": "snprintf",
+              "name": "fputs",
+              "witness": {
+                "steps": [
+                  {
+                    "function": "main",
+                    "site": "assign:items#2",
+                    "at": {"file": "change_element.aic", "line": 13, "column": 13},
+                    "in_loop": true
+                  }
+                ]
+              }
+            },
+            {
+              "reason": "library",
+              "name": "fwrite",
               "witness": {
                 "steps": [
                   {
@@ -186,7 +200,8 @@
                 "free": "sometimes",
                 "reallocate": "sometimes",
                 "release": "sometimes"
-              }
+              },
+              "unknown": ["library"]
             },
             {
               "key": "call:print_int#1",
@@ -206,7 +221,20 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": [
+            {
+              "list": "items",
+              "type": "Vec[Int]",
+              "loop": {"line": 8, "column": 5},
+              "push": {"line": 9, "column": 17},
+              "count": "exact",
+              "bound": "3000",
+              "elements": 3000,
+              "suggestion": "items = vec.reserve(items, 3000);",
+              "reasons": []
+            }
+          ]
         }
       ]
     }

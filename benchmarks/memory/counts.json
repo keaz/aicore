@@ -36,6 +36,25 @@
         {"file": "std/vec.aic", "function": "map_vec", "code": "aic_vec_push_intrinsic(out, mapper(value)),", "counts": {"blocks.count": 200, "blocks.bytes": 6400, "reallocate.count": 1000, "reallocate.bytes": 396800, "check_unique.count": 20800}}
       ]
     },
+    "benchmarks/memory/counts/closures.aic": {
+      "source": "f2836be36f6666ceb2f60e5853abec1fc2430b602cab86a005362687c0a8ae02",
+      "output": "503472\n",
+      "counts": {
+        "blocks.count": 4,
+        "blocks.bytes": 29,
+        "copy.count": 2,
+        "copy.bytes": 8,
+        "release.local": 4,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "closures.aic", "function": "closure", "code": "));", "counts": {"release.local": 2}},
+        {"file": "closures.aic", "function": "closure", "code": "f\"abc{n}\".len());", "counts": {"blocks.count": 1, "blocks.bytes": 8, "copy.count": 1, "copy.bytes": 4}},
+        {"file": "closures.aic", "function": "closure", "code": "n}\".len());", "counts": {"blocks.count": 1, "blocks.bytes": 5, "copy.count": 1, "copy.bytes": 4}},
+        {"file": "closures.aic", "function": "main", "code": "print_int(total + both(100, nested(10), nested(20)));", "counts": {"release.local": 2}},
+        {"file": "closures.aic", "function": "nested", "code": "|n| {", "counts": {"blocks.count": 2, "blocks.bytes": 16}}
+      ]
+    },
     "benchmarks/memory/counts/json.aic": {
       "source": "afba66b57e1f873c5e483fec82bd6813b368894db290a26c26de01623cc166c8",
       "output": "129400\n",

@@ -1,0 +1,9 @@
+ownership_diff_closures_v2.aic:17: examples.e7.ownership_diff_closures::main::closure#1: worse
+  more: copy, allocate: name:string#1 ownership_diff_closures_v2.aic:17:33
+  more: copy, allocate: operator:mod#1 ownership_diff_closures_v2.aic:17:39
+  more: release: scope_end#1 ownership_diff_closures_v2.aic:17:52
+ownership_diff_closures_v2.aic:17: examples.e7.ownership_diff_closures::main::closure#2: better
+  gone: copy, allocate, which was at name:string#1 ownership_diff_closures_v1.aic:19:48
+  gone: copy, allocate, which was at operator:mod#1 ownership_diff_closures_v1.aic:19:54
+  gone: release, which was at scope_end#1 ownership_diff_closures_v1.aic:19:67
+ownership: 1 worse, 1 better, 2 equal

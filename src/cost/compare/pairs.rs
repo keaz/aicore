@@ -175,13 +175,10 @@ impl<'r> Pairs<'r> {
         });
     }
 
-    /// The number of a closure changes when another one comes before it.
+    /// A closure is the one with the same number in the same function. The numbers change
+    /// when a function has more closures than before, or fewer. Then those with the same
+    /// places come first.
     fn pair_closures(&mut self, before: Vec<Entry<'r>>, after: Vec<Entry<'r>>) {
-        let mut old: BTreeMap<&str, Vec<&Function>> = BTreeMap::new();
-        for (_, closure) in before {
-            let around = closure_of(&closure.key).unwrap_or_default();
-            old.entry(around).or_default().push(closure);
-        }
         let mut around: BTreeMap<&str, (&str, Match)> = BTreeMap::new();
         for pair in self.pairs.iter().filter(|pair| !pair.is_guess) {
             let names = (
@@ -190,25 +187,55 @@ impl<'r> Pairs<'r> {
             );
             around.insert(names.0, (names.1, pair.by));
         }
-        let mut new = after;
-        for is_equal in [true, false] {
-            new.retain(|(_, closure)| {
-                let of = closure_of(&closure.key).unwrap_or_default();
-                let (of, by) = *around.get(of).unwrap_or(&(of, Match::Key));
-                let old = old.entry(of).or_default();
-                let known = old
-                    .iter()
-                    .position(|it| !is_equal || shape(it) == shape(closure));
-                let known = known.map(|at| old.remove(at));
-                if let Some(known) = known {
-                    self.add(known, closure, by);
-                }
-                known.is_none()
-            });
+        // By the function around them as it was called before, and the types.
+        let mut groups: BTreeMap<(&str, &str), Closures> = BTreeMap::new();
+        for (_, closure) in before {
+            let group = groups.entry(function_and_types(&closure.key)).or_default();
+            group.before.push(closure);
         }
-        self.removed.extend(old.into_values().flatten());
-        self.added.extend(new.into_iter().map(|it| it.1));
+        for (_, closure) in after {
+            let (of, types) = function_and_types(&closure.key);
+            let (of, by) = *around.get(of).unwrap_or(&(of, Match::Key));
+            let group = groups.entry((of, types)).or_default();
+            group.after.push((closure, by));
+        }
+        for Closures { mut before, after } in groups.into_values() {
+            if before.len() == after.len() {
+                for (old, (new, by)) in before.into_iter().zip(after) {
+                    self.add(old, new, by);
+                }
+                continue;
+            }
+            let mut after = after;
+            for is_equal in [true, false] {
+                after.retain(|(closure, by)| {
+                    let known = before
+                        .iter()
+                        .position(|it| !is_equal || shape(it) == shape(closure));
+                    let known = known.map(|at| before.remove(at));
+                    if let Some(known) = known {
+                        self.add(known, closure, *by);
+                    }
+                    known.is_none()
+                });
+            }
+            self.removed.extend(before);
+            self.added.extend(after.into_iter().map(|it| it.0));
+        }
     }
+}
+
+/// The closures of one function, or of one instance of it.
+#[derive(Default)]
+struct Closures<'r> {
+    before: Vec<&'r Function>,
+    after: Vec<(&'r Function, Match)>,
+}
+
+/// `list::first` and `[Int]` for `list::first::closure#1[Int]`.
+fn function_and_types(closure: &str) -> (&str, &str) {
+    let types = &closure[without_types(closure).len()..];
+    (closure_of(closure).unwrap_or_default(), types)
 }
 
 /// The names that only one entry has, with its index.

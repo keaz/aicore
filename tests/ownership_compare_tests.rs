@@ -554,9 +554,14 @@ fn reports_that_do_not_fit_are_an_error_and_never_clean() {
                     .remove("sites");
             }),
         ),
+        // In a report of version 1, two closures could be one function.
         (
             "version_not_supported",
-            set("version", "schema_version", "2.0"),
+            set("old", "schema_version", "1.1"),
+        ),
+        (
+            "version_not_supported",
+            set("version", "schema_version", "3.0"),
         ),
         (
             "failed_check",
@@ -608,13 +613,125 @@ fn reports_that_do_not_fit_are_an_error_and_never_clean() {
     // More fields, a newer second number and another compiler are fine.
     let newer = edited("newer", &|report| {
         report["compiler_version"] = json!("9.9.9");
-        report["schema_version"] = json!("1.7");
+        report["schema_version"] = json!("2.7");
         report["programs"][0]["functions"][0]["color"] = json!("red");
     });
     let (result, exit) = reports.compare(&good, &newer);
     assert_eq!((&result["ok"], exit), (&json!(true), Some(0)));
     assert_eq!(result["same_source"], true);
     assert_eq!(result["after"]["compiler_version"], "9.9.9");
+}
+
+/// `f` runs 1,000 times and `g` once, with `between` between the two closures.
+fn two_closures(between: &str, f: &str, g: &str) -> String {
+    format!(
+        "import std.io;\nimport std.string;\n\n\
+         fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n    \
+         let f = |x: Int| -> Int {{ {f} }};{between}let g = |x: Int| -> Int {{ {g} }};\n    \
+         let mut n = 0;\n    for _ in 0..1000 {{ n += f(1); }}\n    \
+         print_int(n + g(1));\n    0\n}}\n"
+    )
+}
+
+#[test]
+fn two_closures_on_one_line_are_two_functions() {
+    let (cheap, costly) = ("x + 3", "f\"abc{x}\".len()");
+    let layouts = [" ", "\n    ", "\n\n    // the other one\n    "];
+    for between in layouts {
+        let before = two_closures(between, cheap, costly);
+        let after = two_closures(between, costly, cheap);
+        let reports = Reports::new();
+        let (result, code) = reports.compare_programs(&before, &after);
+        assert_eq!(summary(&result), [1, 0, 1, 0, 0, 1, 0], "{result:#}");
+        let worse = entry(&result, "main::closure#1");
+        assert_eq!((&worse["verdict"], code), (&json!("worse"), Some(1)));
+        assert_eq!(worse["match"], "key");
+        assert_eq!(entry(&result, "main::closure#2")["verdict"], "better");
+        let args = ["diff", "--ownership", "--fail-on-regression"];
+        let files = ["--before", "before.json", "--after", "after.json"];
+        let out = aic(reports.folder.path(), &[&args[..], &files].concat());
+        assert_eq!(out.status.code(), Some(1));
+        let shown = text(&out.stdout);
+        let first = "main.aic:5: main::closure#1: worse\n  more: copy, allocate: ";
+        assert!(shown.starts_with(first), "{shown}");
+        assert!(shown.ends_with("ownership: 1 worse, 1 better, 1 equal\n"));
+
+        // Another layout of the same program is no change.
+        for other in layouts {
+            let other = two_closures(other, cheap, costly);
+            let (result, code) = compare(&before, &other);
+            assert_eq!(summary(&result), [0, 0, 0, 0, 0, 3, 0], "{result:#}");
+            assert_eq!((&result["functions"], code), (&json!([]), Some(0)));
+        }
+    }
+}
+
+#[test]
+fn a_closure_in_another_one_and_in_an_instance_is_found() {
+    let program = |inner: &str| {
+        format!(
+            "import std.string;\n\nfn twice[T](value: T) -> Int {{\n    \
+             let outer = |x: Int| -> Int {{ let inner = |y: Int| -> Int {{ {inner} }}; inner(x) + 1 }};\n    \
+             let _ = value;\n    outer(2)\n}}\n\n\
+             fn main() -> Int {{ twice(1) + twice(\"a\") }}\n"
+        )
+    };
+    let (result, code) = compare(&program("y"), &program("f\"{y}\".len()"));
+    assert_eq!(code, Some(1));
+    for types in ["Int", "String"] {
+        let inner = entry(&result, &format!("twice::closure#2[{types}]"));
+        assert_eq!(inner["begins_in"], inner["key"], "{result:#}");
+        let outer = entry(&result, &format!("twice::closure#1[{types}]"));
+        assert_eq!(outer["begins_in"], inner["key"], "{result:#}");
+    }
+}
+
+#[test]
+fn methods_with_equal_names_do_not_hide_each_other() {
+    let program = |body: &str| {
+        format!(
+            "import std.string;\n\nstruct Item {{ size: Int }}\n\
+             trait Left[T] {{ fn width(self: T) -> Int; }}\n\
+             trait Right[T] {{ fn width(self: T) -> Int; }}\n\
+             impl Left[Item] {{ fn width(self: Item) -> Int {{ self.size }} }}\n\
+             impl Right[Item] {{ fn width(self: Item) -> Int {{ {body} }} }}\n\n\
+             fn main() -> Int {{ 0 }}\n"
+        )
+    };
+    let (result, code) = compare(&program("self.size"), &program("f\"{self.size}\".len()"));
+    assert_eq!(summary(&result), [1, 0, 0, 0, 0, 2, 0], "{result:#}");
+    let worse = entry(&result, "Right[Item]::width");
+    assert_eq!((&worse["verdict"], code), (&json!("worse"), Some(1)));
+}
+
+#[test]
+fn two_programs_can_each_have_a_main_without_a_module() {
+    let reports = Reports::new();
+    let folder = reports.folder.path();
+    let package = |name: &str, body: &str| {
+        let folder = folder.join(name);
+        fs::create_dir_all(folder.join("src")).expect("make the folder");
+        let write = |file: &str, text: &str| {
+            fs::write(folder.join(file), text).expect("write the file");
+        };
+        write(
+            "aic.toml",
+            "[package]\nname = \"two\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+        );
+        write("src/main.aic", "fn main() -> Int { 0 }\n");
+        write(
+            "src/tool.aic",
+            &format!("import std.string;\n\nfn main() -> Int {{ {body} }}\n"),
+        );
+        let out = aic(&folder, &["check", ".", FULL, "--json"]);
+        reports.save(&format!("{name}.json"), &text(&out.stdout))
+    };
+    let before = package("before", "0");
+    let after = package("after", "f\"{1}\".len() - 1");
+    let (result, code) = reports.compare(&before, &after);
+    assert_eq!(summary(&result), [1, 0, 0, 0, 0, 1, 0], "{result:#}");
+    let worse = entry(&result, "main");
+    assert_eq!((&worse["file"], code), (&json!("src/tool.aic"), Some(1)));
 }
 
 #[test]

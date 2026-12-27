@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "pass_string.aic",
-      "digest": "235051ce840b301d25fa633261ae8dd674183784740b233ae79bfced4a28beb5",
+      "digest": "08d1d54f42ec2ebeab2596cc4ecc0d82c5f6ed94ff424aba8b656ac29e7a9f62",
       "functions": [
         {
           "key": "main",
@@ -90,20 +90,6 @@
                   }
                 ]
               }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "pass_string.aic", "line": 18, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
             }
           ],
           "sites": [
@@ -159,7 +145,8 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "small",
@@ -172,7 +159,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         }
       ]
     }

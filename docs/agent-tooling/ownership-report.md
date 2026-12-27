@@ -76,6 +76,16 @@ A hint comes from the owners alone, so check what else the expression does befor
 
 `key` of a site is the longest expression or statement that starts at the place, with a number: `call:vec.push#1`, `for#1`, or `operator:gt#1` for `names.len() > 10`. It does not have the line, so it stays equal when lines move. The number counts the equal places of the function in the order of the source.
 
+`key` of a function is its module and its name, and it does not have the line either. No two functions of a program have the same key:
+
+| Key | Function |
+|---|---|
+| `shop::sum`, `shop::Order::total` | A function, and a method of `impl Order`. |
+| `shop::first[Int]` | The instance of a generic function for these types. |
+| `shop::Show[Order]::text`, `shop::Stack[Int]::total` | A method of `impl Show[Order]`, and of `impl Stack[Int]`. Two traits, or two blocks for a type, can have methods with the same name. |
+| `shop::sum::closure#1` | The first closure in `sum`. The number goes by the order in the source, also for two closures on one line and for a closure in another one. |
+| `shop::first::closure#1[Int]` | The same for the closure of an instance. |
+
 `functions` also has the invariants, with keys such as `shop::Order::invariant`: a program checks the invariant of a struct each time when it makes or changes a value of the struct. An invariant that the compiler proves has no code, so it is not there. A constant is not in the list either: a function that uses the constant has the costs of its value.
 
 A name that the program does not have gives `ok: false` and `error` with `code: "function_not_found"`. `details` then has the closest name, if one is similar.
@@ -173,6 +183,7 @@ A tool that compares reports itself can only do it when these fields are equal i
 `aic contract --json` names the schema for the surface `cli.check --report-ownership --json`. It is [`ownership-report.schema.json`](schemas/ownership-report.schema.json).
 
 - `schema_version` is `<first>.<second>`. A new field, a new hint or a new reason raises the second number. A reader ignores fields that it does not know, and takes a new reason as "unknown". A change that breaks a reader raises the first number, and a reader has to refuse a number that it does not know.
+- Version `2.0` changed the keys of closures and methods. A report of version `1` can have one entry for two closures on one line, or for two methods with one name, so `aic diff --ownership` refuses it. Make both reports again.
 - `model_version` is the version of the cost model. With another one, the same source can have other answers.
 
 ## Limits
@@ -180,5 +191,5 @@ A tool that compares reports itself can only do it when these fields are equal i
 - `profile` is `program` for an executable. `--profile library` is for `aic build --artifact lib`: C code can call each public function, so they own their parameters.
 - `target` is always `native`. On `wasm32` the host has the memory functions, and nobody knows what they do.
 - The report has the functions of the package in the folder, and not those of its dependencies. Ask for these with `--function`.
-- A file that `main` does not import is a program of its own in `programs`. A function that several of them have is only in the first one.
+- A file that `main` does not import is a program of its own in `programs`. A function that several of them have is only in the first one. Two such files can each have a `main` without a module: `file` and `input` say which one an entry is about.
 - `--report-ownership` needs the code of the whole program, so it takes longer than a check.

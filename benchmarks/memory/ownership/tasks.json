@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "tasks.aic",
-      "digest": "da6f80f9a92b81f66df8e8ce21e36d8658f7aff7121439caa512b10acfe3d734",
+      "digest": "3d6f8acae61a816d0d0bea7fbf243d5376e776c5f2d4e3df145cae59344da8d7",
       "functions": [
         {
           "key": "main",
@@ -87,7 +87,7 @@
                 {
                   "function": "std.concurrent::try_arc_new[Vec[String]]",
                   "site": "call:aic_conc_arc_new_value_intrinsic#1",
-                  "at": {"file": "std/concurrent.aic", "line": 2574, "column": 11},
+                  "at": {"file": "std/concurrent.aic", "line": 1725, "column": 11},
                   "in_loop": false
                 }
               ]
@@ -172,7 +172,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -192,7 +192,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -212,7 +212,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -232,7 +232,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -252,7 +252,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -272,7 +272,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -306,7 +306,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -326,7 +326,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -346,21 +346,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 2110, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "tasks.aic", "line": 48, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -639,7 +625,8 @@
               "site": "closure#1",
               "hints": ["only_read", "build_new"]
             }
-          ]
+          ],
+          "lists": []
         },
         {
           "key": "main::closure#1",
@@ -700,7 +687,7 @@
                 {
                   "function": "std.concurrent::arc_get[Vec[String]]",
                   "site": "call:aic_conc_arc_get_value_intrinsic#1",
-                  "at": {"file": "std/concurrent.aic", "line": 2652, "column": 5},
+                  "at": {"file": "std/concurrent.aic", "line": 1787, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -765,7 +752,8 @@
               "operations": {"allocate": "sometimes", "bookkeeping": "sometimes", "free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "numbers",
@@ -884,7 +872,20 @@
               }
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": [
+            {
+              "list": "made",
+              "type": "Vec[Int]",
+              "loop": {"line": 10, "column": 5},
+              "push": {"line": 11, "column": 16},
+              "count": "exact",
+              "bound": "count",
+              "elements": null,
+              "suggestion": "made = made.reserve(count);",
+              "reasons": []
+            }
+          ]
         }
       ]
     }

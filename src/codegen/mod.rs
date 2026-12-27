@@ -2359,6 +2359,18 @@ pub struct CodegenOutput {
     /// The functions of the program with code, by their name in `llvm_ir`. For an
     /// `async fn`, this is the code that runs the body.
     pub instances: BTreeMap<String, Instance>,
+    /// The code of each closure, by its name in `llvm_ir`.
+    pub closures: BTreeMap<String, ClosureCode>,
+}
+
+/// The closure that code was made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureCode {
+    /// The function around it, by its name in `llvm_ir`. For a closure in a closure, this
+    /// is the function around both.
+    pub within: String,
+    /// The expression. One function can have it more than once in its code.
+    pub node: ir::NodeId,
 }
 
 /// The function that code was made for.
@@ -2692,9 +2704,11 @@ fn emit_llvm_with(
     }
     telemetry::emit_phase("codegen", "llvm_emit", "ok", started.elapsed(), attrs);
     let instances = std::mem::take(&mut gen.instances);
+    let closures = std::mem::take(&mut gen.closures);
     Ok(CodegenOutput {
         llvm_ir: gen.finish(),
         instances,
+        closures,
     })
 }
 
@@ -4696,6 +4710,7 @@ struct Generator<'a> {
     callers: Callers,
     debug: Option<debug_info::DebugInfo>,
     instances: BTreeMap<String, Instance>,
+    closures: BTreeMap<String, ClosureCode>,
     functions: FunctionSet,
     diagnostics: Vec<Diagnostic>,
     out: Vec<String>,

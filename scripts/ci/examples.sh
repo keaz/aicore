@@ -733,6 +733,7 @@ case "$MODE" in
     expect_share_report "examples/core/hidden_copies.aic"
     expect_ownership_report "examples/core/ownership_report.aic"
     expect_ownership_diff "examples/e7/ownership_diff"
+    expect_ownership_diff "examples/e7/ownership_diff_closures"
     expect_behavior_diff "examples/e7/behavior_diff"
     expect_review "examples/e7/review"
     expect_review "examples/e7/bug_fix" --bug-fix

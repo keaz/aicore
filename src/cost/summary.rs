@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use crate::codegen::Instance;
+use crate::codegen::{ClosureCode, Instance};
 use crate::ir::SymbolId;
 
 use super::events::{Event, Origin, Trace};
@@ -94,6 +94,8 @@ pub struct Summaries {
     ways: BTreeMap<Fact, Vec<Option<Next>>>,
     /// The function of the program for each symbol that has one.
     instances: BTreeMap<String, Instance>,
+    /// The closure of the program for each symbol that has one.
+    closures: BTreeMap<String, ClosureCode>,
 }
 
 impl Summaries {
@@ -117,6 +119,7 @@ impl Summaries {
             own_events,
             ways: BTreeMap::new(),
             instances: BTreeMap::new(),
+            closures: BTreeMap::new(),
         };
         summaries.find_ways();
         summaries
@@ -125,6 +128,16 @@ impl Summaries {
     /// Adds the function of the program for each symbol, see [`Summaries::code_of`].
     pub fn with_instances(self, instances: BTreeMap<String, Instance>) -> Self {
         Self { instances, ..self }
+    }
+
+    /// Adds the closure of the program for each symbol, see [`Summaries::closures`].
+    pub fn with_closures(self, closures: BTreeMap<String, ClosureCode>) -> Self {
+        Self { closures, ..self }
+    }
+
+    /// The closures of the program, by the symbols of their code.
+    pub fn closures(&self) -> &BTreeMap<String, ClosureCode> {
+        &self.closures
     }
 
     pub fn trace(&self) -> &Trace {

@@ -801,6 +801,14 @@
   "examples/e7/lsp_project/src/main.aic": {
     "e7.lsp.math::add": {"overflow": "of 1"}
   },
+  "examples/e7/ownership_diff_closures_v1.aic": {
+    "examples.e7.ownership_diff_closures::main": {"division": "1 2 of 2", "overflow": "1 of 1"},
+    "examples.e7.ownership_diff_closures::weigh": {"division": "1 of 1", "overflow": "of 1"}
+  },
+  "examples/e7/ownership_diff_closures_v2.aic": {
+    "examples.e7.ownership_diff_closures::main": {"division": "1 2 of 2", "overflow": "1 of 1"},
+    "examples.e7.ownership_diff_closures::weigh": {"division": "1 of 1", "overflow": "of 1"}
+  },
   "examples/e7/ownership_diff_v1.aic": {
     "examples.e7.ownership_diff::audit": {"overflow": "of 1"},
     "examples.e7.ownership_diff::letters": {"overflow": "2 of 2"},

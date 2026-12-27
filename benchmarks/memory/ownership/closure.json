@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "closure.aic",
-      "digest": "02bee88f3da6e4b7ff9fa460fc7e781cbc421eeef28b920f78f3c5a3d0440b8f",
+      "digest": "d05a35d9b068bd0274daa46b7e01121b86d979bc79b49b3bfe690eb4a812cb75",
       "functions": [
         {
           "key": "main",
@@ -90,20 +90,6 @@
                   }
                 ]
               }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "closure.aic", "line": 17, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
             }
           ],
           "sites": [
@@ -159,7 +145,8 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "work",
@@ -193,7 +180,8 @@
               "reaches": []
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "work::closure#1",
@@ -205,7 +193,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         }
       ]
     }

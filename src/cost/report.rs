@@ -41,7 +41,7 @@ pub use text::render;
 
 /// The version of the form of the report. The first number changes when a reader of the
 /// old form cannot read the new one.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "2.0";
 
 /// The version of the cost model. Another one can give another answer for the same
 /// program.
@@ -364,18 +364,23 @@ fn missing(name: &str, programs: &[ProgramCosts]) -> Option<QueryError> {
 /// functions in common.
 fn without_repeated(mut programs: Vec<ProgramCosts>) -> Vec<ProgramCosts> {
     let is_unused = FunctionCosts::has_no_instance;
-    let mut used: BTreeSet<(String, String)> = BTreeSet::new();
+    // Two files without a module can each have a `main`.
+    let name_of = |package: &String, it: &FunctionCosts| {
+        (package.clone(), it.file.clone(), it.function.clone())
+    };
+    let mut used = BTreeSet::new();
     for program in &programs {
         let functions = program.functions.iter().filter(|it| !is_unused(it));
-        used.extend(functions.map(|it| (program.package.clone(), it.function.clone())));
+        used.extend(functions.map(|it| name_of(&program.package, it)));
     }
-    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for program in &mut programs {
         let package = program.package.clone();
         program.functions.retain(|function| {
-            let name = (package.clone(), function.function.clone());
-            let is_known_elsewhere = is_unused(function) && used.contains(&name);
-            !is_known_elsewhere && seen.insert((package.clone(), function.key.clone()))
+            let is_known_elsewhere =
+                is_unused(function) && used.contains(&name_of(&package, function));
+            let key = (package.clone(), function.file.clone(), function.key.clone());
+            !is_known_elsewhere && seen.insert(key)
         });
     }
     programs

@@ -378,7 +378,7 @@ A change can make a program worse and update its report in the same commit. So C
 
 `make ownership-update` writes nothing when a program does not compile, and it refuses to run in CI. The reports belong to the source of one commit, and nothing is kept outside of the repository: there is no cache with a key that can be wrong. When a change is reverted, its reports are reverted with it.
 
-After a change of `model_version`, all programs are `not compared`. Then review the change of the cost model, and write all reports again.
+After a change of `model_version`, or of the first number in `schema_version`, all programs are `not compared`. Then review the change of the cost model or of the form, and write all reports again.
 
 **Going back.** To turn the gate off, remove the variable, and it only warns again. Nothing else depends on it.
 

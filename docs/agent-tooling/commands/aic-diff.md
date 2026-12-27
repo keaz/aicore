@@ -236,7 +236,7 @@ The comparison goes by the `key` of a function. The folder, the lines, the layou
 | `renamed` | The function has another name, but the same costs at its places as one function that is gone, in the same module. |
 | `maybe_renamed` | Several functions fit, or only the parameters are equal and the costs are not. A person has to look, so the verdict is never `worse`. The new costs count for the functions that call it, and those are `worse`. |
 
-A function with another name has the old one in `before_key`. A closure belongs to the function around it. When another closure comes before it, its number is another one, and that is no change. An instance with other types is another function: `first[Int]` is removed, and `first[String]` is added.
+A function with another name has the old one in `before_key`. A closure belongs to the function around it. When the function has as many closures as before, each one is compared with the one that has its number. So a closure that gets the body of another one is `worse` when that body costs more. When the function has more closures or fewer, those with the same costs belong together first, and a new number alone is no change. An instance with other types is another function: `first[Int]` is removed, and `first[String]` is added.
 
 ### Read the answer
 
@@ -306,7 +306,7 @@ With `ok: false` nothing was compared. `error.code` says why, and `summary` and 
 |---|---|
 | `unreadable`, `not_a_report` | Make the report again. The second one is also for a file that has only a part of a report. |
 | `failed_check` | The program had errors, so its report has no answers. `diagnostics` in the report has them. |
-| `version_not_supported` | The report has another first number in `schema_version`. |
+| `version_not_supported` | The report has another first number in `schema_version`. Make it again with this compiler. |
 | `model_differs` | The two compilers count the costs in different ways. Make both reports with the same compiler. |
 | `target_differs`, `profile_differs`, `form_differs`, `function_differs` | Use the same options for both reports. |
 | `scope_differs` | The reports have no function in common, so they are about different programs. |
@@ -319,7 +319,7 @@ With `ok: false` nothing was compared. `error.code` says why, and `summary` and 
 - When the last use of a generic function is gone, nobody knows its costs any more: `answer_lost` with the reason `no_instance`.
 - The short form has no places, no ways and no `begins_in`. It finds a new operation and a new number of second owners, but not one more place with the same operation.
 
-[`examples/e7/ownership_diff_v1.aic`](../../../examples/e7/ownership_diff_v1.aic) and [`ownership_diff_v2.aic`](../../../examples/e7/ownership_diff_v2.aic) are two versions of a program with the same result, and [`ownership_diff.txt`](../../../examples/e7/ownership_diff.txt) is the comparison.
+[`examples/e7/ownership_diff_v1.aic`](../../../examples/e7/ownership_diff_v1.aic) and [`ownership_diff_v2.aic`](../../../examples/e7/ownership_diff_v2.aic) are two versions of a program with the same result, and [`ownership_diff.txt`](../../../examples/e7/ownership_diff.txt) is the comparison. In [`ownership_diff_closures_v1.aic`](../../../examples/e7/ownership_diff_closures_v1.aic) and [`ownership_diff_closures_v2.aic`](../../../examples/e7/ownership_diff_closures_v2.aic), two closures on one line change their bodies, and [`ownership_diff_closures.txt`](../../../examples/e7/ownership_diff_closures.txt) names the one that costs more.
 
 ## Compare the results of functions
 

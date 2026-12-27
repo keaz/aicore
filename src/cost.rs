@@ -111,6 +111,7 @@ pub fn analyze_with_sources(
     let CodegenOutput {
         llvm_ir: text,
         instances,
+        closures,
     } = emit_llvm_of_sources(&lowered, resolution, &front.file, options, sources)?;
     let module = Module::read(&text);
     // Without `main`, other code calls the functions of the package. C code in an
@@ -121,5 +122,6 @@ pub fn analyze_with_sources(
     let of_host = settings.is_wasm.then(|| runtime().of_host());
     let runtime = of_host.as_ref().unwrap_or_else(|| runtime());
     let trace = Trace::read(&module, &text, runtime, Subject::Costs, is_whole);
-    Ok(Summaries::new(trace).with_instances(instances))
+    let summaries = Summaries::new(trace).with_instances(instances);
+    Ok(summaries.with_closures(closures))
 }

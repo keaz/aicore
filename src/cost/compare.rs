@@ -203,13 +203,14 @@ fn compare_functions(before: &Saved, after: &Saved) -> Result<(Summary, Vec<Entr
     let is_other = |(pair, changes): &(Pair, Vec<Change>)| {
         pair.is_guess && verdict_of(changes) != Verdict::Worse
     };
-    let others: BTreeSet<&str> = found
+    let others: Vec<&Function> = found
         .iter()
         .filter(|it| is_other(it))
-        .map(|(pair, _)| pair.after.key.as_str())
+        .map(|(pair, _)| pair.after)
         .collect();
     if !others.is_empty() {
-        let is_kept = |pair: &Pair| !others.contains(pair.after.key.as_str());
+        // Functions of two programs can have the same key.
+        let is_kept = |pair: &Pair| !others.iter().any(|it| std::ptr::eq(*it, pair.after));
         let (kept, others): (Vec<_>, Vec<_>) = pairs.pairs.into_iter().partition(is_kept);
         pairs.pairs = kept;
         pairs.removed.extend(others.iter().map(|pair| pair.before));
@@ -279,10 +280,16 @@ fn compare_pairs<'r>(pairs: &Pairs<'r>) -> Vec<(Pair<'r>, Vec<Change>)> {
     // that is worse makes its callers worse.
     let (guesses, sure): (Vec<&Pair>, Vec<&Pair>) = pairs.pairs.iter().partition(|it| it.is_guess);
     let with_key = |function: &'r Function| (function.key.as_str(), function);
+    // Two programs can each have a `main`. A call does not say which one it means, so
+    // it counts as a call of a function that both versions have.
+    let known_before: BTreeSet<&str> = sure.iter().map(|it| it.before.key.as_str()).collect();
+    let known_after: BTreeSet<&str> = sure.iter().map(|it| it.after.key.as_str()).collect();
     let removed = pairs.removed.iter().copied();
     let removed = removed.chain(guesses.iter().map(|pair| pair.before));
+    let removed = removed.filter(|it| !known_before.contains(it.key.as_str()));
     let added = pairs.added.iter().copied();
     let added = added.chain(guesses.iter().map(|pair| pair.after));
+    let added = added.filter(|it| !known_after.contains(it.key.as_str()));
     let keys = sure.iter();
     let keys = keys.map(|pair| (pair.before.key.as_str(), pair.after.key.as_str()));
     let before = Version {

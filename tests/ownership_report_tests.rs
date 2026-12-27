@@ -506,6 +506,69 @@ fn a_check_without_the_report_stays_as_it_was() {
     assert_eq!(shares["shares"].as_array().map(Vec::len), Some(3));
 }
 
+#[test]
+fn no_two_functions_have_the_same_key() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = r#"module keys;
+import std.string;
+import std.vec;
+trait Show[T] { fn text(self: T) -> String; fn twice(self: T) -> Int { let n = |x: Int| -> Int { x * 2 }; n(self.text().len()) } }
+impl Show[Vec[Int]] { fn text(self: Vec[Int]) -> String { "a" } }
+impl Show[Vec[String]] { fn text(self: Vec[String]) -> String { "b" } }
+struct Stack[T] { items: Vec[T] }
+impl[T] Stack[T] { fn size(self) -> Int { self.items.len() } }
+impl Stack[Int] { fn total(self) -> Int { self.items.len() + 1 } }
+impl Stack[String] { fn total(self) -> Int { self.items.len() + 2 } }
+fn both[T](value: T) -> Int { let a = |x: Int| -> Int { let b = |y: Int| -> Int { y }; b(x) }; let c = |x: Int| -> Int { x }; let _ = value; a(1) + c(2) }
+fn main() -> Int {
+    let numbers: Vec[Int] = [1];
+    let texts: Vec[String] = ["a"];
+    let sizes = Stack { items: numbers }.size() + Stack { items: numbers }.total() + Stack { items: texts }.total();
+    numbers.twice() + texts.twice() + sizes + both(1) + both("a")
+}
+"#;
+    write(folder.path(), "keys.aic", source);
+    let (first, code) = report(folder.path(), &["keys.aic", "--report-ownership=full"]);
+    assert_eq!(code, Some(0), "{first:#}");
+    let expected = [
+        "Show::twice::closure#1[Vec[Int]]",
+        "Show::twice::closure#1[Vec[String]]",
+        "Show::twice[Vec[Int]]",
+        "Show::twice[Vec[String]]",
+        "Show[Vec[Int]]::text",
+        "Show[Vec[Int]]::twice",
+        "Show[Vec[String]]::text",
+        "Show[Vec[String]]::twice",
+        "Stack::size[Int]",
+        "Stack[Int]::total",
+        "Stack[String]::total",
+        "both::closure#1[Int]",
+        "both::closure#1[String]",
+        "both::closure#2[Int]",
+        "both::closure#2[String]",
+        "both::closure#3[Int]",
+        "both::closure#3[String]",
+        "both[Int]",
+        "both[String]",
+        "main",
+    ];
+    assert_eq!(keys(&first), expected.map(|key| format!("keys::{key}")));
+
+    // Line breaks change no key.
+    let lines = source
+        .replace("; ", ";\n    ")
+        .replace("{ let", "{\n    let");
+    write(folder.path(), "keys.aic", &lines);
+    let (second, _) = report(folder.path(), &["keys.aic", "--report-ownership=full"]);
+    assert_eq!(keys(&second), keys(&first));
+
+    // A name gives all functions that have it, and a key one of them.
+    for (name, count) in [("Stack::total", 2), ("keys::Stack[Int]::total", 1)] {
+        let args = ["keys.aic", "--report-ownership", "--function", name];
+        assert_eq!(keys(&report(folder.path(), &args).0).len(), count, "{name}");
+    }
+}
+
 /// A loop that fills a list, and what the report says about it.
 struct Filled {
     name: &'static str,

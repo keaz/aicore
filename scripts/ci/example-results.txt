@@ -390,6 +390,10 @@ examples/e7/bug_fix/candidate/tests/eval_tests.aic fmt
 examples/e7/cli_smoke.aic prints 42
 examples/e7/context_query check
 examples/e7/lsp_project check
+examples/e7/ownership_diff_closures_v1.aic fmt
+examples/e7/ownership_diff_closures_v1.aic prints 4004
+examples/e7/ownership_diff_closures_v2.aic fmt
+examples/e7/ownership_diff_closures_v2.aic prints 4004
 examples/e7/ownership_diff_v1.aic fmt
 examples/e7/ownership_diff_v1.aic prints tea: 3 sold, 7 letters
 examples/e7/ownership_diff_v2.aic fmt

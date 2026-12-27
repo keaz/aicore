@@ -1321,7 +1321,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
   ownership: 2 functions, and all of their code is known
   ```
 
-- `--json`: one object with `schema_version`, `ok`, `complete`, `compiler_version`, `model_version`, `target`, `profile`, `form`, `function`, `diagnostics`, `error` and `programs`. Each program has `package`, `input`, `digest` and `functions`, sorted by `key`. The paths are from the folder of the check, and nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
+- `--json`: one object with `schema_version`, `ok`, `complete`, `compiler_version`, `model_version`, `target`, `profile`, `form`, `function`, `diagnostics`, `error` and `programs`. Each program has `package`, `input`, `digest` and `functions`, sorted by `key`. No two functions of a program have the same [key](agent-tooling/ownership-report.md#one-function), and the layout of the source does not change it. The paths are from the folder of the check, and nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
 - The exit code is `1` when the program has errors (`programs` is `null`) or when nothing has the name of `--function` (`error.code` is `function_not_found`).
 - With `--report-shares`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 

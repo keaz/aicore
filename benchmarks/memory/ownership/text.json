@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "text.aic",
-      "digest": "530cf8ef4060fc1c0851a3a45033db7087aef79ab50019fbf6685355d7315629",
+      "digest": "a1221acb751259bcbef96d33af7a33c70573417e661d896c90bb6aff6b4fef72",
       "functions": [
         {
           "key": "line",
@@ -147,7 +147,8 @@
               "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "main",
@@ -171,9 +172,9 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "call:print_int#1",
-                  "at": {"file": "text.aic", "line": 28, "column": 5},
-                  "in_loop": false
+                  "site": "call:split#1",
+                  "at": {"file": "text.aic", "line": 18, "column": 21},
+                  "in_loop": true
                 }
               ]
             },
@@ -262,20 +263,6 @@
                   }
                 ]
               }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "text.aic", "line": 28, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
             }
           ],
           "sites": [
@@ -293,7 +280,7 @@
               "origin": "source",
               "span": {"line": 18, "column": 21, "end_line": 18, "end_column": 40},
               "in_loop": true,
-              "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
+              "operations": {"allocate": "sometimes", "bookkeeping": "sometimes", "copy": "sometimes", "free": "sometimes"}
             },
             {
               "key": "call:line#1",
@@ -396,7 +383,20 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": [
+            {
+              "list": "kept",
+              "type": "Vec[String]",
+              "loop": {"line": 20, "column": 9},
+              "push": {"line": 22, "column": 24},
+              "count": "unknown",
+              "bound": null,
+              "elements": null,
+              "suggestion": null,
+              "reasons": ["not_a_range"]
+            }
+          ]
         }
       ]
     }

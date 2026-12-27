@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "callbacks.aic",
-      "digest": "09858824c53ab943a860b91a597a3f56d45b63eda751b409dcc395cafcdf6731",
+      "digest": "c0c3bcfd2dd0e55f763e2cdaf9d0dc009c23ff5ed70a5df590bafb919ab23a20",
       "functions": [
         {
           "key": "first_name",
@@ -70,7 +70,8 @@
               "site": "return#1",
               "hints": ["only_read", "build_new"]
             }
-          ]
+          ],
+          "lists": []
         },
         {
           "key": "main",
@@ -175,20 +176,6 @@
             {
               "reason": "library",
               "name": "fwrite",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "callbacks.aic", "line": 46, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
               "witness": {
                 "steps": [
                   {
@@ -355,6 +342,19 @@
               "site": "for#1",
               "hints": ["move_later_use", "build_new"]
             }
+          ],
+          "lists": [
+            {
+              "list": "numbers",
+              "type": "Vec[Int]",
+              "loop": {"line": 33, "column": 5},
+              "push": {"line": 34, "column": 19},
+              "count": "exact",
+              "bound": "100",
+              "elements": 100,
+              "suggestion": "numbers = numbers.reserve(100);",
+              "reasons": []
+            }
           ]
         },
         {
@@ -367,7 +367,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "main::closure#2",
@@ -379,7 +380,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "main::closure#3",
@@ -391,7 +393,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "rules",
@@ -604,7 +607,8 @@
               "site": "index#3",
               "hints": ["only_read", "build_new"]
             }
-          ]
+          ],
+          "lists": []
         },
         {
           "key": "rules::closure#1",
@@ -616,7 +620,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "rules::closure#2",
@@ -628,7 +633,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "rules::closure#3",
@@ -640,7 +646,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         }
       ]
     }

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "shared_vector.aic",
-      "digest": "a3e30b295dc87951603e8c57bc85bfab97135aecca8d3a34d4750f9b66782fb0",
+      "digest": "ecbeab58472fe57d11ba1c7c5e1c11aa3004c315d6b871fa4f3c9d92b18e5258",
       "functions": [
         {
           "key": "main",
@@ -120,20 +120,6 @@
             {
               "reason": "library",
               "name": "fwrite",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "shared_vector.aic", "line": 48, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
               "witness": {
                 "steps": [
                   {
@@ -289,6 +275,30 @@
               "site": "call:play#1",
               "hints": ["move_later_use", "build_new"]
             }
+          ],
+          "lists": [
+            {
+              "list": "rows",
+              "type": "Vec[Vec[Int]]",
+              "loop": {"line": 33, "column": 5},
+              "push": {"line": 38, "column": 16},
+              "count": "exact",
+              "bound": "8",
+              "elements": 8,
+              "suggestion": "rows = rows.reserve(8);",
+              "reasons": []
+            },
+            {
+              "list": "row",
+              "type": "Vec[Int]",
+              "loop": {"line": 35, "column": 9},
+              "push": {"line": 36, "column": 19},
+              "count": "exact",
+              "bound": "8",
+              "elements": 8,
+              "suggestion": "row = row.reserve(8);",
+              "reasons": []
+            }
           ]
         },
         {
@@ -409,7 +419,8 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "sum",
@@ -422,7 +433,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         }
       ]
     }

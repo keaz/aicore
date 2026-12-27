@@ -8,7 +8,6 @@ use sha2::{Digest, Sha256};
 
 use crate::ast::decode_internal_const;
 use crate::contracts::{INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
-use crate::cost::llvm::Source;
 use crate::cost::places::Lines;
 use crate::cost::report::Declaration;
 use crate::cost::summary::Summaries;
@@ -19,6 +18,7 @@ use crate::package_loader::{source_text, Sources};
 use crate::package_workflow::read_manifest;
 use crate::project_root::find_manifest_root;
 use crate::span::Span;
+use crate::totality::{for_each_child, Child};
 use crate::type_names::{shown, written};
 
 /// The name of a closure in the debug information.
@@ -31,7 +31,8 @@ const INVARIANT: &str = "::invariant";
 /// A function of the source, a closure in one, or the check of an invariant.
 #[derive(Debug, Clone)]
 pub struct Declared {
-    /// `text.label::wrap`, `shop::Order::total` or `shop::sum::closure#1`.
+    /// `text.label::wrap`, `shop::Order::total`, `shop::Show[Order]::text` or
+    /// `shop::sum::closure#1`. No other function of the program has it.
     pub key: String,
     /// The name without the module: `Order::total`.
     pub name: String,
@@ -46,8 +47,7 @@ pub struct Declared {
     pub generics: Vec<String>,
     /// The function is in the package of the entry file.
     pub is_of_package: bool,
-    /// The functions of the generated code by the types of the instance. One closure in
-    /// a generic function has more than one.
+    /// The functions of the generated code by the types of the instance.
     pub code: BTreeMap<Vec<String>, Vec<String>>,
 }
 
@@ -79,7 +79,8 @@ impl Functions {
             all: declared(front, sources),
             by_code: HashMap::new(),
         };
-        functions.find_code(summaries);
+        separate(&mut functions.all);
+        functions.find_code(front, summaries);
         functions
     }
 
@@ -94,14 +95,14 @@ impl Functions {
         Some(self.all[*at].key_of(types))
     }
 
-    fn find_code(&mut self, summaries: &Summaries) {
+    /// Gives each function of the generated code to the one of the source that it was made
+    /// for. The code generator says which one that is, so no line or column counts.
+    fn find_code(&mut self, front: &FrontendOutput, summaries: &Summaries) {
         let mut by_symbol: HashMap<ir::SymbolId, usize> = HashMap::new();
         // The checks of an invariant are functions that the compiler adds.
         let mut invariants: HashMap<(&str, &str), usize> = HashMap::new();
-        let mut starts: BTreeMap<(&str, usize), usize> = BTreeMap::new();
         for (at, function) in self.all.iter().enumerate() {
             let file = function.file.as_str();
-            starts.insert((file, function.line), at);
             if let Some(symbol) = function.symbol {
                 by_symbol.insert(symbol, at);
             } else if let Some(of) = function.name.strip_suffix(INVARIANT) {
@@ -109,50 +110,71 @@ impl Functions {
             }
         }
         let mut code: Vec<(usize, Vec<String>, &String)> = Vec::new();
-        // The closures by the function around them and the line where they start.
-        let mut closures: BTreeMap<(usize, usize), Vec<&String>> = BTreeMap::new();
         for (symbol, source) in &summaries.trace().functions {
-            let Source {
-                function,
-                file,
-                line,
-            } = source;
-            let file = file.as_str();
-            if let Some(instance) = summaries.instance_of(symbol) {
-                let at = by_symbol.get(&instance.function).copied().or_else(|| {
-                    let of = written(invariant_of(function)?);
-                    invariants.get(&(file, &*of)).copied()
-                });
-                let Some(at) = at else { continue };
-                let types = self.all[at].generics.iter();
-                let types = types.filter_map(|name| instance.type_arguments.get(name));
-                let types = types.map(|ty| shown(ty).into_owned()).collect();
-                code.push((at, types, symbol));
-            } else if function == CLOSURE {
-                let around = starts.range((file, 0)..=(file, *line)).next_back();
-                if let Some((_, outer)) = around {
-                    closures.entry((*outer, *line)).or_default().push(symbol);
-                }
+            let Some(instance) = summaries.instance_of(symbol) else {
+                continue;
+            };
+            let at = by_symbol.get(&instance.function).copied().or_else(|| {
+                let of = written(invariant_of(&source.function)?);
+                invariants.get(&(source.file.as_str(), &*of)).copied()
+            });
+            let Some(at) = at else { continue };
+            let types = self.all[at].generics.iter();
+            let types = types.filter_map(|name| instance.type_arguments.get(name));
+            let types = types.map(|ty| shown(ty).into_owned()).collect();
+            code.push((at, types, symbol));
+        }
+        self.add_code(code);
+        self.find_closures(front, summaries);
+    }
+
+    /// The closures are functions of their own. The number of one is its place among those
+    /// with code in the function around it, in the order of the source, so it stays when
+    /// only the layout changes. A closure in a generic function has the types of the
+    /// instance.
+    fn find_closures(&mut self, front: &FrontendOutput, summaries: &Summaries) {
+        let mut found: BTreeMap<usize, BTreeMap<ir::NodeId, Vec<&String>>> = BTreeMap::new();
+        for symbol in summaries.trace().functions.keys() {
+            let closure = summaries.closures().get(symbol);
+            let around = closure.and_then(|it| Some((self.index_of(&it.within)?, it.node)));
+            if let Some((around, node)) = around {
+                let of_function = found.entry(around).or_default();
+                of_function.entry(node).or_default().push(symbol);
             }
         }
-        let mut last = None;
-        let mut number = 0;
-        for ((outer, line), symbols) in closures {
-            number = if last == Some(outer) { number + 1 } else { 1 };
-            last = Some(outer);
-            let outer = &self.all[outer];
-            let closure = Declared {
-                key: format!("{}::{CLOSURE}#{number}", outer.key),
-                name: format!("{}::{CLOSURE}#{number}", outer.name),
-                line,
-                symbol: None,
-                code: BTreeMap::new(),
-                ..outer.clone()
-            };
-            let symbols = symbols.into_iter();
-            code.extend(symbols.map(|symbol| (self.all.len(), Vec::new(), symbol)));
-            self.all.push(closure);
+        let order = match found.is_empty() {
+            true => HashMap::new(),
+            false => order_of_closures(front),
+        };
+        let mut code = Vec::new();
+        for (around, closures) in found {
+            let mut closures: Vec<_> = closures.into_iter().collect();
+            // One that comes with a clause of a trait is not in the function itself.
+            closures
+                .sort_by_key(|(node, _)| (order.get(node).copied().unwrap_or(usize::MAX), *node));
+            for (number, (_, symbols)) in (1..).zip(closures) {
+                let trace = summaries.trace();
+                let around = &self.all[around];
+                let closure = Declared {
+                    key: format!("{}::{CLOSURE}#{number}", around.key),
+                    name: format!("{}::{CLOSURE}#{number}", around.name),
+                    line: trace.functions[symbols[0]].line,
+                    symbol: None,
+                    code: BTreeMap::new(),
+                    ..around.clone()
+                };
+                for symbol in symbols {
+                    let within = &summaries.closures()[symbol].within;
+                    let types = self.by_code[within].1.clone();
+                    code.push((self.all.len(), types, symbol));
+                }
+                self.all.push(closure);
+            }
         }
+        self.add_code(code);
+    }
+
+    fn add_code(&mut self, code: Vec<(usize, Vec<String>, &String)>) {
         for (at, types, symbol) in code {
             let instances = &mut self.all[at].code;
             let symbols = instances.entry(types.clone()).or_default();
@@ -162,6 +184,88 @@ impl Functions {
     }
 }
 
+/// The closures of the program in the order of the source. One comes before those in it.
+fn order_of_closures(front: &FrontendOutput) -> HashMap<ir::NodeId, usize> {
+    fn block(block: &ir::Block, order: &mut HashMap<ir::NodeId, usize>) {
+        for stmt in &block.stmts {
+            match stmt {
+                ir::Stmt::Let { expr: it, .. }
+                | ir::Stmt::Assign { expr: it, .. }
+                | ir::Stmt::Expr { expr: it, .. }
+                | ir::Stmt::Assert { expr: it, .. } => expr(it, order),
+                ir::Stmt::Return { expr: it, .. } => {
+                    it.iter().for_each(|it| expr(it, order));
+                }
+            }
+        }
+        block.tail.iter().for_each(|it| expr(it, order));
+    }
+    fn expr(it: &ir::Expr, order: &mut HashMap<ir::NodeId, usize>) {
+        if matches!(it.kind, ir::ExprKind::Closure { .. }) {
+            let number = order.len();
+            order.entry(it.node).or_insert(number);
+        }
+        for_each_child(it, &mut |child| match child {
+            Child::Expr(child) => expr(child, order),
+            Child::Block(child) => block(child, order),
+        });
+    }
+    let mut order = HashMap::new();
+    for item in &front.ir.items {
+        if let ir::Item::Struct(def) = item {
+            let defaults = def.fields.iter().flat_map(|field| &field.default_value);
+            defaults
+                .chain(&def.invariant)
+                .for_each(|it| expr(it, &mut order));
+        }
+        for function in item.functions() {
+            let clauses = function.requires.iter().chain(&function.ensures);
+            clauses.for_each(|it| expr(it, &mut order));
+            block(&function.body, &mut order);
+        }
+    }
+    order
+}
+
+/// No two functions of a report have the same key: a comparison would not see the second one.
+/// The `impl` in the keys is enough for each program that the checker accepts today.
+fn separate(all: &mut [Declared]) {
+    let mut numbers: HashMap<&str, usize> = HashMap::new();
+    for function in all.iter() {
+        *numbers.entry(&function.key).or_default() += 1;
+    }
+    numbers.retain(|_, count| *count > 1);
+    let mut numbers: HashMap<String, usize> = numbers
+        .into_keys()
+        .map(|key| (key.to_string(), 0))
+        .collect();
+    for function in all {
+        if let Some(number) = numbers.get_mut(&function.key) {
+            *number += 1;
+            function.key = format!("{}#{number}", function.key);
+        }
+    }
+}
+
+/// What stands before the name of a method in its key: `Show[Order]` for a method of a
+/// trait, because two traits can have methods with one name, and `Stack[Int]` for a type
+/// that can have another `impl` with other types. For `impl[T] Stack[T]` it is `Stack`, and
+/// for all other methods the name has the type already.
+fn impl_of_method(item: &ir::Item, types: &HashMap<ir::TypeId, &str>) -> Option<String> {
+    let ir::Item::Impl(def) = item else {
+        return None;
+    };
+    let text = |ty: &ir::TypeId| shown(types.get(ty).copied().unwrap_or_default());
+    if !def.is_inherent {
+        let types: Vec<_> = def.trait_args.iter().map(text).collect();
+        return Some(format!("{}[{}]", shown(&def.trait_name), types.join(", ")));
+    }
+    let target = text(def.target.as_ref()?);
+    let (_, arguments) = target.strip_suffix(']')?.split_once('[')?;
+    let generics: Vec<&str> = def.generics.iter().map(|it| it.name.as_str()).collect();
+    (arguments != generics.join(", ")).then(|| target.into_owned())
+}
+
 /// The functions with a body and the invariants, in the order of the source.
 fn declared(front: &FrontendOutput, sources: &Sources) -> Vec<Declared> {
     let own: BTreeSet<usize> = front.package_items().map(|(index, _)| index).collect();
@@ -169,6 +273,8 @@ fn declared(front: &FrontendOutput, sources: &Sources) -> Vec<Declared> {
         .package_functions_of_traits()
         .map(|function| function.symbol)
         .collect();
+    let types = front.ir.types.iter();
+    let types = types.map(|ty| (ty.id, ty.repr.as_str())).collect();
     let mut texts: HashMap<&str, Lines> = HashMap::new();
     let mut all = Vec::new();
     let items = front.item_modules.iter().zip(&front.ir.items);
@@ -178,11 +284,17 @@ fn declared(front: &FrontendOutput, sources: &Sources) -> Vec<Declared> {
             .entry(file)
             .or_insert_with(|| Lines::read(file, sources));
         let module = module.as_ref().map(|module| module.join("."));
+        let of = impl_of_method(item, &types);
         let mut add = |name: String, generics: &[ir::GenericParam], span: Span, symbol, is_own| {
+            let method = of.as_ref().zip(name.rsplit("::").next());
+            let within = match method {
+                Some((of, method)) => format!("{of}::{method}"),
+                None => name.clone(),
+            };
             all.push(Declared {
                 key: match &module {
-                    Some(module) => format!("{module}::{name}"),
-                    None => name.clone(),
+                    Some(module) => format!("{module}::{within}"),
+                    None => within,
                 },
                 name,
                 file: file.to_string(),

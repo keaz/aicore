@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "push.aic",
-      "digest": "396316f74594462075a6ee4ea278fcf0a18e9e7dfa226bcb41ae9fdedd93ee55",
+      "digest": "da34a096657282404aed4310fbf1b73487da40a9320b6cce5f7bef258392eea5",
       "functions": [
         {
           "key": "main",
@@ -130,20 +130,6 @@
                   }
                 ]
               }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "push.aic", "line": 15, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
             }
           ],
           "sites": [
@@ -190,7 +176,20 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": [
+            {
+              "list": "items",
+              "type": "Vec[Int]",
+              "loop": {"line": 10, "column": 9},
+              "push": {"line": 11, "column": 21},
+              "count": "exact",
+              "bound": "300000",
+              "elements": 300000,
+              "suggestion": "items = vec.reserve(items, 300000);",
+              "reasons": []
+            }
+          ]
         }
       ]
     }

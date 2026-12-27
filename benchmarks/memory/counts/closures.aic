@@ -1,0 +1,27 @@
+import std.io;
+import std.string;
+
+// Two closures on one line that cost different work, and one in another one. The report has
+// to name each of them: the first one runs in a loop, and it must not get the text of the
+// second one.
+
+fn both(count: Int, often: Fn(Int) -> Int, once: Fn(Int) -> Int) -> Int {
+    let mut total = once(count);
+    for i in 0..count {
+        total = total + often(i);
+    };
+    total
+}
+
+fn nested(limit: Int) -> Fn(Int) -> Int {
+    |n| {
+        let small = |m: Int| m < limit;
+        if small(n) { n } else { limit }
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let total = both(1000, |n| n + 3, |n| f"abc{n}".len());
+    print_int(total + both(100, nested(10), nested(20)));
+    0
+}

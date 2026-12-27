@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "json.aic",
-      "digest": "5109acdec4dec3bcfa706f8590d644bbb88f030a26d98f896333a99e7425553f",
+      "digest": "319d3d76f16e093170958e1a7d0f1fe06c375bdabb28c4fdb47c39d93f180f02",
       "functions": [
         {
           "key": "main",
@@ -233,7 +233,8 @@
               "unknown": ["library"]
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "order",
@@ -401,7 +402,20 @@
               "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": [
+            {
+              "list": "items",
+              "type": "Vec[Item]",
+              "loop": {"line": 21, "column": 5},
+              "push": {"line": 22, "column": 17},
+              "count": "exact",
+              "bound": "5",
+              "elements": 5,
+              "suggestion": "items = items.reserve(5);",
+              "reasons": []
+            }
+          ]
         },
         {
           "key": "round_trip",
@@ -569,7 +583,8 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "weight",
@@ -593,7 +608,8 @@
               "reaches": []
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         }
       ]
     }

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "phase": "ownership",
   "ok": true,
   "complete": false,
@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "structs.aic",
-      "digest": "562308d682426c89843ff16a8bdbd34fc44029307090cba1c9dd116d16093e12",
+      "digest": "5ff0564349636b7a615b62995c3d8f9475b1e558c36c469a934bd6be8f3ce84a",
       "functions": [
         {
           "key": "main",
@@ -154,20 +154,6 @@
                   }
                 ]
               }
-            },
-            {
-              "reason": "library",
-              "name": "snprintf",
-              "witness": {
-                "steps": [
-                  {
-                    "function": "main",
-                    "site": "call:print_int#1",
-                    "at": {"file": "structs.aic", "line": 27, "column": 5},
-                    "in_loop": false
-                  }
-                ]
-              }
             }
           ],
           "sites": [
@@ -209,7 +195,8 @@
               "unknown": ["library"]
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "make_row",
@@ -360,7 +347,8 @@
               "operations": {"free": "sometimes", "release": "sometimes"}
             }
           ],
-          "shares": []
+          "shares": [],
+          "lists": []
         },
         {
           "key": "weight",
@@ -373,7 +361,8 @@
           "witnesses": {},
           "reasons": [],
           "sites": [],
-          "shares": []
+          "shares": [],
+          "lists": []
         }
       ]
     }

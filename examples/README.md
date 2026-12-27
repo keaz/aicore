@@ -34,6 +34,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/costs_of_calls/` - which functions ask for memory, counted together with the functions that they call: in another module, through a function value and in a recursion
 - `core/ownership_report.aic` - what each function can cost, as `aic check --report-ownership` says it: nothing, new memory, or a copy because of a second owner
 - `e7/ownership_diff_v1.aic` and `e7/ownership_diff_v2.aic` - two versions with the same result and other costs; `e7/ownership_diff.txt` has what `aic diff --ownership` says about them
+- `e7/ownership_diff_closures_v1.aic` and `e7/ownership_diff_closures_v2.aic` - two closures on one line whose bodies change places; `e7/ownership_diff_closures.txt` names the one that costs more
 - `e7/behavior_diff_v1.aic` and `e7/behavior_diff_v2.aic` - two versions, and one function of the second returns something else; `e7/behavior_diff.txt` has what `aic diff --behavior` says about them
 - `e7/review/` - a change with a new variant, a weaker contract and an assertion that is gone; `review.txt` has what `aic review` says about it, and `README.md` how to try it
 - `e7/bug_fix/` - a calculator without `*` and its repair with two tests, of which only one fails before the repair; `review.txt` has what `aic review --bug-fix` says
