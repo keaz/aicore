@@ -2870,6 +2870,167 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// Closures, named functions and methods, each with an argument that the function reads, keeps
+/// or gives away. The call and the function have to agree, or a value ends twice.
+#[test]
+fn a_function_value_borrows_what_its_result_cannot_hold() {
+    assert_clean_output(
+        r#"import std.io;
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+struct Rule { matches: Fn(User) -> Bool, seen: Vec[String] }
+enum Entry { One(String), Two(String, String), Nothing }
+enum Size { Small, Large(Int) }
+
+trait Judge {
+    fn judge(self: Self, user: User) -> Bool;
+    fn weigh(self: Self, users: Vec[User], f: Fn(User) -> Int) -> Int;
+}
+struct Short { most: Int }
+struct Known { names: Vec[String] }
+impl Judge[Short] {
+    fn judge(self: Short, user: User) -> Bool { len(user.name) <= self.most }
+    fn weigh(self: Short, users: Vec[User], f: Fn(User) -> Int) -> Int { vec.fold_vec(vec.map_vec(users, f), 0, |a: Int, b: Int| -> Int { a + b }) }
+}
+impl Judge[Known] {
+    fn judge(self: Known, user: User) -> Bool { let names = vec.push(self.names, user.name); names.len > 1 && names[0] == user.name }
+    fn weigh(self: Known, users: Vec[User], f: Fn(User) -> Int) -> Int { let all = vec.push(users, user(77)); f(all[0]) + all.len }
+}
+
+fn text(prefix: String, n: Int) -> String { f"{prefix}{n}" }
+fn user(n: Int) -> User { User { name: text("user", n), tags: [text("a", n), text("b", n)] } }
+
+fn reads(u: User) -> Bool { len(u.name) > 4 }
+fn keeps_all(u: User) -> Bool { let all = [u, u]; all.len == 2 && all[1].tags.len == 2 }
+fn keeps_part(u: User) -> Bool { let mut tags = u.tags; tags = vec.push(tags, "more"); tags.len == 3 && u.tags.len == 2 }
+fn grows(tags: Vec[String]) -> Int { let more = vec.push(tags, "end"); more.len }
+fn size_of(u: User) -> Size { if len(u.name) > 5 { Size::Large(len(u.name)) } else { Size::Small() } }
+
+fn ask(f: Fn(User) -> Bool, u: User) -> Bool { f(u) && f(user(500)) && f(u) }
+fn ask_once(f: Fn(User) -> Bool, u: User) -> Bool { f(u) }
+fn count_of[T](items: Vec[T], f: Fn(T) -> Bool) -> Int { let mut n = 0; for item in items { if f(item) { n += 1; }; }; n }
+fn apply[T, U](item: T, f: Fn(T) -> U) -> U { f(item) }
+fn both[T](item: T, f: Fn(T, T) -> Bool) -> Bool { f(item, item) }
+fn give[T](items: Vec[T], f: Fn(Vec[T]) -> Int) -> Int { f(items) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let users = [user(1), user(22), user(333)];
+    println_int(count_of(users, reads) + count_of(users, keeps_all) + count_of(users, keeps_part));
+    println_int(count_of(users, |u: User| -> Bool { u.tags.len == 2 }));
+    println_int(count_of(users, |u: User| -> Bool { let mut tags = u.tags; tags = vec.push(tags, u.name); tags[2] == u.name }));
+    println_int(count_of(users, |u: User| -> Bool { let other = u; let again = other; again.name == u.name }));
+    println_int(count_of(users, |u: User| -> Bool { match u { User { name, tags } => { let kept = [name]; kept[0] == name && tags.len == 2 }, } }));
+    let entries = [Entry::One(text("one", 1)), Entry::Two(text("t", 1), text("t", 2)), Entry::Nothing()];
+    println_int(count_of(entries, |e: Entry| -> Bool { match e { One(t) => { let l = [t, t]; l.len == 2 }, Two(a, b) => { let c = f"{a}{b}"; len(c) == 4 }, Nothing => false, } }));
+    if ask(reads, users[0]) { println_str("reads"); } else { println_str("no"); };
+    if ask(keeps_all, users[1]) && ask_once(keeps_part, user(9)) { println_str("keeps"); } else { println_str("no"); };
+    println_int(give([text("x", 1), text("x", 2)], grows) + give(users, |list: Vec[User]| -> Int { let l = vec.push(list, user(5)); l.len }));
+    println_int(users.len);
+    let copy = apply(users[0], |u: User| -> User { u });
+    println_str(copy.name);
+    println_int(apply(user(3), |u: User| -> Int { len(u.name) }));
+    println_int(match apply(user(4444), size_of) { Small => 0, Large(n) => n, });
+    if both(text("same", 1), |a: String, b: String| -> Bool { a == b }) { println_str("same"); } else { println_str("no"); };
+    let judges: Vec[dyn Judge] = [Short { most: 5 }, Known { names: [text("user", 22)] }];
+    for judge in judges {
+        println_int(count_of(users, |u: User| -> Bool { judge.judge(u) }));
+        println_int(judge.weigh(users, |u: User| -> Int { len(u.name) }));
+    };
+    let rule = Rule { matches: |u: User| -> Bool { len(u.name) > 5 }, seen: [] };
+    if (rule.matches)(users[1]) { println_str("rule"); } else { println_str("no"); };
+    println_int(vec.count(users, |u: User| -> Bool { len(u.name) > 5 }));
+    let found = match vec.find(users, |u: User| -> Bool { len(u.name) == 6 }) { Some(u) => u.name, None => "none" };
+    println_str(found);
+    let list = vec.fold_vec(users, vec.new_vec(), |out: Vec[String], u: User| -> Vec[String] { vec.push(out, u.name) });
+    println_str(string.join(list, ","));
+    let sorted = vec.sort(users, |a: User, b: User| -> Bool { len(a.name) > len(b.name) });
+    println_str(sorted[0].name);
+    println_int(vec.count(vec.map_vec(users, |u: User| -> String { u.name }), |t: String| -> Bool { len(t) > 5 }));
+    0
+}
+"#,
+        &[
+            "9",
+            "3",
+            "3",
+            "3",
+            "3",
+            "2",
+            "reads",
+            "keeps",
+            "7",
+            "3",
+            "user1",
+            "5",
+            "8",
+            "same",
+            "1",
+            "18",
+            "1",
+            "9",
+            "rule",
+            "2",
+            "user22",
+            "user1,user22,user333",
+            "user333",
+            "2",
+        ],
+    );
+}
+
+#[test]
+fn a_panic_in_a_function_value_releases_what_the_call_lends() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+fn text(n: Int) -> String { f"text {n}" }
+fn count_loop[T, effect E](items: Vec[T], f: Fn(T) -> Bool effects { E }) -> Int effects { E } {
+    let mut n = 0;
+    for item in items { if f(item) { n += 1; }; };
+    n
+}
+fn check(word: String, bad: Int) -> Bool effects { panic } {
+    let kept = [word, text(9)];
+    if word == text(bad) { panic(f"bad {word}"); };
+    kept.len == 2
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let words = [text(1), text(2), text(3)];
+    for bad in 1..5 {
+        match panic.catch(|| vec.count(words, |word: String| -> Bool { check(word, bad) })) {
+            Ok(n) => println_int(n),
+            Err(info) => println_str(info.message),
+        };
+        match panic.catch(|| count_loop([text(4), text(bad), text(5)], |word: String| -> Bool { check(word, 2) })) {
+            Ok(n) => println_int(n),
+            Err(info) => println_str(info.message),
+        };
+    };
+    println_str(words[2]);
+    0
+}
+"#,
+        &[
+            "bad text 1",
+            "3",
+            "bad text 2",
+            "bad text 2",
+            "bad text 3",
+            "3",
+            "3",
+            "3",
+            "text 3",
+        ],
+    );
+}
+
 #[test]
 fn one_value_can_be_borrowed_changed_and_taken_in_the_same_call() {
     assert_clean_output(

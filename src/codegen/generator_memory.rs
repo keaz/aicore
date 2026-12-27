@@ -3220,6 +3220,18 @@ impl<'a> Generator<'a> {
         calls.get(&symbol).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a function value with the result `ret` borrows a parameter of type `ty`: the
+    /// result has no storage, so it cannot hold the argument. The call, the body of a closure
+    /// and the adapter of a named function all ask this. A value whose end a program can see
+    /// goes over in any case: one with a single owner, and one with a channel, a lock, a
+    /// closure or a `dyn` value in it. `DataAnalysis::lends` has the same rule.
+    pub(super) fn callback_borrows(&mut self, ty: &LType, ret: &LType) -> bool {
+        !self.program.ownership.counts_every_copy
+            && self.type_has_shared(ty)
+            && !self.type_has_shared(ret)
+            && !self.type_may_be_unique(ty)
+    }
+
     /// Releases the parameter `name` of a wrapper, which owns it, after a call
     /// of a function that only borrows it.
     pub(super) fn push_param_release(&mut self, ty: &LType, name: &str, lines: &mut Vec<String>) {

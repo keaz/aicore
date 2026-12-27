@@ -323,6 +323,9 @@ pub(super) struct DataAnalysis<'a> {
     /// Where each function borrows, for generated code.
     borrows: BTreeMap<ir::SymbolId, Borrows>,
     known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
+    /// The type parameters of each function that an instance binds to a type whose values have
+    /// an end that a program can see, see `lends`.
+    visible_ends: BTreeMap<ir::SymbolId, BTreeSet<String>>,
 }
 
 /// What the result of a call refers to, when it is not a new value.
@@ -342,7 +345,7 @@ impl<'a> DataAnalysis<'a> {
         roots: Option<calls::Roots<'a>>,
     ) -> Self {
         let order = analysis.call_order();
-        DataAnalysis {
+        let mut data = DataAnalysis {
             reached: roots.map(|roots| calls::reached_functions(analysis, &order, roots)),
             order,
             plain_types: checked.plain_expr_types.iter().copied().collect(),
@@ -355,7 +358,10 @@ impl<'a> DataAnalysis<'a> {
             owning: roots.map(|roots| roots.exported),
             params_read: RefCell::default(),
             known_categories: RefCell::default(),
-        }
+            visible_ends: BTreeMap::new(),
+        };
+        data.find_visible_ends(&checked.generic_instantiations);
+        data
     }
 
     /// The modes and borrows for generated code.
@@ -564,6 +570,60 @@ impl<'a> DataAnalysis<'a> {
         found
     }
 
+    /// Whether a function value in `symbol` borrows an argument of type `ty` when its result
+    /// has no storage. A value whose end a program can see goes over: one with a single owner,
+    /// and one with a channel, a lock, a closure or a `dyn` value in it. All instances of a
+    /// generic function have one plan, so a type parameter that one of them binds to such a
+    /// type counts as one. `Generator::callback_borrows` has the same rule for the types of an
+    /// instance. Where it borrows more than this, the generated code counts what it keeps.
+    fn lends(&self, symbol: ir::SymbolId, ty: &str, generics: &BTreeSet<String>) -> bool {
+        let is_visible = match self.analysis.holds(ty, generics) {
+            Holds::No => false,
+            Holds::Yes => true,
+            // An associated type is not one of the type parameters.
+            Holds::Generic(names) => names.iter().any(|name| {
+                let visible = self.visible_ends.get(&symbol);
+                !generics.contains(name) || visible.is_some_and(|visible| visible.contains(name))
+            }),
+        };
+        self.category(ty, generics) == ValueCategory::Data
+            && !is_visible
+            && !self.can_hide_handle(ty, &mut Vec::new())
+    }
+
+    /// See the field `visible_ends`.
+    fn find_visible_ends(&mut self, instances: &[ir::GenericInstantiation]) {
+        for instance in instances {
+            let is_visible: Vec<bool> = instance
+                .type_args
+                .iter()
+                .map(|ty| {
+                    self.analysis.holds(ty, &BTreeSet::new()).any()
+                        || self.can_hide_handle(ty, &mut Vec::new())
+                })
+                .collect();
+            if !is_visible.contains(&true) {
+                continue;
+            }
+            let symbols = match instance.symbol {
+                Some(symbol) => vec![symbol],
+                None => self.analysis.function_named(&instance.name).to_vec(),
+            };
+            for symbol in symbols {
+                let Some(info) = self.analysis.functions.get(&symbol) else {
+                    continue;
+                };
+                let names = info.func.generics.iter().map(|param| &param.name);
+                let is_same = names.len() == is_visible.len();
+                let names = names
+                    .enumerate()
+                    .filter(|(index, _)| !is_same || is_visible[*index]);
+                let ends = self.visible_ends.entry(symbol).or_default();
+                ends.extend(names.map(|(_, name)| name.clone()));
+            }
+        }
+    }
+
     /// What the result of `symbol` refers to: the element reads of `std.vec`,
     /// the reads of shared values, and functions that only pass their
     /// parameters on to such a function. Generated code runs the read of an
@@ -652,6 +712,8 @@ enum LocalKind {
     MutableSelf,
     /// A variable of the function around a closure, inside the closure.
     Captured,
+    /// A parameter that a closure borrows, see `DataAnalysis::lends`.
+    Lent,
     /// Stands for all values that something outside the function keeps.
     Outside,
 }
@@ -1049,6 +1111,11 @@ impl<'l> Lowering<'l> {
         self.data.category(ty, &self.generics)
     }
 
+    /// See [`DataAnalysis::lends`].
+    fn lends(&self, ty: &str, result: &str) -> bool {
+        self.is_untracked(result) && self.data.lends(self.symbol, ty, &self.generics)
+    }
+
     fn is_text(&self, expr: &ir::Expr) -> bool {
         self.data.analysis.expand(&self.expr_type(expr)) == "String"
     }
@@ -1196,6 +1263,8 @@ impl<'l> Lowering<'l> {
                 Some(ShareReason::Element)
             } else if local.kind == LocalKind::Captured {
                 Some(ShareReason::Closure)
+            } else if local.kind == LocalKind::Lent {
+                Some(ShareReason::Caller)
             } else {
                 self.refusal_on_path(&base)
             };
@@ -1859,9 +1928,11 @@ impl<'l> Lowering<'l> {
                 symbol,
                 ..
             } => self.eval_call(expr, callee, args, *symbol, need, out),
-            ir::ExprKind::Closure { params, body, .. } => {
-                self.eval_closure(expr, params, body, out)
-            }
+            ir::ExprKind::Closure {
+                params,
+                ret_type,
+                body,
+            } => self.eval_closure(expr, params, *ret_type, body, out),
             ir::ExprKind::If {
                 cond,
                 then_block,
@@ -2327,6 +2398,7 @@ impl<'l> Lowering<'l> {
         &mut self,
         expr: &ir::Expr,
         params: &[ir::ClosureParam],
+        ret_type: ir::TypeId,
         body: &ir::Block,
         out: &mut Vec<Step>,
     ) -> Value {
@@ -2392,10 +2464,15 @@ impl<'l> Lowering<'l> {
             self.locals[local].references = references;
             self.name_local(&name, local);
         }
+        let result = self.data.analysis.type_of_id(ret_type);
         for param in params {
             let ty = param.ty.map(|id| self.data.analysis.type_of_id(id));
             let ty = ty.unwrap_or_else(|| "<?>".to_string());
-            let local = self.new_local(&param.name, &ty, LocalKind::Owned);
+            let kind = match self.lends(&ty, &result) {
+                true => LocalKind::Lent,
+                false => LocalKind::Owned,
+            };
+            let local = self.new_local(&param.name, &ty, kind);
             self.name_local(&param.name, local);
         }
         let ret = body.tail.as_ref().map(|tail| self.expr_type(tail));
@@ -2450,11 +2527,19 @@ impl<'l> Lowering<'l> {
                 _ => true,
             };
             if is_function_value {
-                // The type of a function value does not say what it keeps.
-                let keeper = Keeper::Call(name);
+                // The type of a function value only says what its result can hold.
+                let params = type_args(&self.data.analysis.expand(&self.expr_type(callee)));
                 let mut operands = vec![(callee, Operand::Borrow)];
-                let args = args.iter();
-                operands.extend(args.map(|arg| (arg, Operand::Keep(keeper.clone()))));
+                for (index, arg) in args.iter().enumerate() {
+                    let is_lent = params
+                        .get(index)
+                        .is_some_and(|param| self.lends(param, &ty));
+                    let operand = match is_lent {
+                        true => Operand::Borrow,
+                        false => Operand::Keep(Keeper::Call(name.clone())),
+                    };
+                    operands.push((arg, operand));
+                }
                 self.eval_operands(operands, expr.span, out);
                 return self.owned_unless_plain(&ty);
             }
@@ -2688,7 +2773,9 @@ impl<'l> Lowering<'l> {
         bases.any(|base| match self.locals[base.root].kind {
             LocalKind::Owned => true,
             LocalKind::Param(index) => modes.get(index) == Some(&ParamMode::Take),
-            LocalKind::MutableSelf | LocalKind::Captured | LocalKind::Outside => false,
+            LocalKind::MutableSelf | LocalKind::Captured | LocalKind::Lent | LocalKind::Outside => {
+                false
+            }
         })
     }
 

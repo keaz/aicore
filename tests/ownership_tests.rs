@@ -1715,7 +1715,27 @@ fn calls_that_nobody_can_look_into_take_their_arguments() {
         (
             "closure value",
             "fn call(f: Fn(Vec[Int]) -> Int, v: Vec[Int]) -> Int { f(v) + vec.vec_len(v) }\nfn main() -> Int { call(|v: Vec[Int]| -> Int { vec.vec_len(v) }, [1]) }",
+            &["call: borrow borrow", "!by f"],
+        ),
+        (
+            "closure value whose result can hold the argument",
+            "fn call(f: Fn(Vec[Int]) -> Option[Vec[Int]], v: Vec[Int]) -> Int { let _ = f(v); vec.vec_len(v) }\nfn main() -> Int { call(|v: Vec[Int]| -> Option[Vec[Int]] { Some(v) }, [1]) }",
             &["call: borrow take", "call: 'v' by f: read_again v"],
+        ),
+        (
+            "closure value for a value with a closure in it",
+            "fn call(f: Fn(Vec[Fn() -> Int]) -> Int, v: Vec[Fn() -> Int]) -> Int { f(v) }\nfn main() -> Int { call(|v: Vec[Fn() -> Int]| -> Int { vec.vec_len(v) }, [|| -> Int { 1 }]) }",
+            &["call: borrow take"],
+        ),
+        (
+            "closure value in a generic function",
+            "fn call[T](f: Fn(T) -> Bool, v: T) -> Bool { f(v) }\nfn main() -> Int { if call(|v: String| -> Bool { len(v) == 1 }, \"a\") { 1 } else { 0 } }",
+            &["call: borrow borrow"],
+        ),
+        (
+            "the same with an instance for a value with a closure in it",
+            "fn call[T](f: Fn(T) -> Bool, v: T) -> Bool { f(v) }\nfn main() -> Int { let g = || -> Int { 1 }; if call(|v: String| -> Bool { len(v) == 1 }, \"a\") && call(|v: Fn() -> Int| -> Bool { v() == 1 }, g) { 1 } else { 0 } }",
+            &["call: borrow take"],
         ),
         (
             "async function",

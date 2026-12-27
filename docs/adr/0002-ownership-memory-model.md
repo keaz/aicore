@@ -158,7 +158,7 @@ The type decides the category. For a generic type it depends on the arguments: `
 |---|---|
 | A known function or method | its inferred modes |
 | A method through a trait bound or `dyn` | the join over all implementations: a parameter takes if one of them takes |
-| A closure or function value (`Fn`) | every parameter takes, because the type does not say more |
+| A closure or function value (`Fn`) | the type decides: a parameter borrows when no part of the result has storage, because then the result cannot hold it, and takes otherwise. A unique value, and one with a channel, a lock, a closure or a `dyn` value in it, always takes (since #621; before, every parameter took) |
 | `async fn` | every parameter takes, because the frame outlives the call |
 | A runtime intrinsic | a fixed table in the compiler |
 | A C function | every parameter borrows |

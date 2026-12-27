@@ -642,6 +642,66 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
 }
 
+/// A function value borrows data when its result cannot hold it (#621). A sender is no data: it
+/// goes over, so its channel closes at the same place whatever the result is.
+#[test]
+fn a_function_value_takes_what_a_program_can_see_ending() {
+    assert_output(
+        r#"
+struct Holder[T] { value: T, name: String }
+fn line() -> (Sender[Int], Receiver[Int]) effects { io, concurrency } capabilities { io, concurrency } {
+    match try_channel() { Ok(both) => both, Err(_) => line() }
+}
+fn state(rx: Receiver[Int]) -> String effects { io, concurrency } capabilities { io, concurrency } {
+    match try_recv(rx) { Ok(n) => f"value {n}", Err(Closed) => "closed", Err(Empty) => "open", Err(_) => "other" }
+}
+fn count_in[T](items: Vec[T], f: Fn(T) -> Bool) -> Int { vec.count(items, f) }
+fn count_loop[T, effect E](items: Vec[T], f: Fn(T) -> Bool effects { E }) -> Int effects { E } {
+    let mut n = 0;
+    for item in items { if f(item) { n += 1; }; };
+    n
+}
+fn field[T](h: Holder[T], f: Fn(T) -> Bool) -> Bool { f(h.value) }
+fn moved[T, effect E](item: T, f: Fn(T) -> Bool, look: Fn() -> String effects { E }) -> String effects { E } {
+    let other = item;
+    let third = if f(other) { look() } else { "" };
+    f"{third} {look()}"
+}
+fn yes(tx: Sender[Int]) -> Bool { true }
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let (tx1, rx1) = line();
+    let f = yes;
+    if f(tx1) { println_str(state(rx1)); };
+    let (tx2, rx2) = line();
+    let g = |tx: Sender[Int]| -> Bool { true };
+    if g(tx2) { println_str(state(rx2)); };
+    let (tx3, rx3) = line();
+    let list = [tx3, tx3];
+    let n3 = vec.count(list, yes);
+    println_str(f"{n3} {state(rx3)}");
+    let (tx4, rx4) = line();
+    let n4 = count_in([tx4], yes);
+    println_str(f"{n4} {state(rx4)}");
+    let (tx5, rx5) = line();
+    let (tx6, rx6) = line();
+    let n5 = count_loop([tx5, tx6], |tx: Sender[Int]| -> Bool { println_str(f"{state(rx5)} {state(rx6)}"); true });
+    println_str(f"{n5} {state(rx5)} {state(rx6)}");
+    let (tx7, rx7) = line();
+    if field(Holder { value: tx7, name: f"name {n5}" }, yes) { println_str(state(rx7)); };
+    let (tx8, rx8) = line();
+    println_str(moved(tx8, yes, || state(rx8)));
+    let texts = count_in(["a", f"b{n5}"], |text: String| -> Bool { text.len() == 2 });
+    let seen = |r: Res| -> Bool { println_str(f"seen {r.name}"); true };
+    let a = open("a");
+    if seen(a) { println_int(texts); };
+    0
+}
+"#,
+        "closed; closed; 2 open; 1 closed; open open; closed open; 2 closed closed; closed; \
+         closed closed; seen a; close a; 1",
+    );
+}
+
 #[test]
 fn a_channel_closes_with_its_last_copy_in_another_thread() {
     // Only the worker has the receiver, and it stops when `tx` is gone.

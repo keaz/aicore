@@ -190,6 +190,42 @@ fn borrowed_and_moved_values_count_no_reference() {
 }
 
 #[test]
+fn a_function_value_borrows_what_its_result_cannot_hold() {
+    let count = |call: &str, expected: &str| {
+        let body = format!(
+            "struct User {{ name: String, tags: Vec[Int] }}
+             fn user(n: Int) -> User {{ User {{ name: \"name\", tags: [n] }} }}
+             fn is_first(u: User) -> Bool {{ u.tags[0] == 1 }}
+             fn keeps(u: User) -> Bool {{ let all = [u]; all[0].tags[0] == 1 }}
+             fn count_in(users: Vec[User], f: Fn(User) -> Bool) -> Int {{
+                 let mut n = 0;
+                 for u in users {{ if f(u) {{ n += 1; }}; }};
+                 n
+             }}
+             fn main() -> Int {{ let users = [user(1), user(2)]; {call} - 1 }}"
+        );
+        check(&body, expected);
+    };
+    let none = "allocate.bytes=112 allocate.count=3 check_unique.count=1 check_unique.unique=1 free.count=3 release.last=3 release.local=3 static_data.release=2";
+    count("count_in(users, is_first)", none);
+    count(
+        "vec.count(users, |u: User| -> Bool { u.tags[0] == 1 })",
+        none,
+    );
+    // The function that keeps its argument adds an owner itself.
+    count("count_in(users, keeps)", "allocate.bytes=208 allocate.count=5 check_unique.count=1 check_unique.unique=1 free.count=5 release.last=5 release.local=7 retain.local=2 static_data.release=4 static_data.retain=2");
+    // The result can hold the list, so each call gets the only owner and gives it back.
+    check(
+        "fn main() -> Int {
+             let start: Vec[Int] = vec.new_vec_with_capacity(4);
+             let add = |out: Vec[Int], x: Int| -> Vec[Int] { vec.push(out, x) };
+             vec.fold_vec([1, 2, 3], start, add).len() - 3
+         }",
+        "allocate.bytes=56 allocate.count=2 check_unique.count=5 check_unique.unique=5 free.count=2 release.last=2 release.local=2",
+    );
+}
+
+#[test]
 fn a_name_for_a_number_in_a_value_does_not_keep_the_value() {
     // `n` is a copy of the number, so `next` gets the only owner of the list.
     check(

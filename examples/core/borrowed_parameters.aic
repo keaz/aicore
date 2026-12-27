@@ -6,6 +6,9 @@ module examples.core.borrowed_parameters;
 // long loop can pass strings, vectors and structs to small functions at no
 // cost. A function that keeps or returns a parameter takes it: the caller
 // hands the value over, or shares it when it still needs the value.
+//
+// For a function value the type decides. `Fn(Sensor) -> Bool` borrows the
+// sensor, because a `Bool` cannot hold it. `Fn(Sensor) -> String` takes it.
 
 import std.io;
 import std.string;
@@ -39,6 +42,21 @@ fn add_count(names: Vec[String], other: Vec[String]) -> Vec[String] {
     vec.push(names, f"{other.len} names")
 }
 
+// `test` borrows each sensor, whatever function it is.
+fn count_in(sensors: Vec[Sensor], test: Fn(Sensor) -> Bool) -> Int {
+    let mut count = 0;
+    for sensor in sensors {
+        if test(sensor) {
+            count += 1;
+        };
+    };
+    count
+}
+
+fn is_heavy(sensor: Sensor) -> Bool {
+    weight(sensor) > 11
+}
+
 fn main() -> Int effects { io } capabilities { io } {
     let label = f"sensor {1}";
     let sensor = Sensor {name: label, readings: [2, 3, 5]};
@@ -59,9 +77,22 @@ fn main() -> Int effects { io } capabilities { io } {
     // until `vec.push` makes a copy.
     let counted = add_count(names, names);
 
+    // A closure and a named function follow the same rule. The first closure keeps
+    // its sensor in a list for a moment, so it gets a second owner there.
+    let sensors = [sensor, Sensor {name: "large sensor", readings: [7, 8]}];
+    let kept = count_in(sensors, |item: Sensor| -> Bool {
+        let twice = [item, item];
+        twice[1].readings.len == 3
+    });
+    let heavy = count_in(sensors, is_heavy);
+    let named = vec.count(sensors, |item: Sensor| -> Bool {
+        item.name == label
+    });
+
     println_str(f"{names.len} {counted.len} {counted[3]}");
+    println_str(f"{kept} {heavy} {named}");
     println_int(total);
-    if total == 13500000 && names.len == 3 && counted[3] == "3 names" {
+    if total == 13500000 && names.len == 3 && counted[3] == "3 names" && kept + heavy + named == 3 {
         print_int(42);
     } else {
         print_int(0);

@@ -17,9 +17,12 @@
 //! Only functions that the program can call are analyzed, and those that get code
 //! without a call.
 //!
-//! A call through a function value hands all arguments over, and a call of a
-//! `dyn` method those that any implementation takes. The code generator adds a
-//! wrapper where the function itself only borrows some of them.
+//! A call through a function value does not know the function, so the type
+//! decides: when the result has no storage, such as `Bool`, the call lends the
+//! arguments, and else it hands them over. A value whose end a program can see
+//! goes over in any case. A call of a `dyn` method hands over what any
+//! implementation takes. The code generator adds a wrapper where the function
+//! itself does something else.
 //!
 //! The code generator is right with any modes, as long as the caller and the
 //! function agree. A mode that is wrong costs a reference count, not a crash.

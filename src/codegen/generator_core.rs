@@ -8564,13 +8564,6 @@ impl<'a> Generator<'a> {
                 .enumerate()
                 .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx)),
         );
-        let call_args = sig
-            .params
-            .iter()
-            .enumerate()
-            .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx))
-            .collect::<Vec<_>>()
-            .join(", ");
         lines.push(format!(
             "define {} @{}({}) {{",
             llvm_type(&sig.ret),
@@ -8580,14 +8573,23 @@ impl<'a> Generator<'a> {
         lines.push("entry:".to_string());
         lines.push("  ; adapter ignores closure env for plain functions".to_string());
         lines.push("  %env.ignore = ptrtoint i8* %env to i64".to_string());
-        // A call of a function value hands all arguments over.
+        // What the caller lends goes on as it is, with a second owner for a function that
+        // takes it. What the caller hands over ends here when the function only uses it.
         let modes = self.modes_of(target).to_vec();
-        let params = sig.params.iter().enumerate();
-        let borrowed: Vec<_> = params
-            .filter(|(index, _)| modes.get(*index) == Some(&ParamMode::Use))
-            .map(|(index, ty)| (ty.clone(), format!("%arg{index}")))
-            .collect();
-        self.push_wrapped_call(target, &call_args, &sig.ret, &borrowed, &mut lines);
+        let mut call_args = Vec::new();
+        let mut handed_over = Vec::new();
+        for (index, ty) in sig.params.iter().enumerate() {
+            let is_used = modes.get(index) == Some(&ParamMode::Use);
+            let mut arg = format!("%arg{index}");
+            match (self.callback_borrows(ty, &sig.ret), is_used) {
+                (true, false) => arg = self.push_retain(ty, &arg, &mut lines),
+                (false, true) => handed_over.push((ty.clone(), arg.clone())),
+                _ => {}
+            }
+            call_args.push(format!("{} {arg}", llvm_slot_type(ty)));
+        }
+        let call_args = call_args.join(", ");
+        self.push_wrapped_call(target, &call_args, &sig.ret, &handed_over, &mut lines);
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
         self.fn_value_adapters.insert(key, adapter.clone());
@@ -8672,7 +8674,6 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let mut rendered = Vec::new();
         let mut values = Vec::with_capacity(args.len());
         for (idx, expr) in args.iter().enumerate() {
             let expected = &layout.params[idx];
@@ -8697,10 +8698,15 @@ impl<'a> Generator<'a> {
         }
         // Until here the scope has them, so that a panic or an early exit in another
         // argument releases them.
-        for (value, expected) in values.iter_mut().zip(&layout.params) {
-            *value = self.own_operand(value.clone(), fctx);
-            rendered.push(slot_operand(value, expected));
+        let mut modes = Vec::with_capacity(values.len());
+        for ty in &layout.params {
+            modes.push(match self.callback_borrows(ty, &layout.ret) {
+                true => ParamMode::Use,
+                false => ParamMode::Take,
+            });
         }
+        let operands = values.iter().cloned().zip(layout.params.iter().cloned());
+        let rendered = self.call_operands(operands.collect(), None, &modes, None, fctx);
         self.finish_borrows(&values, fctx);
 
         let callee_repr = callee
@@ -9005,7 +9011,11 @@ impl<'a> Generator<'a> {
                 llvm_slot_type(&ty),
                 ptr
             ));
-            self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
+            if self.callback_borrows(&ty, ret_ty) {
+                self.bind_borrowed_slot(&param.name, ty, ptr, &mut fctx);
+            } else {
+                self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
+            }
             self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 

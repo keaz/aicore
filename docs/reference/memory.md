@@ -407,7 +407,13 @@ A temporary argument that the function only reads, such as `make()` in `show(mak
 
 Comparing, formatting and hashing (`==`, `<`, `f"{x}"`, `x.debug()`, `x.hash()`) only borrow, and `x.clone()` makes a second owner of data. See [Core Traits](./core-traits.md#memory).
 
-A call through a closure or function value takes its arguments, because the type does not say what the function does. So does an `async fn`. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends. The functions of a program that is built as an object file or library own all their parameters, because C code can call them.
+**A call through a closure or function value.** The type does not say what the function does, only what its result can hold. So the type decides, in the same way for a closure, a named function and a method:
+
+- **The function borrows its arguments** when no part of the result has memory of its own: `Bool`, a number, a `Char`, `()`, or a struct or enum of these. `Fn(User) -> Bool` in `vec.count` and `Fn(T, T) -> Bool` in `vec.sort` are such types, so these calls count nothing for the elements. A function that keeps such an argument for itself, as in `|u: User| -> Bool { [u, u].len == 2 }`, gets a second owner there.
+- **The function takes its arguments** when the result can hold one of them: `Fn(User) -> String`, or `Fn(Vec[Int], Int) -> Vec[Int]` in `vec.fold_vec`. So `vec.fold_vec(items, [], |out: Vec[Int], x: Int| -> Vec[Int] { out.push(x) })` changes one vector in place.
+- **The function takes a value whose end a program can see**, whatever the result is: one with a resource handle or a `drop` method, and one with a channel, a lock, a closure or a `dyn` value in it. A sender that is given to `f: Fn(Sender[Int]) -> Bool` at its last use closes when `f` returns.
+
+An `async fn` takes all of its arguments. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends. The functions of a program that is built as an object file or library own all their parameters, because C code can call them.
 
 [`examples/core/borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic) has functions of both kinds.
 
