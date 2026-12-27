@@ -5095,6 +5095,62 @@ static unsigned char* aic_rt_vec_copy_buffer(
     return out;
 }
 
+/* From this size, `realloc` gives a growing buffer more pages, or moves its pages. So
+ * the old and the new buffer do not need memory at the same time. A smaller buffer
+ * moves anyway, and `realloc` only adds work. The leak check has no limit, so that it
+ * sees more. */
+#ifdef AIC_RT_CHECK_LEAKS
+#define AIC_RT_VEC_RESIZE_BYTES 0
+#else
+#define AIC_RT_VEC_RESIZE_BYTES (16 * 1024)
+#endif
+
+/* Whether `realloc` can give the buffer room for `cap` elements. The caller holds the
+ * only reference.
+ *
+ * `committed` counts the slots before and after the value too, and has the marks in its
+ * upper bits. So it is equal to `len` only when the buffer holds nothing else, and
+ * no list of changed slots has its address (see AIC_RT_VEC_GIVEN). Half of the slots
+ * are in use, because `realloc` copies the others too. */
+static int aic_rt_vec_can_resize(const AicVecParts* value, size_t cap) {
+    return cap > value->cap && value->cap * value->elem >= AIC_RT_VEC_RESIZE_BYTES &&
+        aic_rt_block_of(value->base)->meta.committed == (int64_t)value->len &&
+        value->len >= value->cap / 2;
+}
+
+/* Gives the buffer room for `cap` elements. They stay in their slots, and nothing is
+ * retained or released. Returns 0 when there is no memory, and then the value is as
+ * before. */
+static int aic_rt_vec_try_resize(AicVecParts* value, size_t cap) {
+    size_t bytes = cap * value->elem;
+#ifdef AIC_RT_CHECK_LEAKS
+    /* The buffer moves each time, so the check finds every use of the old one. */
+    unsigned char* out = (unsigned char*)aic_rt_try_malloc(bytes);
+    if (out == NULL) {
+        return 0;
+    }
+    memcpy(out, value->base, value->len * value->elem);
+    *aic_rt_block_of(out) = *aic_rt_block_of(value->base);
+    free(value->base);
+#else
+    AicRtBlock* block = (AicRtBlock*)aic_rt_sys_try_realloc(
+        aic_rt_block_of(value->base),
+        AIC_RT_BLOCK_HEADER + bytes
+    );
+    if (block == NULL) {
+        return 0;
+    }
+    unsigned char* out = (unsigned char*)(block + 1);
+    aic_rt_count(AIC_RT_OP_REALLOCATE, 1);
+    aic_rt_count(AIC_RT_OP_REALLOCATE_BYTES, bytes);
+    aic_rt_count(AIC_RT_OP_FREE, 1);
+#endif
+    value->ptr = out;
+    value->base = out;
+    value->cap = cap;
+    return 1;
+}
+
 /* Gives the value the new buffer `out` with `cap` slots. The elements move there
  * when the caller holds the only reference to the old buffer, and are copied
  * when not. The release of the old buffer can run `drop` methods, so it comes
@@ -5103,10 +5159,10 @@ static void aic_rt_vec_move_into(
     AicVecParts* value,
     unsigned char* out,
     size_t cap,
+    int unique,
     const AicRtElemOps* ops
 ) {
     unsigned char* before = value->base;
-    int unique = before != NULL && aic_rt_own(before);
     aic_rt_vec_fill_buffer(out, value->ptr, value->len, value->elem, unique ? NULL : ops);
     if (unique) {
         aic_rt_count_as_reallocate(cap * value->elem, 1);
@@ -5131,7 +5187,14 @@ static void aic_rt_vec_move_into(
 }
 
 static AIC_RT_NOINLINE void aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
-    aic_rt_vec_move_into(value, aic_rt_vec_alloc_buffer(cap, value->elem), cap, ops);
+    int unique = value->base != NULL && aic_rt_own(value->base);
+    if (unique && aic_rt_vec_can_resize(value, cap)) {
+        if (!aic_rt_vec_capacity_exists(cap, value->elem) || !aic_rt_vec_try_resize(value, cap)) {
+            aic_rt_out_of_memory(cap, value->elem);
+        }
+        return;
+    }
+    aic_rt_vec_move_into(value, aic_rt_vec_alloc_buffer(cap, value->elem), cap, unique, ops);
 }
 
 /* Turns the caller's reference to `value` into sole ownership of a buffer with
@@ -5927,6 +5990,14 @@ int64_t aic_rt_vec_try_reserve(
         return 1;
     }
     size_t cap = aic_rt_vec_grown_capacity(value.cap, need);
+    int unique = value.base != NULL && aic_rt_own(value.base);
+    if (unique && aic_rt_vec_can_resize(&value, cap)) {
+        AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+        if (aic_rt_vec_capacity_exists(cap, value.elem) && aic_rt_vec_try_resize(&value, cap)) {
+            return 0;
+        }
+        return cap != need && aic_rt_vec_try_resize(&value, need) ? 0 : 2;
+    }
     unsigned char* out = NULL;
     if (aic_rt_vec_capacity_exists(cap, value.elem)) {
         out = (unsigned char*)aic_rt_try_malloc(cap * value.elem);
@@ -5939,7 +6010,7 @@ int64_t aic_rt_vec_try_reserve(
         return 2;
     }
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
-    aic_rt_vec_move_into(&value, out, cap, ops);
+    aic_rt_vec_move_into(&value, out, cap, unique, ops);
     return 0;
 }
 

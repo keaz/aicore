@@ -7,6 +7,7 @@ This file has a section for each release. The newest is at the top. Each section
 ### What is new
 
 - Builds keep the objects that `clang` made and use them again when nothing changed, for all projects: [the build cache](docs/cli-contract.md#the-build-cache). `aic cache` shows it and `aic cache clear` removes it.
+- A large `Vec` that grows needs up to half less memory at its peak, because its buffer grows in place or its pages move without a copy ([costs](docs/reference/memory.md#value-semantics-of-collections)).
 - A debug build of a large program compiles only the parts that changed ([how](docs/llvm-backend.md#large-programs-in-parts)). In a stack trace of such a program, some names end with a checksum instead of a number.
 - A small program is about five times as fast without `--release`, because a debug build of it has `-O1` now. Stack traces still have a line for each call. Large programs, `--debug-info` and builds with a check such as `--asan` keep `-O0` ([levels](docs/llvm-backend.md#optimization-levels-perf-t1)). The report of `aic test` has `"opt_level": "debug"` when no option chose a level.
 - `vec.sort` needs about half of the time and less memory. Equal elements keep their order, as before.

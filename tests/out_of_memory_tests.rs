@@ -150,6 +150,13 @@ fn room_for(v: Vec[String], count: Int) -> String {
     }
 }
 
+/// Nobody else has the list, so its buffer can get another size.
+fn room_for_own(count: Int) -> String {
+    let mut v: Vec[String] = [];
+    for i in 0..4 { v = vec.push(v, f"own {i}"); };
+    room_for(vec.reserve(v, 1), count)
+}
+
 fn main() -> Int effects { io } capabilities { io } {
     let mut names: Vec[String] = [];
     for i in 0..9 { names = vec.push(names, f"name {i}"); };
@@ -158,6 +165,7 @@ fn main() -> Int effects { io } capabilities { io } {
     println_str(string.join(other, ","));
     println_str(room_for(names, 6));
     println_str(room_for(names, 7).to_upper());
+    println_str(room_for_own(5));
     println_str(string.split("a b c", " ").debug());
 
     let mut jobs: Map[(Int, String), Fn(Int) -> Int] = map.new_map();
@@ -250,6 +258,11 @@ fn a_size_that_no_memory_has_ends_the_program_with_a_message() {
         (
             "vec.reserve([1], 4999999999999999)",
             "40000000000000000 bytes",
+        ),
+        // This buffer could grow in place.
+        (
+            "vec.reserve(vec.range(0, 4096), 4999999999999999)",
+            "40000000000032760 bytes",
         ),
         (
             "vec.new_vec_with_capacity(9223372036854775807)",

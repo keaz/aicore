@@ -272,6 +272,17 @@ fn texts_and_growing_vectors_count_their_bytes() {
         "allocate.bytes=8 allocate.count=1 check_unique.count=6 check_unique.unique=6 \
          free.count=3 reallocate.bytes=96 reallocate.count=2 release.last=1 release.local=1",
     );
+    // The last two of these growths use `realloc`, and count as the others do.
+    check(
+        "fn main() -> Int {
+            let mut v = vec.vec_of(0);
+            for i in 1..5000 { v = v.push(i); };
+            v.len() - 5000
+        }",
+        "allocate.bytes=8 allocate.count=1 check_unique.count=5011 check_unique.unique=5011 \
+         free.count=13 reallocate.bytes=131040 reallocate.count=12 release.last=1 \
+         release.local=1",
+    );
 }
 
 #[test]

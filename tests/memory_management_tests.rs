@@ -4836,6 +4836,350 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     assert!(many <= few + 10, "{few} and {many} allocations");
 }
 
+/// Growth in all situations where the old buffer is still in use, or holds more than the
+/// elements of the value.
+const GROWTH: &str = r#"
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Noisy { id: Int }
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } {
+        if self.id % 1000 == 1 { println_str(f"drop {self.id}") } else { () }
+    }
+}
+
+/// `n` is a power of two, so the buffer is full and the next element needs a larger one.
+fn texts(n: Int) -> Vec[String] {
+    let mut v: Vec[String] = [];
+    for i in 0..n { v = vec.push(v, f"t{i}"); };
+    v
+}
+
+fn noisy(n: Int) -> Vec[Noisy] {
+    let mut v: Vec[Noisy] = [];
+    for i in 0..n { v = vec.push(v, Noisy { id: i }); };
+    v
+}
+
+/// The length and the sum of all numbers, so that each element counts.
+fn sum(v: Vec[String]) -> String {
+    let mut total = 0;
+    for text in v { total += match string.parse_int(string.substring(text, 1, len(text))) { Ok(k) => k, Err(_) => -1 }; };
+    f"{v.len}:{total}"
+}
+
+fn second_owner(n: Int) -> String {
+    let mut v = texts(n);
+    let old = v;
+    v = vec.push(v, "t1");
+    let full = texts(n);
+    let more = vec.reserve(full, 1);
+    let middle = vec.insert(full, 1, "t2");
+    let tried = match vec.try_reserve(full, 1) { Ok(w) => vec.push(w, "t3"), Err(_) => [] };
+    f"{sum(old)} {sum(v)} {sum(full)} {sum(more)} {sum(middle)} {sum(tried)} {sum(vec.append(full, full))}"
+}
+
+fn from_the_front(n: Int) -> String {
+    let mut v = texts(n);
+    v = vec.remove_at(v, 0);
+    v = vec.remove_at(v, 0);
+    let room = vec.vec_cap(v);
+    while v.len < room { v = vec.push(v, "t0"); };
+    v = vec.push(v, "t5");
+    f"{sum(v)} {v[0]}"
+}
+
+fn hidden_tail(n: Int) -> String {
+    let mut v = texts(n);
+    let mut both = "";
+    {
+        let all = v;
+        v = vec.pop(vec.pop(v));
+        both = f"{all.len} {v.len}";
+    }
+    // Only `v` is left, and two texts lie behind it.
+    v = vec.reserve(v, 3);
+    f"{both} {sum(v)}"
+}
+
+fn from_itself(n: Int) -> String {
+    let mut v = texts(n);
+    v = vec.push(v, v[n - 1]);
+    let mut w = texts(n);
+    w = vec.insert(w, 1, w[n - 1]);
+    f"{sum(v)} {v[n]} {sum(w)} {w[0]} {w[1]} {w[2]} {w[n]}"
+}
+
+/// The list is empty after the removals, and starts again behind them or in a new buffer.
+fn emptied(n: Int) -> String {
+    let mut v = texts(n);
+    let mut taken = 0;
+    while v.len > 0 {
+        taken += len(v[0]);
+        v = vec.remove_at(v, 0);
+    };
+    for i in 0..2 * n + 1 { v = vec.push(v, f"t{i}"); };
+    f"{taken} {sum(v)} {v[0]} {v[2 * n]}"
+}
+
+fn change(texts: RefMut[Vec[String]], first: String, last: String) -> () {
+    (*texts)[0] = first;
+    *texts = vec.push(*texts, last);
+}
+
+/// The end of a lock gives the texts counts for several threads. The next lock changes
+/// the first text and then needs a larger buffer.
+fn locked(n: Int) -> String effects { concurrency, env } capabilities { concurrency, env } {
+    let Ok(state) = try_new_mutex(texts(n - 1)) else { return "failed"; };
+    for round in 0..3 {
+        let Ok(taken) = lock(state) else { return "failed"; };
+        let mut guard = taken;
+        change(&mut guard.value, f"t{n + round}", f"t{round}");
+    };
+    let Ok(guard) = lock(state) else { return "failed"; };
+    f"{sum(guard.value)} {guard.value[0]}"
+}
+
+fn closures(n: Int) -> Int {
+    let mut v: Vec[Fn() -> Int] = [];
+    for i in 0..n { v = vec.push(v, || -> Int { i }); };
+    let before = v;
+    v = vec.push(v, || -> Int { before.len });
+    let last = v[n];
+    let mut total = last();
+    for f in v { total += f(); };
+    total
+}
+
+fn try_more(n: Int) -> String {
+    let v = texts(n);
+    let negative = match vec.try_reserve(v, -1) { Ok(w) => sum(w), Err(_) => "error" };
+    let large = match vec.try_reserve(v, 9223372036854775807) { Ok(_) => "room", Err(TooLarge) => "too large", Err(OutOfMemory) => "no memory" };
+    match vec.try_reserve(texts(n), 1) {
+        Ok(w) => f"{negative} {large} {sum(w)} {vec.vec_cap(w) == 2 * n}",
+        Err(_) => "error",
+    }
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let n = match env.arg_at(1) { Some(text) => match string.parse_int(text) { Ok(k) => k, Err(_) => 0 }, None => 0 };
+    println_str(second_owner(n));
+    println_str(from_the_front(n));
+    println_str(emptied(n));
+    println_str(hidden_tail(n));
+    println_str(from_itself(n));
+    println_str(locked(n));
+    print_int(closures(n));
+    println_str(try_more(n));
+    {
+        let mut v = noisy(n);
+        println_str("full");
+        v = vec.push(v, Noisy { id: n });
+        println_str("grown");
+    }
+    let failed: Task[Int] = spawn(|| -> Int {
+        let mut v = noisy(n);
+        v = vec.push(v, Noisy { id: n });
+        v = vec.push(v, Noisy { id: 0 });
+        v[2 * n].id
+    });
+    println_str(match join_value(failed) { Ok(_) => "value", Err(_) => "panic" });
+    0
+}
+"#;
+
+fn build_program(dir: &Path, name: &str, source: &str, env: &[(&str, &str)]) -> PathBuf {
+    let file = dir.join(format!("{name}.aic"));
+    std::fs::write(&file, source).expect("write source");
+    let program = dir.join(name);
+    let mut command = Command::new(support::aic());
+    command.arg("build").arg(&file).arg("-o").arg(&program);
+    let output = command.envs(env.iter().copied()).output();
+    let output = output.expect("run aic build");
+    assert!(output.status.success(), "{output:?}");
+    program
+}
+
+#[test]
+fn a_growing_vector_leaves_its_old_buffer_to_others() {
+    // The leak check makes each growth without a second owner a `realloc` that moves. A
+    // normal program uses `realloc` from 16 KB.
+    let dir = tempdir().expect("tempdir");
+    let checked = build_program(dir.path(), "checked", GROWTH, &[("AIC_CHECK_LEAKS", "1")]);
+    let normal = build_program(dir.path(), "normal", GROWTH, &[]);
+    let small = [
+        "8:28 9:29 8:28 8:28 9:30 9:31 16:56",
+        "7:32 t2",
+        "16 17:136 t0 t16",
+        "8 6 6:15",
+        "9:35 t7 9:35 t0 t7 t1 t7",
+        "10:34 t10",
+        "44",
+        "8:28 too large 8:28 true",
+        "full",
+        "grown",
+        "drop 1",
+        "drop 1",
+        "panic",
+    ];
+    let large = [
+        "2048:2096128 2049:2096129 2048:2096128 2048:2096128 2049:2096130 2049:2096131 4096:4192256",
+        "2047:2096132 t2",
+        "9130 4097:8390656 t0 t4096",
+        "2048 2046 2046:2092035",
+        "2049:2098175 t2047 2049:2098175 t0 t2047 t1 t2047",
+        "2050:2096134 t2050",
+        "2100224",
+        "2048:2096128 too large 2048:2096128 true",
+        "full",
+        "grown",
+        "drop 1",
+        "drop 1001",
+        "drop 2001",
+        "drop 1",
+        "drop 1001",
+        "drop 2001",
+        "panic",
+    ];
+    for (program, length, expected) in [
+        (&checked, "8", &small[..]),
+        (&checked, "2048", &large[..]),
+        (&normal, "2048", &large[..]),
+    ] {
+        let output = Command::new(program).arg(length).output().expect("run");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(lines, expected, "{length}: {output:?}");
+        assert_eq!(output.status.code(), Some(0), "{length}: {output:?}");
+    }
+}
+
+/// The second owner ends in another thread directly before the growth. Without the wait,
+/// it is often still there. ThreadSanitizer sees `realloc` as a write, so the question
+/// for the only owner has to order it behind the last read of the other thread.
+#[test]
+fn a_vector_grows_after_its_second_owner_ended_in_another_thread() {
+    let source = r#"
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.time;
+import std.vec;
+
+fn texts(n: Int) -> Vec[String] {
+    let mut v: Vec[String] = [];
+    for i in 0..n { v = vec.push(v, f"t{i}"); };
+    v
+}
+
+fn sum(v: Vec[String]) -> Int {
+    let mut total = 0;
+    for text in v { total += match string.parse_int(string.substring(text, 1, len(text))) { Ok(k) => k, Err(_) => -1 }; };
+    total
+}
+
+/// The task gets the last `Arc`, so its end leaves only `v`. Only the count of the
+/// buffer tells this thread about that.
+fn grow(n: Int, wait: Int) -> String effects { concurrency, time } capabilities { concurrency, time } {
+    let state = arc_new(texts(n));
+    let mut v = match arc_get(state) { Ok(value) => value, Err(_) => [] };
+    let task = spawn(|| -> Int {
+        match arc_get(state) { Ok(value) => sum(value), Err(_) => -1 }
+    });
+    if wait > 0 { time.sleep_ms(wait) } else { () };
+    v = vec.push(v, "t1");
+    v[0] = "t2";
+    let grown = sum(v);
+    match join_value(task) { Ok(read) => f"{read} {grown}", Err(_) => "panic" }
+}
+
+fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concurrency, env, time } {
+    let n = match env.arg_at(1) { Some(text) => match string.parse_int(text) { Ok(k) => k, Err(_) => 0 }, None => 0 };
+    let first = grow(n, 0);
+    for i in 1..40 {
+        let next = grow(n, i % 2 * 5);
+        if next != first { println_str(f"{i}: {next}") } else { () };
+    };
+    println_str(first);
+    0
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    for (name, variable, lengths) in [
+        ("checked", "AIC_CHECK_LEAKS", &["8", "2048"][..]),
+        ("threads", "AIC_TSAN", &["2048"][..]),
+    ] {
+        let program = build_program(dir.path(), name, source, &[(variable, "1")]);
+        for length in lengths {
+            let output = Command::new(&program).arg(length).output().expect("run");
+            let expected = if *length == "8" {
+                "28 31\n"
+            } else {
+                "2096128 2096131\n"
+            };
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(stdout, expected, "{name} {length}: {output:?}");
+            assert_eq!(output.status.code(), Some(0), "{name} {length}: {output:?}");
+        }
+    }
+}
+
+/// The most memory that a program had, in bytes.
+#[cfg(unix)]
+fn peak_memory(program: &Path) -> u64 {
+    /// `struct rusage`: two times of 16 bytes, and 14 numbers.
+    #[repr(C)]
+    struct Usage {
+        times: [i64; 4],
+        max_rss: i64,
+        others: [i64; 13],
+    }
+    extern "C" {
+        fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
+    }
+    let child = Command::new(program).spawn().expect("run program");
+    let pid = i32::try_from(child.id()).expect("a process id");
+    let mut status = -1;
+    let mut usage = Usage {
+        times: [0; 4],
+        max_rss: 0,
+        others: [0; 13],
+    };
+    // SAFETY: both pointers are valid for the call, and nobody else waits for the child.
+    let waited = unsafe { wait4(pid, &mut status, 0, &mut usage) };
+    assert_eq!((waited, status), (pid, 0));
+    let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+    u64::try_from(usage.max_rss).expect("a size") * unit
+}
+
+/// One element after the last growth, the old and the new buffer had 64 MB together, and
+/// 96 MB on macOS, which keeps freed buffers in the process.
+#[cfg(all(unix, target_pointer_width = "64"))]
+#[test]
+fn a_large_growing_vector_does_not_need_a_second_buffer() {
+    let dir = tempdir().expect("tempdir");
+    let source = r#"
+import std.vec;
+
+fn main() -> Int {
+    let mut v: Vec[Int] = [];
+    for i in 0..4194305 { v = vec.push(v, i); };
+    v[4194304] - 4194304
+}
+"#;
+    // ThreadSanitizer needs memory of its own.
+    let program = build_program(dir.path(), "large", source, &[("AIC_TSAN", "0")]);
+    let peak = peak_memory(&program);
+    assert!(peak > 32 << 20, "{peak} bytes, but the elements need 32 MB");
+    assert!(peak < 48 << 20, "{peak} bytes");
+}
+
 /// An append in place to a shared buffer must not add an element that leads
 /// back to the buffer, which would then keep itself alive. A closure and a `dyn`
 /// value can hold the vector they go into, directly or through other values.

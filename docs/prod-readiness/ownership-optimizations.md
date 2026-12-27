@@ -63,11 +63,12 @@ These paths exist, so none of them is a candidate.
 | `v[i] = f(v[i])`, `*b = f(*b)` and `x.f = f(x.f)` move the old value into the call | `src/ownership/data.rs` |
 | A part leaves a box that ends there, and a change through `*b` stays in the cell | `src/codegen/generator_box.rs` |
 | `pop`, and taking the first element, are views of the same buffer | `aic_rt_vec_pop` in `src/codegen/runtime/part01.c` |
+| A `Vec` of 16 KB or more grows with `realloc`: the old and the new buffer are not there at the same time ([#595]) | `aic_rt_vec_try_resize` in `src/codegen/runtime/part01.c` |
 | `text += part` writes behind the old bytes | `src/codegen/runtime/part03.c` |
 | Direct access to the elements of a `Vec` and the bytes of a text | [#565], Wave 6 |
 | A value ends without recursion, however deep it is | `aic_rt_releases` in `src/codegen/runtime/part01.c` |
 
-Other issues own these: the size of an enum ([#568]), sort, JSON and the text of numbers ([#571]), the peak of a vector that grows ([#595]), and the room for a loop that fills a vector ([#596]).
+Other issues own these: the size of an enum ([#568]), sort, JSON and the text of numbers ([#571]), and the room for a loop that fills a vector ([#596]).
 
 ## Where the Operations Are
 

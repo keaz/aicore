@@ -38,7 +38,7 @@ A *block* is one piece of heap memory: the buffer of a `Vec`, the bytes of a `St
 | Operation | What it counts |
 |---|---|
 | `allocate` | Requests for memory (`count`) and their `bytes`: new blocks, and what the runtime needs for itself. |
-| `reallocate` | A block that had one owner got another size. Its contents moved, and nothing else has to be done for them. A `Vec` or a `Map` that grows does this. |
+| `reallocate` | A block that had one owner got another size. Its contents moved, and nothing else has to be done for them. A `Vec` or a `Map` that grows does this. The count is the same when the system can give the block its new size without a move. |
 | `copy` | The contents of a block were written a second time, when their number is known only at run time: the elements of a vector or the bytes of a text. Each source is one copy, so `a + b` has two. |
 | `detach` | A write found another owner, so it made a block of its own first. |
 | `retain` | A value got one more owner: `local` for a block of one thread, `atomic` for a block that several threads can use, `owner` for a value with a handle or a `drop` method, an `Arc`, a channel and the like. |
