@@ -54,8 +54,16 @@ impl Checker<'_> {
         let (Some(lhs), Some(rhs)) = (numeric_kind(&lhs_ty), numeric_kind(&rhs_ty)) else {
             return error;
         };
+        if lhs_ty == rhs_ty {
+            // The operator does not take this type.
+            return error;
+        }
+        let is_for_bits = matches!(operands.op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor);
         // More bits on the left are another result of a shift.
         let is_shift = operands.op.is_shift();
+        if (is_for_bits || is_shift) && (lhs.is_float() || rhs.is_float()) {
+            return error;
+        }
         let place = operands.expected.map(|ty| self.normalize_type(ty));
         let place = place.filter(|_| !operands.op.is_comparison());
         let place = place.as_deref().and_then(numeric_kind);
@@ -459,6 +467,37 @@ mod tests {
             let found = diagnostics_for(&source);
             assert!(!error_codes(&found).is_empty(), "{statements}");
             assert!(helps(&source).contains(help), "{statements}\n{found:#?}");
+            let fixes = found.iter().flat_map(|it| &it.suggested_fixes);
+            assert_eq!(fixes.count(), 0, "{found:#?}");
+        }
+    }
+
+    #[test]
+    fn two_operands_of_the_same_type_need_no_conversion() {
+        let rem = "`math.rem(a, b)` of `std.math` is the remainder of two `Float` values";
+        for (statements, help) in [
+            ("let c = 5.5 % 2.0;", rem),
+            ("let mut c = 5.5; c %= 2.0;", rem),
+            ("let c = 5.5f32 % 2.0f32;", rem),
+            ("let c = 5.5 & 2.0;", ""),
+            ("let c = 5.5 | 2.0;", ""),
+            ("let c = 5.5 ^ 2.0;", ""),
+            ("let c = 5.5 << 2.0;", ""),
+            ("let c = 5.5 >> 2.0;", ""),
+            ("let c = 5.5 >>> 2.0;", ""),
+            // `Float` is a name for `Float64`.
+            (
+                "let a: Float = 5.5; let b: Float64 = 2.0; let c = a % b;",
+                rem,
+            ),
+            // The operator has no operands of the wider type.
+            ("let c = 5u8 & 2.0;", ""),
+            ("let c = 5.5 ^ 2.0f32;", ""),
+        ] {
+            let source = program(statements);
+            let found = diagnostics_for(&source);
+            assert_eq!(error_codes(&found), ["E1230"], "{statements}");
+            assert_eq!(helps(&source), help, "{statements}");
             let fixes = found.iter().flat_map(|it| &it.suggested_fixes);
             assert_eq!(fixes.count(), 0, "{found:#?}");
         }

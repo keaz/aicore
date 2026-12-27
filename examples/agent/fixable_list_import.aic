@@ -1,0 +1,17 @@
+module examples.agent.fixable_list_import;
+
+import std.io;
+import std.math;
+
+// The list needs `import std.vec;`, and this is the only error (E1304). One run of
+// `aic diag apply-fixes` adds the import. Then `aic check` passes.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0.0;
+    for side in [2.25, 6.25] {
+        println_str(f"{side} has the root {math.sqrt(side)}");
+        total += side;
+    };
+    println_str(f"{total}");
+    0
+}

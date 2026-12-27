@@ -867,6 +867,9 @@ struct Checker<'a> {
     must_end_targets: Vec<(String, Vec<ir::GenericParam>)>,
     generic_call_sites: Vec<GenericCallSite>,
     current_param_positions: BTreeMap<String, usize>,
+    /// The parameters without a type of the closures around the current place. The call
+    /// that has the closure can still give them one.
+    open_parameters: Vec<String>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     dyn_calls: BTreeMap<ir::NodeId, ir::SymbolId>,
@@ -1715,6 +1718,7 @@ impl<'a> Checker<'a> {
             must_end_targets: Vec::new(),
             generic_call_sites: Vec::new(),
             current_param_positions: BTreeMap::new(),
+            open_parameters: Vec::new(),
             call_arg_orders: BTreeMap::new(),
             call_symbols: BTreeMap::new(),
             dyn_calls: BTreeMap::new(),
@@ -5722,6 +5726,33 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the local `name` with the type `ty` has no type because of an error. Then a
+    /// place that uses it does not say what it is: an argument for `dyn Shape` can be a
+    /// `Circle`. A parameter without a type gets it from its uses.
+    fn is_failed_local(&self, name: &str, ty: &str) -> bool {
+        self.has_failed(ty)
+            && !self.current_param_positions.contains_key(name)
+            && !self.open_parameters.iter().any(|it| it == name)
+    }
+
+    /// The type that `f"{expr}"` expects. A text shows values of many types, so it says
+    /// nothing about a variable without a type. Only a parameter with the type `_` is a
+    /// `String` then.
+    fn expected_in_text(
+        &self,
+        expr: &ir::Expr,
+        locals: &BTreeMap<String, String>,
+    ) -> Option<&'static str> {
+        let is_open = match &expr.kind {
+            ir::ExprKind::Var(name) => {
+                locals.get(name).is_some_and(|ty| ty == "<?>")
+                    && !self.current_param_positions.contains_key(name)
+            }
+            _ => false,
+        };
+        (!is_open).then_some("String")
+    }
+
     fn refine_variable_with_expected(
         &mut self,
         expr: &ir::Expr,
@@ -5732,6 +5763,9 @@ impl<'a> Checker<'a> {
             return None;
         };
         let local_ty = locals.get(name).cloned()?;
+        if self.is_failed_local(name, &local_ty) {
+            return None;
+        }
         let expected_norm = self.normalize_type(expected_ty);
         if !contains_unresolved_type(&local_ty)
             || contains_unresolved_type(&expected_norm)
@@ -7180,7 +7214,7 @@ impl<'a> Checker<'a> {
                         allowed_effects,
                         ctx,
                         contract_mode,
-                        Some("String"),
+                        self.expected_in_text(arg, locals),
                     );
                     let arg_ty = self.operand_type(arg, arg_ty);
                     // Integers, floats, Bool and Char are shown as text.
@@ -8774,6 +8808,7 @@ impl<'a> Checker<'a> {
                             if let Some(local_ty) = locals.get(name).cloned() {
                                 let expected_norm = self.normalize_type(expected);
                                 if contains_unresolved_type(&local_ty)
+                                    && !self.is_failed_local(name, &local_ty)
                                     && !contains_unresolved_type(&expected_norm)
                                     && !self.contains_type_variable(&expected_norm)
                                     && self.types_compatible(&expected_norm, &local_ty)
@@ -9606,6 +9641,11 @@ impl<'a> Checker<'a> {
                 let outer_loops = std::mem::take(&mut ctx.loop_stack);
                 let outer_effects = std::mem::take(&mut ctx.effects_used);
                 self.closure_depth += 1;
+                let outer_open = self.open_parameters.len();
+                let typed = params.iter().zip(&closure_param_tys);
+                let open = typed.filter(|(_, ty)| *ty == "<?>");
+                self.open_parameters
+                    .extend(open.map(|(param, _)| param.name.clone()));
                 let body_diags = self.diagnostics.len();
                 let mut body_ty = self.check_block(
                     body,
@@ -9654,6 +9694,7 @@ impl<'a> Checker<'a> {
                 self.use_drops_of_closure(expr.node, &mut own_effects);
                 self.use_change_of_closure(expr.node, &mut own_effects);
                 self.closure_depth -= 1;
+                self.open_parameters.truncate(outer_open);
                 ctx.fn_ret = outer_fn_ret;
                 ctx.checks_ensures = checks_ensures;
                 ctx.loop_stack = outer_loops;
@@ -23890,6 +23931,121 @@ mod fix_tests {
             "fixed source still has errors:\n{fixed}\n{after:#?}"
         );
         fixed
+    }
+
+    /// The type of the list is not known, so nothing says what its elements are. A second
+    /// error about them would be a guess.
+    #[test]
+    fn a_list_without_the_import_gives_no_other_error() {
+        for (body, lists) in [
+            // `f".."` shows a value of each type, so it says nothing about `v`.
+            ("for v in [1.5, 2.5] { let _ = f\"{v} {half(v)}\"; };", 1),
+            (
+                "for v in [1.5] { let s = f\"{v}\"; let _ = half(v + 1.0); };",
+                1,
+            ),
+            ("let v = [1.5][0]; let s = f\"{v}\"; let _ = half(v);", 1),
+            (
+                "let v = [1.5].get(0).unwrap_or(1.0); let s = f\"{v}\"; let _ = half(v);",
+                1,
+            ),
+            ("let v = [1.5]; let _ = half(v[0]); let n = v.len() + 1;", 1),
+            (
+                "let v = [\"a\"]; let s = f\"{v[0]}\"; let _ = string.join(v, s);",
+                1,
+            ),
+            (
+                "let _ = half([1.5][0]); let _ = string.join([\"a\"], \"\");",
+                2,
+            ),
+            (
+                "for v in [[1.5]] { for w in v { let s = f\"{w}\"; let _ = half(w); }; };",
+                2,
+            ),
+        ] {
+            let found = diagnostics_for(&program_with(body));
+            assert_eq!(
+                error_codes(&found),
+                vec!["E1304"; lists],
+                "{body}\n{found:#?}"
+            );
+            fix_and_recheck(&program_with(body));
+        }
+    }
+
+    fn program_with(body: &str) -> String {
+        format!(
+            "import std.string;
+struct Tile {{ side: Float }}
+trait Area {{ fn area(self) -> Float; }}
+impl Area[Tile] {{ fn area(self: Tile) -> Float {{ self.side * self.side }} }}
+fn area_of(shape: dyn Area) -> Float {{ shape.area() }}
+fn side_of(tile: Tile) -> Float {{ tile.side }}
+fn half(x: Float) -> Float {{ x / 2.0 }}
+fn main() -> Int {{
+    {body}
+    0
+}}
+"
+        )
+    }
+
+    #[test]
+    fn a_text_says_nothing_about_the_type_of_a_failed_value() {
+        for (body, code) in [
+            (
+                "let v = nothing(); let s = f\"{v}\"; let _ = half(v);",
+                "E1218",
+            ),
+            (
+                "for v in nothing() { let s = f\"{v}\"; let _ = half(v); };",
+                "E1218",
+            ),
+            ("let v = half(1.0).x; let _ = f\"{v} {half(v)}\";", "E1229"),
+            ("let f = |x| f\"{x} {half(x)}\";", "E1280"),
+            // An argument for `dyn Area` can be a `Tile`.
+            (
+                "let v = nothing(); let a = area_of(v); let b = side_of(v);",
+                "E1218",
+            ),
+        ] {
+            let found = diagnostics_for(&program_with(body));
+            assert_eq!(error_codes(&found), [code], "{body}\n{found:#?}");
+        }
+    }
+
+    #[test]
+    fn a_text_says_nothing_about_a_parameter_of_a_closure() {
+        let call = "fn call[T, U](f: Fn(T) -> U, x: T) -> U { f(x) }\n";
+        for body in [
+            "let n: Int = call(|x| { let s = f\"{x}\"; x }, 1);",
+            "let n: Float = call(|x| { let s = f\"{x}\"; half(x) }, 1.0);",
+            "let s = call(|x| f\"{x} {half(x)}\", 1.0);",
+            "let s: String = call(|x| { let s = f\"{x}\"; x }, \"a\");",
+        ] {
+            let found = diagnostics_for(&(program_with(body) + call));
+            assert!(error_codes(&found).is_empty(), "{body}\n{found:#?}");
+        }
+    }
+
+    #[test]
+    fn a_list_without_the_import_hides_no_other_error() {
+        for body in [
+            "for v in [half(true)] { let s = f\"{v}\"; };",
+            "for v in [1.5] { let s = f\"{v}\"; }; let _ = half(true);",
+            "for v in [1.5] { let s = f\"{v} {half(true)}\"; };",
+        ] {
+            let mut codes = error_codes(&diagnostics_for(&program_with(body)));
+            codes.sort();
+            assert_eq!(codes, ["E1214", "E1304"], "{body}");
+        }
+    }
+
+    #[test]
+    fn the_example_needs_only_the_import_of_its_list() {
+        let source = include_str!("../examples/agent/fixable_list_import.aic");
+        assert_eq!(error_codes(&diagnostics_for(source)), ["E1304"]);
+        assert!(fix_and_recheck(source).contains("import std.math;\nimport std.vec;\n"));
     }
 
     #[test]
