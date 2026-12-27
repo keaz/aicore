@@ -130,12 +130,6 @@ fn every_registered_code_has_exactly_one_catalog_row() {
         "codes with more than one catalog row: {}",
         duplicated.join(", ")
     );
-
-    let summary = format!("({} codes)", REGISTERED_DIAGNOSTIC_CODES.len());
-    assert!(
-        catalog_text().contains(&summary),
-        "catalog introduction must state the registry size as `{summary}`"
-    );
 }
 
 /// Shared trigger programs or descriptions mean a row was filled with a

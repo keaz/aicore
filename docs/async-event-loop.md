@@ -218,12 +218,10 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
   - async submit+await bridge polling (`exec_async_await_submit_bridge_drives_reactor_without_task_spawn`)
   - negative async-wait paths (`exec_net_async_wait_negative_paths_are_stable`) for invalid handles, timeout retry semantics, and single-consumer re-wait behavior
   - TLS async lifecycle controls (`exec_tls_async_wait_selection_and_poll_paths_are_stable`, `exec_tls_async_cancel_reports_typed_cancelled_error`, `exec_tls_async_pressure_shutdown_and_backpressure_are_deterministic`, `exec_runtime_tls_async_lifecycle_sustained_churn_is_leak_free`)
-- CI example coverage in `scripts/ci/examples.sh` includes `examples/io/async_net_event_loop.aic` in both:
-  - `check_pass` (compile/check gate)
-  - `run_pass` (runtime gate)
+- CI example coverage in `scripts/ci/examples.sh` checks `examples/io/async_net_event_loop.aic` and runs it.
 - CI also includes `examples/io/async_await_submit_bridge.aic` in both check and run gates.
 - CI also includes `examples/io/async_net_worker_pool.aic` in both check and run gates for concurrent multi-connection worker-pool coverage.
-- CI also includes `examples/io/fs_async_await_bridge.aic`, `examples/io/fs_async_runtime_controls.aic`, and `examples/io/fs_async_tasks.aic` in both check and run gates for filesystem async coverage.
+- CI also includes `examples/io/fs_async_tasks.aic` in both check and run gates for filesystem async coverage. The leak gate also runs `examples/io/fs_async_await_bridge.aic` and `examples/io/fs_async_runtime_controls.aic`.
 - CI also includes `examples/io/tls_async_submit_wait.aic` in both check and run gates for TLS async submit/wait contract coverage.
 - CI also includes `examples/io/async_lifecycle_controls.aic` in both check and run gates for lifecycle controls coverage.
 - Runnable wait-many orchestration example: `examples/io/async_wait_many_orchestration.aic`.

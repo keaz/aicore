@@ -1,0 +1,306 @@
+# Implementation Notes: Checks And Releases
+
+*For the maintainer of AICore.*
+
+Gates, fuzzing, speed, releases and the self-host compiler. The [index](../ai-agent-implementation.md) has the other parts.
+
+## E8 Summary (Verification + Fuzzing + Performance Gates)
+
+### Conformance suites (E8-T1)
+
+- Conformance catalog (expected behavior source of truth):
+  - `examples/e8/conformance_pack/catalog.json`
+- Categories:
+  - `syntax`
+  - `typing`
+  - `diagnostics`
+  - `codegen`
+- Runner API:
+  - `load_catalog(path)` and `run_catalog(root, catalog)` in `src/conformance.rs`
+- Test:
+  - `tests/e8_conformance_tests.rs`
+
+### Lexer/parser/typechecker fuzzing (E8-T2)
+
+- Engine:
+  - `src/fuzzing.rs`
+- Targets:
+  - `FuzzTarget::Lexer`
+  - `FuzzTarget::Parser`
+  - `FuzzTarget::Typecheck`
+- Seed corpus:
+  - `tests/fuzz/corpus/*`
+- Regression replay corpus:
+  - `tests/fuzz/regressions/*`
+- Nightly stress gate:
+  - ignored test in `tests/e8_fuzz_tests.rs`
+  - workflow `.github/workflows/nightly-fuzz.yml`
+
+### Differential roundtrip validation (E8-T3)
+
+- Engine:
+  - `src/differential.rs`
+- Flow:
+  - parse -> IR build -> format -> parse -> IR build -> semantic snapshot compare
+- Report includes first divergence line when mismatch exists.
+- Tests:
+  - `tests/e8_differential_tests.rs`
+- Reference file:
+  - `examples/e8/roundtrip_random_seed.aic`
+
+### Execution matrix across targets (E8-T4)
+
+- Matrix definition:
+  - `examples/e8/execution-matrix.json`
+- Runner:
+  - `run_host_matrix(root, matrix)` in `src/execution_matrix.rs`
+- Modes:
+  - `debug`
+  - `release`
+- CI:
+  - dedicated `execution-matrix` job in `.github/workflows/ci.yml` (Linux + macOS).
+- Platform policy:
+  - Windows target is explicitly marked build-only (`execute=false`) with a documented note.
+
+### Performance budgets (E8-T5)
+
+- Budget policy:
+  - `benchmarks/service_baseline/budget.v1.json`
+- Target baselines:
+  - `benchmarks/service_baseline/baselines.v1.json`
+- Dataset stability lock:
+  - `benchmarks/service_baseline/dataset-fingerprint.txt`
+- Runner:
+  - `run_perf_gate(...)` and `build_trend_report(...)` in `src/perf_gate.rs`
+- Report artifact:
+  - `target/e8/perf-report.json`
+  - `target/e8/perf-report-<target>.json`
+  - `target/e8/perf-trend-<target>.json`
+- CI:
+  - `make test-e8` in Linux full validation job.
+  - per-target perf gate run in `execution-matrix` job (Linux + macOS) with perf artifacts uploaded.
+
+### Deterministic concurrency stress/replay (AGX3-T3)
+
+- Plan:
+  - `examples/e8/concurrency-stress-plan.json`
+- Gate:
+  - `tests/e8_concurrency_stress_tests.rs`
+- Coverage:
+  - `examples/io/worker_pool.aic`
+  - `examples/io/structured_concurrency.aic`
+  - `examples/io/generic_channel_types.aic`
+  - `examples/io/many_senders_and_receivers.aic`
+- Artifacts:
+  - `target/e8/concurrency-stress-report.json`
+  - `target/e8/concurrency-stress-schedule.json`
+  - `target/e8/concurrency-stress-replay.txt`
+- Replay control:
+  - `AIC_CONC_STRESS_REPLAY=<seed>:<round>:<case_id>`
+
+### Verification-quality runbooks (QV-T6)
+
+Agent-grade docs for all QV gates:
+
+- `docs/verification-quality/README.md`
+- `docs/verification-quality/contracts-proof-obligations.md`
+- `docs/verification-quality/effect-protocols.md`
+- `docs/agent-recipes/capabilities.md`
+- `docs/verification-quality/fuzz-differential-runbook.md`
+- `docs/verification-quality/concurrency-stress-replay.md`
+- `docs/verification-quality/perf-sla-playbook.md`
+- `docs/verification-quality/incident-reproduction.md`
+
+Verifier-focused examples:
+
+- `examples/verify/qv_contract_proof_fail.aic`
+- `examples/verify/qv_contract_proof_fixed.aic`
+- `examples/verify/capability_protocol_ok.aic`
+- `examples/verify/capability_missing_invalid.aic`
+- `examples/verify/fs_protocol_ok.aic`
+- `examples/verify/fs_protocol_invalid.aic`
+- `examples/verify/file_protocol.aic`
+- `examples/verify/file_protocol_invalid.aic`
+- `examples/verify/net_proc_protocol_ok.aic`
+- `examples/verify/net_proc_protocol_invalid.aic`
+
+## E9 Summary (Release Security + Operations)
+
+### Reproducibility pipeline (E9-T1)
+
+- Script: `scripts/release/release_ops.py` (`manifest`, `verify-manifest`). The release of `aic` is no part of `aic`.
+- Local CI: `make repro-check`
+
+### Release automation (E9-T2)
+
+- Workflow:
+  - `.github/workflows/release.yml`
+- CI integration:
+  - `.github/workflows/ci.yml` includes E9 checks in Linux full validation.
+- Local preflight:
+  - `make release-preflight`
+
+### SBOM, checksums and attestations (E9-T3)
+
+- Script: `scripts/release/release_ops.py sbom`
+- Files of a release: `scripts/release/release_files.py` (`pack`, `sums`, `notes`)
+- Licenses of the linked Rust packages: `scripts/release/third_party_licenses.py`. An unknown license or a missing text is an error, see `docs/release/matrix.md`.
+- Check like a user: `scripts/release/check_download.sh`. The release workflow runs it before it publishes, and `tests/release_files_tests.rs` runs it with changed files.
+- The commands of `docs/release/verify-download.md` and of the script are the same. A test compares them, so change both.
+
+### Security audit and threat model (E9-T4)
+
+- Threat model:
+  - `docs/security-threat-model.md`
+- Gate: `make security-audit` (`scripts/release/release_ops.py security-audit`). `src/main.rs` forbids `unsafe` code. `src/lib.rs` denies it, and `UNSAFE_PLACES` in the script counts the three places with `#[allow(unsafe_code)]`.
+
+### Sandboxed resource limits (E9-T5)
+
+- Runtime limits module:
+  - `src/sandbox.rs`
+- CLI:
+  - `aic run ... --sandbox none|ci|strict`
+- Linux implementation:
+  - `prlimit` wrapper in `run_with_limits(...)`
+- Permissions in the runtime (`part01.c`):
+  - `aic_rt_sandbox()` has the settings. `aic_rt_env_set_args` calls it before the program starts, and it reads the environment only then. Do not read `AIC_SANDBOX_*` or `AIC_TEST_NO_REAL_IO` in another place, because the program can change its environment.
+  - `aic_rt_sandbox_keeps(name)` says which variables nobody may change. Each function that changes the environment, or takes variables for a child, asks it.
+- C code: `SandboxPolicy::errors_for_c_code` gives `E5041` for each `extern` function and for `[native]`, when the policy denies something. `build_file` in `src/main.rs` and `run_profiled` in `src/profile.rs` call it before they generate code. A new way to run a program with a policy must call it too.
+
+### Compatibility and migration policy (E9-T6)
+
+- Policy doc:
+  - `docs/compatibility-migration-policy.md`
+- Migration runbook:
+  - `docs/security-ops/migration.md`
+- Support policy:
+  - `docs/release/lts-policy.md`
+  - `docs/release/compatibility-matrix.json`
+- OPS runbooks:
+  - `docs/security-ops/README.md`
+  - `docs/security-ops/release-runbook.md`
+  - `docs/security-ops/sandbox-operations.md`
+  - `docs/security-ops/telemetry.md`
+  - `docs/security-ops/migration.md`
+  - `docs/security-ops/incident-response.md`
+- CLI:
+  - `aic migrate <path> --dry-run --json`
+  - `aic migrate <path> --report <file>`
+- Check: `scripts/release/release_ops.py policy`
+  - `BRANCH_FIELDS` has the kinds of promises that `docs/release/compatibility-matrix.json` can make, so a promise such as a number of days needs a change of the script. `docs/release/lts-policy.md` has to name each branch and each system of that file.
+- `src/selfhost_mode.rs` has the check that `aic build` makes before it uses the self-host compiler.
+
+## Verification Gate Blocking (EPIC-QV #63)
+
+- Required gate command:
+  - `make test-e8`
+- Release-blocking chain:
+  - `.github/workflows/release.yml` `release-preflight` runs `make ci`.
+  - `make ci` runs `check`.
+  - `check` includes `test-e8`.
+- Continuous fuzz validation:
+  - `.github/workflows/nightly-fuzz.yml` runs `make test-e8-nightly-fuzz`.
+- Evidence artifacts:
+  - `target/e8/perf-report.json`
+  - `target/e8/perf-report-*.json`
+  - `target/e8/perf-trend-*.json`
+  - `target/e8/nightly-fuzz-report.json`
+- Verification examples:
+  - `examples/verify/qv_contract_proof_fail.aic`
+  - `examples/verify/qv_contract_proof_fixed.aic`
+  - `examples/verify/file_protocol.aic`
+  - `examples/verify/file_protocol_invalid.aic`
+
+## Operations Gate Blocking (EPIC-OPS #64)
+
+- Release preflight workflow:
+  - `.github/workflows/release.yml` runs `release-preflight` before build/publish.
+  - `release-preflight` runs `make ci` + policy/LTS/security checks.
+- Security workflow:
+  - `.github/workflows/security.yml` runs `make security-audit`, policy/LTS checks, and `make repro-check`.
+- Primary OPS commands:
+  - `make test-e9`
+  - `make security-audit`
+  - `make repro-check`
+  - `make release-preflight`
+- OPS examples:
+  - `examples/ops/migration_v1_to_v2/`
+  - `examples/ops/observability_demo/`
+  - `examples/ops/sandbox_profiles/`
+
+## Validation Inventory
+
+### Tests
+
+- Library/unit tests in:
+  - `src/package_workflow.rs`
+  - `src/docgen.rs`
+  - `src/std_policy.rs`
+  - `src/fuzzing.rs`
+  - `src/differential.rs`
+  - `src/execution_matrix.rs`
+  - `src/perf_gate.rs`
+  - `tests/unit_tests.rs`
+  - `tests/diagnostic_catalog_tests.rs` (every catalog trigger/fix program)
+- Runtime/execution tests in:
+  - `tests/execution_tests.rs`
+  - `tests/e8_matrix_tests.rs`
+  - `tests/e8_conformance_tests.rs`
+  - `tests/e8_fuzz_tests.rs`
+  - `tests/e8_differential_tests.rs`
+  - `tests/e8_perf_tests.rs`
+  - `tests/e9_release_ops_tests.rs`
+
+### Examples
+
+- `examples/e6/std_smoke.aic`
+- `examples/e6/pkg_app/`
+- `examples/e6/deps_checksum.aic`
+- `examples/e6/doc_sample.aic`
+- `examples/e6/deprecated_api_use.aic`
+- `examples/e7/cli_smoke.aic`
+- `examples/e7/diag_errors.aic`
+- `examples/e7/explain_trigger.aic`
+- `examples/e7/suggest_effects_demo.aic`
+- `examples/e7/lsp_project/`
+- `examples/e7/harness/`
+- `examples/e8/conformance_pack/`
+- `examples/e8/roundtrip_random_seed.aic`
+- `examples/e8/matrix_program.aic`
+- `examples/e8/large_project_bench/`
+- `examples/e9/sandbox_smoke.aic`
+- `examples/data/bitwise_protocol.aic`
+- `examples/data/char_ops.aic`
+- `examples/data/template_literals.aic`
+- `examples/io/tcp_echo_client.aic`
+
+Examples are integrated into `scripts/ci/examples.sh`. The script writes all
+scratch output (including captured stdout/stderr of each example) under its
+per-run `ARTIFACT_DIR` (`mktemp -d`, removed by an `EXIT` trap); use
+`"$EXAMPLE_OUT"`, `"$EXAMPLE_ERR"`, or a path under `"$ARTIFACT_DIR"` for new
+checks, never a fixed `/tmp/...` path, so concurrent runs from different
+worktrees stay isolated.
+
+The `expect_...` functions run their check with `in_parallel`, next to the
+others: a process group with its own `TMPDIR`, `EXAMPLE_OUT` and `EXAMPLE_ERR`.
+`finish_jobs` waits for them and fails when one failed. A command that changes
+an example folder, or reads what another check wrote, comes after
+`finish_jobs`. Bash 3.2 does not stop at a `[[ ... ]]` that is false, so a check
+uses `if` and `exit 1`.
+
+## Docs Match the Implementation (REL-T2, #475)
+
+- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `aic check` and `aic build --artifact obj --all-functions`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `aic check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
+- When you change behaviour that a doc example shows, the doc test fails until the example is updated. Prefer a whole program over `fragment`; use `error=` for wrong examples so the code they show stays the code the compiler reports.
+- Links: `tests/doc_links_tests.rs`, also run by `make docs-check`, checks each link to a file or a heading of this repository in the pages of its list `PAGES`, and that `Cargo.toml`, the README, `COPYRIGHT.md` and the editor extension name the same license.
+- Grammar: `docs/grammar.ebnf` (`mvp-grammar-v8`, `GRAMMAR_VERSION` in `src/main.rs`) is checked by `tests/grammar_conformance_tests.rs`, also run by `make docs-check`: the EBNF file must be well formed (no undefined, duplicate or unreachable rules); every lexer keyword and `TokenKind` must appear in it (contextual keywords are listed in the test); 2000 programs generated from it with a fixed seed must parse with no error, and every alternative must be generated at least once; an Earley recognizer must accept every file under `examples/`, `tests/golden/` and `std/` that the parser accepts. Restrictions that EBNF cannot state are listed in the grammar header (rules L1 to L5). A parser change that adds syntax fails this test until the grammar has it.
+- Memory: `docs/reference/memory.md` "What is freed today" is the source for what is and is not freed (heap data is not freed until MEM-T2, #470). Update it in the same change as any MEM item.
+- README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.
+- `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
+
+## The Self-Host Compiler Is A Demonstrator (SELF-T0, #563)
+
+- Decision, milestones and the rules for the frozen compiler: `docs/selfhost/port-decision.md`. `docs/selfhost/scope-decision.md` is a short page that points to it, because issues and code comments name it.
+- What the compiler can and cannot do is a table in `docs/selfhost/README.md`. `scripts/selfhost/check_statements.py` reads the commands and the expected results from that table and runs them. A new statement about the compiler goes into the table, with its command. The programs are in `tests/selfhost/statements/`.
+- `aic build`: `run_selfhost_build` in `src/main.rs` refuses the modes `selfhost`, `supported` and `default` for inputs outside of `compiler/aic/` (exit code 2), and prints a warning for `experimental`.
+- Tests: `selfhost_statements_of_the_documents_are_true`, `no_document_presents_the_selfhost_compiler_as_a_choice_for_programs` and `selfhost_scope_decision_is_recorded_and_enforced` in `tests/selfhost_parity_tests.rs`, and `build_refuses_the_selfhost_compiler_for_programs` in `tests/e9_release_ops_tests.rs`.

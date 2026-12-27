@@ -2,7 +2,7 @@
 
 *For users of AICore.*
 
-This catalog covers all registered diagnostics from `src/diagnostic_codes.rs` (449 codes).
+This catalog covers all registered diagnostics from `src/diagnostic_codes.rs`.
 
 Each code has one row: what the compiler reports, how to produce it, and how to fix it.
 `tests/diagnostic_catalog_tests.rs` runs every trigger and fix program in this table, so the

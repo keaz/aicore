@@ -163,7 +163,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 **The allocator of the system.** The script sets `MallocSpaceEfficient=1` (macOS) and `MALLOC_ARENA_MAX=1` (Linux) for the server. Without it the server grows on macOS from 2,560 to 2,880 KiB in 1,000,000 requests, and to 3,296 KiB in 4,000,000. That is not a leak: `heap` shows 496 live blocks after 200,000 requests and 497 after 4,000,000. The allocator keeps free pages for each processor, and the threads of the server meet on more of them with time. With the setting, the memory stays at 1,600 KiB. So a server in production can be some hundred KiB larger than its live blocks.
 
-Small blocks are not in this: they come from [the pages of the runtime](../maintainer/ai-agent-implementation.md#heap-memory-mem-t2-470).
+Small blocks are not in this: they come from [the pages of the runtime](../maintainer/implementation/runtime.md#heap-memory-mem-t2-470).
 
 **When it fails,** find out which request does it: leave only one kind in `KINDS`. `AIC_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
 

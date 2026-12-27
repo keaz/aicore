@@ -1883,9 +1883,8 @@ fn scaffold_help_and_docs_are_consistent() {
     let playbook =
         fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
             .expect("read playbook");
-    let ai_impl =
-        fs::read_to_string(repo_root().join("docs/maintainer/ai-agent-implementation.md"))
-            .expect("read ai agent implementation");
+    let ai_impl = fs::read_to_string(repo_root().join("docs/maintainer/implementation/tools.md"))
+        .expect("read ai agent implementation");
 
     assert!(readme.contains("scaffold-guide.md"));
     assert!(cli_contract_doc.contains("Stable `scaffold` flags include"));

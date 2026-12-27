@@ -4,7 +4,7 @@
 
 Hand-off notes from the catalog rewrite (`Give every diagnostic code a verified trigger and fix in
 the catalog`). Read [`catalog.md`](../errors/catalog.md) and the "Diagnostic catalog contract" section of
-[`../ai-agent-implementation.md`](ai-agent-implementation.md) first. Each item below is
+[`implementation/tools.md`](implementation/tools.md#diagnostic-catalog-contract) first. Each item below is
 independent; pick one, follow `AGENTS.md`, and remove the item from this file when it is done.
 
 Run the catalog test after any compiler change:
@@ -68,7 +68,7 @@ build compiler/aic/tools/aic_selfhost`) and running `compiler/aic/tools/source_d
 
 Settled in Wave 2, item 2.5 (#467): `aic explain` builds each entry from the code's catalog row
 (cause, wrong and right example or how the code is produced, self-host meaning, fix strategy); see
-"Explain command" in [`../ai-agent-implementation.md`](ai-agent-implementation.md).
+"Explain command" in [`implementation/tools.md`](implementation/tools.md#explain-command-e7-t3).
 
 ## 7. Smaller compiler findings (done)
 

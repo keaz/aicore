@@ -39,7 +39,7 @@ Decisions about the design are in `adr/`: [memory model](adr/0001-memory-model.m
 ## I maintain AICore
 
 - [Plans and the order of the work](prod-readiness/execution-plan.md)
-- [Notes on the implementation](maintainer/ai-agent-implementation.md), the longest page here: search in it
+- [Notes on the implementation](maintainer/ai-agent-implementation.md), with a page for each part of the compiler
 - [Tests and gates](../tests/README.md), [runbooks for quality](verification-quality/README.md), [release gates](maintainer/release-security-ops.md), [security runbooks](security-ops/README.md)
 - The self-host compiler, a demonstrator and not for user programs: [what it can do](selfhost/README.md), [the way to a complete one](selfhost/port-decision.md), [supported-operation-runbook.md](selfhost/supported-operation-runbook.md)
 
