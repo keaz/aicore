@@ -45,7 +45,8 @@ impl Checker<'_> {
         let ir::ExprKind::Var(name) = &callee.kind else {
             return false;
         };
-        let found = self.struct_candidates(name);
+        let mut found = self.struct_candidates(name);
+        found.extend((self.constructor_of_alias(name)).map(|it| it.base().to_string()));
         let mut found = found.iter().filter_map(|it| self.visible_struct_info(it));
         found.any(|info| info.shape.has_constructor())
     }

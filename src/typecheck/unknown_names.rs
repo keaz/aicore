@@ -396,8 +396,8 @@ impl Checker<'_> {
         names.filter(|name| !name.starts_with("aic_") && !name.contains("::"))
     }
 
-    /// The help for `P(a: 1)` and `P(1, 2)` with a struct `P { .. }`, for `Q(1)` with
-    /// `type Q = P;`, and for `not (a)`.
+    /// The help for `P(a: 1)` and `P(1, 2)` with a struct `P { .. }`, or an alias of one,
+    /// and for `not (a)`.
     fn with_literal(
         &mut self,
         error: Diagnostic,
@@ -409,22 +409,9 @@ impl Checker<'_> {
                 return Ok(self.with_not(error, arg, call.span));
             }
         }
-        if let Some(alias) = self.type_aliases.get(path) {
-            let target = base_type_name(&alias.target).to_string();
-            let makes_values = self
-                .visible_struct_info(&target)
-                .is_some_and(|it| it.shape == crate::ast::StructShape::Tuple);
-            if makes_values {
-                let name = self.user_struct_name(&target);
-                let place = self.identifier_range_in(call.span, path, false);
-                return Ok(
-                    Self::with_new_name(error, path, &name, place, Confidence::Certain)
-                        .with_help(format!("`{path}` is another name of the type `{name}`")),
-                );
-            }
-            return Err(error);
-        }
         let strukt = self.struct_meant_by(path, call.span);
+        let alias = self.aliased_type(&strukt);
+        let strukt = alias.map_or(strukt, |it| it.base().to_string());
         let is_literal = self
             .visible_struct_info(&strukt)
             .is_some_and(|it| it.shape == crate::ast::StructShape::Named);
@@ -678,6 +665,8 @@ impl Checker<'_> {
     fn help_for_variant_with_value(&self, name: &str) -> Option<String> {
         let path = split_variant_path(name);
         let (owner, variant) = path.map_or((None, name), |(owner, variant)| (Some(owner), variant));
+        let alias = owner.and_then(|owner| self.aliased_type(owner));
+        let owner = alias.as_ref().map(|it| it.base()).or(owner);
         let is_meant = |of: &VariantMatch| {
             let name = Self::unqualified_name(&of.enum_name);
             owner.is_none_or(|owner| Self::unqualified_name(owner) == name)

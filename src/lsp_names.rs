@@ -733,6 +733,28 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The struct or the enum that the alias `item` stands for. Each other item stands for
+    /// itself.
+    fn behind_alias(&mut self, mut item: usize) -> Option<usize> {
+        let program = self.program;
+        let mut seen = BTreeSet::new();
+        while let ast::Item::Function(func) = &program.front.ast.items[item] {
+            let target = match &func.ret_type.kind {
+                ast::TypeKind::Named { name, .. }
+                    if decode_internal_type_alias(&func.name).is_some() && seen.insert(item) =>
+                {
+                    name
+                }
+                _ => return None,
+            };
+            item = match self.find_from(item, target, Group::Types)[..] {
+                [target] => target,
+                _ => return None,
+            };
+        }
+        Some(item)
+    }
+
     /// The enums with a variant `name` that the current module sees.
     fn enums_with(&self, name: &str) -> Vec<usize> {
         let mut all = Vec::new();
@@ -772,11 +794,15 @@ impl<'a> Walk<'a> {
     }
 
     /// The struct behind `Name { .. }`: a struct, or the fields of a variant.
-    fn struct_named(&self, name: &str, expected: Option<usize>) -> Option<usize> {
+    fn struct_named(&mut self, name: &str, expected: Option<usize>) -> Option<usize> {
         let (owner, variant) = match name.split_once("::") {
-            Some((owner, variant)) => (self.one_item(owner, Group::Types)?, variant),
+            Some((owner, variant)) => {
+                let owner = self.one_item(owner, Group::Types)?;
+                (self.behind_alias(owner)?, variant)
+            }
             None => {
-                if let Some(item) = self.one_item(name, Group::Types) {
+                let item = self.one_item(name, Group::Types);
+                if let Some(item) = item.and_then(|item| self.behind_alias(item)) {
                     if matches!(self.items()[item], ast::Item::Struct(_)) {
                         return Some(item);
                     }
@@ -908,6 +934,7 @@ impl<'a> Walk<'a> {
             return self.claim(Some(at), meaning);
         }
         let item = self.one_item(owner, group).filter(|_| of_types == 0);
+        let item = item.and_then(|item| self.behind_alias(item));
         let meaning = match item {
             Some(item) => {
                 let variant = self.variant_meaning(item);
@@ -3688,6 +3715,123 @@ mod tests {
                 "{mark}"
             );
         }
+    }
+
+    /// A value or a pattern through an alias has the name of the alias, and the variants,
+    /// fields and methods of the type.
+    #[test]
+    fn a_rename_covers_values_through_an_alias() {
+        let project = Project::new(&[
+            (
+                "src/forms.aic",
+                "module forms;\n\
+                 pub struct Port(pub Int);\n\
+                 pub struct Unit;\n\
+                 pub struct Point { pub x: Int }\n\
+                 impl Point { pub fn new(x: Int) -> Point { Point { x: x } } }\n\
+                 pub enum Kind { One(Int), Rec { a: Int } }\n\
+                 type P2 = Port;\n\
+                 type Nil = Unit;\n\
+                 type Spot = Point;\n\
+                 type Sort = Kind;\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import forms;\n\
+                 type Near = Spot;\n\
+                 fn port(port: Port) -> Int { match port { P2(1) => 0, P2(n) => n } }\n\
+                 fn spot(spot: Point) -> Int { let Spot { x } = spot; match spot { Near { x: 1 } => 0, _ => x } }\n\
+                 fn sort(sort: Kind) -> Int { match sort { Sort::One(n) => n, Sort::Rec { a: n } => n } }\n\
+                 fn nil(nil: Unit) -> Int { match nil { Nil => 1 } }\n\
+                 fn main() -> Int {\n\
+                 \x20   let ports = port(P2(1)) + port(forms.P2(2)) + nil(Nil);\n\
+                 \x20   let spots = spot(Spot { x: 1 }) + spot(Near::new(2));\n\
+                 \x20   ports + spots + sort(Sort::One(3)) + sort(Sort::Rec { a: 4 })\n\
+                 }\n",
+            ),
+        ]);
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "src/main.aic",
+                "port(^P2(1))",
+                &[
+                    "forms.aic: type Fresh = Port;",
+                    "main.aic: fn port(port: Port) -> Int { match port { Fresh(1) => 0, Fresh(n) => n } }",
+                    "main.aic: let ports = port(Fresh(1)) + port(forms.Fresh(2)) + nil(Nil);",
+                ],
+            ),
+            (
+                "src/forms.aic",
+                "pub struct ^Port",
+                &[
+                    "forms.aic: pub struct Fresh(pub Int);",
+                    "forms.aic: type P2 = Fresh;",
+                    "main.aic: fn port(port: Fresh) -> Int { match port { P2(1) => 0, P2(n) => n } }",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "{ ^Nil => 1",
+                &[
+                    "forms.aic: type Fresh = Unit;",
+                    "main.aic: fn nil(nil: Unit) -> Int { match nil { Fresh => 1 } }",
+                    "main.aic: let ports = port(P2(1)) + port(forms.P2(2)) + nil(Fresh);",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "let ^Spot",
+                &[
+                    "forms.aic: type Fresh = Point;",
+                    "main.aic: type Near = Fresh;",
+                    "main.aic: fn spot(spot: Point) -> Int { let Fresh { x } = spot; match spot { Near { x: 1 } => 0, _ => x } }",
+                    "main.aic: let spots = spot(Fresh { x: 1 }) + spot(Near::new(2));",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "Sort::^One(3)",
+                &[
+                    "forms.aic: pub enum Kind { Fresh(Int), Rec { a: Int } }",
+                    "main.aic: fn sort(sort: Kind) -> Int { match sort { Sort::Fresh(n) => n, Sort::Rec { a: n } => n } }",
+                    "main.aic: ports + spots + sort(Sort::Fresh(3)) + sort(Sort::Rec { a: 4 })",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "Sort::Rec { ^a: 4",
+                &[
+                    "forms.aic: pub enum Kind { One(Int), Rec { Fresh: Int } }",
+                    "main.aic: fn sort(sort: Kind) -> Int { match sort { Sort::One(n) => n, Sort::Rec { Fresh: n } => n } }",
+                    "main.aic: ports + spots + sort(Sort::One(3)) + sort(Sort::Rec { Fresh: 4 })",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "Near::^new",
+                &[
+                    "forms.aic: impl Point { pub fn Fresh(x: Int) -> Point { Point { x: x } } }",
+                    "main.aic: let spots = spot(Spot { x: 1 }) + spot(Near::Fresh(2));",
+                ],
+            ),
+        ];
+        for (file, mark, expected) in cases {
+            assert_eq!(
+                project.changed_lines(file, mark, "Fresh"),
+                *expected,
+                "{mark}"
+            );
+        }
+        assert_eq!(
+            project.changed_lines("src/main.aic", "spot(Spot { ^x: 1", "y"),
+            [
+                "forms.aic: pub struct Point { pub y: Int }",
+                "forms.aic: impl Point { pub fn new(x: Int) -> Point { Point { y: x } } }",
+                "main.aic: fn spot(spot: Point) -> Int { let Spot { y: x } = spot; match spot { Near { y: 1 } => 0, _ => x } }",
+                "main.aic: let spots = spot(Spot { y: 1 }) + spot(Near::new(2));",
+            ]
+        );
     }
 
     #[test]

@@ -87,9 +87,13 @@ fn literal_pattern(value: ConstValue) -> Option<ir::PatternKind> {
 impl Checker<'_> {
     /// Whether the pattern `name` without a payload means a constant when the matched
     /// type has no variant of that name.
-    fn names_constant(&self, name: &str) -> bool {
+    pub(super) fn names_constant(&self, name: &str) -> bool {
         match name.contains("::") {
-            true => self.functions.get(name).is_some_and(|it| it.is_const),
+            true => {
+                let behind_alias = self.path_behind_alias(name);
+                let name = behind_alias.as_deref().unwrap_or(name);
+                self.functions.get(name).is_some_and(|it| it.is_const)
+            }
             false => self.const_types.contains_key(name),
         }
     }

@@ -168,6 +168,7 @@ test-exec:
 	$(CARGO) test --locked --test memory_management_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test element_access_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test core_traits_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test alias_value_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test generic_instance_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test handle_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)

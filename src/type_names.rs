@@ -315,6 +315,8 @@ struct Declaration {
     is_function: bool,
     /// A struct whose name is a value or a constructor: `Origin`, `Meters(5)`.
     is_positional: bool,
+    /// The name of the type that an alias stands for, without a module.
+    alias_of: Option<String>,
     visibility: ast::Visibility,
     /// Where the item starts in its file, after a `pub`.
     start: usize,
@@ -491,6 +493,13 @@ impl<'a> Names<'a> {
             };
             let is_function = matches!(item, ast::Item::Function(func) if func.name == name);
             let is_positional = matches!(item, ast::Item::Struct(def) if !def.shape.is_named());
+            let alias_of = match item {
+                ast::Item::Function(func) if group == Group::Types => match &func.ret_type.kind {
+                    ast::TypeKind::Named { name, .. } => name.rsplit('.').next(),
+                    _ => None,
+                },
+                _ => None,
+            };
             if group == Group::Types && !is_std(&module) && LANGUAGE_TYPES.contains(&name) {
                 names.diagnostics.push(
                     Diagnostic::error(
@@ -515,6 +524,7 @@ impl<'a> Names<'a> {
                 group,
                 is_function,
                 is_positional,
+                alias_of: alias_of.map(str::to_string),
                 visibility,
                 start: item.span().start,
                 renamed: None,
@@ -871,9 +881,27 @@ impl<'a> Names<'a> {
         if found.iter().any(|it| it.is_function) {
             return None;
         }
-        let value = (found.iter()).find(|it| it.group == Group::Values || it.is_positional)?;
+        let is_value = |it: &&&Declaration| it.group == Group::Values || self.has_constructor(it);
+        let value = found.iter().find(is_value)?;
         let group = value.group;
         self.of_module(&path, name, group, span)
+    }
+
+    /// Whether `declaration` is a tuple struct or a unit struct, or an alias of one.
+    fn has_constructor(&self, declaration: &Declaration) -> bool {
+        let mut names = Vec::new();
+        let mut open = vec![declaration];
+        while let Some(next) = open.pop() {
+            if next.is_positional {
+                return true;
+            }
+            // An alias can stand for itself, which is an error of its own.
+            if let Some(name) = next.alias_of.as_ref().filter(|it| !names.contains(it)) {
+                names.push(name);
+                open.extend(self.declarations.get(name).into_iter().flatten());
+            }
+        }
+        false
     }
 
     fn is_accessible(&self, declaration: &Declaration) -> bool {

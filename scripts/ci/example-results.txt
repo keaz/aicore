@@ -280,6 +280,9 @@ examples/core/tuple_structs.aic fmt
 examples/core/tuple_structs.aic prints 42
 examples/core/tuple_types.aic fmt
 examples/core/tuple_types.aic prints 42
+examples/core/type_aliases.aic fmt
+examples/core/type_aliases.aic formatted
+examples/core/type_aliases.aic prints 42
 examples/core/type_argument_arity.aic prints 42
 examples/core/unit_values.aic formatted
 examples/core/unit_values.aic prints 42

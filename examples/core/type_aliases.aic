@@ -1,0 +1,66 @@
+// A type alias is another name for its type, also for values and patterns.
+import std.io;
+
+struct Port(Int);
+
+struct Point {
+    x: Int,
+    y: Int = 0,
+}
+
+impl Point {
+    const STEP: Int = 2;
+
+    fn right(self) -> Point {
+        Spot {x: self.x + Spot::STEP, y: self.y}
+    }
+}
+
+enum Event {
+    Opened(Port),
+    Moved { to: Point },
+    Closed,
+}
+
+struct Both[A, B] {
+    a: A,
+    b: B,
+}
+
+type Web = Port;
+
+type Spot = Point;
+
+type Signal = Event;
+
+// Both fields have one type.
+type Pair[T] = Both[T, T];
+
+type Found = Option[Int];
+
+fn weight(signal: Signal) -> Int {
+    match signal {
+        Signal::Opened(Web(80)) => 1,
+        Signal::Opened(Web(number)) => number,
+        Signal::Moved { to: Spot { x, .. } } => x,
+        Signal::Closed => 0,
+    }
+}
+
+fn first(pair: Pair[Found]) -> Int {
+    let Pair { a, b } = pair;
+    match a {
+        Found::Some(value) => value,
+        Found::None => b.unwrap_or(0),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let start = Spot {x: 3};
+    let moved = Signal::Moved {to: start.right()};
+    let opened = weight(Signal::Opened(Web(80))) + weight(Signal::Opened(Web(30)));
+    let found = first(Pair {a: Found::None, b: Found::Some(6)});
+    // 5 + 31 + 0 + 6
+    println_int(weight(moved) + opened + weight(Signal::Closed) + found);
+    0
+}

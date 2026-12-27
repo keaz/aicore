@@ -23,6 +23,7 @@ use crate::totality::{OpenCheck, OpenSubject, Operation};
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
+mod alias_values;
 mod associated;
 mod bound_calls;
 mod branch_types;
@@ -654,10 +655,15 @@ fn desugared_arm_kind(pattern: &ir::Pattern) -> Option<DesugaredArm> {
 }
 
 /// See [`Checker::separated_types`].
-fn separated_types(resolution: &Resolution) -> BTreeMap<String, BTreeMap<String, String>> {
+fn separated_types(
+    resolution: &Resolution,
+    aliases: &BTreeMap<String, AliasDef>,
+) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let structs = resolution.module_struct_infos.keys();
-    for (module, name) in structs.chain(resolution.module_enum_infos.keys()) {
+    let types = structs.chain(resolution.module_enum_infos.keys());
+    let types = types.map(|(module, name)| (module, name));
+    for (module, name) in types.chain(aliases.iter().map(|(name, it)| (&it.module, name))) {
         if let std::borrow::Cow::Owned(written) = crate::type_names::written(name) {
             let modules = out.entry(written).or_default();
             modules.insert(module.clone(), name.clone());
@@ -714,6 +720,8 @@ struct FnSig {
 
 #[derive(Debug, Clone)]
 struct AliasDef {
+    /// The module that declares it.
+    module: String,
     generics: Vec<String>,
     target: String,
 }
@@ -821,6 +829,9 @@ struct Checker<'a> {
     /// The structs and enums with a name of their own (`type_names`), by the
     /// name in the source and the module.
     separated_types: BTreeMap<String, BTreeMap<String, String>>,
+    /// The names of aliases that make a value or a pattern, by the node.
+    names_of_aliases: BTreeMap<ir::NodeId, String>,
+    watched_call: alias_values::WatchedCall,
     // Struct/enum declarations (module, name) that contain themselves, with
     // the containment path for the E1294 message.
     infinite_types: BTreeMap<TypeKey, InfiniteType>,
@@ -1394,7 +1405,14 @@ impl<'a> Checker<'a> {
         let mut type_aliases = BTreeMap::new();
         let mut const_types = BTreeMap::new();
 
-        for item in &program.items {
+        let module_of = |index: usize| {
+            let module = match item_modules.and_then(|modules| modules.get(index)) {
+                Some(module) => module.as_ref(),
+                None => program.module.as_ref(),
+            };
+            module.map_or_else(|| ROOT_MODULE.to_string(), |path| path.join("."))
+        };
+        for (index, item) in program.items.iter().enumerate() {
             let ir::Item::Function(func) = item else {
                 continue;
             };
@@ -1403,6 +1421,7 @@ impl<'a> Checker<'a> {
                 type_aliases
                     .entry(alias_name.to_string())
                     .or_insert_with(|| AliasDef {
+                        module: module_of(index),
                         generics: func.generics.iter().map(|g| g.name.clone()).collect(),
                         target: types
                             .get(&func.ret_type)
@@ -1490,6 +1509,7 @@ impl<'a> Checker<'a> {
         for (name, info) in &resolution.enums {
             generic_arity.insert(name.clone(), info.generics.len());
         }
+        let separated_types = separated_types(resolution, &type_aliases);
         for (name, alias) in &type_aliases {
             generic_arity.insert(name.clone(), alias.generics.len());
         }
@@ -1713,7 +1733,9 @@ impl<'a> Checker<'a> {
                 )
                 .any(|bounds| !bounds.is_empty()),
             infinite_types: BTreeMap::new(),
-            separated_types: separated_types(resolution),
+            separated_types,
+            names_of_aliases: BTreeMap::new(),
+            watched_call: Default::default(),
             const_types,
             compile_time_evals: CompileTimeEvals::default(),
             current_item_index: 0,
@@ -4258,6 +4280,8 @@ impl<'a> Checker<'a> {
         imported_only: bool,
         span: crate::span::Span,
     ) -> bool {
+        let behind_alias = self.path_behind_alias(name);
+        let name = behind_alias.as_deref().unwrap_or(name);
         let (enum_filter, variant) = match split_variant_path(name) {
             Some((enum_name, variant)) => (Some(enum_name), variant),
             None => (None, name),
@@ -6438,6 +6462,25 @@ impl<'a> Checker<'a> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) -> String {
+        self.repeat_check(diagnostics, holes, |this| {
+            this.check_expr_with_expected(
+                expr,
+                locals,
+                allowed_effects,
+                ctx,
+                contract_mode,
+                expected_ty,
+            )
+        })
+    }
+
+    /// [`check_again`](Self::check_again) with any `check`.
+    fn repeat_check(
+        &mut self,
+        diagnostics: &[Diagnostic],
+        holes: &[TypedHole],
+        check: impl FnOnce(&mut Self) -> String,
+    ) -> String {
         self.withdraw_findings(diagnostics, holes);
         let classified_calls = self
             .total
@@ -6445,14 +6488,7 @@ impl<'a> Checker<'a> {
             .map(|total| std::mem::take(&mut total.classified_calls));
         let diagnostics_start = self.diagnostics.len();
         let holes_start = self.typed_holes.len();
-        let ty = self.check_expr_with_expected(
-            expr,
-            locals,
-            allowed_effects,
-            ctx,
-            contract_mode,
-            expected_ty,
-        );
+        let ty = check(self);
         if let (Some(total), Some(classified_calls)) = (self.total.as_mut(), classified_calls) {
             total.classified_calls.extend(classified_calls);
         }
@@ -7540,6 +7576,19 @@ impl<'a> Checker<'a> {
                     let effects = self.effects_of_value(&sig, expr.span);
                     return render_fn_type(&sig.params, &ret, &effects);
                 }
+                if name.contains("::") {
+                    if let Some(ty) = self.check_name_of_alias(
+                        expr,
+                        name,
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected_ty,
+                    ) {
+                        return ty;
+                    }
+                }
                 let variant = self.unit_variant_callee(name).filter(|_| {
                     expected_ty.is_some_and(|ty| self.is_variant_of(name, ty))
                         || !self.own_struct_hides_variants(name)
@@ -7596,6 +7645,17 @@ impl<'a> Checker<'a> {
                         expected_ty,
                     );
                     self.expr_rewrites.insert(expr.node, init);
+                    return ty;
+                }
+                if let Some(ty) = self.check_name_of_alias(
+                    expr,
+                    name,
+                    locals,
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                    expected_ty,
+                ) {
                     return ty;
                 }
                 self.report_unknown_symbol(name, expr.span, locals);
@@ -7767,6 +7827,19 @@ impl<'a> Checker<'a> {
                         expected_ty.or(Some(&ty)),
                     );
                 }
+                if !qualified && name.contains("::") {
+                    if let Some(ty) = self.check_path_of_alias(
+                        expr,
+                        &name,
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected_ty,
+                    ) {
+                        return ty;
+                    }
+                }
                 if !qualified {
                     if let Some(builtin) = builtin_variant_constructor(&name) {
                         // `Option::Some(x)` is `Some(x)`.
@@ -7775,6 +7848,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let mut rendered_path = associated::without_type_args(&call_path.join("."));
+                if let Some(alias) = self.names_of_aliases.get(&expr.node) {
+                    rendered_path = alias.clone();
+                }
                 if callee.node.is_synthetic() {
                     // The program has `v.push(x)`, and a message names `vec.push`.
                     if let Some(short) = rendered_path.strip_prefix("std.") {
@@ -8000,9 +8076,13 @@ impl<'a> Checker<'a> {
                 }
 
                 if !qualified && !self.functions.contains_key(&name) {
-                    if let Some(default_ty) =
-                        self.check_struct_default_call(&name, args, expr.span, expected_ty)
-                    {
+                    if let Some(default_ty) = self.check_struct_default_call(
+                        expr.node,
+                        &name,
+                        args,
+                        expr.span,
+                        expected_ty,
+                    ) {
                         return default_ty;
                     }
                 }
@@ -8027,6 +8107,18 @@ impl<'a> Checker<'a> {
                                 expected_ty,
                             );
                         }
+                    }
+                    if let Some(alias) = self.constructor_of_alias(&name) {
+                        return self.check_constructor_of_alias(
+                            expr,
+                            &name,
+                            alias,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                            expected_ty,
+                        );
                     }
                 }
 
@@ -9067,6 +9159,7 @@ impl<'a> Checker<'a> {
                     if contains_unresolved_type(&ret_ty) {
                         self.observe_fn_return_hole(sig.symbol, &ret_ty);
                     }
+                    self.note_watched_call(expr.node, sig.symbol, &generic_bindings);
                     self.open_calls.remove(&expr.node);
                     self.call_type_args.remove(&expr.node);
                     // Code generation sees the explicitly chosen instance
@@ -9304,6 +9397,7 @@ impl<'a> Checker<'a> {
                     }
 
                     if let Some(candidate) = candidates.first() {
+                        let shown = self.path_written_at(expr.node, &name).to_string();
                         if enum_filter.is_none()
                             && self.other_enum_has_variant(&candidate.enum_name, variant_name)
                         {
@@ -9317,7 +9411,7 @@ impl<'a> Checker<'a> {
                             .cloned()
                             .collect::<BTreeSet<_>>();
                         let mut generic_bindings =
-                            self.explicit_type_args(expr, &candidate.generic_params, &name);
+                            self.explicit_type_args(expr, &candidate.generic_params, &shown);
                         // Bindings fixed by the context (`let o: Option[Int]
                         // = Some(small)`): the payload is then a value of
                         // type `Int`, into which a narrower integer widens.
@@ -9392,12 +9486,12 @@ impl<'a> Checker<'a> {
                                             "E1215",
                                             format!(
                                                 "variant '{}' expects {} payload argument(s), found 1",
-                                                name, arity
+                                                shown, arity
                                             ),
                                             self.file,
                                             expr.span,
                                         );
-                                        let help = self.help_for_value_of(&name, &candidate);
+                                        let help = self.help_for_value_of(&shown, &candidate);
                                         self.diagnostics.push(error.with_help_if(help));
                                         None
                                     }
@@ -9437,7 +9531,7 @@ impl<'a> Checker<'a> {
                                             let error = Diagnostic::error(
                                                 "E1216",
                                                 format!(
-                                                    "variant '{name}' payload type mismatch: expected '{expected}', found '{}'",
+                                                    "variant '{shown}' payload type mismatch: expected '{expected}', found '{}'",
                                                     checked.ty
                                                 ),
                                                 self.file,
@@ -9470,14 +9564,14 @@ impl<'a> Checker<'a> {
                                     "E1215",
                                     format!(
                                         "variant '{}' expects {} payload argument(s), found {}",
-                                        name,
+                                        shown,
                                         expected,
                                         args.len()
                                     ),
                                     self.file,
                                     expr.span,
                                 );
-                                let help = self.help_for_value_of(&name, &candidate);
+                                let help = self.help_for_value_of(&shown, &candidate);
                                 self.diagnostics.push(error.with_help_if(help));
                                 None
                             };
@@ -9516,7 +9610,7 @@ impl<'a> Checker<'a> {
                                         "E1216",
                                         format!(
                                             "variant '{}' payload type mismatch: expected '{}', found '{}'",
-                                            name, payload_ty, arg_ty
+                                            shown, payload_ty, arg_ty
                                         ),
                                         self.file,
                                         args[0].span,
@@ -9533,7 +9627,7 @@ impl<'a> Checker<'a> {
                         } else if !args.is_empty() {
                             self.diagnostics.push(Diagnostic::error(
                                 "E1217",
-                                format!("variant '{}' takes no payload", name),
+                                format!("variant '{}' takes no payload", shown),
                                 self.file,
                                 expr.span,
                             ));
@@ -10768,7 +10862,20 @@ impl<'a> Checker<'a> {
                 )
             }
             ir::ExprKind::StructInit { name, fields } => {
-                if name != TUPLE_INTERNAL_NAME && self.find_struct(name).is_none() {
+                if let Some(ty) = self.check_literal_of_alias(
+                    expr,
+                    locals,
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                    expected_ty,
+                ) {
+                    return ty;
+                }
+                // A variant goes before an alias, and `find_struct` looks behind the alias.
+                let is_struct =
+                    self.find_struct(name).is_some() && self.aliased_type(name).is_none();
+                if name != TUPLE_INTERNAL_NAME && !is_struct {
                     if let Some((callee, payload_struct)) =
                         self.struct_variant_for(name, expected_ty)
                     {
@@ -10940,7 +11047,7 @@ impl<'a> Checker<'a> {
                             "E1254",
                             format!(
                                 "duplicate field '{}.{}' in struct literal",
-                                self.user_struct_name(name),
+                                self.name_written_at(expr.node, name),
                                 field_name
                             ),
                             self.file,
@@ -10954,6 +11061,7 @@ impl<'a> Checker<'a> {
                         let written = written.collect::<BTreeSet<_>>();
                         let diagnostic =
                             self.unknown_literal_field(&info, name, field_name, &written, *span);
+                        let diagnostic = self.with_name_written_at(diagnostic, expr.node, name);
                         self.diagnostics.push(diagnostic);
                         continue;
                     };
@@ -10966,6 +11074,7 @@ impl<'a> Checker<'a> {
                                 field_visibility,
                                 *span,
                             );
+                            let diagnostic = self.with_name_written_at(diagnostic, expr.node, name);
                             self.diagnostics.push(diagnostic);
                             continue;
                         }
@@ -11012,7 +11121,10 @@ impl<'a> Checker<'a> {
                                 "E1226",
                                 format!(
                                     "field '{}.{}' expects '{}', found '{}'",
-                                    name, field_name, expected_inst, found_ty
+                                    self.path_written_at(expr.node, name),
+                                    field_name,
+                                    expected_inst,
+                                    found_ty
                                 ),
                                 self.file,
                                 value.span,
@@ -11030,7 +11142,7 @@ impl<'a> Checker<'a> {
                                 "E1227",
                                 format!(
                                     "missing field '{}.{}' in struct literal",
-                                    self.user_struct_name(name),
+                                    self.name_written_at(expr.node, name),
                                     field
                                 ),
                                 self.file,
@@ -12801,6 +12913,7 @@ impl<'a> Checker<'a> {
 
     fn check_struct_default_call(
         &mut self,
+        node: ir::NodeId,
         callable_name: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
@@ -12835,7 +12948,7 @@ impl<'a> Checker<'a> {
                     "E1218",
                     format!(
                         "auto-generated '{}' is unavailable because not all fields have defaults",
-                        callable_name
+                        self.path_written_at(node, callable_name)
                     ),
                     self.file,
                     span,
@@ -13763,6 +13876,14 @@ impl<'a> Checker<'a> {
             return self.check_pattern(&inner, &contents, locals, bound_names);
         }
         let normalized_scrutinee_ty = self.normalize_type(scrutinee_ty);
+        match self.check_alias_of_pattern(pattern, &normalized_scrutinee_ty) {
+            Some(Ok(new)) => {
+                self.pattern_rewrites.insert(pattern.node, new.clone());
+                return self.check_pattern(&new, scrutinee_ty, locals, bound_names);
+            }
+            Some(Err(())) => return self.check_parts_of_wrong(pattern, locals, bound_names),
+            None => {}
+        }
         let payload_node = ir::NodeId(self.next_synthetic_node.wrapping_sub(1));
         if let Some(rewritten) =
             self.struct_variant_pattern(pattern, &normalized_scrutinee_ty, payload_node)
@@ -13788,6 +13909,9 @@ impl<'a> Checker<'a> {
         }
         if is_constant {
             return self.check_constant_pattern(pattern, &normalized_scrutinee_ty);
+        }
+        if self.note_constructor_pattern(pattern, &normalized_scrutinee_ty) {
+            return self.check_parts_of_wrong(pattern, locals, bound_names);
         }
         match self.tuple_struct_pattern(pattern, &normalized_scrutinee_ty) {
             Some(Ok(rewritten)) => {
@@ -14082,13 +14206,14 @@ impl<'a> Checker<'a> {
                 fields,
                 has_rest,
             } => {
+                let shown = self.path_written_at(pattern.node, name).to_string();
                 let Some(struct_info) = self.find_struct(&normalized_scrutinee_ty).cloned() else {
                     if !self.report_hidden_type_of_value(&normalized_scrutinee_ty, pattern.span) {
                         self.diagnostics.push(Diagnostic::error(
                             "E1245",
                             format!(
                                 "struct pattern '{}' not valid for type '{}'",
-                                name, scrutinee_ty
+                                shown, scrutinee_ty
                             ),
                             self.file,
                             pattern.span,
@@ -14108,7 +14233,7 @@ impl<'a> Checker<'a> {
                         "E1245",
                         format!(
                             "struct pattern '{}' does not match scrutinee type '{}'",
-                            name, scrutinee_ty
+                            shown, scrutinee_ty
                         ),
                         self.file,
                         pattern.span,
@@ -14150,7 +14275,7 @@ impl<'a> Checker<'a> {
                             "E1245",
                             format!(
                                 "duplicate field '{}' in struct pattern '{}'",
-                                field.name, name
+                                field.name, shown
                             ),
                             self.file,
                             field.pattern.span,
@@ -14161,7 +14286,7 @@ impl<'a> Checker<'a> {
                     let Some(field_ty_id) = struct_info.fields.get(&field.name) else {
                         self.diagnostics.push(Diagnostic::error(
                             "E1245",
-                            format!("unknown field '{}.{}' in struct pattern", name, field.name),
+                            format!("unknown field '{}.{}' in struct pattern", shown, field.name),
                             self.file,
                             field.pattern.span,
                         ));
@@ -14183,6 +14308,7 @@ impl<'a> Checker<'a> {
                             field_visibility,
                             field.pattern.span,
                         );
+                        let hidden = self.with_name_written_at(hidden, pattern.node, name);
                         self.diagnostics.push(hidden);
                         self.check_pattern(&field.pattern, "<?>", locals, bound_names);
                         continue;
@@ -14219,7 +14345,7 @@ impl<'a> Checker<'a> {
                                 "E1245",
                                 format!(
                                     "non-exhaustive struct pattern '{}'; missing fields: {}",
-                                    name,
+                                    shown,
                                     missing.join(", ")
                                 ),
                                 self.file,
@@ -14271,6 +14397,7 @@ impl<'a> Checker<'a> {
                     return;
                 }
 
+                let shown = self.path_written_at(pattern.node, name).to_string();
                 // `Enum::Variant` must name the scrutinee's enum; the rest of
                 // the check uses the variant name.
                 let name = match split_variant_path(name) {
@@ -14283,7 +14410,7 @@ impl<'a> Checker<'a> {
                                 "E1245",
                                 format!(
                                     "variant pattern '{}' not valid for type '{}'",
-                                    name, scrutinee_ty
+                                    shown, scrutinee_ty
                                 ),
                                 self.file,
                                 pattern.span,
@@ -14308,6 +14435,7 @@ impl<'a> Checker<'a> {
                     None => name.clone(),
                 };
                 let name = &name;
+                let shown = self.path_written_at(pattern.node, name).to_string();
 
                 if normalized_scrutinee_ty.starts_with("Option[") {
                     match name.as_str() {
@@ -14435,7 +14563,7 @@ impl<'a> Checker<'a> {
                                     "E1242",
                                     format!(
                                         "variant '{}' takes one payload pattern, found {}",
-                                        name, count
+                                        shown, count
                                     ),
                                     self.file,
                                     pattern.span,
@@ -14452,7 +14580,7 @@ impl<'a> Checker<'a> {
                         } else if !args.is_empty() {
                             self.diagnostics.push(Diagnostic::error(
                                 "E1243",
-                                format!("variant '{}' takes no payload", name),
+                                format!("variant '{}' takes no payload", shown),
                                 self.file,
                                 pattern.span,
                             ));
@@ -14489,7 +14617,7 @@ impl<'a> Checker<'a> {
                     "E1245",
                     format!(
                         "variant pattern '{}' not valid for type '{}'",
-                        name, scrutinee_ty
+                        shown, scrutinee_ty
                     ),
                     self.file,
                     pattern.span,
@@ -14533,6 +14661,9 @@ impl<'a> Checker<'a> {
         if let Some(base) = self.matched_base(pattern, &ty) {
             let value = self.pattern_to_usefulness(pattern, &base);
             return Pat::Ctor(Ctor::Struct(base_type_name(&ty).to_string()), vec![value]);
+        }
+        if let Some((_, plain)) = self.pattern_without_alias(pattern, &ty) {
+            return self.pattern_to_usefulness(&plain, &ty);
         }
         if let Some(rewritten) = self.struct_variant_pattern(pattern, &ty, pattern.node) {
             return self.pattern_to_usefulness(&rewritten, &ty);
@@ -15341,7 +15472,9 @@ impl<'a> Checker<'a> {
         }
         let normalized = self.normalize_type(value_ty);
         let actual = Self::unqualified_name(base_type_name(&normalized));
-        let fits = actual == Self::unqualified_name(struct_name);
+        let alias = self.aliased_type(struct_name);
+        let wanted = alias.as_ref().map_or(struct_name, |it| it.base());
+        let fits = actual == Self::unqualified_name(wanted);
         if !fits {
             self.diagnostics.push(Diagnostic::error(
                 "E1245",
@@ -16480,14 +16613,17 @@ impl<'a> Checker<'a> {
             .map(|info| info.fields.len())
             .unwrap_or(0);
         if shape == crate::ast::StructShape::Unit || args.len() != field_count {
+            let written = self.path_written_at(expr.node, name);
             self.diagnostics.push(Diagnostic::error(
                 "E1213",
                 if shape == crate::ast::StructShape::Unit {
-                    format!("unit struct '{name}' is a value: write `{name}` without parentheses")
+                    format!(
+                        "unit struct '{written}' is a value: write `{written}` without parentheses"
+                    )
                 } else {
                     format!(
                         "tuple struct '{}' takes {} field(s), got {}",
-                        name,
+                        written,
                         field_count,
                         args.len()
                     )
@@ -16526,6 +16662,28 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    /// Checks the parts of a pattern that does not fit the matched value.
+    fn check_parts_of_wrong(
+        &mut self,
+        pattern: &ir::Pattern,
+        locals: &mut BTreeMap<String, String>,
+        bound_names: &mut BTreeSet<String>,
+    ) {
+        match &pattern.kind {
+            ir::PatternKind::Variant { args, .. } => {
+                for arg in args {
+                    self.check_pattern(arg, "<?>", locals, bound_names);
+                }
+            }
+            ir::PatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    self.check_pattern(&field.pattern, "<?>", locals, bound_names);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// `Meters(x)` / `Origin` patterns for tuple and unit structs, as the
     /// struct patterns `Meters { 0: x }` / `Origin {}`; `Err((expected,
     /// found))` for a wrong number of fields.
@@ -16546,7 +16704,10 @@ impl<'a> Checker<'a> {
         if !is_struct && self.unit_variant_callee(name).is_some() {
             return None;
         }
-        let name = &self.struct_candidates(name)[0];
+        let name = &match self.constructor_of_alias(name) {
+            Some(alias) => alias.base().to_string(),
+            None => self.struct_candidates(name).swap_remove(0),
+        };
         let info = self.visible_struct_info(name)?;
         if info.shape == crate::ast::StructShape::Named {
             return None;
@@ -16595,13 +16756,16 @@ impl<'a> Checker<'a> {
     }
 
     fn struct_candidates(&self, name: &str) -> Vec<String> {
-        self.type_candidates(name, |ty| self.visible_struct_info(ty).is_some())
+        let is_visible =
+            |ty: &str| self.visible_struct_info(ty).is_some() || self.type_aliases.contains_key(ty);
+        self.type_candidates(name, is_visible)
     }
 
     fn ambiguous_type(&self, name: &str, found: &[String], span: crate::span::Span) -> Diagnostic {
         let module_of = |ty: &String| {
             let structure = self.visible_struct_info(ty).map(|info| &info.module);
-            structure.or_else(|| self.visible_enum_info(ty).map(|info| &info.module))
+            let found = structure.or_else(|| self.visible_enum_info(ty).map(|info| &info.module));
+            found.or_else(|| self.type_aliases.get(ty).map(|alias| &alias.module))
         };
         let modules: Vec<_> = found.iter().filter_map(module_of).cloned().collect();
         crate::type_names::ambiguous_name("type", name, &modules, None, self.file, span)
@@ -16617,7 +16781,8 @@ impl<'a> Checker<'a> {
         let in_module = |module: &String| {
             let key = (module.clone(), name.to_string());
             let own = self.resolution.module_struct_infos.contains_key(&key)
-                || self.resolution.module_enum_infos.contains_key(&key);
+                || self.resolution.module_enum_infos.contains_key(&key)
+                || (self.type_aliases.get(name)).is_some_and(|alias| alias.module == *module);
             let own = own.then(|| name.to_string());
             own.or_else(|| separated.get(module).cloned())
         };
@@ -19389,7 +19554,10 @@ impl Checker<'_> {
             {
                 return;
             }
-            let strukt = &self.struct_candidates(name)[0];
+            let strukt = &match self.constructor_of_alias(name) {
+                Some(alias) => alias.base().to_string(),
+                None => self.struct_candidates(name).swap_remove(0),
+            };
             if self.visible_struct_info(strukt).is_some() {
                 self.check_total_struct_init(strukt, expr);
                 return;

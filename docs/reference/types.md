@@ -63,7 +63,7 @@ type_condition = "where" expr ;
 - Integer and float literal suffixes (`65u8`, `1.5f32`) are kept on the literal itself, so they type the literal in every module of a program. The suffix wins over the expected type: `let x: Float64 = 1.5f32;` is `E1204`. A literal without a suffix takes its type from its context, see [Number literals](#number-literals).
 - `aic check` rejects a literal that is out of the range of its type (`E1204`). This holds for every call argument, including std functions that code generation lowers directly to the runtime: `buffer.buf_write_u8(buf, 1)` writes a `UInt8`, `buffer.buf_write_i16_be(buf, -2)` an `Int16`, and `buffer.buf_write_u8(buf, 256)` is `E1204`. The same applies to `-literal` and to arithmetic on literals (`buf_write_u8(buf, 1 + 2)`). An integer value of a narrower type widens into such a parameter as into a user function's (`print_int(small)` with `small: UInt8`, `vec.get(v, idx)` with `idx: UInt8`); an `Int` value does not narrow (`E1214`).
 - Type aliases may not expand to themselves, directly or through other aliases or type arguments (`type A = B; type B = A;`, `type A = Option[A];`): `E1318`.
-- A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
+- A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. The name also makes values and patterns, see [Type aliases](#type-aliases). An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
 - `const` initializers and struct field defaults are evaluated at compile time by `aic check`, with the same evaluator code generation uses. Integer results are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: UInt16 = 7 }` are valid; a single literal that does not fit is `E1204` (`const K: UInt8 = 300;`), and a computed result that overflows the declared type, a division or modulo by zero, or a shift by a negative amount or at least the bit width fails with `E1317`. A `Float32` constant is rounded after each operation, as at run time. Constants that depend on each other in a cycle fail with `E1316`, or with `E1347` when one of them belongs to a trait or a type. `String` constants support `==`, `!=`, ordering and `+`.
 - A constant or a field default can be a tuple struct, a [newtype](#newtypes) or a [refinement type](#refinement-types): `const HTTP: Port = Port(80);`, also with constants, operators and other tuple structs in it, `const SPAN: Range = Range(1, HTTP.0 + 9);`. `HTTP.0` is a constant value too. `aic check` computes the invariant of the struct, and a false one is `E1317` (`const ZERO: Port = Port(0);`: `it breaks the invariant of 'Port'`). So is an invariant that the check cannot compute, for example one that calls a function. A struct with named fields is no constant value (`E1287`). Each use of the constant is a new value.
 - `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form (`E1319`). Plain types have one by their parts. A function value, a `dyn` value, an `Async` value, a type of `std` that stands for a resource, a `Set`, a `Deque` and a `Map` with other keys than `String` have none. See [JSON Forms of Types](./json.md).
@@ -73,6 +73,51 @@ type_condition = "where" expr ;
 - `_` in a type position is a typed hole: `aic check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `aic check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
 - Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
 - `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout. The C function borrows a `String` argument: it must not free it or keep the pointer. A `String` that it returns is copied into AICore's own storage before use, so the C side stays responsible for the memory it returned. See [Memory and Mutability](./memory.md).
+
+## Type aliases
+
+`type Spot = Point;` gives the type `Point` another name. The two names mean one type, so each can stand where the other one can: in types, in values, in patterns and in front of `::`.
+
+```aic
+import std.io;
+
+struct Point { x: Int, y: Int }
+struct Port(Int);
+enum Shape { Dot(Point), Empty }
+struct Both[A, B] { a: A, b: B }
+
+impl Point {
+    const ZERO: Int = 0;
+    fn on_axis(x: Int) -> Point { Point { x: x, y: Point::ZERO } }
+}
+
+type Spot = Point;
+type Web = Port;
+type Mark = Shape;
+type Pair[T] = Both[T, T];
+
+fn width(mark: Mark) -> Int {
+    match mark {
+        Mark::Dot(Spot { x, .. }) => x,
+        Mark::Empty => Spot::ZERO,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let Web(number) = Web(8080);
+    let pair = Pair { a: Spot::on_axis(1), b: Spot { x: 2, y: 3 } };
+    println_int(number + width(Mark::Dot(pair.a)) + pair.b.y);
+    0
+}
+```
+
+- An alias can stand for another alias, and for `Option` and `Result`: with `type Found = Option[Int];`, `Found::Some(1)` and `Found::None` are values.
+- **The type arguments of an alias count.** With `type IntPair = Both[Int, Int];`, `IntPair { a: 1, b: "x" }` is an error, and `IntPair { .. }` is no pattern for a `Both[Int, String]` (`E1245`). `Pair { a: 1, b: "x" }` is an error too, because `Pair` has one type for both fields. `Pair::of::[Int](1, 2)` gives the type arguments of the alias first, and then those of the function.
+- **The rules of the type stay.** A private field stays private in other modules, also the value of a [newtype](#newtypes), and an alias of a [refinement type](#refinement-types) checks the condition.
+- An alias has the lowest rank of all names for a value. A variable, a function, a constant or a variant with the same name goes first.
+- An alias of a type that has no name for its values makes none: `type Count = Int;` has no `Count(1)`, and neither has an alias of a tuple or of a function type.
+
+[`type_aliases.aic`](../../examples/core/type_aliases.aic) is a complete program.
 
 ## Newtypes
 
