@@ -41,6 +41,7 @@ PANICKING = {
     "examples/e5/panic_line_map.aic",
     "examples/ops/stack_trace/src/main.aic",
     "examples/verify/contract_not_a_number.aic",
+    "examples/verify/extern_contract_violation.aic",
     "examples/verify/method_contract_violation.aic",
     "examples/verify/quantifier_violation.aic",
     "examples/verify/tried_calls_invalid.aic",
