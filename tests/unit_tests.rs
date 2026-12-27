@@ -6239,8 +6239,8 @@ fn unit_wave2a_size_integer_docs_and_ci_contracts_are_wired() {
     );
 
     for rel in [
-        "examples/core/isize_usize_uint.aic",
-        "examples/core/isize_usize_conversions.aic",
+        "examples/types/uint_counter_policy.aic",
+        "examples/types/usize_indexing.aic",
     ] {
         assert!(
             migration_doc.contains(&format!("`{rel}`")),

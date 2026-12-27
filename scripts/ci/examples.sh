@@ -728,22 +728,26 @@ run_fail=(
 )
 
 wave1_numeric_check_candidates=(
-  "examples/core/int128_uint128.aic"
-  "examples/data/std_numeric.aic"
+  "examples/types/int128_counter.aic"
+  "examples/types/u128_id_roundtrip.aic"
+  "examples/types/bigint_factorial.aic"
+  "examples/types/decimal_invoice_total.aic"
 )
 wave1_numeric_run_candidates=(
-  "examples/core/int128_uint128.aic"
-  "examples/data/std_numeric.aic"
+  "examples/types/int128_counter.aic"
+  "examples/types/u128_id_roundtrip.aic"
+  "examples/types/bigint_factorial.aic"
+  "examples/types/decimal_invoice_total.aic"
 )
 wave1_numeric_run_smoke=()
 
 wave2a_size_check_candidates=(
-  "examples/core/isize_usize_uint.aic"
-  "examples/core/isize_usize_conversions.aic"
+  "examples/types/uint_counter_policy.aic"
+  "examples/types/usize_indexing.aic"
 )
 wave2a_size_run_candidates=(
-  "examples/core/isize_usize_uint.aic"
-  "examples/core/isize_usize_conversions.aic"
+  "examples/types/uint_counter_policy.aic"
+  "examples/types/usize_indexing.aic"
 )
 wave2a_size_run_smoke=()
 

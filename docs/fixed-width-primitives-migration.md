@@ -41,8 +41,10 @@ Migration guidance for Wave 1:
 
 Canonical Wave 1 examples for CI wiring:
 
-- `examples/core/int128_uint128.aic` (primitive/literal/operator coverage for `Int128` + `UInt128`)
-- `examples/data/std_numeric.aic` (`std.numeric` conversion/overflow policy walkthrough)
+- `examples/types/int128_counter.aic` (literals and operators of `Int128`)
+- `examples/types/u128_id_roundtrip.aic` (the largest `UInt128`, and one above the range of 64 bits)
+- `examples/types/bigint_factorial.aic` (`BigInt` of `std.numeric`)
+- `examples/types/decimal_invoice_total.aic` (`Decimal` of `std.numeric`)
 
 ## Wave 2A size-family contract (`#318`)
 
@@ -58,8 +60,8 @@ Canonical Wave 1 examples for CI wiring:
 
 Canonical Wave 2A examples for CI wiring:
 
-- `examples/core/isize_usize_uint.aic` (size-family primitive and alias behavior)
-- `examples/core/isize_usize_conversions.aic` (lossless vs rejected conversion boundaries)
+- `examples/types/uint_counter_policy.aic` (`UInt` is an alias of `USize`)
+- `examples/types/usize_indexing.aic` (parameters and results of the type `USize`)
 
 ## Wave 2B float-width contract (`#319`)
 

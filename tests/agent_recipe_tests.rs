@@ -608,11 +608,17 @@ fn wave1_numeric_example_contracts_are_ci_wired() {
         .expect("read scripts/ci/examples.sh");
 
     let expected_paths = [
-        "examples/core/int128_uint128.aic",
-        "examples/data/std_numeric.aic",
+        "examples/types/int128_counter.aic",
+        "examples/types/u128_id_roundtrip.aic",
+        "examples/types/bigint_factorial.aic",
+        "examples/types/decimal_invoice_total.aic",
     ];
 
     for rel in expected_paths {
+        assert!(
+            root.join(rel).is_file(),
+            "wave1 example file must exist: {rel}"
+        );
         assert!(
             migration_doc.contains(&format!("`{rel}`")),
             "fixed-width migration guide must reference wave1 example contract path: {rel}"
@@ -638,11 +644,15 @@ fn wave2a_size_integer_example_contracts_are_ci_wired() {
         .expect("read scripts/ci/examples.sh");
 
     let expected_paths = [
-        "examples/core/isize_usize_uint.aic",
-        "examples/core/isize_usize_conversions.aic",
+        "examples/types/uint_counter_policy.aic",
+        "examples/types/usize_indexing.aic",
     ];
 
     for rel in expected_paths {
+        assert!(
+            root.join(rel).is_file(),
+            "wave2a example file must exist: {rel}"
+        );
         assert!(
             migration_doc.contains(&format!("`{rel}`")),
             "fixed-width migration guide must reference wave2a example contract path: {rel}"
