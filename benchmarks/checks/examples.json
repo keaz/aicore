@@ -448,7 +448,7 @@
     "examples.core.repeated_contract_clauses::percent": {"division": "1 of 1", "ensures": "1 of 2", "overflow": "of 1"}
   },
   "examples/core/reserve_before_loop.aic": {
-    "main": {"overflow": "1 of 1"},
+    "main": {"overflow": "1* of 1"},
     "with_room": {"overflow": "of 1"},
     "without_room": {"overflow": "of 1"}
   },
@@ -561,6 +561,10 @@
   "examples/core/tuple_types.aic": {
     "main": {"overflow": "1* of 1"}
   },
+  "examples/core/type_aliases.aic": {
+    "Point::right": {"overflow": "of 1"},
+    "main": {"overflow": "1* 2* 3* 4* of 4"}
+  },
   "examples/core/type_argument_arity.aic": {
     "examples.core.type_argument_arity::main": {"overflow": "1* 2* 3* 4* of 4"}
   },
@@ -595,6 +599,9 @@
   "examples/core/vec_capacity.aic": {
     "main": {"index": "of 1", "overflow": "1* 2* 3* 4* 5* 6* 7* 8* of 8"},
     "squares": {"overflow": "of 1"}
+  },
+  "examples/core/vector_growth.aic": {
+    "examples.core.vector_growth::main": {"overflow": "1* 2* 3* of 3"}
   },
   "examples/core/visibility_modifiers_demo/src/main.aic": {
     "visibility_demo.api::public_add": {"overflow": "of 1"},
@@ -807,11 +814,11 @@
     "e7.lsp.math::add": {"overflow": "of 1"}
   },
   "examples/e7/ownership_diff_closures_v1.aic": {
-    "examples.e7.ownership_diff_closures::main": {"division": "1 2 of 2", "overflow": "1 of 1"},
+    "examples.e7.ownership_diff_closures::main": {"division": "1 2 of 2", "overflow": "1* of 1"},
     "examples.e7.ownership_diff_closures::weigh": {"division": "1 of 1", "overflow": "of 1"}
   },
   "examples/e7/ownership_diff_closures_v2.aic": {
-    "examples.e7.ownership_diff_closures::main": {"division": "1 2 of 2", "overflow": "1 of 1"},
+    "examples.e7.ownership_diff_closures::main": {"division": "1 2 of 2", "overflow": "1* of 1"},
     "examples.e7.ownership_diff_closures::weigh": {"division": "1 of 1", "overflow": "of 1"}
   },
   "examples/e7/ownership_diff_v1.aic": {
