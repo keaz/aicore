@@ -4768,6 +4768,20 @@ fn total(shapes: Vec[dyn Shape], cells: Vec[Box[Int]]) -> Int {
     assert!(checks >= 3, "{checks} checks: {body}");
 }
 
+/// What the clang of this machine makes of `llvm`.
+fn optimize(llvm: &str) -> String {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.ll");
+    fs::write(&file, llvm).expect("write the code");
+    let (clang, _) = super::resolve_clang_binary().expect("clang");
+    let mut command = std::process::Command::new(&clang);
+    command.args(["-O2", "-w", "-S", "-emit-llvm", "-o", "-"]);
+    let output = command.arg(&file).output().expect("run clang");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
 /// `Option[dyn T]` cost 13 % of the time of a loop on Linux when its items were chosen as a whole
 /// (#646). LLVM 18 kept that choice, and with it a second test for each item. Newer versions
 /// remove it. The number of instructions hardly changes, so `make program-speed` cannot see it.
@@ -4802,16 +4816,7 @@ fn kinds(items: Vec[Kind]) -> Int {
 fn pairs(items: Vec[(String, Int)]) -> Int { let mut sum = 0; for it in items { sum += it.1; }; sum }
 fn main() -> Int { 0 }
 "#;
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("loops.ll");
-    fs::write(&file, emit_checked(source)).expect("write the code");
-    let (clang, _) = super::resolve_clang_binary().expect("clang");
-    let mut command = std::process::Command::new(&clang);
-    command.args(["-O2", "-w", "-S", "-emit-llvm", "-o", "-"]);
-    let output = command.arg(&file).output().expect("run clang");
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{errors}");
-    let optimized = String::from_utf8_lossy(&output.stdout);
+    let optimized = optimize(&emit_checked(source));
     for name in [
         "shapes", "boxes", "maybe", "texts", "lists", "rows", "kinds", "pairs",
     ] {
@@ -4821,5 +4826,53 @@ fn main() -> Int { 0 }
             choice.is_some_and(|(_, choice)| choice.contains(", { ") || choice.contains(", %type."))
         };
         assert!(!body.lines().any(is_whole), "{name}: {body}");
+    }
+}
+
+/// The first write of a loop asks whether the list has one owner, and the others do not even look
+/// at the answer (#652). A loop where another owner can come still looks.
+#[test]
+fn clang_asks_for_the_owner_in_front_of_a_loop() {
+    let source = r#"
+import std.vec;
+
+struct Point { x: Int, y: Float }
+
+fn cross(from: Vec[Bool], step: Int) -> Vec[Bool] {
+    let mut list = from;
+    let mut at = step;
+    while at < 5000 { list[at] = false; at += step; };
+    list
+}
+fn tally(from: Vec[Int], limit: Int) -> Vec[Int] {
+    let mut list = from;
+    for i in 0..limit { list[i % 16] += i; };
+    list
+}
+fn shift(from: Vec[Point], limit: Int) -> Vec[Point] {
+    let mut list = from;
+    for i in 0..limit { list[i].x = i; };
+    list
+}
+fn keep(from: Vec[Int], limit: Int) -> Vec[Vec[Int]] {
+    let mut list = from;
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 0..limit { list[i] = i; if i % 100 == 99 { all = all.push(list); } else { () }; };
+    all
+}
+fn main() -> Int { 0 }
+"#;
+    let optimized = optimize(&emit_checked(source));
+    for (name, looks) in [
+        ("cross", false),
+        ("tally", false),
+        ("shift", false),
+        ("keep", true),
+    ] {
+        let body = function_body(&optimized, &format!("aic_{name}"));
+        assert_eq!(body.contains("phi i1 "), looks, "{name}: {body}");
+        // Without a turn, nothing asks and nothing copies.
+        let calls = body.matches("@aic_rt_vec_element_marked(").count();
+        assert_eq!(calls, 1, "{name}: {body}");
     }
 }

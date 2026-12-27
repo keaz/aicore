@@ -133,7 +133,8 @@ impl<'a> Generator<'a> {
             vec_contents: BTreeMap::new(),
             null_checked_fns: BTreeSet::new(),
             memory_ops_globals: BTreeMap::new(),
-            unmarked_writes: BTreeMap::new(),
+            element_writes: BTreeMap::new(),
+            marked_writes: BTreeSet::new(),
             assigning_exprs: BTreeMap::new(),
             last_uses: crate::last_use::LastUses::of_program(program),
         }

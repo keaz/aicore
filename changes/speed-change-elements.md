@@ -1,1 +1,1 @@
-- A loop that changes the elements of a list is faster, for example a third fewer instructions for a list of structs with numbers: the program asks only once if the list has one owner.
+- A loop that changes the elements of a list is faster, for example a third fewer instructions for a list of structs with numbers: the program asks only once if the list has one owner. When nothing in the loop shares the list, no write after the first one looks at the answer: a loop that only writes numbers needs a fifth fewer instructions.

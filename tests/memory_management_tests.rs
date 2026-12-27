@@ -8315,3 +8315,165 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// LLVM moves the first turn of a loop in front of it when the later ones need no question for the
+/// owner (#652). Only the normal build does that. The build that counts every copy has no marks, so
+/// it shows what is right, and `--check-leaks` stops at a wrong mark.
+#[test]
+fn a_loop_that_asks_once_writes_the_same_as_one_that_always_asks() {
+    let source = r#"import std.concurrent;
+import std.io;
+import std.panic;
+import std.vec;
+
+fn show(name: String, v: Vec[Int]) -> () effects { io } capabilities { io } {
+    let mut out = name;
+    for x in v { out = f"{out} {x}"; };
+    println_str(out);
+}
+fn sum(v: Vec[Int]) -> Int { let mut n = 0; for x in v { n += x; }; n }
+
+/// The snapshot from before the loop keeps its values, and a loop without a turn copies nothing.
+fn before(v: Vec[Int], from: Int, step: Int) -> Vec[Int] {
+    let mut list = v;
+    let mut i = from;
+    while i < list.len { list[i] = 100 + i; i += step; };
+    list
+}
+/// Turns that write nothing.
+fn without_writes(v: Vec[Int], limit: Int) -> Vec[Int] {
+    let mut list = v;
+    for i in 0..v.len { if v[i] > limit { list[i] = 0; } else { () }; };
+    list
+}
+/// A snapshot in turn `at`, before or behind the write.
+fn during(at: Int, is_first: Bool) -> Vec[Vec[Int]] {
+    let mut v = [0, 0, 0, 0, 0];
+    let mut kept: Vec[Int] = [];
+    for i in 0..v.len {
+        if is_first && i == at { kept = v; } else { () };
+        v[i] = i + 1;
+        if !is_first && i == at { kept = v; } else { () };
+    };
+    [kept, v]
+}
+/// The inner loop writes the list, and the outer loop takes snapshots.
+fn nested(every: Int) -> Vec[Vec[Int]] {
+    let mut v = [0, 0, 0, 0, 0, 0];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 1..5 {
+        let mut j = 0;
+        while j < v.len { v[j] = v[j] + i; j += i; };
+        if i % every == 0 { all = vec.push(all, v); } else { () };
+    };
+    vec.push(all, v)
+}
+/// A second list takes the place of the first one, and both have another owner.
+fn replaced() -> Vec[Vec[Int]] {
+    let a = [1, 1, 1, 1];
+    let b = [2, 2, 2, 2];
+    let mut v = a;
+    for i in 0..4 { v[i] = 9; if i == 1 { v = b; } else { () }; v[3 - i] = 8; };
+    [a, b, v]
+}
+/// `break`, `continue`, `return` and `?` between two writes.
+fn leaves(at: Int, how: Int) -> Result[Vec[Int], Vec[Int]] {
+    let start = [0, 0, 0, 0, 0];
+    let mut v = start;
+    let mut i = 0;
+    while i < 5 {
+        v[i] = 7;
+        i += 1;
+        if i == at && how == 0 { break; } else { () };
+        if i == at && how == 1 { continue; } else { () };
+        if i == at && how == 2 { return Ok(v); } else { () };
+        if i == at && how == 3 { let _n: Int = Err(vec.push(start, sum(v)))?; } else { () };
+        v[i - 1] = v[i - 1] + 1;
+    };
+    Ok(v)
+}
+fn set(v: RefMut[Vec[Int]], i: Int) -> Vec[Int] { v[i] = v[i] + 5; *v }
+/// Closures, references and tasks get the list between two writes.
+fn shared() -> Vec[Vec[Int]] effects { concurrency } capabilities { concurrency } {
+    let mut v = [0, 0, 0];
+    let mut all: Vec[Vec[Int]] = [];
+    let mut sums: Vec[Int] = [];
+    for i in 0..3 {
+        v[i] = i + 1;
+        let get = || -> Vec[Int] { v };
+        v[0] += 10;
+        let seen = set(&mut v, 1);
+        v[2] += 20;
+        let own = v;
+        let Ok(work) = try_spawn(|| -> Int { let mut mine = own; for k in 0..3 { mine[k] = mine[k] * 2; }; sum(mine) }) else { return all; };
+        v[1] += 30;
+        sums = vec.push(sums, match join_value(work) { Ok(n) => n, Err(_) => -1 });
+        all = vec.push(vec.push(vec.push(all, get()), seen), own);
+    };
+    vec.push(vec.push(all, v), sums)
+}
+/// The index is wrong in the turn `at`, after `at` writes. The snapshot and the texts go away.
+fn panics(at: Int) -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let start = [1, 1, 1];
+    let n = start.len;
+    let Ok(seen) = try_atomic_int(0) else { return -1; };
+    let result = panic.catch(|| -> Vec[Int] {
+        let mut v = start;
+        let mut names = [f"a{at}", f"b{at}"];
+        for i in 0..5 {
+            names[i % 2] = f"{names[i % 2]}{i}";
+            v[if i == at { n } else { i % n }] = i;
+            let _ = atomic_add(seen, 1);
+        };
+        v
+    });
+    let done = match result { Ok(v) => 1000 * sum(v), Err(_) => 500 };
+    done + 10 * atomic_load(seen) + sum(start)
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let kept = [1, 2, 3, 4, 5];
+    for from in [0, 2, 5] { show(f"before {from}", before(kept, from, 2)); };
+    for limit in [0, 3, 9] { show(f"limit {limit}", without_writes(kept, limit)); };
+    show("kept", kept);
+    for at in 0..6 {
+        for v in during(at, true) { show(f"first {at}", v); };
+        for v in during(at, false) { show(f"later {at}", v); };
+    };
+    for every in 1..5 { for v in nested(every) { show(f"nested {every}", v); }; };
+    for v in replaced() { show("replaced", v); };
+    for how in 0..4 {
+        for at in [1, 3, 5] {
+            match leaves(at, how) { Ok(v) => show(f"ok {how} {at}", v), Err(v) => show(f"error {how} {at}", v) };
+        };
+    };
+    for v in shared() { show("shared", v); };
+    for at in 0..6 { println_str(f"panic {at} {panics(at)}"); };
+    0
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    let run = |options: &[&str]| {
+        let mut command = Command::new(support::aic());
+        command.arg("run").args(options).arg(&file);
+        let output = command.output().expect("run aic");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{options:?} stderr={stderr}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let always_asks = run(&["--count-every-copy", "--check-leaks"]);
+    for line in [
+        "kept 1 2 3 4 5",
+        "before 2 1 2 102 4 104",
+        "error 3 3 0 0 0 0 0 23",
+        "shared 72 136 192",
+        "panic 3 533",
+    ] {
+        assert!(always_asks.lines().any(|one| one == line), "{always_asks}");
+    }
+    for options in [&["--release"][..], &[], &["--release", "--check-leaks"]] {
+        assert_eq!(run(options), always_asks, "{options:?}");
+    }
+}

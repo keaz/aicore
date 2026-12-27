@@ -18,6 +18,11 @@
 //!
 //! When the function uses the value in a way that the pass does not know, the local gets
 //! no mark, and each write asks.
+//!
+//! When nothing in a loop ends the mark, only the first turn has to ask. LLVM moves this turn
+//! in front of the loop when it sees that the mark is set after it. So the mark is set once
+//! more behind the check of the index, where all ways of a write meet (`checked_label`). A
+//! loop without a turn and a turn without a write ask nothing, as before.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -63,8 +68,13 @@ enum Use<'a> {
 
 /// Gives a mark to each local list of the function that a loop writes, when all uses of
 /// its value are known. `lines` is the body, and starts with the label of the entry.
+/// `is_plain` says whether the items of the list own nothing, for the name of a function for a
+/// write. Then a write that has an address also has the only owner of the buffer.
 /// Returns the names of the functions for writes that now need a version with a mark.
-pub(super) fn add_marks(lines: &mut Vec<String>) -> BTreeSet<String> {
+pub(super) fn add_marks(
+    lines: &mut Vec<String>,
+    is_plain: impl Fn(&str) -> bool,
+) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     if !lines.iter().any(|line| line.contains(OWN_ELEMENT)) {
         return names;
@@ -78,6 +88,7 @@ pub(super) fn add_marks(lines: &mut Vec<String>) -> BTreeSet<String> {
     }
     let mut cleared: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut marked: BTreeMap<usize, String> = BTreeMap::new();
+    let mut set: BTreeMap<usize, String> = BTreeMap::new();
     let mut marks = Vec::new();
     for (local, writes) in writes {
         if !writes.iter().any(|at| function.runs_again(*at)) {
@@ -90,7 +101,14 @@ pub(super) fn add_marks(lines: &mut Vec<String>) -> BTreeSet<String> {
         for at in ends {
             cleared.entry(at).or_default().push(mark.clone());
         }
-        marked.extend(writes.into_iter().map(|at| (at, mark.clone())));
+        for at in writes {
+            let is_plain = called(&lines[at]).is_some_and(|name| is_plain(&name[1..]));
+            if is_plain && function.runs_again(at) {
+                let label = function.checked_label(at);
+                set.extend(label.map(|label| (label, mark.clone())));
+            }
+            marked.insert(at, mark.clone());
+        }
         marks.push(mark);
     }
     if marks.is_empty() {
@@ -109,6 +127,8 @@ pub(super) fn add_marks(lines: &mut Vec<String>) -> BTreeSet<String> {
             }
             None => line.clone(),
         });
+        let known = set.get(&at);
+        out.extend(known.map(|mark| format!("  store i1 true, i1* {mark}")));
         if at == 0 {
             out.extend(marks.iter().map(|mark| format!("  {mark} = alloca i1")));
             out.extend(marks.iter().map(clear));
@@ -141,6 +161,9 @@ struct Function<'a> {
     lines: &'a [String],
     uses: HashMap<&'a str, Vec<usize>>,
     definitions: HashMap<&'a str, usize>,
+    /// The line of each label, and the number of jumps to it.
+    labels: HashMap<&'a str, usize>,
+    jumps: HashMap<&'a str, usize>,
     /// The ranges of lines that run again.
     loops: Vec<(usize, usize)>,
 }
@@ -150,6 +173,7 @@ impl<'a> Function<'a> {
         let mut uses: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut definitions = HashMap::new();
         let mut labels = HashMap::new();
+        let mut jumps = HashMap::new();
         let mut loops = Vec::new();
         for (at, line) in lines.iter().enumerate() {
             let text = line.trim_start();
@@ -170,20 +194,37 @@ impl<'a> Function<'a> {
                     lines.push(at);
                 }
             }
-            // A jump to a label that was there before.
-            let targets = text.split("label %").skip(1);
-            loops.extend(
-                targets
-                    .filter_map(|rest| labels.get(name_in(rest)))
-                    .map(|start| (*start, at)),
-            );
+            for target in text.split("label %").skip(1).map(name_in) {
+                *jumps.entry(target).or_default() += 1;
+                // A jump to a label that was there before.
+                loops.extend(labels.get(target).map(|start| (*start, at)));
+            }
         }
         Self {
             lines,
             uses,
             definitions,
+            labels,
+            jumps,
             loops,
         }
+    }
+
+    /// The label where the function goes on when the write at `at` has an address. The three
+    /// lines after the call ask whether the address is null, because the index was wrong. With
+    /// anything else between them, something could end the mark before the label.
+    fn checked_label(&self, at: usize) -> Option<usize> {
+        let lines = self.lines.get(at..at + 4)?;
+        let [write, address, check, jump] = [0, 1, 2, 3].map(|at| lines[at].trim_start());
+        let cast = address.split_once("= ptrtoint ")?.1;
+        let is_cast = cast.contains(&format!(" {} to ", result_of(write)?));
+        let is_check = check.ends_with(&format!("= icmp ne i64 {}, 0", result_of(address)?));
+        // `br i1 %is_right, label %right, label %wrong`
+        let targets = jump.strip_prefix(&format!("br i1 {}, label %", result_of(check)?))?;
+        let right = name_in(targets);
+        let is_only_way = self.jumps.get(right) == Some(&1);
+        let label = self.labels.get(right).copied();
+        label.filter(|_| is_cast && is_check && is_only_way)
     }
 
     fn runs_again(&self, at: usize) -> bool {
@@ -392,6 +433,12 @@ mod tests {
   %cap = getelementptr inbounds { i64, i64, i64 }, { i64, i64, i64 }* %list, i32 0, i32 2
   %data = bitcast i64* %words to i8**
   %item = call i64* @aic_mem_vec_own_2(i8** %data, i64* %len, i64* %cap, i64 7)
+  %address = ptrtoint i64* %item to i64
+  %is_right = icmp ne i64 %address, 0
+  br i1 %is_right, label %right, label %wrong
+wrong:
+  unreachable
+right:
   store i64 1, i64* %item";
 
     /// A loop that writes to the local `%list`, with `rest` behind the write.
@@ -418,7 +465,9 @@ done:
     /// entry. `None` when the local has no mark.
     fn ends(mut lines: Vec<String>) -> Option<Vec<String>> {
         let before = lines.clone();
-        let names = add_marks(&mut lines);
+        let mut with_owners = before.clone();
+        let names = add_marks(&mut lines, |name| name == "aic_mem_vec_own_2");
+        assert_eq!(add_marks(&mut with_owners, |_| false), names);
         if names.is_empty() {
             assert_eq!(lines, before, "a function without a mark stays as it is");
             return None;
@@ -430,6 +479,13 @@ done:
         for write in writes {
             assert!(write.ends_with("i64 7, i1* %owner.list)"), "{write}");
         }
+        // Behind the check of the index, the mark is set again. Items that own something can
+        // have a buffer that gets no mark.
+        let set = "  store i1 true, i1* %owner.list";
+        let at = lines.iter().position(|line| line == "right:");
+        assert_eq!(at.map(|at| lines[at + 1].as_str()), Some(set));
+        lines.retain(|line| line != set);
+        assert_eq!(lines, with_owners);
         let is_end = |pair: &&[String]| pair[0] == lines[2];
         let ends = lines[2..].windows(2).filter(is_end).skip(1);
         Some(ends.map(|pair| pair[1].trim().to_string()).collect())
@@ -558,5 +614,35 @@ done:
             });
         let lines = lines.flat_map(|line| line.lines().map(str::to_string).collect::<Vec<_>>());
         assert_eq!(ends(lines.collect()), None);
+    }
+
+    #[test]
+    fn the_mark_is_set_only_where_the_index_is_right() {
+        let marks_set = |from: &str, to: &str| {
+            let text = in_loop("").join("\n");
+            assert!(text.contains(from), "{from}");
+            let changed = text.replacen(from, to, 1);
+            let mut lines: Vec<String> = changed.lines().map(str::to_string).collect();
+            assert_eq!(add_marks(&mut lines, |_| true).len(), 1, "{to}");
+            let set = "  store i1 true, i1* %owner.list";
+            lines.iter().filter(|line| *line == set).count()
+        };
+        let check = "  br i1 %is_right, label %right, label %wrong";
+        assert_eq!(marks_set(check, check), 1);
+        for (from, to) in [
+            // A call between the write and the question can end the mark.
+            (
+                "  %is_right = icmp",
+                "  call void @aic_mem_retain(i8* null)\n  %is_right = icmp",
+            ),
+            // Another question, and no question.
+            ("icmp ne i64 %address, 0", "icmp ne i64 %address, 8"),
+            ("icmp ne i64 %address, 0", "icmp eq i64 %address, 0"),
+            (check, "  br label %right"),
+            // A second way to the label, without a write.
+            ("wrong:\n  unreachable", "wrong:\n  br label %right"),
+        ] {
+            assert_eq!(marks_set(from, to), 0, "{to}");
+        }
     }
 }

@@ -268,7 +268,7 @@ impl Generator<'_> {
         if !is_new {
             return name;
         }
-        self.unmarked_writes
+        self.element_writes
             .insert(name.clone(), (llvm_ty.clone(), ops.clone()));
         self.define_own();
         self.declare_runtime(
@@ -338,10 +338,12 @@ impl Generator<'_> {
         if self.program.ownership.counts_every_copy {
             return;
         }
-        for name in owner_marks::add_marks(lines) {
-            if let Some((llvm_ty, ops)) = self.unmarked_writes.remove(&name) {
-                let name = owner_marks::marked_name(&name);
-                self.define_marked_write(&name, &llvm_ty, &ops);
+        let writes = &self.element_writes;
+        let is_plain = |name: &str| writes.get(name).is_some_and(|(_, ops)| ops == "null");
+        for name in owner_marks::add_marks(lines, is_plain) {
+            if self.marked_writes.insert(name.clone()) {
+                let (llvm_ty, ops) = self.element_writes[&name].clone();
+                self.define_marked_write(&owner_marks::marked_name(&name), &llvm_ty, &ops);
             }
         }
     }
@@ -354,6 +356,7 @@ impl Generator<'_> {
         self.declare_runtime(
             "declare i8* @aic_rt_vec_element_marked(i8**, i64*, i64*, i64, i64, i8*, i8*)",
         );
+        self.declare_runtime("declare void @llvm.assume(i1)");
         let slow = SlowCall::new(ops);
         let mut lines = vec![
             format!(
@@ -399,6 +402,9 @@ impl Generator<'_> {
             "own:".to_string(),
             format!("  %start = bitcast i8* %ptr to {llvm_ty}*"),
             format!("  %item = getelementptr inbounds {llvm_ty}, {llvm_ty}* %start, i64 %index"),
+            // A list with items has a buffer, so the caller does not have to look again.
+            format!("  %is_item = icmp ne {llvm_ty}* %item, null"),
+            "  call void @llvm.assume(i1 %is_item)".to_string(),
             format!("  ret {llvm_ty}* %item"),
             "missing:".to_string(),
             format!("  ret {llvm_ty}* null"),

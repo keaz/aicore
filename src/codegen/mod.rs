@@ -4807,9 +4807,10 @@ struct Generator<'a> {
     null_checked_fns: BTreeSet<&'static str>,
     /// Element and box operation records the runtime calls back through.
     memory_ops_globals: BTreeMap<String, String>,
-    /// The type of the elements and their operations, for each function for a write that
-    /// has no version with a mark yet, see `owner_marks`.
-    unmarked_writes: BTreeMap<String, (String, String)>,
+    /// The type of the elements and their operations, for each function for a write. The name
+    /// is in the set when the function has a version with a mark, see `owner_marks`.
+    element_writes: BTreeMap<String, (String, String)>,
+    marked_writes: BTreeSet<String>,
     /// Expressions known to contain (or not) an assignment to a local.
     assigning_exprs: BTreeMap<ir::NodeId, bool>,
     last_uses: crate::last_use::LastUses,

@@ -372,6 +372,31 @@ fn a_loop_that_writes_asks_once_for_an_owner() {
     assert_eq!(counted.number("check_unique.count"), 103);
 }
 
+/// The question for the owner belongs to the first write, not to the start of the loop.
+#[test]
+fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
+    for writes in [
+        "",
+        "let mut at = list.len; while at < 4 { list[at] = 0; at += 1; };",
+        "for at in 0..4 { if kept[at] > 4 { list[at] = 0; }; };",
+        "for at in 0..4 { for next in at..at { list[next] = 0; }; };",
+    ] {
+        let body = format!(
+            "fn main() -> Int {{
+                let kept = [1, 2, 3, 4];
+                let mut list = kept;
+                {writes}
+                list[0] + kept[3] - 5
+            }}"
+        );
+        check(
+            &body,
+            "allocate.bytes=32 allocate.count=1 check_unique.count=3 check_unique.unique=3 \
+             free.count=1 release.last=1 release.local=2 retain.local=1",
+        );
+    }
+}
+
 #[test]
 fn texts_and_growing_vectors_count_their_bytes() {
     // The two literals are static data. A text with one owner would grow in place, so `+`
