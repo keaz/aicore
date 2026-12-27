@@ -274,8 +274,10 @@ In `src/codegen/`:
 - `aic build --opt-level <LEVEL>` accepts `0..3` (`O0..O3`)
 - `aic build --release` defaults optimization to `O2` unless overridden with `--opt-level`/`-O`
 - `aic run` and `aic test` have the same two options (`LevelArgs` in `src/main.rs`, #543)
+  - `OptimizationLevel::Debug` is the default: nobody chose a level. `compile_with_clang_artifact_with_options_and_runtime` replaces it by `-O0` or `-O1` before `clang` starts, and is the only place that does. The size counts after all passes on the text, with the limit of `parts::is_large`. `of_observed_program` gives `-O0` for a debugger and for builds with a check.
+  - `reach::push_with_linkage` writes the line `; of the source` before each function that is no helper. `reach::keep_calls` looks for this line and gives the function `noinline` and `"disable-tail-calls"="true"`. So a new helper needs the linkage `internal` in the generator, and a function of the source must not have it.
   - `RunSettings::opt_level` gives the level to each test program, and `HarnessReport::opt_level` names it. The replay file has it too, and it is part of the id of the replay.
-  - `tests/execution_tests.rs` compiles its programs at the level in `AIC_EXEC_TEST_OPT_LEVEL`, and at `O0` without it. `make test-exec-levels` runs them at `-O0` and `-O1`. A new helper there has to use its `compile_with_clang`.
+  - `tests/execution_tests.rs` compiles its programs at the level in `AIC_EXEC_TEST_OPT_LEVEL`, and without it at the level of a debug build. `make test-exec-levels` runs them at `-O0` and `-O1`. A new helper there has to use its `compile_with_clang`.
 - `aic run --propagate-exit-code` (#538): `run_program` in `src/main.rs` says whether the program ran (`RunEnd`), and `exit_code_of_run` makes the exit code of it. Each new way to fail before the program starts is a `RunEnd::NotStarted` or an `Err`, so that the line on the standard error tells it apart.
 - Wave 5C net endpoint/port ABI guarantee:
   - runtime net intrinsics remain `addr: String`-based at the boundary

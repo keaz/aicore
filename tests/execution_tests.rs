@@ -55,7 +55,7 @@ fn emit_llvm_with_resolution_and_options(
 fn level_of_tests() -> OptimizationLevel {
     match std::env::var("AIC_EXEC_TEST_OPT_LEVEL") {
         Ok(level) => level.parse().expect("AIC_EXEC_TEST_OPT_LEVEL"),
-        Err(_) => OptimizationLevel::O0,
+        Err(_) => OptimizationLevel::Debug,
     }
 }
 
@@ -1106,7 +1106,7 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     // Linux shows the names only for a program that exports them.
     let has_names = cfg!(target_os = "macos");
     let calls = trace.matches(" aic_down ").count();
-    if level_of_tests() != OptimizationLevel::O0 {
+    if ![OptimizationLevel::Debug, OptimizationLevel::O0].contains(&level_of_tests()) {
         // The optimizer can put a call into its caller, which then has the only line.
         assert!(calls > 0 || !has_names, "{trace}");
         return;
@@ -1146,6 +1146,16 @@ fn main() -> Int effects { io, panic } capabilities { io } {
         // Its caller, which is the function before it in the program, had this name too.
         assert_eq!(trace.matches(" aic_fail ").count(), 1, "{trace}");
         assert!(trace.contains(" main.program "), "{trace}");
+    }
+    // Without an option, each function has a line of its own.
+    let (_, _, stderr) = compile_and_run_at(src, OptimizationLevel::Debug);
+    let (_, trace) = stderr.split_once("stack backtrace:\n").expect(&stderr);
+    if cfg!(target_os = "macos") {
+        let places = [" aic_fail ", " aic_down ", " aic_main ", " main.program "];
+        let places = places.map(|name| trace.find(name).expect(trace));
+        assert!(places.is_sorted(), "{trace}");
+        let calls = trace.matches(" aic_").count() - trace.matches(" aic_rt_").count();
+        assert_eq!(calls, 4, "`down` calls itself once: {trace}");
     }
 }
 

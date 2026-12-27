@@ -107,7 +107,7 @@ impl<'l> Head<'l> {
 
     fn through_memory(&self) -> String {
         format!(
-            "define internal void @{}({}){}",
+            "define void @{}({}){}",
             through_memory_name(self.name),
             with_result_param(self.ty, self.params),
             self.suffix
@@ -193,7 +193,7 @@ entry:
   ret { i32, i64 } %result
 }
 
-define internal void @aic_f.tail({ i32, i64 }* %tail_result, i64 %arg0) !dbg !4 {
+define void @aic_f.tail({ i32, i64 }* %tail_result, i64 %arg0) !dbg !4 {
 entry:
   br i1 %c, label %a, label %b
 a:

@@ -42,6 +42,12 @@ const FIRST_LINE: &str = "aic_line.";
 /// it needs them to be the only one.
 const ROUNDS: usize = 3;
 
+/// Whether a debug build works for a fast build of this text and not for a fast program:
+/// it has `-O0` then, and gets parts when it can.
+pub(super) fn is_large(llvm_ir: &str) -> bool {
+    llvm_ir.len() >= SMALLEST_PROGRAM || number_for(llvm_ir) > 1
+}
+
 /// How many parts a program with this text gets.
 fn number_for(llvm_ir: &str) -> usize {
     let wanted = std::env::var(ENV_BUILD_PARTS).ok();
@@ -710,6 +716,13 @@ impl<'ir> Program<'ir> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_gets_parts_and_no_optimization_from_the_same_size_on() {
+        let text = ";".repeat(SMALLEST_PROGRAM);
+        assert!(is_large(&text) && number_for(&text) > 1);
+        assert!(!is_large(&text[1..]) && number_for(&text[1..]) == 1);
+    }
 
     #[test]
     fn names_with_a_number_of_the_generator() {

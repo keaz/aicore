@@ -22,6 +22,8 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 
 The first nine are part of `make ci`.
 
+**Levels.** A build with a check (`--check-leaks`, `--asan`, `--tsan`, `AIC_CHECK_PROOFS=1`) has `-O0`, because an optimizer can remove a wrong access before the check sees it. The normal builds in `examples-leak-check`, `memory-fuzz` and `cached-builds` have [the level of a debug build](../llvm-backend.md#optimization-levels-perf-t1), as a user has it: `-O1`, and `-O0` for a large program. So these gates also compare the two levels with each other. `memory-soak`, `memory-speed` and `memory-counts` name `--release`.
+
 ## Where the gates run
 
 | Gate | Linux, each push (`ci.yml`, `memory-linux`) | Linux, each night (`nightly-fuzz.yml`) | macOS |

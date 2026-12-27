@@ -311,7 +311,7 @@ Stable `build` flags include:
 - `--debug-info`
 - `--all-functions` (translates also the functions that nothing calls, and reports the `E5xxx` errors in them; without it a program has [only the code that it needs](llvm-backend.md#only-the-code-that-a-program-needs-speed-t1))
 - `--release` (defaults optimization level to `O2`)
-- `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`)
+- `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`; without it and `--release`, [`aic` chooses `-O1` or `-O0`](llvm-backend.md#optimization-levels-perf-t1))
 - `-O<LEVEL>` shorthand (for example `-O2`)
 - `--verify-hash <sha256>`
 - `--manifest <path>` (writes a [manifest of the build](#files-that-aic-build-and-aic-test-write); without it there is none)
@@ -345,7 +345,7 @@ Stable `test` flags include:
 - `--jobs <N>` (how many programs to compile or run at the same time; default: the number of cores)
 - `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`
 
-The report names the level of the test programs: `level=O1` in the text and `"opt_level": "O1"` in the JSON. A replay file has it too, so `--replay` runs the tests at the same level. `--release` or `-O` next to `--replay` chooses another one. The values of a property test do not depend on the level. `aic run` and `aic test` keep no program for a later run, so a result is always from the level of the command.
+The report names the level of the test programs: `level=O1` in the text and `"opt_level": "O1"` in the JSON. Without an option it is `debug`: then `aic` chooses the level of each program [by its size](llvm-backend.md#optimization-levels-perf-t1). A replay file has it too, so `--replay` runs the tests at the same level. `--release` or `-O` next to `--replay` chooses another one. The values of a property test do not depend on the level. `aic run` and `aic test` keep no program for a later run, so a result is always from the level of the command.
 
 The report has warnings about contracts and tests that say nothing (`E4018`, `E4019`, `E4020`): after the cases in the text, and in `warnings` in the JSON, with the fields of a diagnostic of `aic check --json`. They do not change the exit code. See [Tests that check nothing](std-api/testing.md#tests-that-check-nothing). A test that returns an `Err` fails.
 

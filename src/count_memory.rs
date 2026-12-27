@@ -45,7 +45,7 @@ impl CountedBuild<'_> {
             "revision": revision(&find_project_root(self.input)),
             "target": self.target,
             "profile": profile,
-            "opt_level": self.opt_level.as_str(),
+            "opt_level": self.opt_level.of_observed_program().as_str(),
             "count_every_copy": self.count_every_copy,
         });
         let counted = CountedCode {

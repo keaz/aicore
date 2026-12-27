@@ -85,7 +85,7 @@ impl RunSettings {
             recorder: None,
             time_limit: (seconds > 0).then(|| Duration::from_secs(seconds)),
             jobs: default_jobs(),
-            opt_level: OptimizationLevel::O0,
+            opt_level: OptimizationLevel::Debug,
             warnings: Arc::default(),
         }
     }

@@ -2379,7 +2379,11 @@ pub enum FunctionSet {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OptimizationLevel {
+    /// Nobody chose a level: `-O1` for a small program, and `-O0` for a large one and for
+    /// one that a debugger or a check of memory looks at.
     #[default]
+    #[serde(rename = "debug")]
+    Debug,
     O0,
     O1,
     O2,
@@ -2404,8 +2408,9 @@ impl std::str::FromStr for OptimizationLevel {
 }
 
 impl OptimizationLevel {
-    pub fn clang_flag(self) -> &'static str {
+    fn clang_flag(self) -> &'static str {
         match self {
+            OptimizationLevel::Debug => unreachable!("the build decides before it starts clang"),
             OptimizationLevel::O0 => "-O0",
             OptimizationLevel::O1 => "-O1",
             OptimizationLevel::O2 => "-O2",
@@ -2415,10 +2420,20 @@ impl OptimizationLevel {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            OptimizationLevel::Debug => "debug",
             OptimizationLevel::O0 => "O0",
             OptimizationLevel::O1 => "O1",
             OptimizationLevel::O2 => "O2",
             OptimizationLevel::O3 => "O3",
+        }
+    }
+
+    /// The level of a program for a debugger, or of one that checks or counts what it does.
+    /// An optimizer can remove a variable, or the access that a check is about.
+    pub fn of_observed_program(self) -> Self {
+        match self {
+            OptimizationLevel::Debug => OptimizationLevel::O0,
+            chosen => chosen,
         }
     }
 }
@@ -2694,9 +2709,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     output_path: &Path,
     work_dir: &Path,
     artifact: ArtifactKind,
-    options: CompileOptions,
+    mut options: CompileOptions,
     runtime: RuntimeInstrumentationOptions,
 ) -> anyhow::Result<PathBuf> {
+    if options.debug_info || runtime != RuntimeInstrumentationOptions::default() {
+        options.opt_level = options.opt_level.of_observed_program();
+    }
     if options.static_link && artifact != ArtifactKind::Exe {
         anyhow::bail!("--static-link is only supported for executable artifacts");
     }
@@ -2777,6 +2795,17 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     };
 
     llvm_to_compile = reach::only_reached(&llvm_to_compile);
+    if options.opt_level == OptimizationLevel::Debug {
+        // The limit for parts too. `clang` needs several times as long for a large program
+        // with `-O1`, and parts would lose most of what it finds.
+        options.opt_level = match parts::is_large(&llvm_to_compile) {
+            true => OptimizationLevel::O0,
+            false => OptimizationLevel::O1,
+        };
+        if options.opt_level == OptimizationLevel::O1 {
+            llvm_to_compile = reach::keep_calls(&llvm_to_compile);
+        }
+    }
     if has_variables && target_is_linux(target_triple) {
         llvm_to_compile.push_str(&debug_printers::section_for_gdb());
     }

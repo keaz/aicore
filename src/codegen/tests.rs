@@ -772,8 +772,14 @@ fn optimization_levels_map_to_expected_clang_flags() {
 }
 
 #[test]
-fn compile_options_default_to_o0() {
-    assert_eq!(CompileOptions::default().opt_level, OptimizationLevel::O0);
+fn compile_options_default_to_a_debug_build() {
+    let level = CompileOptions::default().opt_level;
+    assert_eq!(level, OptimizationLevel::Debug);
+    assert_eq!(level.of_observed_program(), OptimizationLevel::O0);
+    let chosen = OptimizationLevel::O2;
+    assert_eq!(chosen.of_observed_program(), chosen);
+    // It is no value for the option.
+    assert!(level.as_str().parse::<OptimizationLevel>().is_err());
 }
 
 #[test]

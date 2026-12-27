@@ -88,9 +88,13 @@ fn a_build_uses_an_object_only_when_nothing_changed() {
     let with_headers = [("CPATH", headers)];
 
     type Row<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)], usize);
-    let rows: [Row; 13] = [
+    let rows: [Row; 15] = [
         ("nothing", &[], &[], 0),
         ("the level", &["--release"], &[], 2),
+        // Without an option it is `-O1` too, but each function stays one of its own.
+        ("the level that a small program has", &["-O1"], &[], 1),
+        // The level of the builds with a check, below.
+        ("no optimization", &["-O0"], &[], 2),
         ("the debug information", &["--debug-info"], &[], 2),
         ("the report about memory", &["--count-memory"], &[], 2),
         ("AIC_CHECK_LEAKS", &[], &[("AIC_CHECK_LEAKS", "1")], 1),

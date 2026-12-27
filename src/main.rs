@@ -673,7 +673,7 @@ struct LevelArgs {
     /// Optimize the program: `-O2`, when there is no `-O`.
     #[arg(long)]
     release: bool,
-    /// How much to optimize the program: 0, 1, 2 or 3; without `--release`, 0 is the default.
+    /// How much to optimize the program: 0, 1, 2 or 3; without `--release`, the default is 1, or 0 for a large program.
     #[arg(short = 'O', long = "opt-level", value_name = "LEVEL")]
     opt_level: Option<OptimizationLevel>,
 }
