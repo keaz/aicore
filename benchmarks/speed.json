@@ -25,72 +25,72 @@
       "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
       "programs": {
         "bodies": {
-          "instructions": 1388445653,
-          "cycles": 177943285
+          "instructions": 742957607,
+          "cycles": 140028819
         },
         "calc": {
-          "instructions": 2486705614,
-          "cycles": 366906077
+          "instructions": 1226610156,
+          "cycles": 192042763
         },
         "closures": {
-          "instructions": 589945095,
-          "cycles": 130558834
+          "instructions": 268850590,
+          "cycles": 66859230
         },
         "collatz": {
-          "instructions": 3901429732,
-          "cycles": 1892679193
+          "instructions": 3902195307,
+          "cycles": 1904701830
         },
         "enums": {
-          "instructions": 666689663,
-          "cycles": 96741174
+          "instructions": 697242414,
+          "cycles": 94806562
         },
         "files": {
-          "instructions": 7685505869,
-          "cycles": 1512434675
+          "instructions": 1862871757,
+          "cycles": 313490085
         },
         "groups": {
-          "instructions": 1910264617,
-          "cycles": 279239233
+          "instructions": 1322198241,
+          "cycles": 209161127
         },
         "json": {
-          "instructions": 656904649,
-          "cycles": 109190289
+          "instructions": 418868520,
+          "cycles": 65070712
         },
         "mandelbrot": {
-          "instructions": 1159212603,
-          "cycles": 619746937
+          "instructions": 1159983621,
+          "cycles": 620559860
         },
         "maps": {
-          "instructions": 617708666,
-          "cycles": 120231458
+          "instructions": 473966808,
+          "cycles": 102286717
         },
         "orders": {
-          "instructions": 959289042,
-          "cycles": 176125730
+          "instructions": 587751341,
+          "cycles": 95232999
         },
         "sieve": {
-          "instructions": 305990525,
-          "cycles": 57621057
+          "instructions": 278973348,
+          "cycles": 54939499
         },
         "sort": {
-          "instructions": 650399564,
-          "cycles": 294393900
+          "instructions": 568584216,
+          "cycles": 294556318
         },
         "strings": {
-          "instructions": 1351343657,
-          "cycles": 201256601
+          "instructions": 686597502,
+          "cycles": 108824552
         },
         "trees": {
-          "instructions": 2686579917,
-          "cycles": 425725992
+          "instructions": 947773647,
+          "cycles": 185667471
         },
         "updates": {
-          "instructions": 515500572,
-          "cycles": 66779103
+          "instructions": 396011120,
+          "cycles": 53230758
         },
         "words": {
-          "instructions": 1736005466,
-          "cycles": 317526225
+          "instructions": 1082619590,
+          "cycles": 209640593
         }
       }
     }
