@@ -542,7 +542,7 @@ void aic_rt_string_split(
     for (size_t i = 0; i < part_count; ++i) {
         size_t end = i < places.count ? places.at[i] : text_len;
         size_t part_len = end - cursor;
-        items[i].ptr = aic_rt_copy_bytes(s_ptr + cursor, part_len);
+        items[i].ptr = aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + cursor, part_len);
         items[i].len = (int64_t)part_len;
         items[i].cap = (int64_t)part_len;
         cursor = end + delim_len;
@@ -621,7 +621,7 @@ void aic_rt_string_trim(
     size_t end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &end);
     size_t kept = end - start;
-    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, kept), kept);
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + start, kept), kept);
 }
 
 void aic_rt_string_trim_start(
@@ -646,7 +646,7 @@ void aic_rt_string_trim_start(
     size_t ignored_end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &ignored_end);
     size_t kept = (size_t)s_len - start;
-    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, kept), kept);
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + start, kept), kept);
 }
 
 void aic_rt_string_trim_end(
@@ -1423,7 +1423,7 @@ void aic_rt_text_add_quoted(void* raw, const char* ptr, int64_t len, int64_t is_
         aic_rt_text_add(raw, ptr + start, i - start);
         start = aic_rt_text_add_escape(raw, c, '"', is_bytes != 0) ? i + 1 : i;
     }
-    aic_rt_text_add(raw, ptr + start, n - start);
+    aic_rt_text_add(raw, aic_rt_text_start(ptr) + start, n - start);
     aic_rt_text_add(raw, "\"", 1);
 }
 
@@ -1725,8 +1725,8 @@ static size_t aic_rt_string_format_into(
     size_t room
 ) {
     size_t total = 0;
-    const char* at = template_ptr;
-    const char* limit = template_ptr + template_n;
+    const char* at = aic_rt_text_start(template_ptr);
+    const char* limit = at + template_n;
     while (at < limit) {
         if (*at == '{') {
             const char* end = at;

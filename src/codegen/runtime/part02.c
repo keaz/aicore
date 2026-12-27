@@ -1587,6 +1587,12 @@ static char* aic_rt_copy_bytes(const char* src, size_t len) {
     return out;
 }
 
+/* The start of a text, for an offset. An empty text can have no address, and C does not
+ * allow `NULL + 0`. */
+static const char* aic_rt_text_start(const char* ptr) {
+    return ptr == NULL ? "" : ptr;
+}
+
 void aic_rt_panic(
     const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file
 );

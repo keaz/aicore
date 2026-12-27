@@ -77,7 +77,9 @@ static size_t old_string_split(TestText text, TestText delimiter, AicString* par
     while (cursor <= text.len) {
         int64_t pos = old_string_find_first_raw(text.ptr, text.len, delimiter.ptr, delimiter.len, cursor);
         size_t end = pos < 0 ? text.len : (size_t)pos;
-        parts[count++] = (AicString) { text.ptr + cursor, (int64_t)(end - cursor), 0 };
+        /* C does not allow `NULL + 0`. */
+        char* part = text.ptr == NULL ? NULL : text.ptr + cursor;
+        parts[count++] = (AicString) { part, (int64_t)(end - cursor), 0 };
         if (pos < 0) {
             break;
         }
@@ -187,7 +189,25 @@ static const char* const test_sequences[] = {
     "\xF5\x80\x80\x80", "\xFF", "\xC3\xBF", "\xC5\xB8", "\xCF\x82", "\xD1\x9F", "@", "[", "`", "{",
 };
 
+/* These functions are not new, but they add an offset to the address of the text too. */
+static void test_empty_text(const char* ptr) {
+    char* out[2] = { NULL, NULL };
+    int64_t len[2] = { 1, 1 };
+    aic_rt_string_trim(ptr, 0, 0, &out[0], &len[0]);
+    aic_rt_string_trim_start(ptr, 0, 0, &out[1], &len[1]);
+    AicRtText text = { 0 };
+    aic_rt_text_add_quoted(&text, ptr, 0, 0);
+    if (len[0] != 0 || len[1] != 0 || text.len != 2 || memcmp(text.data, "\"\"", 2) != 0) {
+        test_fail("an empty text", (TestText) { NULL, 0 });
+    }
+    free(out[0]);
+    free(out[1]);
+    free(text.data);
+}
+
 static void test_texts(void) {
+    test_empty_text(NULL);
+    test_empty_text("");
     /* Each sequence behind and before 0 to 17 letters. */
     for (size_t i = 0; i < sizeof(test_sequences) / sizeof(test_sequences[0]); ++i) {
         for (size_t before = 0; before < 18; ++before) {
