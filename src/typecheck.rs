@@ -9077,7 +9077,9 @@ impl<'a> Checker<'a> {
                         })
                         .collect::<Vec<_>>();
                     let return_inferred = self.fn_return_inferred.get(&resolved_name).cloned();
-                    if let Some(sig_mut) = self.functions.get_mut(&resolved_name) {
+                    // Another module can have a function with the same name.
+                    let called = self.functions.get_mut(&resolved_name);
+                    if let Some(sig_mut) = called.filter(|it| it.symbol == sig.symbol) {
                         for (idx, inferred) in param_inferred.into_iter().enumerate() {
                             if let Some(inferred) = inferred {
                                 sig_mut.params[idx] = merge_types(&sig_mut.params[idx], &inferred);
@@ -24153,6 +24155,28 @@ fn call[T, U](f: Fn(T) -> U, x: T) -> U { f(x) }
             let found = diagnostics_for(&source);
             assert_eq!(error_codes(&found), ["E1214"], "{body}\n{found:#?}");
         }
+    }
+
+    /// The types that a call finds belong to the function that it calls. `std.vec` has a
+    /// `first` with one parameter, and the compiler crashed.
+    #[test]
+    fn a_call_with_open_arguments_changes_no_function_with_the_same_name() {
+        let source = "import std.string;
+import std.vec;
+fn blank[T]() -> Option[T] { None }
+fn first[T, U](x: Option[T], f: Fn(T) -> U) -> Option[U] {
+    match x { Some(v) => Some(f(v)), None => None }
+}
+fn main() -> Int {
+    let n = match first(blank(), |s| len(s)) { Some(n) => n, None => 1 };
+    n
+}
+";
+        let found = diagnostics_for(source);
+        assert_eq!(error_codes(&found), ["E1212", "E1280"], "{found:#?}");
+        let source = source.replace("blank()", "Some(\"a\")");
+        let found = diagnostics_for(&source);
+        assert!(error_codes(&found).is_empty(), "{found:#?}");
     }
 
     /// Another value with the same name in an inner or a later scope is not failed.
