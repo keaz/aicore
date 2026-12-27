@@ -370,6 +370,16 @@ fn same_typed_hole(left: &TypedHole, right: &TypedHole) -> bool {
         && left.inferred == right.inferred
 }
 
+/// The local names whose type has a hole, when the reason is known. A name with a hole for
+/// another reason (`let v = blank();`) gets its type from its uses.
+#[derive(Clone, Default)]
+struct OpenNames {
+    /// An error in the value of the name.
+    failed: BTreeSet<String>,
+    /// The name is a parameter without a type of a closure.
+    of_closure: BTreeSet<String>,
+}
+
 /// An unannotated `let` whose initializer type still has holes
 /// (`let v = vec.new_vec();`). A later use in its block, or in an `if`,
 /// loop or `{ }` body inside it, can fix the type (`vec.push(v, 1)`). When
@@ -867,9 +877,6 @@ struct Checker<'a> {
     must_end_targets: Vec<(String, Vec<ir::GenericParam>)>,
     generic_call_sites: Vec<GenericCallSite>,
     current_param_positions: BTreeMap<String, usize>,
-    /// The parameters without a type of the closures around the current place. The call
-    /// that has the closure can still give them one.
-    open_parameters: Vec<String>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     dyn_calls: BTreeMap<ir::NodeId, ir::SymbolId>,
@@ -900,6 +907,11 @@ struct Checker<'a> {
     /// nothing new. Compare the counts before and after the check of a part
     /// to know whether the part has such a value.
     failed_values: usize,
+    /// The local names around the current place whose missing type has a known reason.
+    open_names: OpenNames,
+    /// As `failed_values`, but a name counts only when it is a failed one. A check of
+    /// an open value reports errors too, and the next check of it can take them back.
+    failed_sources: usize,
     /// Bindings without a known type that a `for` loop reported already.
     open_loop_values: BTreeSet<String>,
     /// The generic calls without a complete type, by node.
@@ -1718,7 +1730,6 @@ impl<'a> Checker<'a> {
             must_end_targets: Vec::new(),
             generic_call_sites: Vec::new(),
             current_param_positions: BTreeMap::new(),
-            open_parameters: Vec::new(),
             call_arg_orders: BTreeMap::new(),
             call_symbols: BTreeMap::new(),
             dyn_calls: BTreeMap::new(),
@@ -1737,6 +1748,8 @@ impl<'a> Checker<'a> {
             expr_type_hints: BTreeMap::new(),
             call_type_args: BTreeMap::new(),
             failed_values: 0,
+            open_names: OpenNames::default(),
+            failed_sources: 0,
             open_loop_values: BTreeSet::new(),
             open_calls: BTreeMap::new(),
             total_fns: collect_total_fn_facts(program),
@@ -5728,29 +5741,53 @@ impl<'a> Checker<'a> {
 
     /// Whether the local `name` with the type `ty` has no type because of an error. Then a
     /// place that uses it does not say what it is: an argument for `dyn Shape` can be a
-    /// `Circle`. A parameter without a type gets it from its uses.
+    /// `Circle`.
     fn is_failed_local(&self, name: &str, ty: &str) -> bool {
-        self.has_failed(ty)
-            && !self.current_param_positions.contains_key(name)
-            && !self.open_parameters.iter().any(|it| it == name)
+        ty == "<?>" && self.open_names.failed.contains(name)
+    }
+
+    /// Remembers whether the type of the new local `name` has a hole because of an error.
+    fn bind_name(&mut self, name: &str, is_failed: bool) {
+        self.open_names.of_closure.remove(name);
+        if is_failed {
+            self.open_names.failed.insert(name.to_string());
+        } else {
+            self.open_names.failed.remove(name);
+        }
+    }
+
+    /// Remembers it for the names of the pattern of an arm, with their types in `scope`.
+    fn bind_names_of_arm(
+        &mut self,
+        arm: &ir::MatchArm,
+        scope: &BTreeMap<String, String>,
+        has_failed_value: bool,
+    ) {
+        let mut names = BTreeSet::new();
+        collect_pattern_bindings(&arm.pattern, &mut names);
+        for name in names {
+            let is_open = scope
+                .get(&name)
+                .is_some_and(|ty| contains_unresolved_type(ty));
+            self.bind_name(&name, has_failed_value && is_open);
+        }
     }
 
     /// The type that `f"{expr}"` expects. A text shows values of many types, so it says
-    /// nothing about a variable without a type. Only a parameter with the type `_` is a
-    /// `String` then.
+    /// nothing about a failed value, and nothing about a parameter of a closure that has no
+    /// type yet: the call with the closure can give it one. Another value without a type
+    /// is a `String`.
     fn expected_in_text(
         &self,
         expr: &ir::Expr,
         locals: &BTreeMap<String, String>,
     ) -> Option<&'static str> {
-        let is_open = match &expr.kind {
-            ir::ExprKind::Var(name) => {
-                locals.get(name).is_some_and(|ty| ty == "<?>")
-                    && !self.current_param_positions.contains_key(name)
-            }
-            _ => false,
+        let ir::ExprKind::Var(name) = &expr.kind else {
+            return Some("String");
         };
-        (!is_open).then_some("String")
+        let ty = locals.get(name).map_or("", String::as_str);
+        let is_open = ty == "<?>" && self.open_names.of_closure.contains(name);
+        (!is_open && !self.is_failed_local(name, ty)).then_some("String")
     }
 
     fn refine_variable_with_expected(
@@ -5796,6 +5833,7 @@ impl<'a> Checker<'a> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) -> String {
+        let outer_names = self.open_names.clone();
         let mut scope = locals.clone();
         let mut pending_lets: Vec<PendingLet<'_>> = Vec::new();
         let expected_ret_ty = self.normalize_type(ret_type);
@@ -5821,6 +5859,7 @@ impl<'a> Checker<'a> {
                         scope.insert(name.clone(), "Int".to_string());
                         continue;
                     }
+                    let failed_sources = self.failed_sources;
                     if let Some(ann) = ty {
                         let ann_ty = self
                             .types
@@ -5887,6 +5926,11 @@ impl<'a> Checker<'a> {
                                 ctx,
                                 contract_mode,
                             );
+                            let is_failed = self.failed_sources > failed_sources;
+                            self.bind_name(
+                                name,
+                                is_failed && contains_unresolved_type(&binding_ty),
+                            );
                             scope.insert(name.clone(), binding_ty);
                         }
                     } else {
@@ -5921,10 +5965,10 @@ impl<'a> Checker<'a> {
                             expr_ty = "()".to_string();
                             whole = None;
                         }
-                        // A bare `<?>` comes from an error already reported
+                        // A bare `<?>` can come from an error already reported
                         // (in this initializer or in a binding it uses);
                         // E1204 would only repeat it.
-                        let init_failed = expr_ty == "<?>" && self.error_count() > 0;
+                        let init_failed = expr_ty == "<?>" && self.failed_sources > failed_sources;
                         let untyped = expr_ty == "<?>";
                         let fits = self.let_pattern_fits(name, whole, &expr_ty, *span);
                         let pending = contains_unresolved_type(&expr_ty) && !init_failed && fits;
@@ -5943,6 +5987,15 @@ impl<'a> Checker<'a> {
                                 ctx,
                                 contract_mode,
                             );
+                            let is_failed = self.failed_sources > failed_sources;
+                            let is_open = contains_unresolved_type(&expr_ty);
+                            // `let y = x;` is the parameter `x` of a closure.
+                            let is_of_closure = matches!(&expr.kind, ir::ExprKind::Var(value)
+                                if self.open_names.of_closure.contains(value));
+                            self.bind_name(name, is_open && (is_failed || !fits));
+                            if is_of_closure {
+                                self.open_names.of_closure.insert(name.clone());
+                            }
                             let previous = scope.insert(name.clone(), expr_ty.clone());
                             hidden.insert(name.clone(), previous);
                         }
@@ -6149,6 +6202,7 @@ impl<'a> Checker<'a> {
             .map(|(name, ty)| (name.clone(), ty.clone()))
             .collect::<Vec<_>>();
         locals.extend(fixed_outer);
+        self.open_names = outer_names;
 
         result_ty
     }
@@ -7152,17 +7206,22 @@ impl<'a> Checker<'a> {
             self.record_branching_expr_type(expr, &ty, expected_ty);
             self.widen_paths(expr, &ty);
         }
+        let names_failed = matches!(&expr.kind, ir::ExprKind::Var(name)
+            if self.open_names.failed.contains(name));
+        self.failed_sources += usize::from(names_failed);
         if ty == "<?>" {
             // The error is in this expression, or in the binding that it names.
-            let is_failed = match &expr.kind {
-                ir::ExprKind::Var(_) => self.error_count() > 0,
-                _ => self
+            let is_name = matches!(expr.kind, ir::ExprKind::Var(_));
+            let is_failed = match is_name {
+                true => self.error_count() > 0,
+                false => self
                     .diagnostics
                     .iter()
                     .skip(diagnostics_start)
                     .any(is_error),
             };
             self.failed_values += usize::from(is_failed);
+            self.failed_sources += usize::from(is_failed && !is_name);
             if is_failed {
                 // The error is the reason that `make()` in `unknown(make())`
                 // has no type.
@@ -9641,11 +9700,13 @@ impl<'a> Checker<'a> {
                 let outer_loops = std::mem::take(&mut ctx.loop_stack);
                 let outer_effects = std::mem::take(&mut ctx.effects_used);
                 self.closure_depth += 1;
-                let outer_open = self.open_parameters.len();
-                let typed = params.iter().zip(&closure_param_tys);
-                let open = typed.filter(|(_, ty)| *ty == "<?>");
-                self.open_parameters
-                    .extend(open.map(|(param, _)| param.name.clone()));
+                let outer_names = self.open_names.clone();
+                for (param, ty) in params.iter().zip(&closure_param_tys) {
+                    self.bind_name(&param.name, false);
+                    if ty == "<?>" {
+                        self.open_names.of_closure.insert(param.name.clone());
+                    }
+                }
                 let body_diags = self.diagnostics.len();
                 let mut body_ty = self.check_block(
                     body,
@@ -9694,7 +9755,7 @@ impl<'a> Checker<'a> {
                 self.use_drops_of_closure(expr.node, &mut own_effects);
                 self.use_change_of_closure(expr.node, &mut own_effects);
                 self.closure_depth -= 1;
-                self.open_parameters.truncate(outer_open);
+                self.open_names = outer_names;
                 ctx.fn_ret = outer_fn_ret;
                 ctx.checks_ensures = checks_ensures;
                 ctx.loop_stack = outer_loops;
@@ -10018,6 +10079,7 @@ impl<'a> Checker<'a> {
                 arms,
             } => {
                 let start = self.findings_so_far();
+                let failed_sources = self.failed_sources;
                 let scrutinee_ty = self.check_through_reference(
                     scrutinee,
                     locals,
@@ -10044,6 +10106,7 @@ impl<'a> Checker<'a> {
                 // only bind their names (a `for` loop over a source that is
                 // not iterable matches on `step.item`).
                 let failed_scrutinee = match_ty == "<?>";
+                let has_failed_value = self.failed_sources > failed_sources;
                 // Each pattern of a type that the module cannot use is an error.
                 let is_hidden_type = self.hidden_type_of_value(&match_ty).is_some();
                 self.open_calls.remove(&expr.node);
@@ -10095,6 +10158,8 @@ impl<'a> Checker<'a> {
                         // The arms after a wrong name cannot be judged.
                         has_constant_arm |= self.constant_patterns.failed > failed_constants;
                     }
+                    let outer_names = self.open_names.clone();
+                    self.bind_names_of_arm(arm, &arm_scope, has_failed_value);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(
                             guard,
@@ -10124,6 +10189,7 @@ impl<'a> Checker<'a> {
                         literal_arms.push(arm_types.len());
                         arm_types.push(NEVER_TYPE.to_string());
                         arm_scopes.push(arm_scope);
+                        self.open_names = outer_names;
                         continue;
                     }
                     let mut body_ty = self.check_expr_with_expected(
@@ -10134,6 +10200,7 @@ impl<'a> Checker<'a> {
                         contract_mode,
                         expected_ty,
                     );
+                    self.open_names = outer_names;
                     arm_scopes.push(arm_scope);
                     if is_let_else
                         && !self.is_never_type(&body_ty)
@@ -10157,6 +10224,8 @@ impl<'a> Checker<'a> {
                 }
                 let other_arm = arm_types.iter().find_map(|ty| self.literal_context(ty));
                 for index in literal_arms {
+                    let outer_names = self.open_names.clone();
+                    self.bind_names_of_arm(&arms[index], &arm_scopes[index], has_failed_value);
                     arm_types[index] = self.check_expr_with_expected(
                         &arms[index].body,
                         &mut arm_scopes[index],
@@ -10165,6 +10234,7 @@ impl<'a> Checker<'a> {
                         contract_mode,
                         other_arm.as_deref().or(expected_ty),
                     );
+                    self.open_names = outer_names;
                 }
                 if let Some(findings) = open_findings {
                     let results = expected_ty.into_iter();
@@ -24025,6 +24095,81 @@ fn main() -> Int {{
         ] {
             let found = diagnostics_for(&(program_with(body) + call));
             assert!(error_codes(&found).is_empty(), "{body}\n{found:#?}");
+        }
+    }
+
+    /// A value without a type that has no error gets its type from its uses. An error at
+    /// another place, or one of a check that is not the last one, does not change this.
+    #[test]
+    fn a_use_gives_a_type_to_each_kind_of_open_name() {
+        let parts = "enum Side[A, B] { Left(A), Right(B) }
+fn make[T]() -> T { make() }
+fn blank[T]() -> Option[T] { None }
+fn call[T, U](f: Fn(T) -> U, x: T) -> U { f(x) }
+";
+        for body in [
+            // The names of a pattern: an arm, its guard, `if let`, `while let`, `let .. else`.
+            "let n = match Left(4) { Left(n) => n, Right(s) => len(s) };",
+            "let n = match Left(4) { Left(n) => 1.0, Right(t) => side_of(t) };",
+            "let n = match Left(4) { Left(n) => 1.0, Right(t) => area_of(t) };",
+            "let n = match Left(4) { Left(n) => n, Right(m) => m + 1 };",
+            "let n = match Left(4) { Left(n) => n, Right(s) if len(s) > 1 => 1, Right(s) => 2 };",
+            "let n = match Ok(1) { Ok(v) => v, Err(e) => len(e) };",
+            "if let Right(s) = Left(4) { let n = len(s); };",
+            "if let Some(s) = blank() { let n = len(s); };",
+            "while let Some(s) = blank() { let n = len(s); };",
+            "let Some(s) = blank() else { return 1; }; let n = len(s);",
+            // One open value in another one.
+            "let n = match Left(4) { Left(n) => { let t = make(); let s = side_of(t); n }, Right(s) => len(s) };",
+            "let n = match Left(4) { Left(n) => { if let Some(t) = blank() { let s = side_of(t); }; n }, Right(s) => len(s) };",
+            "if let Some(s) = blank() { if let Some(t) = blank() { let x = side_of(t); }; let n = len(s); };",
+            // A `let` that a later use completes, also in a `for` loop.
+            "let v = make(); let x = side_of(v);",
+            "let v = make(); let x = area_of(v);",
+            "let v = make(); let n = v + 1;",
+            "let x = blank(); if let Some(s) = x { let n = len(s); }; let y: Option[String] = x;",
+            "for p in [(1, 2)] { let (n, _) = p; let v = make(); let m = len(v) + n; };",
+            // A closure in an arm, an arm in a closure, and a closure from a pattern.
+            "let n = match Left(4) { Left(n) => call(|x| x + n, 1), Right(s) => len(s) };",
+            "let mut r = 0; r += match Left(4) { Left(n) => n, Right(f) => call(f, 1) };",
+            "let n = call(|x| match Left(4) { Left(n) => n + x, Right(s) => len(s) }, 1);",
+            "let n = call(|x| match x { Some(s) => len(s), None => 0 }, Some(\"a\"));",
+            "if let Some(s) = blank() { let k = call(|x| { let y = x; y + 1 }, 1); let n = len(s); };",
+            "let n: Int = call(|x| { let y = x; let s = f\"{y}\"; y }, 1);",
+            // A text is the only use, so the value is a `String`.
+            "let v = make(); let s = f\"{v}\";",
+            "let n = match Ok(1) { Ok(v) => v, Err(e) => len(f\"{e}\") };",
+            "let n = match Left(4) { Left(n) => n, Right(s) => len(f\"{s}\") };",
+            "if let Some(s) = blank() { let t = f\"{s}\"; };",
+            "let Some(s) = blank() else { return 1; }; let t = f\"{s}\";",
+            "let n = call(|x| match None() { Some(e) => { let t = f\"{e}\"; e.len() + x }, None => x }, 1);",
+            "let s = call(|x| { let v = make(); let t = f\"{v}\"; v }, 1); let n = len(s);",
+        ] {
+            let source = format!("import std.vec;\n{}{parts}", program_with(body));
+            let found = diagnostics_for(&source);
+            assert!(error_codes(&found).is_empty(), "{body}\n{found:#?}");
+
+            let source = source.replace("fn main() -> Int {", "fn main() -> Int { let _ = half(true);");
+            let found = diagnostics_for(&source);
+            assert_eq!(error_codes(&found), ["E1214"], "{body}\n{found:#?}");
+        }
+    }
+
+    /// Another value with the same name in an inner or a later scope is not failed.
+    #[test]
+    fn a_name_is_failed_only_where_it_names_the_failed_value() {
+        for body in [
+            "let v = nothing(); let w = v; let a = area_of(w); let b = side_of(w);",
+            "if let Some(v) = Some(nothing()) { let a = area_of(v); let b = side_of(v); };",
+            "let x = Some(nothing()); if let Some(v) = x { let a = area_of(v); let b = side_of(v); };",
+            "if let Some(v) = None() { let v = nothing(); let a = area_of(v); let b = side_of(v); };",
+            "let v = nothing(); if let Some(v) = None() { let n = len(v); };",
+            "let v = nothing(); let n: Int = call(|v| { let s = f\"{v}\"; v }, 1);",
+            "if true { let v = nothing(); }; let v = None(); if let Some(v) = v { let n = len(v); }; let w: Option[String] = v;",
+        ] {
+            let call = "fn call[T, U](f: Fn(T) -> U, x: T) -> U { f(x) }\n";
+            let found = diagnostics_for(&(program_with(body) + call));
+            assert_eq!(error_codes(&found), ["E1218"], "{body}\n{found:#?}");
         }
     }
 
