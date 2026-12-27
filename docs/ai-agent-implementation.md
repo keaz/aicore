@@ -1229,7 +1229,8 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 - Make an enum only with `Generator::push_enum`. It sets the number first and then at most one payload.
 - Ask for the number before you read or change a payload, also for a payload that would be empty. The payload of another variant has the same bytes.
 - No code may take the address of the number. Load the enum, or store a whole one.
-- Every enum has a name (`%type.<checksum>`), also a small one, because the translation finds enums by it.
+- Every enum has a name (`%type.<checksum>`), also a small one, because the translation finds enums by it. The checksum covers the whole layout, not only the fields: `Option[Int8]` and `Result[Int8, ()]` have the same fields and different places.
+- An access has a line of its own, with two spaces in front. `translate` stops with an internal error when it cannot follow the path to a field of an enum.
 - `aic cost` and the cost model read the code with a field for each variant (`EnumStorage::FieldPerVariant`), because they follow the parts of a payload.
 - `take_from_place` moves parts out of an enum only when it has their variant (`has_part`).
 

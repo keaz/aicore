@@ -53,7 +53,7 @@ pub(super) struct Variants {
     pub(super) address: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct EnumLayout {
     number: Number,
     /// Where the payload of each variant is, and the drop flag after them.
@@ -63,7 +63,7 @@ struct EnumLayout {
 }
 
 /// How a value shows its variant.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Number {
     /// In the first field, which has this type.
     Field(&'static str),
@@ -77,7 +77,7 @@ enum Number {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Place {
     /// A field with the type of the payload.
     Field(usize),
@@ -88,7 +88,7 @@ enum Place {
 }
 
 /// A number or an address in a payload.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Part {
     path: Vec<usize>,
     ty: String,
@@ -97,7 +97,7 @@ struct Part {
     word: Word,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Word {
     /// The field in the area.
     index: usize,
@@ -112,7 +112,9 @@ pub(super) fn start(storage: EnumStorage) {
     ENUMS.take();
 }
 
-/// The name of the type of an enum.
+/// The name of the type of an enum. Two enums have the same name only when their layouts are
+/// equal: `Option[Int8]` and `Result[Int8, ()]` have the same fields, but not the same
+/// places for their payloads.
 pub(super) fn name_for(variants: &Variants) -> String {
     let payloads = variants.payloads.iter().map(|payload| match payload {
         Payload::Value(ty) => ty.as_str(),
@@ -123,9 +125,12 @@ pub(super) fn name_for(variants: &Variants) -> String {
         .chain(variants.drop_flag)
         .collect();
     let layout = EnumLayout::of(variants);
-    let name = type_names::name_of_enum(&structure(&fields), &layout.text);
-    ENUMS.with_borrow_mut(|enums| {
-        enums.entry(name.clone()).or_insert_with(|| layout.into());
+    let name = type_names::name_of_enum(&structure(&fields), &format!("{layout:?}"));
+    ENUMS.with_borrow_mut(|enums| match enums.get(&name) {
+        Some(known) => assert_eq!(**known, layout, "two enums have the name {name}"),
+        None => {
+            enums.insert(name.clone(), layout.into());
+        }
     });
     name
 }
@@ -428,32 +433,42 @@ pub(super) fn share_payloads(lines: &mut Vec<String>) {
     }
 }
 
-/// The instructions for one that names a field of an enum. `None` for all others.
+/// The instructions for one that names a field of an enum. `None` when there is no enum on
+/// its path.
+///
+/// Each other line has to be clear. `clang` does not see it when the field of an address
+/// keeps its old number.
 fn translate(line: &str) -> Option<Vec<String>> {
-    let result = set_register(line)?;
-    let (name, operands) = operation(line);
-    if !matches!(name, "extractvalue" | "insertvalue" | "getelementptr")
-        || !operands.contains(type_names::PREFIX)
-    {
+    if !line.contains(type_names::PREFIX) {
         return None;
     }
+    let (name, operands) = operation(line);
+    let first = match name {
+        "extractvalue" => 1,
+        "insertvalue" => 2,
+        "getelementptr" => 3,
+        _ => {
+            clear(line, (!has_hidden_access(line)).then_some(()));
+            return None;
+        }
+    };
+    let result = clear(line, set_register(line));
     let mut operands = split_parts(operands);
     let notes = match operands.iter().position(|operand| operand.starts_with('!')) {
         Some(at) => format!(", {}", operands.split_off(at).join(", ")),
         None => String::new(),
     };
-    let first = match name {
-        "extractvalue" => 1,
-        "insertvalue" => 2,
-        _ => 3,
-    };
-    let path = operands.get(first..)?.iter();
-    let path = path.map(|index| index.rsplit(' ').next()?.parse().ok());
-    let path: Vec<usize> = path.collect::<Option<_>>()?;
+    let numbers = clear(line, operands.get(first..)).iter();
+    let numbers: Vec<Option<usize>> = numbers
+        .map(|index| index.rsplit(' ').next()?.parse().ok())
+        .collect();
     let whole = operands[0];
     let whole = whole.strip_prefix("inbounds ").unwrap_or(whole);
     let ty = type_at(whole);
-    enum_on(ty, &path)?;
+    // All items of an array have the same type, so their index can come from a register.
+    let path: Vec<usize> = numbers.iter().map(|it| it.unwrap_or(0)).collect();
+    clear(line, find_enum(ty, &path))?;
+    clear(line, (!numbers.contains(&None)).then_some(()));
     let mut steps = Steps {
         result,
         all: Vec::new(),
@@ -466,26 +481,50 @@ fn translate(line: &str) -> Option<Vec<String>> {
             steps.insert(ty, whole[ty.len()..].trim(), part, &path)
         }
         _ => {
-            let (_, address) = operands[1].rsplit_once(' ')?;
+            let (_, address) = clear(line, operands[1].rsplit_once(' '));
             steps.address(ty, address, operands[2], &path)
         }
     };
     Some(steps.finish(&made, &notes))
 }
 
-/// The first enum around the part of `ty` at `path`: how many steps lead to it, and its
-/// type.
-fn enum_on(ty: &str, path: &[usize]) -> Option<(usize, String, Rc<EnumLayout>)> {
+/// `found`, which a line with a field of an enum always has.
+fn clear<T>(line: &str, found: Option<T>) -> T {
+    found.unwrap_or_else(|| panic!("internal error: which field of an enum is it in `{line}`?"))
+}
+
+/// Whether `line` names a part of a value where [`operation`] does not see it: after other
+/// spaces than usual, or behind another line. The text of a constant can say anything.
+fn has_hidden_access(line: &str) -> bool {
+    let has_code = line.starts_with(' ') || line.contains('\n');
+    let accesses = [" = extractvalue ", " = insertvalue ", " = getelementptr "];
+    has_code && accesses.iter().any(|access| line.contains(access))
+}
+
+/// An enum around a part: how many steps lead to it, and its type.
+type EnumOnPath = (usize, String, Rc<EnumLayout>);
+
+/// The first enum around the part of `ty` at `path`, or `Some(None)` when there is none.
+/// `None` when the path does not fit the type.
+fn find_enum(ty: &str, path: &[usize]) -> Option<Option<EnumOnPath>> {
     let mut ty = ty.to_string();
     for (at, index) in path.iter().enumerate() {
         if let Some(layout) = enum_with_name(&ty) {
-            return Some((at, ty, layout));
+            // The number, a payload for each variant, and the drop flag.
+            let fields = layout.places.len() + 1;
+            return (*index < fields).then_some(Some((at, ty, layout)));
         }
+        // The last step is into a type that is no enum, so it needs no other number. The
+        // type can be the frame of an `async` function, which only its definition describes.
         if at + 1 < path.len() {
             ty = part_type(&ty, *index)?;
         }
     }
-    None
+    Some(None)
+}
+
+fn enum_on(ty: &str, path: &[usize]) -> Option<EnumOnPath> {
+    find_enum(ty, path).expect("a path that fits the type")
 }
 
 fn indices(path: &[usize]) -> String {
@@ -939,6 +978,28 @@ mod tests {
         assert_eq!(memory(&[pair, "i64"]), "{ i8, { i64, i8* } }");
     }
 
+    #[test]
+    fn enums_with_the_same_fields_have_names_of_their_own() {
+        begin(EnumStorage::Pointers64);
+        // `Option[Int8]`, `Result[Int8, ()]`, and an enum with two payloads `()`.
+        let same = [["-", "i8"], ["i8", "()"], ["()", "()"]];
+        let names = same.map(|payloads| enum_of(&payloads, false, None));
+        for name in &names {
+            assert_eq!(memory_of(name), "{ i8, i8 }");
+            let fields = type_names::text_of(name);
+            assert_eq!(fields.as_deref(), Some("{ i32, i8, i8 }"));
+        }
+        assert_ne!(names[0], names[1]);
+        assert_ne!(names[1], names[2]);
+        assert_ne!(names[0], names[2]);
+        let places = |name| enum_with_name(name).expect("an enum").places.clone();
+        assert_eq!(places(&names[0]), [Place::Nowhere, Place::Field(AREA)]);
+        assert_eq!(places(&names[1]), [Place::Field(AREA), Place::Nowhere]);
+        // The same enum has its name again, also when it comes from another type.
+        assert_eq!(enum_of(&["i8", "()"], false, None), names[1]);
+        assert_eq!(enum_of(&["-", "i8"], false, None), names[0]);
+    }
+
     /// The text of `line`, in which `E` is the enum `name`, after the translation.
     fn translated(line: &str, name: &str) -> String {
         let line = line.replace('E', name);
@@ -1050,6 +1111,36 @@ mod tests {
             "  %r = extractvalue { i64, E } %v, 1",
             "  %r = load E, E* %p",
             "  %r = getelementptr E, E* %p, i64 %n",
+        ] {
+            assert_eq!(translated(line, &name), line);
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_clear_is_an_error() {
+        begin(EnumStorage::Pointers64);
+        let name = enum_of(&["-", "i64"], false, None);
+        for line in [
+            // The field comes from a register, or there is none with this number.
+            "  %r = getelementptr inbounds E, E* %p, i32 0, i32 %n",
+            "  %r = getelementptr inbounds [4 x E], [4 x E]* %p, i64 0, i64 %n, i32 2",
+            "  %r = extractvalue E %v, 3",
+            "  %r = extractvalue { i64, E } %v, 2, 1",
+            // The path goes on behind a type that only its definition describes.
+            "  %r = getelementptr { E, %frame }, { E, %frame }* %p, i32 0, i32 1, i32 2, i32 1",
+            // Code that is not one instruction in a line of its own.
+            "    %r = extractvalue E %v, 2",
+            "  %n = add i32 0, 0\n  %r = extractvalue E %v, 2",
+        ] {
+            let result = std::panic::catch_unwind(|| translated(line, &name));
+            let error = result.expect_err(line);
+            let error = error.downcast_ref::<String>().expect("a text");
+            assert!(error.contains("path") || error.contains("field"), "{error}");
+        }
+        for line in [
+            "  %r = getelementptr inbounds [4 x E], [4 x E]* %p, i64 0, i64 %n",
+            "  %r = getelementptr { E, %frame }, { E, %frame }* %p, i32 0, i32 1, i32 2",
+            "@.str.1 = constant [39 x i8] c\"  %r = extractvalue E %v, 2\\00\"",
         ] {
             assert_eq!(translated(line, &name), line);
         }

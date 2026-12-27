@@ -24149,6 +24149,113 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
     assert!(added < 5_000, "each function adds {added} bytes");
 }
 
+/// #568: these enums have the same bytes, `{ i8, i8 }`, but the payload belongs to
+/// another variant. One must not get the places of another one.
+#[test]
+fn enums_with_the_same_bytes_keep_their_own_payloads() {
+    let (code, stdout, stderr) = compile_and_run(
+        r#"
+import std.io;
+
+enum First { A(Int8), B, C }
+enum Last { A, B, C(Int8) }
+enum Unit { A(()), B, C(Int8) }
+
+fn option(n: Int8) -> Option[Int8] { if n > 0i8 { Some(n) } else { None } }
+fn result(n: Int8) -> Result[Int8, ()] { if n > 0i8 { Ok(n) } else { Err(()) } }
+fn first(n: Int8) -> First { if n > 0i8 { First::A(n) } else { First::B } }
+fn last(n: Int8) -> Last { if n > 0i8 { Last::C(n) } else { Last::B } }
+fn unit(n: Int8) -> Unit { if n > 0i8 { Unit::C(n) } else { Unit::A(()) } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{match option(5i8) { Some(n) => n, None => 0i8 }}");
+    println_str(f"{match result(6i8) { Ok(n) => n, Err(_) => 0i8 }}");
+    println_str(f"{match first(7i8) { First::A(n) => n, _ => 0i8 }}");
+    println_str(f"{match last(8i8) { Last::C(n) => n, _ => 0i8 }}");
+    println_str(f"{match unit(9i8) { Unit::C(n) => n, _ => 0i8 }}");
+    0
+}
+"#,
+    );
+    assert_eq!(
+        (code, stdout.as_str()),
+        (0, "5\n6\n7\n8\n9\n"),
+        "stderr={stderr}"
+    );
+}
+
+/// #568: all variants of an enum have their payloads in the same memory. Each pair of
+/// types needs another way into it and out of it. The program shows the values: a
+/// comparison with a payload that is lost can still be true.
+#[test]
+fn every_payload_comes_back_from_an_enum() {
+    // The type, a value, another value, and the value as `debug` shows it.
+    let values = [
+        ("Bool", "true", "false", "true"),
+        ("Int8", "-7i8", "99i8", "-7"),
+        ("Char", "'x'", "'y'", "'x'"),
+        ("Int", "1234567890123456789", "-5", "1234567890123456789"),
+        ("Float32", "1.5f32", "-0.25f32", "1.5"),
+        ("Float", "-1e300", "0.5", "-1e+300"),
+        (
+            "Int128",
+            "-170141183460469231731687303715884105727i128",
+            "5i128",
+            "-170141183460469231731687303715884105727",
+        ),
+        ("String", "f\"text {1}\"", "\"\"", "\"text 1\""),
+        ("Vec[Int]", "[1, 2, 3]", "[]", "[1, 2, 3]"),
+        ("()", "()", "()", "()"),
+        (
+            "Mixed",
+            "Mixed { flag: true, tiny: -3i8, whole: 77 }",
+            "Mixed { flag: false, tiny: 4i8, whole: -1 }",
+            "Mixed { flag: true, tiny: -3, whole: 77 }",
+        ),
+        ("Option[Bool]", "Some(true)", "None", "Some(true)"),
+        ("Option[String]", "Some(f\"s{1}\")", "None", "Some(\"s1\")"),
+        ("Two[Int8, Float]", "Right(2.5)", "Left(3i8)", "Right(2.5)"),
+    ];
+    let mut functions = String::new();
+    let mut calls = String::new();
+    let mut expected = String::new();
+    for (index, (first, a, other_a, shown_a)) in values.iter().enumerate() {
+        functions.push_str(&format!(
+            "fn row{index}() -> () effects {{ io }} capabilities {{ io }} {{\n"
+        ));
+        for (second, b, other_b, shown_b) in &values {
+            functions.push_str(&format!(
+                "    let l: Two[{first}, {second}] = Left({a});\n    let r: Two[{first}, {second}] = Right({b});\n    show(f\"{{left(l, {other_a}).debug()}} {{right(r, {other_b}).debug()}}\");\n"
+            ));
+            expected.push_str(&format!("{shown_a} {shown_b}\n"));
+        }
+        functions.push_str("}\n");
+        calls.push_str(&format!("    row{index}();\n"));
+    }
+    let source = format!(
+        r#"
+import std.io;
+import std.traits;
+import std.vec;
+
+#[derive(Debug)]
+struct Mixed {{ flag: Bool, tiny: Int8, whole: Int }}
+#[derive(Debug)]
+enum Two[A, B] {{ Zero, Left(A), Right(B) }}
+
+fn left[A, B](value: Two[A, B], other: A) -> A {{ match value {{ Left(it) => it, _ => other }} }}
+fn right[A, B](value: Two[A, B], other: B) -> B {{ match value {{ Right(it) => it, _ => other }} }}
+fn show(text: String) -> () effects {{ io }} capabilities {{ io }} {{ println_str(text) }}
+{functions}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+{calls}    0
+}}
+"#
+    );
+    let (code, stdout, stderr) = compile_and_run(&source);
+    assert_eq!((code, stdout), (0, expected), "stderr={stderr}");
+}
+
 /// The number of digits of a float text without zeros at its ends, and the
 /// exponent of the first digit.
 fn float_digits(text: &str) -> (usize, i32) {
