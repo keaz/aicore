@@ -4185,6 +4185,12 @@ int64_t aic_rt_net_udp_recv_from(
             free(payload);
             return aic_rt_net_call_error(slot, err);
         }
+        /* On Linux, a read that waits when another thread closes the socket ends with 0 bytes
+         * and without a sender. */
+        if (got == 0 && aic_rt_slot_is_closing(slot)) {
+            free(payload);
+            return 8;
+        }
     }
     payload[(size_t)got] = '\0';
 
