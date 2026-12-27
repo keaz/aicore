@@ -161,8 +161,8 @@ fn a_condition_that_is_never_true_needs_no_solver() {
 fn an_example_does_not_depend_on_unknown_values() {
     let mut terms = Terms::default();
     let a = terms.free(Domain::Bool, None);
-    let what = "the value of `x`".to_string();
-    let x = terms.free(Domain::Bool, Some(Unknown { what }));
+    let why = "the solver does not know the value of `x`".to_string();
+    let x = terms.free(Domain::Bool, Some(Unknown { why }));
     assert_eq!(terms.is_known(a), Term::Bool(true));
     assert_eq!(terms.is_known(x), Term::Bool(false));
     let unknowns = |terms: &Terms, term| terms.unknowns_in(term).count();

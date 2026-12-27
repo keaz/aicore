@@ -434,7 +434,7 @@ error[E4007]: 'take' requires `count >= 0`, but `count` is `-4` here for `n = -1
 
 - **Proved** (`E4005`): no argument breaks the clause. The check at run time stays, because `aic build` does not use the solver: the same source gives the same program with and without `z3`.
 - **Broken** (`E4007` for a call, `E4008` for an `ensures` clause or an invariant of a struct, `E4012` for an invariant of a loop, `E4013` for a measure): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
-- **Open** (`E4003`): the clause stays a check at run time, and the note says what the solver does not know, for example "the value of `k`".
+- **Open** (`E4003`): the clause stays a check at run time, and the note says why, for example "the solver does not know the value of `k`". When a clause or the code before it uses a type that the solver does not look into, such as `Float64`, `Char`, `String` or a list, the note names the type: "the solver does not reason about `Float64` values".
 
 The solver knows integers, `Bool`, structs, tuples, enums, `Option` and `Result`, with their parts, `match`, `?` and the changes of `mut` names:
 

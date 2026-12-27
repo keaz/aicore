@@ -45,8 +45,8 @@ pub(super) enum Domain {
 /// A value of the program that the walk knows nothing about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Unknown {
-    /// What the walk does not know: "the value of `x`".
-    pub(super) what: String,
+    /// The reason for a reader: "the solver does not know the value of `x`".
+    pub(super) why: String,
 }
 
 struct Name {

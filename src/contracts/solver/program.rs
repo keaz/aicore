@@ -19,6 +19,9 @@ use crate::ownership::{base_of, last_segment, type_args};
 use crate::projection::is_projection;
 use crate::typecheck::TypecheckOutput;
 
+/// In how many types a search looks for one that the solver does not know.
+const MAX_TYPES: usize = 64;
+
 /// The types that the solver knows something about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Type {
@@ -521,6 +524,30 @@ impl<'p> TypedProgram<'p> {
     pub(crate) fn has_own_equality(&self, ty: &str) -> bool {
         let found = self.checked.core_impls.find(CoreTrait::Eq, ty);
         found.is_some()
+    }
+
+    /// The first type in `ty` that the solver does not look into and that is `wanted`: `ty`
+    /// itself, or the type of a part. A type with its own `==` decides alone what it compares.
+    pub(super) fn opaque_type(&self, ty: &Type, wanted: &dyn Fn(&str) -> bool) -> Option<DataName> {
+        let mut open = vec![ty.clone()];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = open.pop() {
+            let name = match ty {
+                Type::Other(name) if !name.is_empty() && wanted(&name) => return Some(name),
+                Type::Data(name) if !self.has_own_equality(&name) => name,
+                _ => continue,
+            };
+            // The parts of a generic type can be larger and larger types.
+            if seen.len() == MAX_TYPES || !seen.insert(name.clone()) {
+                continue;
+            }
+            let parts: Vec<_> = match self.data(&name) {
+                Data::Struct { fields, .. } => fields.into_iter().map(|(_, ty)| ty).collect(),
+                Data::Enum(variants) => variants.into_iter().filter_map(|(_, ty)| ty).collect(),
+            };
+            open.extend(parts.into_iter().rev());
+        }
+        None
     }
 
     /// Whether a value of the parameter type `id` can run a `drop` method.

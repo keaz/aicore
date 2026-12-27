@@ -9,12 +9,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::values::{number, Clauses, Equality, Source};
-use super::program::{Constant, Data, Type, TypeArgs, TypedProgram};
-use super::terms::{Domain, Term, Terms, Unknown};
+use super::program::{Constant, Data, DataName, Type, TypeArgs, TypedProgram};
+use super::terms::{Domain, Term, Terms};
 use super::{Contract, Place};
 use crate::ast::{
-    BinOp, IntPatternValue as ExactInt, UnaryOp, CAST_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN,
-    REFERENCE_FIELD,
+    BinOp, IntPatternValue as ExactInt, UnaryOp, CAST_BUILTIN_PREFIX, DISPLAY_BUILTIN,
+    FOR_RANGE_STEP_BUILTIN, REFERENCE_FIELD,
 };
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::all_args;
@@ -190,6 +190,8 @@ struct Walk<'p, 'c> {
     operations: Option<Vec<Operation>>,
     /// The operand of the last `await`.
     awaited: Option<ir::NodeId>,
+    /// The type of the value in the last `match`.
+    matched_type: Type,
     return_type: Type,
     /// The types behind the type parameters of the present function.
     type_args: TypeArgs,
@@ -228,6 +230,7 @@ impl<'p, 'c> Walk<'p, 'c> {
             obligations: Vec::new(),
             operations: None,
             awaited: None,
+            matched_type: Type::unknown(),
             return_type: program.type_with_id(func.ret_type, &TypeArgs::new()),
             type_args: TypeArgs::new(),
             is_inside_call: false,
@@ -513,11 +516,38 @@ impl<'p, 'c> Walk<'p, 'c> {
         self.any(&ty, &short_text(expr))
     }
 
+    /// [`Self::unknown_code`] for an operation of the language with `operands`. The reader
+    /// knows what `x >= 1.0` does, so the reason is the type that the solver does not know.
+    fn unknown_operation<'e>(
+        &mut self,
+        expr: &ir::Expr,
+        operands: impl IntoIterator<Item = &'e ir::Expr>,
+    ) -> Value {
+        let mut types = operands.into_iter().map(|operand| self.type_of(operand));
+        let opaque = types.find_map(|ty| self.program.opaque_type(&ty, &|_| true));
+        match opaque.filter(|_| self.type_of(expr) != Type::Never) {
+            Some(opaque) => self.opaque_operation(expr, opaque),
+            None => self.unknown_code(expr),
+        }
+    }
+
+    /// Any value of the type of `expr`, an operation with a value of the type `opaque`.
+    fn opaque_operation(&mut self, expr: &ir::Expr, opaque: DataName) -> Value {
+        let source = self.opaque(opaque);
+        let returns = self.terms.free(Domain::Bool, source.unknown());
+        self.assume(returns);
+        self.fresh(&self.type_of(expr), &source)
+    }
+
+    fn opaque(&self, ty: DataName) -> Source {
+        let call = self.inlined_call.clone();
+        Source::Opaque { ty, call }
+    }
+
     fn may_return(&mut self, expr: &ir::Expr) {
         let code = self.inlined_call.clone();
-        let code = code.unwrap_or_else(|| short_text(expr));
-        let what = format!("what `{code}` does");
-        let returns = self.terms.free(Domain::Bool, Some(Unknown { what }));
+        let code = Source::Code(code.unwrap_or_else(|| short_text(expr)));
+        let returns = self.terms.free(Domain::Bool, code.unknown());
         self.assume(returns);
     }
 
@@ -762,7 +792,7 @@ impl<'p, 'c> Walk<'p, 'c> {
                     }
                     match self.operation(*op, a, b, expr, expr.span) {
                         Some(value) => value,
-                        None => self.unknown_code(expr),
+                        None => self.unknown_operation(expr, [&**lhs, &**rhs]),
                     }
                 }
             },
@@ -855,7 +885,7 @@ impl<'p, 'c> Walk<'p, 'c> {
                 for arg in args {
                     self.value(arg);
                 }
-                self.unknown_code(expr)
+                self.unknown_operation(expr, [expr])
             }
             ir::ExprKind::StructInit { fields, .. } => self.struct_literal(expr, fields),
             ir::ExprKind::FieldAccess { base, field } => {
@@ -1029,7 +1059,7 @@ impl<'p, 'c> Walk<'p, 'c> {
                 let term = self.terms.arithmetic(BinOp::Sub, zero, term);
                 self.fitting(term, kind, Some((Kind::Overflow, expr.span)))
             }
-            _ => self.unknown_code(expr),
+            _ => self.unknown_operation(expr, [operand]),
         }
     }
 
@@ -1109,6 +1139,7 @@ impl<'p, 'c> Walk<'p, 'c> {
             if self.state.is_none() {
                 break;
             }
+            self.matched_type = self.type_of(matched);
             let matches = self.pattern(&arm.pattern, value.clone());
             // The type checker made sure that the arms match each value.
             let is_last = index + 1 == arms.len();
@@ -1442,6 +1473,7 @@ impl<'p, 'c> Walk<'p, 'c> {
         symbol: Option<ir::SymbolId>,
     ) -> Value {
         let is_awaited = self.awaited == Some(expr.node);
+        let written = args;
         let symbol = self.program.callee(expr.node, symbol);
         let mut values = Vec::new();
         match &name.kind {
@@ -1491,7 +1523,17 @@ impl<'p, 'c> Walk<'p, 'c> {
         let args = func.and_then(|func| all_args(func, name, args));
         let (Some(func), Some(args)) = (func, args) else {
             self.share(receiver.and_then(root_name));
-            return self.unknown_code(expr);
+            // The compiler writes such a name for an operation: a cast, or a value in a text.
+            return match &name.kind {
+                // The type checker does not say the type of the text.
+                ir::ExprKind::Var(name) if name == DISPLAY_BUILTIN => {
+                    self.opaque_operation(expr, "String".into())
+                }
+                ir::ExprKind::Var(name) if name.starts_with('$') => {
+                    self.unknown_operation(expr, written.iter().chain([expr]))
+                }
+                _ => self.unknown_code(expr),
+            };
         };
         if func.is_async && !is_awaited {
             // The function does not run yet.

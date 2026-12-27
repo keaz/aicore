@@ -298,7 +298,7 @@ impl<'p> Job<'p, '_> {
         }
         let unknown = self.terms.unknowns_in(is_open).next();
         Ok(Verdict::Open(match (unknown, unconfirmed) {
-            (Some(unknown), _) => format!("the solver does not know {}", unknown.what),
+            (Some(unknown), _) => unknown.why.clone(),
             (None, Some(args)) => format!("a run with {args} did not confirm the solver"),
             (None, None) if needs_invariants => {
                 "the solver does not rely on the invariant of an argument".to_string()

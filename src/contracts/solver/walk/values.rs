@@ -3,6 +3,7 @@
 use super::{Local, State, Walk};
 use crate::ast::{BinOp, IntPatternValue as ExactInt, RangeBound, StructShape};
 use crate::const_eval::IntKind;
+use crate::contracts::solver::floats::Float;
 use crate::contracts::solver::program::{Data, DataName, Type};
 use crate::contracts::solver::terms::{Domain, Term, Unknown};
 use crate::ir;
@@ -129,16 +130,28 @@ pub(super) enum Source {
     Place(String),
     /// The code of this expression.
     Code(String),
+    /// An operation with a value of the type `ty`, which the solver does not look into.
+    /// `call` is the call that the walk is in.
+    Opaque { ty: DataName, call: Option<String> },
 }
 
 impl Source {
-    fn unknown(&self) -> Option<Unknown> {
-        let what = match self {
+    pub(super) fn unknown(&self) -> Option<Unknown> {
+        let why = match self {
             Source::Argument => return None,
-            Source::Place(text) => format!("the value of `{text}`"),
-            Source::Code(text) => format!("what `{text}` does"),
+            Source::Place(text) => format!("the solver does not know the value of `{text}`"),
+            Source::Code(text) => format!("the solver does not know what `{text}` does"),
+            Source::Opaque { ty, call: None } => {
+                format!("the solver does not reason about `{ty}` values")
+            }
+            Source::Opaque {
+                ty,
+                call: Some(call),
+            } => format!(
+                "the solver does not know what `{call}` does, because it does not reason about `{ty}` values"
+            ),
         };
-        Some(Unknown { what })
+        Some(Unknown { why })
     }
 
     /// The source of the field `name` of the struct `def`, or of a tuple. A program does
@@ -475,20 +488,20 @@ impl<'p> Walk<'p, '_> {
                 },
             ) => {
                 let Some(index) = self.program.variant(&ty, name) else {
-                    return self.unknown_match(args);
+                    return self.unknown_match(pattern, args);
                 };
                 let is_variant = self.terms.equal(variant, number(index));
                 let payload = payloads[index].take().unwrap_or(Value::Other);
                 let inside = match args.as_slice() {
                     [] => Term::Bool(true),
                     [arg] => self.pattern(arg, payload),
-                    args => self.tuple(args, payload),
+                    args => self.tuple(pattern, args, payload),
                 };
                 self.terms.and(is_variant, inside)
             }
             // A tuple, or a struct without names for its fields.
             (ir::PatternKind::Variant { args, .. }, value @ Value::Struct { .. }) => {
-                self.tuple(args, value)
+                self.tuple(pattern, args, value)
             }
             (ir::PatternKind::Struct { fields, .. }, value @ Value::Struct { .. }) => {
                 let mut matches = Term::Bool(true);
@@ -500,19 +513,19 @@ impl<'p> Walk<'p, '_> {
                 }
                 matches
             }
-            (ir::PatternKind::Variant { args, .. }, _) => self.unknown_match(args),
+            (ir::PatternKind::Variant { args, .. }, _) => self.unknown_match(pattern, args),
             (ir::PatternKind::Struct { fields, .. }, _) => {
-                self.unknown_match(fields.iter().map(|field| &field.pattern))
+                self.unknown_match(pattern, fields.iter().map(|field| &field.pattern))
             }
-            _ => self.unknown_match([]),
+            _ => self.unknown_match(pattern, []),
         }
     }
 
     /// Whether the patterns `args` match the fields of `value`.
-    fn tuple(&mut self, args: &'p [ir::Pattern], value: Value) -> Term {
+    fn tuple(&mut self, pattern: &ir::Pattern, args: &'p [ir::Pattern], value: Value) -> Term {
         let fields = match value {
             Value::Struct { fields, .. } if fields.len() == args.len() => fields,
-            _ => return self.unknown_match(args),
+            _ => return self.unknown_match(pattern, args),
         };
         let mut matches = Term::Bool(true);
         for (arg, (_, field)) in args.iter().zip(fields) {
@@ -580,12 +593,28 @@ impl<'p> Walk<'p, '_> {
 
     /// Binds the names in the `inside` of a pattern when the walk does not know
     /// whether the pattern matches.
-    fn unknown_match(&mut self, inside: impl IntoIterator<Item = &'p ir::Pattern>) -> Term {
+    fn unknown_match(
+        &mut self,
+        pattern: &ir::Pattern,
+        inside: impl IntoIterator<Item = &'p ir::Pattern>,
+    ) -> Term {
+        let opaque = self.program.opaque_type(&self.matched_type, &|ty| {
+            let is_whole = matches!(&self.matched_type, Type::Other(whole) if **whole == *ty);
+            match &pattern.kind {
+                ir::PatternKind::Char(_) | ir::PatternKind::Range { .. } => ty == "Char",
+                ir::PatternKind::String(_) => ty == "String",
+                ir::PatternKind::Float(_) => Float::width_of(ty).is_some(),
+                _ => is_whole,
+            }
+        });
         for pattern in inside {
             self.pattern(pattern, Value::Other);
         }
-        let what = "which pattern of a `match` fits".to_string();
-        self.terms.free(Domain::Bool, Some(Unknown { what }))
+        let unknown = opaque.and_then(|ty| self.opaque(ty).unknown());
+        let unknown = unknown.unwrap_or_else(|| Unknown {
+            why: "the solver does not know which pattern of a `match` fits".to_string(),
+        });
+        self.terms.free(Domain::Bool, Some(unknown))
     }
 }
 

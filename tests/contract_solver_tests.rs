@@ -13,6 +13,7 @@ use tempfile::{tempdir, TempDir};
 mod support;
 
 const FUNCTIONS: &str = r#"
+import std.traits;
 import std.io;
 struct Acct { bal: Int }
 impl Acct {
@@ -377,7 +378,7 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
         ),
         (
             "fn f(p: Named) -> Bool ensures result { p.name == \"a\" }",
-            format!("{clause} the solver does not know what `p.name == \"a\"` does"),
+            format!("{clause} the solver does not reason about `String` values"),
         ),
         // A panic can leave a struct whose invariant is false.
         (
@@ -389,6 +390,46 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
         .each_ref()
         .map(|(function, text)| (*function, text.as_str()));
     assert_findings(&cases);
+}
+
+/// The reader knows what `x >= 1.0` does. The reason is the type of `x`.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn the_note_names_a_type_that_the_solver_does_not_know() {
+    let clause = "E4003 ensures contract for 'f' kept as residual runtime obligation;";
+    let cases = [
+        ("fn f(x: Float64) -> Float64 requires x >= 1.0 ensures result >= 0.0 { x }", "Float64"),
+        ("fn f(x: Float64) -> Float64 ensures result != -1.0 { x }", "Float64"),
+        ("fn f(x: Float32) -> Bool ensures result { -x < x * x }", "Float32"),
+        ("fn f(n: Int32) -> Bool ensures result { n as Float64 > 1.0 }", "Float64"),
+        ("fn f(x: Float32) -> Int ensures result > 0 { match x { 1.5 => 1, _ => 0 } }", "Float32"),
+        ("fn f(x: Option[Float64]) -> Int ensures result > 0 { match x { Some(1.0) => 0, _ => 1 } }", "Float64"),
+        // A part of a value can have the type.
+        ("struct Way { id: Int, length: Float64 } fn f(a: Way, b: Way) -> Bool ensures result { a == b }", "Float64"),
+        ("fn f(c: Char) -> Bool ensures result { c == 'a' }", "Char"),
+        ("fn f(c: Char) -> Int ensures result > 0 { match c { 'a'..='f' => 1, _ => 0 } }", "Char"),
+        ("fn f(s: String) -> Int ensures result > 0 { match s { \"a\" => 1, _ => 0 } }", "String"),
+        ("fn f(n: Int) -> String ensures result == \"1\" { f\"{n}\" }", "String"),
+        ("fn f(v: Vec[Int], w: Vec[Int]) -> Bool ensures result { v == w }", "Vec[Int]"),
+    ];
+    for (function, ty) in cases {
+        let found = findings(function);
+        let found = found.iter().filter(|it| it.starts_with("E4003 "));
+        let found: Vec<_> = found.collect();
+        let expected = format!("{clause} the solver does not reason about `{ty}` values");
+        assert_eq!(found, [&expected], "{function}");
+    }
+    // The reader does not see a float in the call. Other operations still name the code.
+    assert_findings(&[
+        (
+            "fn big(x: Float64) -> Bool { x >= 1.0 } fn f(x: Float64) -> Bool ensures result { big(x) }",
+            &format!("{clause} the solver does not know what `big(x)` does, because it does not reason about `Float64` values"),
+        ),
+        (
+            "struct Way { length: Float64 } impl Eq[Way] { fn eq(self: Way, other: Way) -> Bool { true } } fn f(a: Way, b: Way) -> Bool ensures result { a == b }",
+            &format!("{clause} the solver does not know what `a == b` does"),
+        ),
+    ]);
 }
 
 #[test]
