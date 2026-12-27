@@ -294,6 +294,18 @@ and remove it on exit, so one run never reads another run's output. New CI
 scripts and Makefile targets must follow the same rule: never write to a fixed
 `/tmp/...` path.
 
+### How changes reach `main`
+
+`main` changes in groups, about once or twice a day, and not with each commit. So a branch from outside stays close to `main` for some days.
+
+1. The maintainer collects finished branches in one branch for integration.
+2. `make ci` runs on the whole group there. When a check fails, the branch that broke it is repaired or leaves the group.
+3. Only a group that passed goes to `main`, with the same commits that `make ci` checked. Nothing goes to `main` directly, not even a small correction.
+4. An open pull request from outside goes first: when it is reviewed and its checks are green, it is merged before the next group. The group is then rebased and checked again.
+5. When a pull request from outside has a conflict with work of the maintainer, the maintainer does the rebase. The contributor does not have to.
+
+The work of the maintainer needs no pull request for each commit.
+
 ### Rules for `main`
 
 - `.github/workflows/ci.yml` must be green on `main` for Linux and macOS. The jobs for Windows run only when somebody starts the workflow by hand with the option `windows`, because Windows is [not supported](release/lts-policy.md#supported-systems) at the moment. Treat a red `main` as a release blocker and fix it before merging unrelated work.

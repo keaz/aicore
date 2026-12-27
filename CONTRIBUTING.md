@@ -64,7 +64,7 @@ The labels of an issue say who can take it:
 
 | Label | Meaning |
 |---|---|
-| `help wanted` | [Free](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22): you can take it. `good first issue` marks the easy ones |
+| `help wanted` | [Free](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22): you can take it. [`good first issue`](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22) marks the easy ones |
 | `in-progress`, or a person is assigned | Somebody works on it |
 | `epic` | A list of other issues |
 | None of these | For the maintainer. Ask in the issue before you start |
@@ -83,7 +83,7 @@ The [roadmap](docs/roadmap.md) says what comes next.
 4. Open a pull request against `main`. Say what changes and why, and which checks you ran.
 5. If this is your first pull request here, GitHub waits for the maintainer before it runs the checks. They need about 40 minutes, and the one that counts is `CI Status Summary`.
 
-The maintainer reviews each pull request, usually within a week, but this is not promised. If a check fails in a part that you did not touch, say so in the pull request. You do not have to repair it. [This table](docs/contributing.md#when-main-is-red) says what a red check means.
+The maintainer reviews each pull request, usually within a week, but this is not promised. Your pull request goes before the maintainer's own work: `main` gets that work [in groups](docs/contributing.md#how-changes-reach-main), about once or twice a day. If a check fails in a part that you did not touch, say so in the pull request. You do not have to repair it. If your branch gets a conflict with work of the maintainer, the maintainer solves it. [This table](docs/contributing.md#when-main-is-red) says what a red check means.
 
 ## Code written with AI
 

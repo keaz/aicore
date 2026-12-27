@@ -20,7 +20,7 @@ Windows waits ([#429]). The sections of Waves 0 to 5 are a record of finished wo
 - Waves set the priority. Take the first unclaimed item in the lowest wave whose dependencies are closed. If every item in that wave is claimed or blocked, take an unblocked item from a later wave.
 - Claim an item before you start. The rule is the one of [CONTRIBUTING.md](../../CONTRIBUTING.md#take-an-issue): `help wanted` is free, `in-progress` or an assignee means that somebody works on it, and after 14 days without news an issue is free again. Work of the maintainer has the label `in-progress` too, with a comment that names the branch. Remove the label when the work stops.
 - Items marked **needs issue** have no GitHub issue yet. Create one first from the "Language roadmap task" template (`.github/ISSUE_TEMPLATE/roadmap-task.md`) with the labels `lang-prod-readiness` and `story`, and add its link here.
-- One issue per branch, created from `origin/main` and named after the issue key (for example `verify-t1-checked-arithmetic`). Do not build on another unmerged branch. If you need its work, wait until it lands.
+- One issue per branch, created from `origin/main` and named after the issue key (for example `verify-t1-checked-arithmetic`). Do not build on another unmerged branch. If you need its work, wait until it lands on `main` or on the branch for integration, and start from there.
 
 ## Rules for every item
 
@@ -31,8 +31,8 @@ Windows waits ([#429]). The sections of Waves 0 to 5 are a record of finished wo
 5. Run execution tests with `make test-exec` or `cargo test --locked --test execution_tests` (the same command since #501). Both run tests in parallel and need no `RUST_MIN_STACK`; the test helpers compile on a thread with the CLI's 64 MiB stack. A test that compiles in-process outside these helpers must use `driver::run_on_compiler_stack`.
 6. A new language feature gets an example under `examples/core/`, with an `expect_run_value` line in `scripts/ci/examples.sh` when its output is always the same. `make examples-check` finds the file by itself.
 7. A new golden case takes the next free `tests/golden/caseNN_*` number when you rebase, not when you start.
-8. Before you push, run `make ci`, the targeted tests for your subsystem, the placeholder scan from AGENTS.md on the touched paths, and `graphify update .`.
-9. Rebase onto `origin/main` before landing, then fast-forward `main`, as earlier roadmap issues did. Resolve conflicts in `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md` and `docs/errors/catalog.md` by keeping both sides, sorted by code. Registry and catalog edits in a small last commit keep these conflicts easy.
+8. Before you report a branch as finished, run the targeted tests for your subsystem, the placeholder scan from AGENTS.md on the touched paths, and `graphify update .`.
+9. Do not push to `main` from the branch of an issue. Finished branches go [in groups](../contributing.md#how-changes-reach-main) to a branch for integration, `make ci` runs there on the whole group, and `main` gets the group when it is green, about once or twice a day. A pull request from outside goes first. If it conflicts with our work, we do the rebase. Rebase your branch onto the branch for integration before it joins a group. Resolve conflicts in `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md` and `docs/errors/catalog.md` by keeping both sides, sorted by code. Registry and catalog edits in a small last commit keep these conflicts easy.
 10. Close the issue only after the commit is on `origin/main`, with this comment:
 
     ```text
