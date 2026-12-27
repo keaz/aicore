@@ -2019,7 +2019,7 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
 /// assert_eq(concurrent.join(task).unwrap_or(-1), 0);
 /// assert_eq(concurrent.tl_get(depth), 5);
 /// ```
-fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } ensures match result { Ok(tl) => tl.handle != 0, Err(_) => true } {
+fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } ensures match result { Ok(ThreadLocal { handle }) => handle != 0, Err(_) => true } {
     match aic_conc_tl_new_intrinsic(init) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(ThreadLocal { handle: handle })),
         Err(err) => Err(err),
