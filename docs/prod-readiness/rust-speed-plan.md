@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27, and they are in the compiler. D, E and F are not in the compiler. Their issues are [#652], [#654] and [#655].
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They and D are in the compiler. E and F are [tried, and not in the compiler](#what-the-trials-of-e-and-f-showed): both need a decision.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -17,7 +17,7 @@ Status: the user accepted the first plan on 2026-12-26. Its steps are in the com
 
 ## Answer
 
-**AICore needs about 1.16 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the four programs that changed since then.
+**AICore needs about 1.15 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the four programs that changed since then.
 
 After the first plan, five programs were faster than Rust, and seven more needed at most 1.2 times its cycles. Nine needed more:
 
@@ -26,7 +26,7 @@ After the first plan, five programs were faster than Rust, and seven more needed
 3. **Two are a decision of the language:** `collatz` and `updates` pay only for the check for overflow. Rust with the same check needs nearly the same cycles. The lists between the steps of `closures` are a decision too.
 4. **`bodies` has no fault.** Rust sees that the list has five items and unrolls the loop. When Rust cannot see it, both need the same.
 
-With the steps D and E the average would be about 1.14.
+With step E the average would be about 1.14.
 
 ## How It Was Measured
 
@@ -102,11 +102,11 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | A | `sort` merges without a branch ([#649]) | done | S, about 60 lines in `std/vec.aic` | −4 % | `sort` 4.8 to 1.9 |
 | B | Reading a line takes the lock once ([#650]) | done | S, 3 functions of the runtime | −3 % | `files` 3.7 to 1.8 |
 | C | `if c { n += 1 }` adds 0 or 1 ([#651]) | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
-| D | A loop asks for the one owner before it starts ([#652]) | open | M | −0.8 %, measured | `sieve` to 1.1 |
-| E | A map changes a value in place ([#654]) | open, needs a decision | M, a new function in `std.map` | −1 %, *estimate* from the Rust copy | `groups` 1.5 to about 1.2 |
-| F | Values go through a channel without a second table ([#655]) | open, first a trial | M–L | at most −1.5 %, *estimate* | `tasks` 2.0 to about 1.5 |
+| D | A loop asks for the one owner only in its first turn ([#652]) | done | S, one pass of the code generator | −0.7 %, measured | `sieve` 1.2 to 1.0 |
+| E | A map changes a value in place ([#654]) | tried, needs a decision | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.5 to about 1.2 |
+| F | Values go through a channel without a second table ([#655]) | tried, needs a decision | M, in the compiler, `std` and the runtime | −0.5 %, measured | `tasks` 2.0 to about 1.8 |
 
-A, B and C together: 1.28 to about 1.16. With D and E: about 1.14.
+A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
 
 What the finished steps changed, as the best of 12 runs in turn. Other programs ran at the same time (load about 17 on 14 cores). On a quiet Mac, the best of 80 runs is lower: `sort` 113, `files` 144, `closures` 51 and `sieve` 46 million cycles.
 
@@ -121,19 +121,65 @@ On Linux (processor time, median of 9 runs), `sort` goes from 99 to 39 ms, `clos
 
 `sort` needs a quarter more instructions, because it computes each choice instead of guessing it. The 13 other programs of `make program-speed` have the same instructions as before, with a difference below 0.5 %.
 
-**My recommendation for the rest:** D and E when there is time. F only after a trial in the real runtime.
+**My recommendation for the rest:** E, as a new function `map.update`. It matters most for programs with long lists in a map. F after it, in the form that I call direct below. It matters for programs in which many tasks use one channel, and hardly for the average.
+
+Step D came later. These are 60 rounds in turn on a Mac with little other work (load about 8 on 14 cores). Only five of the 17 programs of `make program-speed` get other code. The other twelve have the same.
+
+| Program | Million cycles, best, before and now | Median | Million instructions |
+|---|---|---|---|
+| `sieve` | 46.0 to 39.7 | 50.7 to 45.2 | 278 to 233 |
+| the loop of `sieve` that writes, alone | 40.5 to 33.9 | 43.3 to 37.8 | 243 to 198 |
+| `sort` (15 rounds) | 115 to 113 | 118 to 115 | 706 to 568 |
+| `bodies` (15 rounds) | 140 to 140 | 152 to 150 | 743 to 783 |
+| `updates`, `words` (15 rounds) | no difference | no difference | no difference |
 
 ### What changed for programs
 
 - **A. Sort.** Equal items keep their order. A comparison that gives broken answers, such as `<=`, still ends and loses no item: a test tries each length up to 100. A list that is sorted already needs about the same cycles as before, and a list of 200,000 texts 15 % fewer. A comparison function with effects runs in another order than before, and `std` never promised one.
 - **B. Reading.** A line still belongs to one reader. The standard input has the same change.
 - **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs. A condition that is mostly false costs nothing: 40 million items with a true one in 1,000 need 46 million cycles, and 48 before, but a third more instructions. With a random condition they need 46 instead of 305.
+- **D. One owner.** The first write of a loop still asks, and not the start of the loop. So a loop without a turn, or one that writes nothing, asks nothing and copies nothing. The question goes away after the first turn only when nothing in the loop can make another owner, and only for lists whose elements own nothing: the runtime can refuse the mark for the others.
 
 ### Risks and acceptance
 
-- **D. One owner.** *Risk:* medium: when the question comes too early, a write can change a list that has another owner by then. The question may move only when nothing in the loop can make another owner, and the first pass must still ask when the loop may not write at all. *Done when:* the loop of `sieve` that writes has no question inside, and the memory tests with shares inside of loops pass.
 - **E. Maps.** *Risk:* low for the code. It is a new function that everybody has to know, such as `map.update(m, key, first, change)`. It needs the runtime, so a package cannot have it. *A decision for the user.*
-- **F. Channels.** *Risk:* high: a lost wake-up stops a program forever. The numbers of `tasks` change by up to 50 % between runs, and the trial was a copy in Rust and not the real runtime. I would not start with this.
+- **F. Channels.** *Risk:* high: a lost wake-up stops a program forever. `each_value_of_a_channel_comes_once_and_ends_once` checks today's channels now, and has to pass for a new form too.
+
+### What the trials of E and F showed
+
+Both ran in copies of the runtime, on a quiet Mac, in turn with the programs of today. The numbers are medians.
+
+**E. A map changes a value in place.** 15 rounds, in million cycles. `cells` changes one number in one of 100 lists with 1,000 numbers. `aliases` does the same, and now and then a second owner has the lists. `counts` adds 1 to an `Int`. In `fresh`, each key is new.
+
+| Program | Today: `get`, change, `insert` | With `remove` before the change | The runtime remembers the last entry | A new `map.update` |
+|---|---|---|---|---|
+| `groups` | 210 | 326 | 210 | 164 |
+| `cells` | 186 | 33 | 184 | 20 |
+| `aliases` | 189 | 56 | 187 | 39 |
+| `counts` | 152 | 551 | 150 | 169 |
+| `fresh` | 163 | 178 | 166 | 161 |
+
+- **The copy costs more than the second search.** After `get`, the list has two owners, so `list[i] = x` copies all of it. In `cells` that is 1.6 GB.
+- **To remember the last entry brings nothing**, because the copy stays.
+- **`map.update` moves the value out, changes it and puts it back.** The entry has to keep its place in the index of the map, with a mark. The first trial took it out of the index, and `counts` needed 374.
+- **For a value without a heap block** it needs 11 % more than today, because it calls a function.
+
+**F. Values in the queue of the channel.** Cycles for one message with 32 bytes. "Before" is the runtime without the correction below. "Carry" is a trial that needs no change of the compiler. "Direct" is what it could be at best: one copy into the queue and one out of it, measured in C.
+
+| Threads | Messages in flight | Before | Now | Carry | Direct |
+|---|---|---|---|---|---|
+| one, with its own channel | 64 | 118 | 124 | 138 | 95 |
+| eight, each with its own channel | 64 | 11,521 | 407 | 152 | 101 |
+| one sender and one receiver | 64 | 1,308 | 695 | 581 | 596 |
+| 4 senders and 4 receivers at one channel | 64 | 15,293 | 15,205 | 12,054 | 11,230 |
+| the same | 1,024 | 9,163 | 8,448 | 4,125 | 3,275 |
+| the same, and each message waits for the one before | 1 | 20,721 | 20,818 | 20,481 | 20,330 |
+
+- **`tasks`** needs 9 to 14 % fewer cycles with carry than now, in three runs of 60 rounds: 1,355 to 1,226, 1,369 to 1,248 and 1,546 to 1,331. In two more runs, while other programs used the Mac, there was no difference.
+- **Carry is not worth it.** A thread that uses a channel alone pays up to 22 % more, and the value waits in a place of the thread between two calls of the runtime.
+- **Direct is worth a step of its own.** It needs two new functions of the runtime and of the compiler, and `send` and `recv` of `std` use them. No program was measured with it.
+
+**A defect that these trials found is corrected.** All maps, messages and values behind a lock have a place in a table of the runtime. Each new one and each closed one changed the same word of the table, so tasks that share nothing waited for each other. Eight tasks that make and drop their own maps needed 100 times as long as one. Now each thread has up to 32 free places for itself. With eight tasks, the program needs 1.1 times the cycles of one for each map, and before 80 times. `tasks` itself may need 4 to 6 % more than before; the three runs are too different to prove it.
 
 ## What Stays Slower Than Rust
 
