@@ -376,6 +376,8 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
     let run = |arguments: usize| {
         let outputs = programs.each_ref().map(|program| {
             let mut command = Command::new(program);
+            // A stack trace has the name of the program and addresses.
+            command.env("AIC_BACKTRACE", "0");
             let out = command.args(vec!["x"; arguments]).output().expect("run it");
             (out.status.code(), text(&out.stdout), text(&out.stderr))
         });
