@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "run": "e11890a8269d469cafc1b9dfba4d6fe1",
+  "run": "45f5121bc4534b4db382348c6cb24689",
   "machine": "Apple M4 Max",
   "notes": {
     "cancel-worker": "AICore uses a `Task` of its runtime and a channel with 16 places. Rust uses a thread and a channel without a limit. Both start a thread of the system, but the work around it is not the same, so the two numbers do not belong next to each other",
@@ -18,9 +18,9 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 18310067,
-        "cycles": 6134179,
-        "memory": 2048000,
+        "instructions": 18593821,
+        "cycles": 9763997,
+        "memory": 2064384,
         "bytes": 111776
       }
     },
@@ -31,8 +31,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 18687735,
-        "cycles": 6363504,
+        "instructions": 18746846,
+        "cycles": 7188403,
         "memory": 2162688,
         "bytes": 573808
       }
@@ -44,8 +44,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15168228,
-        "cycles": 4841837,
+        "instructions": 15233000,
+        "cycles": 6036915,
         "memory": 1884160,
         "bytes": 54736
       }
@@ -57,8 +57,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 16984924,
-        "cycles": 5631954,
+        "instructions": 17068274,
+        "cycles": 7099732,
         "memory": 2064384,
         "bytes": 454608
       }
@@ -70,9 +70,9 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 19116736,
-        "cycles": 6881813,
-        "memory": 1933312,
+        "instructions": 19251068,
+        "cycles": 8837580,
+        "memory": 1916928,
         "bytes": 90448
       }
     },
@@ -83,9 +83,9 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 20646831,
-        "cycles": 7185421,
-        "memory": 2097152,
+        "instructions": 20640607,
+        "cycles": 10581507,
+        "memory": 2080768,
         "bytes": 457232
       }
     },
@@ -96,8 +96,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15341997,
-        "cycles": 5152778,
+        "instructions": 15406644,
+        "cycles": 6783023,
         "memory": 1900544,
         "bytes": 73008
       }
@@ -109,8 +109,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 16947988,
-        "cycles": 5662019,
+        "instructions": 17414551,
+        "cycles": 8408222,
         "memory": 2064384,
         "bytes": 454960
       }
@@ -122,8 +122,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 37156217,
-        "cycles": 7195004,
+        "instructions": 37260983,
+        "cycles": 8837646,
         "memory": 2129920,
         "bytes": 72880
       }
@@ -135,8 +135,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 25309017,
-        "cycles": 7021728,
+        "instructions": 25376908,
+        "cycles": 7267811,
         "memory": 2244608,
         "bytes": 455664
       }
@@ -148,8 +148,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15228960,
-        "cycles": 5071860,
+        "instructions": 15325790,
+        "cycles": 5741432,
         "memory": 1900544,
         "bytes": 71968
       }
@@ -161,8 +161,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 17050548,
-        "cycles": 5427641,
+        "instructions": 17164371,
+        "cycles": 6788300,
         "memory": 2064384,
         "bytes": 453792
       }
@@ -174,8 +174,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 18273684,
-        "cycles": 6609898,
+        "instructions": 18287516,
+        "cycles": 8847020,
         "memory": 2048000,
         "bytes": 111776
       }
@@ -187,8 +187,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 18691369,
-        "cycles": 6136084,
+        "instructions": 18823009,
+        "cycles": 6706773,
         "memory": 2162688,
         "bytes": 573808
       }
@@ -208,8 +208,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15170961,
-        "cycles": 5416123,
+        "instructions": 15514882,
+        "cycles": 8224469,
         "memory": 1884160,
         "bytes": 54736
       }
@@ -221,9 +221,9 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 19156656,
-        "cycles": 7543526,
-        "memory": 1933312,
+        "instructions": 19651158,
+        "cycles": 9502847,
+        "memory": 1916928,
         "bytes": 90448
       }
     },
@@ -234,8 +234,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 20706566,
-        "cycles": 7434829,
+        "instructions": 20894068,
+        "cycles": 10176015,
         "memory": 2097152,
         "bytes": 457232
       }
@@ -247,8 +247,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 17064784,
-        "cycles": 5601444,
+        "instructions": 17015429,
+        "cycles": 6274753,
         "memory": 2064384,
         "bytes": 454960
       }
@@ -260,8 +260,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15259178,
-        "cycles": 4959735,
+        "instructions": 15681756,
+        "cycles": 5960460,
         "memory": 1900544,
         "bytes": 73008
       }
@@ -281,9 +281,9 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 25389253,
-        "cycles": 6671092,
-        "memory": 2244608,
+        "instructions": 25521621,
+        "cycles": 8593771,
+        "memory": 2228224,
         "bytes": 455664
       }
     },
@@ -310,8 +310,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 18743995,
-        "cycles": 6393668,
+        "instructions": 18780655,
+        "cycles": 7751104,
         "memory": 2162688,
         "bytes": 573808
       }
@@ -339,8 +339,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 17054553,
-        "cycles": 5388144,
+        "instructions": 17146076,
+        "cycles": 7357858,
         "memory": 2064384,
         "bytes": 454608
       }
@@ -352,8 +352,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 20652387,
-        "cycles": 7729694,
+        "instructions": 20940748,
+        "cycles": 9260775,
         "memory": 2097152,
         "bytes": 457232
       }
@@ -373,8 +373,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15297579,
-        "cycles": 5224146,
+        "instructions": 15603947,
+        "cycles": 5713817,
         "memory": 1900544,
         "bytes": 73008
       }
@@ -402,8 +402,8 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 37195403,
-        "cycles": 7732970,
+        "instructions": 37306284,
+        "cycles": 8927788,
         "memory": 2129920,
         "bytes": 72880
       }
@@ -415,9 +415,9 @@
       "state": "measured",
       "reason": null,
       "counts": {
-        "instructions": 15194541,
-        "cycles": 5444323,
-        "memory": 1884160,
+        "instructions": 15290356,
+        "cycles": 5781426,
+        "memory": 1900544,
         "bytes": 71968
       }
     },
