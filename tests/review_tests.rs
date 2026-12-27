@@ -810,6 +810,7 @@ pub fn letter(size: Size, is_short: Bool) -> String {
         "module shop.stock_tests;
 
 import std.testing;
+import std.vec;
 import shop.stock;
 
 #[test]
@@ -823,6 +824,13 @@ fn test_no_negative_stock() -> () effects { panic } {
 fn prop_doubled(count: Int16) -> () effects { panic } {
     let got = stock.doubled(count as Int);
     assert_eq(got, 2 * (count as Int));
+}
+
+#[test]
+#[allocation_limit(16)]
+fn test_two_counts() -> () effects { panic } {
+    let counts = [stock.doubled(1), stock.doubled(2)];
+    assert_eq(counts[0] + counts[1], 6);
 }
 ",
     ),
@@ -862,7 +870,7 @@ const STOCK_TESTS: &str = "tests/stock_tests.aic";
 const LIMIT_TESTS: &str = "tests/limit_tests.aic";
 
 /// Other findings and notes, each with its reason.
-const OTHER: [Change; 23] = [
+const OTHER: [Change; 25] = [
     ("nothing", |_| {}, &[]),
     (
         "an expected value in a constant changes",
@@ -1008,6 +1016,23 @@ const OTHER: [Change; 23] = [
         ],
     ),
     (
+        "a test may request as much memory as it wants",
+        |shop| {
+            shop.edit(STOCK_TESTS, "#[allocation_limit(16)]\n", "");
+        },
+        &["assertions test_limit_changed? test_two_counts"],
+    ),
+    (
+        "a test may request less than it needs",
+        |shop| {
+            shop.edit(STOCK_TESTS, "allocation_limit(16)", "allocation_limit(15)");
+        },
+        &[
+            "tests test_failed test_two_counts",
+            "note assertions test_limit_changed test_two_counts",
+        ],
+    ),
+    (
         "a property runs less often",
         |shop| {
             shop.edit(STOCK_TESTS, "iterations = 30", "iterations = 1");
@@ -1102,6 +1127,7 @@ const OTHER: [Change; 23] = [
             "compile error tests/stock_tests.aic",
             "tests test_does_not_compile prop_doubled",
             "tests test_does_not_compile test_no_negative_stock",
+            "tests test_does_not_compile test_two_counts",
             "unknown callers does_not_compile",
             "unknown variants does_not_compile",
             "unknown assertions unreadable_tests tests/stock_tests.aic",

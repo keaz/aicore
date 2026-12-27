@@ -892,6 +892,7 @@
             "test_failed",
             "test_inputs_changed",
             "test_kind_changed",
+            "test_limit_changed",
             "test_moved",
             "test_removed",
             "test_renamed",

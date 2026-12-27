@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::allocation_limit::Allocations;
 use crate::codegen::{LinkOptions, OptimizationLevel};
 use crate::cost::Settings;
 use crate::diagnostics::Diagnostic;
@@ -44,6 +45,9 @@ pub struct HarnessCase {
     /// panic output (see `parse_assertion_failure`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assertion: Option<AssertionFailure>,
+    /// What a test with `#[allocation_limit(N)]` requested, also when it passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocations: Option<Allocations>,
     /// How the case ended, for `aic review`.
     #[serde(skip)]
     pub end: CaseEnd,
@@ -235,6 +239,7 @@ pub fn run_harness_with_settings(
             passed,
             details,
             assertion: None,
+            allocations: None,
             end,
         });
     }

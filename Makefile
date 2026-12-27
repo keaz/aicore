@@ -250,6 +250,7 @@ STD_AND_CLI_TESTS := \
 	deep_code_tests \
 	program_arguments_tests \
 	shift_tests \
+	allocation_limit_tests \
 	memory_count_tests \
 	ownership_compare_tests \
 	ownership_evidence_tests \

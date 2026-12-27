@@ -567,6 +567,63 @@ fn is_heavy(entry: Entry, limit: Int) -> Bool {
 
 A function can have all three attributes. Each one is checked alone, so a place can have several errors. Most functions that keep `#[no_alloc]` keep the other two as well. `#[no_copy]` alone is for a function that makes new values of a known size, `#[no_rc]` for one that hands data on without a count. Examples: [`cost_promises.aic`](../../examples/core/cost_promises.aic) and [`cost_promises_invalid.aic`](../../examples/core/cost_promises_invalid.aic).
 
+### `#[allocation_limit]`
+
+`#[allocation_limit(N)]` before a `#[test]` makes the test fail when it requests more than `N` bytes of heap memory. Use it to keep a function cheap after somebody made it cheap.
+
+```aic
+import std.testing;
+import std.vec;
+
+fn squares(count: Int) -> Vec[Int] {
+    let mut all: Vec[Int] = vec.new_vec_with_capacity(count);
+    for number in 0..count {
+        all = all.push(number * number);
+    };
+    all
+}
+
+#[test]
+#[allocation_limit(80)]
+fn test_squares_need_one_block() -> () effects { panic } {
+    assert_eq(squares(10).len(), 10);
+}
+```
+
+**A limit is no proof.** It says something about this one run of the test, with the arguments that the test has. `squares(11)` requests more, and the test does not know it. `#[no_alloc]` is the promise for all arguments, and the only number that it knows is 0. [ADR 0004](../adr/0004-cost-model.md#8-a-limit-in-bytes-is-measured-and-not-proven) has the reasons.
+
+When `squares` starts with `vec.new_vec()`, `aic test` says:
+
+```text
+error[E1388]: the test requested 224 bytes of memory, and its limit is 80
+  --> squares_test.aic:14:1
+      = most of them come from:
+        224 bytes: squares_test.aic:7:15 in `squares`
+```
+
+The message has at most three places, those with the most bytes.
+
+What counts:
+
+- The sum of all requests from the start of the test to its end: new blocks with the bytes of their contents, and the new size of each block that grows. Memory that the test gives back is not taken off, so the number is not the largest use at one moment.
+- In the [counts of memory operations](./memory-counts.md) this is `allocate.bytes` without `bookkeeping.bytes`, plus `reallocate.bytes`, also for what runs while a panic leaves functions.
+- The values of the test itself count too: an f-string for a message, a list with the expected result. `assert_eq` alone requests nothing when it passes.
+- Memory of the runtime for itself, such as its tables of tasks, does not count. The work of `aic test` before and after the test does not count either, nor the output that it keeps.
+- Threads and tasks that the test starts count. They have to end before the test: with one that still runs nobody knows the number, and the test fails with `E1389`. When the known bytes are over the limit already, it fails with `E1388` and "at least".
+
+Rules:
+
+- `N` is a number in the attribute, from 0 on. Exactly `N` bytes pass.
+- When the test fails for another reason, this reason comes first. `E1388` follows when the test is over its limit too. A test that runs too long or crashes has only its own reason.
+- With `#[should_panic]`, the test has to panic, and it has to stay in its limit. A stack overflow or a signal leaves no number, so it is `E1389` there.
+- A negative number, a name, text, two attributes on one test and any other place are `E1387`. `aic check` finds them. On a function that is no test, the help names `#[no_alloc]`.
+- `#[property]` cannot have a limit (`E1387`). Each case has other values, so one number would be too high for most cases or too low for some. Write a `#[test]` with the values that matter.
+- The number is the same with each optimization level, with `--release`, and on macOS and Linux. It can differ where the program itself does something else, for example with the length of a path or of an environment variable. A new version of `aic` can change what a function of `std` requests.
+- Only the tests with a limit are compiled with the counters, as a program of their own. They run a little slower. The other tests stay as they are. `AIC_CHECK_LEAKS`, `AIC_ASAN` and `AIC_TSAN` have no effect on a test with a limit.
+- `aic test --json` has the numbers in [`allocations`](../cli-contract.md#allocations-of-a-test), also when the test passes. `aic review` reports a limit that is higher or gone.
+
+Examples: [`allocation_limit.aic`](../../examples/test/allocation_limit.aic) and [`allocation_limit_exceeded.aic`](../../examples/test/allocation_limit_exceeded.aic).
+
 ### How to see the mode of a parameter
 
 The mode says whether a function borrows or takes a parameter. No signature has it, and these tools show it for every parameter that is not plain:
@@ -1295,6 +1352,9 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1384`: a value can get or lose an owner in a function marked `#[no_rc]`
 - `E1385`: the compiler cannot prove a promise such as `#[no_alloc]`
 - `E1386`: a promise such as `#[no_alloc]` in a wrong place, with arguments, or there twice
+- `E1387`: `#[allocation_limit(N)]` in a wrong place, without a number from 0 on, or there twice
+- `E1388`: a test requested more memory than its `#[allocation_limit(N)]`
+- `E1389`: nobody knows how much memory a test with a limit requested
 - `E1374`: a call of the `drop` method of a `Drop` implementation
 - `E1375`: a `Drop` implementation for a type that cannot have one
 - `E1378`: a function changes a `Map` or `Set` of its caller, and its signature does not say so

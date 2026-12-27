@@ -1,0 +1,41 @@
+module examples.test.allocation_limit;
+
+import std.string;
+import std.testing;
+import std.vec;
+
+fn squares(count: Int) -> Vec[Int] {
+    let mut all: Vec[Int] = vec.new_vec_with_capacity(count);
+    for number in 0..count {
+        all = all.push(number * number);
+    };
+    all
+}
+
+fn sum(numbers: Vec[Int]) -> Int {
+    let mut total = 0;
+    for number in numbers {
+        total += number;
+    };
+    total
+}
+
+// One block with room for ten numbers of 8 bytes.
+#[test]
+#[allocation_limit(80)]
+fn test_squares_need_one_block() -> () effects { panic } {
+    assert_eq(squares(10).len(), 10);
+}
+
+// The limit is for these ten numbers. A list with more numbers needs more bytes.
+#[test]
+#[allocation_limit(80)]
+fn test_sum_requests_nothing_more() -> () effects { panic } {
+    assert_eq(sum(squares(10)), 285);
+}
+
+#[test]
+#[allocation_limit(0)]
+fn test_length_requests_nothing() -> () effects { panic } {
+    assert_eq(string.len("no request"), 10);
+}

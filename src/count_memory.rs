@@ -5,13 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::codegen::{
-    code_fingerprint, ArtifactKind, CountedCode, CountedFile, OptimizationLevel,
-};
-use aicore::driver::FrontendOutput;
-use aicore::project_root::{find_project_root, project_dir, shown_path};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+use crate::codegen::{code_fingerprint, ArtifactKind, CountedCode, CountedFile, OptimizationLevel};
+use crate::driver::FrontendOutput;
+use crate::project_root::{find_project_root, project_dir, shown_path};
 
 /// The variable that tells a program where its report goes.
 pub const OUTPUT_VARIABLE: &str = "AIC_COUNT_MEMORY_OUTPUT";
@@ -56,6 +55,22 @@ impl CountedBuild<'_> {
         };
         Ok(counted.llvm_ir())
     }
+}
+
+/// The generated code of a test program that counts. Its report is only for `aic test`, so
+/// it does not say what was built.
+pub(crate) fn instrument_test(
+    front: &FrontendOutput,
+    input: &Path,
+    llvm_ir: &str,
+) -> anyhow::Result<String> {
+    let counted = CountedCode {
+        llvm_ir,
+        build: &Value::Null,
+        output: None,
+        files: &files_of(front, input)?,
+    };
+    Ok(counted.llvm_ir())
 }
 
 /// The name of each source file in the report. It does not depend on the folders of this

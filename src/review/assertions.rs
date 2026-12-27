@@ -229,6 +229,20 @@ impl Review<'_> {
                 }
             }
         }
+        if before.limit != after.limit && after.test.is_some() {
+            let message = format!("the test `{name}` may request another number of bytes");
+            let item = item("test_limit_changed", message)
+                .values(before.limit.map(Into::into), after.limit.map(Into::into));
+            is_reported = true;
+            // No limit is the largest one.
+            let most = |limit: Option<u64>| limit.unwrap_or(u64::MAX);
+            match most(after.limit) < most(before.limit) {
+                true => found.note(item),
+                false => {
+                    found.review(item);
+                }
+            }
+        }
         if before.params != after.params && after.test.is_some() {
             let message = format!("the property `{name}` tries other values");
             let item = item("test_inputs_changed", message).values(

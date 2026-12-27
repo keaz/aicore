@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 
+use crate::allocation_limit::{AllocationLimit, ALLOCATION_LIMIT, WRONG_LIMIT};
 use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
 use crate::driver::FrontendOptions;
@@ -14,6 +15,8 @@ use crate::lexer::{self, Token, TokenKind};
 use crate::package_loader::LoadOptions;
 use crate::parser;
 use crate::program_tests::imported_assertions;
+use crate::span::Span;
+use crate::test_suite::END_OF_TEST;
 
 /// The name of the program's own `main` while its tests run, because the test runner
 /// adds a `main` that calls the test.
@@ -29,6 +32,8 @@ pub(crate) struct TestFunction {
     pub(crate) is_callable: bool,
     /// Whether it returns a `Result`, so that an `Err` is a failure.
     pub(crate) returns_result: bool,
+    /// The most memory that the test may request.
+    pub(crate) limit: Option<AllocationLimit>,
     /// The function in the file, with its attributes.
     pub(crate) range: Range<usize>,
 }
@@ -72,21 +77,27 @@ impl TestFunction {
     /// `Err` is not enough there.
     pub(crate) fn call(&self, args: &str) -> String {
         let should_panic = self.kind == TestKind::Test { should_panic: true };
+        let name = &self.name;
         match self.returns_result && !should_panic {
-            true => format!("        testing.test_result({}({args}));\n", self.name),
-            false => format!("        {}({args});\n", self.name),
+            true if self.limit.is_some() => format!(
+                "        let result = {name}({args});\n        unsafe {{ {END_OF_TEST}() }};\n        \
+                 testing.test_result(result);\n"
+            ),
+            true => format!("        testing.test_result({name}({args}));\n"),
+            false => format!("        {name}({args});\n"),
         }
     }
 }
 
-/// The errors of attributes that do nothing. `aic test` reports them, because a
-/// test that never runs looks like a test that passes.
+/// The errors of attributes that do nothing, or that have a wrong limit. `aic test`
+/// reports them, because a test that never runs looks like a test that passes.
 pub(crate) fn attribute_errors(source: &str, file: &str) -> Vec<Diagnostic> {
     if !source.contains('#') {
         return Vec::new();
     }
     let (_, mut diagnostics) = parser::parse(source, file);
-    diagnostics.retain(|diag| diag.code == parser::ATTRIBUTE_WITHOUT_EFFECT);
+    let codes = [parser::ATTRIBUTE_WITHOUT_EFFECT, WRONG_LIMIT];
+    diagnostics.retain(|diag| codes.contains(&diag.code.as_str()));
     diagnostics
 }
 
@@ -242,6 +253,7 @@ impl<'a> TestFile<'a> {
     /// Reads the attributes at `index` and the function they belong to.
     fn read_attributes(&mut self, mut index: usize) -> usize {
         let mut attributes = Vec::new();
+        let mut limits = Vec::new();
         let first = index;
         while matches!(self.kind(index), TokenKind::Hash) {
             let start = index;
@@ -260,6 +272,7 @@ impl<'a> TestFile<'a> {
             }
             index += 1;
             attributes.extend(self.test_attribute(start, index));
+            limits.extend(self.allocation_limit(start, index));
         }
         let is_test =
             |attribute: &&TestAttribute| attribute.kind != TestKind::Test { should_panic: true };
@@ -291,11 +304,13 @@ impl<'a> TestFile<'a> {
         let name = name.clone();
         // The compiler lets a `#[should_panic]` function break contracts.
         let is_kept = kind == TestKind::Test { should_panic: true };
-        for TestAttribute { start, end, .. } in attributes.iter().filter(|_| !is_kept) {
-            let text = self.blank(*start, *end);
+        let attributes = attributes.iter().map(|it| (it.start, it.end));
+        let of_limits = limits.iter().map(|it| (it.span.start, it.span.end));
+        for (start, end) in attributes.chain(of_limits).filter(|_| !is_kept) {
+            let text = self.blank(start, end);
             self.edits.push(Edit {
-                start: *start,
-                end: *end,
+                start,
+                end,
                 text,
                 effect_of: None,
             });
@@ -312,6 +327,7 @@ impl<'a> TestFile<'a> {
             signature,
             is_callable,
             returns_result,
+            limit: limits.first().copied(),
             range: self.tokens[first].span.start..self.function_end(body),
         });
         body
@@ -427,6 +443,19 @@ impl<'a> TestFile<'a> {
             end: self.tokens[end - 1].span.end,
             kind,
         })
+    }
+
+    /// The attribute of the tokens from `start` to `end`, when it limits the memory of a
+    /// test. The parser reports one without a number.
+    fn allocation_limit(&self, start: usize, end: usize) -> Option<AllocationLimit> {
+        let is_limit =
+            matches!(self.kind(start + 2), TokenKind::Ident(it) if it == ALLOCATION_LIMIT);
+        let TokenKind::Int(number) = self.kind(start + 4) else {
+            return None;
+        };
+        let bytes = u64::try_from(number.value).ok().filter(|_| is_limit)?;
+        let span = Span::new(self.tokens[start].span.start, self.tokens[end - 1].span.end);
+        Some(AllocationLimit { bytes, span })
     }
 
     /// Reads the signature of the function at `start` (`fn`). The result is the

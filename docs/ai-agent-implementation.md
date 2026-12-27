@@ -902,6 +902,7 @@ Diagnostics:
 - Attribute-based test discovery (mode `all`):
   - `#[test]` marks runnable tests
   - `#[should_panic]` marks expected-failure tests
+  - `#[allocation_limit(N)]` limits the bytes that a `#[test]` requests, see [Limits for the memory of a test](#limits-for-the-memory-of-a-test)
   - helper assertions available in test files: `assert(...)`, `assert_eq(...)`, `assert_ne(...)`
 - Property-based test discovery (mode `all`):
   - `#[property]` runs with default deterministic iterations
@@ -1294,6 +1295,16 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 - `src/count_memory.rs` writes the description of the build into the program (`CountedBuild`), and tells the user of `aic run` when a report is not complete. The program gets the path of the report in `AIC_COUNT_MEMORY_OUTPUT` and removes the variable, because a program that it starts can count too.
 - Test switch: `AIC_TEST_COUNT_OVERFLOW` starts each counter just below the largest number.
 - Tests: `tests/memory_count_tests.rs`. They have the exact counts of small programs. When a change of the compiler or the runtime makes a program cheaper, correct the numbers there.
+
+#### Limits for the memory of a test
+
+`#[allocation_limit(N)]` compares `N` with a report of the counting runtime. User-facing rules: [Memory](reference/memory.md#allocation_limit).
+
+- `src/allocation_limit.rs` has the attribute, the codes `E1387` to `E1389`, the sum of a report and the messages. `validate_allocation_limit` in `src/parser.rs` finds the wrong ones.
+- `build_programs` in `src/attr_test_runner.rs` puts the tests with a limit into a program of their own, with `RunSettings::count_memory`. Each run writes its report into the folder of the program (`CaseProgram::memory_counts`). `with_limit` puts the result of the test and the limit together.
+- Work of the runner must not count. What it adds to the text of the file has no scope in the debug information, captured output and mocked input use `aic_rt_sys_*`, and a test that returns a `Result` ends its count with `aic_rt_count_end` before the runner looks at the result.
+- The places are those of the file on disk, although the runner changes its text (`src/codegen/debug_info.rs`).
+- Tests: `tests/allocation_limit_tests.rs`. They have exact numbers, which must be the same on macOS and Linux.
 
 **Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A failed allocation ends with the same message and exit code there. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
 

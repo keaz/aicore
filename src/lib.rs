@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 
 pub mod alias_scope;
+pub mod allocation_limit;
 pub mod api_conformance;
 pub mod associated_types;
 pub mod ast;
@@ -19,6 +20,7 @@ pub mod context_query;
 pub mod contracts;
 pub mod core_traits;
 pub mod cost;
+pub mod count_memory;
 pub mod daemon;
 mod default_values;
 pub mod derive;

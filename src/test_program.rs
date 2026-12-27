@@ -12,9 +12,11 @@ use std::time::Duration;
 
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_of_edited_source, ArtifactKind,
+    compile_with_clang_artifact_with_options_and_runtime, emit_llvm_of_edited_source, ArtifactKind,
     CodegenOptions, CompileOptions, EditedSource, LinkOptions, OptimizationLevel,
+    RuntimeInstrumentationOptions,
 };
+use crate::count_memory;
 use crate::diagnostics::{dedup_diagnostics, Diagnostic};
 use crate::driver::{sort_diagnostics, FrontendOptions, FrontendOutput};
 use crate::ir;
@@ -89,6 +91,8 @@ pub struct RunSettings {
     pub sandbox: Option<TestSandbox>,
     /// The files and the names of the tests to run. `None` for all of them.
     pub only: Option<Arc<BTreeSet<(PathBuf, String)>>>,
+    /// The programs count their memory operations, for tests with `#[allocation_limit(N)]`.
+    pub count_memory: bool,
     /// The clauses and tests that say nothing, in the files of the tests.
     pub warnings: Arc<Mutex<Vec<Diagnostic>>>,
 }
@@ -103,6 +107,7 @@ impl RunSettings {
             opt_level: OptimizationLevel::Debug,
             sandbox: None,
             only: None,
+            count_memory: false,
             warnings: Arc::default(),
         }
     }
@@ -195,22 +200,37 @@ impl TestProgram {
             &lowered,
             Some(&front.resolution),
             &front.file,
-            CodegenOptions::default(),
+            CodegenOptions {
+                debug_info: settings.count_memory,
+                ..CodegenOptions::default()
+            },
             edited.map(|edited| (source, edited)),
         )
         .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
+        let mut llvm_ir = llvm.llvm_ir;
+        let mut runtime = RuntimeInstrumentationOptions::from_env();
+        if settings.count_memory {
+            llvm_ir = count_memory::instrument_test(front, source, &llvm_ir)?;
+            // A program that counts cannot have another check of its memory.
+            runtime = RuntimeInstrumentationOptions {
+                count_memory: true,
+                check_proofs: runtime.check_proofs,
+                ..RuntimeInstrumentationOptions::default()
+            };
+        }
         let exe = work.join(name);
         let options = CompileOptions {
             opt_level: settings.opt_level,
             link,
             ..CompileOptions::default()
         };
-        compile_with_clang_artifact_with_options(
-            &llvm.llvm_ir,
+        compile_with_clang_artifact_with_options_and_runtime(
+            &llvm_ir,
             &exe,
             work,
             ArtifactKind::Exe,
             options,
+            runtime,
         )?;
         Ok(Self {
             exe,

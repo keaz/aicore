@@ -232,6 +232,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Marks a function that `aic test` calls with generated arguments. Use `#[property]` or `#[property(iterations = 32)]`.",
     },
     AttributeCompletion {
+        name: "allocation_limit",
+        snippet: "allocation_limit(${1:1_000})]",
+        detail: "the most memory that a test may request",
+        documentation: "Fails a `#[test]` that requests more bytes of heap memory than this number. It says nothing about calls with other arguments. Use `#[test]` with `#[allocation_limit(1_000)]`.",
+    },
+    AttributeCompletion {
         name: "no_share",
         snippet: "no_share]",
         detail: "attribute that forbids second owners in a function",

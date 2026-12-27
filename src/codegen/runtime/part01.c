@@ -969,8 +969,13 @@ static int aic_rt_count_threads_run(void) {
     return 1;
 }
 
-static void aic_rt_count_end(void) {
-    aic_rt_count_report(aic_rt_count_threads_run() ? "threads_running" : NULL, 1);
+/* Writes the counts, at the end of the program. `aic test` calls it at the end of a
+ * test, so that its own work after the test does not count. */
+void aic_rt_count_end(void) {
+    static atomic_flag has_ended = ATOMIC_FLAG_INIT;
+    if (!atomic_flag_test_and_set(&has_ended)) {
+        aic_rt_count_report(aic_rt_count_threads_run() ? "threads_running" : NULL, 1);
+    }
 }
 
 /* Runs before `main`. The programs that this one starts must not write to its
@@ -3813,7 +3818,8 @@ typedef struct {
     size_t cap;
 } AicRtMockBuffer;
 
-/* Guards the mocked input and the captured output below. */
+/* Guards the mocked input and the captured output below. Their memory belongs to the
+ * test runner and not to the program, so it is no counted block. */
 static pthread_mutex_t aic_rt_mock_lock = PTHREAD_MUTEX_INITIALIZER;
 static char* aic_rt_mock_stdin_data = NULL;
 static size_t aic_rt_mock_stdin_len = 0;
@@ -3891,7 +3897,7 @@ static int aic_rt_mock_buffer_reserve(AicRtMockBuffer* buf, size_t needed) {
         next_cap *= 2;
     }
 
-    char* grown = (char*)realloc(buf->data, next_cap + 1);
+    char* grown = (char*)aic_rt_sys_realloc(buf->data, next_cap + 1);
     buf->data = grown;
     buf->cap = next_cap;
     if (buf->len == 0) {
@@ -3968,13 +3974,13 @@ static int64_t aic_rt_mock_set_stdin_locked(const char* ptr, int64_t len) {
 
     char* next = NULL;
     if (len > 0) {
-        next = (char*)malloc((size_t)len + 1);
+        next = (char*)aic_rt_sys_malloc((size_t)len + 1);
         memcpy(next, ptr, (size_t)len);
         next[(size_t)len] = '\0';
     }
 
     if (aic_rt_mock_stdin_data != NULL) {
-        free(aic_rt_mock_stdin_data);
+        aic_rt_sys_free(aic_rt_mock_stdin_data);
     }
     aic_rt_mock_stdin_data = next;
     aic_rt_mock_stdin_len = len <= 0 ? 0 : (size_t)len;

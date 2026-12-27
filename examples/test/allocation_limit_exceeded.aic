@@ -1,0 +1,19 @@
+module examples.test.allocation_limit_exceeded;
+
+import std.testing;
+import std.vec;
+
+// The list starts without room and grows three times: 32, 64 and 128 bytes.
+fn squares(count: Int) -> Vec[Int] {
+    let mut all: Vec[Int] = vec.new_vec();
+    for number in 0..count {
+        all = all.push(number * number);
+    };
+    all
+}
+
+#[test]
+#[allocation_limit(80)]
+fn test_squares_need_one_block() -> () effects { panic } {
+    assert_eq(squares(10).len(), 10);
+}

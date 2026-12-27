@@ -380,6 +380,7 @@
       "class": "rust-developer-tooling",
       "description": "Rust developer tooling, conformance, documentation, analysis, LSP, profiling, migration, and test-generation commands that are not approved for deletion by compiler-source default cutover alone.",
       "patterns": [
+        "src/allocation_limit.rs",
         "src/api_conformance.rs",
         "src/attr_test_runner.rs",
         "src/behavior_diff.rs",

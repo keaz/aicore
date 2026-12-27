@@ -81,7 +81,7 @@ Attribute-specific support:
 
 - Semantic decorator tokens for `#[...]` attributes, including multi-line attribute forms.
 - Hover help for each attribute that the compiler knows. For another name, the help says that it is `E1376`.
-- Snippet completions for the same attributes: `test`, `should_panic`, `property`, `no_share`, `no_alloc`, `no_copy`, `no_rc`, `must_end`, `derive` and `name`.
+- Snippet completions for the same attributes: `test`, `should_panic`, `property`, `allocation_limit`, `no_share`, `no_alloc`, `no_copy`, `no_rc`, `must_end`, `derive` and `name`.
 - Selection and folding ranges include attribute spans where they are present in source.
 
 References and arguments:

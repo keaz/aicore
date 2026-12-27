@@ -826,6 +826,11 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
   - *Decisions:* the first letter decides, as before: a name alone with a small letter is a new variable, and a name with a capital letter never is one. So a misspelled constant is an error with the right name, and not a warning. The type of the matched value decides between a constant and a variant of the same name. `T::SIZE` is no pattern, because its value is another one for each type.
   - Codes `E1393` and `E1394`. Examples `examples/core/constant_patterns.aic` (prints 42 last) and `examples/core/constant_patterns_invalid.aic`.
 
+- **6.14** Done, in a smaller form that the user chose on 2026-12-27: `#[allocation_limit(N)]` stands on a `#[test]`, and `aic test` compares `N` with the counts of the run. There is no proved limit. [ADR 0004](../adr/0004-cost-model.md#8-a-limit-in-bytes-is-measured-and-not-proven) has the measurements, and [Memory](../reference/memory.md#allocation_limit) the rules.
+  - *Cost:* none for other tests. The tests with a limit are a program of their own.
+  - *Decisions:* a property has no limit. A thread that still runs at the end of the test is an error. The first reason to fail stays the first one in the message.
+  - Codes `E1387` to `E1389`. Examples `examples/test/allocation_limit.aic` and `examples/test/allocation_limit_exceeded.aic`.
+
 - **6.4** Done. `aic build --debug-info` gives a debugger the parameters and local variables with their types, and a stack trace has the file, the line and the column of each call. [Debugging](../debugging.md) has the details.
   - *Traces:* the program reads its own line table (`src/codegen/runtime/trace_lines.c`), so nothing has to be installed. A missing, cut or changed table gives a trace without lines and changes nothing else.
   - *Variables:* structs, enums, `String`, `Vec`, tuples, closures and boxes have named parts. The layouts are in one file, `src/codegen/debug_types.rs`, and a test compares them with those of clang. A script in the debug information shows texts, elements and the variant of an enum, after the user allows it.

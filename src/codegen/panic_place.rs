@@ -224,6 +224,9 @@ impl Generator<'_> {
         let name = self.file_name_global(path);
         let file = SourceFile::new(name, source.original().to_string(), Some(source.clone()));
         self.source_files.files.insert(entry_file, Some(file));
+        if let Some(debug) = &mut self.debug {
+            debug.use_edited_source(source);
+        }
     }
 
     fn file_name_global(&mut self, path: &Path) -> String {

@@ -213,6 +213,7 @@ pub fn run_property_tests_with_settings(
             passed,
             details,
             assertion,
+            allocations: None,
             end,
         });
     }

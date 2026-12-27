@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::codegen::EditedSource;
 use crate::contracts::is_about_weak_checks;
+use crate::count_memory;
 use crate::diagnostics::{attach_positions, Diagnostic, DiagnosticError};
 use crate::driver::{diagnostics_pretty, has_errors, run_frontend_on_text, FrontendOutput, Tests};
 use crate::effects::every_effect_clause;
@@ -54,6 +55,17 @@ int64_t case_of_test_runner(void) {
 }
 ";
 
+/// The program of a test with a limit calls this C function when the test returned a
+/// `Result`. The runner looks at the result after that, so its work does not count.
+pub(crate) const END_OF_TEST: &str = "end_of_test_runner";
+const END_OF_TEST_RUNTIME: &str = "
+void aic_rt_count_end(void);
+
+void end_of_test_runner(void) {
+    aic_rt_count_end();
+}
+";
+
 /// A test for [`build`].
 pub(crate) struct Case {
     /// The position in [`TestFile::functions`].
@@ -84,8 +96,9 @@ pub(crate) enum BuildError {
 struct Suite {
     program: TestProgram,
     text: String,
+    counts_memory: bool,
     /// The folder of the program, which is there as long as this value.
-    _work: WorkDir,
+    work: WorkDir,
 }
 
 /// The program of a file, for one of its tests.
@@ -99,7 +112,16 @@ impl CaseProgram {
     pub(crate) fn command(&self) -> Command {
         let mut command = self.suite.program.command();
         command.env(CASE_VARIABLE, self.number.to_string());
+        if self.suite.counts_memory {
+            command.env(count_memory::OUTPUT_VARIABLE, self.memory_counts());
+        }
         command
+    }
+
+    /// The file for the memory counts of the test, when the program counts.
+    pub(crate) fn memory_counts(&self) -> PathBuf {
+        let folder = self.suite.work.path();
+        folder.join(format!("memory-counts-{}.json", self.number))
     }
 
     /// Runs `command`, which is one of this program.
@@ -240,7 +262,12 @@ impl Builder<'_> {
         fs::write(&file, &program.text).map_err(|error| other(error.to_string()))?;
         let front = self.load(&program, &calls, left_out, Tests::LeftOut)?;
         let runtime = work.path().join("cases.c");
-        fs::write(&runtime, SELECTED_RUNTIME).map_err(|error| other(error.to_string()))?;
+        let end_of_test = match options.settings.count_memory {
+            true => END_OF_TEST_RUNTIME,
+            false => "",
+        };
+        let text = format!("{SELECTED_RUNTIME}{end_of_test}");
+        fs::write(&runtime, text).map_err(|error| other(error.to_string()))?;
         let compiled = TestProgram::compile(
             &front,
             options.file,
@@ -260,7 +287,8 @@ impl Builder<'_> {
                 })
             })?,
             text: program.text,
-            _work: work,
+            counts_memory: self.options.settings.count_memory,
+            work,
         })
     }
 
@@ -356,6 +384,10 @@ impl Builder<'_> {
         let mut program = self.tests.runnable(imports, left_out, named);
         let functions = group.iter().map(|case| self.cases[*case].function);
         let signatures = functions.map(|it| self.tests.functions()[it].signature.as_str());
+        if self.options.settings.count_memory {
+            let declaration = format!("\nextern \"C\" fn {END_OF_TEST}() -> () effects {{ }};");
+            program.text.push_str(&declaration);
+        }
         program.text.push_str(&format!(
             "\nextern \"C\" fn {SELECTED}() -> Int effects {{ }};\nfn main() -> Int {} {{\n",
             every_effect_clause(signatures)

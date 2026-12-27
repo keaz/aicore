@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitStatus, Stdio};
 use std::time::Instant;
 
-mod count_memory;
 mod coverage;
 mod profile;
 
@@ -34,6 +33,7 @@ use aicore::cost::compare::{self, Comparison};
 use aicore::cost::evidence;
 use aicore::cost::report as ownership_report;
 use aicore::cost::{Profile, Settings};
+use aicore::count_memory;
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};

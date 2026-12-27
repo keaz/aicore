@@ -97,6 +97,7 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 | | `assertion_changed` | A test has other assertions, or the same ones about other values or under another condition. The values can also be in a constant or in a function of the tests. | review |
 | | `assertion_replaced` | A new function has the name of an assertion that the tests call. | review |
 | | `test_kind_changed`, `test_inputs_changed` | `#[should_panic]` or the number of iterations is another one, or a property tries other values. | review |
+| | `test_limit_changed` | The `#[allocation_limit(N)]` of a test is higher or gone. A new or a lower one is a note. | review |
 | | `expectation_changed` | A test program or a snapshot expects something else. | review |
 | `weak_checks` | `says_nothing` | A new clause or assertion is always true (`E4018` to `E4020`). | |
 | `tests` | `test_failed`, `test_does_not_compile` | A test of the candidate is not good. | |

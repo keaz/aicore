@@ -38,6 +38,8 @@ EXAMPLE_ERR="$ARTIFACT_DIR/example.err"
 INCLUDE_PROTOCOL_EXAMPLES="${AIC_INCLUDE_PROTOCOL_EXAMPLES:-0}"
 
 check_pass=(
+  "examples/test/allocation_limit.aic"
+  "examples/test/allocation_limit_exceeded.aic"
   "examples/option_match.aic"
   "examples/contracts_abs_ok.aic"
   "examples/e1/syntax_showcase.aic"
@@ -469,6 +471,8 @@ fmt_check_pass=(
   "examples/data/json_field_names.aic"
   "examples/data/json_handles_invalid.aic"
   "examples/data/json_derive_invalid.aic"
+  "examples/test/allocation_limit.aic"
+  "examples/test/allocation_limit_exceeded.aic"
   "examples/test/derived_generators.aic"
   "examples/test/derived_generators_invalid.aic"
   "examples/test/edge_values.aic"
@@ -769,6 +773,7 @@ run_pass=(
   "examples/crypto/pg_scram_auth.aic"
   "examples/crypto/secure_token.aic"
   "examples/test/std_testing_asserts.aic"
+  "examples/test/allocation_limit.aic"
   "examples/test/derived_generators.aic"
   "examples/test/edge_values.aic"
   "examples/test/condition_values.aic"
@@ -2331,6 +2336,13 @@ PY
     "${AIC[@]}" test "examples/verify/says_nothing.aic" --json >"$ARTIFACT_DIR/says_nothing_report.json"
     grep -q '"passed": 3' "$ARTIFACT_DIR/says_nothing_report.json"
     test "$(grep -c '"code": "E40\(18\|19\|20\)"' "$ARTIFACT_DIR/says_nothing_report.json")" -eq 4
+    "${AIC[@]}" test "examples/test/allocation_limit.aic" --json >"$ARTIFACT_DIR/allocation_limit_report.json"
+    grep -q '"passed": 3' "$ARTIFACT_DIR/allocation_limit_report.json"
+    if "${AIC[@]}" test "examples/test/allocation_limit_exceeded.aic" --json >"$ARTIFACT_DIR/allocation_limit_exceeded_report.json"; then
+      echo "expected allocation_limit_exceeded example to fail but passed" >&2
+      exit 1
+    fi
+    grep -q 'E1388.*requested 224 bytes of memory, and its limit is 80' "$ARTIFACT_DIR/allocation_limit_exceeded_report.json"
     if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1

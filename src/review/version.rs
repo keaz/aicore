@@ -47,6 +47,8 @@ pub(super) struct Function {
     /// The tokens with the attributes, without comments and line breaks.
     pub(super) tokens: String,
     pub(super) test: Option<TestKind>,
+    /// The number in `#[allocation_limit(N)]`.
+    pub(super) limit: Option<u64>,
     pub(super) is_extern: bool,
     pub(super) is_public: bool,
     /// The parts of the clauses that are joined with `&&`.
@@ -242,6 +244,7 @@ impl Source {
             let mut functions = functions.iter_mut();
             if let Some(func) = functions.find(|it| test.range.contains(&it.start)) {
                 func.test = Some(test.kind);
+                func.limit = test.limit.map(|it| it.bytes);
                 func.start = func.start.min(test.range.start);
                 func.tokens = tokens(&text[test.range.clone()]);
             }
@@ -279,6 +282,7 @@ impl Function {
             end: func.span.end,
             tokens: tokens(text.get(func.span.start..func.span.end).unwrap_or_default()),
             test: None,
+            limit: None,
             is_extern: func.is_extern,
             is_public: func.visibility != ast::Visibility::Private,
             requires: conjuncts(func.requires.as_ref()),

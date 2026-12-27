@@ -200,6 +200,40 @@ Nothing is kept from one run to the next. Each run reads the whole program again
 of its callers, also those in other modules. [What the analysis takes](#what-the-analysis-takes) has the times. `aic check`
 runs it only when a report or an attribute asks for it.
 
+### 8. A limit in bytes is measured, and not proven
+
+[#583] asked for `#[allocation_limit(N)]` on every function: the compiler proves that no call requests more than `N`
+bytes. The attribute exists only for tests, and it compares `N` with the counts of one run. The user decided this on
+2026-12-27, after these measurements.
+
+A proof needs an upper bound for the size of each request and for the number of requests. In AICore the size of a `Vec`
+or a `String` is a value of the run and no part of its type, so for most functions no such number exists. The analysis
+of this record sorts the functions like this:
+
+| Functions | `examples/` | `std` | Two larger packages |
+|---|---:|---:|---:|
+| All | 1,833 | 475 | 156 |
+| Request nothing: `#[no_alloc]` says so already | 850 | 140 | 71 |
+| Run code that the analysis does not know | 676 | 238 | 24 |
+| Request memory, and all code is known | 307 | 97 | 61 |
+| – of these, only blocks of a fixed size and no loop | 14 | 7 | 4 |
+
+- A proved limit above 0 could stand on 14 of the 1,833 functions of the examples. With a rule for the length of a
+  number in an f-string it would be at most 61, and in the functions looked at by hand about 35, which is 2 of 100.
+- Such a function requests one small block, a `Box` or a closure. Nobody needs a limit there.
+- The functions for which a limit is useful build lists and texts. Their bound depends on their arguments. It would be a
+  formula such as `8 * count`, which needs a language for costs in signatures. That is another feature.
+
+So the limit is a test. It gives an exact answer for the arguments of the test, and none for other ones. The reference
+[says this first](../reference/memory.md#allocation_limit). `#[no_alloc]` stays the only proven promise.
+
+- **What is compared:** `allocate` without `bookkeeping`, plus `reallocate`, in bytes. `free` gives no credit: the sum
+  does not depend on the order in which threads run, and a largest use at one moment does.
+- **No answer is a failure.** A report that is not complete can show that a test is over its limit, and never that it
+  is in its limit.
+- **Properties have no limit.** Each case has other values. The sum over all cases depends on the seed, and a limit for
+  each case is a statement about the largest random value.
+
 ## What this means for the next tasks
 
 | Rule | Forbids |
@@ -311,3 +345,4 @@ runs in any case. The other columns are what the analysis adds.
 [#579]: https://github.com/keaz/aicore/issues/579
 [#580]: https://github.com/keaz/aicore/issues/580
 [#581]: https://github.com/keaz/aicore/issues/581
+[#583]: https://github.com/keaz/aicore/issues/583

@@ -537,8 +537,6 @@ static void aic_rt_release_process_values(void) {
 #ifndef _WIN32
     aic_rt_proc_forget_left();
 #endif
-    free(aic_rt_mock_stdin_data);
-    aic_rt_mock_stdin_data = NULL;
     aic_rt_conc_thread_values_end();
     for (int64_t waited = 0;
          atomic_load(&aic_rt_conc_thread_count) > 0 && waited < AIC_RT_LEAK_TASK_WAIT_MS;

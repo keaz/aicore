@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{escape_llvm_string, type_names, SourceMap};
+use super::{escape_llvm_string, type_names, EditedSource, SourceMap};
 use crate::package_loader::{source_text, Sources};
 
 const MARK: &str = "  ; at ";
@@ -63,6 +63,19 @@ struct SourceFile {
     /// The number of its `DIFile`.
     node: usize,
     lines: SourceMap,
+    /// What the compiler reads, when a tool made it from the file.
+    edited: Option<EditedSource>,
+}
+
+impl SourceFile {
+    /// The line and the column of `offset`. Text that a tool added has none.
+    fn line_col(&self, offset: usize) -> Option<(u64, u64)> {
+        let offset = match &self.edited {
+            Some(edited) => edited.original_offset(offset)?,
+            None => offset,
+        };
+        Some(self.lines.line_col(offset))
+    }
 }
 
 struct Scope {
@@ -80,6 +93,8 @@ pub(super) struct DebugInfo {
     /// The file of each module, except for the one of the program itself.
     module_files: BTreeMap<String, String>,
     entry_file: String,
+    /// What the compiler reads for the entry file, when a tool made it from that file.
+    edited: Option<EditedSource>,
     files: Vec<SourceFile>,
     /// The place of a path in `files`. A file that cannot be read has none.
     file_of_path: HashMap<String, Option<usize>>,
@@ -121,6 +136,7 @@ impl DebugInfo {
             sources: Sources::new(),
             module_files,
             entry_file: entry_file.to_string(),
+            edited: None,
             files: Vec::new(),
             file_of_path: HashMap::new(),
             scopes: HashMap::new(),
@@ -140,6 +156,12 @@ impl DebugInfo {
         self.sources.clone_from(sources);
     }
 
+    /// The entry file has the text of `source`. The places are those in the file that
+    /// `source` comes from.
+    pub(super) fn use_edited_source(&mut self, source: &EditedSource) {
+        self.edited = Some(source.clone());
+    }
+
     pub(super) fn push(&mut self, node: String) -> usize {
         self.nodes.push(node);
         self.nodes.len() - 1
@@ -154,13 +176,23 @@ impl DebugInfo {
         if let Some(known) = self.file_of_path.get(path) {
             return *known;
         }
-        let file = source_text(&self.sources, path).map(|source| {
-            let node = match path == self.entry_file {
+        let is_entry = path == self.entry_file;
+        let edited = self.edited.clone().filter(|_| is_entry);
+        let source = match &edited {
+            Some(edited) => Some(edited.original().to_string()),
+            None => source_text(&self.sources, path),
+        };
+        let file = source.map(|source| {
+            let node = match is_entry {
                 true => 1,
                 false => self.push(file_node(path)),
             };
             let lines = SourceMap::from_source(&source);
-            self.files.push(SourceFile { node, lines });
+            self.files.push(SourceFile {
+                node,
+                lines,
+                edited,
+            });
             self.files.len() - 1
         });
         self.file_of_path.insert(path.to_string(), file);
@@ -168,7 +200,8 @@ impl DebugInfo {
     }
 
     /// The scope of the function `symbol`, which `module` has at `offset` in its
-    /// file. A function whose file is not known has no debug information.
+    /// file. A function whose file is not known, or that a tool added, has no debug
+    /// information.
     pub(super) fn scope(
         &mut self,
         module: Option<&str>,
@@ -179,8 +212,8 @@ impl DebugInfo {
         let path = module.and_then(|module| self.module_files.get(module));
         let path = path.unwrap_or(&self.entry_file).clone();
         let file = self.file(&path)?;
-        let SourceFile { node, lines } = &self.files[file];
-        let (line, _) = lines.line_col(offset);
+        let (line, _) = self.files[file].line_col(offset)?;
+        let node = self.files[file].node;
         let name = escape_llvm_string(&crate::type_names::written(name));
         let symbol = escape_llvm_string(symbol);
         let head = format!(
@@ -213,7 +246,7 @@ impl DebugInfo {
         offset: usize,
     ) -> Option<Place> {
         let file = self.scopes.get(&scope)?.file;
-        let (line, column) = self.files[file].lines.line_col(offset);
+        let (line, column) = self.files[file].line_col(offset)?;
         let block = match self.blocks.is_empty() {
             true => None,
             false => visible

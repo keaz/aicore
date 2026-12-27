@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::allocation_limit::{not_counted, AllocationLimit, Allocations};
 use crate::diagnostics::Diagnostic;
 use crate::driver::diagnostics_pretty;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
@@ -13,6 +14,9 @@ use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOpt
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
 /// A test that failed, with the reason.
 type Failure = (String, CaseEnd);
+
+/// How a test ended, and what it requested when it has a limit.
+type CaseResult = (Result<String, Failure>, Option<Allocations>);
 
 /// The case of a file with attributes that do nothing.
 const ATTRIBUTES_CASE: &str = "<attributes>";
@@ -40,6 +44,8 @@ struct AttributeTestCase {
     function: usize,
     should_panic: bool,
     returns_result: bool,
+    /// The most memory that the test may request.
+    limit: Option<AllocationLimit>,
     /// The statement that runs the test.
     call: String,
     /// The errors to report in place of a run.
@@ -116,13 +122,17 @@ pub fn run_attribute_tests_with_settings(
             files.entry(case.file.clone()).or_default().push(case);
         } else {
             let errors = diagnostics_pretty(&case.attribute_errors);
-            finished.push((case, Err((errors, CaseEnd::NotBuilt))));
+            finished.push((case, (Err((errors, CaseEnd::NotBuilt)), None)));
         }
     }
     let build = |file: &Path, cases: &[AttributeTestCase]| build_programs(file, cases, settings);
     let run = |case: &AttributeTestCase, program: &CaseProgram| {
         let result = run_attribute_case(case, program, seed);
-        result.map_err(|error| (error.to_string(), CaseEnd::of_error(&error)))
+        let result = result.map_err(|error| (error.to_string(), CaseEnd::of_error(&error)));
+        match case.limit {
+            Some(limit) => with_limit(result, limit, &case.file, program),
+            None => (result, None),
+        }
     };
     finished.extend(run_files(files, settings.jobs, build, run)?);
     finished.sort_by(|lhs, rhs| {
@@ -132,7 +142,7 @@ pub fn run_attribute_tests_with_settings(
             .then(lhs.0.name.cmp(&rhs.0.name))
     });
 
-    for (case, result) in finished {
+    for (case, (result, allocations)) in finished {
         let passed = result.is_ok();
         let (details, end) = match result {
             Ok(details) => (details, CaseEnd::Passed),
@@ -161,6 +171,7 @@ pub fn run_attribute_tests_with_settings(
             passed,
             details,
             assertion,
+            allocations,
             end,
         });
     }
@@ -176,6 +187,7 @@ fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase>
         function: 0,
         should_panic: false,
         returns_result: false,
+        limit: None,
         call: String::new(),
         attribute_errors: errors,
     });
@@ -191,6 +203,7 @@ fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase>
             function: index,
             should_panic,
             returns_result: test.returns_result,
+            limit: test.limit,
             call: test.call(""),
             attribute_errors: Vec::new(),
         }),
@@ -199,12 +212,38 @@ fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase>
     errors.into_iter().chain(tests).collect()
 }
 
-/// The program of each case, or why the case cannot run.
+/// The program of each case, or why the case cannot run. The tests with a limit have a
+/// program of their own that counts, so the others keep their speed.
 fn build_programs(
     file: &Path,
     cases: &[AttributeTestCase],
     settings: &RunSettings,
-) -> Vec<Result<CaseProgram, Result<String, Failure>>> {
+) -> Vec<Result<CaseProgram, CaseResult>> {
+    let mut programs: BTreeMap<usize, _> = BTreeMap::new();
+    for count_memory in [false, true] {
+        let settings = RunSettings {
+            count_memory,
+            ..settings.clone()
+        };
+        let group = cases.iter().enumerate();
+        let group = group.filter(|(_, case)| case.limit.is_some() == count_memory);
+        let (numbers, group): (Vec<_>, Vec<_>) = group.unzip();
+        if !group.is_empty() {
+            programs.extend(
+                numbers
+                    .into_iter()
+                    .zip(build_program(file, &group, &settings)),
+            );
+        }
+    }
+    programs.into_values().collect()
+}
+
+fn build_program(
+    file: &Path,
+    cases: &[&AttributeTestCase],
+    settings: &RunSettings,
+) -> Vec<Result<CaseProgram, CaseResult>> {
     let calls = cases.iter().map(|case| Case {
         function: case.function,
         call: case.call.clone(),
@@ -230,10 +269,38 @@ fn build_programs(
                 }
                 BuildError::Other(error) => error,
             };
-            Err((details, CaseEnd::NotBuilt))
+            (Err((details, CaseEnd::NotBuilt)), None)
         })
     });
     programs.collect()
+}
+
+/// The result of a test whose program counted. When the test failed already, that reason
+/// comes first.
+fn with_limit(
+    result: Result<String, Failure>,
+    limit: AllocationLimit,
+    file: &Path,
+    program: &CaseProgram,
+) -> CaseResult {
+    let file = file.to_string_lossy();
+    let counted = Allocations::read(&program.memory_counts(), limit);
+    let result = match (result, &counted) {
+        (Ok(_), Err(reason)) => Err((not_counted(limit, &file, reason), CaseEnd::Failed)),
+        (Ok(details), Ok(counted)) => match counted.problem(limit, &file) {
+            Some(problem) => Err((problem, CaseEnd::Failed)),
+            None => Ok(format!(
+                "{details}, with {} of {} bytes",
+                counted.requested_bytes, counted.limit_bytes
+            )),
+        },
+        (Err((details, end)), Ok(counted)) if counted.is_exceeded() => {
+            let details = format!("{}\n{}", details.trim_end(), counted.exceeded(limit, &file));
+            Err((details, end))
+        }
+        (failed, _) => failed,
+    };
+    (result, counted.ok())
 }
 
 fn run_attribute_case(

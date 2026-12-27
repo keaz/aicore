@@ -89,6 +89,10 @@ same places of the file:
 A failed `assert` that the test calls through a function value
 (`let check = assert; check(false)`) has no position.
 
+## A limit for memory
+
+`#[allocation_limit(80)]` next to `#[test]` makes the test fail when it requests more than 80 bytes of heap memory. The limit says something only about the arguments of this test. [Memory](../reference/memory.md#allocation_limit) has the rules, and `examples/test/allocation_limit.aic` shows them.
+
 ## Tests that check nothing
 
 A test that cannot fail finds no mistake. `aic check` and `aic test` warn about it. The test still passes:
@@ -114,7 +118,7 @@ warning[E4020]: this assertion compares a value with itself, so it always passes
 warning[E4019]: test 'test_empty' checks nothing, so it does not see a wrong result
 ```
 
-- `E4019` is about a function with `#[test]` or `#[property]`. It has no warning when it can fail, or a function that it reaches: with an assertion, `panic`, a clause of a contract, a value of a type with a condition, a call of C code, or `env.exit`.
+- `E4019` is about a function with `#[test]` or `#[property]`. It has no warning when it can fail, or a function that it reaches: with an assertion, `panic`, a clause of a contract, a value of a type with a condition, a call of C code, or `env.exit`. A `#[test]` with `#[allocation_limit(N)]` has none either.
 - An overflow or an index out of range is no check in a `#[test]`: it says that the code stopped, not that a result is right. It is one for `#[should_panic]`, and in a `#[property]` with parameters that calls or calculates something, because there it finds the values for which the code does not work.
 - A clause that says nothing (`E4018`) is no check. See [Clauses that say nothing](../reference/contracts.md#clauses-that-say-nothing).
 - `E4020` is about each assertion outside of `std`, also in a helper function. It is always true when it has only literals, when both sides read the same name or field, or when each value of the types fulfills it (`assert(n >= 0)` for a `UInt8`).

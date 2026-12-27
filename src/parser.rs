@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
+use crate::allocation_limit::{ALLOCATION_LIMIT, WRONG_LIMIT};
 use crate::ast::*;
 use crate::cost::contracts::{CONTRACTS, MISPLACED};
 use crate::derive::{self, DERIVE};
@@ -594,7 +595,7 @@ impl AttributeTarget {
 pub(crate) const ATTRIBUTE_WITHOUT_EFFECT: &str = "E1376";
 
 /// The attributes that `aic test` reads.
-pub(crate) const TEST_ATTRIBUTES: &[&str] = &["test", "should_panic", "property"];
+pub(crate) const TEST_ATTRIBUTES: &[&str] = &["test", "should_panic", "property", ALLOCATION_LIMIT];
 
 /// The names of all attributes that something reads. `#[unstable]` is not here: only `std`
 /// can have it.
@@ -1061,7 +1062,8 @@ impl<'a> Parser<'a> {
         let has = |name: &str| attrs.iter().any(|attr| attr.name == name);
         for attr in attrs {
             let name = attr.name.as_str();
-            if !TEST_ATTRIBUTES.contains(&name) {
+            // `validate_allocation_limit` has the errors of the limit.
+            if !TEST_ATTRIBUTES.contains(&name) || name == ALLOCATION_LIMIT {
                 continue;
             }
             if target != AttributeTarget::Function {
@@ -1102,6 +1104,70 @@ impl<'a> Parser<'a> {
                     "write `#[test]` before the function too",
                 );
             }
+        }
+    }
+
+    /// `#[allocation_limit(N)]` belongs to a `#[test]`, because only a run shows how much
+    /// memory a function requests.
+    fn validate_allocation_limit(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let mut found = attrs.iter().filter(|attr| attr.name == ALLOCATION_LIMIT);
+        let Some(first) = found.next() else {
+            return;
+        };
+        let has = |name: &str| attrs.iter().any(|attr| attr.name == name);
+        let label = self.attribute_target_label(target);
+        let has_bad_argument = self.diagnostics.iter().any(|error| {
+            let mut spans = error.spans.iter();
+            spans.any(|it| first.span.start < it.start && it.end <= first.span.end)
+        });
+        let mut report = |attr: &Attribute, message: String, help: &str| {
+            let error = Diagnostic::error(WRONG_LIMIT, message, self.file, attr.span);
+            self.diagnostics.push(error.with_help(help));
+        };
+        let no_alloc = "a limit is for a `#[test]` only; `#[no_alloc]` before a function or \
+                        method with a body promises that it never requests memory";
+        if target != AttributeTarget::Function {
+            let message = format!("`#[{ALLOCATION_LIMIT}(..)]` is not supported on {label}");
+            report(first, message, no_alloc);
+            return;
+        }
+        if has("property") {
+            let message = format!("`#[{ALLOCATION_LIMIT}(..)]` on a `#[property]`");
+            let help = "write a `#[test]` with the largest value: each case of a property has \
+                        other values, so one number does not fit all of them";
+            report(first, message, help);
+            return;
+        }
+        if !has("test") {
+            let message = format!("`#[{ALLOCATION_LIMIT}(..)]` on a function that is no test");
+            report(first, message, no_alloc);
+            return;
+        }
+        let argument = match first.args.as_slice() {
+            [AttributeArg::Positional(value)] => Some(&value.kind),
+            _ => None,
+        };
+        let help = "write the most bytes that the test may request: `#[allocation_limit(1_000)]`";
+        match argument {
+            Some(AttributeValueKind::Int(0..)) => {}
+            Some(AttributeValueKind::Int(number)) => {
+                let message = format!("the limit of a test cannot be below 0: `{number}`");
+                report(first, message, help);
+            }
+            Some(AttributeValueKind::Ident(name)) => {
+                let message = format!("the limit of a test is a number, not a name: `{name}`");
+                report(first, message, help);
+            }
+            // A number that is too large has an error of its own.
+            _ if has_bad_argument => {}
+            _ => {
+                let message = format!("`#[{ALLOCATION_LIMIT}(..)]` takes one number of bytes");
+                report(first, message, help);
+            }
+        }
+        for again in found {
+            let message = format!("`#[{ALLOCATION_LIMIT}(..)]` is there twice");
+            report(again, message, "remove one of them: a test has one limit");
         }
     }
 
@@ -1421,6 +1487,7 @@ impl<'a> Parser<'a> {
             self.validate_cost_contracts(attrs, target);
         }
         self.validate_test_attributes(attrs, target);
+        self.validate_allocation_limit(attrs, target);
         self.validate_derives(attrs, target);
         self.validate_must_end(attrs, target);
         self.validate_unstable(attrs, target);
@@ -9514,8 +9581,71 @@ async fn show_user(
             assert_eq!(found.code, "E1376", "{src}");
             assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
             let known = "the known attributes are `test`, `should_panic`, `property`, \
-                         `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`";
+                         `allocation_limit`, `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`";
             assert_eq!(found.help, [known], "{src}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_allocation_limit_is_an_error() {
+        let test = |attributes: &str| format!("#[test] {attributes} fn a() {{ }}");
+        let number = "takes one number of bytes";
+        let cases = [
+            (test("#[allocation_limit]"), number),
+            (test("#[allocation_limit()]"), number),
+            (test("#[allocation_limit(5, 6)]"), number),
+            (test("#[allocation_limit(bytes = 5)]"), number),
+            (test("#[allocation_limit(\"5\")]"), number),
+            (test("#[allocation_limit(true)]"), number),
+            (test("#[allocation_limit(-1)]"), "cannot be below 0: `-1`"),
+            (
+                test("#[allocation_limit(LIMIT)]"),
+                "a number, not a name: `LIMIT`",
+            ),
+            (
+                test("#[allocation_limit(5)] #[allocation_limit(5)]"),
+                "is there twice",
+            ),
+            (
+                "#[allocation_limit(5)] fn a() -> () { }".to_string(),
+                "on a function that is no test",
+            ),
+            (
+                "#[property] #[allocation_limit(5)] fn a(n: Int) { }".to_string(),
+                "on a `#[property]`",
+            ),
+            (
+                "#[allocation_limit(5)] async fn a() -> () { }".to_string(),
+                "is not supported on an `async` function",
+            ),
+            (
+                "struct A { n: Int } impl A { #[allocation_limit(5)] fn f(self) -> () { } }"
+                    .to_string(),
+                "is not supported on a method",
+            ),
+            (
+                "#[allocation_limit(5)] struct A { n: Int }".to_string(),
+                "is not supported on a struct",
+            ),
+        ];
+        for (src, message) in cases {
+            let (_, diagnostics) = parse(&src, "test.aic");
+            let [found] = &diagnostics[..] else {
+                panic!("{src}: {diagnostics:#?}");
+            };
+            assert_eq!(found.code, "E1387", "{src}");
+            assert!(found.message.contains(message), "{src}: {}", found.message);
+            let is_for_tests = src.starts_with("#[test]") || src.starts_with("#[property]");
+            let help = found.help.join(" ");
+            assert_eq!(!help.contains("`#[no_alloc]`"), is_for_tests, "{src}");
+        }
+
+        let (_, diagnostics) = parse(&test("#[allocation_limit(9_223_372_036_854_775_808)]"), "");
+        let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
+        assert_eq!(codes, ["E0004"], "{diagnostics:#?}");
+        for number in ["0", "1_000", "0x10", "9_223_372_036_854_775_807"] {
+            let (_, diagnostics) = parse(&test(&format!("#[allocation_limit({number})]")), "");
+            assert!(diagnostics.is_empty(), "{number}: {diagnostics:#?}");
         }
     }
 

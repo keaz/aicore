@@ -77,6 +77,16 @@ stopped too. `examples/test/endless_loop.aic` shows the first case:
 ! cargo run --quiet --bin aic -- test examples/test/endless_loop.aic --timeout 2
 ```
 
+`#[allocation_limit(80)]` next to `#[test]` fails the test when it requests more
+than 80 bytes of heap memory, and names the places with the most bytes. See
+[Memory](../reference/memory.md#allocation_limit). The second example is over its
+limit:
+
+```bash
+cargo run --quiet --bin aic -- test examples/test/allocation_limit.aic
+! cargo run --quiet --bin aic -- test examples/test/allocation_limit_exceeded.aic
+```
+
 The tests of a file are one program, which `aic test` compiles one time. Each test
 is a process of its own: a test that panics, runs too long or calls `exit` does
 not stop the others, and none of them sees a variable that another one has set.
@@ -94,6 +104,8 @@ runs the tests with the code that a release has. The report names the level:
 ```bash
 cargo run --quiet --bin aic -- test examples/test/edge_values.aic --release
 ```
+
+The tests with an `#[allocation_limit(N)]` are a second program, which counts.
 
 ## Property tests
 

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::intervals::{is_same_value, prove_invariant, Env, ProofState, TypeNames};
 use super::values::Value;
 use super::{head_of, module_for_item, says_something, SourceFiles, ROOT_MODULE};
+use crate::allocation_limit::ALLOCATION_LIMIT;
 use crate::ast::{encode_internal_type_alias, BinOp, UnaryOp};
 use crate::const_eval::{eval_expr, ConstLookup, ConstValue};
 use crate::diagnostics::Diagnostic;
@@ -96,7 +97,7 @@ pub(super) fn check(files: SourceFiles, checked: &TypecheckOutput) -> Vec<Diagno
             let Some(kind) = kind_of_test(func) else {
                 continue;
             };
-            if returns_result(func, &module, files) || tries_values(func) {
+            if returns_result(func, &module, files) || tries_values(func) || has_limit(func) {
                 continue;
             }
             if !graph.can_fail(&key(&module, &func.name)) {
@@ -116,6 +117,11 @@ fn kind_of_test(func: &ir::Function) -> Option<&'static str> {
         (false, true) => Some("test"),
         (false, false) => None,
     }
+}
+
+/// Whether the test fails when it requests too much memory.
+fn has_limit(func: &ir::Function) -> bool {
+    func.attrs.iter().any(|attr| attr.name == ALLOCATION_LIMIT)
 }
 
 /// Whether `func` is a property that runs code with its values. An overflow or a wrong

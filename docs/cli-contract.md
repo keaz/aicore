@@ -419,6 +419,18 @@ Assertion contract:
   other test files keep the runner's built-in `assert` / `assert_eq` /
   `assert_ne` helpers. See `docs/std-api/testing.md`.
 
+### Allocations of a test
+
+A test with [`#[allocation_limit(N)]`](reference/memory.md#allocation_limit) has an `allocations` object in `aic test --json`, also when it passed:
+
+```json
+{"limit_bytes": 80, "requested_bytes": 224, "complete": true, "places": [{"file": "squares_test.aic", "line": 7, "column": 15, "function": "squares", "bytes": 224}]}
+```
+
+- `places` has at most three places, those with the most bytes first.
+- `complete` is `false` when other threads still ran at the end of the test. `requested_bytes` has what was counted until then.
+- The object is missing for a test without a limit, and when the test ended without a report: it did not compile, ran too long or crashed.
+
 Workspace note:
 
 - `aic build <workspace-root>` keeps existing workspace artifact behavior.
