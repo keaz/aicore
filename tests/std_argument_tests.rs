@@ -101,6 +101,10 @@ const WRONG_CALLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Functions whose clause is about a private field, so no program can write the wrong value.
+/// `tests/handle_cleanup_tests.rs` breaks the one of `tl_get` with a `thread_local` that failed.
+const WRONG_PRIVATE_VALUES: [&str; 1] = ["tl_get"];
+
 const IMPORTS: &str = "import std.concurrent;
 import std.io;
 import std.iterator;
@@ -201,7 +205,7 @@ fn a_wrong_argument_that_only_the_run_knows_breaks_the_clause() {
     assert_eq!(output.lines().collect::<Vec<_>>(), want.collect::<Vec<_>>());
 }
 
-/// A new clause in `std` needs a call in `WRONG_CALLS`.
+/// A new clause in `std` needs a call in `WRONG_CALLS`, or a test of its own.
 #[test]
 fn each_function_of_std_with_a_clause_has_a_wrong_call() {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
@@ -223,7 +227,11 @@ fn each_function_of_std_with_a_clause_has_a_wrong_call() {
             with_clause.extend(checked.map(|it| format!("{owner}{}", it.name)));
         }
     }
-    let tried: BTreeSet<_> = WRONG_CALLS.iter().map(|it| it.0.to_string()).collect();
+    let tried = WRONG_CALLS
+        .iter()
+        .map(|it| it.0)
+        .chain(WRONG_PRIVATE_VALUES);
+    let tried: BTreeSet<_> = tried.map(str::to_string).collect();
     assert_eq!(with_clause, tried);
 }
 
