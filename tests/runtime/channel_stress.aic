@@ -1,0 +1,164 @@
+// Many senders and receivers of one channel. For each line of the form `...: true 0`, all
+// values came once and each of them ended once. `e8_concurrency_stress_tests.rs` runs it.
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.time;
+import std.vec;
+
+// Each `Token` counts its own end. `Wide` does not fit into the place of a value in a table.
+struct Token { id: Int, text: String, ended: AtomicInt }
+struct Wide { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, token: Token }
+struct Run { made: Int, sent: Int, got: Int, sum: Int }
+
+trait Drop[T] { fn drop(self: T) -> () effects { concurrency } capabilities { concurrency }; }
+impl Drop[Token] {
+    fn drop(self: Token) -> () effects { concurrency } capabilities { concurrency } { let _ = atomic_add(self.ended, 1); }
+}
+trait Message[T] { fn make(id: Int, ended: AtomicInt) -> T; fn number(self: T) -> Int; }
+impl Message[Token] {
+    fn make(id: Int, ended: AtomicInt) -> Token { Token { id: id, text: f"token {id}", ended: ended } }
+    fn number(self: Token) -> Int { self.id }
+}
+impl Message[Wide] {
+    fn make(id: Int, ended: AtomicInt) -> Wide {
+        let token = Token { id: id, text: f"wide {id}", ended: ended };
+        Wide { a: id, b: id, c: id, d: id, e: id, f: id, g: id, token: token }
+    }
+    fn number(self: Wide) -> Int { if self.a == self.g { self.token.id } else { -1000000 } }
+}
+
+/// `how`: 0 waits, 1 tries again when the channel is full, and loses the value each time.
+fn sends[T: Message + Send](tx: Sender[T], first: Int, count: Int, how: Int, ended: AtomicInt) -> Run effects { concurrency } capabilities { concurrency } {
+    let mut run = Run { made: 0, sent: 0, got: 0, sum: 0 };
+    for id in first..first + count {
+        let mut is_open = true;
+        while is_open {
+            run.made += 1;
+            let value = T::make(id, ended);
+            match if how == 0 { send(tx, value) } else { try_send(tx, value) } {
+                Ok(_) => { run.sent += 1; run.sum += id; is_open = false; },
+                Err(Full) => (),
+                Err(_) => { return run; },
+            };
+        };
+    };
+    run
+}
+/// `last` is the number of values after which this receiver goes away. 0 waits for the end.
+fn receives[T: Message + Send](rx: Receiver[T], how: Int, last: Int) -> Run effects { concurrency } capabilities { concurrency } {
+    let mut run = Run { made: 0, sent: 0, got: 0, sum: 0 };
+    loop {
+        match if how == 0 { recv(rx) } else if how == 1 { recv_timeout(rx, 1) } else { try_recv(rx) } {
+            Ok(value) => { run.got += 1; run.sum += value.number(); },
+            Err(Closed) => { return run; },
+            Err(_) => (),
+        };
+        if run.got == last && last > 0 { return run; } else { () };
+    };
+    run
+}
+fn all(runs: Vec[Task[Run]]) -> Run effects { concurrency } capabilities { concurrency } {
+    let mut sum = Run { made: 0, sent: 0, got: 0, sum: 0 };
+    for task in runs {
+        match join(task) {
+            Ok(run) => { sum.made += run.made; sum.sent += run.sent; sum.got += run.got; sum.sum += run.sum; },
+            Err(_) => { sum.sum = -1; },
+        };
+    };
+    sum
+}
+
+/// Several senders and receivers. Each value comes once, and each one ends once.
+fn many[T: Message + Send](name: String, kind: Option[T], ends: Int, capacity: Int, how: Int, last: Int) -> () effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let _ = kind;
+    let Ok(ended) = try_atomic_int(0) else { panic("no counter") };
+    let count = 300;
+    let mut senders: Vec[Task[Run]] = [];
+    let mut receivers: Vec[Task[Run]] = [];
+    {
+        let Ok((tx, rx)) = try_buffered_channel::[T](capacity) else { panic("no channel") };
+        for i in 0..ends {
+            let Ok(a) = try_spawn(|| -> Run { sends(tx, i * count, count, how % 2, ended) }) else { panic("no task") };
+            let Ok(b) = try_spawn(|| -> Run { receives(rx, how, last) }) else { panic("no task") };
+            senders = senders.push(a);
+            receivers = receivers.push(b);
+        };
+    };
+    let sent = all(senders);
+    let got = all(receivers);
+    let is_right = if last == 0 { sent.sent == ends * count && got.got == sent.sent && got.sum == sent.sum } else { got.got == ends * last && sent.sent >= got.got };
+    println_str(f"{name} {ends} {capacity} {how} {last}: {is_right} {atomic_load(ended) - sent.made}");
+}
+/// The channel closes while senders wait for room and receivers for a value.
+fn closes(capacity: Int, is_sender: Bool) -> () effects { concurrency, io, panic, time } capabilities { concurrency, io, time } {
+    let Ok(ended) = try_atomic_int(0) else { panic("no counter") };
+    let Ok(seen) = try_atomic_int(0) else { panic("no counter") };
+    let mut tasks: Vec[Task[Run]] = [];
+    let Ok((tx, rx)) = try_buffered_channel::[Token](capacity) else { panic("no channel") };
+    for i in 0..3 {
+        let Ok(task) = try_spawn(|| -> Run {
+            let _ = atomic_add(seen, 1);
+            if is_sender { sends(tx, i * 100, 100, 0, ended) } else { receives(rx, 0, 0) }
+        }) else { panic("no task") };
+        tasks = tasks.push(task);
+    };
+    while atomic_load(seen) < 3 { sleep_ms(1); };
+    sleep_ms(5);
+    let _ = close_sender(tx);
+    let run = all(tasks);
+    let mut left = 0;
+    while let Ok(_) = recv(rx) { left += 1; };
+    println_str(f"close {capacity} {is_sender}: {run.sent - left} {run.got} {atomic_load(ended) - run.made}");
+}
+/// A task that panics with a value, and one that is cancelled while it waits.
+fn stops(ended: AtomicInt) -> () effects { concurrency, io, panic, time } capabilities { concurrency, io, time } {
+    let Ok((tx, rx)) = try_buffered_channel::[Token](4) else { panic("no channel") };
+    for id in 0..4 { let _ = send(tx, Token::make(id, ended)); };
+    let Ok(broken) = try_spawn(|| -> Int {
+        let Ok(token) = recv(rx) else { return 0; };
+        panic(f"stop at {token.id}")
+    }) else { panic("no task") };
+    let is_error = join(broken).is_err();
+    println_str(f"panic {is_error} {atomic_load(ended)}");
+    let result = panic.catch(|| -> Int {
+        let token = Token::make(9, ended);
+        let _ = send(tx, token);
+        let Ok(next) = recv(rx) else { return 0; };
+        panic(f"stop with {next.id}")
+    });
+    println_str(f"caught {result.is_err()} {atomic_load(ended)}");
+    let Ok((wait_tx, wait_rx)) = try_buffered_channel::[Token](1) else { panic("no channel") };
+    let Ok(seen) = try_atomic_int(0) else { panic("no counter") };
+    let Ok(waits) = try_spawn(|| -> Int {
+        let mine = Token::make(10, ended);
+        let _ = atomic_add(seen, 1);
+        match recv_timeout(wait_rx, 50) { Ok(token) => token.id + mine.id, Err(_) => mine.id }
+    }) else { panic("no task") };
+    while atomic_load(seen) == 0 { sleep_ms(1); };
+    let is_cancelled = cancel_value_task(waits).unwrap_or(false);
+    let _ = send(wait_tx, Token::make(11, ended));
+    println_str(f"cancelled {is_cancelled} {join(waits).is_err()}");
+}
+fn main() -> Int effects { concurrency, io, panic, time } capabilities { concurrency, io, time } {
+    let token: Option[Token] = None;
+    let wide: Option[Wide] = None;
+    for capacity in [1, 2, 64] {
+        for ends in [1, 4] {
+            for how in 0..3 {
+                many("token", token, ends, capacity, how, 0);
+                many("wide", wide, ends, capacity, how, 0);
+            };
+            many("token", token, ends, capacity, 0, 7);
+            many("wide", wide, ends, capacity, 0, 7);
+        };
+    };
+    for capacity in [1, 8] { closes(capacity, true); closes(capacity, false); };
+    let Ok(ended) = try_atomic_int(0) else { return 1; };
+    stops(ended);
+    // A cancelled task ends its values on its own way out.
+    let mut turns = 0;
+    while atomic_load(ended) < 7 && turns < 5000 { sleep_ms(1); turns += 1; };
+    println_str(f"ended {atomic_load(ended)}");
+    0
+}

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Instant;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -301,4 +301,63 @@ fn concurrency_stress_suite_is_replayable_and_within_budget() {
             failure_count, replay
         );
     }
+}
+
+#[test]
+fn each_value_of_a_channel_comes_once_and_ends_once() {
+    // Several senders and receivers with small and large values: they wait, try again or give
+    // up after a time. The channel closes while they wait, receivers go away early, and tasks
+    // panic or are cancelled with a value in their hands.
+    let source = repo_root().join("tests/runtime/channel_stress.aic");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = dir.path().join("stress");
+    for options in [&["--release"][..], &[]] {
+        let built = Command::new(support::aic())
+            .arg("build")
+            .args(options)
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .expect("run aic build");
+        assert!(built.status.success(), "{built:?}");
+        for _ in 0..5 {
+            let output = run_for(&binary, Duration::from_secs(60));
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{options:?}: {output:?}");
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 56, "{text}");
+            for line in &lines[..48] {
+                assert!(line.ends_with(": true 0"), "{options:?}: {line}");
+            }
+            let rest = "close 1 true: 0 0 0
+close 1 false: 0 0 0
+close 8 true: 0 0 0
+close 8 false: 0 0 0
+panic true 1
+caught true 2
+cancelled true true
+ended 7";
+            assert_eq!(lines[48..].join("\n"), rest, "{options:?}");
+        }
+    }
+}
+
+/// A wake-up that is lost would let the program wait forever, so it has a limit.
+fn run_for(binary: &Path, limit: Duration) -> std::process::Output {
+    let mut child = Command::new(binary)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run the program");
+    let started = Instant::now();
+    while child.try_wait().expect("wait for the program").is_none() {
+        if started.elapsed() > limit {
+            child.kill().expect("stop the program");
+            child.wait().expect("wait for the program");
+            panic!("the program does not end");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.wait_with_output().expect("read the output")
 }

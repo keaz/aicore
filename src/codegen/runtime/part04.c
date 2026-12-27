@@ -137,7 +137,7 @@ static int aic_rt_conc_payload_remove(int64_t payload_id, AicConcValue* out) {
         return 0;
     }
     *out = slot->value;
-    aic_rt_slot_close_locked(&aic_rt_conc_payloads, slot, handle);
+    aic_rt_slot_close_locked(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares, slot, handle);
     return 1;
 }
 
@@ -311,7 +311,7 @@ int64_t aic_rt_conc_arc_release(int64_t handle) {
         return 0;
     }
     AicConcValue value = slot->value;
-    aic_rt_slot_close_locked(&aic_rt_conc_arcs, slot, aic_rt_handle_of_id(handle));
+    aic_rt_slot_close_locked(&aic_rt_conc_arcs, NULL, slot, aic_rt_handle_of_id(handle));
     /* The value may hold other handles, so no lock is held here. */
     aic_rt_conc_value_release(&value);
     return 0;

@@ -4202,7 +4202,7 @@ typedef struct {
  * left it. Its mutex and its conditions are made once and stay with the slot.
  */
 typedef struct {
-    AicSlotHeader header;
+    _Alignas(AIC_RT_CACHE_LINE) AicSlotHeader header;
     int ready;
     int closed;
     _Atomic int64_t senders;
@@ -4223,7 +4223,7 @@ typedef struct {
  * guard. A guard from a `drop` method that runs because of the panic
  * (`is_from_cleanup`) sets no mark. */
 typedef struct {
-    AicOwnedSlot owned_slot;
+    _Alignas(AIC_RT_CACHE_LINE) AicOwnedSlot owned_slot;
     int ready;
     int closed;
     int counted;
@@ -4301,6 +4301,7 @@ static AicSlotTable aic_rt_conc_mutexes = AIC_RT_SLOT_TABLE_INIT(AicConcLockSlot
 static AicSlotTable aic_rt_conc_rwlocks = AIC_RT_SLOT_TABLE_INIT(AicConcLockSlot);
 static AicSlotTable aic_rt_conc_scopes = AIC_RT_ID_TABLE_INIT(AicConcScopeSlot);
 static AicSlotTable aic_rt_conc_payloads = AIC_RT_ID_TABLE_INIT(AicConcPayloadSlot);
+static _Thread_local AicSlotSpares aic_rt_conc_payload_spares;
 static AicSlotTable aic_rt_conc_arcs = AIC_RT_ID_TABLE_INIT(AicConcArcSlot);
 static AicSlotTable aic_rt_conc_atomic_ints = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicIntSlot);
 static AicSlotTable aic_rt_conc_atomic_bools = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicBoolSlot);
@@ -4615,6 +4616,12 @@ static void aic_rt_conc_tl_leave(AicConcThreadLocalSlot** slot) {
     AicConcThreadLocalSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_tl_leave) = \
         (AicConcThreadLocalSlot*)aic_rt_slot_enter(&aic_rt_conc_tls, handle)
 
+/* Every thread that runs AICore code calls this at its end. */
+static void aic_rt_conc_slots_thread_ends(void) {
+    aic_rt_slots_thread_ends();
+    aic_rt_slot_give_back(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);
+}
+
 /* Releases the values of the thread that ends. A `drop` method can use a
  * thread-local again, so this takes a few rounds, as many as POSIX gives to the
  * destructors of a thread. A panic in a `drop` method ends only that method: the
@@ -4639,7 +4646,7 @@ static void aic_rt_conc_tl_thread_ends(void* raw) {
     (void)pthread_setspecific(aic_rt_conc_tl_key, NULL);
     free(locals->values);
     free(locals);
-    aic_rt_slots_thread_ends();
+    aic_rt_conc_slots_thread_ends();
 }
 
 static void aic_rt_conc_tl_key_init(void) {
@@ -4659,7 +4666,7 @@ static AicConcThreadLocals* aic_rt_conc_tl_values(void) {
 /* Releases what the runtime keeps for this thread. */
 static void aic_rt_conc_thread_values_end(void) {
     aic_rt_conc_tl_thread_ends(aic_rt_conc_tl_values());
-    aic_rt_slots_thread_ends();
+    aic_rt_conc_slots_thread_ends();
 }
 
 static int64_t aic_rt_conc_tl_index(int64_t handle) {
@@ -4775,7 +4782,8 @@ static int64_t aic_rt_conc_value_move(AicConcValue* value, void* out, int64_t si
 /* Puts `value` into a slot of the table, or releases it when that is full. */
 static int64_t aic_rt_conc_payload_put(AicConcValue* value, int64_t* out_payload_id) {
     AicConcPayloadSlot* slot =
-        (AicConcPayloadSlot*)aic_rt_slot_take(&aic_rt_conc_payloads, AIC_RT_SLOT_MAX);
+        (AicConcPayloadSlot*)
+            aic_rt_slot_take_spare(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);
     if (slot == NULL) {
         aic_rt_conc_value_release(value);
         return 7;

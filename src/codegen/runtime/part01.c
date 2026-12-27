@@ -1493,11 +1493,11 @@ static void aic_rt_unwind(void) {
  *     it, so no thread loses an object that it works with.
  *
  * A slot that is not open has no users and belongs to one thread: the one that
- * took it, keeps it, or was the last to leave it. Only this thread changes its
- * `state`, so it can do that with a load and a store. Any other thread can still
- * hold an old handle of the slot. It must not write to `state`, not even for a
- * moment: it changes `state` only with a compare-exchange from a value that is
- * open for its handle.
+ * took it, has it as a spare slot, or was the last to leave it. Only this thread
+ * changes its `state`, so it can do that with a load and a store. Any other thread
+ * can still hold an old handle of the slot. It must not write to `state`, not even
+ * for a moment: it changes `state` only with a compare-exchange from a value that
+ * is open for its handle.
  */
 #define AIC_RT_SLOT_LIVE UINT64_C(0x80000000)
 #define AIC_RT_SLOT_USERS UINT64_C(0x7fffffff)
@@ -1505,12 +1505,17 @@ static void aic_rt_unwind(void) {
 #define AIC_RT_SLOT_BLOCKS 26
 #define AIC_RT_SLOT_MAX INT64_C(0x7fffffff)
 
+/* Two threads that write to the same line of the cache wait for each other. This is
+ * the line of an Apple processor, and two lines of others, which they often load
+ * together. */
+#define AIC_RT_CACHE_LINE 128
+
 /* The first member of every slot. */
 typedef struct {
     _Atomic uint64_t state;
-    _Atomic uint32_t next_free; /* index + 1 of the next free slot, or 0 */
+    _Atomic uint32_t next_free; /* index + 1 of the next one in the free list, or 0 */
+    uint32_t next_spare;        /* the same for the next slot of a group, see AicSlotSpares */
     uint32_t index;             /* written once, before the slot is first used */
-    int kept;                   /* a thread keeps the slot, see aic_rt_slot_take_kept */
 } AicSlotHeader;
 
 typedef struct {
@@ -1519,7 +1524,7 @@ typedef struct {
     /* The lower half is index + 1 of the first free slot, or 0. The upper half
      * counts the changes, so that a compare-exchange with an old value fails. */
     _Atomic uint64_t free_head;
-    _Atomic int64_t len; /* slots that were used at least once */
+    _Atomic int64_t len; /* slots that were handed out at least once */
     _Atomic(unsigned char*) blocks[AIC_RT_SLOT_BLOCKS];
 } AicSlotTable;
 
@@ -1581,7 +1586,10 @@ static void aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
         return;
     }
     size_t slots = (size_t)1 << (block + AIC_RT_SLOT_FIRST_BLOCK_BITS);
-    unsigned char* fresh = (unsigned char*)aic_rt_sys_calloc(slots, table->slot_size);
+    /* The slots of locks and channels start at a line of the cache. */
+    unsigned char* start =
+        (unsigned char*)aic_rt_sys_calloc(1, slots * table->slot_size + AIC_RT_CACHE_LINE);
+    unsigned char* fresh = start + (-(uintptr_t)start & (AIC_RT_CACHE_LINE - 1));
     unsigned char* expected = NULL;
     if (!atomic_compare_exchange_strong_explicit(
             &table->blocks[block],
@@ -1591,8 +1599,32 @@ static void aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
             memory_order_acquire
         )) {
         /* Another thread added the block first. */
-        aic_rt_sys_free(fresh);
+        aic_rt_sys_free(start);
     }
+}
+
+/* Takes the first slot of the free list, with its group when the table has spare
+ * slots. NULL when the list is empty. */
+static AicSlotHeader* aic_rt_slot_pop(AicSlotTable* table) {
+    uint64_t head = atomic_load_explicit(&table->free_head, memory_order_acquire);
+    while ((head & UINT64_C(0xffffffff)) != 0) {
+        AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(
+            table,
+            (int64_t)(head & UINT64_C(0xffffffff)) - 1
+        );
+        uint64_t next = atomic_load_explicit(&slot->next_free, memory_order_relaxed);
+        uint64_t replacement = (((head >> 32) + 1) << 32) | next;
+        if (atomic_compare_exchange_weak_explicit(
+                &table->free_head,
+                &head,
+                replacement,
+                memory_order_acq_rel,
+                memory_order_acquire
+            )) {
+            return slot;
+        }
+    }
+    return NULL;
 }
 
 /* Takes a slot that no other thread can reach, or returns NULL when `limit`
@@ -1600,23 +1632,9 @@ static void aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
  * `aic_rt_slot_open`. */
 static void* aic_rt_slot_take(AicSlotTable* table, int64_t limit) {
     for (;;) {
-        uint64_t head = atomic_load_explicit(&table->free_head, memory_order_acquire);
-        while ((head & UINT64_C(0xffffffff)) != 0) {
-            AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(
-                table,
-                (int64_t)(head & UINT64_C(0xffffffff)) - 1
-            );
-            uint64_t next = atomic_load_explicit(&slot->next_free, memory_order_relaxed);
-            uint64_t replacement = (((head >> 32) + 1) << 32) | next;
-            if (atomic_compare_exchange_weak_explicit(
-                    &table->free_head,
-                    &head,
-                    replacement,
-                    memory_order_acq_rel,
-                    memory_order_acquire
-                )) {
-                return slot;
-            }
+        AicSlotHeader* slot = aic_rt_slot_pop(table);
+        if (slot != NULL) {
+            return slot;
         }
         int64_t len = atomic_load_explicit(&table->len, memory_order_acquire);
         if (len >= limit) {
@@ -1630,7 +1648,7 @@ static void* aic_rt_slot_take(AicSlotTable* table, int64_t limit) {
                 memory_order_acq_rel,
                 memory_order_acquire
             )) {
-            AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(table, len);
+            slot = (AicSlotHeader*)aic_rt_slot_at(table, len);
             slot->index = (uint32_t)len;
             return slot;
         }
@@ -1654,10 +1672,11 @@ static void aic_rt_slot_retire(AicSlotTable* table, void* slot) {
     atomic_store_explicit(&header->state, use << 32, memory_order_release);
 }
 
-/* Adds a slot that is not in use to the free list. */
+/* Adds a slot that is not in use to the free list, with its group when the table has
+ * spare slots. */
 static void aic_rt_slot_push(AicSlotTable* table, void* slot) {
     AicSlotHeader* header = (AicSlotHeader*)slot;
-    uint64_t head = atomic_load_explicit(&table->free_head, memory_order_relaxed);
+    uint64_t head = atomic_load_explicit(&table->free_head, memory_order_acquire);
     uint64_t replacement = 0;
     do {
         atomic_store_explicit(
@@ -1665,14 +1684,114 @@ static void aic_rt_slot_push(AicSlotTable* table, void* slot) {
             (uint32_t)(head & UINT64_C(0xffffffff)),
             memory_order_relaxed
         );
-        replacement = (((head >> 32) + 1) << 32) | ((uint64_t)header->index + 1);
+        replacement = (((head >> 32) + 1) << 32) | (header->index + 1);
     } while (!atomic_compare_exchange_weak_explicit(
         &table->free_head,
         &head,
         replacement,
         memory_order_acq_rel,
-        memory_order_relaxed
+        memory_order_acquire
     ));
+}
+
+/*
+ * Free slots that one thread has for itself.
+ *
+ * Every thread of the program changes `free_head`, so threads that share no
+ * object would still wait for each other at each map and each message. With spare
+ * slots, a thread goes to the table only once for AIC_RT_SLOT_GROUP objects
+ * that it opens or closes, also when it only opens them and another thread closes
+ * them. The free list of such a table holds whole groups, and `next_spare` leads
+ * through the slots of a group. So one step moves a group, and nothing has to walk
+ * through slots that another thread used last. A thread has up to two groups: with
+ * one, an object more or less at its end would move a group each time.
+ *
+ * Only a table without a limit can have spare slots, because they count as used for
+ * the other threads.
+ */
+#define AIC_RT_SLOT_GROUP 16
+
+typedef struct {
+    uint32_t first; /* index + 1 of the first slot of the group in use, or 0 */
+    uint32_t count; /* at least the number of its slots */
+    uint32_t full;  /* the same as `first` for the second group */
+} AicSlotSpares;
+
+/* Adds a group of new slots to the table. Such a table grows only here, so a group
+ * never lies in two blocks. The slots of a group lie next to each other: two threads
+ * that used neighbors would wait for the same cache line. Returns index + 1 of the
+ * first one, or 0 when the table is full. */
+static uint32_t aic_rt_slot_new_group(AicSlotTable* table) {
+    int64_t len = atomic_load_explicit(&table->len, memory_order_acquire);
+    do {
+        if (len > AIC_RT_SLOT_MAX - AIC_RT_SLOT_GROUP) {
+            return 0;
+        }
+        aic_rt_slot_reserve_block(table, len);
+    } while (!atomic_compare_exchange_weak_explicit(
+        &table->len,
+        &len,
+        len + AIC_RT_SLOT_GROUP,
+        memory_order_acq_rel,
+        memory_order_acquire
+    ));
+    for (uint32_t i = 0; i < AIC_RT_SLOT_GROUP; ++i) {
+        AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(table, len + i);
+        slot->index = (uint32_t)len + i;
+        slot->next_spare = i + 1 == AIC_RT_SLOT_GROUP ? 0 : slot->index + 2;
+    }
+    return (uint32_t)len + 1;
+}
+
+/* Gets a group for `spares`, whose first one is empty. Returns 0 when the table is
+ * full. */
+static AIC_RT_NOINLINE int aic_rt_slot_next_group(AicSlotTable* table, AicSlotSpares* spares) {
+    uint32_t first = spares->full;
+    if (first == 0) {
+        AicSlotHeader* slot = aic_rt_slot_pop(table);
+        first = slot != NULL ? slot->index + 1 : aic_rt_slot_new_group(table);
+    }
+    *spares = (AicSlotSpares){first, AIC_RT_SLOT_GROUP, 0};
+    return first != 0;
+}
+
+/* The same as `aic_rt_slot_take`, for a table with spare slots. */
+static void* aic_rt_slot_take_spare(AicSlotTable* table, AicSlotSpares* spares) {
+    if (spares->first == 0 && !aic_rt_slot_next_group(table, spares)) {
+        return NULL;
+    }
+    AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(table, (int64_t)spares->first - 1);
+    spares->first = slot->next_spare;
+    spares->count -= 1;
+    return slot;
+}
+
+/* Starts a new group for closed slots. */
+static AIC_RT_NOINLINE void aic_rt_slot_end_group(AicSlotTable* table, AicSlotSpares* spares) {
+    if (spares->full != 0) {
+        aic_rt_slot_push(table, aic_rt_slot_at(table, (int64_t)spares->full - 1));
+    }
+    *spares = (AicSlotSpares){0, 0, spares->first};
+}
+
+/* The same as `aic_rt_slot_push`, for a table with spare slots. */
+static void aic_rt_slot_push_spare(
+    AicSlotTable* table,
+    AicSlotSpares* spares,
+    AicSlotHeader* slot
+) {
+    if (spares->count == AIC_RT_SLOT_GROUP) {
+        aic_rt_slot_end_group(table, spares);
+    }
+    slot->next_spare = spares->first;
+    spares->first = slot->index + 1;
+    spares->count += 1;
+}
+
+/* Moves all spare slots of a thread that ends to the free list. */
+static void aic_rt_slot_give_back(AicSlotTable* table, AicSlotSpares* spares) {
+    aic_rt_slot_end_group(table, spares);
+    aic_rt_slot_end_group(table, spares);
 }
 
 /* Returns a slot that no thread can reach any more: one that was taken and not
@@ -1796,26 +1915,6 @@ static void aic_rt_slot_wait_alone(void* slot) {
     }
 }
 
-/* Takes the lock of a slot, whether it is open or not. Only for the thread that
- * keeps the slot: no other thread may lock a slot that is not open. */
-static void aic_rt_slot_lock_any(AicSlotHeader* slot) {
-    unsigned attempt = 0;
-    for (;;) {
-        uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
-        if ((state & AIC_RT_SLOT_USERS) == 0 &&
-            atomic_compare_exchange_weak_explicit(
-                &slot->state,
-                &state,
-                state + 1,
-                memory_order_acquire,
-                memory_order_relaxed
-            )) {
-            return;
-        }
-        aic_rt_slot_lock_wait(attempt++);
-    }
-}
-
 /* The part of `aic_rt_slot_lock` for a slot that another thread has locked, or
  * that is not open for this handle. Another thread can open the slot at this
  * moment, so a slot that is not open for this handle is left as it is. */
@@ -1862,52 +1961,22 @@ static AIC_RT_INLINE void* aic_rt_slot_lock(AicSlotTable* table, int64_t handle)
     return aic_rt_slot_lock_slow(slot, handle);
 }
 
-/* Each thread keeps the first slot that it takes from the table of maps and from
- * the table of buffers, so a loop that opens and closes one object does not
- * touch the free list. `kept` points to that slot. It is free when it is not
- * open: another thread that closes the object leaves the slot to its keeper. */
-static void* aic_rt_slot_take_kept(AicSlotTable* table, void** kept) {
-    AicSlotHeader* slot = (AicSlotHeader*)*kept;
-    if (slot != NULL) {
-        uint64_t state = atomic_load_explicit(&slot->state, memory_order_acquire);
-        if ((state & AIC_RT_SLOT_LIVE) == 0) {
-            return slot;
-        }
-        return aic_rt_slot_take(table, AIC_RT_SLOT_MAX);
-    }
-    slot = (AicSlotHeader*)aic_rt_slot_take(table, AIC_RT_SLOT_MAX);
-    if (slot != NULL) {
-        slot->kept = 1;
-        *kept = slot;
-    }
-    return slot;
-}
-
 /* Closes the object of a slot that this thread has locked, and unlocks it. The
- * contents are released already. */
-static void aic_rt_slot_close_locked(AicSlotTable* table, void* slot, int64_t handle) {
+ * contents are released already. `spares` is NULL for a table that every thread
+ * uses directly. */
+static void aic_rt_slot_close_locked(
+    AicSlotTable* table,
+    AicSlotSpares* spares,
+    void* slot,
+    int64_t handle
+) {
     AicSlotHeader* header = (AicSlotHeader*)slot;
-    int kept = header->kept;
     uint64_t use = (((uint64_t)handle >> 32) + 1) & table->use_mask;
     atomic_store_explicit(&header->state, use << 32, memory_order_release);
-    if (!kept) {
+    if (spares == NULL) {
         aic_rt_slot_push(table, slot);
-    }
-}
-
-/* The thread ends and gives up the slot that it keeps. */
-static void aic_rt_slot_give_up(AicSlotTable* table, void** kept) {
-    AicSlotHeader* slot = (AicSlotHeader*)*kept;
-    if (slot == NULL) {
-        return;
-    }
-    *kept = NULL;
-    aic_rt_slot_lock_any(slot);
-    slot->kept = 0;
-    uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
-    atomic_store_explicit(&slot->state, state - 1, memory_order_release);
-    if ((state & AIC_RT_SLOT_LIVE) == 0) {
-        aic_rt_slot_push(table, slot);
+    } else {
+        aic_rt_slot_push_spare(table, spares, header);
     }
 }
 
@@ -2040,13 +2109,13 @@ typedef struct {
 
 static AicSlotTable aic_rt_maps = AIC_RT_SLOT_TABLE_INIT(AicMapSlot);
 static AicSlotTable aic_rt_buffers = AIC_RT_SLOT_TABLE_INIT(AicBufferSlot);
-static _Thread_local void* aic_rt_map_kept = NULL;
-static _Thread_local void* aic_rt_buffer_kept = NULL;
+static _Thread_local AicSlotSpares aic_rt_map_spares;
+static _Thread_local AicSlotSpares aic_rt_buffer_spares;
 
-/* Every thread that runs AICore code calls this at its end. */
+/* A part of `aic_rt_conc_slots_thread_ends`. */
 static void aic_rt_slots_thread_ends(void) {
-    aic_rt_slot_give_up(&aic_rt_maps, &aic_rt_map_kept);
-    aic_rt_slot_give_up(&aic_rt_buffers, &aic_rt_buffer_kept);
+    aic_rt_slot_give_back(&aic_rt_maps, &aic_rt_map_spares);
+    aic_rt_slot_give_back(&aic_rt_buffers, &aic_rt_buffer_spares);
 }
 
 static int aic_rt_argc = 0;

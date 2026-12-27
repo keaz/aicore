@@ -3979,6 +3979,141 @@ int main(void) {
 }
 
 #[test]
+fn threads_that_share_no_object_do_not_meet_at_the_free_slots() {
+    // Each change of the free list of a table counts in `free_head`. All threads of a
+    // program change this one word, so a change for each map or each message makes a
+    // program with more threads slower instead of faster.
+    const HARNESS: &str = r#"#include "runtime.c"
+enum { VALUES = 200000, THREADS = 200, IN_FLIGHT = 1000 };
+
+static void check(int ok, const char* what, int64_t number) {
+    if (!ok) {
+        printf("%s: %lld\n", what, (long long)number);
+        fflush(stdout);
+        _exit(1);
+    }
+}
+
+static int64_t changes(AicSlotTable* table) {
+    return (int64_t)(atomic_load(&table->free_head) >> 32);
+}
+
+static int64_t queue[IN_FLIGHT];
+static _Atomic int64_t sent;
+static _Atomic int64_t received;
+
+static int64_t store(int64_t value) {
+    int64_t id = 0;
+    check(aic_rt_conc_payload_store_value(&value, 8, NULL, &id) == 0, "not stored", value);
+    return id;
+}
+
+static void take(int64_t id, int64_t expected) {
+    int64_t value = -1;
+    check(aic_rt_conc_payload_take_value(id, &value, 8) == 0, "gone", expected);
+    check(value == expected, "another value", value);
+    check(aic_rt_conc_payload_take_value(id, &value, 8) != 0, "taken twice", expected);
+}
+
+static void* sends(void* unused) {
+    for (int64_t i = 0; i < VALUES; ++i) {
+        while (i - atomic_load(&received) >= IN_FLIGHT) {
+            sched_yield();
+        }
+        queue[i % IN_FLIGHT] = store(i);
+        atomic_store(&sent, i + 1);
+    }
+    aic_rt_conc_thread_values_end();
+    return unused;
+}
+
+static void* receives(void* unused) {
+    for (int64_t i = 0; i < VALUES; ++i) {
+        while (atomic_load(&sent) <= i) {
+            sched_yield();
+        }
+        take(queue[i % IN_FLIGHT], i);
+        atomic_store(&received, i + 1);
+    }
+    aic_rt_conc_thread_values_end();
+    return unused;
+}
+
+/* Has more maps open at a time than a thread has spare slots. */
+static void* makes_maps(void* unused) {
+    int64_t maps[100];
+    for (int round = 0; round < 10; ++round) {
+        for (int i = 0; i < 100; ++i) {
+            check(aic_rt_map_new(&aic_rt_map_strings, &maps[i]) == 0, "no map", i);
+        }
+        for (int i = 0; i < 100; ++i) {
+            check(aic_rt_map_close(maps[i]) == 0, "not closed", i);
+        }
+    }
+    aic_rt_conc_thread_values_end();
+    return unused;
+}
+
+int main(void) {
+    /* One thread with its own objects. The first of them fills the spare slots. */
+    take(store(0), 0);
+    int64_t before = changes(&aic_rt_conc_payloads);
+    for (int64_t i = 0; i < VALUES; ++i) {
+        int64_t id = store(i);
+        int64_t second = store(-i);
+        take(id, i);
+        take(second, -i);
+    }
+    check(changes(&aic_rt_conc_payloads) == before, "changes for one thread", before);
+
+    /* One thread stores all values and another one takes them. */
+    pthread_t threads[THREADS];
+    check(pthread_create(&threads[0], NULL, sends, NULL) == 0, "no thread", 0);
+    check(pthread_create(&threads[1], NULL, receives, NULL) == 0, "no thread", 1);
+    pthread_join(threads[0], NULL);
+    pthread_join(threads[1], NULL);
+    int64_t count = changes(&aic_rt_conc_payloads) - before;
+    check(count <= 2 * VALUES / AIC_RT_SLOT_GROUP + 10, "changes for two threads", count);
+    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_payloads);
+    check(len <= IN_FLIGHT + 8 * AIC_RT_SLOT_GROUP, "slots for two threads", len);
+
+    /* A thread gives its spare slots back at its end. */
+    for (int i = 0; i < THREADS; ++i) {
+        check(pthread_create(&threads[i], NULL, makes_maps, NULL) == 0, "no thread", i);
+        pthread_join(threads[i], NULL);
+    }
+    len = aic_rt_slot_table_len(&aic_rt_maps);
+    check(len <= 100 + 2 * AIC_RT_SLOT_GROUP, "slots for threads in turn", len);
+
+    /* Several of them at the same time. */
+    for (int i = 0; i < THREADS; ++i) {
+        check(pthread_create(&threads[i], NULL, makes_maps, NULL) == 0, "no thread", i);
+    }
+    for (int i = 0; i < THREADS; ++i) {
+        pthread_join(threads[i], NULL);
+    }
+    len = aic_rt_slot_table_len(&aic_rt_maps);
+    check(len <= THREADS * (100 + 2 * AIC_RT_SLOT_GROUP), "slots for all threads", len);
+
+    /* Threads that use neighbors must not wait for the same line of the cache. */
+    AicSlotTable* tables[] = {&aic_rt_conc_channels, &aic_rt_conc_mutexes, &aic_rt_conc_rwlocks};
+    for (int i = 0; i < 3; ++i) {
+        aic_rt_slot_reserve_block(tables[i], 0);
+        uintptr_t place = (uintptr_t)aic_rt_slot_at(tables[i], 0) | tables[i]->slot_size;
+        check(place % AIC_RT_CACHE_LINE == 0, "a slot shares a line", i);
+    }
+    return 0;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    build_runtime_harness(dir.path(), HARNESS);
+    let output = std::process::Command::new(dir.path().join("harness")).output();
+    let output = output.expect("run harness");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{}: {text}", output.status);
+}
+
+#[test]
 fn stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time() {
     // One thread opens and closes objects in one slot. Three threads use its
     // handles, which are often closed already. Such a use must not touch the
@@ -3998,7 +4133,7 @@ static int64_t use_buffer(int64_t handle) { int64_t at = 0; return aic_rt_buffer
 static int64_t open_arc(int64_t* out) { return aic_rt_conc_arc_new("x", 1, 1, out); }
 static int64_t use_arc(int64_t handle) { int64_t n = 0; return aic_rt_conc_arc_strong_count(handle, &n); }
 
-/* Maps and buffers use the slot that the thread keeps, an Arc the free list. */
+/* Maps and buffers use the spare slots of the thread, an Arc the free list. */
 static const Kind kinds[] = {
     {"map", open_map, use_map, aic_rt_map_close},
     {"buffer", open_buffer, use_buffer, aic_rt_buffer_close},

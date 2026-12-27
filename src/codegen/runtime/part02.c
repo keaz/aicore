@@ -2573,7 +2573,7 @@ int64_t aic_rt_map_new(const AicRtMapType* type, int64_t* out_handle) {
     *out_handle = 0;
     /* A thread has a key hashed only after it made a map or got one. */
     (void)pthread_once(&aic_rt_map_seeds_once, aic_rt_map_seeds_init);
-    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_take_kept(&aic_rt_maps, &aic_rt_map_kept);
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_take_spare(&aic_rt_maps, &aic_rt_map_spares);
     if (slot == NULL) {
         return 1;
     }
@@ -2644,7 +2644,7 @@ int64_t aic_rt_map_close(int64_t handle) {
         return 0;
     }
     AicMapSlot taken = aic_rt_map_take_all(slot);
-    aic_rt_slot_close_locked(&aic_rt_maps, slot, handle);
+    aic_rt_slot_close_locked(&aic_rt_maps, &aic_rt_map_spares, slot, handle);
     aic_rt_map_release_all(&taken);
     return 0;
 }
@@ -3145,7 +3145,8 @@ static int64_t aic_rt_buffer_open(
     int growable,
     int64_t* out_handle
 ) {
-    AicBufferSlot* slot = (AicBufferSlot*)aic_rt_slot_take_kept(&aic_rt_buffers, &aic_rt_buffer_kept);
+    AicBufferSlot* slot =
+        (AicBufferSlot*)aic_rt_slot_take_spare(&aic_rt_buffers, &aic_rt_buffer_spares);
     if (slot == NULL) {
         free(data);
         return 4;
@@ -3230,7 +3231,7 @@ int64_t aic_rt_buffer_close(int64_t handle) {
     if (slot != NULL) {
         free(slot->data);
         slot->data = NULL;
-        aic_rt_slot_close_locked(&aic_rt_buffers, slot, handle);
+        aic_rt_slot_close_locked(&aic_rt_buffers, &aic_rt_buffer_spares, slot, handle);
     }
     return 0;
 }
