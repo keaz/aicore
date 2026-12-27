@@ -735,3 +735,20 @@ fn main() -> Int effects { io, panic } capabilities { io } {
         &["8", "12", "6", "ab", "101", "6", "10", "20", "30", "9", "6"],
     );
 }
+
+#[test]
+fn a_message_about_a_contract_has_the_short_name_of_a_method() {
+    // `items.len()` stands for a call with the full path of its module.
+    let found = diagnostics(&[(
+        "main",
+        r#"
+import std.vec;
+fn down(items: Vec[Int]) -> Int decreases items.len() { down(items) }
+fn main() -> Int { down([1]) }
+"#,
+    )]);
+    let error = found.iter().find(|it| it.is_error()).expect("an error");
+    let message = &error.message;
+    assert!(message.contains("`vec.vec_len(items)`"), "{message}");
+    assert!(!message.contains("std.vec"), "{message}");
+}
