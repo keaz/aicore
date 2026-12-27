@@ -122,8 +122,73 @@ async fn main() -> Int effects { concurrency, env, io } capabilities { concurren
 }
 "#;
 
+/// The clauses can stop the program themselves, or have a false clause after them.
+const STOPPING: &str = r#"module main;
+
+import std.env;
+import std.io;
+import std.vec;
+
+extern "C" fn c_same_number(n: Int) -> Int effects { io }
+    ensures 100 / result >= 0
+    ensures result != 0;
+
+extern "C" fn c_index(n: Int) -> Int effects { io }
+    ensures [7, 8, 9][result] > 0
+    ensures result >= 0 && result < 3;
+
+extern "C" fn c_not_zero(n: Int) -> Int effects { io }
+    requires 100 / n >= 0
+    requires n != 0;
+
+extern "C" fn c_small(n: Int) -> Int effects { io }
+    requires n + 9_223_372_036_854_775_807 < 0
+    requires n < 1;
+
+extern "C" fn c_no_promise(n: Int) -> Int effects { io } requires n >= 0;
+
+fn above_zero(n: Int) -> Int effects { io } capabilities { io }
+    requires n >= 0
+    ensures result > 0
+{
+    unsafe { c_no_promise(n) }
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let args = env.args();
+    let zero = args.len() - 2;
+    let found = unsafe {
+        match args[1] {
+            "division" => c_same_number(zero),
+            "index" => c_index(zero + 5),
+            "division before" => c_not_zero(zero),
+            "overflow before" => c_small(zero + 5),
+            _ => above_zero(zero),
+        }
+    };
+    println_int(found);
+    0
+}
+"#;
+
+const SAME_NUMBER: &str = r#"#include <stdint.h>
+#include <stdio.h>
+
+static int64_t same(int64_t n) { printf("C\n"); fflush(stdout); return n; }
+
+int64_t c_same_number(int64_t n) { return same(n); }
+int64_t c_index(int64_t n) { return same(n); }
+int64_t c_not_zero(int64_t n) { return same(n); }
+int64_t c_small(int64_t n) { return same(n); }
+int64_t c_no_promise(int64_t n) { return same(n); }
+"#;
+
 /// A project with the C library.
 fn project() -> TempDir {
+    project_of(&[("src/c.aic", WRAPPER), ("src/main.aic", MAIN)], LIBRARY)
+}
+
+fn project_of(sources: &[(&str, &str)], library: &str) -> TempDir {
     let folder = tempdir().expect("a folder");
     let write = |file: &str, text: &str| {
         let file = folder.path().join(file);
@@ -134,9 +199,10 @@ fn project() -> TempDir {
         "aic.toml",
         "[package]\nname = \"clauses\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\nobjects = [\"native/library.o\"]\n",
     );
-    write("src/c.aic", WRAPPER);
-    write("src/main.aic", MAIN);
-    write("native/library.c", LIBRARY);
+    for (file, source) in sources {
+        write(file, source);
+    }
+    write("native/library.c", library);
     let clang = Command::new("clang")
         .args(["-c", "native/library.c", "-o", "native/library.o"])
         .current_dir(folder.path())
@@ -265,6 +331,30 @@ fn a_broken_clause_stops_the_program_at_the_call_in_each_build() {
     }
 }
 
+/// What a clause says is a fact only after its check. The division in `100 / result >= 0` has
+/// its own check for 0, also when the clause itself or a later one excludes 0.
+#[test]
+fn a_clause_is_no_fact_inside_of_its_own_check() {
+    let folder = project_of(&[("src/main.aic", STOPPING)], SAME_NUMBER);
+    let folder = folder.path();
+    for (name, options) in [("program", &[][..]), ("release", &["--release"][..])] {
+        build(folder, name, options, None);
+        for (case, printed, reason) in [
+            ("division", "C\n", "division_by_zero"),
+            ("index", "C\n", "index_out_of_bounds"),
+            ("division before", "", "division_by_zero"),
+            ("overflow before", "", "integer_overflow"),
+            // Nothing is known about the result, so the check of the caller stays.
+            ("no promise", "C\n", "ensures failed in above_zero"),
+        ] {
+            let out = run(folder, name, case);
+            let error = text(&out.stderr);
+            assert_eq!(text(&out.stdout), printed, "{name} {case}: {error}");
+            assert!(error.contains(reason), "{name} {case}: {error}");
+        }
+    }
+}
+
 /// With `AIC_CHECK_PROOFS=1`, a program says that a proof is wrong when a proved check fails.
 /// What `ensures` says about C code is never proved, so the message for it stays the same.
 #[test]
@@ -350,16 +440,20 @@ fn main() -> Int { unsafe { c(0) } }
 
 const FACTS: &str = r#"extern "C" fn labs(x: Int) -> Int effects { } requires x > -100 ensures result >= 0;
 extern "C" fn plain(x: Int) -> Int effects { };
+extern "C" fn no_promise(x: Int) -> Int effects { } requires x > 0;
 
 fn known(x: Int) -> Int requires x > 0 { 100 / (unsafe { labs(x) } + 1) }
 fn unknown(x: Int) -> Int { 100 / unsafe { plain(x) } }
+fn still_unknown(x: Int) -> Int requires x > 0 { 100 / unsafe { no_promise(x) } }
+fn unknown_result(x: Int) -> Int requires x > 0 ensures result > 0 { unsafe { no_promise(x) } }
 fn after(x: Int) -> Int ensures result > -100 { let _ = unsafe { labs(x) }; x }
 
 fn main() -> Int { 0 }
 "#;
 
 /// `ensures` of the C function is a fact for the callers. The clause itself stays open in the
-/// list, because the program can stop there.
+/// list, because the program can stop there. Without such a clause, nothing is known about the
+/// result, also when the function has a `requires` clause and so a body with a check.
 #[test]
 fn the_proofs_of_a_caller_use_the_claim_and_the_claim_stays_open() {
     let folder = tempdir().expect("a folder");
@@ -389,6 +483,10 @@ fn the_proofs_of_a_caller_use_the_claim_and_the_claim_stays_open() {
             "known division proved",
             "known requires proved",
             "unknown division open",
+            "still_unknown division open",
+            "still_unknown requires proved",
+            "unknown_result ensures open",
+            "unknown_result requires proved",
             "after ensures proved",
             "after requires open",
         ]
