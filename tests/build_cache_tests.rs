@@ -395,6 +395,9 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
             "40\nlarge\nb\n",
             5,
         ),
+        // 41 functions are new, changed or gone. The name of a helper is a checksum of its
+        // text, and on macOS each function has one attribute more. So the helpers are in other
+        // parts there: 20 parts are new on macOS, and 23 on Linux. Chance gives 21 to 28.
         (
             "a new field",
             &[
@@ -403,7 +406,7 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
                 ("shape.width * shape.height", "shape.width * shape.depth"),
             ],
             "56\nlarge\nb\n",
-            20,
+            30,
         ),
     ];
     for (name, changes, wanted, most) in rows {
