@@ -8008,6 +8008,112 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// A payload leaves an enum behind a reference, and the call that gets it panics. The place
+/// keeps its variant and what the condition of `Port` needs, and nothing of another variant
+/// changes there. The `drop` of the owner reads all of it.
+#[test]
+fn a_panic_leaves_the_enum_that_gave_its_payload_away_valid() {
+    assert_clean_output(
+        r#"import std.io;
+import std.panic;
+import std.result;
+import std.string;
+
+type Port = Int where 1 <= self;
+
+struct Ticket { name: String }
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+
+impl Drop[Ticket] {
+    fn drop(self: Ticket) -> () effects { io } capabilities { io } {
+        println_str(f"end {self.name}")
+    }
+}
+
+struct Open { ticket: Ticket, port: Port }
+struct Named { first: String, ticket: Ticket }
+enum Way { Known(Open), Text(Named), Other(Ticket) }
+struct Owner { way: Way }
+
+// It sees what the panic left in the place.
+impl Drop[Owner] {
+    fn drop(self: Owner) -> () effects { io } capabilities { io } {
+        println_str(match self.way {
+            Known(o) => f"known {o.ticket.name.len()} {100 / o.port}",
+            Text(n) => f"text {n.first.len()} {n.ticket.name.len()}",
+            Other(t) => f"other {t.name.len()}",
+        })
+    }
+}
+
+fn open_again(o: Open, n: Int) -> Open {
+    let port = Port(30 + 10 / n);
+    Open { ticket: o.ticket, port: port }
+}
+
+fn named_again(t: Named, n: Int) -> Named {
+    Named { first: f"{t.first} {10 / n}", ticket: t.ticket }
+}
+
+fn update(way: RefMut[Way], n: Int) -> () effects { io } capabilities { io } {
+    *way = match *way {
+        Known(o) => Known(open_again(o, n)),
+        Text(t) => Text(named_again(t, n)),
+        Other(t) => Text(named_again(Named { first: "other", ticket: t }, n)),
+    };
+}
+
+fn way(i: Int) -> Way {
+    let ticket = Ticket { name: f"t{i}" };
+    if i == 0 { Known(Open { ticket: ticket, port: Port(20) }) }
+    else if i == 1 { Text(Named { first: f"a longer text {i}", ticket: ticket }) }
+    else { Other(ticket) }
+}
+
+fn main() -> Int effects { io, panic, concurrency } capabilities { io, concurrency } {
+    for n in 0..2 {
+        for i in 0..3 {
+            println_str(f"-- {n} {i}");
+            let done = panic.catch(|| -> () {
+                let mut o = Owner { way: way(i) };
+                update(&mut o.way, n);
+            });
+            println_str(if done.is_ok() { "done" } else { "panic" });
+        };
+    };
+    0
+}
+"#,
+        &[
+            "-- 0 0",
+            "end t0",
+            "known 0 5",
+            "panic",
+            "-- 0 1",
+            "end t1",
+            "text 15 0",
+            "panic",
+            "-- 0 2",
+            "end t2",
+            "other 0",
+            "panic",
+            "-- 1 0",
+            "known 2 2",
+            "end t0",
+            "done",
+            "-- 1 1",
+            "text 18 2",
+            "end t1",
+            "done",
+            "-- 1 2",
+            "text 8 2",
+            "end t2",
+            "done",
+        ],
+    );
+}
+
 /// A function can move the payload of one of several variants, or a part of it. The rest
 /// ends once, and nothing ends for the variants that the value does not have.
 #[test]

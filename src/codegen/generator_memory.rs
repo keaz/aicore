@@ -2518,9 +2518,9 @@ impl<'a> Generator<'a> {
         }
         let llvm_ty = llvm_type(&value.ty);
         let mut rest = coerce_repr(&value, &value.ty);
-        let mut parts: Vec<(Vec<String>, String, Option<String>, Value)> = Vec::new();
+        let mut parts: Vec<(Vec<String>, String, Value)> = Vec::new();
         for path in &place.moved {
-            if parts.iter().any(|(taken, ..)| path.starts_with(taken)) {
+            if parts.iter().any(|(taken, _, _)| path.starts_with(taken)) {
                 continue;
             }
             // A generic function records the moves of all its instances.
@@ -2530,13 +2530,9 @@ impl<'a> Generator<'a> {
             if !self.type_is_unique(&ty) {
                 continue;
             }
-            let is_there = self.has_part(&value, &indices, fctx);
             let mut part_place = place.clone();
             part_place.path.extend(&indices);
-            let mut ptr = self.place_ptr(&part_place, fctx);
-            if let Some(is_there) = &is_there {
-                ptr = self.place_or_empty_slot(&ptr, &ty, is_there, fctx);
-            }
+            let ptr = self.place_ptr(&part_place, fctx);
             let part = self.take_part_of(&part_place, &ptr, &ty, fctx);
             self.note_guards_emptied(&part_place, fctx);
             let indices = indices
@@ -2544,98 +2540,30 @@ impl<'a> Generator<'a> {
                 .map(usize::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
-            let empty = format!("{} zeroinitializer", llvm_type(&ty));
-            rest = self.with_part(&llvm_ty, &rest, &empty, &indices, is_there.as_deref(), fctx);
-            parts.push((path.clone(), indices, is_there, part));
+            let next = self.new_temp();
+            fctx.lines.push(format!(
+                "  {next} = insertvalue {llvm_ty} {rest}, {} zeroinitializer, {indices}",
+                llvm_type(&ty)
+            ));
+            rest = next;
+            parts.push((path.clone(), indices, part));
         }
         let rest = Value {
             ty: value.ty,
             repr: Some(rest),
         };
         let mut result = self.emit_retain(&rest, fctx);
-        for (_, indices, is_there, part) in parts {
-            let old = coerce_repr(&result, &result.ty);
-            let part = format!("{} {}", llvm_type(&part.ty), coerce_repr(&part, &part.ty));
-            let next = self.with_part(&llvm_ty, &old, &part, &indices, is_there.as_deref(), fctx);
+        for (_, indices, part) in parts {
+            let next = self.new_temp();
+            fctx.lines.push(format!(
+                "  {next} = insertvalue {llvm_ty} {}, {} {}, {indices}",
+                coerce_repr(&result, &result.ty),
+                llvm_type(&part.ty),
+                coerce_repr(&part, &part.ty)
+            ));
             result.repr = Some(next);
         }
         result
-    }
-
-    /// `value` with `part` at `indices` when `is_there` holds.
-    fn with_part(
-        &mut self,
-        llvm_ty: &str,
-        value: &str,
-        part: &str,
-        indices: &str,
-        is_there: Option<&str>,
-        fctx: &mut FnCtx,
-    ) -> String {
-        let changed = self.new_temp();
-        fctx.lines.push(format!(
-            "  {changed} = insertvalue {llvm_ty} {value}, {part}, {indices}"
-        ));
-        let Some(is_there) = is_there else {
-            return changed;
-        };
-        let next = self.new_temp();
-        fctx.lines.push(format!(
-            "  {next} = select i1 {is_there}, {llvm_ty} {changed}, {llvm_ty} {value}"
-        ));
-        next
-    }
-
-    /// Whether `value` has the variants around its part at `path`, as an `i1`. `None` when
-    /// the part is in no enum.
-    fn has_part(&mut self, value: &Value, path: &[usize], fctx: &mut FnCtx) -> Option<String> {
-        let llvm_ty = llvm_type(&value.ty);
-        let repr = coerce_repr(value, &value.ty);
-        let mut ty = value.ty.clone();
-        let mut is_there: Option<String> = None;
-        for (depth, step) in path.iter().enumerate() {
-            if matches!(ty, LType::Enum(_)) {
-                let before: String = (path[..depth].iter())
-                    .map(|index| format!("{index}, "))
-                    .collect();
-                let [number, is_variant] = [(); 2].map(|()| self.new_temp());
-                fctx.lines.extend([
-                    format!("  {number} = extractvalue {llvm_ty} {repr}, {before}0"),
-                    format!("  {is_variant} = icmp eq i32 {number}, {}", step - 1),
-                ]);
-                is_there = Some(match is_there {
-                    None => is_variant,
-                    // The inner enum means nothing when the outer one has another variant.
-                    Some(outer) => {
-                        let both = self.new_temp();
-                        fctx.lines.push(format!(
-                            "  {both} = select i1 {outer}, i1 {is_variant}, i1 false"
-                        ));
-                        both
-                    }
-                });
-            }
-            ty = self.part_type(&ty, *step)?;
-        }
-        is_there
-    }
-
-    /// `ptr` when `is_there` holds, and otherwise a slot with an empty value.
-    fn place_or_empty_slot(
-        &mut self,
-        ptr: &str,
-        ty: &LType,
-        is_there: &str,
-        fctx: &mut FnCtx,
-    ) -> String {
-        let slot = self.alloc_entry_slot(ty, fctx);
-        self.clear_slot(&slot, ty, fctx);
-        let llvm_ty = llvm_type(ty);
-        let chosen = self.new_temp();
-        fctx.lines.push(format!(
-            "  {chosen} = select i1 {is_there}, {llvm_ty}* {ptr}, {llvm_ty}* {slot}"
-        ));
-        chosen
     }
 
     /// A pointer to the storage of `place`.
@@ -3886,7 +3814,9 @@ fn part_name(ty: &LType, index: usize) -> Option<String> {
     }
 }
 
-/// The LLVM field indices and the type of the part of `ty` at `path`.
+/// The LLVM field indices and the type of the part of `ty` at `path`. A path never goes into
+/// an enum: a payload moves together with the enum around it (`path_of_fields` in
+/// `src/ownership.rs`), so nobody has to look at the number of the enum here.
 fn part_at(ty: &LType, path: &[String]) -> Option<(Vec<usize>, LType)> {
     let mut indices = Vec::new();
     let mut current = ty.clone();
@@ -3896,15 +3826,14 @@ fn part_at(ty: &LType, path: &[String]) -> Option<(Vec<usize>, LType)> {
                 let index = layout.fields.iter().position(|field| field.name == *step)?;
                 (index, layout.fields[index].ty.clone())
             }
-            LType::Enum(layout) => {
-                let name = step.strip_suffix(".0")?;
-                let index = layout
-                    .variants
-                    .iter()
-                    .position(|variant| variant.name == name)?;
-                (index + 1, layout.variants[index].payload.clone()?)
+            _ => {
+                let is_payload = step.contains('.');
+                assert!(
+                    !is_payload,
+                    "internal error: '{step}' moves without its enum"
+                );
+                return None;
             }
-            _ => return None,
         };
         indices.push(index);
         current = part;

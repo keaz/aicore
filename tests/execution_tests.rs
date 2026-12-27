@@ -24153,6 +24153,30 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
     assert!(added < 5_000, "each function adds {added} bytes");
 }
 
+/// #568: the frame of an `async` function has an enum and, in its last field, a type that
+/// only the definition of the frame describes.
+#[test]
+fn an_async_function_keeps_an_enum_over_an_await() {
+    let (code, stdout, stderr) = compile_and_run(
+        r#"
+import std.io;
+async fn wait(n: Int) -> Int { n + 1 }
+async fn work(n: Int) -> Int {
+    let before = Some(n);
+    let got = await wait(n);
+    let kept = match before { Some(v) => v, None => 0 };
+    got + kept
+}
+async fn main() -> Int effects { io } capabilities { io } {
+    let r = await work(4);
+    println_str(f"{r}");
+    0
+}
+"#,
+    );
+    assert_eq!((code, stdout.as_str()), (0, "9\n"), "stderr={stderr}");
+}
+
 /// #568: these enums have the same bytes, `{ i8, i8 }`, but the payload belongs to
 /// another variant. One must not get the places of another one.
 #[test]
