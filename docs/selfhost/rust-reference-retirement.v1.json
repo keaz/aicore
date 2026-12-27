@@ -460,6 +460,7 @@
         "src/suggest_effects.rs",
         "src/symbol_query.rs",
         "src/synthesize.rs",
+        "src/synthesize/arguments.rs",
         "src/synthesize/clauses.rs",
         "src/synthesize/project.rs",
         "src/test_harness.rs",

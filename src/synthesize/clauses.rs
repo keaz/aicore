@@ -9,8 +9,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    boundary_cases, default_value_for_type, literal_value, overrides_for_root, positive_overrides,
-    render_expr, render_type_expr, visit_expr, Binding, OverrideMap, ParsedSpec, TypeIndex,
+    boundary_cases, default_value_for_type, literal_value, next_char, overrides_for_root,
+    positive_overrides, render_char, render_expr, render_string_literal, render_type_expr,
+    trim_float, visit_expr, Binding, OverrideMap, ParsedSpec, TypeIndex,
 };
 use crate::ast::{self, BinOp, Expr, ExprKind, Item, TypeKind, UnaryOp};
 use crate::const_eval::IntKind;
@@ -19,7 +20,7 @@ use crate::parser;
 
 /// A value that a clause works with.
 #[derive(Debug, Clone, PartialEq)]
-enum Known {
+pub(super) enum Known {
     Int(i128),
     Float(f64),
     Bool(bool),
@@ -30,12 +31,66 @@ enum Known {
     Made(String, BTreeMap<String, Known>),
 }
 
+impl Known {
+    pub(super) fn is_negative(&self) -> bool {
+        match self {
+            Known::Int(value) => *value < 0,
+            Known::Float(value) => *value < 0.0,
+            _ => false,
+        }
+    }
+
+    /// The value and those next to it.
+    pub(super) fn with_neighbors(&self) -> Vec<Known> {
+        let mut values = vec![self.clone()];
+        values.extend(match self {
+            Known::Int(value) => vec![Known::Int(value + 1), Known::Int(value - 1)],
+            Known::Float(value) => vec![Known::Float(value + 1.0), Known::Float(value - 1.0)],
+            Known::Bool(value) => vec![Known::Bool(!value)],
+            Known::Char(value) => vec![Known::Char(next_char(*value))],
+            Known::Text(value) => vec![Known::Text(format!("{value}_alt"))],
+            Known::Unit | Known::Made(..) => Vec::new(),
+        });
+        values
+    }
+
+    /// The numbers that this one becomes when it moves by the way between `lhs` and `rhs`.
+    pub(super) fn on_the_way(&self, lhs: &Known, rhs: &Known) -> Vec<Known> {
+        match (self, lhs, rhs) {
+            (Known::Int(value), Known::Int(lhs), Known::Int(rhs)) => {
+                let way = rhs - lhs;
+                vec![Known::Int(value + way), Known::Int(value - way)]
+            }
+            (Known::Float(value), Known::Float(lhs), Known::Float(rhs)) => {
+                let way = rhs - lhs;
+                let values = [value + way, value - way].into_iter();
+                let values = values.filter(|it| it.is_finite());
+                values.map(Known::Float).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The value as a program writes it. `None` for a value with parts.
+pub(super) fn text(value: &Known) -> Option<String> {
+    Some(match value {
+        Known::Int(value) => value.to_string(),
+        Known::Float(value) => trim_float(*value),
+        Known::Bool(value) => value.to_string(),
+        Known::Char(value) => render_char(*value),
+        Known::Text(value) => render_string_literal(value),
+        Known::Unit | Known::Made(..) => return None,
+    })
+}
+
 /// What a file with only the function and its types knows.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Facts {
     values: BTreeMap<String, Known>,
     /// The structs and variants that the file declares, and the ones of the language.
     constructors: BTreeSet<String>,
+    structs: BTreeSet<String>,
     /// The refinement types, which compare as their one value.
     refined: BTreeSet<String>,
 }
@@ -54,6 +109,7 @@ impl Facts {
         for name in declared {
             if let Some(strukt) = type_index.struct_shape(name)? {
                 facts.constructors.insert(name.clone());
+                facts.structs.insert(name.clone());
                 if strukt.form == ast::StructShape::Refined {
                     facts.refined.insert(name.clone());
                 }
@@ -85,7 +141,121 @@ impl Facts {
         }
     }
 
-    fn value_of(&self, expr: &Expr) -> Option<Known> {
+    /// The value at `path`, such as `user.age`. A refinement type counts as its one value.
+    pub(super) fn part(&self, path: &[String]) -> Option<&Known> {
+        let (root, fields) = path.split_first()?;
+        let mut value = self.values.get(root)?;
+        for field in fields {
+            let Known::Made(_, parts) = value else {
+                return None;
+            };
+            value = parts.get(field)?;
+        }
+        while let Known::Made(name, parts) = value {
+            match parts.get("0") {
+                Some(inside) if self.refined.contains(name) => value = inside,
+                _ => break,
+            }
+        }
+        Some(value)
+    }
+
+    /// Gives the part at `path` the value `new`.
+    pub(super) fn set_part(&mut self, path: &[String], new: Known) {
+        let Some((root, fields)) = path.split_first() else {
+            return;
+        };
+        let Some(mut value) = self.values.get_mut(root) else {
+            return;
+        };
+        for field in fields {
+            let Known::Made(_, parts) = value else {
+                return;
+            };
+            let Some(part) = parts.get_mut(field) else {
+                return;
+            };
+            value = part;
+        }
+        while matches!(value, Known::Made(name, _) if self.refined.contains(name)) {
+            let Known::Made(_, parts) = value else {
+                return;
+            };
+            let Some(part) = parts.get_mut("0") else {
+                return;
+            };
+            value = part;
+        }
+        *value = new;
+    }
+
+    /// Adds the paths of the values without parts in the struct or tuple at `path`.
+    pub(super) fn leaves(&self, path: Vec<String>, places: &mut Vec<Vec<String>>) {
+        match self.part(&path) {
+            Some(Known::Made(name, parts)) => {
+                // A variant of an enum has no path to its value.
+                if name != "Tuple" && !self.structs.contains(name) {
+                    return;
+                }
+                for field in parts.keys() {
+                    let mut path = path.clone();
+                    path.push(field.clone());
+                    self.leaves(path, places);
+                }
+            }
+            Some(Known::Unit) | None => {}
+            Some(_) if places.contains(&path) => {}
+            Some(_) => places.push(path),
+        }
+    }
+
+    /// How many invariants of their types the values break.
+    pub(super) fn broken_invariants(&self, type_index: &TypeIndex) -> usize {
+        let values = self.values.values();
+        values.map(|it| self.broken_in(it, type_index)).sum()
+    }
+
+    fn broken_in(&self, value: &Known, type_index: &TypeIndex) -> usize {
+        let Known::Made(name, parts) = value else {
+            return 0;
+        };
+        let inside = parts.values();
+        let inside: usize = inside.map(|it| self.broken_in(it, type_index)).sum();
+        let Some(strukt) = type_index.struct_shape(name).ok().flatten() else {
+            return inside;
+        };
+        let Some(invariant) = &strukt.invariant else {
+            return inside;
+        };
+        let mut facts = self.clone();
+        facts.values = parts.clone();
+        // `self` is the value inside of a newtype and of a refinement type.
+        let own = parts.get("0").filter(|_| strukt.form.is_one_value());
+        let own = own.unwrap_or(value).clone();
+        facts.values.insert("self".to_string(), own);
+        inside + usize::from(facts.holds(invariant) == Some(false))
+    }
+
+    /// Whether the two numbers in `comparison` are as near to each other as it allows.
+    /// `None` when it does not compare two known numbers.
+    pub(super) fn is_at_edge(&self, comparison: &Expr) -> Option<bool> {
+        let ExprKind::Binary { op, lhs, rhs } = &comparison.kind else {
+            return None;
+        };
+        let wanted = match op {
+            BinOp::Eq | BinOp::Le | BinOp::Ge => 0,
+            BinOp::Ne | BinOp::Lt | BinOp::Gt => 1,
+            _ => return None,
+        };
+        let (lhs, rhs) = (self.value_of(lhs)?, self.value_of(rhs)?);
+        match (self.plain(lhs), self.plain(rhs)) {
+            (Known::Int(lhs), Known::Int(rhs)) => Some((lhs - rhs).abs() == wanted),
+            (Known::Float(lhs), Known::Float(rhs)) => Some((lhs - rhs).abs() == wanted as f64),
+            _ => None,
+        }
+    }
+
+    pub(super) fn value_of(&self, expr: &Expr) -> Option<Known> {
         if let Some(value) = ast::old_value(expr) {
             return self.value_of(value);
         }
@@ -145,7 +315,7 @@ impl Facts {
     }
 
     /// The one value of a refinement type.
-    fn plain(&self, value: Known) -> Known {
+    pub(super) fn plain(&self, value: Known) -> Known {
         match value {
             Known::Made(name, mut parts) if self.refined.contains(&name) => match parts.remove("0")
             {
@@ -236,7 +406,7 @@ fn parse_expression(text: &str) -> Option<Expr> {
 }
 
 /// The parts of `a && b && c`.
-fn conjuncts(clause: &Expr) -> Vec<&Expr> {
+pub(super) fn conjuncts(clause: &Expr) -> Vec<&Expr> {
     match &clause.kind {
         ExprKind::Binary {
             op: BinOp::And,

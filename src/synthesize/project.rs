@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail};
 
+use super::arguments::{self, Cases, Refused};
 use super::{
-    cases_of_bounds, render_negative_boundary_test, render_positive_test, render_type_expr,
-    sanitize_identifier, synthesize_fn_options, Binding, Cases, Dependencies, OverrideMap,
-    ParsedSpec, TypeIndex,
+    cases_of_bounds, render_tests, render_type_expr, sanitize_identifier, synthesize_fn_options,
+    Binding, Dependencies, OverrideMap, ParsedSpec, TypeIndex,
 };
 use crate::ast;
 use crate::driver::{run_frontend_on_text, FrontendOptions, FrontendOutput, Tests};
@@ -74,14 +74,15 @@ pub(super) struct Known<'k> {
     pub(super) body: &'k str,
 }
 
-/// The file with the tests that call `target`. The error says why it cannot.
+/// The file with the tests that call `target`, and notes about the clauses that they do not
+/// break. The error says why there is no such file.
 pub(super) fn tests(
     spec: &ParsedSpec,
     type_index: &TypeIndex,
     target: &ProjectFunction,
     known: &Known,
     project_root: &Path,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, Vec<String>)> {
     let function = &target.function;
     let Some(module) = &target.module else {
         bail!("{} has no `module` line", target.file.display());
@@ -106,30 +107,30 @@ pub(super) fn tests(
     let mut last_error = anyhow!("there is no test");
     for has_file_imports in [false, true] {
         let header = header(spec, type_index, target, known, module, has_file_imports);
-        let attempt = || -> anyhow::Result<String> {
-            let searched;
-            let (accepted, refused) = match &known_cases {
-                Some(cases) => cases,
-                None => {
-                    searched = searched_cases(spec, known, &header, project_root)?;
-                    &searched
-                }
+        let attempt = || {
+            let search = || searched_cases(spec, type_index, known, &header, project_root);
+            let cases = match &known_cases {
+                Some(cases) => cases.clone(),
+                None => search()?,
+            };
+            let cases = match (&known_cases, arguments::notes(spec, &cases).is_empty()) {
+                // The other search also knows the enums and runs the functions of the project.
+                (Some(_), false) => match search() {
+                    Ok(searched) => cases.completed(searched),
+                    Err(_) => cases,
+                },
+                _ => cases,
             };
             let callee = format!("{module}.{}", function.name);
-            let mut tests = vec![render_positive_test(&tested, &callee, accepted, true)];
-            for (label, bindings) in refused {
-                tests.push(render_negative_boundary_test(
-                    &tested, &callee, bindings, label,
-                ));
-            }
+            let tests = render_tests(&tested, &callee, &cases, true);
             let content = format!("{header}\n{}\n", tests.join("\n\n"));
             let content = format_source(&content, "tests")
                 .map_err(|error| anyhow!("cannot format the generated tests: {error}"))?;
             check(project_root, &content)?;
-            Ok(content)
+            anyhow::Ok((content, arguments::notes(spec, &cases)))
         };
         match attempt() {
-            Ok(content) => return Ok(content),
+            Ok(tests) => return Ok(tests),
             Err(error) => last_error = error,
         }
     }
@@ -189,6 +190,7 @@ fn check(project_root: &Path, source: &str) -> anyhow::Result<FrontendOutput> {
 /// The functions of the project count there.
 fn searched_cases(
     spec: &ParsedSpec,
+    type_index: &TypeIndex,
     known: &Known,
     header: &str,
     project_root: &Path,
@@ -198,7 +200,11 @@ fn searched_cases(
     options.ensures = None;
     let probe = scaffold::scaffold_function_with_body(&options, known.body);
     let front = check(project_root, &format!("{header}\n{}", probe.content))?;
-    let ContractArguments { accepted, refused } = contract_arguments(&front, &options.name)?;
+    let ContractArguments {
+        accepted,
+        edges,
+        refused,
+    } = contract_arguments(&front, &options.name)?;
     let bindings = |values: Vec<String>| {
         let params = options.params.iter().zip(values);
         let bindings = params.map(|(param, value)| Binding {
@@ -211,8 +217,19 @@ fn searched_cases(
     let Some(accepted) = accepted else {
         bail!("`aic testgen` finds no arguments that fulfill its `requires` clause");
     };
-    let refused = refused.into_iter();
-    let refused = refused.map(|(index, values)| (format!("part_{}", index + 1), bindings(values)));
-    let refused = refused.collect();
-    Ok((bindings(accepted), refused))
+    let labels = arguments::labels(spec, type_index);
+    let label = |part: usize| labels.get(part).cloned().unwrap_or_default();
+    let edges = edges.into_iter();
+    let edges = edges.map(|(part, values)| (label(part), bindings(values)));
+    let refused = refused.into_iter().map(|(part, values)| Refused {
+        part,
+        label: label(part),
+        bindings: bindings(values),
+        is_call: true,
+    });
+    Ok(Cases {
+        accepted: bindings(accepted),
+        edges: edges.collect(),
+        refused: refused.collect(),
+    })
 }

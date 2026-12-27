@@ -825,6 +825,9 @@ Synthesis behavior:
 
 - when the project has the function of the spec, the tests call it (`form: imports-project`). The file is the module `generated.synthesize.<name>_spec_tests` and imports the module of the function. The happy-path test asserts the whole `ensures` clause of the spec, with a name for each `old(e)`. Each failing test breaks a part of the `requires` clause. So a test fails when the function breaks the contract of the spec, or does not check `requires`
 - finds arguments for a `requires` clause that calls functions of the project (`is_even(x) && x > 10`) as `aic testgen` does: it runs the clause with different values
+- writes one failing test for each part of the `requires` clause (between `&&`). Its arguments break only this part where the search finds such arguments, so it fails when the function forgets the part. For `k >= 0 && k <= n`, the test `test_<name>_requires_k_le_n` has `n = 0` and `k = 1`
+- writes a test at the edge of each comparison between parameters, fields or sums of them, when the happy path is not at this edge: `test_<name>_at_last_lt_all` for `last < all`. The arguments of the happy path and of these tests fulfill the whole clause
+- names in `notes[]`, and in the text output, each part of a clause that no test breaks, with its text: for example `n * n >= 0`, which every `n` fulfills. A note also says when a type refuses the arguments that would break a part, so that no call happens
 - gives `self-contained` tests of a copy of the function when the project does not have the function, or when a file of its own cannot call it: it is private (use `pub(crate)`), its file has no `module` line, it is generic, `async` or `unsafe`, or its signature does not fit the spec. `reason` and `notes[]` say why
 - emits an executable function skeleton carrying the declared signature/contracts/effects
 - formats the synthesized function artifact into the compiler's canonical source shape before returning it
@@ -833,7 +836,7 @@ Synthesis behavior:
 - keeps the whole `requires` and `ensures` clause of the spec in the function. The body is a first value that fulfills as much of `ensures` as possible: `result == x` and `result >= x` give `x`, and `result > -5` gives `-4`
 - keeps in the self-contained tests only the parts of the clauses (between `&&`) that are true for the values of the first test, and that use nothing but the parameters, `result`, literals, operators and the constructors of the types in the signature. `notes[]` has each other part with the reason: a call of a project function, for example, has no meaning in a file of its own
 - gives each parameter in the tests its type (`let x: UInt8 = 0;`) and a value that fits: a primitive type, a tuple, `Option`, `Result`, a struct, enum, newtype, refinement type or type alias of the project, or one of `Bytes`, `ByteBuffer`, `Vec`, `Map`, `Set`, `Deque`, `Box`, `JsonValue`, `BigInt` and `Decimal` of `std`. For a type of `std` both artifacts start with its `import`
-- writes no failing test for a bound that every value of the type keeps, such as `x >= 0` for a `UInt8`
+- writes no failing test for a bound that every value of the type keeps, such as `x >= 0` for a `UInt8`, and names it in `notes[]`
 - refuses a function type, a `dyn` type, a type hole and a type of `std` without a simple value (`FileHandle`) in the signature, because the fixture needs a value of each type
 - reports spec parse/signature-type failures against the original spec file path with line/column spans and remediation hints on stderr
 - ignores previously materialized `generated.testgen.*` and `generated.synthesize.*` fixtures when resolving project type dependencies, so generated tests do not create duplicate type definitions for later synthesis runs

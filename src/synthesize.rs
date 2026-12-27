@@ -24,9 +24,11 @@ use crate::std_names::type_named;
 use crate::testgen::{emit, emitted_path};
 use crate::type_names;
 
+mod arguments;
 mod clauses;
 mod project;
 
+use arguments::{Cases, Search};
 use clauses::{Bodies, Facts, KeptClause};
 use project::ProjectFunction;
 
@@ -319,9 +321,16 @@ pub fn synthesize_from_spec(
         Some(requires) => boundary_cases(&spec.function, requires, &type_index),
         None => Vec::new(),
     };
-    let positive = positive_overrides(&boundaries);
+    let mut positive = positive_overrides(&boundaries);
     let first = build_param_bindings(&spec.function, &type_index, &positive)?;
     let mut facts = Facts::new(&dependencies.types, &type_index, &first)?;
+    // Each bound has a value, but these do not have to fit each other.
+    let search = Search::new(&spec.function, &type_index, &dependencies, &facts);
+    if let Some(accepted) = search.accepted(&positive)? {
+        let first = build_param_bindings(&spec.function, &type_index, &accepted)?;
+        facts = Facts::new(&dependencies.types, &type_index, &first)?;
+        positive = accepted;
+    }
     let ensures = spec.function.ensures.as_ref();
     let body = bodies.best(ensures, &mut facts, false);
     let function_content = import_lines(&signature) + &function_of(&spec, &body)?;
@@ -348,12 +357,12 @@ pub fn synthesize_from_spec(
     };
     let mut notes = Vec::new();
     let (content, form, reason) = match tests {
-        Ok(content) => (
-            content,
-            "imports-project",
-            "tests that call the function of the project and check the clauses of the spec"
-                .to_string(),
-        ),
+        Ok((content, of_cases)) => {
+            notes.extend(of_cases);
+            let reason =
+                "tests that call the function of the project and check the clauses of the spec";
+            (content, "imports-project", reason.to_string())
+        }
         Err(error) => {
             if of_project.is_some() {
                 notes.push(format!(
@@ -366,7 +375,9 @@ pub fn synthesize_from_spec(
             own_spec.function.ensures = ensures.clause;
             own_spec.raw_ensures = ensures.text;
             let own_function = function_of(&own_spec, &own_body)?;
-            let tests = build_generated_tests(&own_spec, &type_index, &dependencies, &positive)?;
+            let cases = cases_of_bounds(&own_spec, &type_index, &dependencies, &positive)?;
+            notes.extend(arguments::notes(&own_spec, &cases));
+            let tests = build_generated_tests(&own_spec, &cases);
             let (content, is_from_ensures) = build_self_contained_fixture(
                 &own_spec,
                 &type_index,
@@ -1836,54 +1847,52 @@ fn boundary_cases(
     cases
 }
 
-/// The values for the first test, and those for each test that expects a panic, with its label.
-type Cases = (Vec<Binding>, Vec<(String, Vec<Binding>)>);
-
-/// The values at the bounds in the `requires` clause of `spec`. `positive` fulfills it.
+/// The arguments for the `requires` clause of `spec`. `positive` fulfills it.
 fn cases_of_bounds(
     spec: &ParsedSpec,
     type_index: &TypeIndex,
     dependencies: &Dependencies,
     positive: &OverrideMap,
 ) -> anyhow::Result<Cases> {
-    let function = &spec.function;
-    let accepted = build_param_bindings(function, type_index, positive)?;
-    let mut refused = Vec::new();
-    if let Some(requires) = &function.requires {
-        for case in boundary_cases(function, requires, type_index) {
-            let mut overrides = positive.clone();
-            overrides.insert(case.path, case.negative_value);
-            let bindings = build_param_bindings(function, type_index, &overrides)?;
-            let facts = Facts::new(&dependencies.types, type_index, &bindings)?;
-            if facts.holds(requires) == Some(false) {
-                refused.push((case.label, bindings));
-            }
-        }
-    }
-    Ok((accepted, refused))
+    let first = build_param_bindings(&spec.function, type_index, positive)?;
+    let facts = Facts::new(&dependencies.types, type_index, &first)?;
+    Search::new(&spec.function, type_index, dependencies, &facts).cases(spec, positive)
 }
 
-/// The tests for `spec`, whose clauses are the kept ones. `positive` gives the values that
-/// fulfill them. The flag says that the failing test comes from the `ensures` clause.
-fn build_generated_tests(
+/// The tests for the arguments in `cases` that call `callee`.
+fn render_tests(
     spec: &ParsedSpec,
-    type_index: &TypeIndex,
-    dependencies: &Dependencies,
-    positive: &OverrideMap,
-) -> anyhow::Result<(Vec<String>, bool)> {
-    let (bindings, failing) = cases_of_bounds(spec, type_index, dependencies, positive)?;
-    let name = &spec.function.name;
+    callee: &str,
+    cases: &Cases,
+    assert_ensures: bool,
+) -> Vec<String> {
+    let name = "happy_path";
     let mut tests = vec![render_positive_test(
         spec,
+        callee,
+        &cases.accepted,
         name,
-        &bindings,
-        failing.is_empty(),
+        assert_ensures,
     )];
-    for (label, bindings) in &failing {
-        tests.push(render_negative_boundary_test(spec, name, bindings, label));
+    for (label, bindings) in &cases.edges {
+        let name = format!("at_{label}");
+        let test = render_positive_test(spec, callee, bindings, &name, assert_ensures);
+        tests.push(test);
     }
-    if !failing.is_empty() {
-        return Ok((tests, false));
+    for refused in &cases.refused {
+        let (bindings, label) = (&refused.bindings, &refused.label);
+        tests.push(render_negative_boundary_test(spec, callee, bindings, label));
+    }
+    tests
+}
+
+/// The tests for `spec`, whose clauses are the kept ones. The flag says that the failing test
+/// comes from the `ensures` clause.
+fn build_generated_tests(spec: &ParsedSpec, cases: &Cases) -> (Vec<String>, bool) {
+    let has_refused = !cases.refused.is_empty();
+    let mut tests = render_tests(spec, &spec.function.name, cases, !has_refused);
+    if has_refused {
+        return (tests, false);
     }
 
     if let (Some(ensures), Some(raw_ensures)) =
@@ -1891,13 +1900,13 @@ fn build_generated_tests(
     {
         let names = spec.function.params.iter().map(|it| it.name.clone());
         if !expr_mentions_params(ensures, &names.collect()) {
-            let test = render_negative_ensures_test(spec, &bindings, raw_ensures.trim());
+            let test = render_negative_ensures_test(spec, &cases.accepted, raw_ensures.trim());
             tests.push(test);
-            return Ok((tests, true));
+            return (tests, true);
         }
     }
 
-    Ok((tests, false))
+    (tests, false)
 }
 
 /// The values that fulfill the `boundaries`: for each path the last one that fulfills all of
@@ -1917,6 +1926,7 @@ fn positive_overrides(boundaries: &[BoundaryCase]) -> OverrideMap {
 }
 
 /// `let name: ty = value;` in a test.
+#[derive(Clone)]
 struct Binding {
     name: String,
     ty: String,
@@ -1961,14 +1971,16 @@ fn render_positive_test(
     spec: &ParsedSpec,
     callee: &str,
     bindings: &[Binding],
+    name: &str,
     assert_ensures: bool,
 ) -> String {
     let ensures = spec.raw_ensures.as_ref().filter(|_| assert_ensures);
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push(format!(
-        "fn test_{}_happy_path() -> (){} {{",
+        "fn test_{}_{}() -> (){} {{",
         sanitize_identifier(&spec.function.name),
+        sanitize_identifier(name),
         effect_clauses(&spec.function, ensures.is_some())
     ));
     append_bindings(&mut lines, bindings);

@@ -343,7 +343,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 ## Skeletons With a Value of Each Type (CALC-T2, #524)
 
 - `src/default_values.rs` has the first value of each type of the language and of `std`: `default_value(ty, of_program)`. The names and kinds of the number types come from `const_eval::NumKind`, so a new number type needs no entry. `STD_VALUES` lists the types of `std`, their module and the call. `aic scaffold` (`src/scaffold.rs`) parses the return type and uses it with no types of the program. `aic synthesize` (`src/synthesize.rs`) passes `value_of_project_type`, which knows structs of each form, enums, refinement types and aliases.
-- `TypeIndex::integer_at` finds the integer type that a `requires` bound compares. `build_generated_tests` drops a bound whose values do not fit into it.
+- `TypeIndex::integer_at` finds the integer type that a `requires` bound compares. `boundary_cases` drops a bound whose values do not fit into it.
 - `foreign_primitive_type_name` gives the name for `I32` or `U8`: the old table accepted these, although the compiler does not know them.
 - Tests: `tests/skeleton_tests.rs` reads the primitive types from `docs/reference/types.md`, so a type that is added there is tested too. Example: `examples/e7/spec_first`.
 
@@ -352,9 +352,11 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - `src/synthesize/project.rs` writes the tests that import the function of the project. `function_of` finds the function by its name, and by its signature when several files have the name. `tests` gives the file or the reason why there is none. `attr_test_runner::check_test_file` checks each file before it is used, so an import or a private name that does not work gives the self-contained form and not a broken file.
 - The file has imports for the modules of the function and of the types in the signature. When the front end reports an error, `tests` tries again with the imports of the file of the function, because a clause can use them.
 - The values are those of the self-contained tests when they fulfill all of `requires` (`cases_of_bounds`). For other clauses `searched_cases` checks a function with the same `requires` clause and gives it to `testgen::contract_arguments`, the search of `aic testgen`.
+- `src/synthesize/arguments.rs` finds the arguments (CALC-T21, #636). `Search` starts with the values of `positive_overrides` and changes one place at a time, the arguments with the fewest broken conditions first. The new values come from the clause: the other places, both sides of each comparison and the way between them, each with its neighbors. `accepted` makes the parts of the clause true together, and `cases` gives the edges and, for each part, arguments that break only this one. `Facts::broken_invariants` keeps out values that a type of the project refuses.
+- `arguments::notes` names each part without a failing test. Before that, `project::tests` asks the search of `aic testgen` about such parts (`Cases::completed`), because it knows the variants of enums and runs the functions of the project.
 - `testgen::emit` writes a file for `--emit-dir` of both commands.
 - Generated files have the modules `generated.testgen.*` and `generated.synthesize.*`. `is_generated_module` leaves them out of the type index.
-- Tests: `the_tests_of_a_spec_call_the_function_of_the_project` and `a_written_function_is_not_replaced` in `tests/skeleton_tests.rs`. Example: `examples/e7/spec_first`.
+- Tests: `a_comparison_of_two_parameters_has_tests_that_break_only_it`, `a_copy_of_the_function_has_the_same_tests_for_two_parameters`, `a_clause_without_a_test_is_in_the_notes`, `the_tests_of_a_spec_call_the_function_of_the_project` and `a_written_function_is_not_replaced` in `tests/skeleton_tests.rs`. Example: `examples/e7/spec_first`.
 
 ## Attributes and the Test Runner
 

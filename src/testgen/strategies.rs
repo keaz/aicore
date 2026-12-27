@@ -247,6 +247,10 @@ pub(super) fn search<'t>(
 pub(crate) struct ContractArguments {
     /// Arguments that fulfill the `requires` clause.
     pub(crate) accepted: Option<Vec<String>>,
+    /// For the parts of the clause that compare two values which are no literals, other
+    /// arguments that fulfill the clause and are at the edge of the comparison. A part has
+    /// none when `accepted` is at its edge.
+    pub(crate) edges: Vec<(usize, Vec<String>)>,
     /// For the parts of the clause with these numbers, arguments that break them.
     pub(crate) refused: Vec<(usize, Vec<String>)>,
 }
@@ -272,8 +276,30 @@ pub(crate) fn contract_arguments(
     let mut search = Search::new(&program, Subject::Function(func), params, &type_args, 0);
     run(&mut search)?;
     let texts = |index: &usize| search.tried[*index].args.iter().map(value_text).collect();
+    let accepted = search.found.get(&Goal::Accepted);
+    let mut edges = Vec::new();
+    if let Some(accepted) = accepted.map(|index| &search.tried[*index]) {
+        for (part, condition) in accepted.observed.conditions.iter().enumerate() {
+            let is_literal = |expr: &ir::Expr| {
+                use ir::ExprKind::{Bool, Char, Float, Int, String};
+                matches!(
+                    expr.kind,
+                    Int(..) | Float(..) | Bool(_) | Char(_) | String(_)
+                )
+            };
+            let clause = condition.clause;
+            let has_edge = matches!(&clause.kind, ir::ExprKind::Binary { op, lhs, rhs }
+                if op.is_comparison() && !is_literal(lhs) && !is_literal(rhs));
+            let is_edge = |goal: &Goal| matches!(goal, Goal::Edge { node, is_accepted: true, .. } if *node == clause.node);
+            if has_edge && !accepted.goals.iter().any(is_edge) {
+                let found = search.found.iter().find(|(goal, _)| is_edge(goal));
+                edges.extend(found.map(|(_, index)| (part, texts(index))));
+            }
+        }
+    }
     Ok(ContractArguments {
-        accepted: search.found.get(&Goal::Accepted).map(texts),
+        accepted: accepted.map(texts),
+        edges,
         refused: (search.found.iter())
             .filter_map(|(goal, index)| match goal {
                 Goal::Refused(part) => Some((*part, texts(index))),

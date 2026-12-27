@@ -128,6 +128,7 @@ examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E200
 
 # Tool inputs that are not programs.
 examples/e7/spec_first/specs/price_after.aic E1003 # `spec fn` file for `aic synthesize`
+examples/e7/spec_first/specs/price_from.aic E1003 # `spec fn` file for `aic synthesize`
 examples/e7/spec_first/specs/validate_user.aic E1003 # `spec fn` file for `aic synthesize`
 examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003 # `spec fn` file for `aic synthesize`
 examples/ops/migration_v1_to_v2/src/main.aic E1051 # pre-migration source for `aic migrate` (uses null)

@@ -63,7 +63,7 @@ These are the command outputs automation should parse directly:
 | `aic suggest --partial` | Ranked symbol candidate JSON (`candidate_count`, `candidates[]`) |
 | `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
 | `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`; with `--protocol 1.1` also `sections`, `revision`, `skipped_files`; with `--ownership` also `ownership`) |
-| `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`); failures report original spec-file spans and remediation hints on stderr |
+| `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`, which names each part of a clause without a test); failures report original spec-file spans and remediation hints on stderr |
 | `aic run --count-memory` | A file with `counts` and `counts_while_unwinding` of the run ([schema](schemas/memory-counts.schema.json), [meaning](../reference/memory-counts.md)). The output of the program stays as it is |
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |
 | `aic checkpoint --json` | Checkpoint JSON (`checkpoint`, `checkpoints[]`, `summary`, `files[]`, `restored_paths[]`) |

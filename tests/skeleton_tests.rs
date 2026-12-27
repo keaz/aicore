@@ -301,6 +301,192 @@ fn a_written_function_is_not_replaced() {
     );
 }
 
+/// Functions whose contracts compare parameters with each other.
+const PAIRS: &str = "module app.pairs;
+pub struct Span { pub from: Int, pub to: Int }
+type Percent = Int where 0 <= self && self <= 100;
+pub fn is_even(x: Int) -> Bool { x % 2 == 0 }
+pub fn ways(n: Int, k: Int) -> Int requires k >= 0 && k <= n { n - k }
+pub fn share(all: Float64, part: Float64) -> Float64 requires part > 0.0 && part < all { all - part }
+pub fn length(span: Span) -> Int requires span.from <= span.to { span.to - span.from }
+pub fn pages(first: Int, last: Int, all: Int) -> Int requires first >= 1 && first <= last && last < all && all >= 5 { last - first }
+pub fn seats(rows: Int, extra: Int, free: Int) -> Int requires 2 * rows + extra <= free && extra > 2 { free - extra }
+pub fn rest(off: Percent, limit: Percent) -> Int requires off <= limit { limit - off }
+pub fn evens(low: Int, high: Int) -> Int requires is_even(low) && low < high { high - low }
+";
+
+const PAIR_SPECS: &str = "spec fn ways(n: Int, k: Int) -> Int {
+    requires k >= 0 && k <= n
+    ensures result >= 0
+}
+spec fn share(all: Float64, part: Float64) -> Float64 {
+    requires part > 0.0 && part < all
+    ensures result > 0.0
+}
+spec fn length(span: Span) -> Int {
+    requires span.from <= span.to
+    ensures result >= 0
+}
+spec fn pages(first: Int, last: Int, all: Int) -> Int {
+    requires first >= 1 && first <= last && last < all && all >= 5
+    ensures result >= 0
+}
+spec fn seats(rows: Int, extra: Int, free: Int) -> Int {
+    requires 2 * rows + extra <= free && extra > 2
+}
+spec fn rest(off: Percent, limit: Percent) -> Int {
+    requires off <= limit
+    ensures result >= 0
+}
+spec fn evens(low: Int, high: Int) -> Int {
+    requires is_even(low) && low < high
+    ensures result > 0
+}
+";
+
+#[test]
+fn a_comparison_of_two_parameters_has_tests_that_break_only_it() {
+    let project = project("module app.main;\nfn main() -> Int { 0 }\n", PAIR_SPECS);
+    let pairs = project.path().join("src/pairs.aic");
+    fs::write(&pairs, PAIRS).expect("write");
+    let names = ["ways", "share", "length", "pages", "seats", "rest", "evens"];
+    let responses = names.map(|name| emit(project.path(), name));
+    for (name, response) in names.iter().zip(&responses) {
+        assert_eq!(form(response), "imports-project", "{response:#}");
+        let note = format!("did not write `src/generated/{name}.aic`: src/pairs.aic has `{name}`");
+        assert_eq!(response["notes"], serde_json::json!([note]));
+    }
+    let ways = content(&responses[0], "attribute-test-fixture");
+    let broken = "fn test_ways_requires_k_le_n() -> () {\n    let n: Int = 0;\n    let k: Int = 1;";
+    assert!(ways.contains(broken), "{ways}");
+    // The first test is not at this boundary, so there is one more.
+    let pages = content(&responses[3], "attribute-test-fixture");
+    assert!(pages.contains("fn test_pages_at_last_lt_all()"), "{pages}");
+    assert_eq!(failed_tests(project.path()), [""; 0]);
+
+    // Each test breaks one part of a clause. So it is the only one that fails when the
+    // function forgets this part.
+    for (clause, without, test) in [
+        ("k >= 0 && k <= n", "k >= 0", "test_ways_requires_k_le_n"),
+        ("k >= 0 && k <= n", "k <= n", "test_ways_requires_k_ge"),
+        (
+            "part > 0.0 && part < all",
+            "part > 0.0",
+            "test_share_requires_part_lt_all",
+        ),
+        (
+            "first >= 1 && first <= last &&",
+            "first >= 1 &&",
+            "test_pages_requires_first_le_last",
+        ),
+        (
+            "first <= last && last < all",
+            "first <= last",
+            "test_pages_requires_last_lt_all",
+        ),
+        (
+            " requires span.from <= span.to",
+            "",
+            "test_length_requires_span_from_le_span_to",
+        ),
+        (
+            "2 * rows + extra <= free && ",
+            "",
+            "test_seats_requires_part_1",
+        ),
+        (
+            " requires off <= limit",
+            "",
+            "test_rest_requires_off_le_limit",
+        ),
+        (
+            "is_even(low) && low < high",
+            "is_even(low)",
+            "test_evens_requires_low_lt_high",
+        ),
+    ] {
+        assert_eq!(PAIRS.matches(clause).count(), 1, "{clause}");
+        fs::write(&pairs, PAIRS.replace(clause, without)).expect("write");
+        assert_eq!(failed_tests(project.path()), [test], "without `{clause}`");
+    }
+}
+
+#[test]
+fn a_copy_of_the_function_has_the_same_tests_for_two_parameters() {
+    let source = "module app.main;
+struct Span { from: Int, to: Int }
+type Percent = Int where 0 <= self && self <= 100;
+fn main() -> Int { 0 }
+";
+    let project = project(source, PAIR_SPECS);
+    let names = ["ways", "share", "length", "pages", "seats", "rest"];
+    let responses = names.map(|name| synthesize(project.path(), name));
+    for (response, count) in responses.iter().zip([2, 2, 1, 4, 2, 1]) {
+        assert_eq!(form(response), "self-contained");
+        assert_eq!(response["notes"], Value::Null);
+        let tests = content(response, "attribute-test-fixture");
+        assert_eq!(tests.matches("#[should_panic]").count(), count, "{tests}");
+    }
+    run_fixtures(&responses);
+}
+
+#[test]
+fn a_clause_without_a_test_is_in_the_notes() {
+    let source = "module app.main;
+import std.string;
+pub enum Mode { Fast, Slow }
+pub fn cut(text: String, at: Int, step: UInt8) -> Int requires string.contains(text, \"-\") && at >= 0 && step >= 0 { at }
+pub fn run(mode: Mode, n: Int, m: Int) -> Int requires mode == Fast && n * n >= 0 && n != m { n }
+fn main() -> Int { 0 }
+";
+    let specs = "spec fn cut(text: String, at: Int, step: UInt8) -> Int {
+    requires string.contains(text, \"-\") && at >= 0 && step >= 0
+    ensures string.len(text) >= 0
+}
+spec fn run(mode: Mode, n: Int, m: Int) -> Int {
+    requires mode == Fast && n * n >= 0 && n != m
+    ensures result == n
+}
+spec fn alone(n: Int, m: Int) -> Int {
+    requires m >= n && twice(n) <= m
+    ensures twice(result) >= 0
+}
+";
+    let project = project(source, specs);
+    for (name, expected) in [
+        // The search of `aic testgen` finds a text without "-".
+        ("cut", &["step >= 0"][..]),
+        ("run", &["n * n >= 0"]),
+        ("alone", &["twice(n) <= m", "twice(result) >= 0"]),
+    ] {
+        let response = synthesize(project.path(), name);
+        let notes = response["notes"].as_array().expect("notes");
+        let notes = notes.iter().map(|it| it.as_str().expect("text"));
+        let of_clauses = notes.filter(|it| !it.starts_with("the tests call a copy"));
+        let of_clauses: Vec<_> = of_clauses.collect();
+        let (is_ok, text, stderr) =
+            run_aic(&["synthesize", "--from", "spec", name], project.path());
+        assert!(is_ok, "{stderr}");
+        for clause in expected {
+            let has_clause = |it: &&&str| it.contains(&format!("`{clause}`"));
+            let found: Vec<_> = of_clauses.iter().filter(has_clause).collect();
+            assert_eq!(found.len(), 1, "{clause}: {response:#}");
+            assert!(text.contains(*found[0]), "{text}");
+        }
+        assert_eq!(of_clauses.len(), expected.len(), "{response:#}");
+        run_fixtures_of(project.path(), &response);
+    }
+}
+
+/// Runs the tests of `response` in the project.
+fn run_fixtures_of(dir: &Path, response: &Value) {
+    let path = dir.join("tests/generated/one.aic");
+    fs::create_dir_all(path.parent().expect("folder")).expect("make folder");
+    fs::write(&path, content(response, "attribute-test-fixture")).expect("write");
+    assert_eq!(failed_tests(dir), [""; 0]);
+    fs::remove_file(&path).expect("remove");
+}
+
 #[test]
 fn a_type_without_a_value_has_a_clear_error() {
     let dir = tempdir().expect("tempdir");

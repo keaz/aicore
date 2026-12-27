@@ -1618,7 +1618,7 @@ fi
     expect_run_value "examples/e7/scaffold_examples" "42"
     expect_run_value "examples/e7/agent_commands" "42"
     expect_run_value "examples/e7/patch_protocol" "42"
-    expect_run_value "examples/e7/spec_first" "60"
+    expect_run_value "examples/e7/spec_first" "70"
     expect_run_value "examples/vscode/snippets_showcase.aic" "42"
     expect_run_value "examples/vscode/inlay_hints_demo.aic" "42"
     expect_run_value "examples/vscode/semantic_highlighting_showcase.aic" "42"
@@ -1973,8 +1973,11 @@ PY
     cp -R "examples/e7/spec_first" "$spec_project"
     "${AIC[@]}" synthesize --from spec price_after --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_report.json"
     grep -q '"form": "imports-project"' "$ARTIFACT_DIR/synthesize_report.json"
+    "${AIC[@]}" synthesize --from spec price_from --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_pair_report.json"
+    grep -q 'fn test_price_from_requires_least_le_price' "$ARTIFACT_DIR/synthesize_pair_report.json"
     "${AIC[@]}" test "$spec_project" --json >"$ARTIFACT_DIR/spec_first_test_report.json"
-    grep -q '"passed": 2' "$ARTIFACT_DIR/spec_first_test_report.json"
+    grep -q '"passed": 5' "$ARTIFACT_DIR/spec_first_test_report.json"
+    grep -q '"failed": 0' "$ARTIFACT_DIR/spec_first_test_report.json"
 
     "${AIC[@]}" test "examples/e7/test_framework" --json >"$ARTIFACT_DIR/test_framework_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/test_framework_report.json" >/dev/null

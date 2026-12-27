@@ -1,0 +1,4 @@
+spec fn price_from(price: Int, least: Int, off: Percent) -> Int {
+    requires least > 0 && least <= price
+    ensures least <= result && result <= price
+}
