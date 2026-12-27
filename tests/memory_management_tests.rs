@@ -514,6 +514,62 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     assert_eq!(allocations, allocations_for_none);
 }
 
+/// `for _ in items` ends each item before the body, but only when the loop owns it. The
+/// items of a list stay with the list. A `Box` and `Option[Box[T]]` were ended there.
+#[test]
+fn a_loop_without_a_name_leaves_the_items_in_the_list() {
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.map;
+import std.vec;
+
+trait Shape { fn area(self: Self) -> Int; }
+struct Square { side: Int }
+impl Shape[Square] { fn area(self: Square) -> Int { self.side * self.side } }
+struct Cell { value: Box[Int], name: String }
+enum Link { Next(Box[Int]), End }
+
+fn adder(n: Int) -> Fn(Int) -> Int { |x: Int| -> Int { x + n } }
+fn rounds[T](items: Vec[T]) -> Int {
+    let mut n = 0;
+    for _ in items { n += 1; };
+    for _ in items { for _ in items { n += 10; }; };
+    n
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let boxes = [box.new_box(1), box.new_box(2)];
+    let shapes: Vec[dyn Shape] = [Square { side: 3 }];
+    let calls = [adder(1), adder(2)];
+    let cells = [Cell { value: box.new_box(4), name: f"n{1}" }];
+    let options = [Some(box.new_box(5)), None];
+    let links = [Next(box.new_box(6)), End()];
+    let mut n = 0;
+    for _ in boxes { n += 1; };
+    for _ in shapes { n += 1; };
+    for _ in calls { n += 1; };
+    for _ in cells { n += 1; };
+    for _ in options { n += 1; };
+    for _ in links { n += 1; };
+    println_int(n);
+    println_int(rounds(boxes) + rounds(shapes) + rounds(calls) + rounds(cells) + rounds(options) + rounds(links));
+    println_int(*boxes[0] + *boxes[1] + shapes[0].area() + (calls[1])(10));
+    println_str(f"{*cells[0].value} {cells[0].name}");
+    println_int(match options[0] { Some(one) => *one, None => 0 });
+    println_int(match links[0] { Next(one) => *one, End => 0 });
+    let named: Map[String, Box[Int]] = map.insert(map.new_map(), "a", box.new_box(7));
+    for _ in named { };
+    for _ in [box.new_box(8), box.new_box(9)] { n += 1; };
+    println_int(n + *map.get(named, "a").unwrap_or(box.new_box(0)));
+    0
+}
+"#,
+        &["10", "190", "24", "4 n1", "5", "6", "19"],
+    );
+}
+
 /// The scope has the finished arguments until the call, also when a function value is
 /// called.
 #[test]

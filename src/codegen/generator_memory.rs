@@ -3637,6 +3637,10 @@ impl<'a> Generator<'a> {
         let Some(step) = find_local(&fctx.vars, &step_name) else {
             return;
         };
+        if fctx.mem.aliases.contains_key(&step.ptr) {
+            // The step borrows from the list. An item in a `Box` still has an owner here.
+            return;
+        }
         let LType::Struct(layout) = &step.ty else {
             return;
         };
