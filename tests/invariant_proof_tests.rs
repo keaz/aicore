@@ -208,7 +208,8 @@ fn the_text_and_the_numbers_keep_these_proofs_apart() {
     let report: Value = serde_json::from_str(&stdout(&aic(&folder, &args, None))).expect("JSON");
     let index = &report["programs"][0]["counts"]["index"];
     let expected = json!({
-        "proved": 1, "not_reached": 0, "proved_with_invariant": 2, "counter": 0, "open": 0
+        "proved": 1, "not_reached": 0, "proved_with_invariant": 2, "counter": 0, "open": 0,
+        "accepted": 0
     });
     assert_eq!(*index, expected);
     let line = "\n  index     3 places, 1 proved, 2 proved with an invariant, 0 open\n";
