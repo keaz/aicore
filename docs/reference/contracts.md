@@ -634,7 +634,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-With `string.char_count(s)` as the end of the loop, `s[i]` always finds a character, but the list has no proof for it yet. Use `for c in char.chars(s)` for the characters (`std.char`), or `bytes.from_string(s)[i]` for the bytes.
+Use `string.char_count(s)` as the end of the loop. Then `s[i]` and `string.char_at(s, i)` have a proof, as long as nothing changes `s` between. For all characters in their order, `for c in char.chars(s)` (`std.char`) is faster, because `s[i]` counts from the start of the text each time. For the bytes, use `bytes.from_string(s)[i]`.
 
 A normal `aic check` or `aic build` does not follow the lengths, because this needs more time. It leaves out the same checks as without this section.
 

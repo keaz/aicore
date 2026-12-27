@@ -7,13 +7,15 @@
 //! result has one more element only where the index is inside.
 //!
 //! The indexes of a text count characters, and its length counts bytes. How many characters a
-//! text has is a value of its own, which is not more than the length.
+//! text has is a value of its own, which is not more than the length. `char.chars` gives
+//! a list with this length, so it is `s.char_count()` too, and `s[i]` and
+//! `string.char_at` find each of the characters.
 
 use super::{Known, Sum, Walk, Way, LEN};
 use crate::const_eval::IntKind;
 use crate::ir;
 
-/// How many characters `s[i]` finds. No field has such a name.
+/// How many characters a text has. No field has such a name.
 const CHARACTERS: &str = "$characters";
 const TEXT: &str = "String";
 /// No program has so many bytes of memory. 64-bit processors give it fewer addresses.
@@ -141,7 +143,7 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    /// How many characters `s[i]` finds in the text `value`.
+    /// How many characters the text `value` has.
     pub(super) fn characters(&mut self, way: &mut Way, value: &Known) -> Option<Sum> {
         let Known::Data(atom) = value else {
             return None;
@@ -254,8 +256,13 @@ impl<'p> Walk<'p, '_> {
                 let list = if name == "vec_slice" { &list } else { ty };
                 self.slice(way, list, &length?, [values.get(1), values.get(2)])
             }
-            "string_trim" | "string_trim_start" | "string_trim_end" | "string_substring"
-            | "char_chars" => self.with_limits(way, ty, None, length),
+            "string_trim" | "string_trim_start" | "string_trim_end" | "string_substring" => {
+                self.with_limits(way, ty, None, length)
+            }
+            "char_chars" => {
+                let count = self.characters(way, values.first()?);
+                self.with_length(ty, count)
+            }
             "bytes_from_byte_values" | "bytes_to_byte_values" => self.with_length(ty, length),
             "string_split" => self.with_limits(way, ty, Some(Sum::number(1)), None),
             "string_split_first" => {

@@ -616,7 +616,7 @@
     "example.data.bitwise_protocol::unpack_i32_be": {"shift": "1 2 3 of 3"}
   },
   "examples/data/broken_text.aic": {
-    "examples.data.broken_text::broken_places": {"index": "of 1"},
+    "examples.data.broken_text::broken_places": {"index": "1 of 1"},
     "examples.data.broken_text::main": {"index": "of 1"}
   },
   "examples/data/bytes_api_roundtrip.aic": {
@@ -1157,6 +1157,7 @@
     "generated_tests.booking::print_free": {"ensures": "1 of 1"}
   },
   "examples/verify/known_lengths.aic": {
+    "verify.known_lengths::capitals": {"index": "1 2 of 2", "overflow": "1 of 1"},
     "verify.known_lengths::ends": {"index": "1 2 of 2", "overflow": "1 of 1"},
     "verify.known_lengths::largest": {"index": "1 2 of 2"},
     "verify.known_lengths::last_space": {"index": "1 of 1"},

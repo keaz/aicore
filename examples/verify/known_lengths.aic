@@ -34,6 +34,17 @@ fn last_space(text: String) -> Int {
     found
 }
 
+// `char_count` counts what `text[i]` finds, so each index below it has a proof.
+fn capitals(text: String) -> Int {
+    let mut found = 0;
+    for i in 0..string.char_count(text) {
+        if text[i] != string.to_lower(text[i]) {
+            found += 1;
+        };
+    };
+    found
+}
+
 // The place that `index_of` finds is in the text, and the text that it looked for is there.
 fn value_of(line: String) -> String {
     match string.index_of(line, "=") {
@@ -61,6 +72,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let values = [3, 8, 5];
     print_int(largest(values));
     print_int(last_space("a b c"));
+    print_int(capitals("Ada Lovelace"));
     println_str(value_of("port=8080"));
     print_int(with_total(values, 16));
     print_int(ends(values).len());

@@ -423,7 +423,7 @@ class Lists:
         else:
             self.ask(depth, sizes, [], texts)
             item, other = self.fresh("i"), self.choice.choice(texts)
-            # A cut character counts for `char_count`, and `text[i]` stops there.
+            # Each byte of a cut character counts as one for `char_count` and `text[i]`.
             end, use = self.one_of(
                 (f"{text}.len()", f"bytes.from_string({other})[{item}]"),
                 (f"{text}.len()", f"{other}[{item}]"),

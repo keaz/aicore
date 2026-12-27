@@ -140,11 +140,42 @@ fn yes_much_work_in_small_functions(raw: Vec[Int]) -> Int {
     last
 }
 
-// `s[i]` finds each character that `char_count` counts, but the list does not know this.
-fn no_characters_to_their_count(s: String) -> Int {
+fn yes_characters_to_their_count(s: String) -> Int {
     let mut last = 0;
     for i in 0..string.char_count(s) {
         last = s[i].len();
+        last = char.char_to_int(char.chars(s)[i]);
+        let found = match string.char_at(s, i) { Some(_) => 1, None => 0 };
+        last = last / found;
+    };
+    last
+}
+
+fn yes_last_character(s: String) -> String {
+    let count = string.char_count(s);
+    if count == 0 { "" } else { s[0] + s[count - 1] }
+}
+
+fn no_character_at_the_count(s: String) -> String {
+    let count = string.char_count(s);
+    if count == 0 { "" } else { s[count] }
+}
+
+fn no_characters_of_a_changed_text(text: String) -> Int {
+    let mut s = text;
+    let mut last = 0;
+    for i in 0..string.char_count(s) {
+        last = s[i].len();
+        s = string.trim(s);
+    };
+    last
+}
+
+fn no_characters_of_another_text(s: String) -> Int {
+    let short = string.trim(s);
+    let mut last = 0;
+    for i in 0..string.char_count(s) {
+        last = short[i].len();
     };
     last
 }
@@ -587,9 +618,12 @@ fn run(case: Int, v: Vec[Int], s: String, n: Int) -> Int effects { io } capabili
             yes_many_steps(n > 0, n > 1, n > 2, n > 3, n > 4)
                 + no_many_steps(n > 0, n > 1, n > 2, n > 3, n > 4)
         },
-        39 => no_characters_to_their_count(s) + yes_characters_in_a_list(s),
+        39 => yes_characters_to_their_count(s) + yes_characters_in_a_list(s),
         40 => yes_much_work_in_small_functions(v),
         41 => yes_early_return(v, n) + no_early_return(v, n) + no_change_in_a_small_function(v, n),
+        42 => yes_last_character(s).len() + no_character_at_the_count(s).len(),
+        43 => no_characters_of_a_changed_text(s),
+        44 => no_characters_of_another_text(s),
         _ => after_requires(v),
     }
 }
@@ -600,7 +634,7 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     let texts = ["", " ", "a", "a==", "\u{e9}=\u{fc}", cut];
     let mut results = 0;
     let mut panics = 0;
-    for case in 0..43 {
+    for case in 0..46 {
         for v in lists {
             for s in texts {
                 for n in -1..5 {
