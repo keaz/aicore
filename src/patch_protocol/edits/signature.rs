@@ -1,7 +1,7 @@
 //! `replace_signature`: the parts of a function before its body.
 
 use super::places::plan_of;
-use super::{indent_lines, normalize_ws, Plan, SourceFile, TextEdit};
+use super::{indent_lines, layout, normalize_ws, Plan, SourceFile, TextEdit};
 use crate::ast;
 use crate::lexer::{Token, TokenKind};
 use crate::patch_protocol::PatchParamSpec;
@@ -82,7 +82,8 @@ impl SourceFile<'_> {
             let start = arrow
                 .filter(|_| has_arrow)
                 .map_or(result_end, |it| it.span.start);
-            edit(start, result_end, result_text(has_arrow, ty), "the result");
+            let text = result_text(has_arrow, &layout::ty(ty));
+            edit(start, result_end, text, "the result");
         }
 
         let clauses = clauses(self.tokens_in(result_end, function.body.span.start));
@@ -99,7 +100,8 @@ impl SourceFile<'_> {
             (!names.is_empty()).then(|| format!("{{ {names} }}"))
         };
         let condition = |text: &str| {
-            let text = indent_lines(text.trim(), &format!("{indent}        "), false);
+            let text = layout::condition(text.trim());
+            let text = indent_lines(&text, &format!("{indent}        "), false);
             (!text.is_empty()).then_some(text)
         };
         let parts = [
@@ -135,7 +137,51 @@ impl SourceFile<'_> {
                 edit(start, rest.end, String::new(), &part);
             }
         }
-        Ok(plan_of(self.text, edits))
+        let plan = plan_of(self.text, edits);
+        // From the `pub` on, which the function does not have in its span.
+        let word = header.iter().find(|it| matches!(it.kind, TokenKind::KwFn));
+        let word = word.map_or(function.span.start, |it| it.span.start);
+        let line = self.text[..word].rfind('\n').map_or(0, |at| at + 1);
+        Ok(self.with_header_layout(plan, line + indent.len(), function.body.span.start))
+    }
+
+    /// When the header between `start` and `end` has the layout of `aic fmt`, it also has it
+    /// after the plan. Another header changes only in the parts of the plan.
+    fn with_header_layout(&self, plan: Plan, start: usize, end: usize) -> Plan {
+        let (Some(first), Some(last)) = (plan.edits.first(), plan.edits.last()) else {
+            return plan;
+        };
+        if first.start < start || last.end > end {
+            return plan;
+        }
+        let indent = self.indent_at(start);
+        let old = &self.text[start..end];
+        let laid_out = |header: &str| {
+            let header = layout::header(header, indent.len())?;
+            Some(indent_lines(&header, indent, false))
+        };
+        if laid_out(old).as_deref() != Some(old.trim_end()) {
+            return plan;
+        }
+        let mut new = old.to_string();
+        for edit in plan.edits.iter().rev() {
+            let range = edit.start - start..edit.end - start;
+            new.replace_range(range, &edit.replacement);
+        }
+        match laid_out(&new).filter(|it| *it != new.trim_end()) {
+            Some(mut header) => {
+                // A header of more than one line has the `{` on a line of its own.
+                let is_free = matches!(self.text.as_bytes().get(end), Some(b'{'));
+                match is_free && header.contains('\n') {
+                    true => header.push_str(&format!("\n{indent}")),
+                    false if is_free => header.push(' '),
+                    false => {}
+                }
+                let messages: Vec<_> = plan.edits.iter().map(|it| it.message.as_str()).collect();
+                Plan::one(start, end, header, messages.join(", "))
+            }
+            None => plan,
+        }
     }
 
     /// The new list, or nothing when it has the parameters that are there. The receiver of a

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{indent_lines, item_name, new_items, Plan, SourceFile, TextEdit};
+use super::{indent_lines, item_name, layout, new_items, Plan, SourceFile, TextEdit};
 use crate::ast::{self, TypeKind};
 use crate::lexer::TokenKind;
 use crate::span::Span;
@@ -210,7 +210,11 @@ impl SourceFile<'_> {
             true => self.comment_start(place.range.start),
             false => place.range.start,
         };
-        let text = indent_lines(source, self.indent_at(place.range.start), false);
+        let new = match place.member {
+            Some(_) => layout::members(source, matches!(item, ast::Item::Trait(_))),
+            None => layout::items(source),
+        };
+        let text = indent_lines(&new, self.indent_at(place.range.start), false);
         let message = format!("replace `{name}`");
         Ok(Plan::one(start, place.range.end, text, message))
     }
@@ -314,7 +318,7 @@ pub(in crate::patch_protocol) fn new_methods(
     of_impl.or_else(|error| members_in("trait Block", source, operation).map_err(|_| error))
 }
 
-fn members_in(head: &str, source: &str, operation: &str) -> Result<Vec<String>, String> {
+pub(super) fn members_in(head: &str, source: &str, operation: &str) -> Result<Vec<String>, String> {
     let text = format!("{head} {{\n{source}\n}}\n");
     let new = SourceFile::parse("source", &text)
         .map_err(|error| format!("`source` of {operation} has errors: {error}"))?;

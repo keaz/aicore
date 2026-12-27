@@ -950,6 +950,7 @@ Patch behavior:
 
 - supported operation kinds are `create_file`, `add_import`, `add_function`, `add_item`, `add_doc_comment`, `replace_function_body`, `replace_signature`, `replace_item`, `remove_item`, `add_match_arm`, `modify_match_arm`, and `add_field`
 - operations with the same anchor keep the order of the document, and an operation can name what an earlier one added
+- new text gets the layout of `aic fmt`, and a file that passes `aic fmt --check` also passes after the patch ([rules](agent-tooling/patch-authoring.md#the-layout-of-the-new-text))
 - `preview` is deterministic and write-free for a fixed project + patch document
 - `apply` writes only after every operation parses cleanly and the patched project has no error of `aic check`, also none of `[checks] panic = "deny"` and of the functions that the check runs ([which checks run](agent-tooling/patch-authoring.md#the-check-of-a-patch))
 - a project that is semantically invalid after the last operation is rejected as `conflicts[].kind = "validate_semantics"` with the `operation_index` that brought the error; the states in between may be invalid

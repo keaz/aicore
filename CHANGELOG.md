@@ -57,6 +57,7 @@ This file has a section for each release. The newest is at the top. Each section
 - `aic check --warn-unused` looks at all modules of a package, and also names unused methods, constants and types ([what counts as used](docs/examples/unused-warnings-workflow.md#what-counts-as-used)).
 - A file with only `spec fn` declarations no longer counts as a broken program: `aic coverage`, `context`, `query`, `symbols`, `impact` and `review` leave it out, also below `src`, and `aic patch` can create one ([spec files](docs/cli-contract.md#spec-files)).
 - `aic patch` can change what is there: `replace_signature` for parameters, result, effects and contracts, `replace_item`, `remove_item` for an item, a method or an import, and a `///` comment that replaces the old one. New methods go into an `impl` block with `"after_symbol": "Type::method"`. A patch that breaks a test through a changed signature is refused ([guide](docs/agent-tooling/patch-authoring.md#supported-operations)).
+- The text that `aic patch` adds has the layout of `aic fmt`. A file that passes `aic fmt --check` also passes after the patch, and in another file only the lines of the patch change ([rules](docs/agent-tooling/patch-authoring.md#the-layout-of-the-new-text)).
 
 ### Changes that break older programs
 

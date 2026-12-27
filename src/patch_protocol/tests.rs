@@ -8,6 +8,7 @@ use super::write::{with_fault, Fault};
 use super::*;
 
 mod items;
+mod layout;
 
 struct Project(TempDir);
 
@@ -585,7 +586,7 @@ fn only_the_end_of_the_document_has_to_pass_the_type_check() {
         "new_body": "P { x: 1, y: 2 }.y"
     });
     let text = patched(source, json!([field, body]));
-    assert!(text.contains("P { x: 1, y: 2 }.y"));
+    assert!(text.contains("P {x: 1, y: 2}.y"));
 
     // The conflict names the operation that brought the error.
     let other = function("other", json!("main"));

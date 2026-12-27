@@ -113,6 +113,14 @@ A preview reads the files one after the other. When a program writes during the 
 
 No operation renames something everywhere. Replace the item and its uses in one document, or edit the text of the files.
 
+### The layout of the new text
+
+The text that a patch adds gets the layout of [`aic fmt`](commands/aic-fmt.md), so a document can have it on one line or with any indentation. Comments stay. The edits of a preview show this text, and the apply writes the same.
+
+- A file that passes `aic fmt --check` also passes after the patch. There is no need for `aic fmt` after it, which would make the receipt of a later preview old.
+- In a file with another layout, only the lines of the patch change. A new item, body or arm has the layout, and the rest of the file stays. A signature with another layout gets only its new parts.
+- `create_file` writes the whole text with the layout, but not that of a spec file, which `aic fmt` leaves out too.
+
 ### Names of items
 
 An operation names what it changes in one of these ways:
@@ -164,7 +172,7 @@ Required fields:
 
 - `kind: "create_file"`
 - `target_file`: a path in the project that ends in `.aic`. The file must not exist. Missing folders are created.
-- `content`: the text of the file, which can be only the `module` line
+- `content`: the text of the file, which can be only the `module` line. The file gets [the layout of `aic fmt`](#the-layout-of-the-new-text)
 
 Example:
 
@@ -361,7 +369,7 @@ Required fields:
 
 - `kind: "replace_item"`
 - `symbol`: an item, a method or a whole `impl` block ([names](#names-of-items))
-- `source`: the new text, with exactly one declaration that has the same name. A struct can become an enum. A method needs no indentation
+- `source`: the new text, with exactly one declaration that has the same name. A struct can become an enum. A method needs no indentation of its block
 
 Optional fields:
 

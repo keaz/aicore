@@ -23,7 +23,9 @@ mod edits;
 mod receipt;
 mod write;
 
-use edits::{item_name, normalize_ws, NewArm, NewSignature, Plan, SourceFile, Tails, TextEdit};
+use edits::{
+    item_name, layout, normalize_ws, NewArm, NewSignature, Plan, SourceFile, Tails, TextEdit,
+};
 use receipt::MalformedReceipt;
 pub use receipt::{PatchReceipt, Recovery, StalePreview, StaleReason};
 
@@ -653,15 +655,17 @@ impl PatchedProject {
             content,
         } = operation
         {
+            let mut content = content.clone();
             let path = self
                 .new_file(target_file)
                 .map_err(|message| conflict(operation_index, "resolve_target", message, None))?;
             let label = display_path(&path);
             // The check after the last operation knows the types that a spec names.
-            if !is_spec_file(content) {
-                SourceFile::parse(&label, content).map_err(|message| {
+            if !is_spec_file(&content) {
+                SourceFile::parse(&label, &content).map_err(|message| {
                     conflict(operation_index, "validate", message, Some(&path))
                 })?;
+                content = layout::file(&content);
             }
             let state = FileState {
                 original: None,
@@ -671,7 +675,7 @@ impl PatchedProject {
             let edit = TextEdit {
                 start: 0,
                 end: 0,
-                replacement: content.clone(),
+                replacement: content,
                 message: format!("create file `{target_file}`"),
             };
             return Ok(describe_edits(&label, "", vec![edit], operation_index));
@@ -700,6 +704,7 @@ impl PatchedProject {
             plan_operation(operation, &file, tails).map_err(|message| conflict("plan", message))?;
         let updated = apply_text_edits(&source, &plan.edits);
         SourceFile::parse(&label, &updated).map_err(|message| conflict("validate", message))?;
+        let (plan, updated) = layout::settle(&source, updated, plan);
         tails.update(&plan);
         if let Some(state) = self.files.get_mut(&path) {
             state.current = updated;

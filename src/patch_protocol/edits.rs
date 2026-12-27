@@ -11,6 +11,7 @@ use super::{
     summarize_error_diagnostics, PatchFieldSpec, PatchFunctionSpec, PatchParamSpec, PatchVisibility,
 };
 
+pub(super) mod layout;
 mod places;
 mod signature;
 
@@ -292,16 +293,19 @@ impl<'a> SourceFile<'a> {
             }
         }
         let name = function.name.trim();
-        let text = render_function_spec(function)?;
+        let mut text = render_function_spec(function)?;
         let is_same = |item: &ast::Item| matches!(item, ast::Item::Function(it) if it.name == name);
         if let Some(block) = self.block_of_member(after_symbol) {
             new_members(&text, block, "add_function")?;
             self.refuse_member(block, name)?;
+            text = layout::members(&text, matches!(block, ast::Item::Trait(_)));
         } else if self.items().iter().any(is_same) {
             return Err(format!(
                 "function `{name}` already exists in {}",
                 self.label
             ));
+        } else {
+            text = layout::items(&text);
         }
         self.add_after(tails, after_symbol, &text, format!("add function `{name}`"))
     }
@@ -320,7 +324,8 @@ impl<'a> SourceFile<'a> {
             }
             let names: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
             let message = format!("add {} to `{}`", names.join(", "), self.key_of_item(block));
-            return self.add_after(tails, after_symbol, source, message);
+            let source = layout::members(source, matches!(block, ast::Item::Trait(_)));
+            return self.add_after(tails, after_symbol, &source, message);
         }
         let new = new_items(source, "add_item")?;
         for item in new.items() {
@@ -343,7 +348,7 @@ impl<'a> SourceFile<'a> {
             })
             .collect();
         let message = format!("add {}", heads.join(", "));
-        self.add_after(tails, after_symbol, source, message)
+        self.add_after(tails, after_symbol, &layout::items(source), message)
     }
 
     fn refuse_member(&self, block: &ast::Item, name: &str) -> Result<(), String> {
@@ -486,7 +491,8 @@ impl<'a> SourceFile<'a> {
             return Err(format!("function `{target}` has no body"));
         }
         let indent = self.indent_at(function.span.start);
-        let body = indent_lines(body, &format!("{indent}    "), true);
+        let body = layout::body(body, indent.len());
+        let body = indent_lines(&body, &format!("{indent}    "), true);
         let text = format!("{{\n{body}\n{indent}}}");
         let message = format!("replace the body of function `{target}`");
         Ok(Plan::one(span.start, span.end, text, message))
@@ -522,7 +528,7 @@ impl<'a> SourceFile<'a> {
             .rfind('}')
             .map(|at| strukt.span.start + at)
             .ok_or_else(|| format!("failed to locate closing brace for struct `{target}`"))?;
-        let entry = format!("{name}: {ty}");
+        let entry = format!("{name}: {}", layout::ty(ty));
         let message = format!("add field `{name}` to struct `{target}`");
         let Some(last) = strukt.fields.last() else {
             let text = format!("\n    {entry},\n");
@@ -676,7 +682,16 @@ impl<'a> SourceFile<'a> {
         let index = found.arm(arm_pattern, &place)?;
         let arm = &found.arms[index];
         let mut edits = Vec::new();
-        if let Some(pattern) = new_pattern.map(str::trim) {
+        let old = (
+            &self.text[arm.start..arm.head_end],
+            &self.text[arm.body_start..arm.end],
+        );
+        let (pattern, body) = layout::arm(
+            new_pattern.unwrap_or(old.0).trim(),
+            new_body.unwrap_or(old.1).trim(),
+            self.indent_at(arm.start).len(),
+        );
+        if let Some(pattern) = new_pattern.map(|_| pattern.as_str()) {
             if let Some(guard) = arm.guard.as_ref().filter(|_| !arm.is_head(arm_pattern)) {
                 return Err(format!(
                     "the arm `{arm_pattern}` has the guard `{guard}`; write it in `arm_pattern`, and in `new_pattern` to keep it"
@@ -695,7 +710,7 @@ impl<'a> SourceFile<'a> {
                 ),
             });
         }
-        if let Some(body) = new_body {
+        if new_body.is_some() {
             let is_last = index + 1 == found.arms.len();
             // Only a body that ends in `}` can stand before the next arm without a comma.
             let comma = if arm.comma_end.is_none() && !is_last {
@@ -703,7 +718,7 @@ impl<'a> SourceFile<'a> {
             } else {
                 ""
             };
-            let body = indent_lines(body.trim(), self.indent_at(arm.start), false);
+            let body = indent_lines(&body, self.indent_at(arm.start), false);
             edits.push(TextEdit {
                 start: arm.body_start,
                 end: arm.end,
@@ -766,13 +781,13 @@ impl<'a> SourceFile<'a> {
                 catch_all.unwrap_or(found.arms.len())
             }
         };
-        let entry = |start: usize| {
-            let body = indent_lines(arm.body.trim(), self.indent_at(start), false);
-            format!("{pattern} => {body}")
+        let entry = |indent: &str| {
+            let (pattern, body) = layout::arm(pattern, arm.body.trim(), indent.len());
+            format!("{pattern} => {}", indent_lines(&body, indent, false))
         };
         if let Some(arm) = count.checked_sub(1).map(|index| &found.arms[index]) {
             let indent = self.indent_at(arm.start);
-            let entry = entry(arm.start);
+            let entry = entry(indent);
             let (edits, end) = self.add_entry(
                 arm.end,
                 arm.comma_end,
@@ -788,8 +803,8 @@ impl<'a> SourceFile<'a> {
         }
         let Some(first) = found.arms.first() else {
             let indent = self.indent_at(found.close);
-            let body = indent_lines(arm.body.trim(), &format!("{indent}    "), false);
-            let text = format!("\n{indent}    {pattern} => {body},\n{indent}");
+            let entry = entry(&format!("{indent}    "));
+            let text = format!("\n{indent}    {entry},\n{indent}");
             return Ok(Plan::one(found.close, found.close, text, message));
         };
         let indent = self.indent_at(first.start);
@@ -798,7 +813,7 @@ impl<'a> SourceFile<'a> {
             true => format!("\n{indent}"),
             false => " ".to_string(),
         };
-        let text = format!("{},{gap}", entry(first.start));
+        let text = format!("{},{gap}", entry(indent));
         Ok(Plan::one(first.start, first.start, text, message))
     }
 }
@@ -874,7 +889,7 @@ impl PatchParamSpec {
             ("", _) => Err("each parameter needs a `name`".to_string()),
             (name, "") if self.is_receiver() => Ok(name.to_string()),
             (name, "") => Err(format!("the parameter `{name}` needs a `ty`")),
-            (name, ty) => Ok(format!("{name}: {ty}")),
+            (name, ty) => Ok(format!("{name}: {}", layout::ty(ty))),
         }
     }
 }
@@ -937,6 +952,17 @@ fn render_function_spec(function: &PatchFunctionSpec) -> Result<String, String> 
 /// Puts `indent` before each line, or before each one but the first. A line that starts
 /// in a string stays as it is, because its spaces are a part of the string.
 fn indent_lines(text: &str, indent: &str, with_first: bool) -> String {
+    let mut is_first = true;
+    map_lines(text, |line| {
+        let is_free = line.trim().is_empty() || is_first && !with_first;
+        is_first = false;
+        let indent = if is_free { "" } else { indent };
+        format!("{indent}{}", line.trim_end())
+    })
+}
+
+/// Gives each line a new text, but not one that starts in a string.
+fn map_lines(text: &str, mut new: impl FnMut(&str) -> String) -> String {
     let (tokens, _) = lexer::lex(text, "");
     let is_in_string = |start: usize| {
         let index = tokens.partition_point(|token| token.span.end <= start);
@@ -950,11 +976,10 @@ fn indent_lines(text: &str, indent: &str, with_first: bool) -> String {
         if start > 0 {
             out.push('\n');
         }
-        let is_plain = !is_in_string(start);
-        if is_plain && !line.trim().is_empty() && (start > 0 || with_first) {
-            out.push_str(indent);
+        match is_in_string(start) {
+            true => out.push_str(line),
+            false => out.push_str(&new(line)),
         }
-        out.push_str(if is_plain { line.trim_end() } else { line });
         start += text[start..].find('\n').map_or(0, |at| at + 1);
     }
     out
@@ -1100,6 +1125,24 @@ fn render_pattern(pattern: &Pattern) -> String {
             format!("{} {{ {} }}", name, rendered.join(", "))
         }
     }
+}
+
+/// How many bytes two texts have in common at their start, and then at their end.
+fn common_ends(left: &str, right: &str) -> (usize, usize) {
+    let before = left.char_indices().zip(right.chars());
+    let before = before.take_while(|((_, left), right)| left == right);
+    let before = before.last().map_or(0, |((at, it), _)| at + it.len_utf8());
+    let most = left.len().min(right.len()) - before;
+    let after = left.chars().rev().zip(right.chars().rev());
+    let after = after.take_while(|(left, right)| left == right);
+    let mut len = 0;
+    for (it, _) in after {
+        if len + it.len_utf8() > most {
+            break;
+        }
+        len += it.len_utf8();
+    }
+    (before, len)
 }
 
 pub(super) fn normalize_ws(input: &str) -> String {

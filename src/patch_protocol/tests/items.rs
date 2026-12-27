@@ -94,7 +94,7 @@ fn each_part_of_a_signature_changes_alone() {
         ),
         (
             json!({ "effects": ["io", "fs"], "capabilities": ["io", "fs"] }),
-            "fn unused(a: Int, b: Int) -> Int effects { io, fs } capabilities { io, fs } requires a > 0 ensures result >= a {",
+            "fn unused(a: Int, b: Int) -> Int\n    effects { fs, io }\n    capabilities { fs, io }\n    requires a > 0\n    ensures result >= a\n{",
         ),
         (
             json!({ "requires": "a > 0 && b > 0" }),

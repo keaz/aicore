@@ -1968,6 +1968,8 @@ PY
     diff -r "examples/e7/patch_signatures" "$signature_project"
     "${AIC[@]}" patch --apply "$signature_project/patches/add_parameter_patch.json" --project "$signature_project" --json >/dev/null
     "${AIC[@]}" check "$signature_project" >/dev/null
+    # The files have the layout of `aic fmt` before the patch and after it.
+    "${AIC[@]}" fmt --check "$signature_project"
     test "$("${AIC[@]}" run "$signature_project")" = "$(printf '1\n0')"
     "${AIC[@]}" test "$signature_project" --json >"$ARTIFACT_DIR/patch_signatures_test_report.json"
     grep -q '"passed": 1' "$ARTIFACT_DIR/patch_signatures_test_report.json"

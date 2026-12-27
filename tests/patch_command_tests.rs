@@ -524,6 +524,7 @@ fn a_new_parameter_changes_all_callers_or_nothing() {
     let response = project.patch("--apply", &Value::from(all.clone()));
     assert_eq!(response["ok"], true, "{response:#}");
     assert_eq!(response["previews"], preview["previews"]);
+    assert!(project.aic(&["fmt", "--check", "."]).status.success());
     assert_eq!(project.errors(), []);
     let run = project.aic(&["run", "."]);
     assert_eq!(String::from_utf8_lossy(&run.stdout), "1\n0\n");
