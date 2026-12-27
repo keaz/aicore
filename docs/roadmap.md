@@ -30,4 +30,4 @@ This page says what comes next. It has no dates: a version comes when its work i
 
 ## Take part
 
-[These issues are free](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22), and [CONTRIBUTING.md](../CONTRIBUTING.md#take-an-issue) says how you take one. Bug reports, documents, examples and packages are welcome at any time. The [detailed plan](prod-readiness/execution-plan.md) has the order of all the work.
+[These issues are free](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22), [these are good for a start](https://github.com/keaz/aicore/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22), and [CONTRIBUTING.md](../CONTRIBUTING.md#take-an-issue) says how you take one. Bug reports, documents, examples and packages are welcome at any time. The [detailed plan](prod-readiness/execution-plan.md) has the order of all the work.

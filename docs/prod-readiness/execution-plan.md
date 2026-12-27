@@ -10,7 +10,7 @@ This file is the work queue for the roadmap. It records the state the work start
 
 - the open issues of [Wave 6](#wave-6-before-version-10) (speed) and [Wave 7](#wave-7-programs-that-cannot-stop) (proofs)
 - the seven nightly runs for the memory, [#591](https://github.com/keaz/aicore/issues/591)
-- the issues about contributors, [#602](https://github.com/keaz/aicore/issues/602) to [#606](https://github.com/keaz/aicore/issues/606)
+- two issues about contributors: two weeks with a green `main` each day, [#604](https://github.com/keaz/aicore/issues/604), and the packages, [#606](https://github.com/keaz/aicore/issues/606)
 
 Windows waits ([#429]). The sections of Waves 0 to 5 are a record of finished work.
 
