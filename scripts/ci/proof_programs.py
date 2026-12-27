@@ -225,7 +225,10 @@ class Writer(lists.Lists, limits.Limits):
             byte = self.choice.choice(scope.bytes) if scope.bytes else "7u8"
             items = self.choice.choice(scope.vecs) if scope.vecs else "[1, 2]"
             return f"{other}({a}, {b}, {byte}, {items})"
-        return f"{a}.{self.one_of('wrapping_add', 'saturating_sub', 'wrapping_mul')}({b})"
+        method = self.one_of(
+            "wrapping_add", "saturating_add", "saturating_sub", "saturating_mul", "wrapping_mul"
+        )  # fmt: skip
+        return f"{a}.{method}({b})"
 
     def comparison(self, scope: Scope) -> str:
         a, b = self.atom(scope), self.int(scope, self.one_of(0, 0, 1))
@@ -305,7 +308,10 @@ class Writer(lists.Lists, limits.Limits):
                 value = int(self.number().strip("(-)")) % 256
                 old = self.choice.choice(scope.bytes) if scope.bytes else "3u8"
                 op = self.one_of("+", "-", "*", "/", "%", "<<", ">>")
-                self.write(depth, f"let {name}: UInt8 = {old} {op} {value}u8;")
+                byte = f"{old} {op} {value}u8"
+                if self.odds(30):
+                    byte = f"{old}.saturating_{self.one_of('add', 'sub')}({value}u8)"
+                self.write(depth, f"let {name}: UInt8 = {byte};")
                 scope.bytes.append(name)
 
     def assign(self, scope: Scope, depth: int) -> None:

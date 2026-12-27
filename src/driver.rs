@@ -26,6 +26,7 @@ use crate::ownership;
 use crate::package_loader;
 use crate::package_loader::{LoadOptions, Sources, ON_DISK};
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
+use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
@@ -157,6 +158,7 @@ impl FrontendOutput {
             return diagnostics;
         }
         diagnostics.extend(self.broken_cost_contracts(build));
+        diagnostics.extend(self.broken_panic_setting(build.artifact));
         if build.artifact != ArtifactKind::Exe {
             return diagnostics;
         }
@@ -184,6 +186,37 @@ impl FrontendOutput {
             return Vec::new();
         }
         let mut found = cost::contracts::check(self, build, &ON_DISK);
+        found.retain(Diagnostic::is_error);
+        attach_line_columns(&mut found);
+        sort_diagnostics(&mut found);
+        found
+    }
+
+    /// Adds the errors and warnings of `[checks] panic = ".."` in `aic.toml` (see
+    /// [`panic_setting`]). A command that checks or builds a program calls this. One that
+    /// only reads a program does not: its answer helps to repair such an error.
+    pub fn check_panic_setting(&mut self, sources: &Sources) {
+        if has_errors(&self.diagnostics) {
+            return;
+        }
+        let started = Instant::now();
+        let mut found = panic_setting::check(self, sources, Product::Program);
+        if !found.is_empty() {
+            let spans = found.iter_mut().flat_map(|it| &mut it.spans);
+            attach_positions(spans, sources);
+            self.diagnostics.extend(found);
+            sort_diagnostics(&mut self.diagnostics);
+        }
+        self.timings.verify_ms += elapsed_ms(started);
+    }
+
+    /// The errors of `[checks] panic = "deny"` that an object file or a library has and the
+    /// check does not have: other code can call it.
+    pub fn broken_panic_setting(&self, artifact: ArtifactKind) -> Vec<Diagnostic> {
+        if artifact == ArtifactKind::Exe {
+            return Vec::new();
+        }
+        let mut found = panic_setting::check(self, &ON_DISK, Product::Library);
         found.retain(Diagnostic::is_error);
         attach_line_columns(&mut found);
         sort_diagnostics(&mut found);
@@ -336,7 +369,9 @@ pub fn run_frontend_without_tests(
     path: &Path,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    run_frontend_with_tests(path, options, &ON_DISK, Tests::LeftOut)
+    let mut front = run_frontend_with_tests(path, options, &ON_DISK, Tests::LeftOut)?;
+    front.check_panic_setting(&ON_DISK);
+    Ok(front)
 }
 
 /// Runs the frontend for `text` in the place of the text of `file`, which does not have to

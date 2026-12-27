@@ -13,17 +13,19 @@ use crate::metrics::MetricsThresholds;
 use crate::package_git::address::{check_commit, check_tag, kind_of, FORMS};
 use crate::package_git::{GitSource, Wanted};
 use crate::package_registry::{SemVer, VersionReq};
+use crate::panic_setting::PanicSetting;
 use crate::span::Span;
 use crate::suggest::closest_name;
 
 /// The sections of `aic.toml` with their keys. `[dependencies]` has the names of
 /// packages as keys.
-const SECTIONS: [(&str, &[&str]); 4] = [
+const SECTIONS: [(&str, &[&str]); 5] = [
     (
         "package",
         &["name", "version", "main", "aic", "language", "unstable"],
     ),
     ("dependencies", &[]),
+    ("checks", &["panic"]),
     ("native", &["libs", "search_paths", "objects"]),
     (
         "metrics",
@@ -254,6 +256,7 @@ fn parse_manifest_for(
     let mut native = NativeLinkConfig::default();
     let mut metrics = MetricsThresholds::default();
     let mut unstable = Vec::new();
+    let mut panic = None;
 
     for line in lines(text) {
         let (key, value) =
@@ -281,6 +284,7 @@ fn parse_manifest_for(
             ("package", "aic" | "language") => {}
             ("package", "unstable") => unstable = reader.strings_with_places(value)?,
             ("dependencies", name) => dependencies.push(reader.dependency(name, value)?),
+            ("checks", "panic") => panic = Some((reader.panic_setting(value)?, value.span())),
             ("native", "libs") => native.libs = reader.strings(value)?,
             ("native", "search" | "search_paths") => native.search_paths = reader.strings(value)?,
             ("native", "objects") => native.objects = reader.strings(value)?,
@@ -312,6 +316,7 @@ fn parse_manifest_for(
         metrics,
         language,
         unstable,
+        panic,
         warnings: reader.warnings,
     })
 }
@@ -361,6 +366,18 @@ impl Reader<'_> {
                 "write the value as `\"value\"`",
             )),
         }
+    }
+
+    fn panic_setting(&self, value: Text) -> Result<PanicSetting, Diagnostic> {
+        let name = self.string(value)?;
+        PanicSetting::of_name(&name).ok_or_else(|| {
+            self.error(
+                value,
+                format!("`{name}` is no value of `panic`"),
+                "write `\"deny\"` for an error at each place that can stop the program, or \
+                 `\"warn\"` for a warning; without the key there is neither",
+            )
+        })
     }
 
     fn strings(&self, value: Text) -> Result<Vec<String>, Diagnostic> {

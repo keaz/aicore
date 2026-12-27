@@ -22,6 +22,7 @@ use crate::driver::{
 };
 use crate::machine_paths;
 use crate::package_check::check_package;
+use crate::package_loader::ON_DISK;
 use crate::package_workflow::{
     compute_package_checksum_for_path, native_link_config, resolve_dependency_context,
     NativeLinkConfig, PackageOptions,
@@ -625,7 +626,11 @@ impl DaemonState {
             true => run_frontend_without_tests,
             false => run_frontend_with_options,
         };
-        let output = Arc::new(run(input, FrontendOptions { offline })?);
+        let mut output = run(input, FrontendOptions { offline })?;
+        if !is_build {
+            output.check_panic_setting(&ON_DISK);
+        }
+        let output = Arc::new(output);
         self.frontend_cache.insert(
             key(is_build),
             FrontendCacheEntry {

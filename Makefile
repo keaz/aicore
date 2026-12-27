@@ -198,6 +198,7 @@ STD_AND_CLI_TESTS := \
 	contract_language_tests \
 	contract_loop_proof_tests \
 	show_checks_tests \
+	panic_setting_tests \
 	checked_proof_tests \
 	known_length_tests \
 	loop_limit_proof_tests \

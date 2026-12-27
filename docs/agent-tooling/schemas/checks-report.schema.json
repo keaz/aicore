@@ -24,7 +24,7 @@
     },
     "ok": {
       "type": "boolean",
-      "description": "The program has no errors. An open place is no error."
+      "description": "The program has no errors, and the setting `panic = \"deny\"` refuses no place. Without this setting, an open place is no error."
     },
     "compiler_version": {
       "type": "string"
@@ -199,6 +199,7 @@
         "input",
         "counts",
         "tests_left_out",
+        "setting",
         "functions"
       ],
       "properties": {
@@ -247,6 +248,17 @@
           "minimum": 0,
           "description": "The functions for `aic test`, which are not in the report."
         },
+        "setting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/setting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[checks]` in the `aic.toml` of the package. `null` without it, and for a program outside of `src`."
+        },
         "functions": {
           "type": "array",
           "items": {
@@ -264,6 +276,7 @@
         "not_reached",
         "proved_with_invariant",
         "counter",
+        "accepted",
         "open"
       ],
       "properties": {
@@ -285,6 +298,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Counters that need more than 100 years to overflow. This is no proof."
+        },
+        "accepted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Not proved, and accepted with `#[may_panic(..)]`."
         },
         "open": {
           "type": "integer",
@@ -367,6 +385,7 @@
             "not_reached",
             "proved_with_invariant",
             "counter",
+            "accepted",
             "open"
           ]
         },
@@ -388,6 +407,10 @@
             "type": "string"
           },
           "description": "Only with the answer `proved_with_invariant`: the structs whose invariants the proof counts on, for values that the function got from other code."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Only with the answer `accepted`: the reason in `#[may_panic(..)]`."
         },
         "missing": {
           "type": "array",
@@ -482,6 +505,49 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "panic",
+        "is_program",
+        "refused",
+        "dependencies_that_can_stop",
+        "dependencies_with_lost_proofs"
+      ],
+      "properties": {
+        "panic": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "deny"
+          ]
+        },
+        "is_program": {
+          "type": "boolean",
+          "description": "The package has a `main` function, so a proof with an invariant is enough. It says nothing about other programs that use the package."
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of places that `deny` does not allow."
+        },
+        "dependencies_that_can_stop": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages in the program without `panic = \"deny\"`, other than `std`."
+        },
+        "dependencies_with_lost_proofs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages with `panic = \"deny\"` whose proofs count on an invariant that this program, or a program that uses this package, can break."
         }
       }
     }

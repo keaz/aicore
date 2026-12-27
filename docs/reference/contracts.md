@@ -604,23 +604,24 @@ To close an open place, make the missing condition true on each way to it: with 
 | `requires` | a call of a function with `requires` clauses |
 | `ensures` | an `ensures` clause |
 | `invariant` | an `invariant` or `decreases` clause of a loop, a new or changed value with an `invariant`, and the condition of a type |
-| `panic` | a call of `panic` |
+| `panic` | a call of `panic`, or of a function from another package with the effect `panic`, such as `assert` |
 
-There are five answers:
+There are six answers:
 
 - **proved**: this place cannot stop the program. `--show-checks=all` lists these places too.
 - **proved, with the invariant of `Cursor`**: the same, when each `Cursor` that the function gets fulfills its `invariant`. The numbers at the end keep these places apart ([when it counts](#an-invariant-of-a-value-from-other-code)).
 - **never reached**: no way through the function leads to the place. It counts as proved.
 - **needs more than 100 years**: a counter such as `found += 1`. It can overflow, but not in the life of the program. The compiler says this for a local name with 64 bits or more that starts with a constant and that each pass of a loop changes by 1. A pass cannot be faster than a nanosecond, except when the optimizer replaces a loop without other work by its result. So this is no proof. It does not hold for a field, or for a name that a closure or a `&mut` can change, because the compiler does not see all changes of it.
+- **accepted**: the compiler has no proof, and the function has a [`#[may_panic(..)]`](#a-package-that-cannot-stop-by-mistake) with a reason for this kind. The list shows the reason.
 - **open**: the compiler has no proof. The place can be right.
 
 What the list does not have:
 
 - The functions of `std` and of dependencies, and the functions for `aic test`. The last lines say how many test functions there are.
-- A call of a function of `std` that can stop the program itself. For example, `string.repeat` stops when the length of its result is too large for an `Int`. The list has only the `requires` clauses of such a function.
+- What happens inside a function of `std` that does not have the effect `panic`. For example, `string.repeat` stops when the length of its result is too large for an `Int`. The list has only the `requires` clauses of such a function.
 - What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
 
-The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths) and [more limits of loops and results](#what-the-list-knows-about-loops-and-results). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
+The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths) and [more limits of loops and results](#what-the-list-knows-about-loops-and-results). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0, except in a [package with `panic = "deny"`](#a-package-that-cannot-stop-by-mistake). The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
@@ -715,6 +716,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - When a function has very many ways, the compiler puts them together and keeps what is true on each of them.
 - `ensures !result || at < v.len()` says something about a `Bool` result, and the caller knows it where the result is `true`. `ensures match result { Some(n) => n >= 0, None => true }` says something about the value inside, and the caller knows it in the arm for `Some`.
 - The results of operators have limits: `n % 8` is from -7 to 7, `n & 7` is from 0 to 7, also for a negative `n`, and `a | b` is not below `a` when both are 0 or more. A product of two values with limits has limits too.
+- `a.saturating_sub(b)` is not above `a` when `b` is 0 or more, and it is `a - b` where that cannot be too large or too small. `saturating_add` has the same limits in the other direction.
 - The `invariant` of a struct is true for a value that the function itself made or changed, because the program checked it there. For a value from other code, see the [next section](#an-invariant-of-a-value-from-other-code).
 
 The work for one function has a limit here too. It counts steps and is 15 times as high as in a normal check, so a normal check does not need more time.
@@ -750,6 +752,89 @@ The program checks an invariant after each change, and a panic stops the code wh
 - **`clear_panic` and `clear_rwlock_panic`.** They open a lock again after a panic, and its value can be broken. The list counts on no such invariant in a program that uses one of them.
 
 **A package that you check alone** does not see the programs that use it. Such a program can have a `drop` method or a `clear_panic` of its own, and then the places with "with the invariant of" have no proof there. To get a proof for each program, compare the values in the function, or write a `requires` clause.
+
+## A package that cannot stop by mistake
+
+A package can ask for a proof at each of its [places that can stop a program](#the-places-that-can-stop-a-program). It says so in `aic.toml`:
+
+```toml
+[package]
+name = "shop"
+
+[checks]
+panic = "deny"
+```
+
+Then an open place in the package is the error `E4021` of `aic check`, `aic build` and `aic run`, and the editor shows it:
+
+```text
+error[E4021]: `a + b` can overflow, and this stops the program
+  --> src/main.aic:4:39
+      = not proved: a + b >= -9223372036854775808; a + b <= 9223372036854775807
+      help: the compiler knows: a is any Int (a parameter); b is any Int (a parameter)
+```
+
+`panic = "warn"` gives a warning for each place and the number of all places (`E4024`). It is for a package on its way to `"deny"`. Without the key nothing changes, and `aic init` does not write it.
+
+There are three ways to close a place. Try them in this order:
+
+1. **Limit the value where it comes in**, with a `requires` clause, or with a type such as `type Count = Int where 0 <= self && self <= 1_000_000`. Then the caller has the proof to give, and in a strict package each call needs one.
+2. **Return an error.** `a.checked_add(b)`, `a.checked_div(b)`, `v.get(i)` and `m.get(key)` are `None` when there is no result.
+3. **Accept the place**, when it is right for a reason that the compiler does not see:
+
+```aic
+import std.io;
+import std.vec;
+
+#[may_panic(index, reason = "a square is 0 or more, and % 4 keeps it below 4")]
+fn season(day: Int) -> String {
+    let small = day % 100;
+    let names = ["spring", "summer", "autumn", "winter"];
+    names[small * small % 4]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(season(3));
+    0
+}
+```
+
+- `#[may_panic(..)]` stands before a function or method with a body. It accepts all places of one kind in this function, and not those in the functions that it calls. For two kinds, write it twice.
+- The kinds are those of the [table](#the-places-that-can-stop-a-program): `overflow`, `index`, `division`, `shift`, `requires`, `ensures` and `invariant`. Without a kind or without a reason, it is `E4022`.
+- One that accepts nothing gets the warning `E4023`.
+- `aic check --show-checks` lists the accepted places with their reasons, and `aic diff --semantic` shows a new one (`accepted_places_changed`).
+
+What is allowed without an attribute:
+
+- **A call of `panic`.** The code shows it, so it is no mistake. The list has it. The same is true for a call of a function from `std` or from another package that has the effect `panic`, such as `assert`.
+- **A counter** that needs more than 100 years to overflow.
+- **An `ensures` clause of a C function.** Nothing can prove what C code returns. The program checks the clause after each call.
+- **The functions for `aic test`**, and the files outside of `src`, such as tests and examples.
+
+A proof that [counts on the invariant of a struct](#an-invariant-of-a-value-from-other-code) is enough in a package with a `main` function: the compiler sees the whole program. This holds for this program only, and `--show-checks` says so. In a package without `main`, and for `aic build --artifact lib` or `obj`, such a place is an error, because other code can leave a broken struct. Compare the values in the function, or write a `requires` clause.
+
+**Each package has a setting of its own.** Your setting says nothing about a dependency, and the setting of a dependency gives no errors in your program. `--show-checks` names the dependencies that are not strict:
+
+```text
+  shop has `panic = "deny"`
+  packages without `panic = "deny"`: prices
+```
+
+A strict package with a `main` function can also be a dependency. Its own check looks at its own program only, and there a proof can count on an invariant. Your program can break this invariant, with a `drop` method that gets the struct or with `clear_panic`. So `--show-checks` looks at these packages again, as parts of your program, and names those with a place that has no proof there:
+
+```text
+  packages with a proof that this program can break: cursors
+```
+
+This is no error in your program. To close such a place, change the package: compare the values in the function, or write a `requires` clause. A package without `main` never has this problem.
+
+The list also says how many calls of `panic`, `assert` and the like there are. They are no mistakes, but the program can stop there.
+
+The program does not change: each check stays, also at a place with a proof. The answers need no `z3` and are the same on each computer. A new version of the compiler can prove more. The proofs need time, so a check of a strict package takes longer.
+
+`aic suggest-contracts` and `aic check --show-checks` work with open places too, and help to close them.
+
+Example: `examples/verify/strict_package/`.
 
 ## Clauses that say nothing
 
@@ -797,4 +882,8 @@ warning[E4018]: ensures contract for 'half' is true for each result, so it says 
 - `E4018`: a clause that no value breaks, so it says nothing (warning)
 - `E4019`: a test that checks nothing (warning)
 - `E4020`: an assertion that is always true (warning)
+- `E4021`: a place that can stop the program, in a package with `panic = "deny"` (with `"warn"`, a warning)
+- `E4022`: a `#[may_panic(..)]` without a kind or a reason, or at a wrong place
+- `E4023`: a `#[may_panic(..)]` that accepts nothing (warning)
+- `E4024`: the number of open places, with `panic = "warn"` (warning)
 - `E4029`: an operation that stops the program, with an example (note, `--solver`)

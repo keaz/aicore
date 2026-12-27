@@ -4,9 +4,32 @@
 //! These results are no sums of their operands. A normal check knows only what
 //! [`facts_about`](super::facts_about) says about them.
 
-use super::{within, Sum, Walk, Way};
-use crate::ast::BinOp;
+use super::{within, Known, Source, Sum, Walk, Way};
+use crate::ast::{BinOp, ARITH_BUILTIN_PREFIX, CONVERT_BUILTIN_PREFIX};
 use crate::const_eval::IntKind;
+use crate::ir;
+
+/// `x.saturating_add(y)`, `x.checked_to_u8()` and the like, for which the compiler has
+/// functions with names of their own.
+#[derive(Clone, Copy)]
+pub(super) struct NumberMethod<'a> {
+    /// The operation, such as `saturating_add`. A conversion has only a mode.
+    name: &'a str,
+    /// The type of the number.
+    ty: &'a str,
+}
+
+impl<'a> NumberMethod<'a> {
+    pub(super) fn of(callee: &'a ir::Expr) -> Option<Self> {
+        let ir::ExprKind::Var(name) = &callee.kind else {
+            return None;
+        };
+        let method = name.strip_prefix(ARITH_BUILTIN_PREFIX);
+        let method = method.or_else(|| name.strip_prefix(CONVERT_BUILTIN_PREFIX))?;
+        let (name, ty) = method.split_once(':')?;
+        Some(Self { name, ty })
+    }
+}
 
 fn number(number: i128) -> Sum {
     Sum::number(number)
@@ -23,6 +46,65 @@ fn below_zero(sum: &Sum) -> Option<Sum> {
 }
 
 impl<'p> Walk<'p, '_> {
+    /// The result of `method`: any value of its type. A `saturating_` function has the exact
+    /// sum, or the largest or smallest number when the sum is outside of the type.
+    pub(super) fn result_of_method(
+        &mut self,
+        way: &mut Way,
+        method: Option<NumberMethod>,
+        values: &[Known],
+    ) -> Known {
+        let Some(NumberMethod { name, ty }) = method else {
+            return Known::Nothing;
+        };
+        if name.starts_with("checked") {
+            let ty = format!("Option[{ty}]");
+            return self.from(Source::Calculation, |walk| walk.any(way, Some(&ty)));
+        }
+        let Some(kind) = IntKind::from_type_name(ty) else {
+            return Known::Nothing;
+        };
+        let value = self.from(Source::Calculation, |walk| walk.any_int(way, Some(kind)));
+        // A sum of the walk has no more bits than the largest types.
+        let factor = match name {
+            _ if kind.bits == 128 => return value,
+            "saturating_add" => 1,
+            "saturating_sub" => -1,
+            _ => return value,
+        };
+        if let (Known::Int(result, _), [Known::Int(a, _), Known::Int(b, _)]) = (&value, values) {
+            let facts = self.facts_with_types(way, &[a, b], kind);
+            let holds = |sum: Option<Sum>| sum.is_some_and(|sum| facts.prove(&sum, &self.effort));
+            let mut found = Vec::new();
+            // Below the largest number, the result is not less than the exact one.
+            let exact = a.plus(factor, b);
+            if let Some(exact) = &exact {
+                if holds(minus(exact, &number(kind.min()))) {
+                    found.push(minus(exact, result));
+                }
+                if holds(minus(&number(kind.max()), exact)) {
+                    found.push(minus(result, exact));
+                }
+            }
+            // Without the limits of the type, the step would go in the same direction.
+            let step = b.times(factor);
+            if holds(step.clone()) {
+                found.push(minus(result, a));
+            }
+            if holds(step.and_then(|step| step.times(-1))) {
+                found.push(minus(a, result));
+            }
+            if factor == 1 && holds(Some(a.clone())) {
+                found.push(minus(result, b));
+            }
+            found
+                .into_iter()
+                .flatten()
+                .for_each(|fact| way.facts.add(fact));
+        }
+        value
+    }
+
     /// The smallest and the largest value of `a * b`, when both have such limits.
     pub(super) fn limits_of_product(
         &self,

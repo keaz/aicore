@@ -18,6 +18,7 @@ use crate::diagnostics::{Diagnostic, Lines};
 use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::package_loader::{source_text, ON_DISK};
+use crate::panic_setting::{accepted_for, Judge, PanicSetting, Product};
 use crate::program_tests::is_test;
 use crate::type_names::{shown_in, written};
 
@@ -29,11 +30,14 @@ const PLACE_DEPTH: usize = 7;
 /// The longest text of the source in a line of the report.
 const MAX_SOURCE: usize = 60;
 
+/// The answer for an open place that the function accepts with `#[may_panic(..)]`.
+const ACCEPTED: &str = "accepted";
+
 /// Which places the report has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Form {
-    /// Those that the compiler does not prove.
+    /// Those that the compiler does not prove, also when a function accepts them.
     Open,
     All,
 }
@@ -62,7 +66,26 @@ pub struct ProgramChecks {
     pub counts: BTreeMap<&'static str, Counts>,
     /// The functions for `aic test`, which the report leaves out.
     pub tests_left_out: usize,
+    /// `[checks]` of `aic.toml`. `null` without it.
+    pub setting: Option<Setting>,
     pub functions: Vec<FunctionChecks>,
+}
+
+/// What a package with `[checks] panic = ".."` says, and what this means for the program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Setting {
+    /// `warn` or `deny`.
+    pub panic: &'static str,
+    /// The package has a `main` function, so a proof with an invariant is enough. It holds for
+    /// this program only, and not for another one that uses the package.
+    pub is_program: bool,
+    /// The number of places that `deny` does not allow.
+    pub refused: usize,
+    /// The packages in the program without `panic = "deny"`, other than `std`.
+    pub dependencies_that_can_stop: Vec<String>,
+    /// The packages with `panic = "deny"` whose proofs count on an invariant that this program,
+    /// or a program that uses this package, can break.
+    pub dependencies_with_lost_proofs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -75,6 +98,8 @@ pub struct Counts {
     pub proved_with_invariant: usize,
     /// Counters that need more than 100 years to overflow. This is no proof.
     pub counter: usize,
+    /// Not proved, and the function has a `#[may_panic(..)]` for this kind.
+    pub accepted: usize,
     pub open: usize,
 }
 
@@ -84,11 +109,13 @@ impl Counts {
         self.not_reached += other.not_reached;
         self.proved_with_invariant += other.proved_with_invariant;
         self.counter += other.counter;
+        self.accepted += other.accepted;
         self.open += other.open;
     }
 
     fn all(self) -> usize {
-        self.proved + self.not_reached + self.proved_with_invariant + self.counter + self.open
+        let proved = self.proved + self.not_reached + self.proved_with_invariant;
+        proved + self.counter + self.accepted + self.open
     }
 }
 
@@ -133,6 +160,9 @@ pub struct PlaceEntry {
     /// or change the value itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub relies_on: Vec<String>,
+    /// Why the function accepts the place, from its `#[may_panic(..)]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The conditions that the compiler does not prove.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
@@ -151,7 +181,10 @@ impl Report {
         Self {
             schema_version: SCHEMA_VERSION,
             phase: "show-checks",
-            ok: programs.is_some(),
+            ok: programs.as_ref().is_some_and(|programs| {
+                let mut settings = programs.iter().filter_map(|it| it.setting.as_ref());
+                settings.all(|it| it.refused == 0)
+            }),
             compiler_version: env!("CARGO_PKG_VERSION"),
             form,
             diagnostics,
@@ -175,7 +208,7 @@ impl ProgramChecks {
                 self.counts.entry(kind.name()).or_default().add(*counts);
             }
             if form == Form::Open {
-                let is_open = |it: &PlaceEntry| it.answer == State::Open.name();
+                let is_open = |it: &PlaceEntry| [State::Open.name(), ACCEPTED].contains(&it.answer);
                 function.places.retain(is_open);
             }
         }
@@ -205,13 +238,8 @@ pub(crate) fn functions_with_places(
         .package_functions_of_traits()
         .map(|func| func.symbol)
         .collect();
-    for (index, item) in front
-        .ir
-        .items
-        .iter()
-        .enumerate()
-        .skip(front.ast.items.len())
-    {
+    let items = front.ir.items.iter().enumerate();
+    for (index, item) in items.skip(front.ast.items.len()) {
         let own = item.functions().iter();
         let own = own.filter(|func| of_traits.contains(&func.symbol));
         functions.extend(own.map(|func| (func, index)));
@@ -232,12 +260,15 @@ pub fn program_checks(
         let file = front.file_of_item(item).to_string();
         (file, func.span.start, written(&func.name).into_owned())
     };
+    let own = functions.iter().map(|(func, _)| func.symbol).collect();
     functions.retain(|(func, item)| reported.0.insert(declared_at(func, *item)));
     let items: BTreeMap<_, _> = functions.iter().map(|(it, at)| (it.symbol, *at)).collect();
     let by_symbol: BTreeMap<_, _> = functions.iter().map(|(it, _)| (it.symbol, *it)).collect();
     let mut texts: BTreeMap<&str, String> = BTreeMap::new();
     let mut found = Vec::new();
-    for checks in places_of(&front.ir, functions.iter().map(|(func, _)| *func)) {
+    let judge = Judge::of(front, &ON_DISK, Product::Program);
+    let mut refused = 0;
+    for checks in places_of(&front.ir, &own, functions.iter().map(|(func, _)| *func)) {
         if checks.places.is_empty() {
             continue;
         }
@@ -254,11 +285,20 @@ pub fn program_checks(
         let places = checks.places.into_iter().map(|place| {
             let number = numbers.entry(place.kind).or_default();
             *number += 1;
-            counts
-                .entry(place.kind)
-                .or_default()
-                .add(place.state.counts());
-            entry(place, *number, text, &lines, module.as_deref())
+            let accepted = accepted_for(&func.attrs, place.kind);
+            let judge = judge.as_ref().filter(|_| accepted.is_none());
+            refused += usize::from(judge.is_some_and(|it| it.refuses(func, file, &place)));
+            let reason = accepted.filter(|_| place.state == State::Open);
+            let reason = reason.map(|(_, reason)| reason);
+            let of_kind = counts.entry(place.kind).or_default();
+            of_kind.add(match reason {
+                Some(_) => Counts {
+                    accepted: 1,
+                    ..Counts::default()
+                },
+                None => place.state.counts(),
+            });
+            entry(place, *number, reason, text, &lines, module.as_deref())
         });
         let places = places.collect();
         found.push(FunctionChecks {
@@ -283,7 +323,23 @@ pub fn program_checks(
         input: files.name(&front.file),
         counts: BTreeMap::new(),
         tests_left_out,
+        setting: judge.map(|judge| Setting::new(front, &judge, refused)),
         functions: found,
+    }
+}
+
+impl Setting {
+    fn new(front: &FrontendOutput, judge: &Judge, refused: usize) -> Self {
+        Self {
+            panic: judge.setting.name(),
+            is_program: judge.counts_on_invariants,
+            refused: match judge.setting {
+                PanicSetting::Deny => refused,
+                PanicSetting::Warn => 0,
+            },
+            dependencies_that_can_stop: judge.dependencies_that_can_stop(front),
+            dependencies_with_lost_proofs: judge.dependencies_with_lost_proofs(front, &ON_DISK),
+        }
     }
 }
 
@@ -305,14 +361,16 @@ impl State {
             not_reached: is(State::NotReached),
             proved_with_invariant: is(State::WithInvariant),
             counter: is(State::Counter),
+            accepted: 0,
             open: is(State::Open),
         }
     }
 }
 
-fn entry(
+pub(crate) fn entry(
     place: Place,
     number: usize,
+    reason: Option<&str>,
     text: &str,
     lines: &Lines,
     module: Option<&str>,
@@ -329,11 +387,15 @@ fn entry(
         kind: place.kind.name(),
         detail: place.detail,
         number,
-        answer: place.state.name(),
+        answer: match reason {
+            Some(_) => ACCEPTED,
+            None => place.state.name(),
+        },
         line,
         column,
         source: one_line(source.unwrap_or_default()),
         relies_on: shown(place.relies_on),
+        reason: reason.map(str::to_string),
         missing: shown(place.missing),
         known: shown(place.known),
     }
@@ -382,7 +444,88 @@ pub fn render(report: &Report) -> String {
         1 => writeln!(out, "  1 test function is not in the list"),
         _ => writeln!(out, "  {tests} test functions are not in the list"),
     };
+    let settings = programs
+        .iter()
+        .filter_map(|it| Some((&it.package, it.setting.as_ref()?)));
+    let panics = counts.get(Kind::Panic.name()).map_or(0, |it| it.open);
+    write_settings(
+        &mut out,
+        settings.collect(),
+        all.proved_with_invariant,
+        panics,
+    );
     out
+}
+
+/// What the packages say about panics. The programs of a package share its setting.
+fn write_settings(
+    out: &mut String,
+    settings: Vec<(&String, &Setting)>,
+    with_invariant: usize,
+    panics: usize,
+) {
+    if panics > 0 && !settings.is_empty() {
+        let calls = match panics {
+            1 => "1 call".to_string(),
+            _ => format!("{panics} calls"),
+        };
+        let _ = writeln!(
+            out,
+            "  {calls} of `panic`, `assert` and the like can stop the program, and the setting \
+             allows this"
+        );
+    }
+    let mut packages: BTreeMap<&String, Setting> = BTreeMap::new();
+    for (package, setting) in settings {
+        let Some(all) = packages.get_mut(package) else {
+            packages.insert(package, setting.clone());
+            continue;
+        };
+        all.refused += setting.refused;
+        let with = |all: &mut Vec<String>, names: &[String]| {
+            let new = names.iter().filter(|name| !all.contains(name));
+            let new = new.cloned().collect::<Vec<_>>();
+            all.extend(new);
+        };
+        with(
+            &mut all.dependencies_that_can_stop,
+            &setting.dependencies_that_can_stop,
+        );
+        with(
+            &mut all.dependencies_with_lost_proofs,
+            &setting.dependencies_with_lost_proofs,
+        );
+    }
+    for (package, setting) in packages {
+        let _ = write!(out, "  {package} has `panic = \"{}\"`", setting.panic);
+        let _ = match setting.refused {
+            0 => writeln!(out),
+            1 => writeln!(out, ", which does not allow 1 place"),
+            refused => writeln!(out, ", which does not allow {refused} places"),
+        };
+        if with_invariant > 0 && setting.is_program {
+            let _ = writeln!(
+                out,
+                "  a proof with an invariant is only for this program, and not for others that \
+                 use {package}"
+            );
+        }
+        if !setting.dependencies_that_can_stop.is_empty() {
+            let names = setting.dependencies_that_can_stop.join(", ");
+            let _ = writeln!(out, "  packages without `panic = \"deny\"`: {names}");
+        }
+        if !setting.dependencies_with_lost_proofs.is_empty() {
+            let names = setting.dependencies_with_lost_proofs.join(", ");
+            let whose = match setting.is_program {
+                true => "this program",
+                false => "a program with this package",
+            };
+            let _ = writeln!(
+                out,
+                "  packages with a proof that {whose} can break: {names}"
+            );
+        }
+    }
 }
 
 fn written_counts(counts: Counts) -> String {
@@ -403,6 +546,9 @@ fn written_counts(counts: Counts) -> String {
         1 => write!(text, ", 1 needs more than 100 years"),
         counters => write!(text, ", {counters} need more than 100 years"),
     };
+    if counts.accepted > 0 {
+        let _ = write!(text, ", {} accepted", counts.accepted);
+    }
     let _ = write!(text, ", {} open", counts.open);
     if counts.not_reached > 0 {
         let _ = write!(text, " ({} never reached)", counts.not_reached);
@@ -432,7 +578,7 @@ fn write_function(out: &mut String, function: &FunctionChecks, form: Form) {
             "{}:{}:{}: {}{detail}",
             function.file, place.line, place.column, place.kind
         );
-        if form == Form::All {
+        if form == Form::All || place.answer == ACCEPTED {
             let answer = match place.answer {
                 "not_reached" => "never reached",
                 "counter" => "needs more than 100 years",
@@ -445,6 +591,9 @@ fn write_function(out: &mut String, function: &FunctionChecks, form: Form) {
             }
         }
         let _ = writeln!(out, ": `{}` in {}", place.source, function.key);
+        if let Some(reason) = &place.reason {
+            let _ = writeln!(out, "    reason: {reason}");
+        }
         for (index, missing) in place.missing.iter().enumerate() {
             let head = if index == 0 {
                 "not proved:"

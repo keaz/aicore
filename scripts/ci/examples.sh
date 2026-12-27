@@ -388,6 +388,7 @@ check_pass=(
   "examples/verify/says_nothing.aic"
   "examples/verify/range_proofs.aic"
   "examples/verify/show_checks.aic"
+  "examples/verify/strict_package"
   "examples/verify/known_lengths.aic"
   "examples/verify/known_limits.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
@@ -1809,6 +1810,7 @@ fi
     fi
     expect_run_value "examples/verify/range_proofs.aic" "5"
     expect_run_value "examples/verify/show_checks.aic" "2"
+    expect_run_value "examples/verify/strict_package" "2"
     expect_run_value "examples/verify/known_lengths.aic" "2"
     expect_run_value "examples/verify/known_limits.aic" "33"
     expect_run_value "examples/verify/qv_contract_proof_fixed.aic" "7"

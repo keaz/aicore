@@ -58,6 +58,7 @@ use loops::{Changes, Limit, Term};
 pub(super) use places::{examine_places, Asked, Findings, Wanted};
 pub(super) use places::{Fact, Lookup, LookupForm, Note, Source};
 use places::{Operand, Talk};
+use results::NumberMethod;
 use types::{Arguments, Types};
 
 /// More ways than this at one place become one, which knows what they have in common.
@@ -1651,6 +1652,10 @@ impl<'p> Walk<'p, '_> {
                         Some(value) if cast.is_some() => value
                             .clone()
                             .with_kind(cast.and_then(IntKind::from_type_name)),
+                        _ if self.talk.is_some() && NumberMethod::of(name).is_some() => {
+                            self.trap(&way);
+                            self.result_of_method(&mut way, NumberMethod::of(name), &values)
+                        }
                         _ => {
                             self.trap(&way);
                             Known::Nothing

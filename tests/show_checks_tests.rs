@@ -184,7 +184,8 @@ fn an_open_place_has_its_condition_and_what_is_known() {
     );
     let counts = json!({
         "index": {
-            "proved": 0, "not_reached": 0, "proved_with_invariant": 0, "counter": 0, "open": 1,
+            "proved": 0, "not_reached": 0, "proved_with_invariant": 0, "counter": 0,
+            "accepted": 0, "open": 1,
         }
     });
     assert_eq!(program["counts"], counts);
@@ -436,6 +437,47 @@ fn only_the_functions_of_the_package_are_in_the_list() {
         text.contains("  1 test function is not in the list\n"),
         "{text}"
     );
+}
+
+/// Each function divides by `z` when its condition is false. The condition is always true in
+/// a function with a name that begins with `always`, and in no other one.
+const RESULTS_OF_METHODS: &str = r#"
+fn always_1(a: Int, b: Int, z: Int) -> Int requires b <= 0 { let m = a.saturating_sub(b); if m >= a { 0 } else { 100 / z } }
+fn always_2(a: Int, b: Int, z: Int) -> Int requires a >= 5 { let m = a.saturating_add(b); if m >= b { 0 } else { 100 / z } }
+fn always_3(a: UInt8, b: UInt8, z: Int) -> Int { let m = a.saturating_sub(b); if m <= a { 0 } else { 100 / z } }
+fn always_4(a: UInt8, b: UInt8, z: Int) -> Int { let m = a.saturating_add(b); if m >= a { 0 } else { 100 / z } }
+fn always_5(a: Int, z: Int) -> Int requires a > 9 { let m = a.saturating_sub(4); if m == a - 4 { 0 } else { 100 / z } }
+fn always_6(a: Int, z: Int) -> Int { let m = a.saturating_to_u8(); if 256 > m as Int { 0 } else { 100 / z } }
+fn small_1(a: Int, b: Int, z: Int) -> Int requires a >= 5 { let m = b.saturating_sub(a); if m < b { 0 } else { 100 / z } }
+fn small_2(a: Int, b: Int, z: Int) -> Int { let m = a.saturating_sub(b); if m <= a { 0 } else { 100 / z } }
+fn large_1(a: Int, b: Int, z: Int) -> Int requires a >= 0 && b > 0 { let m = a.saturating_add(b); if m > a { 0 } else { 100 / z } }
+fn large_2(a: UInt8, b: UInt8, z: Int) -> Int { let m = a.saturating_add(b); if m as Int == a as Int + b as Int { 0 } else { 100 / z } }
+fn below_1(a: UInt8, b: UInt8, z: Int) -> Int { let m = a.saturating_sub(b); if m as Int == a as Int - b as Int { 0 } else { 100 / z } }
+fn wraps(a: Int, z: Int) -> Int requires a >= 0 { let m = a.wrapping_add(1); if m > a { 0 } else { 100 / z } }
+fn main() -> Int { 0 }
+"#;
+
+#[test]
+fn a_saturating_function_has_its_limits_as_its_result() {
+    let folder = program(RESULTS_OF_METHODS);
+    let (report, _) = report(folder.path(), &["main.aic", "--show-checks=all"]);
+    let names = RESULTS_OF_METHODS.lines().filter_map(|line| {
+        let (name, _) = line.strip_prefix("fn ")?.split_once('(')?;
+        Some(name).filter(|name| *name != "main")
+    });
+    let mut count = 0;
+    for name in names {
+        let places = places(&report, name);
+        let division = places.iter().find(|(kind, _, _)| kind == "division");
+        let (_, _, answer) = division.expect("a division");
+        assert_eq!(
+            answer != "open",
+            name.starts_with("always"),
+            "{name}: {answer}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 12);
 }
 
 #[test]

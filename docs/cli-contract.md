@@ -1152,7 +1152,7 @@ aic diff --semantic <old-file> <new-file> --fail-on-breaking
 Output shape:
 
 - `changes[]`
-  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `parameter_mode_changed`, `share_added`, `effects_changed`, `capabilities_changed`, `cost_contracts_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
+  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `parameter_mode_changed`, `share_added`, `effects_changed`, `capabilities_changed`, `cost_contracts_changed`, `accepted_places_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
   - `module`
   - `function`, for a function or a method: `area`, `Circle::area`, `Shape::area` for the method of the trait and `Shape[Circle]::area` for the one of an `impl`
   - `effect` instead, for a declared effect
@@ -1308,8 +1308,9 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 - `--show-checks=all` also lists the places with a proof.
 - Text: some lines for each place, and at the end the numbers for each kind.
-- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `relies_on`, `missing` and `known`. The `answer` is `proved`, `not_reached`, `proved_with_invariant`, `counter` or `open`. A place with `proved_with_invariant` has the structs of the proof in `relies_on`, and `counts` keeps it apart from `proved`. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
-- The exit code is `1` when the program has errors (`programs` is `null`). An open place is no error.
+- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out`, `setting` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `relies_on`, `reason`, `missing` and `known`. The `answer` is `proved`, `not_reached`, `proved_with_invariant`, `counter`, `accepted` or `open`. A place with `proved_with_invariant` has the structs of the proof in `relies_on`, and `counts` keeps it apart from `proved`. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
+- `setting` is `null` without `[checks] panic` in `aic.toml`. With it, `panic` is `warn` or `deny`, `is_program` says whether a proof with an invariant is enough, `refused` is the number of places that `deny` does not allow, and `dependencies_that_can_stop` has the packages without `panic = "deny"`.
+- The exit code is `1` when the program has errors (`programs` is `null`), or when `refused` is not 0. In this case the list has the places, and there is no `E4021`. Other open places are no error.
 - With `--report-shares`, `--report-ownership`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
 Diagnostic JSON versioning notes:

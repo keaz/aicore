@@ -11,6 +11,7 @@ use crate::cost;
 use crate::loop_clauses::{self, written_condition, written_measure};
 use crate::machine_paths;
 use crate::ownership::{ParameterMode, ShareEntry};
+use crate::panic_setting;
 use crate::parameter_modes::{changes_without_lending, ModeIndex};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
@@ -80,6 +81,8 @@ struct FunctionSemantic {
     capabilities: Vec<String>,
     /// The promises about costs, such as `no_alloc`.
     cost_contracts: Vec<String>,
+    /// Each `#[may_panic(..)]`, as `overflow: the reason`.
+    accepted_places: Vec<String>,
     requires: Option<String>,
     ensures: Option<String>,
     /// The parameters with a `Map` or `Set` that changes for the caller, although the
@@ -288,6 +291,7 @@ fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSe
         effects: sorted(&function.effects),
         capabilities: sorted(&function.capabilities),
         cost_contracts: cost::contracts::all_names(&function.attrs).collect(),
+        accepted_places: panic_setting::accepted_places(&function.attrs).collect(),
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
         changes: None,
@@ -487,6 +491,24 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                     );
                 }
 
+                let accepted = (&old_function.accepted_places, &new_function.accepted_places);
+                if accepted.0 != accepted.1 {
+                    // The function takes and gives the same as before. It can stop where the
+                    // old one had a proof.
+                    push_change(
+                        &mut changes,
+                        "accepted_places_changed",
+                        &key,
+                        false,
+                        Some(json!(accepted.0)),
+                        Some(json!(accepted.1)),
+                        Some(json!({
+                            "added": missing_in(accepted.0, accepted.1),
+                            "removed": missing_in(accepted.1, accepted.0),
+                        })),
+                    );
+                }
+
                 if let (Some(before), Some(after)) = (&old_function.changes, &new_function.changes)
                 {
                     let added = missing_in(before, after);
@@ -591,6 +613,9 @@ fn function_payload(function: &FunctionSemantic) -> Value {
     });
     if !function.cost_contracts.is_empty() {
         payload["cost_contracts"] = json!(&function.cost_contracts);
+    }
+    if !function.accepted_places.is_empty() {
+        payload["accepted_places"] = json!(&function.accepted_places);
     }
     match function.place {
         Place::Own => {

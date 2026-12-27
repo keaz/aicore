@@ -12,6 +12,7 @@ use crate::lexer::{
     IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
 };
 use crate::ownership::{MUST_END, NO_SHARE};
+use crate::panic_setting::{self, MAY_PANIC, WRONG_MAY_PANIC};
 use crate::program_tests::is_test;
 use crate::span::Span;
 use crate::suggest;
@@ -605,6 +606,7 @@ pub(crate) fn known_attributes() -> impl Iterator<Item = &'static str> {
         .copied()
         .chain([NO_SHARE, MUST_END, DERIVE, NAME])
         .chain(CONTRACTS.iter().map(|contract| contract.attribute))
+        .chain([MAY_PANIC])
 }
 
 impl<'a> Parser<'a> {
@@ -1018,6 +1020,71 @@ impl<'a> Parser<'a> {
                     )),
                 );
             }
+        }
+    }
+
+    /// `#[may_panic(overflow, reason = "..")]` accepts the places of one kind in the body of
+    /// a function (see [`crate::panic_setting`]).
+    fn validate_may_panic(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let mut seen = BTreeSet::new();
+        for attr in attrs.iter().filter(|attr| attr.name == MAY_PANIC) {
+            let first = attr.args.iter().find_map(|arg| match arg {
+                AttributeArg::Positional(value) => Some(&value.kind),
+                AttributeArg::Named { .. } => None,
+            });
+            let kind = match first {
+                Some(AttributeValueKind::Ident(kind)) => Some(kind.as_str()),
+                _ => None,
+            };
+            let is_kind = kind.is_some_and(|kind| panic_setting::kinds().any(|it| it == kind));
+            let form = format!(
+                "write `#[{MAY_PANIC}({}, reason = \"..\")]`",
+                kind.filter(|_| is_kind).unwrap_or("overflow")
+            );
+            let (message, help) = if !target.has_body() {
+                (
+                    format!(
+                        "`#[{MAY_PANIC}(..)]` is not supported on {}",
+                        self.attribute_target_label(target)
+                    ),
+                    format!("write `#[{MAY_PANIC}(..)]` before a function or method with a body"),
+                )
+            } else if kind == Some("panic") {
+                (
+                    format!("`#[{MAY_PANIC}(..)]` is not for `panic`"),
+                    "remove the attribute: a call of `panic` is allowed without it, because the \
+                     code shows it"
+                        .to_string(),
+                )
+            } else if !is_kind {
+                let kinds = panic_setting::kinds().map(|kind| format!("`{kind}`"));
+                let kinds = kinds.collect::<Vec<_>>().join(", ");
+                (
+                    match kind {
+                        Some(kind) => format!("`#[{MAY_PANIC}(..)]` has no kind `{kind}`"),
+                        None => format!("`#[{MAY_PANIC}(..)]` needs the kind of the places"),
+                    },
+                    format!("the kinds are {kinds}; {form}"),
+                )
+            } else if panic_setting::accepted_by(attr).is_none() {
+                (
+                    format!("`#[{MAY_PANIC}(..)]` needs one kind and a reason"),
+                    format!("{form}, with a text that says why this cannot happen or is right"),
+                )
+            } else if !seen.insert(kind) {
+                (
+                    format!(
+                        "`#[{MAY_PANIC}(..)]` is there twice for `{}`",
+                        kind.unwrap_or_default()
+                    ),
+                    "write one attribute with one reason for each kind".to_string(),
+                )
+            } else {
+                continue;
+            };
+            self.diagnostics.push(
+                Diagnostic::error(WRONG_MAY_PANIC, message, self.file, attr.span).with_help(help),
+            );
         }
     }
 
@@ -1485,6 +1552,7 @@ impl<'a> Parser<'a> {
         if target != AttributeTarget::TraitMethod {
             self.validate_no_share(attrs, target);
             self.validate_cost_contracts(attrs, target);
+            self.validate_may_panic(attrs, target);
         }
         self.validate_test_attributes(attrs, target);
         self.validate_allocation_limit(attrs, target);
@@ -1707,6 +1775,19 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Some(AttributeValue {
                     kind: AttributeValueKind::Ident(value),
+                    span: token.span,
+                })
+            }
+            // The kinds of `#[may_panic(..)]` with the name of a clause.
+            TokenKind::KwRequires | TokenKind::KwEnsures | TokenKind::KwInvariant => {
+                self.bump();
+                let name = match token.kind {
+                    TokenKind::KwRequires => "requires",
+                    TokenKind::KwEnsures => "ensures",
+                    _ => "invariant",
+                };
+                Some(AttributeValue {
+                    kind: AttributeValueKind::Ident(name.to_string()),
                     span: token.span,
                 })
             }
@@ -2567,6 +2648,7 @@ impl<'a> Parser<'a> {
                 };
                 self.validate_no_share(&method.attrs, target);
                 self.validate_cost_contracts(&method.attrs, target);
+                self.validate_may_panic(&method.attrs, target);
                 methods.push(method);
             } else {
                 self.recover_member(member_index);
@@ -9581,7 +9663,7 @@ async fn show_user(
             assert_eq!(found.code, "E1376", "{src}");
             assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
             let known = "the known attributes are `test`, `should_panic`, `property`, \
-                         `allocation_limit`, `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`";
+                         `allocation_limit`, `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`, `may_panic`";
             assert_eq!(found.help, [known], "{src}");
         }
     }

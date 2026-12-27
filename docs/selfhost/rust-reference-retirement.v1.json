@@ -423,6 +423,7 @@
         "src/metrics.rs",
         "src/migration.rs",
         "src/migration/hidden_changes.rs",
+        "src/panic_setting.rs",
         "src/parameter_modes.rs",
         "src/patch_protocol.rs",
         "src/patch_protocol/edits.rs",

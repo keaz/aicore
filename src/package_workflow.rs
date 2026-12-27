@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::metrics::MetricsThresholds;
 use crate::package_git::{Failure, GitSource, LockedGit, Request};
+use crate::panic_setting::PanicSetting;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 
@@ -56,6 +57,8 @@ pub struct Manifest {
     /// `unstable = ["std.concurrent.select_any"]`: what the package uses although it can
     /// change, each with its place in the file.
     pub unstable: Vec<(String, Span)>,
+    /// `panic = "deny"` in `[checks]`, with the place of the value.
+    pub panic: Option<(PanicSetting, Span)>,
     /// The keys and sections that `aic` does not know, and a missing `language`.
     pub warnings: Vec<Diagnostic>,
 }

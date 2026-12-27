@@ -53,8 +53,9 @@
       parameter of the same declaration (E1259).
    L4 The name of an attribute is `test`, `should_panic`, `property`
       (E1376), `allocation_limit` (E1387), `no_share` (E1373),
-      `must_end` (E2027) or `derive` (E1358). Each has fixed targets and argument shapes. Another name
-      is E1376. Only a module of `std` can have `unstable` (E1376).
+      `no_alloc`, `no_copy`, `no_rc` (E1386), `may_panic` (E4022),
+      `must_end` (E2027), `derive` (E1358) or `name` (E1396). Each has
+      fixed targets and argument shapes. Another name is E1376. Only a module of `std` can have `unstable` (E1376).
    L5 A parameter list, a list of generic parameters and a pattern do not
       name the same thing twice (E1111, E1252), and a struct pattern has
       each field once (E1245).
@@ -120,7 +121,8 @@ visibility         = "pub" | "pub" "(" "crate" ")" | "priv" ;
 attribute          = "#" "[" ident attribute_args? "]" ;
 attribute_args     = "(" ( attribute_arg ( "," attribute_arg )* ","? )? ")" ;
 attribute_arg      = ident "=" attribute_value | attribute_value ;
-attribute_value    = string | int | "-" int | "true" | "false" | ident ;
+attribute_value    = string | int | "-" int | "true" | "false" | ident
+                   | "requires" | "ensures" | "invariant" ;
 
 
 (* ===== 2. Functions ===== *)

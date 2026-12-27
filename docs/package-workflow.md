@@ -36,6 +36,7 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 | | `language` | The version of the language that the package is written in. Today there is only `1`. See [The version of the language](#the-version-of-the-language). |
 | | `unstable` | The [unstable parts of `std`](compatibility-migration-policy.md#unstable-parts-of-std) that the package uses, such as `["std.concurrent.select_any"]`. |
 | `[dependencies]` | the name of a package | `{ path = "deps/util" }`, or only `"deps/util"`. For a git repository, see [Packages from git](#packages-from-git). |
+| `[checks]` | `panic` | `"deny"`: each place in this package that can stop the program needs a proof. `"warn"`: a warning for each one. See [A package that cannot stop by mistake](reference/contracts.md#a-package-that-cannot-stop-by-mistake). |
 | `[native]` | `libs`, `search_paths`, `objects` | See [Manifest linkage](#manifest-linkage). |
 | `[metrics]` | `max_cyclomatic`, `max_cognitive`, `max_lines`, `max_params`, `max_nesting_depth` | The limits of `aic metrics --check`. |
 

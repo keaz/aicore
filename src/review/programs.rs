@@ -24,6 +24,7 @@ use crate::ir;
 use crate::machine_paths::canonical_machine_path;
 use crate::ownership::visit_block;
 use crate::package_check::check_package;
+use crate::package_loader::ON_DISK;
 use crate::package_workflow::workspace_build_plan;
 use crate::semantic_diff::project::Project;
 use crate::semantic_diff::SemanticChange;
@@ -344,6 +345,7 @@ impl Review<'_> {
             let trials = check_by_running(&mut front, &state.trials);
             state.trials.extend(trials);
         }
+        front.check_panic_setting(&ON_DISK);
         dedup_diagnostics(&mut front.diagnostics);
         attach_line_columns(&mut front.diagnostics);
         for diagnostic in front.diagnostics {

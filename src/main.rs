@@ -2905,6 +2905,8 @@ fn run_cli() -> anyhow::Result<i32> {
                                     link: &link,
                                     is_wasm: false,
                                 }));
+                                diagnostics
+                                    .extend(front.broken_panic_setting(artifact.to_codegen()));
                             }
                             if has_errors(&diagnostics) {
                                 print!("{}", diagnostics_pretty(&diagnostics));
@@ -5707,7 +5709,10 @@ fn collect_check_data_unpositioned(
     let mut all = CheckData::default();
     let mut reported = checks::Reported::default();
     let mut check = |file: &Path| {
-        let front = run_frontend_with_options(file, frontend)?;
+        let mut front = run_frontend_with_options(file, frontend)?;
+        if options.show_checks.is_none() && options.report_ownership.is_none() {
+            front.check_panic_setting(&ON_DISK);
+        }
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();
         let new = finalize_frontend_output(front, frontend, options, trials, &mut reported)?;

@@ -92,7 +92,8 @@ impl CheckedProofs {
             Some((func.symbol, own.value.span))
         });
         let measures: BTreeMap<_, _> = measures.collect();
-        for found in places_of(program, functions.iter().copied()) {
+        let all = functions.iter().map(|func| func.symbol).collect();
+        for found in places_of(program, &all, functions.iter().copied()) {
             let file = files[&found.function];
             for place in found.places {
                 let is_proved = trusts_each || place.state.is_claimed();

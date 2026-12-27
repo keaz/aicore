@@ -1,0 +1,6 @@
+module strict_package.stock;
+
+/// How many pieces are left. The caller proves both clauses.
+pub fn left(have: Int, sold: Int) -> Int requires 0 <= sold && sold <= have {
+    have - sold
+}

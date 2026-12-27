@@ -119,9 +119,11 @@ pub(crate) struct PlacesOfFunction {
     pub(crate) is_cut: bool,
 }
 
-/// The places of `functions`, which are parts of `program`.
+/// The places of `functions`, which are parts of `program`. A call of a function that is not
+/// in `own` is a place when that function has the effect `panic`.
 pub(crate) fn places_of<'p>(
     program: &'p ir::Program,
+    own: &BTreeSet<ir::SymbolId>,
     functions: impl IntoIterator<Item = &'p ir::Function>,
 ) -> Vec<PlacesOfFunction> {
     let contracts = TraitContracts::of(program).of_methods();
@@ -160,6 +162,7 @@ pub(crate) fn places_of<'p>(
             program,
             scope: &scope,
             has_requires: &mut has_requires,
+            own,
             cycle,
             names: Vec::new(),
             ranges: match &func.requires {
@@ -401,6 +404,8 @@ struct Finder<'s, 'p> {
     program: &'p ir::Program,
     scope: &'s Scope<'p>,
     has_requires: &'s mut dyn FnMut(ir::SymbolId) -> bool,
+    /// The functions of the package.
+    own: &'s BTreeSet<ir::SymbolId>,
     cycle: &'s BTreeSet<ir::SymbolId>,
     /// The names of the body, with the range of an integer that never changes.
     names: Vec<(String, Option<Range>)>,
@@ -763,6 +768,18 @@ impl<'p> Finder<'_, 'p> {
         }
         let symbol = symbol.or_else(|| self.program.dyn_calls.get(&expr.node).copied());
         if let Some(symbol) = symbol {
+            if self.is_panic_of_others(symbol) {
+                self.found.push(Found {
+                    kind: Kind::Panic,
+                    detail: "call",
+                    span: expr.span,
+                    questions: Vec::new(),
+                    condition: "the called function does not panic".to_string(),
+                    is_without_check: false,
+                    check: None,
+                    check_at: expr.span,
+                });
+            }
             if (self.has_requires)(symbol) {
                 let operation = Operation::Checked(expr.node);
                 self.wanted.operations.insert(operation, None);
@@ -807,6 +824,15 @@ impl<'p> Finder<'_, 'p> {
                 self.changed(&around, Operation::Value(expr.node), expr.span);
             }
         }
+    }
+
+    /// Whether the function is not from the package, and says with the effect `panic` that it
+    /// can stop the program, like `assert`.
+    fn is_panic_of_others(&self, symbol: ir::SymbolId) -> bool {
+        let callee = self.scope.function(symbol);
+        let has_effect =
+            |callee: &ir::Function| callee.effects.iter().any(|effect| effect == "panic");
+        !self.own.contains(&symbol) && callee.is_some_and(has_effect)
     }
 
     /// Whether `name` is `panic`, `unreachable` or `io.panic`.

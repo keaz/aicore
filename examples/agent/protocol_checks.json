@@ -54,6 +54,7 @@
           "not_reached": 0,
           "proved_with_invariant": 0,
           "counter": 0,
+          "accepted": 0,
           "open": 1
         },
         "overflow": {
@@ -61,6 +62,7 @@
           "not_reached": 0,
           "proved_with_invariant": 0,
           "counter": 1,
+          "accepted": 0,
           "open": 0
         },
         "requires": {
@@ -68,10 +70,12 @@
           "not_reached": 0,
           "proved_with_invariant": 0,
           "counter": 0,
+          "accepted": 0,
           "open": 0
         }
       },
       "tests_left_out": 0,
+      "setting": null,
       "functions": [
         {
           "key": "verify.show_checks::first",

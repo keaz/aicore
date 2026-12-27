@@ -60,7 +60,8 @@ fn notes_about(
     let items = items.collect::<BTreeMap<_, _>>();
     let by_symbol = functions.iter().map(|(func, _)| (func.symbol, *func));
     let by_symbol = by_symbol.collect::<BTreeMap<_, _>>();
-    let found = places_of(&front.ir, functions.iter().map(|(func, _)| *func));
+    let own = functions.iter().map(|(func, _)| func.symbol).collect();
+    let found = places_of(&front.ir, &own, functions.iter().map(|(func, _)| *func));
     let mut operations = Vec::new();
     // The operation in the source, which can be larger than the place in the message.
     let mut spans = Vec::new();
@@ -429,7 +430,8 @@ impl<'p> Proposals<'p, '_> {
         let (functions, _) = functions_with_places(&changed);
         let items = functions.iter().map(|(func, item)| (func.symbol, *item));
         let items = items.collect::<BTreeMap<_, _>>();
-        let found = places_of(&changed.ir, functions.iter().map(|(func, _)| *func));
+        let own = functions.iter().map(|(func, _)| func.symbol).collect();
+        let found = places_of(&changed.ir, &own, functions.iter().map(|(func, _)| *func));
         let open = OpenPlaces::of(&found, |function| changed.file_of_item(items[&function]));
         let before = self.open.moved(&clauses);
         let mut without_proof = BTreeSet::new();

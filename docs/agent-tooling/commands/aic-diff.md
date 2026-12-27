@@ -58,6 +58,7 @@ Common `changes[].kind` values:
 - `share_added`: a value gets a second owner in the function, and did not before
 - `effects_changed`, `capabilities_changed`
 - `cost_contracts_changed`: a promise about costs (`#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]`) is new or gone
+- `accepted_places_changed`: a [`#[may_panic(..)]`](../../reference/contracts.md#a-package-that-cannot-stop-by-mistake) is new, gone or has another reason. `detail.added` and `detail.removed` have the kind and the reason, such as `overflow: a page has 8 KiB`
 - `requires_changed`
 - `ensures_changed`
 - `default_changed`: a method of a trait has a default body now, or no more
@@ -136,6 +137,7 @@ Contract-classification detail values:
   - an added effect or capability is breaking, because the callers need it too
   - a removed one is non-breaking
 - `cost_contracts_changed`: breaking when `detail.removed` has a promise, because a caller with the same promise relies on it, and because the function can get slower now without an error; non-breaking for a new one. `aic diff --ownership` does not see this change: the costs can be the same
+- `accepted_places_changed`: non-breaking, because the caller writes and gets the same. Look at each new reason in a review: from now on, the function can stop the program at such a place without an error
 - `requires_changed`:
   - adding/changing preconditions is breaking
   - removing preconditions is non-breaking

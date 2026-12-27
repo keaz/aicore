@@ -262,6 +262,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Reports `E1384` for each place in the function where a value can get or lose an owner, also at the end of a block and in the functions that it calls, and `E1385` for each place that the compiler does not know. Use `#[no_rc]` before a function or method with a body.",
     },
     AttributeCompletion {
+        name: "may_panic",
+        snippet: "may_panic(${1:overflow}, reason = \"${2:why}\")]",
+        detail: "accepts places in a function that can stop the program",
+        documentation: "In a package with `[checks] panic = \"deny\"`, accepts the open places of one kind in the function. The reason is required. A `#[may_panic(..)]` without such a place is the warning `E4023`. Use `#[may_panic(overflow, reason = \"..\")]` before a function or method with a body.",
+    },
+    AttributeCompletion {
         name: "must_end",
         snippet: "must_end(${1:close})]",
         detail: "attribute that names the methods that end a value of a struct or enum",
@@ -1752,6 +1758,7 @@ impl LspServer {
     /// [`Self::program_of`] with the diagnostics that `aic check` shows for it.
     fn checked_program(&self, path: &Path) -> anyhow::Result<FrontendOutput> {
         let mut front = self.program_of(path)?;
+        front.check_panic_setting(&self.open_files());
         let warnings = unused_variables(&front);
         front.diagnostics.extend(warnings);
         Ok(front)
