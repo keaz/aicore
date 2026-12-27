@@ -1208,12 +1208,12 @@ It compares two saved reports of `aic check --report-ownership --json` and compi
 
 - Text: for each function with a difference its place, its name, the verdict and the reason, and a last line with the numbers.
 - `--json`: one object.
-  - always: `schema_version`, `phase` (`ownership_diff`), `ok`, `error` (`code`, `message`, or `null`), `summary` and `functions`
+  - always: `schema_version`, `phase` (`ownership_diff`), `ok`, `error` (`code`, `message`, and for a wrong report `report`, `file`, `field` and `key`; or `null`), `summary` and `functions`
   - with `ok: true`: `model_version`, `target`, `profile`, `form` and `function` of both reports, `before` and `after` (`compiler_version`, `complete`), and `same_source`
   - `summary`: `worse`, `review`, `better`, `added`, `removed`, `equal`, and `renamed`, which are in the other numbers too
   - `functions[]`: `key`, `before_key`, `match` (`key`, `moved`, `renamed`, `maybe_renamed`), `verdict`, `file`, `line`, `begins_in` and `changes[]` (`kind`, `verdict`, `in`, `operations`, `old`, `new`, `reasons`, `way`), or `answers` for a function that only one report has
 - `schema_version` has the rules of the ownership report: a new field or kind raises the second number, and a change that breaks a reader the first one.
-- Exit code `0`: the comparison is complete, also when a function is worse. `1`: with `--fail-on-regression`, when `summary.worse > 0`. `2`: the reports cannot be compared (`ok` is `false`, `summary` and `functions` are `null`, and stderr has the message), or an option is wrong.
+- Exit code `0`: the comparison is complete, also when a function is worse. `1`: with `--fail-on-regression`, when `summary.worse > 0`. `2`: a report is not complete or not right, or the reports cannot be compared (`ok` is `false`, `summary` and `functions` are `null`, and stderr has the message), or an option is wrong.
 - `--semantic` and its options do not mix with this mode: a usage error (exit code `2`).
 
 ## `aic diff --behavior` output modes

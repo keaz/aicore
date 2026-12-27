@@ -1,13 +1,14 @@
 //! Reads a saved report of `aic check --report-ownership --json`. It takes only the
 //! fields that the comparison needs, so a report with more fields is fine.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{from_value, Value};
+use serde_json::Value;
 
+use super::schema::{Problem, Schema};
 use crate::cost::report::SCHEMA_VERSION;
 use crate::ownership::ParameterMode;
 
@@ -46,6 +47,9 @@ pub struct Function {
     #[serde(flatten)]
     pub details: Option<Details>,
 }
+
+/// The names of the fields in [`Details`].
+const DETAILS: [&str; 4] = ["witnesses", "reasons", "sites", "shares"];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Details {
@@ -133,66 +137,193 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
+/// The report of the comparison that an error is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Before,
+    After,
+}
+
 /// Why two reports cannot be compared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Unusable {
     pub code: &'static str,
     pub message: String,
+    /// `None` when each report is right, but they do not fit.
+    #[serde(flatten)]
+    pub input: Option<WrongInput>,
+}
+
+/// The report that is wrong, and the place in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WrongInput {
+    pub report: Side,
+    pub file: String,
+    /// `programs[0].functions[2].sites`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// The key of the function with the field, or of the one that is there twice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl Unusable {
     pub fn new(code: &'static str, message: String) -> Self {
-        Self { code, message }
+        Self {
+            code,
+            message,
+            input: None,
+        }
     }
 }
 
+const HOW: &str = "make it with `aic check --report-ownership=full --json`";
+
 impl Saved {
     /// The report in `path`, which has answers.
-    pub fn read(path: &Path) -> Result<Self, Unusable> {
-        let name = path.display();
-        let text = fs::read_to_string(path)
-            .map_err(|error| Unusable::new("unreadable", format!("cannot read {name}: {error}")))?;
+    pub fn read(path: &Path, side: Side) -> Result<Self, Unusable> {
+        let file = path.display().to_string();
+        let result = match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&file, &text),
+            Err(error) => Err(Unusable::new(
+                "unreadable",
+                format!("cannot read {file}: {error}"),
+            )),
+        };
+        result.map_err(|error| {
+            let (field, key) = error.input.map_or((None, None), |it| (it.field, it.key));
+            Unusable {
+                input: Some(WrongInput {
+                    report: side,
+                    file,
+                    field,
+                    key,
+                }),
+                ..error
+            }
+        })
+    }
+
+    /// `file` is the name of the report for the messages.
+    fn parse(file: &str, text: &str) -> Result<Self, Unusable> {
         let not_a_report = |why: String| {
-            let how = "make it with `aic check --report-ownership=full --json`";
-            Unusable::new(
-                "not_a_report",
-                format!("{name} is not an ownership report: {why}; {how}"),
-            )
+            let message = format!("{file} is not an ownership report: {why}; {HOW}");
+            Unusable::new("not_a_report", message)
         };
         let value: Value =
-            serde_json::from_str(&text).map_err(|error| not_a_report(error.to_string()))?;
-        if value["phase"] != "ownership" {
-            return Err(not_a_report("`phase` is not `ownership`".to_string()));
-        }
-        let version = value["schema_version"].as_str().unwrap_or_default();
-        if first_number(version) != first_number(SCHEMA_VERSION) {
+            serde_json::from_str(text).map_err(|error| not_a_report(error.to_string()))?;
+        let wrong = |problem: Problem| {
+            let Problem { field, what } = problem;
+            let key = function_at(&value, &field).map(str::to_string);
+            let place = match (field.as_str(), &key) {
+                ("", _) => "the file".to_string(),
+                (_, Some(key)) => format!("`{field}` of the function `{key}`"),
+                _ => format!("`{field}`"),
+            };
+            Unusable {
+                input: Some(WrongInput {
+                    report: Side::Before,
+                    file: file.to_string(),
+                    field: (!field.is_empty()).then_some(field),
+                    key,
+                }),
+                ..not_a_report(format!("{place} {what}"))
+            }
+        };
+        let phase = value["phase"].as_str();
+        let version = value["schema_version"].as_str().filter(|version| {
+            phase == Some("ownership") && first_number(version) != first_number(SCHEMA_VERSION)
+        });
+        if let Some(version) = version {
             return Err(Unusable::new(
                 "version_not_supported",
                 format!(
-                    "{name} has the form {version:?}, and this compiler reads {}.x",
+                    "{file} has the form {version:?}, and this compiler reads {}.x; {HOW}",
                     first_number(SCHEMA_VERSION)
                 ),
             ));
         }
-        let report: Self = from_value(value).map_err(|error| not_a_report(error.to_string()))?;
-        let functions = report
-            .programs
-            .iter()
-            .flatten()
-            .flat_map(|it| &it.functions);
-        if !report.ok || report.programs.is_none() {
+        let has_new_words =
+            second_number(&value["schema_version"]) > second_number(&SCHEMA_VERSION.into());
+        Schema::of_reports(has_new_words)
+            .check(&value)
+            .map_err(wrong)?;
+        let report: Self =
+            Self::deserialize(&value).map_err(|error| not_a_report(error.to_string()))?;
+        if !report.ok {
             return Err(Unusable::new(
                 "failed_check",
-                format!("{name} has no answers, because its check failed; `diagnostics` and `error` in it say why"),
+                format!("{file} has no answers, because its check failed; `diagnostics` and `error` in it say why"),
             ));
         }
-        for function in functions {
-            if report.form == "full" && !function.is_whole() {
-                let key = &function.key;
-                return Err(not_a_report(format!("`{key}` does not have all its parts")));
+        report.check_repeated(file)?;
+        report.check_parts(&value).map_err(wrong)?;
+        Ok(report)
+    }
+
+    /// The comparison finds a function by its key, so it would not see a second one.
+    fn check_repeated(&self, file: &str) -> Result<(), Unusable> {
+        let mut functions = HashMap::new();
+        for (index, program) in self.programs.iter().flatten().enumerate() {
+            let mut in_program = HashMap::new();
+            for (number, function) in program.functions.iter().enumerate() {
+                let field = format!("programs[{index}].functions[{number}]");
+                let Function { key, file: at, .. } = function;
+                let same = functions.insert((&program.package, at, key), field.clone());
+                let Some(first) = in_program.insert(key, field.clone()).or(same) else {
+                    continue;
+                };
+                let message = format!(
+                    "{file} has the function `{key}` twice, in `{first}` and in `{field}`; {HOW}"
+                );
+                return Err(Unusable {
+                    input: Some(WrongInput {
+                        report: Side::Before,
+                        file: file.to_string(),
+                        field: Some(field),
+                        key: Some(key.clone()),
+                    }),
+                    ..Unusable::new("duplicate_function", message)
+                });
             }
         }
-        Ok(report)
+        Ok(())
+    }
+
+    /// The parts of a report belong together. The schema cannot say these rules.
+    fn check_parts(&self, value: &Value) -> Result<(), Problem> {
+        let problem = |field: String, what: &str| {
+            Err(Problem {
+                field,
+                what: what.to_string(),
+            })
+        };
+        let Some(programs) = &self.programs else {
+            return problem("programs".to_string(), "is null, and `ok` is true");
+        };
+        if !value["error"].is_null() {
+            return problem("error".to_string(), "is not null, and `ok` is true");
+        }
+        let mut functions = programs.iter().flat_map(|it| &it.functions);
+        if self.complete != functions.all(|it| it.unknown.is_empty()) {
+            let what = "does not fit `unknown` of the functions";
+            return problem("complete".to_string(), what);
+        }
+        for (index, program) in programs.iter().enumerate() {
+            for (number, function) in program.functions.iter().enumerate() {
+                let field = |part: &str| format!("programs[{index}].functions[{number}].{part}");
+                let parts = &value["programs"][index]["functions"][number];
+                let mut names = DETAILS.iter().filter(|_| self.form == "full");
+                if let Some(name) = names.find(|name| parts.get(**name).is_none()) {
+                    return problem(field(name), "is missing, and `form` is `full`");
+                }
+                if let Some((part, what)) = function.wrong_part() {
+                    return problem(field(&part), &what);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Two reports say the same with the same words only when these are equal.
@@ -248,20 +379,62 @@ impl Saved {
 }
 
 impl Function {
-    /// The report in the full form has a way to each operation, and knows what the
-    /// called functions can do.
-    fn is_whole(&self) -> bool {
-        self.details.as_ref().is_some_and(|details| {
-            let mut sites = details.sites.iter();
-            self.possible
-                .iter()
-                .all(|it| details.witnesses.contains_key(it))
-                && sites.all(|site| site.kind != "call" || site.reaches.is_some())
-                && details.shares.len() == self.share_count
-        })
+    /// The field that does not fit the others. The full form has a way to each operation,
+    /// the reasons for what nobody knows, and what the called functions can do.
+    fn wrong_part(&self) -> Option<(String, String)> {
+        let wrong = |field: &str, what: String| Some((field.to_string(), what));
+        let details = self.details.as_ref()?;
+        let mut ways = self.possible.iter();
+        if let Some(name) = ways.find(|it| !details.witnesses.contains_key(*it)) {
+            return wrong("witnesses", format!("has no way to `{name}`"));
+        }
+        let mut ways = details.witnesses.keys();
+        if let Some(name) = ways.find(|it| !self.possible.contains(*it)) {
+            return wrong("possible", format!("does not have `{name}` of `witnesses`"));
+        }
+        let reasons = details.reasons.iter().map(|it| &it.reason);
+        if reasons.collect::<BTreeSet<_>>() != self.unknown.iter().collect() {
+            return wrong(
+                "reasons",
+                "does not have the reasons in `unknown`".to_string(),
+            );
+        }
+        if details.shares.len() != self.share_count {
+            return wrong(
+                "shares",
+                format!("does not have {} items", self.share_count),
+            );
+        }
+        let mut keys = BTreeSet::new();
+        for (number, site) in details.sites.iter().enumerate() {
+            let field = |name: &str| format!("sites[{number}]{name}");
+            if !keys.insert(&site.key) {
+                return wrong(&field(".key"), format!("is `{}` twice", site.key));
+            }
+            if site.kind == "call" && site.reaches.is_none() {
+                return wrong(&field(".reaches"), "is missing".to_string());
+            }
+        }
+        None
     }
+}
+
+/// The key of the function that the path `field` goes through.
+fn function_at<'v>(report: &'v Value, field: &str) -> Option<&'v str> {
+    let mut steps = field.split(['[', ']']);
+    let mut index = |name: &str| {
+        (steps.next()? == name).then_some(())?;
+        steps.next()?.parse::<usize>().ok()
+    };
+    let (program, function) = (index("programs")?, index(".functions")?);
+    report["programs"][program]["functions"][function]["key"].as_str()
 }
 
 fn first_number(version: &str) -> &str {
     version.split('.').next().unwrap_or_default()
+}
+
+fn second_number(version: &Value) -> u64 {
+    let number = version.as_str().and_then(|it| it.split('.').nth(1));
+    number.and_then(|it| it.parse().ok()).unwrap_or(0)
 }

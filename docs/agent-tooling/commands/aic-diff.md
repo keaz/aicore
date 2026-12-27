@@ -304,12 +304,21 @@ With `ok: false` nothing was compared. `error.code` says why, and `summary` and 
 
 | `error.code` | What to do |
 |---|---|
-| `unreadable`, `not_a_report` | Make the report again. The second one is also for a file that has only a part of a report. |
+| `unreadable`, `not_a_report` | Make the report again. The second one is also for a file that has only a part of a report: a field is missing or has another type, or two fields do not fit, such as `possible` and `witnesses`. |
+| `duplicate_function` | The report has a function twice. The comparison finds a function by its key, so it would not see the second one. Make the report again. |
 | `failed_check` | The program had errors, so its report has no answers. `diagnostics` in the report has them. |
 | `version_not_supported` | The report has another first number in `schema_version`. Make it again with this compiler. |
 | `model_differs` | The two compilers count the costs in different ways. Make both reports with the same compiler. |
 | `target_differs`, `profile_differs`, `form_differs`, `function_differs` | Use the same options for both reports. |
 | `scope_differs` | The reports have no function in common, so they are about different programs. |
+
+When one of the reports is wrong, `error` also says which one and where:
+
+```json
+{"code":"not_a_report","message":"new.json is not an ownership report: `programs[0].functions[2].line` of the function `shop.main::total` is missing; make it with `aic check --report-ownership=full --json`","report":"after","file":"new.json","field":"programs[0].functions[2].line","key":"shop.main::total"}
+```
+
+`report` is `before` or `after`. `field` is missing when the whole file is wrong, and `key` when the place is not in a function. The reader checks each report against [the published schema](../schemas/ownership-report.schema.json), so a report that a tool changed must still have all of its fields, also those with the value `null`. Fields that the schema does not have are fine, and a report with a newer second number in `schema_version` can also have new words, such as another operation.
 
 ### Limits
 

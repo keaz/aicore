@@ -555,10 +555,7 @@ fn reports_that_do_not_fit_are_an_error_and_never_clean() {
             }),
         ),
         // In a report of version 1, two closures could be one function.
-        (
-            "version_not_supported",
-            set("old", "schema_version", "1.1"),
-        ),
+        ("version_not_supported", set("old", "schema_version", "1.1")),
         (
             "version_not_supported",
             set("version", "schema_version", "3.0"),
@@ -568,7 +565,14 @@ fn reports_that_do_not_fit_are_an_error_and_never_clean() {
             reports.of("failed", "fn main() -> Int { x }", &[FULL]),
         ),
         ("model_differs", set("model", "model_version", "9.0")),
-        ("target_differs", set("target", "target", "wasm32")),
+        // Only a newer form can have another target.
+        (
+            "target_differs",
+            edited("target", &|report| {
+                report["schema_version"] = json!("2.9");
+                report["target"] = json!("wasm32");
+            }),
+        ),
         (
             "profile_differs",
             reports.of("library", SHOP, &[FULL, "--profile", "library"]),
@@ -794,4 +798,223 @@ fn the_two_ways_to_compare_do_not_mix() {
         let out = aic(folder.path(), &[&["diff"], args].concat());
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
+}
+
+/// A change of a saved report, and the error for it.
+struct Broken {
+    name: &'static str,
+    edit: fn(&mut Value),
+    code: &'static str,
+    field: Option<&'static str>,
+    key: Option<&'static str>,
+}
+
+fn functions_of(report: &mut Value) -> &mut Vec<Value> {
+    let functions = report["programs"][0]["functions"].as_array_mut();
+    functions.expect("the functions")
+}
+
+fn take(value: &mut Value, field: &str) {
+    let fields = value.as_object_mut().expect("an object");
+    assert!(fields.remove(field).is_some(), "{field}");
+}
+
+/// `shop.main::label` is the second function in the report.
+const BROKEN: &[Broken] = &[
+    Broken {
+        name: "no_diagnostics",
+        edit: |it| take(it, "diagnostics"),
+        code: "not_a_report",
+        field: Some("diagnostics"),
+        key: None,
+    },
+    Broken {
+        name: "no_error",
+        edit: |it| take(it, "error"),
+        code: "not_a_report",
+        field: Some("error"),
+        key: None,
+    },
+    Broken {
+        name: "no_function",
+        edit: |it| take(it, "function"),
+        code: "not_a_report",
+        field: Some("function"),
+        key: None,
+    },
+    Broken {
+        name: "no_version",
+        edit: |it| take(it, "schema_version"),
+        code: "not_a_report",
+        field: Some("schema_version"),
+        key: None,
+    },
+    Broken {
+        name: "function_is_a_number",
+        edit: |it| it["function"] = json!(7),
+        code: "not_a_report",
+        field: Some("function"),
+        key: None,
+    },
+    Broken {
+        name: "other_form",
+        edit: |it| it["form"] = json!("long"),
+        code: "not_a_report",
+        field: Some("form"),
+        key: None,
+    },
+    Broken {
+        name: "ok_with_an_error",
+        edit: |it| it["error"] = json!({"code": "function_not_found", "message": "no"}),
+        code: "not_a_report",
+        field: Some("error"),
+        key: None,
+    },
+    Broken {
+        name: "ok_without_programs",
+        edit: |it| it["programs"] = Value::Null,
+        code: "not_a_report",
+        field: Some("programs"),
+        key: None,
+    },
+    Broken {
+        name: "other_complete",
+        edit: |it| it["complete"] = json!(false),
+        code: "not_a_report",
+        field: Some("complete"),
+        key: None,
+    },
+    Broken {
+        name: "no_line",
+        edit: |it| take(&mut functions_of(it)[1], "line"),
+        code: "not_a_report",
+        field: Some("programs[0].functions[1].line"),
+        key: Some("shop.main::label"),
+    },
+    Broken {
+        name: "no_way",
+        edit: |it| functions_of(it)[1]["witnesses"] = json!({}),
+        code: "not_a_report",
+        field: Some("programs[0].functions[1].witnesses"),
+        key: Some("shop.main::label"),
+    },
+    Broken {
+        name: "no_sites",
+        edit: |it| take(&mut functions_of(it)[1], "sites"),
+        code: "not_a_report",
+        field: Some("programs[0].functions[1].sites"),
+        key: Some("shop.main::label"),
+    },
+    Broken {
+        name: "other_share_count",
+        edit: |it| functions_of(it)[1]["share_count"] = json!(9),
+        code: "not_a_report",
+        field: Some("programs[0].functions[1].shares"),
+        key: Some("shop.main::label"),
+    },
+    Broken {
+        name: "site_twice",
+        edit: |it| {
+            let sites = functions_of(it)[1]["sites"].as_array_mut();
+            let sites = sites.expect("the sites");
+            sites.insert(1, sites[0].clone());
+        },
+        code: "not_a_report",
+        field: Some("programs[0].functions[1].sites[1].key"),
+        key: Some("shop.main::label"),
+    },
+    Broken {
+        name: "function_twice",
+        edit: |it| {
+            let functions = functions_of(it);
+            functions.insert(1, functions[0].clone());
+        },
+        code: "duplicate_function",
+        field: Some("programs[0].functions[1]"),
+        key: Some("shop.main::first[Int]"),
+    },
+    Broken {
+        name: "function_in_two_programs",
+        edit: |it| {
+            let mut other = it["programs"][0].clone();
+            other["input"] = json!("other.aic");
+            let programs = it["programs"].as_array_mut();
+            programs.expect("the programs").push(other);
+        },
+        code: "duplicate_function",
+        field: Some("programs[1].functions[0]"),
+        key: Some("shop.main::first[Int]"),
+    },
+];
+
+#[test]
+fn a_broken_report_is_an_error_with_its_place() {
+    let reports = Reports::new();
+    let good = reports.of("good", SHOP, &[FULL]);
+    let whole = fs::read_to_string(&good).expect("the report");
+    let report: Value = serde_json::from_str(&whole).expect("JSON");
+    let refused = |path: &str, broken: &Broken| {
+        let Broken { name, code, .. } = broken;
+        for (side, before, after) in [("before", path, &*good), ("after", &*good, path)] {
+            let (result, exit) = reports.compare(before, after);
+            let error = &result["error"];
+            assert_eq!((&error["code"], exit), (&json!(code), Some(2)), "{name}");
+            assert_eq!(error["report"], side, "{name}");
+            assert_eq!(error["file"], path, "{name}");
+            assert_eq!(error["field"].as_str(), broken.field, "{name}: {error}");
+            assert_eq!(error["key"].as_str(), broken.key, "{name}: {error}");
+            let message = error["message"].as_str().expect("a message");
+            for part in [Some(path), broken.key].into_iter().flatten() {
+                assert!(message.contains(part), "{name}: {message}");
+            }
+        }
+    };
+    for broken in BROKEN {
+        let mut edited = report.clone();
+        (broken.edit)(&mut edited);
+        refused(&reports.save(broken.name, &edited.to_string()), broken);
+    }
+    // The file ends too early, at each of these places.
+    for part in [0, 1, 10, whole.len() / 3, whole.len() - 3] {
+        let broken = Broken {
+            name: "truncated",
+            edit: |_| (),
+            code: "not_a_report",
+            field: None,
+            key: None,
+        };
+        refused(&reports.save("truncated", &whole[..part]), &broken);
+    }
+}
+
+#[test]
+fn a_right_report_with_less_in_it_is_compared() {
+    let reports = Reports::new();
+    let good = reports.of("good", SHOP, &[FULL]);
+    // A function that is new or gone is no error.
+    let less = SHOP.replace("fn width(", "fn breadth(");
+    let less = reports.of("less", &less.replace(" width(", " breadth("), &[FULL]);
+    let (result, exit) = reports.compare(&good, &less);
+    assert_eq!((&result["ok"], exit), (&json!(true), Some(0)), "{result:#}");
+    // The short form, and a report about one function.
+    for (name, args) in [
+        ("short", &["--report-ownership"][..]),
+        ("one", &[FULL, "--function", "total"]),
+    ] {
+        let path = reports.of(name, SHOP, args);
+        let (result, exit) = reports.compare(&path, &path);
+        assert_eq!((&result["ok"], exit), (&json!(true), Some(0)), "{result:#}");
+    }
+    // Nobody knows what the C function does.
+    let unknown = "extern \"C\" fn labs(x: Int) -> Int effects { };\n\n\
+                   fn main() -> Int { unsafe { labs(-1) } }\n";
+    let unknown = reports.of("unknown", unknown, &[FULL]);
+    let report: Value =
+        serde_json::from_str(&fs::read_to_string(&unknown).expect("the report")).expect("JSON");
+    assert_eq!(
+        (&report["ok"], &report["complete"]),
+        (&json!(true), &json!(false))
+    );
+    let (result, exit) = reports.compare(&unknown, &unknown);
+    assert_eq!((&result["ok"], exit), (&json!(true), Some(0)), "{result:#}");
 }

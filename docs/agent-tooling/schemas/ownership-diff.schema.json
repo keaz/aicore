@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://aicore.dev/schemas/agent/ownership-diff-1.0.schema.json",
-  "title": "AIC Ownership Diff v1.0",
+  "$id": "https://aicore.dev/schemas/agent/ownership-diff-1.1.schema.json",
+  "title": "AIC Ownership Diff v1.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -1041,6 +1041,7 @@
           "enum": [
             "unreadable",
             "not_a_report",
+            "duplicate_function",
             "version_not_supported",
             "failed_check",
             "model_differs",
@@ -1053,6 +1054,26 @@
         },
         "message": {
           "type": "string"
+        },
+        "report": {
+          "type": "string",
+          "enum": [
+            "before",
+            "after"
+          ],
+          "description": "The report that is wrong. Missing when both are right and only do not fit, as the next three."
+        },
+        "file": {
+          "type": "string",
+          "description": "The path of that report, as the command has it."
+        },
+        "field": {
+          "type": "string",
+          "description": "The place in that report: `programs[0].functions[2].sites`. Missing when the whole file is wrong."
+        },
+        "key": {
+          "type": "string",
+          "description": "The key of the function with the field, or of the function that is there twice."
         }
       }
     }

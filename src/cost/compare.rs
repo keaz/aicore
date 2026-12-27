@@ -8,6 +8,7 @@ mod changes;
 mod pairs;
 mod places;
 mod read;
+mod schema;
 mod text;
 
 use std::collections::{BTreeSet, HashMap};
@@ -20,11 +21,11 @@ pub(super) use changes::cost_order;
 use changes::{compare, Change, Kind};
 use pairs::{without_types, Match, Pair, Pairs};
 use places::Version;
-use read::{Function, Saved, Unusable};
+use read::{Function, Saved, Side, Unusable};
 pub use text::render;
 
 /// The version of the form, with the rules of the ownership report.
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 /// The depth of a change: `{"functions": [{"changes": [{`.
 const CHANGE_DEPTH: usize = 5;
@@ -134,8 +135,8 @@ pub struct Answers {
 
 impl Comparison {
     pub fn of_files(before: &Path, after: &Path) -> Self {
-        let result = Saved::read(before).and_then(|before| {
-            let after = Saved::read(after)?;
+        let result = Saved::read(before, Side::Before).and_then(|before| {
+            let after = Saved::read(after, Side::After)?;
             before.check_comparable(&after)?;
             let (summary, functions) = compare_functions(&before, &after)?;
             Ok((Facts::new(&before, &after), summary, functions))
