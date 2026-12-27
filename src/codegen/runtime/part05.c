@@ -136,8 +136,8 @@ static int64_t aic_rt_json_parse_string_token_strict(const char* text, size_t le
             return AIC_RT_JSON_ERR_INVALID_STRING;
         }
         if (ch > 0x7F) {
-            size_t width = aic_rt_string_utf8_valid_prefix((const unsigned char*)(text + i), len - i);
-            if (width == 0) {
+            size_t width = aic_rt_string_char_width((const unsigned char*)(text + i), len - i);
+            if (width == 1) {
                 return AIC_RT_JSON_ERR_INVALID_STRING;
             }
             i += width;
@@ -2412,9 +2412,8 @@ int64_t aic_rt_regex_captures(
         /* An empty match directly after the last match is not a match of its own. */
         rc = REG_NOMATCH;
         if (start < (size_t)text_len) {
-            do {
-                start += 1;
-            } while (((unsigned char)text[start] & 0xC0u) == 0x80u);
+            start += aic_rt_string_char_width(
+                (const unsigned char*)(text + start), (size_t)text_len - start);
             rc = aic_rt_regex_search(
                 &compiled, flags, text, (size_t)text_len, start, raw_match_count, matches);
         }

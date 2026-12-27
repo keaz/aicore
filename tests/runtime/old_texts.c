@@ -1,7 +1,32 @@
+/* The width of the character at the start, or 0 when the bytes begin with none. It reads the
+ * number of the character and compares it, and the runtime compares the bytes. */
+static size_t old_string_valid_width(const char* ptr, size_t len, uint32_t* codepoint) {
+    static const uint32_t least[] = { 0, 0, 0x80, 0x800, 0x10000 };
+    unsigned char first = (unsigned char)ptr[0];
+    size_t width = first < 0x80 ? 1 : first < 0xC0 ? 0 : first < 0xE0 ? 2 : first < 0xF0 ? 3
+        : first < 0xF8 ? 4 : 0;
+    if (width == 0 || width > len) {
+        return 0;
+    }
+    uint32_t number = width == 1 ? first : first & (0x7Fu >> width);
+    for (size_t i = 1; i < width; ++i) {
+        if (((unsigned char)ptr[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+        number = number << 6 | ((unsigned char)ptr[i] & 0x3F);
+    }
+    if (number < least[width] || number > 0x10FFFF || (number >= 0xD800 && number <= 0xDFFF)) {
+        return 0;
+    }
+    *codepoint = number;
+    return width;
+}
+
 static int old_string_utf8_is_valid(const char* ptr, size_t len) {
     size_t cursor = 0;
     while (cursor < len) {
-        size_t width = aic_rt_string_utf8_valid_prefix((const unsigned char*)(ptr + cursor), len - cursor);
+        uint32_t codepoint = 0;
+        size_t width = old_string_valid_width(ptr + cursor, len - cursor, &codepoint);
         if (width == 0) {
             return 0;
         }
@@ -62,10 +87,9 @@ static int64_t old_string_find_last_raw(
 }
 
 static void old_string_change_case(TestText text, int is_upper, char** out, int64_t* out_len) {
-    int is_utf8 = old_string_utf8_is_valid(text.ptr, text.len);
-    size_t new_len = aic_rt_string_write_case(text.ptr, text.len, is_utf8, is_upper, NULL);
+    size_t new_len = aic_rt_string_write_case(text.ptr, text.len, is_upper, NULL);
     *out = (char*)malloc(new_len + 1);
-    aic_rt_string_write_case(text.ptr, text.len, is_utf8, is_upper, *out);
+    aic_rt_string_write_case(text.ptr, text.len, is_upper, *out);
     (*out)[new_len] = '\0';
     *out_len = (int64_t)new_len;
 }
@@ -166,7 +190,71 @@ static void test_copy(TestText text) {
     aic_rt_sys_free(copy);
 }
 
+/* All functions see the same characters: `char.chars`, `char_at`, `substring` and
+ * `bytes_to_string_lossy`. */
+static void test_characters(TestText text) {
+    int64_t len = (int64_t)text.len;
+    int32_t* all = NULL;
+    int64_t count = -1;
+    aic_rt_char_chars(text.ptr, len, len, (char**)&all, &count);
+    char* shown = NULL;
+    int64_t shown_len = -1;
+    aic_rt_string_bytes_to_string_lossy(text.ptr, len, len, &shown, &shown_len);
+    size_t cursor = 0;
+    size_t shown_at = 0;
+    int64_t index = 0;
+    for (; cursor < text.len; ++index) {
+        uint32_t codepoint = 0;
+        const char* bytes = text.ptr + cursor;
+        size_t width = old_string_valid_width(bytes, text.len - cursor, &codepoint);
+        const char* seen = bytes;
+        size_t seen_len = width;
+        if (width == 0) {
+            codepoint = 0xFFFD;
+            seen = "\xEF\xBF\xBD";
+            seen_len = 3;
+            width = 1;
+        }
+        if (index >= count || all[index] != (int32_t)codepoint) {
+            test_fail("char.chars", text);
+        }
+        if (shown_at + seen_len > (size_t)shown_len || memcmp(shown + shown_at, seen, seen_len) != 0) {
+            test_fail("bytes_to_string_lossy", text);
+        }
+        char* one = NULL;
+        int64_t one_len = 0;
+        if (aic_rt_string_char_at(text.ptr, len, len, index, &one, &one_len) != 1
+            || (size_t)one_len != seen_len || memcmp(one, seen, seen_len) != 0) {
+            test_fail("char_at", text);
+        }
+        free(one);
+        aic_rt_string_substring(text.ptr, len, len, index, index + 1, &one, &one_len);
+        if ((size_t)one_len != width || memcmp(one, bytes, width) != 0) {
+            test_fail("substring", text);
+        }
+        free(one);
+        shown_at += seen_len;
+        cursor += width;
+    }
+    char* whole = NULL;
+    int64_t whole_len = -1;
+    aic_rt_string_substring(text.ptr, len, len, 0, count, &whole, &whole_len);
+    char* none = NULL;
+    int64_t none_len = 0;
+    if (index != count || shown_at != (size_t)shown_len || whole_len != len
+        || (len > 0 && memcmp(whole, text.ptr, text.len) != 0)
+        || aic_rt_string_char_at(text.ptr, len, len, count, &none, &none_len) != 0) {
+        test_fail("the number of characters", text);
+    }
+    free(whole);
+    free(shown);
+    free(all);
+}
+
 static void test_one_text(TestText text) {
+    if (text.len <= 65) {
+        test_characters(text);
+    }
     test_copy(text);
     int64_t len = (int64_t)text.len;
     int is_utf8 = old_string_utf8_is_valid(text.ptr, text.len);

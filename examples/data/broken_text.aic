@@ -1,0 +1,40 @@
+module examples.data.broken_text;
+
+import std.bytes;
+import std.char;
+import std.io;
+import std.string;
+import std.vec;
+
+// A text can have bytes that are no UTF-8, for example when a program cuts a message at a
+// number of bytes. Each such byte counts as one character, U+FFFD, for all functions that
+// work with characters. So an index below `char_count` always has a character.
+
+fn broken_places(text: String) -> Vec[Int] {
+    let mut places: Vec[Int] = [];
+    for i in 0..string.char_count(text) {
+        if text[i] == "\u{fffd}" {
+            places = places.push(i);
+        };
+    };
+    places
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // The first of the two bytes of "é" is still there.
+    let cut = bytes.byte_substring("a café", 0, 6);
+    let places = broken_places(cut);
+    print_int(string.char_count(cut));
+    print_int(places[0]);
+
+    // `substring` keeps the bytes as they are, so nothing gets lost.
+    let whole = string.substring(cut, 0, 5) + string.substring(cut, 5, 6);
+    // To show the text to a person, replace the broken bytes.
+    let shown = string.bytes_to_string_lossy(string.string_to_bytes(cut));
+    if whole == cut && shown == "a caf\u{fffd}" && shown == char.from_chars(char.chars(cut)) {
+        print_int(42);
+    } else {
+        print_int(0);
+    };
+    0
+}

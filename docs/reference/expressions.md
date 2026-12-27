@@ -112,7 +112,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - an f-string has no format specifiers: `f"{x:.3}"` is an error (`E1001`), and its help has the call to write. `string.float_to_fixed(x, 3)` writes 3 digits after the point, and `string.float_to_precision(x, 3)` writes 3 significant digits. Both round the exact value, and a tie goes to the even digit
   - the expression in an interpolation can have strings with quotes, chars and f-strings: `f"[{string.repeat("-", 3)}]"` (see [Syntax](./syntax.md#literals-and-comments))
   - interpolation needs no import: an f-string builds and runs whether or not the file imports `std.string` or `std.vec`, in any position (`let`, annotated or not, a tail, an argument, a closure body)
-  - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`
+  - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`. A byte that is no UTF-8 counts as one character, and `char_at` and `s[i]` give `"\u{fffd}"` for it; a slice and `substring` keep the byte
 - Arithmetic:
   - `+ - * /` require two operands of the same numeric type: the same integer type (width and signedness: `Int8 + Int16` is rejected), or the same float type (`E1230` otherwise)
   - `%` requires two operands of the same integer type, of any width (`E1230` for floats, whose remainder is [`math.rem`](../std-api/math.md))

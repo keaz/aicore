@@ -140,7 +140,7 @@ fn yes_much_work_in_small_functions(raw: Vec[Int]) -> Int {
     last
 }
 
-// `char_count` counts a broken byte too, but `s[i]` finds nothing there.
+// `s[i]` finds each character that `char_count` counts, but the list does not know this.
 fn no_characters_to_their_count(s: String) -> Int {
     let mut last = 0;
     for i in 0..string.char_count(s) {

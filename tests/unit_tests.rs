@@ -7079,7 +7079,7 @@ fn unit_json_runtime_hardening_limits_and_typed_error_paths_are_wired() {
     );
     assert!(
         runtime_source.contains("aic_rt_json_parse_string_token_strict")
-            && runtime_source.contains("aic_rt_string_utf8_valid_prefix"),
+            && runtime_source.contains("aic_rt_string_char_width"),
         "json runtime parse path must validate escapes and utf8 deterministically"
     );
     assert!(

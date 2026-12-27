@@ -575,7 +575,7 @@ There are five answers:
 What the list does not have:
 
 - The functions of `std` and of dependencies, and the functions for `aic test`. The last lines say how many test functions there are.
-- A call of a function of `std` that can stop the program itself. For example, `string.substring` stops for a text that is no UTF-8. The list has only the `requires` clauses of such a function.
+- A call of a function of `std` that can stop the program itself. For example, `string.repeat` stops when the length of its result is too large for an `Int`. The list has only the `requires` clauses of such a function.
 - What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
 
 The proofs are those of the section [above](#proofs-about-loops-and-recursion), and the list also uses [the length of lists and texts](#what-the-list-knows-about-lengths) and [more limits of loops and results](#what-the-list-knows-about-loops-and-results). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
@@ -634,7 +634,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-`string.char_count(s)` as the end of the loop gives no proof either: it also counts a byte that belongs to no character, as in a text that `bytes.byte_substring` cut, and `s[i]` finds nothing there. Use `for c in char.chars(s)` for the characters (`std.char`), or `bytes.from_string(s)[i]` for the bytes.
+With `string.char_count(s)` as the end of the loop, `s[i]` always finds a character, but the list has no proof for it yet. Use `for c in char.chars(s)` for the characters (`std.char`), or `bytes.from_string(s)[i]` for the bytes.
 
 A normal `aic check` or `aic build` does not follow the lengths, because this needs more time. It leaves out the same checks as without this section.
 

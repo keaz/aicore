@@ -482,7 +482,6 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn parts_of_a_text_count_characters_of_every_width() {
     let source = r#"
-import std.bytes;
 import std.io;
 import std.string;
 import std.vec;
@@ -526,16 +525,96 @@ fn main() -> Int effects { io } capabilities { io } {
         mixed[(at + 11) % 18] = "😀";
         print_int(wrong_parts(mixed));
     };
-    // Only `bytes` can cut a character in two. The text in front of it is still a text.
-    let cut = bytes.byte_substring("abcdefghijé", 0, 11);
-    println_str(f"{string.substring(cut, 1, 10)} {string.char_at(cut, 10).is_none()}");
-    println_str(string.substring(cut, 0, 11));
     0
 }
 "#;
-    let (ok, stdout, stderr) = run(source, &[], &[]);
-    let expected = "0".repeat(21) + "bcdefghij true";
-    let printed: String = stdout.lines().collect();
-    assert_eq!(printed, expected, "stderr={stderr}");
-    assert!(!ok && stderr.contains("invalid-utf8-input"), "{stderr}");
+    let printed: String = run_ok(source, &[]).lines().collect();
+    assert_eq!(printed, "0".repeat(21));
+}
+
+/// Each function cuts a text into the same characters as `char.chars`, also when some of its
+/// bytes belong to none: the start of a character, an overlong form, a surrogate, a number
+/// above the last character, and the other bytes that UTF-8 does not have.
+#[test]
+fn every_function_sees_the_same_characters_in_broken_text() {
+    let source = r#"import std.bytes;
+import std.char;
+import std.io;
+import std.range;
+import std.string;
+import std.vec;
+
+fn data(values: Vec[UInt8]) -> String effects { panic } {
+    let Ok(made) = bytes.from_byte_values(values) else { panic("no bytes") };
+    made.data
+}
+
+fn lossy(text: String) -> String {
+    string.bytes_to_string_lossy(Bytes { data: text })
+}
+
+fn alone(c: Char) -> String {
+    char.from_chars([c])
+}
+
+// How often a function sees other characters than `char.chars`.
+fn differences(text: String, count: Int) -> Int {
+    let all = char.chars(text);
+    let mut wrong = 0;
+    if all.len() != count || string.char_count(text) != count { wrong += 1; };
+    if lossy(text) != char.from_chars(all) { wrong += 1; };
+    for i in 0..string.char_count(text) {
+        if text[i] != alone(all[i]) { wrong += 1; };
+        if string.char_at(text, i) != Some(alone(all[i])) { wrong += 1; };
+        for j in i..count + 1 {
+            let part = string.substring(text, i, j);
+            if char.chars(part) != vec.slice(all, i, j) { wrong += 1; };
+            if string.substring(text, 0, i) + part + string.substring(text, j, count) != text {
+                wrong += 1;
+            };
+            if text[i..j] != part || range.slice_string_by(text, i..j) != Some(part) { wrong += 1; };
+        };
+    };
+    if string.char_at(text, -1).is_some() || string.char_at(text, count).is_some() { wrong += 1; };
+    if string.substring(text, -5, count + 5) != text { wrong += 1; };
+    if range.slice_string(text, 0, Some(count + 1), false).is_some() { wrong += 1; };
+    if lossy(string.to_upper(text)) != string.to_upper(lossy(text)) { wrong += 1; };
+    if lossy(string.to_lower(text)) != string.to_lower(lossy(text)) { wrong += 1; };
+    if string.trim(f"\u{a0} {text}\u{2003}\n") != text { wrong += 1; };
+    wrong
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    // Each byte of these is a character of its own.
+    let broken = [
+        data([0xC3]),
+        data([0xE2, 0x82]),
+        data([0xF0, 0x9F, 0x98]),
+        data([0xC0, 0xAF]),
+        data([0xE0, 0x80, 0xAF]),
+        data([0xF0, 0x80, 0x80, 0xAF]),
+        data([0xED, 0xA0, 0x80]),
+        data([0xF4, 0x90, 0x80, 0x80]),
+        data([0xA9]),
+        data([0xFF]),
+        data([0xE2, 0x82, 0xC3]),
+    ];
+    let mut results: Vec[Int] = [];
+    results = results.push(differences("", 0));
+    results = results.push(differences("abcdefghijklmnopqrs", 19));
+    results = results.push(differences("abcdefghé€😀Äxyz", 15));
+    for bad in broken {
+        let more = string.byte_count(bad);
+        results = results.push(differences(bad, more));
+        results = results.push(differences(bad + "é€😀 abcdefghij", more + 14));
+        results = results.push(differences("abcdefghiÄ" + bad + "é€ jklmnopqrs", more + 23));
+        results = results.push(differences("éb€😀 abcdefghij" + bad, more + 15));
+    };
+    let mut sum = 0;
+    for one in results { sum += one; };
+    println_str(f"{results.len()} texts, {sum} differences");
+    0
+}
+"#;
+    assert_eq!(run_ok(source, &[]), "47 texts, 0 differences\n");
 }

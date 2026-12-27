@@ -108,7 +108,7 @@ Other issues own these: the size of an enum ([#568]), sort, JSON and the text of
 
 **Now.** Both functions read the text once and stop at the end of the part. They count eight bytes at a time while these are ASCII.
 
-**Behavior.** A `String` that `bytes.byte_substring` cut inside of a character is not valid. `substring` stopped the program for each part of it, and `char_at` gave `None` for each index. Now the characters before the broken one can be read. A part that has the broken one still stops the program, or gives `None`.
+**Behavior.** A `String` that `bytes.byte_substring` cut inside of a character is not valid. `substring` stopped the program for each part of it, and `char_at` gave `None` for each index. Now the characters before the broken one can be read. Since version 0.2.0, each broken byte is a character too, U+FFFD, and nothing stops the program.
 
 ### 4. Callbacks that only read
 

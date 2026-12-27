@@ -615,6 +615,10 @@
     "example.data.bitwise_protocol::main": {"overflow": "1 of 1", "shift": "1 2 3 4 5 6 of 6"},
     "example.data.bitwise_protocol::unpack_i32_be": {"shift": "1 2 3 of 3"}
   },
+  "examples/data/broken_text.aic": {
+    "examples.data.broken_text::broken_places": {"index": "of 1"},
+    "examples.data.broken_text::main": {"index": "of 1"}
+  },
   "examples/data/bytes_api_roundtrip.aic": {
     "main": {"overflow": "1 2 3 4 5 of 5"}
   },

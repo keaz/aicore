@@ -6,10 +6,8 @@
 //! `vec.insert` with an index outside of the list gives the list without a change, so the
 //! result has one more element only where the index is inside.
 //!
-//! The indexes of a text count characters, and its length counts bytes. A text can end in
-//! the middle of a character, and `s[i]` finds only what is before the first byte that is
-//! no part of one. How many characters that are is a value of its own. It is not more than
-//! the length, and not the same as `s.char_count()`, which goes on after such a byte.
+//! The indexes of a text count characters, and its length counts bytes. How many characters a
+//! text has is a value of its own, which is not more than the length.
 
 use super::{Known, Sum, Walk, Way, LEN};
 use crate::const_eval::IntKind;

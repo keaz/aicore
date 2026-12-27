@@ -1828,10 +1828,6 @@ static void aic_rt_write_empty_string_out(char** out_ptr, int64_t* out_len) {
     aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("", 0));
 }
 
-static int aic_rt_string_is_space(char ch) {
-    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v';
-}
-
 static int aic_rt_unicode_is_whitespace(uint32_t codepoint) {
     if (codepoint <= 0x20u) {
         return codepoint == 0x20u || (codepoint >= 0x09u && codepoint <= 0x0Du);
@@ -1907,7 +1903,11 @@ static int aic_rt_string_slice_valid_cap(const char* ptr, int64_t len, int64_t c
     return cap >= 0 && len <= cap && aic_rt_string_slice_valid(ptr, len);
 }
 
-static size_t aic_rt_string_utf8_valid_prefix(const unsigned char* bytes, size_t remaining) {
+/* The number of bytes of the first character, and 0 only at the end of the text. Each function
+ * that cuts a text into characters does it with this one, so they all count the same. A `String`
+ * can have bytes that are no UTF-8. Each byte that starts no valid character is a character of
+ * its own, U+FFFD. So a width of 1 for a byte above 0x7F says that the text is no UTF-8. */
+static size_t aic_rt_string_char_width(const unsigned char* bytes, size_t remaining) {
     if (bytes == NULL || remaining == 0) {
         return 0;
     }
@@ -1917,80 +1917,80 @@ static size_t aic_rt_string_utf8_valid_prefix(const unsigned char* bytes, size_t
     }
     if (b0 >= 0xC2 && b0 <= 0xDF) {
         if (remaining < 2) {
-            return 0;
+            return 1;
         }
-        return (bytes[1] >= 0x80 && bytes[1] <= 0xBF) ? 2 : 0;
+        return (bytes[1] >= 0x80 && bytes[1] <= 0xBF) ? 2 : 1;
     }
     if (b0 == 0xE0) {
         if (remaining < 3) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0xA0 || bytes[1] > 0xBF || bytes[2] < 0x80 || bytes[2] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 3;
     }
     if (b0 >= 0xE1 && b0 <= 0xEC) {
         if (remaining < 3) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0x80 || bytes[1] > 0xBF || bytes[2] < 0x80 || bytes[2] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 3;
     }
     if (b0 == 0xED) {
         if (remaining < 3) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0x80 || bytes[1] > 0x9F || bytes[2] < 0x80 || bytes[2] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 3;
     }
     if (b0 >= 0xEE && b0 <= 0xEF) {
         if (remaining < 3) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0x80 || bytes[1] > 0xBF || bytes[2] < 0x80 || bytes[2] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 3;
     }
     if (b0 == 0xF0) {
         if (remaining < 4) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0x90 || bytes[1] > 0xBF ||
             bytes[2] < 0x80 || bytes[2] > 0xBF ||
             bytes[3] < 0x80 || bytes[3] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 4;
     }
     if (b0 >= 0xF1 && b0 <= 0xF3) {
         if (remaining < 4) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0x80 || bytes[1] > 0xBF ||
             bytes[2] < 0x80 || bytes[2] > 0xBF ||
             bytes[3] < 0x80 || bytes[3] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 4;
     }
     if (b0 == 0xF4) {
         if (remaining < 4) {
-            return 0;
+            return 1;
         }
         if (bytes[1] < 0x80 || bytes[1] > 0x8F ||
             bytes[2] < 0x80 || bytes[2] > 0xBF ||
             bytes[3] < 0x80 || bytes[3] > 0xBF) {
-            return 0;
+            return 1;
         }
         return 4;
     }
-    return 0;
+    return 1;
 }
 
 /* The number of ASCII bytes at the start of a text. */
@@ -2013,8 +2013,9 @@ static size_t aic_rt_string_ascii_prefix(const char* ptr, size_t len) {
 static int aic_rt_string_utf8_is_valid(const char* ptr, size_t len) {
     size_t cursor = aic_rt_string_ascii_prefix(ptr, len);
     while (cursor < len) {
-        size_t width = aic_rt_string_utf8_valid_prefix((const unsigned char*)(ptr + cursor), len - cursor);
-        if (width == 0) {
+        /* Here is a byte above 0x7F. */
+        size_t width = aic_rt_string_char_width((const unsigned char*)(ptr + cursor), len - cursor);
+        if (width == 1) {
             return 0;
         }
         cursor += width;
@@ -2025,16 +2026,17 @@ static int aic_rt_string_utf8_is_valid(const char* ptr, size_t len) {
     return 1;
 }
 
+/* What stands for a byte that belongs to no character of UTF-8. */
+#define AIC_RT_REPLACEMENT 0xFFFDu
+#define AIC_RT_REPLACEMENT_UTF8 "\xEF\xBF\xBD"
+
+/* The first character and its number of bytes, as `aic_rt_string_char_width` gives it. */
 static size_t aic_rt_char_decode_utf8(const unsigned char* bytes, size_t remaining, uint32_t* out_codepoint) {
-    if (out_codepoint != NULL) {
-        *out_codepoint = 0xFFFDu;
-    }
-    size_t width = aic_rt_string_utf8_valid_prefix(bytes, remaining);
-    if (width == 0) {
-        return 0;
-    }
-    uint32_t codepoint = 0;
-    if (width == 1) {
+    size_t width = aic_rt_string_char_width(bytes, remaining);
+    uint32_t codepoint = AIC_RT_REPLACEMENT;
+    if (width == 0 || (width == 1 && bytes[0] > 0x7F)) {
+        /* No character, or a byte that belongs to none. */
+    } else if (width == 1) {
         codepoint = bytes[0];
     } else if (width == 2) {
         codepoint = ((uint32_t)(bytes[0] & 0x1Fu) << 6) |
@@ -2049,9 +2051,7 @@ static size_t aic_rt_char_decode_utf8(const unsigned char* bytes, size_t remaini
                     ((uint32_t)(bytes[2] & 0x3Fu) << 6) |
                     (uint32_t)(bytes[3] & 0x3Fu);
     }
-    if (out_codepoint != NULL) {
-        *out_codepoint = codepoint;
-    }
+    *out_codepoint = codepoint;
     return width;
 }
 
@@ -2146,41 +2146,33 @@ static void aic_rt_string_trim_bounds(
 ) {
     size_t start = 0;
     size_t end = text_len;
-    if (text != NULL && text_len > 0 && aic_rt_string_utf8_is_valid(text, text_len)) {
-        while (start < end) {
-            uint32_t codepoint = 0;
-            size_t width =
-                aic_rt_char_decode_utf8((const unsigned char*)(text + start), end - start, &codepoint);
-            if (width == 0 || !aic_rt_unicode_is_whitespace(codepoint)) {
-                break;
-            }
-            start += width;
+    while (start < end) {
+        uint32_t codepoint = 0;
+        size_t width =
+            aic_rt_char_decode_utf8((const unsigned char*)(text + start), end - start, &codepoint);
+        if (!aic_rt_unicode_is_whitespace(codepoint)) {
+            break;
         }
-        while (end > start) {
-            size_t scalar_start = end - 1;
-            while (scalar_start > start &&
-                   (((unsigned char)text[scalar_start] & 0xC0u) == 0x80u)) {
-                scalar_start -= 1;
-            }
-            uint32_t codepoint = 0;
-            size_t width = aic_rt_char_decode_utf8(
-                (const unsigned char*)(text + scalar_start),
-                end - scalar_start,
-                &codepoint
-            );
-            if (width == 0 || scalar_start + width != end ||
-                !aic_rt_unicode_is_whitespace(codepoint)) {
-                break;
-            }
-            end = scalar_start;
+        start += width;
+    }
+    while (end > start) {
+        /* The last character starts at most three bytes before the last byte. When it does not
+         * end with the text, the last byte belongs to no character. */
+        size_t scalar_start = end - 1;
+        while (scalar_start > start && end - scalar_start < 4 &&
+               (((unsigned char)text[scalar_start] & 0xC0u) == 0x80u)) {
+            scalar_start -= 1;
         }
-    } else {
-        while (start < end && aic_rt_string_is_space(text[start])) {
-            start += 1;
+        uint32_t codepoint = 0;
+        size_t width = aic_rt_char_decode_utf8(
+            (const unsigned char*)(text + scalar_start),
+            end - scalar_start,
+            &codepoint
+        );
+        if (scalar_start + width != end || !aic_rt_unicode_is_whitespace(codepoint)) {
+            break;
         }
-        while (end > start && aic_rt_string_is_space(text[end - 1])) {
-            end -= 1;
-        }
+        end = scalar_start;
     }
     if (out_start != NULL) {
         *out_start = start;
@@ -4278,18 +4270,15 @@ void aic_rt_string_bytes_to_string_lossy(
     size_t in_pos = 0;
     size_t out_pos = 0;
     while (in_pos < n) {
-        size_t width =
-            aic_rt_string_utf8_valid_prefix((const unsigned char*)(data_ptr + in_pos), n - in_pos);
-        if (width > 0) {
-            memcpy(out + out_pos, data_ptr + in_pos, width);
-            out_pos += width;
-            in_pos += width;
-            continue;
+        const char* bytes = data_ptr + in_pos;
+        size_t width = aic_rt_string_char_width((const unsigned char*)bytes, n - in_pos);
+        in_pos += width;
+        if (width == 1 && (unsigned char)bytes[0] > 0x7F) {
+            bytes = AIC_RT_REPLACEMENT_UTF8;
+            width = 3;
         }
-        out[out_pos++] = (char)0xEF;
-        out[out_pos++] = (char)0xBF;
-        out[out_pos++] = (char)0xBD;
-        in_pos += 1;
+        memcpy(out + out_pos, bytes, width);
+        out_pos += width;
     }
     out[out_pos] = '\0';
     aic_rt_write_text_out(out_ptr, out_len, out, out_pos);

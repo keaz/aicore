@@ -67,11 +67,20 @@ fn byte_count(s: String) -> Int {
 }
 
 /// The number of characters (Unicode scalar values), which is the limit for the indexes of
-/// `substring` and `char_at`. A letter with a combining accent counts as two.
+/// `substring`, `char_at` and `s[i]`. A letter with a combining accent counts as two.
+///
+/// A string can have bytes that are no UTF-8, for example after `byte_substring` of `std.bytes`
+/// cut a character in two. Each such byte counts as one character, U+FFFD. All functions that work
+/// with characters see the same ones, so each index below this number has a character.
 ///
 /// ## Example
 /// ```aic
+/// import std.bytes;
+///
 /// assert_eq(string.char_count("héllo"), 5);
+/// let cut = bytes.byte_substring("né", 0, 2);
+/// assert_eq(string.char_count(cut), 2);
+/// assert_eq(cut[1], "\u{fffd}");
 /// ```
 fn char_count(s: String) -> Int {
     vec_len(chars(s))
@@ -306,6 +315,9 @@ fn last_index_of(s: String, needle: String) -> Option[Int] {
 /// index outside of the string becomes the nearest end, and the result is empty when `start` is
 /// not below `end`.
 ///
+/// The bytes stay as they are, also those that are no UTF-8. So `substring(s, 0, char_count(s))` is
+/// always `s`.
+///
 /// ## Example
 /// ```aic
 /// assert_eq(string.substring("héllo", 1, 3), "él");
@@ -317,7 +329,7 @@ fn substring(s: String, start: Int, end: Int) -> String {
 }
 
 /// The character at `index` as a string, or `None` when there is none. The index counts
-/// characters.
+/// characters. A byte that is no UTF-8 gives `"\u{fffd}"`, the same character as in `char.chars`.
 ///
 /// ## Example
 /// ```aic
