@@ -269,3 +269,72 @@ fn main() -> Int effects { io } capabilities { io } {
         text(&output.stderr)
     );
 }
+
+/// `if cond { n += 1 }` adds 1 or 0 without a branch, but `--debug-info` keeps the block. All
+/// builds count the same, ask each condition once and in order, and stop at the same place.
+#[test]
+fn a_conditional_step_is_the_same_in_each_build() {
+    let source = r#"import std.io;
+import std.panic;
+import std.vec;
+
+fn up(n: Int, by: Bool) -> Int { let mut count = n; if by { count += 1; }; count }
+fn down(n: Int, by: Bool) -> Int {
+    let mut count = n;
+    if by { count = count - 1; };
+    count
+}
+fn show(result: Result[Int, PanicInfo]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(value) => println_int(value),
+        Err(info) => println_str(f"{info.line}:{info.column} {info.message}"),
+    }
+}
+fn is_large(n: Int) -> Bool effects { io } capabilities { io } { print_str(f"{n} "); n > 1 }
+
+fn main() -> Int effects { io } capabilities { io } {
+    for kind in 0..4 {
+        let mut list: Vec[Int] = [];
+        for at in 0..3000 {
+            // Always, never, at one of 1000, and at some that no processor can guess.
+            list = list.push(match kind { 0 => 9, 1 => 0, 2 => at % 1000 / 999 * 9, _ => at * at % 1009 % 10 });
+        };
+        let mut steps = 0;
+        for n in list { if n > 4 { steps += 1; }; };
+        let kept = vec.filter_vec(list, |n: Int| -> Bool { n > 4 });
+        println_str(f"{steps} {vec.count(list, |n: Int| -> Bool { n > 4 })} {kept.len}");
+    };
+    println_int(vec.count([3, 1, 2], is_large));
+    let max = 9223372036854775807;
+    println_int(up(max, false));
+    println_int(down(-max - 1, false));
+    show(panic.catch(|| up(max, true)));
+    show(panic.catch(|| down(-max - 1, true)));
+    0
+}
+"#;
+    let random = (0..3000).filter(|at| at * at % 1009 % 10 > 4).count();
+    let mut expected = String::new();
+    for count in [3000, 0, 3, random] {
+        expected += &format!("{count} {count} {count}\n");
+    }
+    expected += "3 1 2 2\n9223372036854775807\n-9223372036854775808\n";
+    expected += "5:61 integer_overflow{op:add,type:Int}: Int addition overflows\n";
+    expected += "8:21 integer_overflow{op:sub,type:Int}: Int subtraction overflows\n";
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("main.aic"), source).expect("write the source");
+    for options in [
+        &[][..],
+        &["--release"],
+        &["--debug-info"],
+        &["--count-memory"],
+    ] {
+        let build = [&["build", "main.aic", "-o", "app"][..], options].concat();
+        let built = aic(&build, dir.path());
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        let mut program = Command::new(dir.path().join("app"));
+        let output = program.current_dir(dir.path()).output();
+        let output = output.expect("run the program");
+        assert_eq!(text(&output.stdout), expected, "{options:?}");
+    }
+}

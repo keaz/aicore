@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27, and they are in the compiler. D, E and F wait for a decision: they have no issues, and nothing of them is implemented.
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler since 2026-12-27, all but one: [a proved range still has its check](#the-steps). This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27, and they are in the compiler. D, E and F are not in the compiler. Their issues are [#652], [#654] and [#655].
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -98,16 +98,16 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 
 | # | Step | State | Size | Gain | Single programs, times Rust |
 |---|---|---|---|---|---|
-| A | `sort` merges without a branch | done | S, about 60 lines in `std/vec.aic` | −4 % | `sort` 4.8 to 1.9 |
-| B | Reading a line takes the lock once | done | S, 3 functions of the runtime | −3 % | `files` 3.7 to 1.8 |
-| C | `if c { n += 1 }` adds 0 or 1 | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
-| D | A loop asks for the one owner before it starts | not decided | M | −0.8 %, measured | `sieve` to 1.1 |
-| E | A map changes a value in place | not decided | M, a new function in `std.map` | −1 %, *estimate* from the Rust copy | `groups` 1.5 to about 1.2 |
-| F | Values go through a channel without a second table | not decided | M–L | at most −1.5 %, *estimate* | `tasks` 2.0 to about 1.5 |
+| A | `sort` merges without a branch ([#649]) | done | S, about 60 lines in `std/vec.aic` | −4 % | `sort` 4.8 to 1.9 |
+| B | Reading a line takes the lock once ([#650]) | done | S, 3 functions of the runtime | −3 % | `files` 3.7 to 1.8 |
+| C | `if c { n += 1 }` adds 0 or 1 ([#651]) | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
+| D | A loop asks for the one owner before it starts ([#652]) | open | M | −0.8 %, measured | `sieve` to 1.1 |
+| E | A map changes a value in place ([#654]) | open, needs a decision | M, a new function in `std.map` | −1 %, *estimate* from the Rust copy | `groups` 1.5 to about 1.2 |
+| F | Values go through a channel without a second table ([#655]) | open, first a trial | M–L | at most −1.5 %, *estimate* | `tasks` 2.0 to about 1.5 |
 
 A, B and C together: 1.28 to about 1.16. With D and E: about 1.14.
 
-What the finished steps changed, as the best of 12 runs in turn. **The cycles are provisional**, because other programs ran at the same time (load about 17 on 14 cores).
+What the finished steps changed, as the best of 12 runs in turn. Other programs ran at the same time (load about 17 on 14 cores). On a quiet Mac, the best of 80 runs is lower: `sort` 113, `files` 144, `closures` 51 and `sieve` 46 million cycles.
 
 | Program | Million cycles, before and now | Million instructions, before and now |
 |---|---|---|
@@ -126,7 +126,7 @@ On Linux (processor time, median of 9 runs), `sort` goes from 99 to 39 ms, `clos
 
 - **A. Sort.** Equal items keep their order. A comparison that gives broken answers, such as `<=`, still ends and loses no item: a test tries each length up to 100. A list that is sorted already needs about the same cycles as before, and a list of 200,000 texts 15 % fewer. A comparison function with effects runs in another order than before, and `std` never promised one.
 - **B. Reading.** A line still belongs to one reader. The standard input has the same change.
-- **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs.
+- **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs. A condition that is mostly false costs nothing: 40 million items with a true one in 1,000 need 46 million cycles, and 48 before, but a third more instructions. With a random condition they need 46 instead of 305.
 
 ### Risks and acceptance
 
@@ -197,6 +197,12 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568
 [#571]: https://github.com/keaz/aicore/issues/571
+[#649]: https://github.com/keaz/aicore/issues/649
+[#650]: https://github.com/keaz/aicore/issues/650
+[#651]: https://github.com/keaz/aicore/issues/651
+[#652]: https://github.com/keaz/aicore/issues/652
+[#654]: https://github.com/keaz/aicore/issues/654
+[#655]: https://github.com/keaz/aicore/issues/655
 [#585]: https://github.com/keaz/aicore/issues/585
 [#596]: https://github.com/keaz/aicore/issues/596
 [#610]: https://github.com/keaz/aicore/issues/610
