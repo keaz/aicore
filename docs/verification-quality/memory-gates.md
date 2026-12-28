@@ -158,6 +158,7 @@ Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--
 | A name still borrows from a vector after the program made a reference that can change an element, in both analysis passes | 0; `tests/reference_tests.rs` finds it (`elements_keep_their_values_while_their_vector_changes`) |
 | A local list keeps its mark for one owner when `aic_mem_retain` adds another one (`src/codegen/owner_marks.rs`) | 4 |
 | The same for a call of a function of the program | 3 |
+| A local list keeps its mark for pushes, whatever happens between two pushes (`%room` in `src/codegen/owner_marks.rs`) | 0, with 10 cases in each program; `tests/memory_management_tests.rs` finds it (`a_loop_that_pushes_writes_the_same_as_one_that_always_asks`) |
 | A name still borrows after its source changed, only in `src/ownership/data.rs` | 0, and no program is wrong: `src/last_use.rs` checks each borrow again |
 
 A mistake that needs a rare combination can pass the 200 cases. The first long run, with 26,500 cases, found nine programs with a wrong borrow and one for which the compiler never ended. All other tests had passed.
