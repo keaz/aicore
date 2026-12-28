@@ -7,7 +7,7 @@ use std::process::Command;
 
 use aicore::contracts::check_with_solver;
 use aicore::diagnostics::Severity;
-use aicore::driver::run_frontend;
+use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -44,9 +44,17 @@ fn half(o: Option[Int]) -> Option[Int] { let v = o?; if v % 2 == 0 { Some(v / 2)
 extern "C" fn labs(x: Int) -> Int effects { } requires x > -100 ensures result >= x && result >= 0;
 "#;
 
+/// `findings_on_this_stack` on the stack that `aic` uses, because the thread of a
+/// test has too little for deep conditions in a build without optimization.
+fn findings(function: &str) -> Vec<String> {
+    let function = function.to_string();
+    let work = move || findings_on_this_stack(&function);
+    run_on_compiler_stack("solver-findings", work).expect("a thread")
+}
+
 /// What the solver says about the clauses of `function` and about its calls, with
 /// the code. The other functions of the program have the text above.
-fn findings(function: &str) -> Vec<String> {
+fn findings_on_this_stack(function: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("solver.aic");
     let source = format!("{FUNCTIONS}{function}\nfn main() -> Int {{ 0 }}\n");
