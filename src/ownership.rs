@@ -189,6 +189,10 @@ pub struct Ownership {
     /// expression that names a place leaves the value there. For a closure,
     /// the paths are the names of the variables that move into it.
     pub moves: BTreeMap<ir::NodeId, MovedParts>,
+    /// Arguments that their call returns, in a variable that owns its value on one path
+    /// and is a name for a kept value on another one. The callee gets a second owner of
+    /// these parts, because the result can outlive the variable.
+    pub shares: BTreeMap<ir::NodeId, MovedParts>,
     /// The same for data; empty until [`analyze_data`] runs.
     pub data: DataOwnership,
     /// The modes that generated code uses; empty until the caller of the code
@@ -315,6 +319,8 @@ pub struct FnOwnership {
     /// The result refers to a value that something else keeps, such as the
     /// value inside an `Arc`.
     pub borrowed_result: bool,
+    /// On some path the result belongs to the caller, and does not come from a parameter.
+    new_result: bool,
     /// Type parameters whose values the body copies, with the reason.
     copied_type_params: BTreeMap<String, CopyReason>,
 }
@@ -381,6 +387,7 @@ impl FnOwnership {
                 .extend(paths.iter().map(shorten));
         }
         self.borrowed_result |= other.borrowed_result;
+        self.new_result |= other.new_result;
         for (name, reason) in &other.copied_type_params {
             self.copied_type_params
                 .entry(name.clone())
@@ -417,6 +424,7 @@ pub fn check(
     program.ownership = Ownership {
         functions: analysis.summaries,
         moves,
+        shares: analysis.shares,
         data: DataOwnership::default(),
         calls: CallModes::new(),
         borrows: Borrows::default(),
@@ -698,6 +706,9 @@ struct Flow {
     places: Places,
     /// Belongs to the expression itself.
     owned: bool,
+    /// Whether the value, or a part of it, really has no other owner on some path.
+    /// `owned` says less: it is also set for the result of a call that gives a view.
+    may_own: bool,
     /// Belongs to these owners; the value cannot be kept past them.
     views: Views,
     /// Handles of parameters inside an owned value.
@@ -713,6 +724,7 @@ impl Flow {
     fn owned() -> Self {
         Flow {
             owned: true,
+            may_own: true,
             ..Flow::default()
         }
     }
@@ -722,6 +734,7 @@ impl Flow {
             self.places.entry(place).or_default().extend(sources);
         }
         self.owned |= other.owned;
+        self.may_own |= other.may_own;
         join_views(&mut self.views, other.views);
         self.carried.extend(other.carried);
         join_loans(&mut self.borrows, other.borrows);
@@ -737,6 +750,8 @@ struct State {
     used_up: BTreeMap<Place, Moved>,
     /// Bindings that refer to a value of another owner.
     views: BTreeMap<RootId, Views>,
+    /// Those of them that own their value on another path.
+    may_own: BTreeSet<RootId>,
     carried: BTreeMap<RootId, BTreeSet<Carried>>,
     /// What the references refer to.
     loans: BTreeMap<RootId, Loans>,
@@ -757,6 +772,13 @@ impl State {
             *self = other;
             return;
         }
+        // Without a view, the binding owns its value on that path.
+        let names = self.views.keys().chain(other.views.keys());
+        let mixed =
+            names.filter(|root| self.views.contains_key(root) != other.views.contains_key(root));
+        let mixed: Vec<RootId> = mixed.copied().collect();
+        self.may_own.extend(mixed);
+        self.may_own.extend(&other.may_own);
         for (place, moved) in other.moved {
             self.moved.entry(place).or_insert(moved);
         }
@@ -785,6 +807,7 @@ impl State {
         self.moved.retain(|place, _| place.root != root);
         self.used_up.retain(|place, _| place.root != root);
         self.views.remove(&root);
+        self.may_own.remove(&root);
         self.carried.remove(&root);
         self.loans.remove(&root);
         self.broken.remove(&root);
@@ -863,6 +886,8 @@ struct Analysis<'a> {
     /// The moves in each function without an error, from the last time that
     /// `solve_summaries` looked at it. Then all summaries it reads were final.
     moves_without_error: BTreeMap<ir::SymbolId, BTreeMap<ir::NodeId, MovedParts>>,
+    /// See [`Ownership::shares`].
+    shares: BTreeMap<ir::NodeId, MovedParts>,
     /// Answers of `holds`, by the type parameters in scope and the type.
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
     /// Answers of `can_be_used_up`.
@@ -937,6 +962,7 @@ impl<'a> Analysis<'a> {
                 .any(|(_, target)| target.contains("Ref")),
             summaries_read: RefCell::default(),
             moves_without_error: BTreeMap::new(),
+            shares: BTreeMap::new(),
             known_holds: RefCell::default(),
             known_used_up: RefCell::default(),
             sources: None,
@@ -1196,12 +1222,13 @@ impl<'a> Analysis<'a> {
         let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
         while let Some((_, symbol)) = pending.pop_first() {
             let walked = Walker::analyze(self, &self.functions[&symbol], false);
-            let (found, kept_at) = (walked.summary, walked.kept_at);
+            let (found, kept_at, shares) = (walked.summary, walked.kept_at, walked.shares);
             if walked.has_error {
                 self.moves_without_error.remove(&symbol);
             } else {
                 self.moves_without_error.insert(symbol, walked.moves);
             }
+            self.shares.extend(shares);
             for callee in self.summaries_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
             }
@@ -1909,6 +1936,8 @@ struct Walker<'w, 'a> {
     /// Whether there is an error, also when `report` is off.
     has_error: bool,
     moves: BTreeMap<ir::NodeId, MovedParts>,
+    /// See [`Ownership::shares`].
+    shares: BTreeMap<ir::NodeId, MovedParts>,
     /// Arguments that the result of their call takes along, because something
     /// keeps the result. This is known only after the code behind the call was
     /// analyzed, so it comes from an earlier pass over the function.
@@ -1981,6 +2010,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             diagnostics: BTreeMap::new(),
             has_error: false,
             moves: BTreeMap::new(),
+            shares: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
             changed_params: BTreeMap::new(),
             replaced: Vec::new(),
@@ -2265,6 +2295,31 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.with_origins(place).iter().any(|place| {
             self.roots[place.root].kind == RootKind::Captured && !place.is_behind_reference()
         }) || !self.views_of(place).is_empty()
+    }
+
+    /// Whether the value in `place` has no other owner on some path. A place with
+    /// [`Walker::views_of`] is a name for a kept value on the others.
+    fn may_own(&self, place: &Place) -> bool {
+        let mut roots = self.with_origins(place).into_iter().map(|it| it.root);
+        self.views_of(place).is_empty() || roots.any(|root| self.state.may_own.contains(&root))
+    }
+
+    /// The callee returns the value in `flow`, or the parts `paths` of it, and the value
+    /// stays in its variable. See [`Ownership::shares`].
+    fn share_argument(&mut self, flow: &Flow, paths: &MovedParts, operand: &ir::Expr) {
+        for (place, sources) in &flow.places {
+            if self.views_of(place).is_empty() || !self.may_own(place) {
+                continue;
+            }
+            for source in sources.iter().filter(|source| source.is_argument) {
+                let shares = self.shares.entry(source.node).or_default();
+                shares.insert(source.part.clone());
+            }
+            self.shares
+                .entry(operand.node)
+                .or_default()
+                .extend(paths.iter().cloned());
+        }
     }
 
     // ---- diagnostics ----
@@ -2789,6 +2844,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn take(&mut self, flow: Flow, span: Span, how: &MovedHow) -> Flow {
         let mut taken = Flow {
             owned: flow.owned,
+            may_own: flow.may_own,
             views: flow.views,
             carried: flow.carried,
             borrows: flow.borrows,
@@ -2797,6 +2853,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         };
         for (place, sources) in &flow.places {
             taken.carried.extend(self.carried_by(place));
+            taken.may_own |= self.may_own(place);
             join_views(&mut taken.views, self.views_of(place));
             let owed = self.move_place(place, sources, span, how);
             // The result of a call has the duties of its type already.
@@ -2931,6 +2988,16 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.state.moved.keys().any(|moved| moved.overlaps(place))
     }
 
+    fn store_views(&mut self, root: RootId, views: Views, may_own: bool) {
+        if views.is_empty() {
+            return;
+        }
+        self.state.views.insert(root, views);
+        if may_own {
+            self.state.may_own.insert(root);
+        }
+    }
+
     fn store_flow(&mut self, root: RootId, flow: Flow) {
         if !flow.borrows.is_empty() {
             self.state.loans.insert(root, flow.borrows);
@@ -2938,9 +3005,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !self.holds(&self.roots[root].ty).any() {
             return;
         }
-        if !flow.views.is_empty() {
-            self.state.views.insert(root, flow.views);
-        }
+        self.store_views(root, flow.views, flow.may_own);
         if !flow.carried.is_empty() {
             self.state.carried.insert(root, flow.carried);
         }
@@ -3150,6 +3215,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         if path.is_empty() {
             self.state.views.remove(&root);
+            self.state.may_own.remove(&root);
             self.state.carried.remove(&root);
             self.store_flow(
                 root,
@@ -3160,6 +3226,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             );
         } else {
             if !taken.views.is_empty() {
+                // The parts around the assigned one keep their owner.
+                self.state.may_own.insert(root);
                 join_views(self.state.views.entry(root).or_default(), taken.views);
             }
             if !taken.carried.is_empty() {
@@ -3240,6 +3308,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.check_function_exit();
             return;
         }
+        // A parameter that comes back is in `returned`.
+        let is_param = |place: &Place| matches!(self.roots[place.root].kind, RootKind::Param(_));
+        let is_new = flow.may_own
+            || (flow.places.keys()).any(|place| !is_param(place) && self.may_own(place));
+        self.summary.new_result |= is_new;
         let taken = self.take(flow, span, &MovedHow::Value);
         for carried in &taken.carried {
             let paths = self.summary.returned.entry(carried.param).or_default();
@@ -3649,6 +3722,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             result.join(kept);
         }
         self.in_flight.truncate(in_flight);
+        // A literal around the number of a handle has no field with an owner.
+        result.may_own |= result.views.is_empty();
         self.finish_new_value(result, &ty, name, expr.span)
     }
 
@@ -3960,14 +4035,13 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !flow.carried.is_empty() {
             self.state.carried.insert(root, flow.carried);
         }
-        if !flow.views.is_empty() {
-            self.state.views.insert(root, flow.views.clone());
-        }
+        self.store_views(root, flow.views.clone(), flow.may_own);
         let mut places = flow.places;
         places.insert(Place::root(root), BTreeSet::new());
         Flow {
             places,
             owned: false,
+            may_own: flow.may_own,
             views: flow.views,
             carried: BTreeSet::new(),
             borrows: flow.borrows,
@@ -4052,9 +4126,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             return;
         }
         self.roots[root].origins = flow.places.clone();
-        if !flow.views.is_empty() {
-            self.state.views.insert(root, flow.views.clone());
-        }
+        self.store_views(root, flow.views.clone(), flow.may_own);
     }
 
     // ---- calls ----
@@ -4315,6 +4387,11 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !self.holds(&result_ty).any() {
             return Flow::default();
         }
+        for (index, paths) in &callee.summary.returned {
+            if let (false, Some(flow)) = (callee.summary.takes(*index), flows.get(*index)) {
+                self.share_argument(flow, paths, operands[*index]);
+            }
+        }
         let mut result = self.call_result(callee, operands, flows, &result_ty);
         for (index, operand) in operands.iter().enumerate() {
             if callee.changes_and_returns(index) {
@@ -4402,10 +4479,12 @@ impl<'w, 'a> Walker<'w, 'a> {
         let only_if = self.holds(ty).only_if().unwrap_or_default();
         let mut result = Flow {
             owned: true,
+            may_own: summary.new_result,
             ..Flow::default()
         };
         for (index, paths) in &summary.returned {
             if summary.takes(*index) {
+                result.may_own = true;
                 continue;
             }
             let Some(flow) = flows.get(*index) else {
@@ -4417,6 +4496,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let argument_sources: Vec<_> = argument_sources.cloned().collect();
                 if self.is_kept(place) {
                     // The result names a value that its owner keeps.
+                    result.may_own |= self.may_own(place);
                     let owners = self.owners_of(place).into_iter();
                     let owners = owners.map(|owner| (owner, only_if.clone()));
                     join_views(&mut result.views, owners);
@@ -4458,6 +4538,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             let owner = Owner::Other("the shared value".to_string());
             join_views(&mut result.views, [(owner, only_if)]);
         }
+        result.may_own |= result.views.is_empty();
         if result.views.is_empty() && !self.makes_no_value(callee) {
             result.owes = self.duties_of(ty);
         }

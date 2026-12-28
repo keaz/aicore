@@ -18,6 +18,7 @@ mod support;
 /// `look` and `rename` only use their argument. `take` keeps it in a vector,
 /// so it owns the argument and closes it when it returns.
 const PRELUDE: &str = r#"
+import std.buffer;
 import std.bytes;
 import std.concurrent;
 import std.deque;
@@ -3041,5 +3042,101 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#,
         "use a; use b; use v; drop v; end; drop a; drop b",
+    );
+}
+
+/// A variable that owns its value on one path, and is a name for a kept value on another
+/// one. What a function returns of it stays open for as long as somebody has it (defect 216).
+#[test]
+fn a_value_with_an_owner_on_one_path_only_outlives_its_variable() {
+    assert_output(
+        r#"
+fn table() -> Map[String, Int] {
+    let m: Map[String, Int] = map.new_map();
+    map.insert(m, "k", 1);
+    m
+}
+fn same[T](value: T) -> T { value }
+fn maybe(m: Map[String, Int]) -> Option[Map[String, Int]] { Some(m) }
+fn either(a: Arc[Map[String, Int]], all: Bool) -> Map[String, Int]
+    effects { concurrency } capabilities { concurrency }
+{
+    if !all { return table(); };
+    let Ok(view) = arc_get(a) else { return map.new_map() };
+    view
+}
+fn result(a: Arc[Map[String, Int]], all: Bool) -> Map[String, Int]
+    effects { concurrency } capabilities { concurrency }
+{
+    let m = either(a, all);
+    same(m)
+}
+fn shared(a: Arc[Map[String, Int]], all: Bool) -> String
+    effects { concurrency } capabilities { concurrency }
+{
+    let mut m = either(a, all);
+    m = same(m);
+    let first = map.size(m);
+    m = map.insert(m, "k", 2);
+    m = map.update(m, "k", 0, |n: Int| -> Int { n + 1 });
+    let second = map.size(m);
+    let inner = { let k = either(a, all); maybe(k) };
+    let third = match inner { Some(k) => map.size(k), None => 0 };
+    f"{first} {second} {third} {map.size(result(a, all))}"
+}
+fn listed(all: Bool) -> String {
+    let maps = [table()];
+    let from_block = { let m = if all { maps[0] } else { table() }; same(m) };
+    let mut later = table();
+    if all { later = maps[0]; };
+    let from_later = { let m = later; same(m) };
+    let sets = [set.add(set.new_set(), 1)];
+    let of_set = { let s = if all { sets[0] } else { set.add(set.new_set(), 2) }; same(s) };
+    let buffers = [buffer.new_buffer(8)];
+    let of_buffer = { let b = if all { buffers[0] } else { buffer.new_buffer(8) }; same(b) };
+    let written = buffer.buf_write_u8(of_buffer, 7).is_ok();
+    f"{map.size(from_block)} {map.size(from_later)} {set.set_size(of_set)} {written}"
+}
+fn drops(all: Bool) -> () effects { io } capabilities { io } {
+    let kept = [open("kept")];
+    let mut r = if all { kept[0] } else { open("new") };
+    r = pass(r);
+    r = pass(r);
+    look(r);
+    let part = { let p = if all { kept[0] } else { open("part") }; pass(p) };
+    look(part);
+    // Nothing keeps these results.
+    let m = if all { kept[0] } else { open("last") };
+    for i in 0..2 { let _ = pass(m); };
+    println_str("end");
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(a) = try_arc_new(table()) else { return 1 };
+    for all in [false, true] {
+        println_str(shared(a, all));
+        println_str(listed(all));
+        drops(all);
+    };
+    let Ok(m) = arc_get(a) else { return 2 };
+    println_int(map.size(m));
+    0
+}
+"#,
+        "1 1 1 1;
+         1 1 1 true;
+         look new 0;
+         look part 0;
+         end;
+         close last;
+         close part;
+         close new;
+         close kept;
+         1 1 1 1;
+         1 1 1 true;
+         look kept 0;
+         look kept 0;
+         end;
+         close kept;
+         1",
     );
 }

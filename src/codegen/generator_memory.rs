@@ -128,10 +128,21 @@ pub(super) struct ValuePlace {
     /// The parts of the value that move, for a unique value; the empty path is
     /// the whole value.
     moved: MovedParts,
+    /// The parts that get a second owner instead, see [`Ownership::shares`].
+    shared: MovedParts,
     /// Set when this is the last use of the value.
     last_use: Option<LastUse>,
     /// Whether the last use of a part of the value may take that part.
     can_transfer: bool,
+}
+
+/// What `parts` of a value are in its field `step`.
+fn parts_behind(parts: &MovedParts, step: Option<&String>) -> MovedParts {
+    let behind = parts.iter().filter_map(|path| match path.split_first() {
+        None => Some(Vec::new()),
+        Some((first, rest)) => (Some(first) == step).then(|| rest.to_vec()),
+    });
+    behind.collect()
 }
 
 impl MemCtx {
@@ -153,6 +164,7 @@ impl MemCtx {
             root,
             path,
             moved,
+            shared: MovedParts::new(),
             last_use: None,
             can_transfer: false,
         };
@@ -203,6 +215,7 @@ impl ValuePlace {
             root,
             path: Vec::new(),
             moved: MovedParts::new(),
+            shared: MovedParts::new(),
             last_use: None,
             can_transfer: false,
         }
@@ -2260,6 +2273,7 @@ impl<'a> Generator<'a> {
                     // Nobody else owns a temporary, so whoever keeps a part
                     // of it takes that part.
                     moved: MovedParts::from([Vec::new()]),
+                    shared: MovedParts::new(),
                     last_use: None,
                     can_transfer: false,
                 },
@@ -2459,7 +2473,7 @@ impl<'a> Generator<'a> {
             return self.emit_retain(&value, fctx);
         };
         if self.type_is_unique(&value.ty) {
-            if place.moved.is_empty() {
+            if place.moved.is_empty() && place.shared.is_empty() {
                 return self.emit_retain(&value, fctx);
             }
             return self.take_from_place(value, &place, fctx);
@@ -2552,10 +2566,13 @@ impl<'a> Generator<'a> {
         if place.moved.contains(&Vec::new()) {
             return self.take_place(place, &value.ty, fctx);
         }
+        if place.moved.is_empty() && place.shared.contains(&Vec::new()) {
+            return self.share_place(place, &value.ty, fctx);
+        }
         let llvm_ty = llvm_type(&value.ty);
         let mut rest = coerce_repr(&value, &value.ty);
         let mut parts: Vec<(Vec<String>, String, Value)> = Vec::new();
-        for path in &place.moved {
+        for path in place.moved.iter().chain(&place.shared) {
             if parts.iter().any(|(taken, _, _)| path.starts_with(taken)) {
                 continue;
             }
@@ -2568,9 +2585,14 @@ impl<'a> Generator<'a> {
             }
             let mut part_place = place.clone();
             part_place.path.extend(&indices);
-            let ptr = self.place_ptr(&part_place, fctx);
-            let part = self.take_part_of(&part_place, &ptr, &ty, fctx);
-            self.note_guards_emptied(&part_place, fctx);
+            let part = if place.moved.contains(path) {
+                let ptr = self.place_ptr(&part_place, fctx);
+                let part = self.take_part_of(&part_place, &ptr, &ty, fctx);
+                self.note_guards_emptied(&part_place, fctx);
+                part
+            } else {
+                self.share_place(&part_place, &ty, fctx)
+            };
             let indices = indices
                 .iter()
                 .map(usize::to_string)
@@ -2600,6 +2622,23 @@ impl<'a> Generator<'a> {
             result.repr = Some(next);
         }
         result
+    }
+
+    /// A second owner for the value in `place`. When the place has only an alias, the
+    /// result is one too.
+    fn share_place(&mut self, place: &ValuePlace, ty: &LType, fctx: &mut FnCtx) -> Value {
+        let ptr = self.place_ptr(place, fctx);
+        let llvm_ty = llvm_type(ty);
+        let loaded = self.new_temp();
+        let mut lines = Vec::new();
+        self.push_share_drop_flags(ty, &ptr, &mut lines);
+        lines.push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        let copy = self.push_share(ty, &loaded, &mut lines);
+        fctx.lines.extend(lines);
+        Value {
+            ty: ty.clone(),
+            repr: Some(copy),
+        }
     }
 
     /// A pointer to the storage of `place`.
@@ -2668,12 +2707,14 @@ impl<'a> Generator<'a> {
             return;
         }
         let moved = self.moved_parts(node, local, fctx);
+        let shared = self.shared_parts(node, local, fctx);
         fctx.mem.places.insert(
             repr.to_string(),
             ValuePlace {
                 root: local.clone(),
                 path: Vec::new(),
                 moved,
+                shared,
                 last_use: last_use.filter(|_| can_transfer),
                 can_transfer: can_transfer && !ends_as_a_whole(&local.ty),
             },
@@ -2703,6 +2744,7 @@ impl<'a> Generator<'a> {
                 root: local.clone(),
                 path: Vec::new(),
                 moved: MovedParts::new(),
+                shared: MovedParts::new(),
                 last_use: None,
                 can_transfer: false,
             };
@@ -2754,6 +2796,15 @@ impl<'a> Generator<'a> {
             .get(&node)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// See [`Ownership::shares`].
+    fn shared_parts(&self, node: ir::NodeId, root: &Local, fctx: &FnCtx) -> MovedParts {
+        if fctx.mem.borrowed_slots.contains(&root.ptr) {
+            return MovedParts::new();
+        }
+        let shares = &self.program.ownership.shares;
+        shares.get(&node).cloned().unwrap_or_default()
     }
 
     /// The part of `value` in the LLVM field `index`. `node` is the expression
@@ -2809,20 +2860,14 @@ impl<'a> Generator<'a> {
                 path: place.path.clone(),
                 last_use: place.last_use.or(path_end).filter(|_| place.can_transfer),
                 can_transfer: place.can_transfer && !ends_as_a_whole(ty),
-                moved: place
-                    .moved
-                    .iter()
-                    .filter_map(|path| match path.split_first() {
-                        None => Some(Vec::new()),
-                        Some((first, rest)) => {
-                            (Some(first) == step.as_ref()).then(|| rest.to_vec())
-                        }
-                    })
-                    .collect(),
+                moved: parts_behind(&place.moved, step.as_ref()),
+                shared: parts_behind(&place.shared, step.as_ref()),
             };
             part.path.push(index);
             if let Some(node) = node {
                 part.moved.extend(self.moved_parts(node, &part.root, fctx));
+                part.shared
+                    .extend(self.shared_parts(node, &part.root, fctx));
             }
             fctx.mem.places.insert(repr.to_string(), part);
         }

@@ -771,3 +771,16 @@ fn a_function_without_the_effect_runs_no_drop() {
     let expected = "<> takes<8> half<9> read_items<67> on_one_path<8>";
     assert!(printed.starts_with(expected), "{printed}");
 }
+
+/// On one path the result of `one_of` is a new value, and on the other one it stays in the
+/// vector. The new one goes away in the caller.
+#[test]
+fn a_result_that_is_new_on_one_path_goes_away_in_the_caller() {
+    assert_places(
+        "fn one_of(v: Vec[Lease], old: Bool) -> Lease { if old { return v[0]; }; make(1) }
+        fn direct(v: Vec[Lease]) -> Int { let l = one_of(v, false); l.id } // 'l' goes away
+        fn passed(v: Vec[Lease]) -> Int { let l = pass(one_of(v, false)); l.id } // 'l' goes away
+        fn old(v: Vec[Lease]) -> Lease { v[0] }
+        fn only_old(v: Vec[Lease]) -> Int { let l = pass(old(v)); l.id }",
+    );
+}

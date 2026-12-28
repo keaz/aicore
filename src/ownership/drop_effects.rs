@@ -2212,13 +2212,15 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         for (value, span) in after {
             self.let_go(value, span);
         }
-        // One implementation can return a part of its argument, and another one a new value.
+        // One implementation, or one path, can return a part of its argument, and another one
+        // a new value.
+        let has_other_owner = |own: &FnOwnership| !own.viewed.is_empty() || own.borrowed_result;
         let known = methods.iter().filter_map(|method| functions.get(method));
-        let makes_new = known
-            .into_iter()
-            .any(|own| own.returned.is_empty() && own.viewed.is_empty() && !own.borrowed_result);
+        let makes_new = (known.into_iter())
+            .any(|own| own.returned.is_empty() && !has_other_owner(own))
+            || (summary.new_result && has_other_owner(&summary));
         shows_argument &= !makes_new;
-        let is_view = !makes_new && (!summary.viewed.is_empty() || summary.borrowed_result);
+        let is_view = !makes_new && has_other_owner(&summary);
         match self.new_value(ty) {
             Value::New { .. } if is_view || (shows_argument && !keeps_argument) => Value::Borrowed,
             value => value,
