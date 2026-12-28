@@ -25,11 +25,115 @@
   },
   "sets": {
     "lists": {
-      "about": "Loops over lists and texts, each one small. The 11 cases of the comparison of commit 2efa4857.",
+      "about": "Loops over lists and texts, each one small. After the 11 cases of the comparison of commit 2efa4857, most programs written again.",
       "cases": [
         "for_in", "read_fields", "change_element", "push", "pass_string", "verify_updates",
         "compound", "one", "two", "preone", "pretwo"
       ]
+    },
+    "original-2efa4857": {
+      "about": "The 11 cases of the comparison of commit 2efa4857 with its own sources, which never change. `lists` has other sources.",
+      "own_cases": {
+        "for_in": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "be1532c30af996f705649257b701b2e4912059713ab45d8108ba24c52cea9896",
+            "rust": "8d614719976292c608cf94c2d37591d3c46edcc2ae86023a5f1241542e80800d"
+          },
+          "work": { "items": 3000, "rounds": 20000 },
+          "output": "209880000\n"
+        },
+        "read_fields": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "f1271fbbe3139910070d75d5e20c9065b18d77296d4d56cee89615878f8316a8",
+            "rust": "bee8118764227b23dc892424cb4205110186642ba95b75b9ebf81a90c30a63ce"
+          },
+          "work": { "users": 3000, "rounds": 6000 },
+          "output": "322020000\n"
+        },
+        "change_element": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "956934b99f1966aeacdb677234e2829789cd9d1fe88c1b2aaf109cedaf2ea2d1",
+            "rust": "9e772cb25263683da189676c70fa4e3343f44a7f23fdbc7b9b21f81e8e87a0e5"
+          },
+          "work": { "items and rounds": 3000 },
+          "output": "8999\n"
+        },
+        "push": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "03a90e64be1041f725e4b5b1af2175697272ac5670dd629cb1bd6eb54e0ece8a",
+            "rust": "85ddf46b84ce3abe97b28d089e0b455f7d4ea0bfd1284e4aa22b23f7c233bc12"
+          },
+          "work": { "lists": 30, "items": 300000 },
+          "output": "17999970\n"
+        },
+        "pass_string": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "78cfabdd3fa6fdefbd2a91a8518590b36bde705b0c577a07b68c22025a8c8b2f",
+            "rust": "8845b6945343b36f86d4d6987c23bef8f9d8439fa1f9e4991359d144ee49d4f0"
+          },
+          "work": { "calls": 50000000 },
+          "output": "150000003\n"
+        },
+        "verify_updates": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "3fcd0193cd0f577df390bdcfbb1b5ac8404cc17f3490367136ff800ea69dc0f1",
+            "rust": "d4c5d3b629580d37a00c6aa51b9a0e7eb0f564773c484d3bb896c11ed8c416d7"
+          },
+          "work": { "items": 3000, "rounds": 30000 },
+          "output": "94498500\n"
+        },
+        "compound": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "d34ba5ad2d70231591794652dee63ee77e2672092c0205fb8156169821dd6f06",
+            "rust": "d4c5d3b629580d37a00c6aa51b9a0e7eb0f564773c484d3bb896c11ed8c416d7"
+          },
+          "work": { "items": 3000, "rounds": 30000 },
+          "output": "94498500\n"
+        },
+        "one": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "99604ffe6d3efd1a9f6cb7b81922de3aa9306310c9e571d76bf8fd227284bde5",
+            "rust": "3aa4ee045a931ea86498e84026adae56f25278004087315dc87441e208acb352"
+          },
+          "work": { "items": 4000000 }, "also": { "items": { "3999999": 4399999 } },
+          "output": "4000122\n"
+        },
+        "two": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "fb1259e76016c93a311f587aeed3e0de0367c42184dd2512a5b8413a695cce4f",
+            "rust": "011388df4d33f4d3c99b076e940ad75e856ce9d1448c5dc1ea4ce841f4bfb011"
+          },
+          "work": { "items": 4000000 }, "also": { "items": { "3999999": 4399999 } },
+          "output": "4000122\n"
+        },
+        "preone": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "bbec2e2f702269bf47c57537dbf20693fbefc61fac2bee6cb9fdd4b5c51dea6a",
+            "rust": "36eb2b6eefc59d1f6d462c7a14b8c70ef5a0d692902dcaf959c88601b6d671b4"
+          },
+          "work": { "items": 4000000 }, "also": { "items": { "3999999": 4399999 } },
+          "output": "4000122\n"
+        },
+        "pretwo": {
+          "folder": "benchmarks/comparison/original-2efa4857", "origin": "original", "rust_build": "rustc",
+          "sha256": {
+            "aic": "33787bc8a6c4ddb571ca1e0b7fde5618151430ef3e5fddbbfc85326bfa236ce0",
+            "rust": "1906547974aba1f7b66681e751f099fe6dafbd6286edbb0ba17290c071ba588b"
+          },
+          "work": { "items": 4000000 }, "also": { "items": { "3999999": 4399999 } },
+          "output": "4000122\n"
+        }
+      }
     },
     "program-speed": {
       "about": "The programs of `make program-speed`.",
@@ -48,9 +152,10 @@
     }
   },
   "origins": {
+    "original": "Both programs are the ones of the comparison, byte for byte. The list has their SHA-256.",
     "repository": "Both programs were in the repository before this list.",
     "rust reconstructed": "The AICore program was in the repository. The Rust program is written again from its description.",
-    "reconstructed": "Both programs are written again from the description of the comparison. Its own sources are not in the repository.",
+    "reconstructed": "Both programs are written again from the description of the comparison. Its own sources were not in the repository then.",
     "recovered": "Both programs are the ones of the comparison, which kept them outside of the repository. Only their layout changed."
   },
   "cases": {

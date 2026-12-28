@@ -6,6 +6,7 @@
     rust-comparison.py compare BEFORE AFTER          compare two reports that fit together
     rust-comparison.py check-work --set SET          check that both programs of each pair
                                                      follow a change of their amount of work
+    rust-comparison.py check-sources                 check the sources that must not change
 
 `benchmarks/comparison/manifest.json` has the sets, the profiles, the programs and what they
 print. This is no gate: a slower program does not make it fail. `program-speed.py` compares
@@ -29,7 +30,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import example_programs as examples
@@ -74,14 +75,33 @@ class Case:
     # Work that the output does not show, so `check-work` cannot check it.
     not_in_output: dict[str, int]
     origin: str
+    # Other numbers that change together with one of the work, such as the last index.
+    also: dict[str, dict[int, int]] = field(default_factory=dict)
+    # `rustc` builds the program without cargo and without a crate.
+    is_direct: bool = False
+    # For sources that must not change.
+    sha256: dict[str, str] | None = None
 
     @property
     def crate(self) -> Path:
         return self.rust.parent.parent.parent
 
-    def fingerprints(self) -> dict[str, str]:
+    def fingerprints(self) -> dict:
         crate = [self.crate / "Cargo.toml", self.crate / "Cargo.lock"]
-        return {"aic": digest(self.aic), "rust": digest(self.rust), "crate": digest(*crate)}
+        found = {"aic": digest(self.aic), "rust": digest(self.rust)}
+        found["crate"] = None if self.is_direct else digest(*crate)
+        return {**found, "sha256": self.sha256} if self.sha256 else found
+
+    def wrong_sources(self, set_name: str) -> list[str]:
+        """The sources that must not change, and did."""
+        wrong = []
+        for side, expected in (self.sha256 or {}).items():
+            file = getattr(self, side)
+            if not file.is_file():
+                wrong.append(f"{file.name} of the set {set_name} is missing")
+            elif hashlib.sha256(file.read_bytes()).hexdigest() != expected:
+                wrong.append(f"{file.name} of the set {set_name} is not the source of the comparison")
+        return wrong
 
 
 def digest(*files: Path) -> str:
@@ -99,29 +119,47 @@ def read_manifest() -> dict:
 
 def case_of(name: str, entry: dict, outputs: dict[str, str]) -> Case:
     folder = examples.ROOT / entry["folder"]
+    is_direct = entry.get("rust_build") == "rustc"
     # `benchmarks/speed` has its Rust programs next to it. The others are in one crate.
     crate = folder / "rust" if folder == SPEED else FOLDER / "rust"
     output = entry["output"] if "output" in entry else outputs[name]
     return Case(
         name,
         folder / f"{name}.aic",
-        crate / "src/bin" / f"{name}.rs",
+        (folder if is_direct else crate / "src/bin") / f"{name}.rs",
         output,
         entry["work"],
         entry.get("changed", {}),
         entry.get("not_in_output", {}),
         entry["origin"],
+        {what: {int(old): new for old, new in it.items()} for what, it in entry.get("also", {}).items()},
+        is_direct,
+        entry.get("sha256"),
     )
 
 
-def cases_of(manifest: dict, names: list[str]) -> list[Case]:
+def entries_of(manifest: dict, set_name: str) -> dict[str, dict]:
+    """The programs of a set. A set with its own ones can use a name that another set has too."""
+    found = manifest["sets"][set_name]
+    return found.get("own_cases") or {name: manifest["cases"][name] for name in found["cases"]}
+
+
+def cases_of(manifest: dict, set_name: str) -> list[Case]:
     outputs = json.loads(SPEED.with_suffix(".json").read_text(encoding="utf-8"))["outputs"]
-    return [case_of(name, manifest["cases"][name], outputs) for name in names]
+    return [case_of(name, entry, outputs) for name, entry in entries_of(manifest, set_name).items()]
 
 
-def helper(name: str) -> Case:
+def checked_cases_of(manifest: dict, set_name: str) -> list[Case]:
+    cases = cases_of(manifest, set_name)
+    if wrong := [reason for case in cases for reason in case.wrong_sources(set_name)]:
+        raise failed("; ".join(wrong))
+    return cases
+
+
+def helper(name: str, is_direct: bool) -> Case:
     """A program that no set has."""
-    return Case(name, FOLDER / f"programs/{name}.aic", FOLDER / f"rust/src/bin/{name}.rs", "", {}, {}, {}, "")
+    aic, rust = FOLDER / f"programs/{name}.aic", FOLDER / f"rust/src/bin/{name}.rs"
+    return Case(name, aic, rust, "", {}, {}, {}, "", is_direct=is_direct)
 
 
 @dataclass
@@ -145,7 +183,27 @@ class Builder:
             raise failed(f"{case.aic.name} does not compile: {gate_report.first_error(result)}")
         return program
 
+    def rustc_options(self) -> list[str]:
+        checks = "yes" if self.profile["overflow_checks"] else "no"
+        return ["-C", f"opt-level={self.profile['opt_level']}", "-C", f"overflow-checks={checks}"]
+
+    def commands(self, is_direct: bool) -> dict[str, str]:
+        """How both programs of a pair are built, for the report."""
+        options = " ".join(self.rustc_options())
+        if is_direct:
+            rust = f"rustc {options} NAME.rs -o PROGRAM"
+        else:
+            rust = f"cargo build --release --locked --bin NAME, with the settings {options}"
+        return {"aic": "aic build NAME.aic --release -o PROGRAM", "rust": rust}
+
     def build_rust(self, case: Case) -> Path:
+        if case.is_direct:
+            program = self.scratch / f"{case.name}-rust"
+            command = ["rustc", *self.rustc_options(), str(case.rust), "-o", str(program)]
+            result = subprocess.run(command, capture_output=True)
+            if result.returncode != 0:
+                raise failed(f"{case.rust.name} does not compile: {gate_report.first_error(result)}")
+            return program
         # One folder for each profile and crate. Two crates can have a program with one name.
         target = RESULTS / "cargo" / self.settings() / case.crate.parent.name
         command = ["cargo", "build", "--release", "--locked", "--bin", case.name]
@@ -224,14 +282,16 @@ def measure_times(program: Path, expected: str) -> dict[str, float]:
         raise failed(f"{program.name} ended with {code}: {errors[:200]}")
     if output != expected:
         raise failed(f"{program.name} printed {output[:200]!r} instead of {expected!r}")
+    if errors:
+        raise failed(f"{program.name} wrote an error: {errors[:200]}")
     return numbers
 
 
-def check_overflow(builder: Builder) -> dict[str, str]:
+def check_overflow(builder: Builder, is_direct: bool) -> dict[str, str]:
     """What an overflow does in both languages. A profile that says something else than
     its programs do would make the whole report wrong."""
     found = {}
-    for side, program in builder.build(helper("overflow")).items():
+    for side, program in builder.build(helper("overflow", is_direct)).items():
         code, output, errors, _ = launch(program)
         if code == 0 and output == "0\n":
             found[side] = "wraps"
@@ -269,18 +329,35 @@ def spread_of(values: list[float]) -> float | None:
     return (high - low) / middle if middle else 0.0
 
 
+def paired(rounds: dict[str, dict[int, float]]) -> dict:
+    """The median of the factors of each round. Both programs of a round ran one after the
+    other, so a machine that gets slower changes it less than the factor of both medians."""
+    aic, rust = (rounds[side] for side in SIDES)
+    if aic.keys() != rust.keys():
+        return {"unavailable": "a round has only one of both"}
+    if zeros := sum(not (aic[number] and rust[number]) for number in aic):
+        return {"unavailable": f"a value is 0 in {zeros} of {len(aic)} rounds"}
+    ratios = [ratio_of(aic[number], rust[number]) for number in aic]
+    if None in ratios:
+        return {"unavailable": "a ratio is too large for a number"}
+    spread = spread_of(ratios)
+    entry = {"ratio": statistics.median(ratios), "low": min(ratios), "high": max(ratios)}
+    return {**entry, "spread": spread, "noisy": (spread or 0) > NOISE_LIMIT}
+
+
 def summary_of(runs: list[dict], name: str, statistic: str, missing: dict[str, str]) -> dict:
     """For each metric, both values with their factor, or the reason why there is none."""
     metrics = {}
     for metric in UNITS:
-        values = {
-            side: [
-                run[metric]
+        rounds = {
+            side: {
+                run["round"]: run[metric]
                 for run in runs
                 if (run["case"], run["side"]) == (name, side) and not run["warmup"] and metric in run
-            ]
+            }
             for side in SIDES
         }
+        values = {side: list(it.values()) for side, it in rounds.items()}
         if metric in missing or not all(values.values()):
             reason = "less than this script needs, so Linux does not say it" if metric == "peak_rss" else "no run"
             metrics[metric] = {"unavailable": missing.get(metric, reason)}
@@ -293,6 +370,7 @@ def summary_of(runs: list[dict], name: str, statistic: str, missing: dict[str, s
             continue
         entry["spread"] = {side: spread_of(values[side]) for side in SIDES}
         entry["noisy"] = any((spread or 0) > NOISE_LIMIT for spread in entry["spread"].values())
+        entry["paired"] = paired(rounds)
         metrics[metric] = entry
     return metrics
 
@@ -310,12 +388,18 @@ def averages_of(pairs: dict[str, dict]) -> dict:
             reason = entries[no_ratio[0]].get("unavailable", "a value is 0")
             averages[metric] = {"unavailable": f"{', '.join(no_ratio)}: {reason}"}
             continue
-        logarithms = [math.log(entry["ratio"]) for entry in entries.values()]
+        of_rounds = [entry["paired"].get("ratio") for entry in entries.values()]
         averages[metric] = {
-            "ratio": math.exp(statistics.fmean(logarithms)),
+            "ratio": geometric_mean([entry["ratio"] for entry in entries.values()]),
             "noisy": [name for name, entry in entries.items() if entry["noisy"]],
+            "paired_ratio": None if None in of_rounds else geometric_mean(of_rounds),
+            "paired_noisy": [name for name, entry in entries.items() if entry["paired"].get("noisy")],
         }
     return averages
+
+
+def geometric_mean(ratios: list[float]) -> float:
+    return math.exp(statistics.fmean(map(math.log, ratios)))
 
 
 class Measurement:
@@ -384,11 +468,12 @@ def drop_inherited_peaks(runs: list[dict], own_peak: int) -> None:
 
 def measure_set(options: argparse.Namespace, report: dict) -> None:
     manifest = read_manifest()
-    names = manifest["sets"][options.set]["cases"]
+    names = list(entries_of(manifest, options.set))
     profile = {key: manifest["profiles"][options.profile][key] for key in ("opt_level", "overflow_checks")}
     if unknown := sorted(set(options.skip) - set(names)):
         raise failed(f"the set {options.set} has no {', '.join(unknown)}")
-    cases = cases_of(manifest, names)
+    cases = checked_cases_of(manifest, options.set)
+    is_direct = all(case.is_direct for case in cases)
     report["set"] = {"name": options.set, "cases": names}
     report["profile"] = {"name": options.profile, **profile}
     report["method"] = {
@@ -414,8 +499,9 @@ def measure_set(options: argparse.Namespace, report: dict) -> None:
     report["pairs"] = pairs
     with tempfile.TemporaryDirectory(prefix="aic-comparison.") as folder:
         builder = Builder(aic, std, profile, Path(folder).resolve())
-        report["overflow"] = check_overflow(builder)
-        empty = helper("empty")
+        report["method"]["builds"] = builder.commands(is_direct)
+        report["overflow"] = check_overflow(builder, is_direct)
+        empty = helper("empty", is_direct)
         programs = {empty.name: builder.build(empty)}
         for case in cases:
             if case.name in options.skip:
@@ -452,6 +538,11 @@ def measure_set(options: argparse.Namespace, report: dict) -> None:
             pairs[case.name] = {
                 "status": "measured",
                 "file_bytes": sizes[case.name],
+                # A run with another output has no numbers, and its pair is failed.
+                "output": {
+                    "expected": case.output,
+                    "right_runs": sum(run["case"] == case.name for run in measurement.runs),
+                },
                 "metrics": summary(case.name),
             }
     report["averages"] = averages_of(pairs)
@@ -479,20 +570,26 @@ def print_report(report: dict) -> None:
         f" an overflow stops"
     )
     print(f"  {method['statistic']} of {method['rounds']} rounds, load average {report['load']}")
-    print("  AICore / Rust, `~` is noisy:")
-    print(f"  {'':16}{''.join(f'{metric:>14}' for metric in UNITS)}")
-    rows = {name: pair.get("metrics") for name, pair in report["pairs"].items()}
-    for name, metrics in rows.items():
-        if metrics is None:
-            print(f"  {name:16}{report['pairs'][name]['status']}: {report['pairs'][name]['reason']}")
-        else:
-            print(f"  {name:16}{''.join(f'{factor(metrics[metric]):>14}' for metric in UNITS)}")
     averages = report["averages"]
-    cells = []
-    for metric in UNITS:
-        ratio = averages.get(metric, {}).get("ratio")
-        cells.append(f"{ratio:.2f}" + ("~" if averages[metric]["noisy"] else "") if ratio else "-")
-    print(f"  {'average':16}{''.join(f'{cell:>14}' for cell in cells)}")
+
+    def row(name: str, cells: list[str]) -> None:
+        print(f"  {name:16}{''.join(f'{cell:>14}' for cell in cells)}")
+
+    def table(title: str, prefix: str, entry_of) -> None:
+        print(f"  AICore / Rust, {title}, `~` is noisy:")
+        row("", list(UNITS))
+        for name, pair in report["pairs"].items():
+            if metrics := pair.get("metrics"):
+                row(name, [factor(entry_of(metrics[metric])) for metric in UNITS])
+            else:
+                print(f"  {name:16}{pair['status']}: {pair['reason']}")
+        entries = [averages.get(metric, {}) for metric in UNITS]
+        entries = [{key: it.get(prefix + key) for key in ("ratio", "noisy")} for it in entries]
+        row("average", [factor(it) for it in entries])
+
+    table("the median of the factors of the rounds", "paired_", lambda entry: entry.get("paired", {}))
+    each = "medians" if method["statistic"] == "median" else "best values"
+    table(f"the factor of both {each}", "", lambda entry: entry)
     reasons: dict[str, list[str]] = {}
     for metric, entry in averages.items():
         if "unavailable" in entry:
@@ -547,6 +644,8 @@ def read_report(file: Path) -> dict:
         report = json.loads(file.read_text(encoding="utf-8"))
         if report["format"] != FORMAT:
             raise failed(f"{file} is no report in the form {FORMAT}")
+        if missing := {"revision", "compiler", "compiler_was_given", "load"} - report.keys():
+            raise failed(f"{file} is no report: it has no {', '.join(sorted(missing))}")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise failed(f"{file} is no report: {error!r}") from error
     if report.get("status") not in ("measured", "incomplete"):
@@ -554,30 +653,52 @@ def read_report(file: Path) -> dict:
     return report
 
 
+# For a value that a report does not have. It fits nothing, not even another missing one.
+NOTHING = "nothing"
+
+
+def value_at(report: dict, *path: str):
+    for key in path:
+        if not isinstance(report, dict) or key not in report:
+            return NOTHING
+        report = report[key]
+    return report
+
+
 def differences_between(before: dict, after: dict) -> list[str]:
     """Why the numbers of two reports do not belong together. Only the compiler of AICore,
-    its `std` and the commit may differ."""
+    its `std` and the commit may differ. The same output is no reason to compare: other
+    programs can print the same."""
     reasons = []
 
-    def same(what: str, one, two) -> None:
-        if one != two:
+    def same(what: str, *path: str) -> None:
+        one, two = value_at(before, *path), value_at(after, *path)
+        if one != two or one == NOTHING:
             reasons.append(f"{what}: {one} and {two}")
 
-    same("set", before["set"]["name"], after["set"]["name"])
+    same("set", "set", "name")
     if not reasons:
-        same("programs of the set", before["set"]["cases"], after["set"]["cases"])
+        same("programs of the set", "set", "cases")
+    has_one_set = not reasons
     for key in ("name", "opt_level", "overflow_checks"):
-        same(f"profile, {key}", before["profile"][key], after["profile"][key])
+        same(f"profile, {key}", "profile", key)
     for key in ("statistic", "rounds", "warmups", "order", "units", "noise_limit"):
-        same(f"method, {key}", before["method"][key], after["method"][key])
+        same(f"method, {key}", "method", key)
     for key in ("host", "system", "release", "processor"):
-        same(f"machine, {key}", before["machine"][key], after["machine"][key])
+        same(f"machine, {key}", "machine", key)
     for tool in ("clang", "rustc", "valgrind"):
-        same(tool, before["tools"][tool], after["tools"][tool])
-    for name in sorted(before["sources"].keys() & after["sources"].keys()):
-        one, two = before["sources"][name], after["sources"][name]
-        if changed := [key for key in ("aic", "rust", "crate") if one[key] != two[key]]:
+        same(tool, "tools", tool)
+    for name in before["set"]["cases"] if has_one_set else ():
+        found = {
+            key: [value_at(report, "sources", name, key) for report in (before, after)]
+            for key in ("aic", "rust", "crate")
+        }
+        if missing := [key for key, both in found.items() if NOTHING in both]:
+            reasons.append(f"{name}: no fingerprint of its source ({', '.join(missing)})")
+        elif changed := [key for key, (one, two) in found.items() if one != two]:
             reasons.append(f"{name}: another source ({', '.join(changed)})")
+        if NOTHING in [value_at(report, "pairs", name, "status") for report in (before, after)]:
+            reasons.append(f"{name}: no result")
     return reasons
 
 
@@ -585,7 +706,13 @@ def wrong_numbers_of(report: dict) -> list[str]:
     """The numbers of a report that no measurement gives. The times of a pair can be 0."""
     wrong = []
     for name, pair in report["pairs"].items():
-        for metric, entry in pair.get("metrics", {}).items():
+        if pair["status"] != "measured":
+            continue
+        for metric in UNITS:
+            entry = value_at(pair, "metrics", metric)
+            if entry == NOTHING:
+                wrong.append(f"{name}, {metric}: no entry")
+                continue
             if "unavailable" in entry:
                 continue
             values = {side: entry.get(side) for side in SIDES}
@@ -699,24 +826,29 @@ def changed_case(case: Case, what: str, folder: Path) -> Case:
     new = case.changed.get(what, old + max(1, old // 10))
     texts = {}
     for file in (case.aic, case.rust):
-        texts[file], places = with_number(file.read_text(encoding="utf-8"), old, new)
-        if not places:
-            raise failed(f"{file.name} has no {old}, but the list says that it is its {what}")
-    crate = folder / "rust"
-    (crate / "src/bin").mkdir(parents=True)
-    for name in ("Cargo.toml", "Cargo.lock"):
-        shutil.copy2(case.crate / name, crate / name)
-    aic, rust = folder / case.aic.name, crate / "src/bin" / case.rust.name
+        text = file.read_text(encoding="utf-8")
+        for number, other in {old: new, **case.also.get(what, {})}.items():
+            text, places = with_number(text, number, other)
+            if not places:
+                raise failed(f"{file.name} has no {number}, but the list says that it is its {what}")
+        texts[file] = text
+    aic, rust = folder / case.aic.name, folder / case.rust.name
+    if not case.is_direct:
+        crate = folder / "rust"
+        (crate / "src/bin").mkdir(parents=True)
+        for name in ("Cargo.toml", "Cargo.lock"):
+            shutil.copy2(case.crate / name, crate / name)
+        rust = crate / "src/bin" / case.rust.name
     aic.write_text(texts[case.aic], encoding="utf-8")
     rust.write_text(texts[case.rust], encoding="utf-8")
-    return replace(case, aic=aic, rust=rust)
+    return replace(case, aic=aic, rust=rust, sha256=None)
 
 
 def check_work(options: argparse.Namespace) -> int:
     """With each number of the work changed, both programs must print the same, and
     something else than before. So the output depends on this work in both."""
     manifest = read_manifest()
-    cases = cases_of(manifest, manifest["sets"][options.set]["cases"])
+    cases = checked_cases_of(manifest, options.set)
     profile = manifest["profiles"][options.profile]
     aic, errors, checked = examples.compiler(options), [], 0
     for case in cases:
@@ -749,10 +881,23 @@ def check_work(options: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
+def check_sources(_: argparse.Namespace) -> int:
+    """The sources of an old comparison must stay as they were, or a new run says nothing about it."""
+    manifest, checked, wrong = read_manifest(), 0, []
+    for name in manifest["sets"]:
+        cases = [case for case in cases_of(manifest, name) if case.sha256]
+        checked += sum(len(case.sha256) for case in cases)
+        wrong += [reason for case in cases for reason in case.wrong_sources(name)]
+    for reason in wrong:
+        print(f"  {reason}", file=sys.stderr)
+    print(f"rust-comparison: {checked - len(wrong)} of {checked} sources that must not change are right")
+    return int(bool(wrong))
+
+
 def show_list(_: argparse.Namespace) -> int:
     manifest = read_manifest()
     for name, entry in manifest["sets"].items():
-        print(f"set {name}: {entry['about']}\n  {', '.join(entry['cases'])}")
+        print(f"set {name}: {entry['about']}\n  {', '.join(entries_of(manifest, name))}")
     for name, entry in manifest["profiles"].items():
         print(f"profile {name}: {entry['about']}")
     return 0
@@ -785,6 +930,8 @@ def main() -> int:
     check.set_defaults(work=check_work)
     check.add_argument("--set", required=True, choices=manifest["sets"])
     check.add_argument("--profile", choices=manifest["profiles"], default="checked")
+    sources = commands.add_parser("check-sources", help="check the sources that must not change")
+    sources.set_defaults(work=check_sources)
     for command in (command, check):
         command.add_argument("--aic", help="use this compiler instead of building one")
         command.add_argument(
@@ -798,7 +945,11 @@ def main() -> int:
     options = parser.parse_args()
     # Variables for AICore programs can change what a program does.
     gate_report.set_environment()
-    return options.work(options)
+    try:
+        return options.work(options)
+    except Result as result:
+        print(f"rust-comparison: FAILED: {result}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

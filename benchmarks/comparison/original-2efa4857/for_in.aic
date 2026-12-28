@@ -1,0 +1,19 @@
+import std.io;
+import std.vec;
+
+// Step 3.9: a loop that only reads its items copies neither them nor the vector.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items: Vec[Int] = vec.new_vec();
+    for i in 0..3000 {
+        items = vec.push(items, i);
+    };
+    let mut total = 0;
+    for round in 0..20000 {
+        for item in items {
+            total = total + item % 7 + round % 2;
+        };
+    };
+    print_int(total);
+    0
+}

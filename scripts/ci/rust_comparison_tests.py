@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import io
 import itertools
 import json
@@ -38,6 +39,14 @@ mkdir -p "$9/release" && cp "$crate/src/bin/$5.rs" "$9/release/$5" && chmod +x "
 if [ "$5" = overflow ] && [ "$CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS" = "${FAKE_WRAPS-false}" ]; then
   printf '#!/bin/sh\\necho 0\\n' > "$9/release/$5"
 fi
+exit 0
+"""
+# `-C opt-level=N -C overflow-checks=yes|no FILE.rs -o PROGRAM`, also the program that the source is.
+RUSTC = """#!/bin/sh
+[ "$1 $3 $6 $#" = "-C -C -o 7" ] || exit 1
+echo "rustc $2 $4 $(basename "$5")" >> "$FAKE_CALLS"
+cp "$5" "$7" && chmod +x "$7"
+[ "$(basename "$5") $4" = "overflow.rs overflow-checks=no" ] && printf '#!/bin/sh\\necho 0\\n' > "$7"
 exit 0
 """
 STOPS = "#!/bin/sh\necho 'overflow' >&2\nexit 101\n"
@@ -79,6 +88,7 @@ class Comparison(unittest.TestCase):
         }
         self.aic = self.tool("aic", speed.COMPILER)
         self.tool("cargo", CARGO)
+        self.tool("rustc", RUSTC)
         self.calls = self.root / "calls"
         self.set(module, "FOLDER", self.comparison)
         self.set(module, "SPEED", self.root / "speed")
@@ -96,6 +106,18 @@ class Comparison(unittest.TestCase):
     def pair(self, name: str, aic: str, rust: str | None = None):
         (self.programs / f"{name}.aic").write_text(aic, encoding="utf-8")
         (self.crate / f"src/bin/{name}.rs").write_text(aic if rust is None else rust, encoding="utf-8")
+
+    def original_set(self):
+        """A set `old` with a pair `one` of its own. It prints the same as the other `one`."""
+        folder = self.comparison / "old"
+        folder.mkdir()
+        for file in ("one.aic", "one.rs"):
+            (folder / file).write_text(speed.program("11") + "# old\n", encoding="utf-8")
+        found = hashlib.sha256((folder / "one.rs").read_bytes()).hexdigest()
+        case = {**self.manifest["cases"]["one"], "folder": str(folder), "origin": "original"}
+        case.update(rust_build="rustc", sha256={"aic": found, "rust": found})
+        self.manifest["sets"]["old"] = {"about": "", "own_cases": {"one": case}}
+        return folder, case
 
     def call(self, *arguments: str, **env: str) -> tuple[int, str]:
         (self.comparison / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
@@ -196,6 +218,83 @@ class Comparison(unittest.TestCase):
         self.assertIn(f"no average of {metrics}: no numbers for two", output)
         self.assertEqual(self.run_set("--skip", "three")[0], 1)
 
+    def test_a_set_with_its_own_sources_builds_them_as_the_comparison_did(self):
+        _, case = self.original_set()
+        code, report, output = self.run_set(name="old")
+        self.assertEqual((code, report["status"]), (0, "measured"), output)
+        calls = self.calls.read_text(encoding="utf-8").splitlines()
+        options = "opt-level=3 overflow-checks=yes"
+        self.assertEqual(calls, [f"rustc {options} {name}.rs" for name in ("overflow", "empty", "one")])
+        self.assertEqual(report["set"], {"name": "old", "cases": ["one"]})
+        self.assertEqual(report["sources"]["one"]["sha256"], case["sha256"])
+        self.assertIsNone(report["sources"]["one"]["crate"])
+        rust = "rustc -C opt-level=3 -C overflow-checks=yes NAME.rs -o PROGRAM"
+        self.assertEqual(report["method"]["builds"]["rust"], rust)
+        self.assertNotIn(str(self.root), json.dumps(report))
+        code, report, output = self.run_set(name="old", profile="release")
+        self.assertEqual((code, report["overflow"]["rust"]), (0, "wraps"), output)
+
+    def test_a_source_that_must_not_change_stops_the_run(self):
+        folder, _ = self.original_set()
+        self.assertEqual(self.call("check-sources")[0], 0)
+        (folder / "one.rs").write_text(speed.program("11"), encoding="utf-8")
+        code, report, _ = self.run_set(name="old")
+        self.assertEqual((code, report["status"]), (1, "failed"))
+        reason = "one.rs of the set old is not the source of the comparison"
+        self.assertIn(reason, report["reason"])
+        self.assertNotIn("runs", report)
+        for command in (("check-sources",), ("check-work", "--set", "old", "--aic", self.aic)):
+            code, output = self.call(*command)
+            self.assertEqual(code, 1, output)
+            self.assertIn(reason, output)
+        (folder / "one.rs").unlink()
+        self.assertIn("one.rs of the set old is missing", self.call("check-sources")[1])
+
+    def test_a_report_has_the_checks_of_the_output(self):
+        report = self.run_set()[1]
+        # Each side ran five times for the times and once for the counts.
+        self.assertEqual(report["pairs"]["one"]["output"], {"expected": "11", "right_runs": 12})
+        self.pair("two", speed.program("22").replace("\n", "\necho warning >&2\n", 1))
+        code, report, output = self.run_set()
+        self.assertEqual(code, 1, output)
+        self.assertEqual(report["pairs"]["two"]["reason"], "two-aic wrote an error: warning\n")
+
+    def test_the_factor_of_the_rounds_is_not_the_one_of_the_medians(self):
+        def summary(aic: list[float], rust: list[float]) -> dict:
+            runs = [
+                {"case": "one", "side": side, "round": number, "warmup": number == 0, "user_cpu": value}
+                for side, values in (("aic", aic), ("rust", rust))
+                for number, value in enumerate(values)
+            ]
+            return module.summary_of(runs, "one", "median", {})["user_cpu"]
+
+        # The factors of the rounds are 4, 1 and 0.5, and the first round is a warmup.
+        entry = summary([9.0, 4.0, 2.0, 3.0], [1.0, 1.0, 2.0, 6.0])
+        self.assertEqual((entry["ratio"], entry["paired"]["ratio"]), (1.5, 1.0))
+        self.assertEqual((entry["paired"]["low"], entry["paired"]["high"]), (0.5, 4.0))
+        self.assertTrue(entry["paired"]["noisy"])
+        zero = summary([9.0, 0.0, 2.0, 3.0], [1.0, 1.0, 2.0, 6.0])
+        self.assertEqual(zero["paired"], {"unavailable": "a value is 0 in 1 of 3 rounds"})
+        missing = summary([9.0, 4.0, 2.0], [1.0, 1.0, 2.0, 6.0])
+        self.assertEqual(missing["paired"], {"unavailable": "a round has only one of both"})
+
+        both = {"one": entry, "two": summary([1.0, 4.0], [1.0, 1.0])}
+        pairs = {
+            name: {"status": "measured", "metrics": dict.fromkeys(module.UNITS, it)} for name, it in both.items()
+        }
+        average = module.averages_of(pairs)["user_cpu"]
+        self.assertAlmostEqual(average["paired_ratio"], 2.0)
+        self.assertEqual((average["paired_noisy"], average["noisy"]), (["one"], ["one"]))
+        self.assertAlmostEqual(average["ratio"], math.sqrt(6))
+        pairs["two"]["metrics"] = dict.fromkeys(module.UNITS, zero)
+        average = module.averages_of(pairs)["user_cpu"]
+        self.assertIsNone(average["paired_ratio"])
+        self.assertIsNotNone(average["ratio"])
+
+        output = self.run_set()[2]
+        self.assertIn("AICore / Rust, the median of the factors of the rounds", output)
+        self.assertIn("AICore / Rust, the factor of both medians", output)
+
     def test_a_metric_that_the_machine_does_not_count_has_no_number(self):
         _, report, _ = self.run_set()
         # Cachegrind counts instructions, and no cycles.
@@ -219,7 +318,7 @@ class Comparison(unittest.TestCase):
         def runs(name: str, aic: list[float]) -> list[dict]:
             both = {"aic": aic, "rust": [1.0] * len(aic)}
             return [
-                {"case": name, "side": side, "warmup": number == 0, "user_cpu": value}
+                {"case": name, "side": side, "round": number, "warmup": number == 0, "user_cpu": value}
                 for side, values in both.items()
                 for number, value in enumerate(values)
             ]
@@ -242,8 +341,8 @@ class Comparison(unittest.TestCase):
 
     def test_linux_has_no_peak_below_the_one_of_this_script(self):
         runs = [
-            {"case": "one", "side": side, "warmup": False, "peak_rss": peak}
-            for side, peak in (("aic", 100), ("aic", 90), ("rust", 300))
+            {"case": "one", "side": side, "round": number, "warmup": False, "peak_rss": peak}
+            for number, side, peak in ((0, "aic", 100), (1, "aic", 90), (0, "rust", 300))
         ]
         ORIGINAL_DROP(runs, 95)
         self.assertEqual([run.get("peak_rss") for run in runs], [None, None, 300])
@@ -381,7 +480,7 @@ class Comparison(unittest.TestCase):
     def test_a_time_of_zero_has_no_factor_and_no_average(self):
         def entry(aic: float, rust: float) -> dict:
             runs = [
-                {"case": "one", "side": side, "warmup": False, "user_cpu": value}
+                {"case": "one", "side": side, "round": 0, "warmup": False, "user_cpu": value}
                 for side, value in (("aic", aic), ("rust", rust))
             ]
             return module.summary_of(runs, "one", "median", {})["user_cpu"]
@@ -432,6 +531,7 @@ class Comparison(unittest.TestCase):
             ("clang", "tools", "clang"),
             ("one: another source (rust)", "sources", "one", "rust"),
             ("two: another source (aic)", "sources", "two", "aic"),
+            ("one: another source (crate)", "sources", "one", "crate"),
         ):
             after = copy.deepcopy(report)
             place = after
@@ -439,6 +539,44 @@ class Comparison(unittest.TestCase):
                 place = place[key]
             place[path[-1]] = "other"
             refuse(what, after)
+        for what, *path in (
+            ("set: both and nothing", "set", "name"),
+            ("profile, name: checked and nothing", "profile", "name"),
+            ("profile, opt_level: 3 and nothing", "profile", "opt_level"),
+            ("profile, opt_level: 3 and nothing", "profile"),
+            ("method, order", "method", "order"),
+            ("machine, host: Linux test and nothing", "machine", "host"),
+            ("rustc: rustc 1 and nothing", "tools", "rustc"),
+            ("one: no fingerprint of its source (rust)", "sources", "one", "rust"),
+            ("two: no fingerprint of its source (aic, rust, crate)", "sources", "two"),
+            ("one: no fingerprint of its source (aic, rust, crate)", "sources"),
+            ("two: no result", "pairs", "two"),
+            ("before: one, user_cpu: no entry", "pairs", "one", "metrics", "user_cpu"),
+            ("is no report", "revision"),
+        ):
+            less = copy.deepcopy(report)
+            place = less
+            for key in path[:-1]:
+                place = place[key]
+            del place[path[-1]]
+            if "nothing" in what or "before" not in what:
+                refuse(what, less)
+            # Two reports without it do not fit either.
+            with self.subTest(what, both=True):
+                code, output = self.compare(less, less)
+                self.assertEqual(code, 1, output)
+                self.assertIn("NOT COMPARED", output)
+        # The programs print the same, and they are other ones.
+        self.original_set()
+        first, old = self.run_set(name="first")[1], self.run_set(name="old")[1]
+        self.assertEqual(first["pairs"]["one"]["output"], old["pairs"]["one"]["output"])
+        code, output = self.compare(first, old)
+        self.assertEqual(code, 1, output)
+        self.assertIn("set: first and old", output)
+        old["set"]["name"] = "first"
+        code, output = self.compare(first, old)
+        self.assertEqual(code, 1, output)
+        self.assertIn("one: another source (aic, rust, crate)", output)
         self.pair("two", speed.program("22"), speed.program("22", code=3))
         refuse("has no complete result", self.run_set()[1])
         refuse("is no report in the form", {**report, "format": 1})
@@ -470,6 +608,28 @@ class Comparison(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("the output is the same as before", output)
 
+    def test_numbers_that_belong_together_change_together(self):
+        folder, case = self.original_set()
+        case.update(work={"items": 2000}, output="1999\n")
+        arguments = ("check-work", "--set", "old", "--aic", self.aic, "--std", self.root / "std")
+        for file in ("one.aic", "one.rs"):
+            (folder / file).write_text("#!/bin/sh\n# 2000\necho 1999\n", encoding="utf-8")
+        found = hashlib.sha256((folder / "one.rs").read_bytes()).hexdigest()
+        case["sha256"] = {"aic": found, "rust": found}
+        code, output = self.call(*arguments)
+        self.assertEqual(code, 1, output)
+        self.assertIn("the output is the same as before", output)
+        case["also"] = {"items": {"1999": 2199}}
+        code, output = self.call(*arguments)
+        self.assertEqual(code, 0, output)
+        self.assertIn("1 of 1 amounts of work", output)
+        # The sources in the repository are the same as before.
+        self.assertEqual(self.call("check-sources")[0], 0)
+        case["also"] = {"items": {"1998": 2198}}
+        code, output = self.call(*arguments)
+        self.assertEqual(code, 1, output)
+        self.assertIn("one.aic has no 1998", output)
+
     def test_a_number_in_a_source_is_found_in_each_form(self):
         source = "0..3000 3_000 3000i64 [3000] 3000.5 13000 x3000 2.3000 -3000"
         changed, places = module.with_number(source, 3000, 3300)
@@ -483,26 +643,49 @@ class Files(unittest.TestCase):
     manifest = module.read_manifest()
 
     def test_each_pair_is_complete(self):
-        listed = {name for entry in self.manifest["sets"].values() for name in entry["cases"]}
+        listed = {name for entry in self.manifest["sets"].values() for name in entry.get("cases", ())}
         self.assertEqual(listed, set(self.manifest["cases"]))
-        for case in module.cases_of(self.manifest, sorted(listed)):
-            with self.subTest(case.name):
+        cases = [(name, case) for name in self.manifest["sets"] for case in module.cases_of(self.manifest, name)]
+        for name, case in cases:
+            with self.subTest(set=name, case=case.name):
                 self.assertIn(case.origin, self.manifest["origins"])
                 self.assertTrue(case.output.endswith("\n"))
                 self.assertTrue(case.work)
-                self.assertLessEqual(set(case.changed), set(case.work))
+                self.assertLessEqual(set(case.changed) | set(case.also), set(case.work))
                 for source in (case.aic, case.rust):
                     text = source.read_text(encoding="utf-8")
-                    for what, number in {**case.work, **case.not_in_output}.items():
-                        self.assertTrue(module.with_number(text, number, 1)[1], f"{source}: {what}")
+                    numbers = [*case.work.values(), *case.not_in_output.values()]
+                    for number in (*numbers, *(old for it in case.also.values() for old in it)):
+                        self.assertTrue(module.with_number(text, number, 1)[1], f"{source}: {number}")
 
     def test_the_sets_are_the_ones_of_the_earlier_comparisons(self):
-        sets = {name: set(entry["cases"]) for name, entry in self.manifest["sets"].items()}
+        sets = {name: set(module.entries_of(self.manifest, name)) for name in self.manifest["sets"]}
         lists = "for_in read_fields change_element push pass_string verify_updates compound one two preone pretwo"
         self.assertEqual(sets["lists"], set(lists.split()))
         self.assertEqual(sets["program-speed"], {file.stem for file in module.SPEED.glob("*.aic")})
         self.assertEqual(sets["speed-plan"], sets["program-speed"] | {"shapes", "grid", "tasks", "server"})
-        self.assertEqual([len(sets[name]) for name in sets], [11, 17, 21])
+        self.assertEqual(sets["original-2efa4857"], sets["lists"])
+        self.assertEqual([len(sets[name]) for name in sets], [11, 11, 17, 21])
+
+    def test_the_original_pairs_never_change(self):
+        """This is the checksum of what `shasum -a 256 *` prints in the folder. The sources and
+        their checksums in the list must not change together. A new program needs another set."""
+        folder = module.FOLDER / "original-2efa4857"
+        files = {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in folder.iterdir()}
+        lines = "".join(f"{files[name]}  {name}\n" for name in sorted(files))
+        whole = "0053f8b2b73bad7b0973d59166546bfc47c4692cc5ca7c03153cf24ae3d8595f"
+        self.assertEqual((len(files), hashlib.sha256(lines.encode()).hexdigest()), (22, whole))
+        cases = module.entries_of(self.manifest, "original-2efa4857")
+        listed = {
+            f"{name}.{suffix}": case["sha256"][side]
+            for name, case in cases.items()
+            for side, suffix in (("aic", "aic"), ("rust", "rs"))
+        }
+        self.assertEqual(listed, files)
+        self.assertEqual({case["rust_build"] for case in cases.values()}, {"rustc"})
+        # The settings of the comparison: `rustc -C opt-level=2 -C overflow-checks=yes`.
+        profile = self.manifest["profiles"]["checked-o2"]
+        self.assertEqual((profile["opt_level"], profile["overflow_checks"]), (2, True))
 
     def test_the_profiles_have_different_settings(self):
         settings = {
