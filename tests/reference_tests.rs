@@ -1892,3 +1892,51 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     // Only the growth of the pushed vector is left: it doubles its room.
     assert!(many <= few + 12, "{few} and {many} allocations");
 }
+
+/// The caller reads an element for an argument, and a closure of the same call changes the
+/// place of the element through a `RefMut`.
+#[test]
+fn an_element_stays_valid_when_a_closure_of_the_call_changes_its_place() {
+    let source = r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct Item { name: String, list: Vec[Int] }
+
+fn item(i: Int) -> Item { Item { name: f"the item {i} with a long name", list: [i, i + 1] } }
+fn after[effect E](x: Item, f: Fn() -> Int effects { E }) -> String effects { E } { f(); f"{x.name} {x.list[0]}" }
+fn text_after[effect E](x: String, f: Fn() -> Int effects { E }) -> String effects { E } { f(); f"{x}" }
+fn first(x: Item, n: Int) -> String { f"{x.name} {x.list[0]}" }
+fn replace(r: RefMut[Vec[Item]]) -> Int { (*r)[0] = item(7); 1 }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut a = [item(1), item(2)];
+    let r = &mut a;
+    println_str(after((*r)[0], || -> Int { (*r)[0] = item(7); 1 }));
+    println_str(after((*r)[1], || -> Int { *r = []; 1 }));
+    let mut b = [item(1), item(2)];
+    let s = &mut b;
+    println_str(after((*s)[0], || -> Int { replace(s) }));
+    println_str(text_after((*s)[1].name, || -> Int { (*s)[1] = item(8); 1 }));
+    println_str(first((*s)[1], (|| -> Int { (*s)[1] = item(9); 1 })()));
+    let list = vec.map_vec((*s)[0].list, |x: Int| -> Int { (*s)[0].list = [0]; x });
+    println_str(f"{list[0]} {list[1]}");
+    println_str(first((*s)[0], 1));
+    0
+}
+"#;
+    let (lines, _) = run(source, &[]);
+    assert_eq!(
+        lines,
+        [
+            "the item 1 with a long name 1",
+            "the item 2 with a long name 2",
+            "the item 1 with a long name 1",
+            "the item 2 with a long name",
+            "the item 8 with a long name 8",
+            "7 8",
+            "the item 7 with a long name 0",
+        ]
+    );
+}

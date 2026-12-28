@@ -113,8 +113,8 @@ impl LastUses {
         last_uses
     }
 
-    /// Whether the variable `node` hands on a `RefMut`, so that whoever gets it
-    /// can change the value behind it.
+    /// Whether the variable `node` hands on a `RefMut`, or the closure `node`
+    /// captured one, so that whoever gets it can change the value behind it.
     pub fn hands_on_mutable_reference(&self, node: ir::NodeId) -> bool {
         self.mutable_references.contains(&node)
     }
@@ -1356,6 +1356,7 @@ impl Lowering<'_> {
                     // Every call of the closure can change it. A name that
                     // borrows from there is older than the closure.
                     steps.push(Step::Change(behind.clone()));
+                    self.mutable_references.insert(node);
                 }
                 value.references.push(behind);
                 continue;

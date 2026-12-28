@@ -3747,8 +3747,8 @@ impl<'a> Generator<'a> {
     }
 
     /// Whether evaluating `expr` can assign to a local of the enclosing
-    /// function: it contains an assignment, calls a `&mut self` method or makes
-    /// a `RefMut`.
+    /// function: it contains an assignment, calls a `&mut self` method, makes a
+    /// `RefMut`, or makes a closure that captured one.
     pub(super) fn expr_may_assign(&mut self, expr: &ir::Expr) -> bool {
         if let Some(known) = self.assigning_exprs.get(&expr.node) {
             return *known;
@@ -3772,7 +3772,9 @@ impl<'a> Generator<'a> {
             }
             // Whoever gets the reference can assign through it.
             ir::ExprKind::Borrow { mutable: true, .. } => true,
-            ir::ExprKind::Var(_) => self.last_uses.hands_on_mutable_reference(expr.node),
+            ir::ExprKind::Var(_) | ir::ExprKind::Closure { .. } => {
+                self.last_uses.hands_on_mutable_reference(expr.node)
+            }
             ir::ExprKind::Unary { expr, .. }
             | ir::ExprKind::Borrow { expr, .. }
             | ir::ExprKind::Await { expr }
