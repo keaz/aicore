@@ -328,7 +328,7 @@ fn d_text() -> () effects {{ panic }} {{ assert_eq(string.join(\"a,b,c\".split(\
         .iter()
         .map(|it| it["requested_bytes"].clone())
         .collect();
-    assert_eq!(bytes, [40, 16363, 25018, 90]);
+    assert_eq!(bytes, [40, 16363, 23034, 90]);
     for args in [&[][..], &["-O2"], &["--release"]] {
         assert_eq!(allocations(args), expected, "{args:?}");
     }

@@ -4779,9 +4779,11 @@ int main(void) {
     }
     AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, map);
     size_t steps = 0;
+    AicMapIndex index = aic_rt_map_index(slot);
     for (size_t at = 0; at <= slot->index_mask; ++at) {
-        if (slot->index[at] != 0) {
-            steps += (at - aic_rt_map_home(slot, slot->hashes[slot->index[at] - 1])) & slot->index_mask;
+        uint32_t number = aic_rt_map_index_get(index, at);
+        if (number != 0) {
+            steps += (at - aic_rt_map_home(slot, slot->hashes[number - 1])) & slot->index_mask;
         }
     }
     printf("%zu entries, %zu steps\n", slot->len, steps);
