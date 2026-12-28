@@ -103,6 +103,35 @@ fn assert_cases_with(items: &str, cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn a_last_use_preserves_capture_order_during_task_unwinding() {
+    assert_ends(
+        r#"
+fn pass[T](x: T) -> T { x }
+fn capturing(l: Lease) -> (Fn() -> Int effects { io }) capabilities { io } {
+    || -> Int { l.id }
+}
+fn consume(f: Fn() -> Int effects { io }) -> Int effects { io } capabilities { io } { f() }
+fn work() -> Int effects { io } capabilities { io } {
+    let pure = |n: Int| -> Int { n + 1 };
+    let value = capturing(lease(8));
+    let alias = value;
+    println_str(f"alias {value()}");
+    let keep = lease(5);
+    let n = consume(pass(alias));
+    println_str(f"before {n}");
+    fail(pure(0))
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    run(|| -> Int { work() });
+    0
+}
+"#,
+        "alias 8; before 8; drop 5; drop 8; panic",
+        0,
+    );
+}
+
+#[test]
 fn a_panic_releases_what_each_frame_owns() {
     assert_cases(&[
         // The callee borrows the first lease: its owner releases it, once.

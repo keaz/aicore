@@ -238,6 +238,44 @@ fn borrowed_and_moved_values_count_no_reference() {
 }
 
 #[test]
+fn a_last_use_can_give_away_a_record_of_plain_closures() {
+    let body = r#"
+struct Step { add: Fn(Int) -> Int }
+struct Plan { step: Step, end: Fn(Int) -> Int }
+fn pass[T](x: T) -> T { x }
+fn make(n: Int) -> Plan {
+    Plan { step: Step { add: |i: Int| -> Int { i + n } }, end: |i: Int| -> Int { i * n } }
+}
+fn main() -> Int {
+    let p = make(3);
+    let q = pass(p);
+    q.end(q.step.add(4)) - 21
+}
+"#;
+    for options in [&[][..], &["--release"]] {
+        let counted = count_with(body, options, &[]);
+        assert_eq!(
+            counted.output.status.code(),
+            Some(0),
+            "{}",
+            counted.stderr()
+        );
+        assert!(counted.is_balanced());
+        assert_eq!(counted.number("retain.local"), 0);
+        assert_eq!(counted.number("release.last"), 2);
+    }
+    let reference = count_with(body, &["--count-every-copy"], &[]);
+    assert_eq!(
+        reference.output.status.code(),
+        Some(0),
+        "{}",
+        reference.stderr()
+    );
+    assert!(reference.is_balanced());
+    assert!(reference.number("retain.local") >= 4);
+}
+
+#[test]
 fn a_function_value_borrows_what_its_result_cannot_hold() {
     let count = |call: &str, expected: &str| {
         let body = format!(

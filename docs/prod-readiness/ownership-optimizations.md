@@ -133,7 +133,7 @@ Other issues own these: the size of an enum ([#568]), sort, JSON and the text of
 
 **Safe when** nobody can see that the closure ends earlier. The documents promise the end at the end of the scope, so this needs a rule: only when nothing in the captures can have a `drop` method. The type of a function value does not say this, but the checker knows it for a closure that it sees. For a parameter it needs a mark in the environment, or a promise in the documents that is weaker than today.
 
-**Decision.** Yes, but after candidate 4, in the same issue: the rule for the end is a decision about the language, and lazy iterators are rare in the programs today.
+**Decision after #621 and #712.** Preserve scope-end cleanup for observable captures. A final use of a directly stored closure can transfer its reference if the [environment check](../maintainer/implementation/ownership.md#last-use-of-a-closure-environment-mem-t26) proves that an earlier final release is invisible. A signature alone never suffices. In the lazy pipeline, transfers reduced local retains from 11,177,000 to 1,431,000. The one million user-name retains did not change. The earlier 343 M result above was an exploratory version without this guard.
 
 ### 6. A loop that keeps all its items
 

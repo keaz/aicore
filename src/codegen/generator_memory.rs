@@ -38,8 +38,9 @@
 //! (ADR 0001, rule 4): the keeper gets the reference of the local instead of a
 //! new one. `last_use.rs` finds the last uses. A closure or `dyn` value that may
 //! run a `drop` method when it is released is left out, because `drop` has to
-//! run at the end of the local's scope (see
-//! [`Generator::type_is_transferable`]).
+//! run at the end of the local's scope. For a directly stored closure,
+//! [`Generator::take_closures_if_safe`] checks the concrete capture layout
+//! when [`Generator::type_is_transferable`] cannot prove its end is invisible.
 //!
 //! In an `async` function temporaries live in the frame, because a register
 //! does not survive a suspension. A frame slot is zero unless it owns a value,
@@ -508,6 +509,121 @@ impl<'a> Generator<'a> {
             Content::PossiblyUnique
         };
         !self.type_contains(ty, visible, &mut BTreeSet::new())
+    }
+
+    /// A signature cannot prove when a closure may end. Look through
+    /// directly stored records, stopping at anything whose active value or
+    /// ownership would need a second traversal. Each path names an environment.
+    fn closure_environments(
+        &mut self,
+        ty: &LType,
+        place: &ValuePlace,
+        fctx: &FnCtx,
+    ) -> Option<Vec<String>> {
+        if self.program.ownership.counts_every_copy
+            || place.root.indirect
+            || place.root.ptr == BY_REF_RECEIVER
+            || place.path.contains(&BOX_STEP)
+            || fctx.mem.aliases.contains_key(&place.root.ptr)
+            || fctx.mem.borrowed_slots.contains(&place.root.ptr)
+            || fctx.mem.reference_slots.contains(&place.root.ptr)
+            || self.type_is_counted(ty)
+        {
+            return None;
+        }
+        let mut paths = Vec::new();
+        self.collect_environments(ty, &mut Vec::new(), &mut paths)?;
+        (!paths.is_empty()).then_some(paths)
+    }
+
+    fn collect_environments(
+        &mut self,
+        ty: &LType,
+        path: &mut Vec<usize>,
+        paths: &mut Vec<String>,
+    ) -> Option<()> {
+        match ty {
+            LType::Fn(_) => {
+                // Format just the completed LLVM paths, even for a wide record.
+                let indices = path
+                    .iter()
+                    .chain([&FN_VALUE_ENV_INDEX])
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                paths.push(indices);
+            }
+            LType::Ref { .. } | LType::DynTrait(_) => return None,
+            LType::Struct(layout) if !is_box_type(ty) && !is_vec_type(ty) => {
+                if layout.drop_flag || handle_leaf(ty).is_some() {
+                    return None;
+                }
+                for (i, field) in layout.fields.iter().enumerate() {
+                    path.push(i);
+                    self.collect_environments(&field.ty, path, paths)?;
+                    path.pop();
+                }
+            }
+            // This also rejects any function hidden in a variant, Box or Vec.
+            _ if self.type_may_be_unique(ty) => return None,
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// Test the same environments whose references the slot will give
+    /// away. No code of the program runs between this load and `take_if`.
+    fn take_closures_if_safe(
+        &mut self,
+        place: &ValuePlace,
+        ty: &LType,
+        paths: Vec<String>,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        // The second word of a block header points to AicRtBoxOps. Its
+        // immutable final field records release_order_is_visible for the
+        // concrete captures. A borrowed block has a null operations pointer.
+        if self.null_checked_fns.insert("aic_mem_closure_can_end") {
+            self.deferred_fn_defs.push(vec![
+                "define internal i1 @aic_mem_closure_can_end(i8* %env) {".into(),
+                "entry:".into(),
+                "  %empty = icmp eq i8* %env, null".into(),
+                "  br i1 %empty, label %yes, label %block".into(),
+                "yes:".into(),
+                "  ret i1 true".into(),
+                "block:".into(),
+                "  %meta = getelementptr inbounds i8, i8* %env, i64 -8".into(),
+                format!("  %ptr = bitcast i8* %meta to {BOX_OPS_TYPE}**"),
+                format!("  %ops = load {BOX_OPS_TYPE}*, {BOX_OPS_TYPE}** %ptr"),
+                format!("  %unknown = icmp eq {BOX_OPS_TYPE}* %ops, null"),
+                "  br i1 %unknown, label %no, label %known".into(),
+                "no:".into(),
+                "  ret i1 false".into(),
+                "known:".into(),
+                format!("  %flag = getelementptr inbounds {BOX_OPS_TYPE}, {BOX_OPS_TYPE}* %ops, i32 0, i32 4"),
+                "  %ordered = load i64, i64* %flag".into(),
+                "  %safe = icmp eq i64 %ordered, 0".into(),
+                "  ret i1 %safe".into(),
+                "}".into(),
+            ]);
+        }
+        let ptr = self.place_ptr(place, fctx);
+        let llvm_ty = llvm_type(ty);
+        let value = self.new_temp();
+        fctx.lines
+            .push(format!("  {value} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        let mut can_take = "true".to_string();
+        for path in paths {
+            let [env, safe, both] = [(); 3].map(|()| self.new_temp());
+            fctx.lines.extend([
+                format!("  {env} = extractvalue {llvm_ty} {value}, {path}"),
+                format!("  {safe} = call i1 @aic_mem_closure_can_end(i8* {env})"),
+                format!("  {both} = and i1 {can_take}, {safe}"),
+            ]);
+            can_take = both;
+        }
+        // Leave scope cleanup in place. The slot is empty only on one arm.
+        self.take_if(&ptr, ty, &can_take, fctx)
     }
 
     /// Whether `ty` or a type inside it is `content`. `seen` has the `Vec` and
@@ -2434,11 +2550,17 @@ impl<'a> Generator<'a> {
             }
             return self.take_from_place(value, &place, fctx);
         }
-        let takes = place.last_use.is_some_and(|last_use| {
-            (operands_are_evaluated || !last_use.after_operands)
-                && self.type_is_transferable(&value.ty, last_use.of_for_loop)
-        });
-        if !takes {
+        let Some(last_use) = place
+            .last_use
+            .filter(|last| operands_are_evaluated || !last.after_operands)
+        else {
+            return self.emit_retain(&value, fctx);
+        };
+        if !self.type_is_transferable(&value.ty, last_use.of_for_loop) {
+            if let Some(paths) = self.closure_environments(&value.ty, &place, fctx) {
+                fctx.mem.places.remove(&repr);
+                return self.take_closures_if_safe(&place, &value.ty, paths, fctx);
+            }
             return self.emit_retain(&value, fctx);
         }
         // The value is still valid here, but its place is empty.
@@ -3403,9 +3525,11 @@ impl<'a> Generator<'a> {
         if self.type_is_unique(&value.ty) {
             return !place.moved.is_empty();
         }
-        place
-            .last_use
-            .is_some_and(|last_use| self.type_is_transferable(&value.ty, last_use.of_for_loop))
+        // A sibling borrow must survive either outcome of a conditional take.
+        place.last_use.is_some_and(|last_use| {
+            self.type_is_transferable(&value.ty, last_use.of_for_loop)
+                || self.closure_environments(&value.ty, place, fctx).is_some()
+        })
     }
 
     /// An argument that the callee only uses. It is passed as it is when its
