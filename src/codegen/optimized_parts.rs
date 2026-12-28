@@ -38,9 +38,14 @@ const NOT_KNOWN: [&str; 6] = [
 /// The text of each part, at most `number`. Nothing when the text has something that this
 /// file does not know.
 pub(super) fn divide(llvm_ir: &str, number: usize) -> Option<Vec<String>> {
-    let program = Optimized::read(llvm_ir)?;
+    let mut program = Optimized::read(llvm_ir)?;
     let parts = parts::divide_optimized(&program.text, number)?;
-    parts.iter().map(|part| program.finished(part)).collect()
+    // The original text and the finished parts need not coexist.
+    program.text = String::new();
+    parts
+        .into_iter()
+        .map(|part| program.finished(&part))
+        .collect()
 }
 
 /// The text as the generator could have written it, and what is not in it.
@@ -177,7 +182,8 @@ impl<'ir> Optimized<'ir> {
 
     /// `part` with what is not in the text of the generator.
     fn finished(&self, part: &str) -> Option<String> {
-        let mut text = String::with_capacity(part.len());
+        let target: usize = self.target.iter().map(|line| line.len() + 1).sum();
+        let mut text = String::with_capacity(part.len() + target);
         for line in &self.target {
             text.extend([line, "\n"]);
         }
@@ -205,6 +211,11 @@ impl<'ir> Optimized<'ir> {
             }
             text.push_str(rest);
         }
+        let extra = used
+            .iter()
+            .map(|(n, c)| n.len() + c.len() + "attributes # = \n".len())
+            .sum();
+        text.reserve_exact(extra);
         for (number, content) in used {
             let _ = writeln!(text, "attributes #{number} = {content}");
         }
