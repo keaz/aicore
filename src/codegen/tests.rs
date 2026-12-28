@@ -667,8 +667,19 @@ fn main() -> Int {
     let llvm = emit_checked(src);
     for (name, moves) in [("returned", false), ("broken", false), ("goes_on", true)] {
         let block = find_define_block(&llvm, &format!("@aic_{name}("));
-        // The iterator hands the items out one after the other.
-        assert_eq!(block.contains("next_SUser"), moves, "{name}:\n{block}");
+        // None of the three needs the general iterator. The continuing
+        // loop checks the buffer once, then takes or copies each slot.
+        assert!(!block.contains("next_SUser"), "{name}:\n{block}");
+        assert_eq!(
+            block.matches("@aic_mem_vec_drain_").count(),
+            usize::from(moves),
+            "{name}:\n{block}"
+        );
+        assert_eq!(
+            block.contains("@aic_mem_box_take_"),
+            moves,
+            "{name}:\n{block}"
+        );
     }
 }
 
