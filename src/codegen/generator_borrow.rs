@@ -655,8 +655,9 @@ impl<'a> Generator<'a> {
         let [source] = args.as_slice() else {
             return None;
         };
-        if mode == LoopMode::HandOver {
-            return None;
+        if matches!(mode, LoopMode::HandOver | LoopMode::Parts) {
+            // Without a text to go through, the general code gives the elements away.
+            return self.gen_text_loop_start(symbol, name, source, fctx);
         }
         let vec = self.gen_expr(source, fctx)?;
         if !is_vec_type(&vec.ty)
@@ -751,6 +752,11 @@ impl<'a> Generator<'a> {
         if !fctx.mem.vec_views.contains(&view.ptr) {
             return None;
         }
+        if generator_text_loop::is_text_loop(&view.ty) {
+            let part = self.next_text_part(&view, span, fctx);
+            let step = part.map(|part| self.vec_loop_step(part, None, fctx));
+            return Some(step.map(|step| self.temp_value(step, fctx)));
+        }
         Some(self.step_vec_view(&view, span, fctx))
     }
 
@@ -799,7 +805,26 @@ impl<'a> Generator<'a> {
         let owners = fctx.mem.aliases.get(&view.ptr).map(|a| a.owners.clone());
         let option =
             self.element_option(&option_ty, element, &has_value, owners.clone(), span, fctx)?;
-        // Only the item: the view itself went on to the next element.
+        let option = if fctx
+            .mem
+            .borrowed
+            .contains_key(option.repr.as_deref().unwrap_or(""))
+        {
+            option
+        } else {
+            self.own_value(option, fctx)
+        };
+        Some(self.vec_loop_step(option, owners, fctx))
+    }
+
+    /// The step of a loop with the item `option`, which the step owns, or which stays
+    /// with `owners`. Only the item: the view itself went on to the next element.
+    fn vec_loop_step(
+        &mut self,
+        option: Value,
+        owners: Option<Vec<ValuePlace>>,
+        fctx: &mut FnCtx,
+    ) -> Value {
         let step_ty = LType::from(StructLayoutType {
             llvm: Default::default(),
             drop_flag: false,
@@ -811,15 +836,6 @@ impl<'a> Generator<'a> {
         });
         let step_llvm = llvm_type(&step_ty);
         let is_counted = self.type_is_counted_data(&option.ty);
-        let option = if fctx
-            .mem
-            .borrowed
-            .contains_key(option.repr.as_deref().unwrap_or(""))
-        {
-            option
-        } else {
-            self.own_value(option, fctx)
-        };
         let step = self.new_temp();
         fctx.lines.push(format!(
             "  {step} = insertvalue {step_llvm} undef, {} {}, 0",
@@ -829,10 +845,9 @@ impl<'a> Generator<'a> {
         if let Some(owners) = owners.filter(|_| is_counted) {
             fctx.mem.borrowed.insert(step.clone(), owners);
         }
-        let step = Value {
+        Value {
             ty: step_ty,
             repr: Some(step),
-        };
-        Some(step)
+        }
     }
 }

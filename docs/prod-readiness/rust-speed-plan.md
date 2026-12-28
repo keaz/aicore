@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler. The last one, [a proved step has no overflow check](#the-steps), came on 2026-12-28 and is not in the numbers below. This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They and D are in the compiler. E and F are [tried, and not in the compiler](#what-the-trials-of-e-and-f-showed): both need a decision.
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler. The last one, [a proved step has no overflow check](#the-steps), came on 2026-12-28 and is not in the numbers below. This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They, D, E and F are in the compiler. [What the trials of E and F showed](#what-the-trials-of-e-and-f-showed) has the measurements of the last two.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -17,7 +17,7 @@ Status: the user accepted the first plan on 2026-12-26. Its steps are in the com
 
 ## Answer
 
-**AICore needs about 1.15 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the four programs that changed since then.
+**AICore needs about 1.14 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the programs that changed since then.
 
 After the first plan, five programs were faster than Rust, and seven more needed at most 1.2 times its cycles. Nine needed more:
 
@@ -25,8 +25,6 @@ After the first plan, five programs were faster than Rust, and seven more needed
 2. **A condition with `n += 1` cost too much.** The check for overflow keeps LLVM from code without a branch. The compiler and `std` write it without one now, which helps `closures` and `sieve`.
 3. **Two are a decision of the language:** `collatz` and `updates` pay only for the check for overflow. Rust with the same check needs nearly the same cycles. The lists between the steps of `closures` are a decision too.
 4. **`bodies` has no fault.** Rust sees that the list has five items and unrolls the loop. When Rust cannot see it, both need the same.
-
-With step E the average would be about 1.14.
 
 ## How It Was Measured
 
@@ -91,7 +89,7 @@ Also this table is from before the steps A, B and C. Each number is million cycl
 
 `words` (1.18) and `orders` (1.12) are below the limit of 1.2, and I did not study them.
 
-**Memory.** `files` needs 24 MB and Rust 5.5. `string.split` of the whole file makes 200,000 texts before the loop starts, and Rust looks at one line at a time. `trees` needs 7.9 MB and Rust 3.5, because a block has a header of 16 bytes.
+**Memory.** `files` needs 24 MB and Rust 5.5. `string.split` of the whole file makes 200,000 texts before the loop starts, and Rust looks at one line at a time. [Step G](#what-changed-for-programs) changed this. `trees` needs 7.9 MB and Rust 3.5, because a block has a header of 16 bytes.
 
 ## The Next Steps
 
@@ -103,8 +101,9 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | B | Reading a line takes the lock once ([#650]) | done | S, 3 functions of the runtime | −3 % | `files` 3.7 to 1.8 |
 | C | `if c { n += 1 }` adds 0 or 1 ([#651]) | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
 | D | A loop asks for the one owner only in its first turn ([#652]) | done | S, one pass of the code generator | −0.7 %, measured | `sieve` 1.2 to 1.0 |
-| E | A map changes a value in place ([#654]) | tried, needs a decision | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.5 to about 1.2 |
+| E | A map changes a value in place ([#654]) | done, as `map.update` | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.4 to 1.1 |
 | F | Values go through a channel without a second table ([#655]) | done, in the form "direct" | M, in the compiler, `std` and the runtime | −0.3 %, measured | `tasks` 5 to 6 % fewer cycles |
+| G | A loop over `string.split` makes one part at a time ([#704]) | done | M, one pass of the analysis, the code generator and 1 function of the runtime | not measured for all 21; `files` −9 %, `words` −10 %, `strings` −6 % of the processor time | `files` 1.56 to 1.43, `words` 1.10 to 1.00, both in processor time |
 
 A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
 
@@ -121,7 +120,7 @@ On Linux (processor time, median of 9 runs), `sort` goes from 99 to 39 ms, `clos
 
 `sort` needs a quarter more instructions, because it computes each choice instead of guessing it. The 13 other programs of `make program-speed` have the same instructions as before, with a difference below 0.5 %.
 
-**My recommendation for the rest:** E, as a new function `map.update`. It matters most for programs with long lists in a map. F after it, in the form that I call direct below. It matters for programs in which many tasks use one channel, and hardly for the average.
+E matters most for programs with long lists in a map. F matters for programs in which many tasks use one channel, and hardly for the average.
 
 Step D came later. These are 60 rounds in turn on a Mac with little other work (load about 8 on 14 cores). Only five of the 17 programs of `make program-speed` get other code. The other twelve have the same.
 
@@ -139,10 +138,32 @@ Step D came later. These are 60 rounds in turn on a Mac with little other work (
 - **B. Reading.** A line still belongs to one reader. The standard input has the same change.
 - **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs. A condition that is mostly false costs nothing: 40 million items with a true one in 1,000 need 46 million cycles, and 48 before, but a third more instructions. With a random condition they need 46 instead of 305.
 - **D. One owner.** The first write of a loop still asks, and not the start of the loop. So a loop without a turn, or one that writes nothing, asks nothing and copies nothing. The question goes away after the first turn only when nothing in the loop can make another owner, and only for lists whose elements own nothing: the runtime can refuse the mark for the others.
+- **E. Maps.** `map.update(m, key, first, change)` is new. `get` and `insert` do the same as before. The program `groups` uses `update` now, because the Rust program beside it uses `entry`. [The rules](../reference/maps-and-sets.md#change-a-value-in-its-place) say what happens when `change` panics, and in a map that threads share.
+- **G. Loops over parts.** `for line in string.split(whole, "\n")` makes one line in each turn, because no other code can see the list ([rules](../reference/memory.md#value-semantics-of-collections)). The parts are the same as those of the list, and each is still a text of its own.
+
+Step G in numbers, from a quiet Mac: 11 rounds in turn after one for the warmup. The time is user and system time of the processor. A factor is the median of the factors of the rounds.
+
+| Program | Time, before and now | Now / before | Times Rust, before and now | Peak memory in MiB, before, now and Rust |
+|---|---|---|---|---|
+| `files` | 47.0 to 42.8 ms | 0.91 | 1.56 to 1.43 | 23.4, 5.8, 6.0 |
+| `words` | 68.9 to 62.3 ms | 0.90 | 1.10 to 1.00 | 16.6, 15.5, 14.6 |
+| `strings` | 29.1 to 27.3 ms | 0.94 | 0.50 to 0.46 | 2.4, 2.2, 2.7 |
+
+The last loop of `files` alone, which loads a text and goes through its lines:
+
+| Lines | Bytes of the text | Longest line | Time, before and now | Peak memory in MiB: text loaded, no loop | with the loop, before | with the loop, now |
+|---|---|---|---|---|---|---|
+| 20,000 | 363,184 | 18 | 2.4 to 2.2 ms | 2.2 | 4.1 | 2.2 |
+| 200,000 | 4,031,850 | 20 | 7.7 to 5.8 ms | 5.7 | 23.3 | 5.7 |
+| 800,000 | 17,038,516 | 21 | 25.9 to 18.7 ms | 18.1 | 88.5 | 18.1 |
+| 200,000 | 44,031,850 | 220 | 20.5 to 11.8 ms | 43.8 | 99.4 | 43.9 |
+
+- **The loop adds nothing that grows with the text.** What stays is the text itself, and one part.
+- **`files` writes and reads its file line by line before that.** These two parts need 2 MB for each size of the file, and have no change.
 
 ### Risks and acceptance
 
-- **E. Maps.** *Risk:* low for the code. It is a new function that everybody has to know, such as `map.update(m, key, first, change)`. It needs the runtime, so a package cannot have it. *A decision for the user.*
+- **E. Maps.** *Risk:* low for the code. It is a new function that everybody has to know. It needs the runtime, so a package cannot have it. The user accepted `map.update(m, key, first, change)` on 2026-12-28.
 - **F. Channels.** *Risk:* high: a lost wake-up stops a program forever. `each_value_of_a_channel_comes_once_and_ends_once` checks today's channels now, and has to pass for a new form too.
 
 ### What the trials of E and F showed
@@ -162,7 +183,21 @@ Both ran in copies of the runtime, on a quiet Mac, in turn with the programs of 
 - **The copy costs more than the second search.** After `get`, the list has two owners, so `list[i] = x` copies all of it. In `cells` that is 1.6 GB.
 - **To remember the last entry brings nothing**, because the copy stays.
 - **`map.update` moves the value out, changes it and puts it back.** The entry has to keep its place in the index of the map, with a mark. The first trial took it out of the index, and `counts` needed 374.
-- **For a value without a heap block** it needs 11 % more than today, because it calls a function.
+- **For a value without a heap block** the trial needs 11 % more than today, because it calls a function.
+
+What is in the compiler now, in million cycles, as the best of 80 rounds in turn. No other build or test ran:
+
+| Program | `get`, change, `insert` | `map.update` | Rust with `entry` |
+|---|---|---|---|
+| `groups` | 192 | 147 | 139 |
+| `cells` | 181 | 18 | |
+| `aliases` | 184 | 37 | |
+| `counts` | 149 | 153 | |
+| `fresh` | 150 | 144 | |
+
+- **`groups`** needed 1.39 times the cycles of Rust, after other changes since the first table, and needs 1.04 to 1.06 times with `map.update`.
+- **A counter needs 3 % more** than with `get` and `insert`, and not 11 % as in the trial. The second half does not write the key again, because its bytes are still in the entry.
+- **No gain** in a map that threads share, and for a list of closures or `dyn` values. Both still copy.
 
 **F. Values in the queue of the channel.** Cycles for one message with 32 bytes. "Before" is the runtime without the correction below. "Carry" is a trial that needs no change of the compiler. "Direct" is what it could be at best: one copy into the queue and one out of it, measured in C.
 
@@ -205,7 +240,7 @@ Cycles for one message with 32 bytes, now measured in programs with AICore code 
 |---|---|---|
 | Overflow stops the program | `collatz` 1.42, `updates` 1.37, a part of `closures`, nothing in most programs | Rust with `overflow-checks=on` |
 | `filter_vec` and `map_vec` make a list | 36 million cycles in `closures`. Rust without lists needs 14, or 29 with overflow checks. | Rust with `collect` between the steps. The lazy `iter()` of AICore avoids the list and has [a cost of its own](ownership-optimizations.md#5-closures-that-move). |
-| `string.split` gives texts and not views | about 25 million cycles in `files`, and its memory | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
+| `string.split` gives texts and not views | a block for each part. A loop directly over the call has only one of them at a time ([#704]). | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
 
 - **Leaving out proved checks does not change the first line.** A proved step has no overflow check ([#653]), but the slow steps of these two programs have no proof: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It helps loops with counters, such as `sieve`. That is less than the first plan said.
 - **`sort` stays at about 2.** Rust uses years of work with `unsafe` code, and finds parts that are sorted already.
@@ -270,6 +305,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#652]: https://github.com/keaz/aicore/issues/652
 [#654]: https://github.com/keaz/aicore/issues/654
 [#655]: https://github.com/keaz/aicore/issues/655
+[#704]: https://github.com/keaz/aicore/issues/704
 [#585]: https://github.com/keaz/aicore/issues/585
 [#596]: https://github.com/keaz/aicore/issues/596
 [#610]: https://github.com/keaz/aicore/issues/610

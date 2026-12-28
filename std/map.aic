@@ -61,6 +61,15 @@ intrinsic fn aic_map_close_intrinsic[K, V](m: Map[K, V]) -> ();
 /// The runtime part of `insert`.
 intrinsic fn aic_map_insert_intrinsic[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V];
 
+/// The first half of `update`. It takes the value of `key` out of the map, or `first` when the map
+/// does not have the key. The result is the place of the entry in two numbers, the hash of the key,
+/// the key and the value.
+intrinsic fn aic_map_take_intrinsic[K, V](m: Map[K, V], key: K, first: V) -> (Int, Int, Int, K, V);
+
+/// The second half of `update`. It puts the key and the value into the place `entry`. When the map
+/// has other entries now than at the time `changes`, it searches for the key again.
+intrinsic fn aic_map_put_back_intrinsic[K, V](m: Map[K, V], entry: Int, changes: Int, hash: Int, key: K, value: V) -> Map[K, V];
+
 /// The runtime part of `get`.
 intrinsic fn aic_map_get_intrinsic[K, V](m: Map[K, V], key: K) -> Option[V];
 
@@ -126,8 +135,43 @@ fn insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V] {
     aic_map_insert_intrinsic(m, key, value)
 }
 
+/// Changes the value under `key`, and returns the map. `change` gets the value and returns the new
+/// one. For a key that is not in the map, it gets `first`.
+///
+/// Use it for a value with memory of its own: a list, a text, a struct with one of them. `change`
+/// is the only owner of the value, so it can write to a list without a copy. With `get` and
+/// `insert`, the map keeps the old value until the end, so `list[i] = x` copies the whole list.
+/// The map also searches for the key only once. For a plain number, `get` and `insert` are a little
+/// faster.
+///
+/// `change` runs once. The program makes `first` before the call, also when the key is there. The
+/// map does not have the key while `change` runs: when `change` panics, the key and its value are
+/// gone.
+///
+/// A map in an `Arc`, a `Mutex` or a `RwLock` is different, because another thread could look for
+/// the key. It keeps the entry until `change` returns, and after a panic. `update` then does the
+/// same as `get` and `insert`, with the copy.
+///
+/// ## Example
+/// ```aic
+/// import std.string;
+/// import std.vec;
+/// let mut lengths: Map[Int, Vec[String]] = map.new_map();
+/// for word in ["tea", "milk", "rum"] {
+///     lengths = map.update(lengths, word.len(), [], |words| vec.push(words, word));
+/// }
+/// assert(lengths[3] == ["tea", "rum"]);
+/// assert_eq(map.size(lengths), 2);
+/// ```
+fn update[K, V, effect E](m: Map[K, V], key: K, first: V, change: Fn(V) -> V effects { E }) -> Map[K, V] effects { E } {
+    let (entry, changes, hash, held, value) = aic_map_take_intrinsic(m, key, first);
+    let changed = change(value);
+    aic_map_put_back_intrinsic(m, entry, changes, hash, held, changed)
+}
+
 /// The value under `key`, or `None` for a key that is not in the map. `m[key]` panics there. A
-/// change of the result does not change the map: put the new value back with `insert`.
+/// change of the result does not change the map: put the new value back with `insert`, or change it
+/// with `update`.
 ///
 /// ## Example
 /// ```aic

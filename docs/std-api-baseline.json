@@ -4833,6 +4833,19 @@
     {
       "module": "std.map",
       "kind": "fn",
+      "signature": "aic_map_put_back_intrinsic[K, V](m: Map[K, V], entry: Int, changes: Int, hash: Int, key: K, value: V) -> Map[K, V]",
+      "modes": {
+        "key": "takes",
+        "m": "takes_if_result_kept",
+        "value": "takes"
+      },
+      "changes": [
+        "m"
+      ]
+    },
+    {
+      "module": "std.map",
+      "kind": "fn",
       "signature": "aic_map_remove_intrinsic[K, V](m: Map[K, V], key: K) -> Map[K, V]",
       "modes": {
         "key": "borrows",
@@ -4849,6 +4862,19 @@
       "modes": {
         "m": "borrows"
       }
+    },
+    {
+      "module": "std.map",
+      "kind": "fn",
+      "signature": "aic_map_take_intrinsic[K, V](m: Map[K, V], key: K, first: V) -> Tuple[Int, Int, Int, K, V]",
+      "modes": {
+        "first": "takes",
+        "key": "takes",
+        "m": "borrows"
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -4948,6 +4974,19 @@
       "modes": {
         "m": "borrows"
       }
+    },
+    {
+      "module": "std.map",
+      "kind": "fn",
+      "signature": "update[K, V, effect E](m: Map[K, V], key: K, first: V, change: Fn(V) -> V effects { E }) -> Map[K, V] effects { E }",
+      "modes": {
+        "first": "takes",
+        "key": "takes",
+        "m": "takes_if_result_kept"
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",

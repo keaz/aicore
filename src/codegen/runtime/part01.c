@@ -2175,6 +2175,7 @@ typedef struct {
     size_t len;  /* entries without the removed ones */
     size_t used; /* entries with the removed ones */
     size_t cap;
+    uint64_t changes; /* grows when an entry comes, moves or goes, see AicMapPlace */
 } AicMapSlot;
 
 typedef struct {

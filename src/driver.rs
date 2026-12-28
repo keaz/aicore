@@ -151,13 +151,15 @@ impl FrontendOutput {
     }
 
     fn analyze_data(&mut self) {
-        ownership::analyze_data(
-            &mut self.ir,
-            &self.typecheck,
-            &self.file,
-            Some(&self.item_modules),
-            Some(&self.module_files),
-        );
+        telemetry::timed("ownership", "analyze_data", || {
+            ownership::analyze_data(
+                &mut self.ir,
+                &self.typecheck,
+                &self.file,
+                Some(&self.item_modules),
+                Some(&self.module_files),
+            );
+        });
     }
 
     /// The diagnostics of a build: those of the check, the promises about costs that do
@@ -248,7 +250,8 @@ impl FrontendOutput {
         // Only a program that runs can check the proofs.
         let is_program = artifact == ArtifactKind::Exe;
         let proofs = is_program.then(|| CheckedProofs::from_env(self)).flatten();
-        self.lowered_with(artifact, link, BTreeSet::new(), proofs)
+        let checks = proofs.map_or(Checks::WithoutProved, Checks::Marked);
+        self.lowered_with(artifact, link, BTreeSet::new(), checks)
     }
 
     /// The functions that C code can call.
@@ -285,7 +288,7 @@ impl FrontendOutput {
         with_code: BTreeSet<ir::SymbolId>,
         proofs: CheckedProofs,
     ) -> ir::Program {
-        self.lowered_with(artifact, link, with_code, Some(proofs))
+        self.lowered_with(artifact, link, with_code, Checks::Marked(proofs))
     }
 
     /// Like `lowered_for`. The functions in `with_code` get code also when nothing calls
@@ -296,7 +299,19 @@ impl FrontendOutput {
         link: &LinkOptions,
         with_code: BTreeSet<ir::SymbolId>,
     ) -> ir::Program {
-        self.lowered_with(artifact, link, with_code, None)
+        self.lowered_with(artifact, link, with_code, Checks::WithoutProved)
+    }
+
+    /// Like `lowered_with_code`, for an analysis that asks nothing about checks. The code has
+    /// the overflow checks that a build leaves out: to find them takes longer than all other
+    /// work here, and a check asks for no memory and calls no function that returns.
+    pub(crate) fn lowered_for_analysis(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+        with_code: BTreeSet<ir::SymbolId>,
+    ) -> ir::Program {
+        self.lowered_with(artifact, link, with_code, Checks::All)
     }
 
     fn lowered_with(
@@ -304,22 +319,40 @@ impl FrontendOutput {
         artifact: ArtifactKind,
         link: &LinkOptions,
         with_code: BTreeSet<ir::SymbolId>,
-        proofs: Option<CheckedProofs>,
+        checks: Checks,
     ) -> ir::Program {
         let exported = self.exported(artifact, link);
-        let keeps_all = proofs.is_some();
-        let mut lowered = lower_with_proofs(&self.ir, proofs);
-        let (calls, borrows, reached) =
-            ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code);
+        let leaves_out = matches!(checks, Checks::WithoutProved);
+        let proofs = match checks {
+            Checks::Marked(proofs) => Some(proofs),
+            Checks::WithoutProved | Checks::All => None,
+        };
+        let mut lowered = telemetry::timed("lowering", "contracts", || {
+            lower_with_proofs(&self.ir, proofs)
+        });
+        let (calls, borrows, reached) = telemetry::timed("lowering", "call_plan", || {
+            ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code)
+        });
         lowered.ownership.calls = calls;
         lowered.ownership.borrows = borrows;
-        if !keeps_all {
-            lowered.proved_steps = ProvedSteps::of(&self.ir, &reached);
+        if leaves_out {
+            lowered.proved_steps = telemetry::timed("lowering", "proved_steps", || {
+                ProvedSteps::of(&self.ir, &reached)
+            });
         }
         lowered.ownership.exported = exported;
         lowered.ownership.with_code = with_code;
         lowered
     }
+}
+
+/// The checks at run time that the lowered program has.
+enum Checks {
+    /// Those of a build, which leaves out the overflow checks of proved steps.
+    WithoutProved,
+    All,
+    /// All of them, and each one says whether the proofs have it.
+    Marked(CheckedProofs),
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -824,6 +857,13 @@ fn run_frontend_passes(
             "ok"
         },
         std::time::Duration::from_secs_f64(timings.typecheck_ms / 1000.0),
+        attrs.clone(),
+    );
+    telemetry::emit_phase(
+        "frontend",
+        "verify",
+        "ok",
+        std::time::Duration::from_secs_f64(timings.verify_ms / 1000.0),
         attrs.clone(),
     );
     telemetry::emit_metric(

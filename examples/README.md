@@ -52,6 +52,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/change_behind_reference.aic` - statements that make the new value of a place behind a `RefMut` from the old one, for maps, options, vectors and types with a `drop` method
 - `core/changed_parameter.aic` - functions that change a value with a `drop` method or a lock guard, and who ends the value then; `core/changed_parameter_invalid.aic` shows the errors
 - `core/update_element.aic` - `v[i] = change(v[i])` in `#[no_share]` functions: the old element moves into the new one, for elements, their parts and generic code
+- `core/loop_over_parts.aic` - loops over the parts of a text that make one part at a time, one that ends early, and one that changes the variable with the text
 - `core/growing_text.aic` - texts that grow in a loop with `+`, `+=` and an f-string, in a variable, a field and behind a `RefMut`, and a copy that stays as it was
 - `core/element_references.aic` - references to elements of a `Vec` that changes in a loop, is in a shared box, or has maps and values with a `drop` method as elements
 - `core/explicit_drop_invalid.aic` - calls of a `drop` method, which only the owner of a value may run
@@ -65,6 +66,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `io/async_nested_futures.aic` - nested async futures suspending through filesystem submit awaits
 - `core/effects_capabilities_patterns_tour.aic` - effects, capabilities, and pattern matching
 - `data/generic_map_keys.aic` - structs and enums as keys of a map, `Vec`, closure and `dyn` values, and the order of a map; `data/generic_map_keys_invalid.aic` shows the errors
+- `data/map_update.aic` - lists, texts and structs in a map that `map.update` changes in their place
 - `io/scoped_directory.aic` - functions with a `Dir` or a `ReadDir` that can use the files below one directory only, and a scratch directory that goes away; `io/scoped_directory_invalid.aic` shows the errors
 - `io/terminal_prompt.aic` - prints a prompt for a person at a terminal, and only the result for a pipe
 - `io/tls_certificate_text.aic` - a `TlsConfig` holds the text of certificates, so only the function that reads them needs the right to use files

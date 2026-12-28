@@ -140,6 +140,28 @@ static void test_split_and_replace(TestText text, TestText delimiter, TestText w
     }
     free(new);
 
+    /* A loop over the parts makes one after the other. */
+    int64_t place = 0;
+    AicString part;
+    for (size_t i = 0; i < old_count; ++i) {
+        if (aic_rt_string_next_part(
+                text.ptr, len, delimiter.ptr, delimiter_len, &place, (char**)&part.ptr, &part.len)
+                != 1
+            || part.len != old[i].len || part.ptr[part.len] != '\0'
+            || (part.len > 0 && memcmp(part.ptr, old[i].ptr, (size_t)part.len) != 0)) {
+            test_fail("a part of a loop", text);
+        }
+        free((void*)part.ptr);
+    }
+    for (int turn = 0; turn < 2; ++turn) {
+        if (aic_rt_string_next_part(
+                text.ptr, len, delimiter.ptr, delimiter_len, &place, (char**)&part.ptr, &part.len)
+                != 0
+            || part.ptr != NULL || part.len != 0) {
+            test_fail("the end of a loop over the parts", text);
+        }
+    }
+
     char* replaced = NULL;
     int64_t new_len = 0;
     aic_rt_string_replace(text.ptr, len, len, delimiter.ptr, delimiter_len, delimiter_len,

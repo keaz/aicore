@@ -374,3 +374,43 @@ fn main() -> Int effects { io } capabilities { io } {
         &["97 195 169 none none none", "3 3 0 true"],
     );
 }
+
+/// A function that only passes its parameters on to `vec.get` reads the element in the
+/// place of its call. A clause of the function, also one of its trait, still holds.
+#[test]
+fn a_function_with_a_clause_checks_it_and_then_reads_the_element() {
+    assert_prints(
+        r#"
+trait Table { fn cell(self: Self, i: Int) -> Option[String] requires i > 3; }
+impl Table[Vec[String]] { fn cell(self: Vec[String], i: Int) -> Option[String] { vec.get(self, i) } }
+
+fn plain(v: Vec[String], i: Int) -> Option[String] { vec.get(v, i) }
+fn late(v: Vec[String], i: Int) -> Option[String] requires i > 3 { vec.get(v, i) }
+fn found(v: Vec[String], i: Int) -> Option[String] ensures i > 3 { vec.get(v, i) }
+fn size(text: Option[String]) -> Int { match text { Some(t) => t.len(), None => 0 } }
+
+fn say(result: Result[Int, PanicInfo]) -> () effects { io } capabilities { io } {
+    println_str(match result {
+        Ok(size) => f"{size}",
+        Err(info) => if string.contains(info.message, "requires") { "requires" } else { "ensures" },
+    });
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let v = ["a", "bb", "ccc", "d", "eeeee"];
+    for i in [v.len() - 4, v.len() - 1, v.len()] {
+        say(panic.catch(|| -> Int { match plain(v, i) { Some(t) => t.len(), None => 0 } }));
+        say(panic.catch(|| -> Int { match late(v, i) { Some(t) => t.len(), None => 0 } }));
+        say(panic.catch(|| -> Int { match found(v, i) { Some(t) => t.len(), None => 0 } }));
+        say(panic.catch(|| -> Int { match v.cell(i) { Some(t) => t.len(), None => 0 } }));
+        say(panic.catch(|| -> Int { let text = late(v, i); size(text) }));
+    };
+    0
+}
+"#,
+        &[
+            "2", "requires", "ensures", "requires", "requires", "5", "5", "5", "5", "5", "0", "0",
+            "0", "0", "0",
+        ],
+    );
+}

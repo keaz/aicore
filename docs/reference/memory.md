@@ -182,7 +182,7 @@ error[E1277]: use of moved value 'scores'
       = value moved here, into 'archive'
   --> examples/core/moved_by_call_invalid.aic:14:12
       = 'archive' passes 'scores' to 'finish' here, and the last function of these calls, 'close_map', takes it over
-  --> std/map.aic:210:29
+  --> std/map.aic:120:29
       = 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over
 ```
 
@@ -397,11 +397,12 @@ A name that borrows costs nothing: no count changes when it gets the value or wh
 - **A longer text from the old one.** `t = t + x;` and `t += x;` write behind the old bytes, see [Value semantics of collections](#value-semantics-of-collections).
 - **A `match`** takes the payload out of a value that nothing reads later.
 - **A `for` loop over a `Vec`** reads the items where they are. When the body keeps an item, the loop hands it over if the vector ends with the loop, and shares it otherwise. A loop that ends with the item that it keeps, as in `return Some(item);` or `found = item; break;`, still reads all the others where they are. A body that changes the vector it goes through still sees the items that were there at the start.
+- **A `for` loop over `string.split`** makes one part in each turn, see [Value semantics of collections](#value-semantics-of-collections).
 - **A closure** borrows what it captures when it is only called, or passed to a function that only calls it. A closure that is stored, returned or passed on owns its captures.
 
 None of this changes what a program computes. It can show in one place: a closure or `dyn` value can hold something with a `drop` method. When a name only borrows such a value, the `drop` runs when the owner goes away. With `let d = holder.item; ... holder = other;` that is at the assignment if `d` is not used after it, and at the end of the scope of `d` otherwise.
 
-[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds, [`examples/core/update_element.aic`](../../examples/core/update_element.aic) has elements that change in place, and [`examples/core/growing_text.aic`](../../examples/core/growing_text.aic) has texts that grow.
+[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds, [`examples/core/update_element.aic`](../../examples/core/update_element.aic) has elements that change in place, [`examples/core/growing_text.aic`](../../examples/core/growing_text.aic) has texts that grow, and [`examples/core/loop_over_parts.aic`](../../examples/core/loop_over_parts.aic) has loops over the parts of a text.
 
 A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
 
@@ -695,7 +696,7 @@ error[E1378]: 'has_stock' changes its parameter 'stock', and its signature does 
       help: or return the changed value: `-> (Map[String, Int], Bool)`
 ```
 
-- `map.insert`, `map.remove`, `map.clear`, `set.add` and `set.discard` change their first argument, and so does each function that passes its parameter on to one of them. An error after several calls names the last function too.
+- `map.insert`, `map.update`, `map.remove`, `map.clear`, `set.add` and `set.discard` change their first argument, and so does each function that passes its parameter on to one of them. An error after several calls names the last function too.
 - The map can be the parameter or a part of it: a field, an element, the payload of an `Option`. Another name (`let n = m;`), a pattern and `Ref[Map[K, V]]` do not hide the change. A `Ref` is for reading.
 - `self` is a parameter too. A method that changes a map in its value has `&mut self`, and the call needs a `let mut` name.
 - A function that takes the value over can change it before: it closes the map, stores it or sends it away, and the caller cannot use it afterwards.
@@ -757,6 +758,10 @@ fn value_semantics() -> Bool {
   - A second owner keeps the text that it has. The first step after `let before = t;` copies the text once, and the next ones do not.
   - `+` never takes a text from its caller. A function such as `fn add(text: String, line: String) -> String { text + line }` only reads `text`, so `t = add(t, line);` copies the text in each step. Use `t += line;`, or a function with a parameter `text: RefMut[String]`.
 - `string.substring(t, start, end)` and `string.char_at(t, i)` count characters from the start of the text, and read it only up to the part that they return: they cost O(end). To go through all characters of a text, use `char.chars` once, and `string.split` for parts between separators.
+- `for line in string.split(text, "\n") { ... }` and `for line in text.split("\n") { ... }` need memory for one part at a time, because no other code can see the list. The loop finds and copies the next part at the start of each turn, and a loop that ends early leaves the rest of the text alone.
+  - Each part is a new `String` with a block of its own. It ends with its turn, unless the body keeps it.
+  - The loop keeps the text and the delimiter until it ends. A body that changes the variable with the text changes a copy, so the loop still sees the text from its start.
+  - Everything else needs the list with all parts: a list with a name (`let lines = string.split(text, "\n");`), an index, a method such as `len()` or `iter()`, an argument, and the result of another function that calls `string.split`. The list has a block for each part, and 24 bytes for the place of the part in the list.
 - `Map` and `Set` own their keys and values: `insert` keeps them, and `get`, `keys`, `values` and `entries` return copies that share the heap blocks. A replaced or removed entry is released at once, unless another value shares its blocks. See [Maps and Sets](./maps-and-sets.md#memory).
 - A `Map`, `Set`, `ByteBuffer`, file or socket is no value but an object with one owner, so there is no copy that could stay as it was: `map.insert(m, k, v)` changes `m`. A function that does it with the map of its caller [says so](#changes-of-a-map-or-set-of-the-caller). `Map` and `Set` functions that return a map return the same one. A channel or lock is one object for all its copies.
 

@@ -391,6 +391,33 @@ Two runs of `aic check` differ by up to 7 %. Both compilers do the same work the
 - The code generator is the largest part. An analysis of the source would be faster, and it would need a second list of
   all operations that the code generator adds, which can differ from the code.
 
+### An analysis keeps all overflow checks
+
+[#653] lets a build leave out an overflow check when a proof shows that the step cannot fail. To find these steps, the
+compiler walks through each function on several threads. The analysis used the same code as a build, so each report did
+this too, and its processor time grew more than its time on the clock ([#703]). Now only a build looks for these steps.
+The code that an analysis reads has all checks. A check that stays changes no answer: it asks for no memory and does not
+copy, and what happens after a panic does not count ([decision
+4](#4-work-after-the-start-of-a-panic-is-not-counted)).
+
+Measured on 2026-12-28 with the full report of the self-host compiler: the median of five runs, all compilers in turn,
+each with its own `std`. "Promise" is the same program with one function that has `#[no_alloc]`. [#653] came before
+[#648].
+
+| Compiler | Time | Processor | Memory | Instructions | Promise: time | Promise: processor |
+|---|---:|---:|---:|---:|---:|---:|
+| Before #653 | 3.61 s | 3.61 s | 437 MB | 45.1 G | 5.10 s | 5.09 s |
+| With #653 | 4.60 s | 7.01 s | 471 MB | 79.1 G | 7.10 s | 11.88 s |
+| With #653 and #648 | 3.98 s | 6.36 s | 479 MB | 70.9 G | 3.91 s | 6.22 s |
+| Only a build looks for the steps | 2.98 s | 2.97 s | 436 MB | 37.1 G | 2.95 s | 2.95 s |
+
+- After a change of one body, the full report went from 6.29 s of processor time to 2.98 s, the short one from 6.16 s to
+  2.80 s, and `aic check` of the program with a promise from 5.62 s to 2.29 s.
+- `aic check` without a promise takes 0.75 s with each of them, and the reports of the small program need 1 % fewer
+  instructions.
+- `python3 scripts/ci/report-times.py --aic old=<path> --aic new=<path>` repeats the measurement, and says whether the
+  compilers write the same report. With `--phases` it also shows how long each phase takes and how often it runs.
+
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568
 [#575]: https://github.com/keaz/aicore/issues/575
@@ -403,3 +430,5 @@ Two runs of `aic check` differ by up to 7 %. Both compilers do the same work the
 [#583]: https://github.com/keaz/aicore/issues/583
 [#613]: https://github.com/keaz/aicore/issues/613
 [#648]: https://github.com/keaz/aicore/issues/648
+[#653]: https://github.com/keaz/aicore/issues/653
+[#703]: https://github.com/keaz/aicore/issues/703

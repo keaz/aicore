@@ -275,7 +275,9 @@ pub(super) const CHANGING_TYPES: &[&str] = &["Map"];
 const CHANGING: &[&str] = &[
     "aic_map_clear_intrinsic",
     "aic_map_insert_intrinsic",
+    "aic_map_put_back_intrinsic",
     "aic_map_remove_intrinsic",
+    "aic_map_take_intrinsic",
 ];
 
 /// What an intrinsic does with its arguments and result, which no body shows.
@@ -331,6 +333,8 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
         "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),
         "aic_map_insert_intrinsic" => (&[1, 2], &[0], &[]),
+        "aic_map_take_intrinsic" => (&[1, 2], &[], &[]),
+        "aic_map_put_back_intrinsic" => (&[4, 5], &[0], &[]),
         "aic_map_clear_intrinsic" | "aic_map_remove_intrinsic" => (&[], &[0], &[]),
         "aic_vec_get_intrinsic"
         | "aic_vec_first_intrinsic"

@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::ser::{Formatter, PrettyFormatter, Serializer};
 
 use super::{Form, Report};
+use crate::telemetry;
 
 /// The depth of a function in the report: `{"programs": [{"functions": [{`.
 const FUNCTION_DEPTH: usize = 5;
@@ -17,7 +18,7 @@ pub fn to_json(report: &Report) -> serde_json::Result<String> {
         // The places are in a list in the function.
         Form::Full => FUNCTION_DEPTH + 2,
     };
-    one_line_from(depth, report)
+    telemetry::timed("cost", "json", || one_line_from(depth, report))
 }
 
 /// JSON with each value from `depth` on in one line.

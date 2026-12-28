@@ -207,6 +207,9 @@ impl<'a> Generator<'a> {
             "declare void @aic_rt_string_split(i8*, i64, i64, i8*, i64, i64, i8**, i64*)\n",
         );
         text.push_str(
+            "declare i64 @aic_rt_string_next_part(i8*, i64, i8*, i64, i64*, i8**, i64*)\n",
+        );
+        text.push_str(
             "declare i64 @aic_rt_string_split_first(i8*, i64, i64, i8*, i64, i64, i8**, i64*)\n",
         );
         text.push_str("declare void @aic_rt_string_trim(i8*, i64, i64, i8**, i64*)\n");
@@ -471,6 +474,8 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_map_clear(i64)\n");
         text.push_str("declare void @aic_rt_map_expose(i64)\n");
         text.push_str("declare void @aic_rt_map_insert(i8*, i64, i64, i8*, i8*)\n");
+        text.push_str("declare void @aic_rt_map_take(i8*, i64, i64, i8*, i8*, i8*, i8*, i8*)\n");
+        text.push_str("declare void @aic_rt_map_put_back(i8*, i64, i64, i8*, i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_map_get(i8*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_map_contains(i8*, i64, i64, i8*)\n");
         text.push_str("declare void @aic_rt_map_remove(i8*, i64, i64, i8*, i8*)\n");

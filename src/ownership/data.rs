@@ -646,7 +646,6 @@ impl<'a> DataAnalysis<'a> {
             return None;
         }
         let ir::ExprKind::Call {
-            args,
             symbol: Some(callee),
             ..
         } = &func.body.tail.as_ref()?.kind
@@ -655,14 +654,36 @@ impl<'a> DataAnalysis<'a> {
         };
         match self.result_view(*callee, depth + 1)? {
             ResultView::Shared => Some(ResultView::Shared),
-            ResultView::Element(read) => {
-                let passes_on = |(arg, param): (&ir::Expr, &ir::Param)| matches!(&arg.kind, ir::ExprKind::Var(name) if *name == param.name);
-                let passes_all =
-                    args.len() == func.params.len() && args.iter().zip(&func.params).all(passes_on);
-                passes_all.then_some(ResultView::Element(read))
-            }
+            ResultView::Element(read) => passed_on(func).map(|_| ResultView::Element(read)),
         }
     }
+
+    /// Whether `symbol` is `string.split`, or only passes its parameters on to it.
+    fn is_split(&self, symbol: ir::SymbolId, depth: usize) -> bool {
+        let Some(info) = self.analysis.functions.get(&symbol) else {
+            return false;
+        };
+        if info.func.name == "aic_string_split_intrinsic" {
+            return true;
+        }
+        depth <= 8 && passed_on(info.func).is_some_and(|callee| self.is_split(callee, depth + 1))
+    }
+}
+
+/// The function that gets all parameters of `func` and gives its result, when that call can
+/// stand in the place of a call of `func`. A clause is checked around the call.
+fn passed_on(func: &ir::Function) -> Option<ir::SymbolId> {
+    let has_clause = func.requires.is_some() || func.ensures.is_some();
+    if func.is_async || has_clause || !func.body.stmts.is_empty() {
+        return None;
+    }
+    let ir::ExprKind::Call { args, symbol, .. } = &func.body.tail.as_ref()?.kind else {
+        return None;
+    };
+    let passes_on = |(arg, param): (&ir::Expr, &ir::Param)| matches!(&arg.kind, ir::ExprKind::Var(name) if *name == param.name);
+    let passes_all =
+        args.len() == func.params.len() && args.iter().zip(&func.params).all(passes_on);
+    symbol.filter(|_| passes_all)
 }
 
 fn generics_of(func: &ir::Function) -> BTreeSet<String> {
@@ -773,6 +794,8 @@ struct VecLoop {
     kept: Option<usize>,
     /// The elements move out.
     hands_over: bool,
+    /// There is no `Vec`, see [`LoopMode::Parts`].
+    makes_parts: bool,
 }
 
 /// A reference that a closure captured.
@@ -1695,9 +1718,29 @@ impl<'l> Lowering<'l> {
         (short_name(&ty) == "Vec" && self.category(&ty) != ValueCategory::Unique).then_some(source)
     }
 
+    /// The text and the delimiter of `string.split(text, delimiter)`.
+    fn split_text<'e>(&self, source: &'e ir::Expr) -> Option<[&'e ir::Expr; 2]> {
+        let ir::ExprKind::Call { args, symbol, .. } = &source.kind else {
+            return None;
+        };
+        match args.as_slice() {
+            [text, delimiter] if self.data.is_split((*symbol)?, 0) => Some([text, delimiter]),
+            _ => None,
+        }
+    }
+
     fn bind_iterator(&mut self, key: BindingKey, ty: &str, source: &ir::Expr, out: &mut Vec<Step>) {
         let source_ty = self.expr_type(source);
-        let mut value = self.eval(source, &Need::Borrow, out);
+        // Only the loop sees the parts, so it makes them one by one.
+        let text = self.split_text(source);
+        let mut value = match text {
+            Some(operands) => {
+                let operands = operands.map(|it| (it, Operand::Keep(Keeper::ForLoop)));
+                self.eval_operands(Vec::from(operands), source.span, out);
+                Value::owned()
+            }
+            None => self.eval(source, &Need::Borrow, out),
+        };
         let hands_over = self.owners.loops.contains(&key);
         let mut kept = None;
         if hands_over || self.owners.bindings.contains(&key) {
@@ -1709,7 +1752,8 @@ impl<'l> Lowering<'l> {
         let vec_loop = VecLoop {
             owns: value.owned,
             kept,
-            hands_over,
+            hands_over: hands_over || text.is_some(),
+            makes_parts: text.is_some(),
         };
         let value = self.settle(value, &source_ty, out);
         let name = key.2.clone();
@@ -3298,7 +3342,9 @@ impl Liveness<'_, '_> {
             // Nobody else has the `Vec` once the loop runs.
             let is_last = self.last_sources.contains(&root)
                 && vec_loop.kept.is_none_or(|kept| self.shares[kept].is_none());
-            let mode = if vec_loop.hands_over {
+            let mode = if vec_loop.makes_parts {
+                LoopMode::Parts
+            } else if vec_loop.hands_over {
                 LoopMode::HandOver
             } else if is_last && self.kept_items.contains(&root) {
                 self.owners.loops.insert(key.clone());

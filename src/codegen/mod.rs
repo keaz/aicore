@@ -91,6 +91,7 @@ mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
 mod generator_text;
+mod generator_text_loop;
 mod generator_traits;
 mod memory_counts;
 mod objects;
@@ -1929,8 +1930,10 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_map_insert_intrinsic",
     "aic_map_keys_intrinsic",
     "aic_map_new_intrinsic",
+    "aic_map_put_back_intrinsic",
     "aic_map_remove_intrinsic",
     "aic_map_size_intrinsic",
+    "aic_map_take_intrinsic",
     "aic_map_values_intrinsic",
     "aic_math_abs_float_intrinsic",
     "aic_math_abs_intrinsic",

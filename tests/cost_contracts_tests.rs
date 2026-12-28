@@ -571,23 +571,64 @@ fn a_build_of_a_library_judges_the_function_again() {
     assert!(!output.exists());
 }
 
-/// A program without a promise pays nothing: no code is made for the check.
+/// How often each phase ran in a command on a program with one function.
+fn phases_of(command: &[&str], attribute: &str) -> BTreeMap<String, usize> {
+    let program = Program::new(&format!("{attribute}fn main() -> Int {{ 0 }}\n"));
+    let events = program.folder.path().join("events.jsonl");
+    let run = Command::new(support::aic())
+        .args(command)
+        .arg(program.file())
+        .current_dir(program.folder.path())
+        .env("AIC_TELEMETRY_PATH", &events)
+        .output()
+        .expect("run aic");
+    assert!(run.status.success(), "{run:?}");
+    let mut phases = BTreeMap::new();
+    for line in fs::read_to_string(events).expect("the events").lines() {
+        let event: serde_json::Value = serde_json::from_str(line).expect("an event");
+        if event["kind"] == "phase" && event["command"] != "frontend" {
+            let [command, phase] = ["command", "phase"].map(|key| event[key].as_str().unwrap());
+            *phases.entry(format!("{command}.{phase}")).or_default() += 1;
+        }
+    }
+    phases
+}
+
+/// A program without a promise pays nothing: no code is made for the check. With a promise,
+/// the analysis runs once, also when a report asks for the same costs.
 #[test]
-fn only_a_program_with_a_promise_is_analyzed() {
-    let phases = |attribute: &str| {
-        let program = Program::new(&format!("{attribute}fn main() -> Int {{ 0 }}\n"));
-        let events = program.folder.path().join("events.jsonl");
-        let run = Command::new(support::aic())
-            .arg("check")
-            .arg(program.file())
-            .env("AIC_TELEMETRY_PATH", &events)
-            .output()
-            .expect("run aic");
-        assert!(run.status.success(), "{run:?}");
-        fs::read_to_string(events).expect("read the events")
+fn each_part_of_the_analysis_runs_once() {
+    assert_eq!(phases_of(&["check"], ""), BTreeMap::new());
+    let costs = [
+        "lowering.contracts",
+        "lowering.call_plan",
+        "codegen.llvm_emit",
+        "cost.read_code",
+        "cost.summaries",
+    ];
+    let once = |phases: &[&str]| -> BTreeMap<String, usize> {
+        phases.iter().map(|phase| (phase.to_string(), 1)).collect()
     };
-    assert!(!phases("").contains("llvm_emit"));
-    assert!(phases("#[no_alloc]\n").contains("llvm_emit"));
+    assert_eq!(phases_of(&["check"], "#[no_alloc]\n"), once(&costs));
+    let report = ["ownership.analyze_data", "cost.report", "cost.json"];
+    let all = once(&[&costs[..], &report].concat());
+    for form in ["--report-ownership", "--report-ownership=full"] {
+        for attribute in ["", "#[no_alloc]\n"] {
+            assert_eq!(phases_of(&["check", "--json", form], attribute), all);
+        }
+    }
+}
+
+/// Only a build needs to know which overflow checks have a proof. To find that out takes
+/// longer than all the rest of a report.
+#[test]
+fn only_a_build_looks_for_proved_steps() {
+    let phase = "lowering.proved_steps";
+    assert_eq!(phases_of(&["build"], "")[phase], 1);
+    assert_eq!(phases_of(&["build"], "#[no_alloc]\n")[phase], 1);
+    for command in ["--report-ownership=full", "--trust"] {
+        assert!(!phases_of(&["check", command], "").contains_key(phase));
+    }
 }
 
 /// The lines are those of the text in the editor, not of the file.

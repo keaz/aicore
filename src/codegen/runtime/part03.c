@@ -565,6 +565,43 @@ void aic_rt_string_split(
     aic_rt_string_write_vec_out(out_ptr, out_count, items, part_count);
 }
 
+/* The next part of a text for a loop over `string.split`, which has no list. `place` is
+ * the index of the byte where the part starts, or -1 after the last part. Returns 0 when
+ * there is no part. The parts are those of `aic_rt_string_split`. */
+int64_t aic_rt_string_next_part(
+    const char* s_ptr,
+    int64_t s_len,
+    const char* delimiter_ptr,
+    int64_t delimiter_len,
+    int64_t* place,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    if (*place < 0) {
+        return 0;
+    }
+    if (!aic_rt_string_slice_valid(s_ptr, s_len) ||
+        !aic_rt_string_slice_valid(delimiter_ptr, delimiter_len)) {
+        aic_rt_string_runtime_panic("split", "INVALID_INPUT", "invalid-string-slice");
+        return 0;
+    }
+    size_t start = (size_t)*place;
+    size_t end = (size_t)s_len;
+    int64_t found = -1;
+    if (delimiter_len > 0) {
+        found = aic_rt_string_find_first_raw(s_ptr, end, delimiter_ptr, (size_t)delimiter_len, start);
+    }
+    if (found >= 0) {
+        end = (size_t)found;
+    }
+    *out_ptr = aic_rt_copy_bytes(aic_rt_text_start(s_ptr) + start, end - start);
+    *out_len = (int64_t)(end - start);
+    *place = found >= 0 ? found + delimiter_len : -1;
+    return 1;
+}
+
 int64_t aic_rt_string_split_first(
     const char* s_ptr,
     int64_t s_len,

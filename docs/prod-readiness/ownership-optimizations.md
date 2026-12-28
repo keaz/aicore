@@ -205,6 +205,8 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 **No.** `string.split` makes a text for each part, about 700 instructions. A view of a text would change what a `String` is in every function of the runtime. That is a question for the language and not for this issue.
 
+**Later.** A loop directly over `string.split` needs no view to save the list: it makes one part in each turn ([#704](https://github.com/keaz/aicore/issues/704), [rules](../reference/memory.md#value-semantics-of-collections)). Each part is still a text of its own.
+
 ### 13. The way to another thread
 
 **Measured.** A vector with one owner goes to another thread without a copy. The runtime walks through its 100,000 texts and asks each one for its owners: about 30 instructions for each text and each time. A vector of numbers has nothing to ask. A sender that keeps the value copies it, 10,189 M: that is the rule of [values that cross threads](../reference/memory.md#values-that-cross-threads), and an `Arc` avoids it.

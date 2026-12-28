@@ -27,6 +27,7 @@ use crate::codegen::{
 use crate::diagnostics::Diagnostic;
 use crate::driver::FrontendOutput;
 use crate::package_loader::{Sources, ON_DISK};
+use crate::telemetry;
 
 use calls::Subject;
 use events::Trace;
@@ -129,7 +130,7 @@ pub fn analyze_with_sources(
     sources: &Sources,
 ) -> Result<Summaries, Vec<Diagnostic>> {
     let with_code = front.package_functions();
-    let lowered = front.lowered_with_code(settings.artifact, settings.link, with_code);
+    let lowered = front.lowered_for_analysis(settings.artifact, settings.link, with_code);
     let options = CodegenOptions {
         debug_info: true,
         enums: EnumStorage::FieldPerVariant,
@@ -141,7 +142,7 @@ pub fn analyze_with_sources(
         instances,
         closures,
     } = emit_llvm_of_sources(&lowered, resolution, &front.file, options, sources)?;
-    let module = Module::read(&text);
+    let module = telemetry::timed("cost", "read_code", || Module::read(&text));
     // Without `main`, other code calls the functions of the package. C code in an
     // executable calls those that count as exported.
     let is_whole = settings.artifact == ArtifactKind::Exe
@@ -149,8 +150,10 @@ pub fn analyze_with_sources(
         && lowered.ownership.exported.is_empty();
     let of_host = settings.is_wasm.then(|| runtime().of_host());
     let runtime = of_host.as_ref().unwrap_or_else(|| runtime());
-    let trace = Trace::read(&module, &text, runtime, Subject::Costs, is_whole);
-    let summaries = Summaries::new(trace).with_instances(instances);
+    let summaries = telemetry::timed("cost", "summaries", || {
+        let trace = Trace::read(&module, &text, runtime, Subject::Costs, is_whole);
+        Summaries::new(trace).with_instances(instances)
+    });
     Ok(summaries.with_closures(closures))
 }
 
