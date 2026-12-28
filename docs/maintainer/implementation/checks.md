@@ -90,7 +90,10 @@ process. `elapsed_ns` includes children. `self_ns` subtracts only direct childre
 on the same thread. For a worker, `parallel` is true and `parent` identifies the
 spawning phase. Never subtract the worker from its parent. The corresponding
 `thread_cpu_ns` and `self_cpu_ns` use the thread CPU clock on macOS and Linux.
-Other targets record `null`. Counts in `work` belong only to the phase that recorded
+Both use the POSIX clock through the `rustix` libc backend. An explicit backend
+keeps the release dependency list consistent with the normal build even when
+test dependencies enable extra features. Other targets record `null`.
+Counts in `work` belong only to the phase that recorded
 them. Sum each once. A missing counter is unknown.
 
 The old synthetic typecheck and codegen times still include earlier passes. Their

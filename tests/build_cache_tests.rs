@@ -696,6 +696,19 @@ fn compiler_work_separates_nested_phases_and_only_counts_real_compiles() {
             .collect();
         for event in &events {
             assert_eq!(event["version"], 1);
+            if cfg!(any(target_os = "macos", target_os = "linux")) {
+                let cpu = event["thread_cpu_ns"].as_u64().expect("thread clock");
+                let own = event["self_cpu_ns"].as_u64().expect("local CPU time");
+                let children = events
+                    .iter()
+                    .filter(|child| child["parent"] == event["id"] && child["parallel"] == false)
+                    .map(|child| child["thread_cpu_ns"].as_u64().unwrap())
+                    .sum::<u64>();
+                assert_eq!(cpu, own + children);
+            } else {
+                assert!(event["thread_cpu_ns"].is_null());
+                assert!(event["self_cpu_ns"].is_null());
+            }
             let nested = events
                 .iter()
                 .filter(|child| child["parent"] == event["id"] && child["parallel"] == false)
