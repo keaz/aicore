@@ -14,7 +14,7 @@ object of the run before it does not help:
 
     clean      a build without the build cache
     unchanged  the same program again
-    body       another text in one function
+    body       another text in one function, executed and verified for the large input
     line       new lines in one function, so all functions behind it move
     type       a new field in a struct
 
@@ -25,6 +25,7 @@ changes less than the time on the clock.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -54,6 +55,7 @@ class Input:
     target: str
     file: str
     edits: dict[str, list[tuple[str, str]]]
+    body_file: str | None = None
 
 
 INPUTS = {
@@ -80,7 +82,7 @@ INPUTS = {
         "tools/aic_selfhost",
         "libs/semantics/src/main.aic",
         {
-            "body": [('if help == "" {', 'if help == "{n}" {')],
+            "body": [('flush_result(missing_arg("check"), false)', 'write_stdout("edit-{n}"); 0')],
             "line": [
                 (
                     'if help == "" {\n',
@@ -95,13 +97,18 @@ INPUTS = {
                 ("    SemanticOutput {\n", "    SemanticOutput {\n        edit{i}: 1,\n"),
             ],
         },
+        body_file="tools/aic_selfhost/src/main.aic",
     ),
 }
 
 
-def edited(text: str, edits: list[tuple[str, str]], edit: str, run: int) -> str:
+def edit_number(edit: str, run: int) -> str:
     # The edits of one kind must differ from those of another one.
-    number = str(1000 * EDITS.index(edit) + run)
+    return str(1000 * EDITS.index(edit) + run)
+
+
+def edited(text: str, edits: list[tuple[str, str]], edit: str, run: int) -> str:
+    number = edit_number(edit, run)
 
     def lines(line: str) -> str:
         times = range(1, run + 1) if "{i}" in line else [0]
@@ -164,13 +171,59 @@ def size_of(folder: Path) -> float:
     return sum(file.stat().st_size for file in files) / (1 << 20)
 
 
+def macos_debug_content(program: Path) -> list[str]:
+    # A Mach-O debug map includes temporary object paths and mtimes. Compare code
+    # and DWARF as in tests/build_cache_tests.rs, plus the data and string literals.
+    commands = [
+        ["otool", "-t", program.name],
+        ["otool", "-s", "__TEXT", "__cstring", program.name],
+        ["otool", "-s", "__TEXT", "__const", program.name],
+        ["otool", "-s", "__DATA_CONST", "__const", program.name],
+        ["otool", "-s", "__DATA", "__data", program.name],
+        ["dwarfdump", "--debug-info", "--debug-line", program.name + ".dSYM"],
+    ]
+    digests = []
+    for command in commands:
+        # A large program produces hundreds of MB of text. Keep only its digest.
+        digest = hashlib.sha256()
+        with subprocess.Popen(command, cwd=program.parent, stdout=subprocess.PIPE) as process:
+            for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+                digest.update(chunk)
+            if process.wait() != 0:
+                raise SystemExit(f"edit-builds: failed to compare {program} with {command}")
+        digests.append(digest.hexdigest())
+    return digests
+
+
 def is_clean(aic: str, program: Path, output: Path, options: list[str]) -> bool:
     """Whether a build without the cache gives the program that is at `output`."""
     # The signature of a program for macOS has its name.
     clean = output.parent / "clean" / output.name
     clean.parent.mkdir(exist_ok=True)
     build(aic, program, clean, options, "off")
+    if sys.platform == "darwin" and "--debug-info" in options:
+        return macos_debug_content(clean) == macos_debug_content(output)
     return clean.read_bytes() == output.read_bytes()
+
+
+def apply_edit(source: Input, files: dict[Path, str], copy: Path, edit: str, run: int) -> None:
+    # Start every trial from the same sources, even with a user-specified edit order.
+    name = source.body_file if edit == "body" and source.body_file else source.file
+    for file, original in files.items():
+        text = original
+        if file == copy / name:
+            text = edited(original, source.edits.get(edit, []), edit, run)
+        file.write_text(text, encoding="utf-8")
+
+
+def verify_marker(output: Path, number: int, run: dict) -> None:
+    expected = "edit-" + edit_number("body", number)
+    result = subprocess.run([output, "check"], capture_output=True, timeout=20)
+    if (result.returncode, result.stdout, result.stderr) != (0, expected.encode(), b""):
+        raise SystemExit(f"edit-builds: expected {expected!r} after body edit, got {result}")
+    if run["new"] == 0:
+        raise SystemExit(f"edit-builds: changed marker {expected!r} used only cached objects")
+    run["marker"] = expected
 
 
 def measure(aic: str, name: str, profile: str, options: argparse.Namespace) -> list[dict]:
@@ -181,21 +234,24 @@ def measure(aic: str, name: str, profile: str, options: argparse.Namespace) -> l
         scratch = Path(folder)
         copy = scratch / "source"
         shutil.copytree(examples.ROOT / source.folder, copy)
-        file = copy / source.file
-        original = file.read_text(encoding="utf-8")
+        files = {copy / source.file}
+        if source.body_file:
+            files.add(copy / source.body_file)
+        originals = {file: file.read_text(encoding="utf-8") for file in files}
         cache = scratch / "cache"
         output = scratch / "program"
         build(aic, copy / source.target, output, flags, str(cache))
         for edit in options.edit:
             runs = []
             for number in range(1, options.runs + 1):
-                text = edited(original, source.edits.get(edit, []), edit, number)
-                file.write_text(text, encoding="utf-8")
+                apply_edit(source, originals, copy, edit, number)
                 used = "off" if edit == "clean" else str(cache)
                 run = build(aic, copy / source.target, output, flags, used,
                             compiler_work=options.compiler_work)
                 if options.compare and not is_clean(aic, copy / source.target, output, flags):
                     raise SystemExit(f"edit-builds: {name}, {profile}, {edit}: not a clean build")
+                if edit == "body" and source.body_file:
+                    verify_marker(output, number, run)
                 runs.append(run)
             row = {"input": name, "profile": profile, "edit": edit, "runs": runs}
             row["cache_mb"] = size_of(cache)
