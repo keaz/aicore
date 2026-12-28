@@ -4368,18 +4368,18 @@ static int64_t aic_rt_mock_read_line(char** out_ptr, int64_t* out_len) {
     return result;
 }
 
-/* The rest of the mocked input, with its line ends. Returns 1 when no input is left. */
-static int64_t aic_rt_mock_read_rest(char** out_ptr, int64_t* out_len) {
+/* Copy at most one chunk of the mock, with its line ends. Returns 1 at EOF. */
+static int64_t aic_rt_mock_read_into(char* bytes, size_t capacity, int64_t* out_len) {
     (void)pthread_mutex_lock(&aic_rt_mock_lock);
     aic_rt_mock_load_stdin_from_env_locked();
     int64_t result = 1;
     if (aic_rt_mock_stdin_data != NULL && aic_rt_mock_stdin_offset < aic_rt_mock_stdin_len) {
         size_t len = aic_rt_mock_stdin_len - aic_rt_mock_stdin_offset;
-        char* rest = (char*)malloc(len + 1);
-        memcpy(rest, aic_rt_mock_stdin_data + aic_rt_mock_stdin_offset, len);
-        rest[len] = '\0';
-        aic_rt_mock_stdin_offset = aic_rt_mock_stdin_len;
-        *out_ptr = rest;
+        if (len > capacity) {
+            len = capacity;
+        }
+        memcpy(bytes, aic_rt_mock_stdin_data + aic_rt_mock_stdin_offset, len);
+        aic_rt_mock_stdin_offset += len;
         *out_len = (int64_t)len;
         result = 0;
     }
@@ -4706,8 +4706,10 @@ static size_t aic_rt_io_utf8_char_width(unsigned char lead) {
 
 /* The caller holds the lock of `stdin`. */
 static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
-    size_t cap = 128;
-    char* line = (char*)malloc(cap + 1);
+    /* A short line needs only its final, owned allocation. EOF needs none. */
+    char short_line[128];
+    size_t cap = sizeof(short_line);
+    char* line = short_line;
 
     size_t len = 0;
     int ch = EOF;
@@ -4722,33 +4724,43 @@ static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
             }
             break;
         }
-        if (len + 1 >= cap) {
-            size_t next_cap = cap * 2;
-            if (next_cap <= cap || next_cap > SIZE_MAX - 1) {
-                free(line);
+        if (len == cap) {
+            if (cap > (SIZE_MAX - 1) / 2) {
+                if (line != short_line) {
+                    free(line);
+                }
                 return 3;
             }
-            char* grown = (char*)realloc(line, next_cap + 1);
-            line = grown;
-            cap = next_cap;
+            cap *= 2;
+            if (line == short_line) {
+                line = (char*)malloc(cap + 1);
+                memcpy(line, short_line, len);
+            } else {
+                line = (char*)realloc(line, cap + 1);
+            }
         }
         line[len++] = (char)ch;
     }
 
     if (ch == EOF && ferror(stdin)) {
         clearerr(stdin);
-        free(line);
+        if (line != short_line) {
+            free(line);
+        }
         return 3;
     }
     if (ch == EOF && len == 0) {
-        free(line);
         return 1;
     }
 
-    line[len] = '\0';
     if (out_ptr != NULL) {
+        if (line == short_line) {
+            line = (char*)malloc(len + 1);
+            memcpy(line, short_line, len);
+        }
+        line[len] = '\0';
         *out_ptr = line;
-    } else {
+    } else if (line != short_line) {
         free(line);
     }
     if (out_len != NULL) {

@@ -1889,6 +1889,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_fs_walk_dir_intrinsic",
     "aic_fs_write_bytes_intrinsic",
     "aic_fs_write_text_intrinsic",
+    "aic_io_copy_chunk_intrinsic",
     "aic_io_eprint_int_intrinsic",
     "aic_io_eprint_str_intrinsic",
     "aic_io_file_close_intrinsic",

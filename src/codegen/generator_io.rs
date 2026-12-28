@@ -22,6 +22,7 @@ impl<'a> Generator<'a> {
             "flush_stdout" | "aic_io_flush_stdout_intrinsic" => "flush_stdout",
             "flush_stderr" | "aic_io_flush_stderr_intrinsic" => "flush_stderr",
             "aic_io_is_terminal_intrinsic" => "io_is_terminal",
+            "aic_io_copy_chunk_intrinsic" => "io_copy_chunk",
             "aic_io_read_chunk_intrinsic" => "io_read_chunk",
             "aic_io_write_stdout_intrinsic" => "io_write_stdout",
             "aic_io_write_stderr_intrinsic" => "io_write_stderr",
@@ -50,14 +51,12 @@ impl<'a> Generator<'a> {
                 ))
             }
             "read_int" if self.sig_matches_shape(name, &[], "Result[Int, IoError]") => {
-                Some(self.gen_io_int_result_noarg_call(
-                    name,
-                    "aic_rt_read_int",
-                    args,
-                    "read_int",
-                    span,
-                    fctx,
-                ))
+                Some(self.gen_io_int_result_call(name, "aic_rt_read_int", args, 0, span, fctx))
+            }
+            "io_copy_chunk"
+                if self.sig_matches_shape(name, &["Int", "Int"], "Result[Int, IoError]") =>
+            {
+                Some(self.gen_io_int_result_call(name, "aic_rt_io_copy_chunk", args, 2, span, fctx))
             }
             "read_char" if self.sig_matches_shape(name, &[], "Result[String, IoError]") => {
                 Some(self.gen_io_string_result_noarg_call(
@@ -109,7 +108,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_io_write_string_call(
                     name,
-                    "aic_rt_print_str",
+                    -1,
                     args,
                     "aic_io_write_stdout_intrinsic",
                     span,
@@ -121,7 +120,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_io_write_string_call(
                     name,
-                    "aic_rt_eprint_str",
+                    -2,
                     args,
                     "aic_io_write_stderr_intrinsic",
                     span,
@@ -246,23 +245,37 @@ impl<'a> Generator<'a> {
         self.wrap_io_result(&result_ty, payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_io_int_result_noarg_call(
+    fn gen_io_int_result_call(
         &mut self,
         name: &str,
         runtime_fn: &str,
         args: &[ir::Expr],
-        context: &str,
+        arity: usize,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if !args.is_empty() {
+        if args.len() != arity {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                format!("{context} expects zero arguments"),
+                format!("{name} expects {arity} arguments"),
                 self.file,
                 span,
             ));
             return None;
+        }
+        let mut inputs = String::new();
+        for arg in args {
+            let value = self.gen_expr(arg, fctx)?;
+            if value.ty != LType::Int {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5011",
+                    format!("{name} expects Int"),
+                    self.file,
+                    arg.span,
+                ));
+                return None;
+            }
+            inputs.push_str(&format!("i64 {}, ", value.repr?));
         }
         let out_value_slot = self.new_temp();
         fctx.lines
@@ -271,8 +284,7 @@ impl<'a> Generator<'a> {
             .push(format!("  store i64 0, i64* {}", out_value_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @{}(i64* {})",
-            err, runtime_fn, out_value_slot
+            "  {err} = call i64 @{runtime_fn}({inputs}i64* {out_value_slot})"
         ));
         let out_value = self.new_temp();
         fctx.lines.push(format!(
@@ -347,7 +359,7 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_io_write_string_call(
         &mut self,
         name: &str,
-        runtime_fn: &str,
+        output: i64,
         args: &[ir::Expr],
         context: &str,
         span: crate::span::Span,
@@ -372,10 +384,10 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (ptr, len, cap) = self.string_parts(&value, args[0].span, fctx)?;
+        let (ptr, len, _) = self.string_parts(&value, args[0].span, fctx)?;
+        let err = self.new_temp();
         fctx.lines.push(format!(
-            "  call void @{}(i8* {}, i64 {}, i64 {})",
-            runtime_fn, ptr, len, cap
+            "  {err} = call i64 @aic_rt_io_write_standard(i64 {output}, i8* {ptr}, i64 {len})"
         ));
         let ok_payload = Value {
             ty: LType::Int,
@@ -390,7 +402,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        self.wrap_io_result(&result_ty, ok_payload, "0", span, fctx)
+        self.wrap_io_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
     pub(super) fn gen_io_mock_reader_install_call(

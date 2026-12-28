@@ -4403,9 +4403,12 @@ fn copy_connection() -> Result[Int, NetError] effects { concurrency, io, net } c
     let listener = net.tcp_listen("127.0.0.1:0")?;
     let client = net.tcp_connect(net.tcp_local_addr(listener)?, 1000)?;
     let server = net.tcp_accept(listener, 1000)?;
-    show(io.write_stream(io.tcp_writer(client), "first\nsecond\n"));
+    // A TCP writer still takes an owned chunk.
+    let _ = io.install_mock_reader(MockReader { lines: "first\nsecond\n" });
+    show(io.stream_copy(io.stdin_reader(), io.tcp_writer(client)));
     net.tcp_close(client)?;
-    show(io.stream_copy(io.tcp_reader(server, 4, 1000), io.stdout_writer()));
+    // A one-byte receive splits each line across many reads.
+    show(io.stream_copy(io.tcp_reader(server, 1, 1000), io.stdout_writer()));
     Ok(0)
 }
 

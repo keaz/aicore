@@ -215,6 +215,17 @@ fn main() -> Int effects { concurrency, env, fs, io, panic, time }
     let path = env.arg_at(2).unwrap_or("");
     let way = env.arg_at(3).unwrap_or("");
     match what {
+        "copy" => {
+            let out = io.stdout_writer();
+            let failed = match io.stream_copy(io.stdin_reader(), out) {
+                Err(Io) => true,
+                _ => false,
+            };
+            let room = unsafe { make_room(0) };
+            let sent = io.write_stream(out, "new").unwrap_or(-1);
+            io.flush_stdout();
+            io.eprint_str(f"{failed} {room} {sent}");
+        },
         "both" => both(path),
         "reading" => reading(path),
         "task" => in_task(path, way),
@@ -482,6 +493,25 @@ fn run_with_little_room(path: &Path, way: &str) -> String {
         .expect("run the program");
     assert!(out.status.success(), "{out:?}");
     text(&out)
+}
+
+#[test]
+fn a_failed_copy_flush_does_not_poison_the_next_write() {
+    let (dir, output) = file();
+    let input = dir.path().join("input.txt");
+    fs::write(&input, "old").expect("input");
+    let result = Command::new("sh")
+        .args(["-c", r#"trap '' XFSZ; ulimit -S -f 0; exec "$0" copy"#])
+        .arg(program())
+        .stdin(fs::File::open(input).expect("open input"))
+        .stdout(fs::File::create(&output).expect("open output"))
+        .output()
+        .expect("run the program");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stderr, b"true 0 3");
+    // The C library can keep the old bytes in stdout's buffer after an error.
+    let found = fs::read(output).expect("output");
+    assert!(found == b"new" || found == b"oldnew", "{found:?}");
 }
 
 #[test]

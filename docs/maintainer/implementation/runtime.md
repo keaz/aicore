@@ -359,6 +359,14 @@ User-facing rules: "When a write reaches the file" in `docs/io-filesystem.md`.
 
 Verification: `tests/file_buffer_tests.rs` (each end of a program, late errors, a pipe, two handles). Example: `examples/io/file_flush.aic` (prints 42).
 
+## Stream copies and short input (MEM-T29, #730)
+
+`std.io.stream_copy` keeps its loop in AICore so each iteration has a cancellation point. Each `aic_rt_io_copy_chunk` in `src/codegen/runtime/part02.c` borrows two numeric handles. It reads into a private 64 KiB array, releases the reader lock and slot, then writes the bytes. A zero count means the final flush succeeded. File writes still go through the handle buffer above. Only the runtime can use that slot, mirror the output to the active mock and check a short write without handing a string to the program.
+
+A TCP reader keeps its timeout handling. It sends an explicit EOF to the same flush path. `aic_rt_io_write_standard` checks the write of a standard stream for both kinds of copy. For a TCP writer, `aic_rt_io_read_chunk` copies just the bytes read into an owned string. In `part01.c`, `aic_rt_read_stdin_line` holds the first 128 bytes of an interactive line on the stack. It allocates an independent result at the end of a short line and grows a longer line on the heap. No pointer to either stack array escapes.
+
+`tests/stream_copy_tests.rs` checks lifetimes, allocation counts, real pipes, mocks, cancellation, partial writes and late errors. `benchmarks/memory/streams/copy.aic` separates redirected input, file copies and owned lines. Run each once with `--count-memory` for counts and separately with `--release` for latency.
+
 ## Panics and Unwinding (MEM-T6, #474)
 
 User-facing rules: "Panics" in `docs/reference/memory.md`. Done: the unwinding, the boundaries of tasks and of `main`, `std.panic.catch`, and marked locks. Open: targets without unwinding.

@@ -338,6 +338,9 @@ intrinsic fn aic_io_is_terminal_intrinsic(stream: Int) -> Bool effects { io };
 
 /// The next bytes of an open file, or of the standard input when `file` is negative.
 intrinsic fn aic_io_read_chunk_intrinsic(file: Int) -> Result[String, IoError] effects { io };
+/// Copies one chunk between files or standard streams. A zero count means EOF and a successful
+/// flush. Input -1 selects stdin and -2 signals EOF. Outputs -1 and -2 select stdout and stderr.
+intrinsic fn aic_io_copy_chunk_intrinsic(file: Int, output: Int) -> Result[Int, IoError] effects { io };
 /// The runtime part of `flush_stdout`.
 intrinsic fn aic_io_flush_stdout_intrinsic() -> () effects { io };
 /// The runtime part of `flush_stderr`.
@@ -911,8 +914,8 @@ fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effec
     }
 }
 
-/// Writes a text to the standard output, without a line end, and returns the number of its
-/// bytes.
+/// Writes a text to the standard output without a line end. Returns the byte count or
+/// `Io` if the stream refused part of the text.
 ///
 /// ## Example
 /// ```aic
@@ -922,8 +925,8 @@ fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } c
     aic_io_write_stdout_intrinsic(content)
 }
 
-/// Writes a text to the standard error stream, without a line end, and returns the number of
-/// its bytes.
+/// Writes a text to the standard error stream without a line end. Returns the byte count or
+/// `Io` if the stream refused part of the text.
 ///
 /// ## Example
 /// ```aic
@@ -1084,8 +1087,9 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
 
 /// Copies the whole input and returns the number of bytes. The bytes stay as they are, with
 /// their line ends. For a TCP connection the input ends when the other side closes it, or sends
-/// nothing for `timeout_ms`. At the end it calls `flush_stream`, so all of the text is written out.
-/// After an error a part can be written already.
+/// nothing for `timeout_ms`. A short write or a failed final flush returns an error. Some
+/// bytes may already have reached the writer. Copies between files and standard streams use a private buffer
+/// of at most 64 KiB. A line on stdin can be sent before the rest of the input arrives.
 ///
 /// ## Example
 /// ```aic
@@ -1099,6 +1103,27 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
 /// ```
 fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io } capabilities { io } {
     let mut copied = 0;
+    // File handles are non-negative. A TCP endpoint needs its own timeouts and close handling.
+    let source: Option[Int] = match reader {
+        ReadStdin => Some(-1),
+        ReadFile(file) => Some(file.handle),
+        ReadTcp(_) => None(),
+    };
+    let destination: Option[Int] = match writer {
+        WriteStdout => Some(-1),
+        WriteStderr => Some(-2),
+        WriteFile(file) => Some(file.handle),
+        WriteTcp(_) => None(),
+    };
+    if let (Some(input), Some(output)) = (source, destination) {
+        loop {
+            let written = aic_io_copy_chunk_intrinsic(input, output)?;
+            if written == 0 {
+                return io_ok_int(copied);
+            };
+            copied += written;
+        };
+    };
     loop {
         let chunk = match reader {
             ReadStdin => aic_io_read_chunk_intrinsic(-1),
@@ -1106,14 +1131,21 @@ fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects {
             ReadTcp(state) => aic_io_tcp_recv_intrinsic(state.stream.handle, state.max_bytes, state.timeout_ms),
         };
         match chunk {
-            Ok(bytes) => match write_stream(writer, bytes) {
-                Ok(written) => { copied = copied + written; },
-                Err(err) => return io_err_int_result_with(err),
+            Ok(bytes) => {
+                let expected = string.byte_length(bytes);
+                let written = write_stream(writer, bytes)?;
+                if written != expected {
+                    return io_err_int_result();
+                };
+                copied += written;
             },
             Err(err) => match err {
-                EndOfInput => match flush_stream(writer) {
-                    Ok(_) => return io_ok_int(copied),
-                    Err(refused) => return io_err_int_result_with(refused),
+                EndOfInput => {
+                    // A TCP writer sends immediately. All other writers need a checked flush.
+                    if let Some(output) = destination {
+                        let _ = aic_io_copy_chunk_intrinsic(-2, output)?;
+                    };
+                    return io_ok_int(copied);
                 },
                 _ => return io_err_int_result_with(err),
             },

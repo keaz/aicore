@@ -179,6 +179,8 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_print_bool(i64)\n");
         text.push_str("declare void @aic_rt_println_bool(i64)\n");
         text.push_str("declare i64 @aic_rt_io_is_terminal(i64)\n");
+        text.push_str("declare i64 @aic_rt_io_write_standard(i64, i8*, i64)\n");
+        text.push_str("declare i64 @aic_rt_io_copy_chunk(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_io_read_chunk(i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_flush_stdout()\n");
         text.push_str("declare void @aic_rt_flush_stderr()\n");

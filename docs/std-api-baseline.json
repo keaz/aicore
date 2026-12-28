@@ -3538,6 +3538,11 @@
     {
       "module": "std.io",
       "kind": "fn",
+      "signature": "aic_io_copy_chunk_intrinsic(file: Int, output: Int) -> Result[Int, IoError] effects { io }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
       "signature": "aic_io_eprint_int_intrinsic(x: Int) -> () effects { io }"
     },
     {

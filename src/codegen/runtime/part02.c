@@ -450,11 +450,11 @@ int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_le
     return result;
 }
 
+enum { AIC_RT_IO_CHUNK_BYTES = 64 * 1024 };
+
 /* The next bytes of an open file, or of the standard input when `file` is negative. The
  * bytes stay as they are, with their line ends. Returns 1 at the end of the input. */
-int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
-    enum { CHUNK = 64 * 1024 };
-    *out_ptr = NULL;
+static int64_t aic_rt_io_read_into(int64_t file, char* bytes, int64_t* out_len) {
     *out_len = 0;
     AicFsFileSlot* slot = NULL;
     FILE* stream = stdin;
@@ -468,7 +468,7 @@ int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
         }
         stream = slot->file;
     } else {
-        int64_t mock_rc = aic_rt_mock_read_rest(out_ptr, out_len);
+        int64_t mock_rc = aic_rt_mock_read_into(bytes, AIC_RT_IO_CHUNK_BYTES, out_len);
         if (mock_rc != 1) {
             return mock_rc;
         }
@@ -476,15 +476,14 @@ int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
             return 1;
         }
     }
-    char* bytes = (char*)malloc(CHUNK + 1);
     size_t len = 0;
     aic_rt_file_lock(stream);
     if (slot != NULL) {
-        len = fread(bytes, 1, CHUNK, stream);
+        len = fread(bytes, 1, AIC_RT_IO_CHUNK_BYTES, stream);
     } else {
         /* A person or a pipe can stop after a line, so a line does not wait for more. */
         int ch = EOF;
-        while (len < CHUNK && (ch = aic_rt_file_next(stream)) != EOF) {
+        while (len < AIC_RT_IO_CHUNK_BYTES && (ch = aic_rt_file_next(stream)) != EOF) {
             bytes[len++] = (char)ch;
             if (ch == '\n') {
                 break;
@@ -500,13 +499,25 @@ int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
         (void)aic_rt_fs_file_leave(slot);
     }
     if (len == 0) {
-        free(bytes);
         return failed ? 3 : 1;
     }
-    bytes[len] = '\0';
-    *out_ptr = bytes;
     *out_len = (int64_t)len;
     return 0;
+}
+
+/* TCP writers still need an owned string. The caller can keep it across reads. */
+int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
+    char bytes[AIC_RT_IO_CHUNK_BYTES];
+    *out_ptr = NULL;
+    int64_t result = aic_rt_io_read_into(file, bytes, out_len);
+    if (result == 0) {
+        size_t len = (size_t)*out_len;
+        char* owned = (char*)malloc(len + 1);
+        memcpy(owned, bytes, len);
+        owned[len] = '\0';
+        *out_ptr = owned;
+    }
+    return result;
 }
 
 #ifndef _WIN32
@@ -654,6 +665,73 @@ static int64_t aic_rt_fs_file_send_open(int64_t handle) {
 int64_t aic_rt_fs_file_flush(int64_t handle) {
     int64_t refused = aic_rt_fs_file_refused(handle, "file_flush");
     return refused != 0 ? refused : aic_rt_fs_file_send_open(handle);
+}
+
+/* File writes and flushes use the same FsError mapping as map_fs_err_to_io_code. */
+static int64_t aic_rt_io_file_result(int64_t err) {
+    if (err == 0 || err == 1) {
+        return err;
+    }
+    return err == 4 ? 2 : 3;
+}
+
+/* A null pointer requests the final flush. Hold the lock through the check
+ * and clear of the stream's error flag so another writer cannot consume it. */
+static int64_t aic_rt_io_send_standard(int64_t output, const char* bytes, size_t len) {
+    if (aic_rt_mock_no_real_io()) {
+        return 0;
+    }
+    FILE* stream = output == -1 ? stdout : stderr;
+    aic_rt_file_lock(stream);
+    int failed = bytes == NULL ? fflush(stream) != 0 : fwrite(bytes, 1, len, stream) != len;
+    if (failed || ferror(stream)) {
+        failed = 1;
+        clearerr(stream);
+    }
+    aic_rt_file_unlock(stream);
+    return failed ? 3 : 0;
+}
+
+/* Unlike print_str, a stream write can report failure. The bytes are borrowed. */
+int64_t aic_rt_io_write_standard(int64_t output, const char* bytes, int64_t len) {
+    if (len < 0 || (len > 0 && bytes == NULL)) {
+        return 2;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    if (output == -1) {
+        aic_rt_mock_write_stdout(bytes, (size_t)len);
+    } else {
+        aic_rt_mock_write_stderr(bytes, (size_t)len);
+    }
+    return aic_rt_io_send_standard(output, bytes, (size_t)len);
+}
+
+/* Copy one chunk, so a task can still be cancelled between reads. Before any write the
+ * reader lock and the file slot are released. The scratch buffer never escapes the call.
+ * A count of zero is EOF and means the final flush succeeded. The TCP reader signals
+ * EOF explicitly with -2 so its writer gets the same checked flush. */
+int64_t aic_rt_io_copy_chunk(int64_t file, int64_t output, int64_t* out_count) {
+    char bytes[AIC_RT_IO_CHUNK_BYTES];
+    *out_count = 0;
+    int64_t len = 0;
+    int64_t result = file == -2 ? 1 : aic_rt_io_read_into(file, bytes, &len);
+    if (result == 1) {
+        if (output >= 0) {
+            return aic_rt_io_file_result(aic_rt_fs_file_flush(output));
+        }
+        return aic_rt_io_send_standard(output, NULL, 0);
+    }
+    if (result == 0) {
+        result = output >= 0
+            ? aic_rt_io_file_result(aic_rt_fs_file_write_str(output, bytes, len, len))
+            : aic_rt_io_write_standard(output, bytes, len);
+        if (result == 0) {
+            *out_count = len;
+        }
+    }
+    return result;
 }
 
 int64_t aic_rt_fs_file_close(int64_t handle) {
