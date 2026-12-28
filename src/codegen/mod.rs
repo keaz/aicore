@@ -4794,9 +4794,8 @@ struct Generator<'a> {
     exported_names: BTreeMap<String, ir::SymbolId>,
     /// The function behind each LLVM name, except for generic instances.
     fn_symbols: BTreeMap<String, ir::SymbolId>,
-    /// Declared name (`helper`, `Meter::read`) of every function and impl
-    /// method, by symbol.
-    fn_names_by_symbol: BTreeMap<ir::SymbolId, String>,
+    /// The checked declaration, including impl methods, in this program.
+    functions_by_symbol: BTreeMap<ir::SymbolId, &'a ir::Function>,
     /// The functions that check a clause when they start or end.
     functions_with_contract: BTreeSet<ir::SymbolId>,
     extern_decls: BTreeSet<String>,
@@ -4819,8 +4818,13 @@ struct Generator<'a> {
     recursive_json_types: BTreeMap<String, bool>,
     /// Whether any type of the program names a trait object.
     uses_dyn: bool,
-    generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,
-    generic_fn_instances_by_symbol: BTreeMap<ir::SymbolId, Vec<GenericFnInstance>>,
+    /// Calls without a symbol still need every candidate with this bare name.
+    generic_fn_instances: BTreeMap<String, BTreeMap<String, Rc<GenericFnInstance>>>,
+    /// A symbol identifies one declaration here. Its ordered, concrete type
+    /// arguments include those of the impl and the method after resolution.
+    specializations: BTreeMap<ir::SymbolId, BTreeMap<Vec<String>, Rc<GenericFnInstance>>>,
+    #[cfg(test)]
+    specialization_hits: usize,
     /// For each call that is lowered now, the innermost last: the type
     /// arguments that the checker chose, with the types of the current instance.
     call_type_args: Vec<Option<ir::CallTypeArgs>>,

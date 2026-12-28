@@ -85,7 +85,7 @@ impl<'a> Generator<'a> {
             fn_sigs_by_symbol: BTreeMap::new(),
             fn_llvm_names: BTreeMap::new(),
             fn_symbols: BTreeMap::new(),
-            fn_names_by_symbol: BTreeMap::new(),
+            functions_by_symbol: BTreeMap::new(),
             functions_with_contract: BTreeSet::new(),
             extern_decls: BTreeSet::new(),
             type_map,
@@ -103,7 +103,9 @@ impl<'a> Generator<'a> {
             recursive_json_types: BTreeMap::new(),
             uses_dyn: program.types.iter().any(|ty| ty.repr.contains("dyn ")),
             generic_fn_instances: BTreeMap::new(),
-            generic_fn_instances_by_symbol: BTreeMap::new(),
+            specializations: BTreeMap::new(),
+            #[cfg(test)]
+            specialization_hits: 0,
             call_type_args: Vec::new(),
             call_measures: Vec::new(),
             proved_calls: ProvedCalls::default(),
@@ -729,7 +731,6 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn collect_fn_sigs(&mut self) {
-        let mut function_items_by_symbol = BTreeMap::new();
         let mut function_items_by_name: BTreeMap<String, Vec<&ir::Function>> = BTreeMap::new();
         let mut name_counts: BTreeMap<String, usize> = BTreeMap::new();
         for item in &self.program.items {
@@ -737,7 +738,6 @@ impl<'a> Generator<'a> {
                 self.with_file_of(func.symbol, |gen| {
                     gen.collect_function_sig_item(
                         func,
-                        &mut function_items_by_symbol,
                         &mut function_items_by_name,
                         &mut name_counts,
                     );
@@ -747,7 +747,6 @@ impl<'a> Generator<'a> {
                     self.with_file_of(method.symbol, |gen| {
                         gen.collect_function_sig_item(
                             method,
-                            &mut function_items_by_symbol,
                             &mut function_items_by_name,
                             &mut name_counts,
                         );
@@ -769,7 +768,7 @@ impl<'a> Generator<'a> {
             .filter(|inst| inst.kind == ir::GenericInstantiationKind::Function)
         {
             let func = if let Some(symbol) = inst.symbol {
-                function_items_by_symbol.get(&symbol).copied()
+                self.functions_by_symbol.get(&symbol).copied()
             } else {
                 match function_items_by_name.get(&inst.name) {
                     Some(items) if items.len() == 1 => items.first().copied(),
@@ -793,14 +792,6 @@ impl<'a> Generator<'a> {
                 continue;
             };
             self.with_file_of(func.symbol, |gen| gen.collect_instance(func, inst));
-        }
-        for instances in self.generic_fn_instances.values_mut() {
-            instances.sort_by(|a, b| a.mangled.cmp(&b.mangled));
-            instances.dedup_by(|a, b| a.mangled == b.mangled);
-        }
-        for instances in self.generic_fn_instances_by_symbol.values_mut() {
-            instances.sort_by(|a, b| a.mangled.cmp(&b.mangled));
-            instances.dedup_by(|a, b| a.mangled == b.mangled);
         }
 
         self.fn_sigs.insert(
@@ -938,23 +929,17 @@ impl<'a> Generator<'a> {
             ret,
             bindings,
         };
-        self.generic_fn_instances
-            .entry(func.name.clone())
-            .or_default()
-            .push(instance.clone());
-        if let Some(symbol) = inst.symbol {
-            self.generic_fn_instances_by_symbol
-                .entry(symbol)
-                .or_default()
-                .push(instance);
-        }
+        self.register_generic_instance(
+            &func.name,
+            instance,
+            inst.symbol.map(|_| inst.type_args.as_slice()),
+        );
     }
 
-    pub(super) fn collect_function_sig_item<'b>(
+    fn collect_function_sig_item(
         &mut self,
-        func: &'b ir::Function,
-        function_items_by_symbol: &mut BTreeMap<ir::SymbolId, &'b ir::Function>,
-        function_items_by_name: &mut BTreeMap<String, Vec<&'b ir::Function>>,
+        func: &'a ir::Function,
+        function_items_by_name: &mut BTreeMap<String, Vec<&'a ir::Function>>,
         name_counts: &mut BTreeMap<String, usize>,
     ) {
         let _module_guard = self.type_module_guard_for_symbol(func.symbol);
@@ -963,7 +948,7 @@ impl<'a> Generator<'a> {
         {
             return;
         }
-        function_items_by_symbol.insert(func.symbol, func);
+        self.functions_by_symbol.insert(func.symbol, func);
         function_items_by_name
             .entry(func.name.clone())
             .or_default()
@@ -984,8 +969,6 @@ impl<'a> Generator<'a> {
         *count += 1;
         self.fn_symbols.insert(llvm_name.clone(), func.symbol);
         self.fn_llvm_names.insert(func.symbol, llvm_name);
-        self.fn_names_by_symbol
-            .insert(func.symbol, func.name.clone());
         // No program checks what `std` says about its C code, so this has no code.
         let has_contract = func.requires.is_some() || func.ensures.is_some();
         if has_contract && !func.is_intrinsic {
@@ -6535,8 +6518,8 @@ impl<'a> Generator<'a> {
             }
             None => symbol,
         };
-        let name = self.fn_names_by_symbol.get(&method)?;
-        Some((name.clone(), method))
+        let func = self.functions_by_symbol.get(&method)?;
+        Some((func.name.clone(), method))
     }
 
     /// The function of an `impl` that runs for `T::zero()`, where `symbol` is the item
@@ -6555,7 +6538,7 @@ impl<'a> Generator<'a> {
             .map(|ty| crate::typecheck::impl_type_key(ty))
             .collect();
         let (method, types) = Self::with_types_of_method(impls.find_with_types(&types)?, of_call)?;
-        let name = self.fn_names_by_symbol.get(&method)?.clone();
+        let name = self.functions_by_symbol.get(&method)?.name.clone();
         let type_args = (!types.is_empty()).then(|| ir::CallTypeArgs::of(method, types));
         Some((name, method, type_args))
     }
@@ -8102,16 +8085,21 @@ impl<'a> Generator<'a> {
         if !self.mentions_dyn(expected) {
             return found;
         }
-        let program = self.program;
-        let functions = program.items.iter().flat_map(|item| match item {
-            ir::Item::Function(func) => std::slice::from_ref(func),
-            ir::Item::Impl(def) => def.methods.as_slice(),
-            _ => &[],
-        });
-        let Some(func) = functions
-            .filter(|func| func.name == name && !func.generics.is_empty())
-            .find(|func| symbol.is_none_or(|symbol| func.symbol == symbol))
-        else {
+        let candidate = |func: &&ir::Function| func.name == name && !func.generics.is_empty();
+        let func = match symbol {
+            Some(id) => self.functions_by_symbol.get(&id).copied().filter(candidate),
+            None => self
+                .program
+                .items
+                .iter()
+                .flat_map(|item| match item {
+                    ir::Item::Function(func) => std::slice::from_ref(func),
+                    ir::Item::Impl(def) => def.methods.as_slice(),
+                    _ => &[],
+                })
+                .find(candidate),
+        };
+        let Some(func) = func else {
             return found;
         };
         let _module_guard = self.type_module_guard_for_symbol(func.symbol);
@@ -8143,36 +8131,33 @@ impl<'a> Generator<'a> {
         expected_ret: Option<&LType>,
         span: crate::span::Span,
     ) -> Option<GenericFnInstance> {
-        let mut matches: Vec<(ir::Function, GenericFnInstance)> = Vec::new();
-        for item in &self.program.items {
-            match item {
-                ir::Item::Function(func) if symbol.is_none_or(|symbol| func.symbol == symbol) => {
-                    self.collect_on_demand_instance_candidate(
-                        func,
-                        name,
-                        values,
-                        expected_ret,
-                        span,
-                        &mut matches,
-                    );
-                }
-                ir::Item::Impl(impl_def) => {
-                    for method in impl_def
-                        .methods
-                        .iter()
-                        .filter(|method| symbol.is_none_or(|symbol| method.symbol == symbol))
-                    {
-                        self.collect_on_demand_instance_candidate(
-                            method,
-                            name,
-                            values,
-                            expected_ret,
-                            span,
-                            &mut matches,
-                        );
-                    }
-                }
-                _ => {}
+        let mut matches = Vec::new();
+        if let Some(symbol) = symbol {
+            let func = *self.functions_by_symbol.get(&symbol)?;
+            self.collect_on_demand_instance_candidate(
+                func,
+                name,
+                values,
+                expected_ret,
+                span,
+                &mut matches,
+            );
+        } else {
+            // With no resolution, a single existing instance does not prove
+            // that there is only one possible definition.
+            for func in self.program.items.iter().flat_map(|item| match item {
+                ir::Item::Function(func) => std::slice::from_ref(func),
+                ir::Item::Impl(def) => def.methods.as_slice(),
+                _ => &[],
+            }) {
+                self.collect_on_demand_instance_candidate(
+                    func,
+                    name,
+                    values,
+                    expected_ret,
+                    span,
+                    &mut matches,
+                );
             }
         }
 
@@ -8190,7 +8175,7 @@ impl<'a> Generator<'a> {
         }
 
         let (func, instance) = matches.remove(0);
-        self.add_generic_instance(&func, instance, span)
+        self.add_generic_instance(func, instance, span)
     }
 
     /// The instance of a function with the type arguments that the checker
@@ -8200,21 +8185,25 @@ impl<'a> Generator<'a> {
         chosen: &ir::CallTypeArgs,
         span: crate::span::Span,
     ) -> Option<GenericFnInstance> {
-        let program = self.program;
-        let mut functions = program.items.iter().flat_map(|item| match item {
-            ir::Item::Function(func) => std::slice::from_ref(func),
-            ir::Item::Impl(def) => def.methods.as_slice(),
-            _ => &[],
-        });
-        let func = functions.find(|func| func.symbol == chosen.callee)?;
-        let mangled = self.generic_fn_instance_name(func, &chosen.types);
-        let known = self.generic_fn_instances.get(&func.name);
-        if let Some(instance) = known
-            .into_iter()
-            .flatten()
-            .find(|instance| instance.mangled == mangled)
+        let func = *self.functions_by_symbol.get(&chosen.callee)?;
+        if let Some(instance) = self
+            .specializations
+            .get(&chosen.callee)
+            .and_then(|known| known.get(Self::specialization_types(&chosen.types).as_ref()))
         {
-            return Some(instance.clone());
+            #[cfg(test)]
+            {
+                self.specialization_hits += 1;
+            }
+            return Some((**instance).clone());
+        }
+        // Older IR can record a unique, symbol-less instantiation. Match
+        // its exact mangled name without inferring a target from the count.
+        if let Some(known) = self.generic_fn_instances.get(&func.name) {
+            let mangled = self.generic_fn_instance_name(func, &chosen.types);
+            if let Some(instance) = known.get(&mangled) {
+                return Some((**instance).clone());
+            }
         }
         let generics = func.generics.iter().map(|generic| generic.name.clone());
         let bindings = generics.zip(chosen.types.iter().cloned()).collect();
@@ -8255,21 +8244,27 @@ impl<'a> Generator<'a> {
             );
             return None;
         }
-        let inserted = self.register_generic_instance(name, &instance);
+        let types: Option<Vec<_>> = func
+            .generics
+            .iter()
+            .map(|param| instance.bindings.get(&param.name).cloned())
+            .collect();
+        // Recursive calls must find the instance before we generate its body.
+        let inserted = self.register_generic_instance(name, instance.clone(), types.as_deref());
         if inserted {
             self.defer_monomorphized_function(func, &instance);
         }
         Some(instance)
     }
 
-    pub(super) fn collect_on_demand_instance_candidate(
+    fn collect_on_demand_instance_candidate(
         &mut self,
-        func: &ir::Function,
+        func: &'a ir::Function,
         name: &str,
         values: &[Value],
         expected_ret: Option<&LType>,
         span: crate::span::Span,
-        out: &mut Vec<(ir::Function, GenericFnInstance)>,
+        out: &mut Vec<(&'a ir::Function, GenericFnInstance)>,
     ) {
         if func.name != name || func.generics.is_empty() || func.params.len() != values.len() {
             return;
@@ -8347,7 +8342,7 @@ impl<'a> Generator<'a> {
         }) {
             return;
         }
-        out.push((func.clone(), instance));
+        out.push((func, instance));
     }
 
     /// `func` with one type for each of its type parameters. The caller holds
@@ -8394,23 +8389,38 @@ impl<'a> Generator<'a> {
         crate::mangle::instantiation("fn", &func.name, disambiguator, type_args)
     }
 
-    pub(super) fn register_generic_instance(
+    /// Use the same equivalence as mangle::component without allocating a
+    /// mangled string or a fresh vector for ordinary resolved calls.
+    fn specialization_types(types: &[String]) -> std::borrow::Cow<'_, [String]> {
+        if types.iter().any(|ty| ty.contains(' ')) {
+            std::borrow::Cow::Owned(types.iter().map(|ty| ty.replace(' ', "")).collect())
+        } else {
+            std::borrow::Cow::Borrowed(types)
+        }
+    }
+
+    fn register_generic_instance(
         &mut self,
         name: &str,
-        instance: &GenericFnInstance,
+        instance: GenericFnInstance,
+        types: Option<&[String]>,
     ) -> bool {
-        let entry = self
+        let symbol = instance.symbol;
+        let named = self
             .generic_fn_instances
             .entry(name.to_string())
             .or_default();
-        if entry
-            .iter()
-            .any(|existing| existing.mangled == instance.mangled)
-        {
-            return false;
+        let entry = named.entry(instance.mangled.clone());
+        let new = matches!(entry, std::collections::btree_map::Entry::Vacant(_));
+        let known = entry.or_insert_with(|| Rc::new(instance));
+        if let Some(types) = types {
+            self.specializations
+                .entry(symbol)
+                .or_default()
+                .entry(Self::specialization_types(types).into_owned())
+                .or_insert_with(|| Rc::clone(known));
         }
-        entry.push(instance.clone());
-        true
+        new
     }
 
     pub(super) fn defer_monomorphized_function(
@@ -9159,9 +9169,9 @@ impl<'a> Generator<'a> {
         symbol: Option<ir::SymbolId>,
     ) -> Option<ir::SymbolId> {
         symbol.filter(|symbol| {
-            self.fn_names_by_symbol
+            self.functions_by_symbol
                 .get(symbol)
-                .is_some_and(|declared| declared == name)
+                .is_some_and(|func| func.name == name)
         })
     }
 
@@ -9339,7 +9349,7 @@ impl<'a> Generator<'a> {
 
         if let Some(instances) = self.generic_fn_instances.get(name) {
             let matches = instances
-                .iter()
+                .values()
                 .filter(|instance| symbol.is_none_or(|symbol| instance.symbol == symbol))
                 .filter(|instance| instance.params == arg_types)
                 .collect::<Vec<_>>();
@@ -9453,4 +9463,84 @@ fn reads_destructured(stmt: &ir::Stmt) -> bool {
 fn name_in_c(func: &ir::Function) -> Option<String> {
     let name = crate::contracts::foreign::behind_checks(&func.name).map_or(&*func.name, |it| it.1);
     func.is_extern.then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod specialization_tests {
+    use super::*;
+
+    #[test]
+    fn resolved_instances_use_the_index_regardless_of_definition_order() {
+        crate::driver::run_on_compiler_stack("index", || {
+            let folder = tempfile::tempdir().unwrap();
+            let input = folder.path().join("main.aic");
+            let identity = "fn identity[T](x: T) -> T { x }\n";
+            let filler = (0..256)
+                .map(|i| format!("fn f{i}() -> Int {{ {i} }}\n"))
+                .collect::<String>();
+            let calls = "n = identity(n);\n".repeat(128);
+            let main = format!("fn main() -> Int {{ let mut n = 42;\n{calls}n }}\n");
+            for source in [
+                format!("{identity}{filler}{main}"),
+                format!("{filler}{identity}{main}"),
+            ] {
+                std::fs::write(&input, source).unwrap();
+                let front = crate::driver::run_frontend(&input).unwrap();
+                assert!(
+                    !crate::driver::has_errors(&front.diagnostics),
+                    "{:?}",
+                    front.diagnostics
+                );
+                let program = front.lowered();
+                let mut generator = Generator::new(
+                    &program,
+                    Some(&front.resolution),
+                    &front.file,
+                    CodegenOptions::default(),
+                );
+                generator.generate();
+                assert!(
+                    generator.diagnostics.is_empty(),
+                    "{:?}",
+                    generator.diagnostics
+                );
+                assert_eq!(generator.specialization_hits, 128);
+                let func = generator
+                    .functions_by_symbol
+                    .values()
+                    .find(|func| func.name == "identity")
+                    .unwrap();
+                let indexed = &generator.specializations[&func.symbol];
+                assert_eq!(indexed.len(), 1);
+                assert!(Rc::ptr_eq(
+                    &indexed[&vec!["Int".to_string()]],
+                    generator.generic_fn_instances["identity"]
+                        .values()
+                        .next()
+                        .unwrap()
+                ));
+            }
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn specialization_keys_keep_argument_order_and_the_manglers_space_rule() {
+        let compact = vec!["Vec[Result[Int,String]]".to_string(), "Bool".to_string()];
+        let formatted = vec!["Vec[Result[Int, String]]".to_string(), "Bool".to_string()];
+        assert!(matches!(
+            Generator::specialization_types(&compact),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            Generator::specialization_types(&formatted),
+            Generator::specialization_types(&compact)
+        );
+        let mut reversed = compact.clone();
+        reversed.reverse();
+        assert_ne!(
+            Generator::specialization_types(&reversed),
+            Generator::specialization_types(&compact)
+        );
+    }
 }

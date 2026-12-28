@@ -20,7 +20,8 @@ In `src/codegen/`:
 - Struct: LLVM aggregate in field order
 - Enum: `{ i32 tag, payload-slots... }`
 - Built-in enum templates: `Option[T]`, `Result[T, E]`
-- Generic monomorphization emitted from frontend instantiation metadata with stable symbols
+- The generator indexes declarations and impl methods by the resolved symbol in the current typed program. It looks up an instance by that symbol and the concrete type arguments in declaration order. Spaces follow the same rule as in `mangle::component`. The index stays local to that program and its code generation options.
+- Resolved hits use the instance directly. The name index shares its immutable instance records and keeps the mangled names in sorted order for emission. A call without a symbol still checks the possible definitions. Register an on-demand instance before generating its body so recursive calls find it.
 
 ### Runtime ABI and debug mapping
 
