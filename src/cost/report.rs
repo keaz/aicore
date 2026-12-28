@@ -22,7 +22,7 @@ use super::llvm::Place;
 use super::model::{Costs, Operation, Unknown};
 use super::places::{FilePlaces, Places};
 use super::summary::{Fact, Summaries, Witness};
-use super::{analyze_with_sources, Profile, Settings};
+use super::{analyze_lowered, Profile, Settings};
 use crate::codegen::{ArtifactKind, LinkOptions};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::driver::FrontendOutput;
@@ -405,7 +405,6 @@ pub fn program_costs(
     link: &LinkOptions,
     request: &Request,
 ) -> Result<ProgramCosts, Vec<Diagnostic>> {
-    let (shares, modes) = front.all_shares_and_modes();
     let settings = Settings {
         artifact: match request.profile {
             Profile::Program => ArtifactKind::Exe,
@@ -416,10 +415,21 @@ pub fn program_costs(
     };
     let sources = request.sources;
     let known = front.known_costs.take();
-    let summaries = match known.and_then(|known| known.of_build(&settings, sources)) {
-        Some(summaries) => summaries,
-        None => analyze_with_sources(front, &settings, sources)?,
-    };
+    let (shares, modes, summaries) =
+        match known.and_then(|known| known.of_build(&settings, sources)) {
+            Some(summaries) => {
+                let (shares, modes) = front.all_shares_and_modes();
+                (shares, modes, summaries)
+            }
+            None => {
+                let (shares, modes, lowered) = front.lowered_for_report(settings.artifact, link);
+                (
+                    shares,
+                    modes,
+                    analyze_lowered(front, &settings, sources, lowered)?,
+                )
+            }
+        };
     Ok(telemetry::timed("cost", "report", || {
         costs_of_functions(front, request, &summaries, shares, &modes)
     }))

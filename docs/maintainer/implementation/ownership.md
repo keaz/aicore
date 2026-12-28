@@ -70,6 +70,37 @@ User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules 
 
 Verification: the tests from `a_parameter_is_borrowed_unless_the_body_keeps_it` on in `tests/ownership_tests.rs` (one for each rule), `check_report_shares_*` in `tests/e7_cli_tests.rs`, and `examples/core/ownership_shares.aic`, whose report `make examples-check` compares with `examples/core/ownership_shares.report.txt`.
 
+### Indexes for one report (COST-T17)
+
+A report needs the ownership modes of every function, even those that the
+program cannot call. Code generation also needs a plan for the functions
+that can run. An exported function must own all its parameters. A body
+included only for inspection may still borrow. Keep the two solves separate
+as required by [ADR 0004](../../adr/0004-cost-model.md).
+
+`FrontendOutput::with_report_inputs` lends one checked program and its
+checker output to `ownership::ReportInputs`. The two analyses share the
+symbol tables, call graph and its components, plain expression types and the
+set of generic parameters that can hide an observable release. They have
+separate parameter modes, reachability, captured calls, move decisions and
+work lists. The all-function modes and shares belong to the checked program.
+The plan for generated code belongs to its particular exports and requested
+bodies. The temporary indexes go away before lowering. A new check builds
+fresh indexes, even when the names and numeric symbol IDs match.
+
+A function used as a value can have no direct call. Follow the exact symbol
+when the checker resolved that expression to the matching declaration.
+Otherwise follow every function with that name. The existing roots for
+`main`, externally callable functions, trait implementations, drop methods
+and requested bodies still apply. A previously computed cost summary has to
+pass the existing artifact, source, target and link checks before reuse.
+
+Run `cargo test --locked --lib -- ownership::data::tests` for the root, edit,
+overload and missing-symbol cases. Compare the two profiles of
+`aic check examples/core/closure_fn_values.aic --report-ownership=full --profile program --json`
+by repeating the command with `--profile library`. Compare each profile
+with its own previous output. Their sets of callable functions can differ.
+
 ## Cost Model (COST-T1, COST-T2, COST-T3, COST-T4)
 
 The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](../../adr/0004-cost-model.md). `aicore::cost::analyze` (`src/cost.rs`) gives the answers for each function, together with everything that it calls. The front end asks for them only when the program has a promise such as `#[no_alloc]`, and `aic check --report-ownership` shows them.
