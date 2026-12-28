@@ -1,0 +1,188 @@
+import std.box;
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// What does a node of a tree cost? Each program makes trees of one shape and depth.
+// Argument: `bare_10`, `bare_14`, `bare_16`, `bare_18`, `bare_20`, `number_16`, `numbers_16`,
+// `text_16`, `list_16`, `shared_16`, `alive_16` or `thread_16`. The number is the depth: a full
+// tree has `2 ^ (depth + 1) - 1` nodes, and all but the first are in a box. A `list` has as many
+// nodes in a row. `shared` is one tree with two owners of each part, `alive` has eight
+// trees at the same time, and `thread` ends a tree on another thread.
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], Box[Tree]),
+}
+
+enum Numbered {
+    NoNumber,
+    Number(Box[Numbered], Int, Box[Numbered]),
+}
+
+enum Wide {
+    NoNumbers,
+    Numbers(Box[Wide], Int, Int, Int, Box[Wide]),
+}
+
+enum Named {
+    NoName,
+    Name(Box[Named], String, Box[Named]),
+}
+
+enum Row {
+    End,
+    Cell(Int, Box[Row]),
+}
+
+fn build(depth: Int) -> Tree {
+    if depth == 0 {
+        Leaf()
+    } else {
+        Node(new_box(build(depth - 1)), new_box(build(depth - 1)))
+    }
+}
+
+fn count(tree: Tree) -> Int {
+    match tree {
+        Leaf => 1,
+        Node(left, right) => count(*left) + count(*right) + 1,
+    }
+}
+
+fn build_shared(depth: Int) -> Tree {
+    if depth == 0 {
+        Leaf()
+    } else {
+        let part = new_box(build_shared(depth - 1));
+        Node(part, part)
+    }
+}
+
+fn build_numbered(depth: Int) -> Numbered {
+    if depth == 0 {
+        NoNumber()
+    } else {
+        Number(new_box(build_numbered(depth - 1)), depth, new_box(build_numbered(depth - 1)))
+    }
+}
+
+fn count_numbered(tree: Numbered) -> Int {
+    match tree {
+        NoNumber => 1,
+        Number(left, value, right) => count_numbered(*left)
+            + count_numbered(*right)
+            + value
+            - value
+            + 1,
+    }
+}
+
+fn build_wide(depth: Int) -> Wide {
+    if depth == 0 {
+        NoNumbers()
+    } else {
+        let left = new_box(build_wide(depth - 1));
+        Numbers(left, depth, depth, 1, new_box(build_wide(depth - 1)))
+    }
+}
+
+fn count_wide(tree: Wide) -> Int {
+    match tree {
+        NoNumbers => 1,
+        Numbers(left, a, b, c, right) => count_wide(*left) + count_wide(*right) + a - b + c,
+    }
+}
+
+fn build_named(depth: Int) -> Named {
+    if depth == 0 {
+        NoName()
+    } else {
+        Name(new_box(build_named(depth - 1)), "node", new_box(build_named(depth - 1)))
+    }
+}
+
+fn count_named(tree: Named) -> Int {
+    match tree {
+        NoName => 1,
+        Name(left, name, right) => count_named(*left) + count_named(*right) + name.len() - 3,
+    }
+}
+
+fn build_row(len: Int) -> Row {
+    let mut out: Row = End();
+    for i in 1..len {
+        out = Cell(i, new_box(out));
+    };
+    out
+}
+
+fn count_row(row: Row) -> Int {
+    let mut rest = row;
+    let mut count = 1;
+    while true {
+        match rest {
+            End => break,
+            Cell(_, next) => {
+                count += 1;
+                rest = *next;
+            },
+        };
+    };
+    count
+}
+
+fn run(shape: String, depth: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    if shape == "bare" {
+        count(build(depth))
+    } else if shape == "number" {
+        count_numbered(build_numbered(depth))
+    } else if shape == "numbers" {
+        count_wide(build_wide(depth))
+    } else if shape == "text" {
+        count_named(build_named(depth))
+    } else if shape == "list" {
+        let mut len = 2;
+        for _ in 0..depth {
+            len *= 2;
+        };
+        count_row(build_row(len - 1))
+    } else if shape == "shared" {
+        count(build_shared(depth))
+    } else if shape == "alive" {
+        let mut all: Vec[Tree] = [];
+        for _ in 0..8 {
+            all = all.push(build(depth));
+        };
+        let mut nodes = 0;
+        for tree in all {
+            nodes += count(tree);
+        };
+        nodes
+    } else {
+        let tree = build(depth);
+        let Ok(task) = try_spawn(|| -> Int {
+            count(tree)
+        }) else {
+            return 0;
+        };
+        concurrent.join(task).unwrap_or(0)
+    }
+}
+
+fn main() -> Int effects { concurrency, env, io } capabilities { concurrency, env, io } {
+    let argument = env.arg_at(1).unwrap_or("");
+    let parts = argument.split("_");
+    if parts.len() != 2 {
+        return 1;
+    };
+    let depth = parts[1].parse_int().unwrap_or(0);
+    let mut total = 0;
+    for _ in 0..8 {
+        total += run(parts[0], depth);
+    };
+    print_int(total);
+    0
+}

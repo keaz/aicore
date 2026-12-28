@@ -10,8 +10,11 @@
 //! parts when they agree, and an integer of the size of the largest one when they do not. A
 //! payload has the same layout in the area as alone, so its address works too.
 //!
-//! An enum of a box, a closure or a trait object, and of a variant without a payload, has
-//! no number: the address in the payload is never zero.
+//! An enum of a variant without a payload, and of one whose payload is or has a box, a
+//! closure or a trait object, has no number: the address in the payload is never zero. The
+//! memory of the variant without a payload is all zero. That matters when a pattern moved
+//! the address out of the payload: such a value looks like the other variant, but it still
+//! owns the rest of its payload, see [`has_address_in_part`].
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -50,7 +53,7 @@ pub(super) struct Variants {
     /// The type of the drop flag.
     pub(super) drop_flag: Option<&'static str>,
     /// Where the first payload that is a value has an address that is never zero.
-    pub(super) address: Option<usize>,
+    pub(super) address: Option<Vec<usize>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -70,7 +73,7 @@ enum Number {
     /// It has the variant `some` when the address of type `ty` at `path` is not zero, and
     /// the variant `none` otherwise.
     Address {
-        path: [usize; 2],
+        path: Vec<usize>,
         ty: String,
         some: usize,
         none: usize,
@@ -153,7 +156,8 @@ impl EnumLayout {
     }
 
     fn without_number(variants: &Variants) -> Option<Self> {
-        let address = variants.address.filter(|_| variants.drop_flag.is_none())?;
+        let address = variants.address.as_ref();
+        let address = address.filter(|_| variants.drop_flag.is_none())?;
         let (some, none, ty) = match &variants.payloads[..] {
             [Payload::None, Payload::Value(ty)] => (1, 0, ty),
             [Payload::Value(ty), Payload::None] => (0, 1, ty),
@@ -161,10 +165,14 @@ impl EnumLayout {
         };
         let mut places = vec![Place::Nowhere; 2];
         places[some] = Place::Field(0);
+        let mut address_ty = ty.to_string();
+        for index in address {
+            address_ty = part_type(&address_ty, *index)?;
+        }
         Some(Self {
             number: Number::Address {
-                path: [0, address],
-                ty: part_type(ty, address)?,
+                path: [&[0], &address[..]].concat(),
+                ty: address_ty,
                 some,
                 none,
             },
@@ -331,8 +339,12 @@ pub(super) fn debug_layout(ty: &str, int128_align: u64) -> DebugLayout {
     let tag = match &layout.number {
         Number::Field(_) => physical[0],
         Number::Address { path, ty, .. } => {
-            let (_, _, offsets) = measure(&fields[path[0]], int128_align).expect("address field");
-            (offsets[path[1]], size_of(ty))
+            let (mut start, mut part) = (physical[path[0]].0, fields[path[0]].clone());
+            for index in &path[1..] {
+                start += measure(&part, int128_align).expect("address field").2[*index];
+                part = fields_of(&part).expect("a part").swap_remove(*index);
+            }
+            (start, size_of(ty))
         }
     };
     let mut places = Vec::with_capacity(layout.places.len() + 1);
@@ -355,6 +367,14 @@ pub(super) fn variant_without_address(ty: &str) -> Option<usize> {
         Number::Field(_) => None,
         Number::Address { none, .. } => Some(none),
     }
+}
+
+/// Whether the address that shows the variant is in a part of the payload, and not in the
+/// payload itself. Then the address can move out alone.
+pub(super) fn has_address_in_part(ty: &str) -> bool {
+    enum_with_name(ty).is_some_and(
+        |layout| matches!(&layout.number, Number::Address { path, .. } if path.len() > 2),
+    )
 }
 
 /// The numbers and addresses in a value. `None` when their places differ between targets
@@ -741,11 +761,21 @@ impl Steps<'_> {
                 };
                 self.add(format!("insertvalue {ty} {value}, {field} {number}, 0"))
             }
-            // The payload comes after the number, and the other variant has none.
+            // The payload comes after the number, and the other variant is all zero.
             Number::Address {
-                path, ty: address, ..
+                path,
+                ty: address,
+                none,
+                ..
             } => {
                 assert!(!value.starts_with('%'), "a new enum starts with its number");
+                // Without its payload, a value with an address in a part of it is all zero.
+                assert!(
+                    path.len() == 2 || !number.starts_with('%') || value == "zeroinitializer",
+                    "the number of an enum with an address in a part of its payload is a constant"
+                );
+                let is_none = number.parse() == Ok(*none);
+                let value = if is_none { "zeroinitializer" } else { value };
                 self.add(format!(
                     "insertvalue {ty} {value}, {address} {}{}",
                     zero(address),
@@ -900,7 +930,7 @@ mod tests {
     }
 
     /// The name of an enum. A payload of `-` is none.
-    fn enum_of(payloads: &[&str], drop_flag: bool, address: Option<usize>) -> String {
+    fn enum_of(payloads: &[&str], drop_flag: bool, address: Option<&[usize]>) -> String {
         let payload = |ty: &&str| match *ty {
             "-" => Payload::None,
             "()" => Payload::Unit,
@@ -909,7 +939,7 @@ mod tests {
         name_for(&Variants {
             payloads: payloads.iter().map(payload).collect(),
             drop_flag: drop_flag.then_some("i64"),
-            address,
+            address: address.map(<[usize]>::to_vec),
         })
     }
 
@@ -975,21 +1005,56 @@ mod tests {
     fn an_address_takes_the_place_of_the_number() {
         begin(EnumStorage::Pointers64);
         for (payloads, none) in [(["-", BOX], 0), ([BOX, "-"], 1)] {
-            let name = enum_of(&payloads, false, Some(0));
+            let name = enum_of(&payloads, false, Some(&[0]));
             assert_eq!(memory_of(&name), "{ { i64 } }");
             assert_eq!(size_and_align(&name, 16), (8, 8));
             assert_eq!(variant_without_address(&name), Some(none));
         }
         // The flag, a second payload or a third variant need the number.
-        let flag = enum_of(&["-", BOX], true, Some(0));
-        let two = enum_of(&[BOX, BOX], false, Some(0));
-        let three = enum_of(&["-", BOX, "-"], false, Some(0));
+        let flag = enum_of(&["-", BOX], true, Some(&[0]));
+        let two = enum_of(&[BOX, BOX], false, Some(&[0]));
+        let three = enum_of(&["-", BOX, "-"], false, Some(&[0]));
         for name in [flag, two, three] {
             assert_eq!(variant_without_address(&name), None);
         }
+        // The address can be in a part of the payload.
+        for (payload, path, text, size) in [
+            (
+                "{ { i64 }, { i64 } }",
+                &[0, 0][..],
+                "{ { { i64 }, { i64 } } }",
+                16,
+            ),
+            (
+                "{ i64, i8, { i64 } }",
+                &[2, 0],
+                "{ { i64, i8, { i64 } } }",
+                24,
+            ),
+            (
+                "{ i8, { i32, i8* } }",
+                &[1, 1],
+                "{ { i8, { i32, i8* } } }",
+                24,
+            ),
+        ] {
+            let name = enum_of(&["-", payload], false, Some(path));
+            assert_eq!(memory_of(&name), text);
+            assert_eq!(size_and_align(&name, 16), (size, 8));
+            assert_eq!(
+                debug_layout(&name, 16).places[0],
+                (size - 8 * u64::from(path == [0, 0]) - 8, 8)
+            );
+            assert!(has_address_in_part(&name));
+        }
+        assert!(!has_address_in_part(&enum_of(
+            &["-", BOX],
+            false,
+            Some(&[0])
+        )));
         // Two types with the same fields.
         let number = enum_of(&["-", BOX], false, None);
-        assert_ne!(number, enum_of(&["-", BOX], false, Some(0)));
+        assert_ne!(number, enum_of(&["-", BOX], false, Some(&[0])));
     }
 
     #[test]
@@ -1048,7 +1113,7 @@ mod tests {
             "  %0 = trunc i32 %n to i8\n  %r = insertvalue E undef, i8 %0, 0"
         );
         begin(EnumStorage::Pointers64);
-        let name = enum_of(&["-", BOX], false, Some(0));
+        let name = enum_of(&["-", BOX], false, Some(&[0]));
         assert_eq!(
             translated("  %r = extractvalue E %v, 0, !dbg !3", &name),
             "  %0 = extractvalue E %v, 0, 0, !dbg !3\n  \
@@ -1058,6 +1123,16 @@ mod tests {
         assert_eq!(
             translated("  %r = insertvalue E undef, i32 1, 0", &name),
             "  %r = insertvalue E undef, i64 0, 0, 0"
+        );
+        // Without a payload, the other parts are zero too.
+        let name = enum_of(&["-", "{ i64, { i64 } }"], false, Some(&[1, 0]));
+        assert_eq!(
+            translated("  %r = insertvalue E undef, i32 0, 0", &name),
+            "  %r = insertvalue E zeroinitializer, i64 0, 0, 1, 0"
+        );
+        assert_eq!(
+            translated("  %r = insertvalue E undef, i32 1, 0", &name),
+            "  %r = insertvalue E undef, i64 0, 0, 1, 0"
         );
     }
 

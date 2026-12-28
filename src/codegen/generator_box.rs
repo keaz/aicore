@@ -264,15 +264,22 @@ impl<'a> Generator<'a> {
         if enum_layout::variant_without_address(&llvm_type(ty)).is_none() {
             return;
         }
-        let Some(index) = address_in(payload_ty) else {
+        let Some(path) = address_in(payload_ty) else {
             return;
         };
         let mut address = self.new_temp();
+        let indices: Vec<_> = path.iter().map(usize::to_string).collect();
         fctx.lines.push(format!(
-            "  {address} = extractvalue {} {payload}, {index}",
-            llvm_type(payload_ty)
+            "  {address} = extractvalue {} {payload}, {}",
+            llvm_type(payload_ty),
+            indices.join(", ")
         ));
-        if is_box_type(payload_ty) {
+        let owner = path[..path.len() - 1].iter();
+        let owner = owner.fold(payload_ty, |ty, index| match ty {
+            LType::Struct(layout) => &layout.fields[*index].ty,
+            _ => unreachable!("only a struct has parts with an address"),
+        });
+        if is_box_type(owner) {
             let cell = std::mem::replace(&mut address, self.new_temp());
             fctx.lines
                 .push(format!("  {address} = inttoptr i64 {cell} to i8*"));

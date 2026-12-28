@@ -26,6 +26,7 @@ The candidates, the largest gain in usual programs first. "Now" is the compiler 
 | 14 | [A later end of large values](#14-the-end-of-large-values) | 1,000,000 values | up to 38 ms | – | M | **no** |
 | 15 | [Room for a list before a loop](#15-room-for-a-list-before-a-loop) | lists of 5 to 2,000 numbers | – | 25 to 67 % fewer cycles | M | advice in the report: **yes, done** ([#596]); by the compiler itself: **no** |
 | 16 | [Short texts inside of the value](#16-short-texts-inside-of-the-value) | `f"{prefix}{n}"`, 7 to 23 bytes | 67 to 70 cycles | about 49 to 52 at best | L | **no**: [candidate 7](#7-numbers-in-an-f-string) brings the same |
+| 17 | [Smaller nodes of a tree](#17-smaller-nodes-of-a-tree) | tree of 2,097,151 nodes | 100.8 MB | 67.3 MB | S | no number in the enum: **yes, done** ([#708]); a header of 8 bytes: **no** |
 
 "Size" is the work in the compiler, as in the execution plan. No candidate costs a program anything that does not use it, except where the text says so.
 
@@ -279,6 +280,65 @@ Before maps with any key type (#483), a map kept texts of up to 23 bytes in its 
 
 **No.** A form inside of the value could save one block for each new text of up to 23 bytes. That is about 20 cycles of 70, and [candidate 7](#7-numbers-in-an-f-string) saves the same for every length. Each read of a text would have to ask which form it has. A view of the bytes could not stay when a list or a map moves its values, and a C function gets a pointer to them. That is a new ABI for one block. Ask again when a real program still spends its time on blocks of short texts.
 
+### 17. Smaller nodes of a tree
+
+**Question.** `trees` needs half of the time of the same program in Rust, but twice the memory. Where does it go? ([#708]) [`trees.aic`](../../benchmarks/memory/candidates/trees.aic) makes trees of different depths, payloads, owners and lifetimes. The raw results have the names `trees before`, `trees before, system`, `trees address` and `trees address, steps of 8`.
+
+**Where the bytes of a node were.** For `enum Tree { Leaf, Node(Box[Tree], Box[Tree]) }`:
+
+| Part | Before | Now |
+|---|---|---|
+| two addresses | 16 | 16 |
+| number of the variant, and bytes behind it so that the addresses are at a multiple of 8 | 8 | – |
+| header: the count, and a word for the size or the routines | 16 | 16 |
+| rounded up to a size of the pool, a multiple of 16 | 8 | – |
+| table of the pages, and the end of a page that has no room for one more block | 1.7 | 1.0 |
+| **sum** | **49.7** | **33.0** |
+
+The sums are measured: the peaks of a tree of depth 18 and one of depth 20, divided by the nodes between them. Nothing is left that these parts do not explain. The allocator of the system needs 48.3 bytes for the same node. Rust needs 16, because a `Box` there has no header and no second owner.
+
+**Now.** The address of the first box shows the variant, so the enum has no number. This was so for `Option[Box[T]]` before, and now it also works when the address is only a part of the payload ([rules](../llvm-backend.md#enum--adt-layout)).
+
+| Peak in MB | Before | Now | Before, `--system-allocator` |
+|---|---|---|---|
+| depth 10, 2,047 nodes | 1.4 | 1.4 | 1.4 |
+| depth 14, 32,767 nodes | 2.9 | 2.3 | 2.8 |
+| depth 16, 131,071 nodes | 7.6 | 5.4 | 7.3 |
+| depth 18, 524,287 nodes | 26.2 | 17.8 | 25.4 |
+| depth 20, 2,097,151 nodes | 100.8 | 67.3 | 97.8 |
+| eight trees of depth 16 at the same time | 51.1 | 34.4 | 49.5 |
+| list of 131,071 cells with a number in each | 7.6 | 5.4 | 7.4 |
+| depth 16, a number in each node | 7.6 | 7.6 | 7.4 |
+| depth 16, three numbers or a text in each node | 9.6 | 9.6 | 9.4 |
+| depth 16, each part has two owners | 1.3 | 1.3 | 1.3 |
+
+The number of blocks, shares and questions is the same as before. The release of a node with one owner ([#620](https://github.com/keaz/aicore/issues/620)) did not change either, so the whole gain comes from the size of a node.
+
+**Time.** 11 rounds, in which the programs ran one after the other, after one round to warm up. The factor is the median of the CPU time (user and system) within a round, with the quartiles in brackets. The Mac was busy, so differences of a few percent say nothing.
+
+| | Peak in MB: before, now, Rust | Now, times before | Before, times Rust | Now, times Rust |
+|---|---|---|---|---|
+| [`trees`](../../benchmarks/speed/trees.aic) of the speed test | 7.6, 5.4, 3.4 | 0.87 (0.86–0.90) | 0.63 (0.61–0.63) | 0.55 (0.53–0.57) |
+| depth 14 | 2.9, 2.3, 1.8 | 1.00 (0.94–1.04) | 0.75 (0.71–0.78) | 0.75 (0.72–0.76) |
+| depth 16 | 7.6, 5.4, 3.4 | 0.98 (0.93–1.02) | 0.68 (0.66–0.71) | 0.65 (0.61–0.68) |
+| depth 18 | 26.2, 17.8, 9.4 | 0.90 (0.83–0.94) | 0.69 (0.63–0.69) | 0.59 (0.57–0.62) |
+| depth 20 | 100.8, 67.3, 33.5 | 0.85 (0.83–0.86) | 0.67 (0.64–0.69) | 0.56 (0.55–0.58) |
+| eight trees at the same time | 51.1, 34.4, – | 0.86 (0.85–0.88) | – | – |
+| list with numbers | 7.6, 5.4, – | 0.90 (0.89–0.95) | – | – |
+| a number in each node | 7.6, 7.6, – | 0.93 (0.90–0.97) | – | – |
+| three numbers in each node | 9.6, 9.6, – | 1.02 (0.98–1.08) | – | – |
+| a text in each node | 9.6, 9.6, – | 1.07 (1.00–1.12) | – | – |
+
+Depths 14 and 16, and the nodes with three numbers or a text, show no clear difference. All programs in the table need 2 to 9 % fewer instructions than before.
+
+**Safe because** no `Box`, function value or `dyn` value has the address zero. One case needs care: a pattern can move the box out and leave the other parts, and then the value looks like `Leaf`. So the code that ends or copies such a value does not ask for the variant. It goes through all parts, and the variant without a payload has only zeros there. A test takes each part out of such values alone, also with `drop` methods, and the programs of the memory fuzz test do it too.
+
+**`Option` stays as it was** when the address is only in a part of its payload. The answers of lists, maps and iterators get their variant at run time, and the rule with the zeros needs a variant that the compiler knows. Whether a change there is worth it was not measured. Most of these values exist only for a moment, so they need little memory.
+
+**No** for a header of 8 bytes, which would bring the node to 24 or 32 bytes. The second word of the header is in use: a list keeps its number of elements there, and a box the routines that end its value. A count of 32 bits next to it could overflow, or needs a check at each share. The compiler in AICore writes the header of 16 bytes into its own output and uses the same runtime, so both had to change together.
+
+**Not now** for sizes in steps of 8 instead of 16 bytes. A trial changed one constant of the pool. Nodes with a number then need 6.6 instead of 7.6 MB, and those with three numbers or a text 8.6 instead of 9.6. The node with two boxes, the list and the number of instructions stay the same. But each thread then has twice as many sizes with a page of their own. That needs a measurement with many threads first.
+
 ## Values With a Second Owner, a Capture or a `drop` Method
 
 `owners.aic` makes 2,000 changes of one element in a vector of 1,000 rows.
@@ -307,4 +367,5 @@ The prototypes for the candidates 4 and 5 were not measured here, because they a
 [#595]: https://github.com/keaz/aicore/issues/595
 [#596]: https://github.com/keaz/aicore/issues/596
 [#658]: https://github.com/keaz/aicore/issues/658
+[#708]: https://github.com/keaz/aicore/issues/708
 [#709]: https://github.com/keaz/aicore/issues/709

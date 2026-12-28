@@ -3241,7 +3241,7 @@ impl<'a> Generator<'a> {
         };
         let llvm_ty = llvm_type(&payload.ty);
         let from = coerce_repr(&payload, &zero.ty);
-        let chosen = if address_in(&payload.ty).is_some() {
+        let chosen = if address_in(&payload.ty).is_some_and(|path| path.len() == 1) {
             // The address can show the variant. LLVM 18 does not see that it comes from
             // `has_value` when one `select` chooses the whole value.
             let mut made = "undef".to_string();

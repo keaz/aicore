@@ -5930,7 +5930,16 @@ fn llvm_type(ty: &LType) -> String {
         LType::Enum(layout) => layout.llvm.get_or_make(|| {
             let payloads = layout.variants.iter().map(|variant| &variant.payload);
             enum_layout::name_for(&enum_layout::Variants {
-                address: payloads.clone().flatten().find_map(address_in),
+                address: payloads
+                    .clone()
+                    .flatten()
+                    .find_map(address_in)
+                    .filter(|path| {
+                        // The answers of lists, maps and iterators get their variant at run
+                        // time, together with a payload. An address in a part of the payload
+                        // needs a constant, see `with_number`.
+                        path.len() == 1 || base_type_name(&layout.repr) != "Option"
+                    }),
                 payloads: payloads
                     .map(|payload| match payload {
                         None => enum_layout::Payload::None,
@@ -5944,13 +5953,20 @@ fn llvm_type(ty: &LType) -> String {
     }
 }
 
-/// The field of a value of type `ty` with an address that is never zero. Only an empty
-/// place has a zero there.
-fn address_in(ty: &LType) -> Option<usize> {
+/// The path to the first part of a value of type `ty` with an address that is never zero.
+/// Only an empty place has a zero there.
+fn address_in(ty: &LType) -> Option<Vec<usize>> {
     match ty {
-        LType::Fn(_) => Some(generator_memory::FN_VALUE_CODE_INDEX),
-        LType::DynTrait(_) => Some(generator_memory::DYN_VALUE_METHODS_INDEX),
-        LType::Struct(_) if generator_box::is_box_type(ty) => Some(0),
+        LType::Fn(_) => Some(vec![generator_memory::FN_VALUE_CODE_INDEX]),
+        LType::DynTrait(_) => Some(vec![generator_memory::DYN_VALUE_METHODS_INDEX]),
+        LType::Struct(_) if generator_box::is_box_type(ty) => Some(vec![0]),
+        LType::Struct(layout) => {
+            let mut fields = layout.fields.iter().enumerate();
+            fields.find_map(|(index, field)| {
+                let rest = address_in(&field.ty)?;
+                Some([&[index], &rest[..]].concat())
+            })
+        }
         _ => None,
     }
 }

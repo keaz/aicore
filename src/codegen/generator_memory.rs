@@ -923,7 +923,7 @@ impl<'a> Generator<'a> {
             }
             LType::Enum(layout) => {
                 let shared = self.shared_payloads(layout);
-                self.push_tag_switch(&llvm_ty, &shared, &mut lines);
+                self.push_owned_payload(&llvm_ty, &shared, &mut lines);
                 for (index, payload) in &shared {
                     lines.push(format!("variant_{index}:"));
                     let copy = self.push_part_retain(
@@ -1050,7 +1050,7 @@ impl<'a> Generator<'a> {
             }
             LType::Enum(layout) => {
                 let shared = self.shared_payloads(layout);
-                self.push_tag_switch(&llvm_ty, &shared, &mut lines);
+                self.push_owned_payload(&llvm_ty, &shared, &mut lines);
                 for (index, payload) in &shared {
                     lines.push(format!("variant_{index}:"));
                     let part = self.new_temp();
@@ -1136,7 +1136,7 @@ impl<'a> Generator<'a> {
             LType::Enum(layout) => {
                 let mut holders = self.shared_payloads(layout);
                 holders.retain(|(_, payload)| self.type_has_self_holder(payload));
-                self.push_tag_switch(&llvm_ty, &holders, &mut lines);
+                self.push_owned_payload(&llvm_ty, &holders, &mut lines);
                 for (index, payload) in &holders {
                     let part = self.new_temp();
                     lines.push(format!("variant_{index}:"));
@@ -1266,6 +1266,26 @@ impl<'a> Generator<'a> {
             .filter_map(|(index, variant)| Some((index, variant.payload.clone()?)))
             .filter(|(_, payload)| self.type_has_shared(payload))
             .collect()
+    }
+
+    /// [`Self::push_tag_switch`] for the code that ends, copies or hands over what a value
+    /// owns.
+    ///
+    /// An enum that shows its variant with an address looks like the variant without a
+    /// payload after a pattern moved that address out. It still owns the rest of the
+    /// payload, so there is no question: without a payload, all parts are zero.
+    fn push_owned_payload(
+        &mut self,
+        llvm_ty: &str,
+        shared: &[(usize, LType)],
+        lines: &mut Vec<String>,
+    ) {
+        match shared {
+            [(index, _)] if enum_layout::has_address_in_part(llvm_ty) => {
+                lines.push(format!("  br label %variant_{index}"));
+            }
+            _ => self.push_tag_switch(llvm_ty, shared, lines),
+        }
     }
 
     /// Branches to `variant_<tag>` for the listed variants and to `done` for
@@ -1446,6 +1466,13 @@ impl<'a> Generator<'a> {
                     .filter(|(_, payload)| self.type_has_drop_flag(payload))
                     .collect();
                 if payloads.is_empty() {
+                    return;
+                }
+                if enum_layout::has_address_in_part(&llvm_ty) {
+                    // See `push_owned_payload`.
+                    let (index, payload) = &payloads[0];
+                    let part = part_ptr(self, index + 1, lines);
+                    self.push_share_drop_flags(payload, &part, lines);
                     return;
                 }
                 let [value, number] = [(); 2].map(|()| self.new_temp());
@@ -1711,7 +1738,7 @@ impl<'a> Generator<'a> {
                     .collect();
                 lines.push(format!("  %typed = bitcast i8* %slot to {llvm_ty}*"));
                 lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"));
-                self.push_tag_switch(&llvm_ty, &payloads, &mut lines);
+                self.push_owned_payload(&llvm_ty, &payloads, &mut lines);
                 for (index, payload) in &payloads {
                     lines.push(format!("variant_{index}:"));
                     self.push_part_hand_over(&llvm_ty, payload, index + 1, &mut lines);
@@ -2088,7 +2115,7 @@ impl<'a> Generator<'a> {
             }
             LType::Enum(layout) => {
                 let shared = self.shared_payloads(layout);
-                self.push_tag_switch(&llvm_ty, &shared, &mut lines);
+                self.push_owned_payload(&llvm_ty, &shared, &mut lines);
                 for (index, payload) in &shared {
                     lines.push(format!("variant_{index}:"));
                     let copied =

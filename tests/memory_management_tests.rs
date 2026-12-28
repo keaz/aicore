@@ -6413,6 +6413,336 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     );
 }
 
+/// `Leaf` has no box, so the code for `==`, `<`, a hash, a copy and JSON must ask for the variant.
+/// The code that releases a value does not ask, see `push_owned_payload` (#708).
+#[test]
+fn the_core_traits_ask_for_the_variant_of_an_enum_without_a_number() {
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.json;
+import std.string;
+import std.traits;
+
+#[derive(Ord, Hash, Debug, Clone)]
+enum Tree { Leaf, Node { left: Box[Tree], value: Int, right: Box[Tree] } }
+
+#[derive(Ord, Hash, Debug, Clone)]
+enum Tail { Text(String, Box[Int]), End }
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+#[derive(Serialize, Deserialize)]
+struct Loud { id: Int }
+impl Drop[Loud] {
+    fn drop(self: Loud) -> () effects { io } capabilities { io } { println_str(f"drop {self.id}") }
+}
+#[derive(Serialize, Deserialize)]
+enum Noisy { Quiet, Sound(Loud, Box[Int]) }
+
+fn node(left: Tree, value: Int, right: Tree) -> Tree {
+    Node { left: box.new_box(left), value: value, right: box.new_box(right) }
+}
+
+fn read(text: String) -> Result[Noisy, JsonError] { Noisy::from_json(json.parse(text)?) }
+
+fn show(text: String) -> () effects { io } capabilities { io } {
+    match read(text) {
+        Ok(Sound(loud, number)) => println_str(f"sound {loud.id} {*number}"),
+        Ok(Quiet) => println_str("quiet"),
+        Err(_) => println_str("error"),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let small = node(Leaf, 1, Leaf);
+    let large = node(small.clone(), 2, Leaf);
+    println_str(f"{small == small.clone()} {small == large} {Tree::Leaf == Tree::Leaf} {Tree::Leaf == small} {small == Tree::Leaf}");
+    println_str(f"{Tree::Leaf < small} {small < Tree::Leaf} {Tree::Leaf < Tree::Leaf} {small < large}");
+    println_str(f"{large.hash() == large.clone().hash()} {Tree::Leaf.hash() == small.hash()}");
+    println_str(large.clone().debug());
+    let text = Text("a text on the heap", box.new_box(3));
+    println_str(f"{text == text.clone()} {text == Tail::End} {text < Tail::End} {Tail::End == Tail::End.clone()}");
+    println_str(Tail::End.clone().debug());
+    show("{\"tag\":\"Quiet\",\"value\":null}");
+    show("{\"tag\":\"Sound\",\"value\":{\"0\":{\"id\":4},\"1\":5}}");
+    match Noisy::Quiet.to_json() { Ok(text) => println_str(text.raw), Err(_) => (), };
+    0
+}
+"#,
+        &[
+            "true false true false false",
+            "true false false true",
+            "true false",
+            "Node { left: Node { left: Leaf, value: 1, right: Leaf }, value: 2, right: Leaf }",
+            "true false true true",
+            "End",
+            "quiet",
+            "sound 4 5",
+            "drop 4",
+            r#"{"tag":"Quiet","value":null}"#,
+        ],
+    );
+}
+
+#[test]
+fn a_part_with_the_address_moves_out_of_a_payload_alone() {
+    // #708: these enums have no number. Without the box or the closure, a value looks like
+    // the variant without a payload, but it still owns the rest.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+enum Named {
+    Nobody,
+    Person(Box[Int], String, Vec[String]),
+}
+
+struct Pair {
+    text: String,
+    boxed: Box[String],
+}
+
+enum Deep {
+    Empty,
+    Full(Pair, String),
+}
+
+enum Late[T] {
+    Nothing,
+    Some2(T, Fn(Int) -> Int, String),
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Loud {
+    name: String,
+}
+
+impl Drop[Loud] {
+    fn drop(self: Loud) -> () effects { io } capabilities { io } {
+        println_str(f"drop {self.name}")
+    }
+}
+
+enum Noisy {
+    Quiet,
+    Sound(Box[Loud], Loud, String),
+}
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], String, Box[Tree]),
+}
+
+fn text(n: Int) -> String {
+    f"text number {n} that is on the heap"
+}
+
+fn person(n: Int) -> Named {
+    if n % 3 == 0 {
+        Nobody()
+    } else {
+        Person(new_box(n), text(n), [text(n + 1), text(n + 2)])
+    }
+}
+
+fn only_box(value: Named) -> Int {
+    match value {
+        Nobody => 0,
+        Person(boxed, _, _) => *boxed,
+    }
+}
+
+fn only_text(value: Named) -> String {
+    match value {
+        Nobody => "nobody",
+        Person(_, name, _) => name,
+    }
+}
+
+fn keep_box(value: Named) -> Box[Int] {
+    match value {
+        Nobody => new_box(-1),
+        Person(boxed, _, _) => boxed,
+    }
+}
+
+fn keep_list(value: Named) -> Vec[String] {
+    match value {
+        Nobody => [],
+        Person(_, _, list) => list,
+    }
+}
+
+fn deep(n: Int) -> Deep {
+    if n == 0 {
+        Empty()
+    } else {
+        Full(Pair { text: text(n), boxed: new_box(text(n + 10)) }, text(n + 20))
+    }
+}
+
+fn inner(value: Deep) -> Box[String] {
+    match value {
+        Empty => new_box("empty"),
+        Full(pair, _) => pair.boxed,
+    }
+}
+
+fn outer(value: Deep) -> String {
+    match value {
+        Empty => "empty",
+        Full(pair, last) => pair.text + last,
+    }
+}
+
+fn call(value: Late[String], n: Int) -> Int {
+    match value {
+        Nothing => 0,
+        Some2(name, change, last) => change(n) + name.len() + last.len(),
+    }
+}
+
+fn change_of(value: Late[String]) -> Fn(Int) -> Int {
+    match value {
+        Nothing => |x: Int| -> Int { x },
+        Some2(_, change, _) => change,
+    }
+}
+
+fn sound(n: Int) -> Noisy {
+    if n == 0 {
+        Quiet()
+    } else {
+        Sound(new_box(Loud { name: f"box {n}" }), Loud { name: f"part {n}" }, text(n))
+    }
+}
+
+fn take_sound(value: Noisy) -> Box[Loud] {
+    match value {
+        Quiet => new_box(Loud { name: "quiet" }),
+        Sound(boxed, _, _) => boxed,
+    }
+}
+
+fn build(depth: Int) -> Tree {
+    if depth == 0 {
+        Leaf()
+    } else {
+        Node(new_box(build(depth - 1)), text(depth), new_box(build(depth - 1)))
+    }
+}
+
+fn leftmost(tree: Tree, depth: Int) -> Int {
+    match tree {
+        Leaf => depth,
+        Node(left, _, _) => leftmost(*left, depth + 1),
+    }
+}
+
+fn size(tree: Tree) -> Int {
+    match tree {
+        Leaf => 0,
+        Node(left, name, right) => size(*left) + size(*right) + name.len(),
+    }
+}
+
+fn mirror(tree: Tree) -> Tree {
+    match tree {
+        Leaf => Leaf(),
+        Node(left, name, right) => Node(new_box(mirror(*right)), name, new_box(mirror(*left))),
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let mut total = 0;
+    for i in 0..6 {
+        let kept = person(i);
+        total += only_box(person(i)) + only_box(kept);
+        total += only_text(person(i)).len() + only_text(kept).len();
+        total += *keep_box(person(i)) + *keep_box(kept);
+        total += keep_list(person(i)).len() + keep_list(kept).len();
+    };
+    println_int(total);
+    for i in 0..2 {
+        let both = deep(i);
+        println_str(*inner(deep(i)));
+        println_str(outer(deep(i)));
+        println_str(*inner(both));
+        println_str(outer(both));
+    };
+    let add = total;
+    let late: Late[String] = Some2(text(1), |x: Int| -> Int { x + add }, text(2));
+    println_int(call(late, 1));
+    println_int(change_of(late)(2));
+    let none: Late[String] = Nothing();
+    println_int(call(none, 1) + change_of(none)(3));
+    for i in 0..3 {
+        let taken = take_sound(sound(i));
+        println_str(f"has {(*taken).name}");
+    };
+    let tree = build(6);
+    println_int(leftmost(build(5), 0) + leftmost(tree, 0));
+    println_int(size(mirror(tree)) - size(tree));
+    let Ok(task) = try_spawn(|| -> Tree { mirror(tree) }) else {
+        return 1;
+    };
+    let Ok(back) = concurrent.join(task) else {
+        return 1;
+    };
+    println_int(size(back) - size(tree));
+    let mut all: Vec[Named] = [];
+    for i in 0..5 {
+        all = all.push(person(i));
+    };
+    let again = all;
+    let mut names = 0;
+    for one in all {
+        names += only_text(one).len();
+    };
+    for one in again {
+        names += keep_list(one).len();
+    };
+    println_int(names);
+    0
+}
+"#,
+        &[
+            "348",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "text number 11 that is on the heap",
+            "text number 1 that is on the heaptext number 21 that is on the heap",
+            "text number 11 that is on the heap",
+            "text number 1 that is on the heaptext number 21 that is on the heap",
+            "415",
+            "350",
+            "3",
+            "has quiet",
+            "drop quiet",
+            "drop part 1",
+            "has box 1",
+            "drop box 1",
+            "drop part 2",
+            "has box 2",
+            "drop box 2",
+            "11",
+            "0",
+            "0",
+            "117",
+        ],
+    );
+}
+
 #[test]
 fn boxes_with_one_owner_end_at_any_depth() {
     // Trees with a million levels that lean to the left, to the right and to both sides,

@@ -511,7 +511,7 @@ fn new_state() -> State {
         "#,
         &[
             "PANIC", "PANIC", "PANIC", "PANIC", "PANIC", "EMPTY", "EMPTY", "EMPTY", "EMPTY",
-            "EMPTY", "EMPTY", "EMPTY", "EMPTY", "EMPTY", "value 0", "0 '' 0", "14", "PANIC",
+            "EMPTY", "EMPTY", "EMPTY", "EMPTY", "value 0", "value 0", "-1 '' 0", "14", "PANIC",
             "EMPTY", "EMPTY", "value 0",
         ],
         0,

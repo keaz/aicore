@@ -217,7 +217,7 @@ An enum has the number of its variant and one area, which the payloads of all va
 - The payload `()` and a variant without a payload need no place.
 - An enum with a `drop` method has a field of 8 bytes for it at the end.
 
-Some enums need no number. This is so for two variants when one has no payload and the other one a `Box`, a function value or a `dyn` value: the address in it is never zero, so zero is the other variant. `Option[Box[T]]` is as large as `Box[T]`, and `Option[Fn(Int) -> Int]` as a function value.
+Some enums need no number. This is so for two variants when one has no payload and the other one a `Box`, a function value or a `dyn` value: the address in it is never zero, so zero is the other variant. `Option[Box[T]]` is as large as `Box[T]`, and `Option[Fn(Int) -> Int]` as a function value. The address can also be in a part of the payload, for example in `Node(Box[Tree], Int, Box[Tree])` or in a struct with such a field. Then the first address counts. An `Option` of such a payload keeps its number.
 
 | Enum | In memory | Bytes |
 |---|---|---|
@@ -225,6 +225,7 @@ Some enums need no number. This is so for two variants when one has no payload a
 | `enum Shape { Circle(Float), Square(Int), Named(String) }` | `{ i8, { i64, i64, i64 } }` | 32 |
 | `enum Color { Red, Green, Blue }` | `{ i8 }` | 1 |
 | `Option[Box[Pair]]` | `{ { i64 } }` | 8 |
+| `enum Tree { Leaf, Node(Box[Tree], Box[Tree]) }` | `{ { { i64 }, { i64 } } }` | 16 |
 
 **No C code may depend on this.** It can change with each version of the compiler. An `extern` function takes no enum ([`E2123`](diagnostic-codes.md)), and an exported function that takes or returns one is for code of the same compiler only. Give C code a number for the variant and the values as arguments of their own.
 

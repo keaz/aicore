@@ -54,6 +54,10 @@ struct Crate { left: Noisy, right: Noisy, label: String }
 
 enum Shape { Nothing, One(String), Pair(String, Vec[String]), Whole(User), Maybe(Option[String]) }
 
+enum Slot { Vacant, Full(Box[String], String, Vec[String]) }
+
+enum Cage { Open, Shut(Box[Noisy], Noisy, String) }
+
 impl User { fn rename(&mut self, s: String) -> () { self.name = s; } fn tag(&mut self, s: String) -> () { self.tags = vec.push(self.tags, s); } fn title(self) -> String { self.name } }
 
 impl Say[Quiet] { fn say(self: Quiet, z: String) -> String { both(self.text, z) } }
@@ -74,7 +78,7 @@ fn cut(s: String) -> String { let n = sl(s); if n > 40 { f"{n}:{string.substring
 
 fn both(a: String, b: String) -> String { cut(f"{a}/{b}") }
 
-fn keep(s: String) -> String { s }
+fn keep(s: String) -> String { match if sl(s) == 0 { Vacant() } else { Full(new_box(s), f"{s}.", [s]) } { Vacant => s, Full(one, _, _) => *one } }
 
 fn at(v: Vec[String], k: Int) -> String { match vec.get(v, k) { Some(s) => s, None => "none" } }
 
@@ -118,7 +122,7 @@ fn grow_in(u: RefMut[User], s: String) -> () { *u = grown(*u, s); }
 
 fn peek(d: Noisy) -> String { d.name }
 
-fn eat(d: Noisy) -> String effects { io } capabilities { io } { let kept = vec.vec_of(d); f"ate {kept.len}" }
+fn eat(d: Noisy) -> String effects { io } capabilities { io } { match Shut(new_box(d), noisy("in", ["cage"]), "c") { Open => "open", Shut(one, _, _) => { let kept = vec.vec_of(*one); f"ate {kept.len}" } } }
 
 fn wrap(d: Noisy, k: Int) -> Option[Noisy] effects { io } capabilities { io } { if k % 2 == 0 { Some(d) } else { None() } }
 
@@ -140,7 +144,7 @@ fn put[T](a: RefMut[T], b: T) -> () { *a = b; }
 
 fn same(now: String, was: String) -> () { let _ = ["ok"][if now == was { 0 } else { 1 }]; }
 
-fn all(v: Vec[String]) -> Vec[String] { v }
+fn all(v: Vec[String]) -> Vec[String] { match Full(new_box("b"), f"{v.len}", v) { Vacant => [], Full(_, _, list) => list } }
 
 fn fill(s: RefMut[String], v: Vec[String]) -> () { let was = sv(v); *s = both(*s, "+"); same(sv(v), was); }
 

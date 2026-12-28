@@ -930,7 +930,7 @@ fn a_long_list_ends_with_one_release_for_each_cell() {
     }";
     check(
         body,
-        "allocate.bytes=24000 allocate.count=1000 free.count=1000 release.last=1000 \
+        "allocate.bytes=16000 allocate.count=1000 free.count=1000 release.last=1000 \
          release.local=1000",
     );
     // More than 128 releases inside each other wait in a list of the runtime.

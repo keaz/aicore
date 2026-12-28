@@ -21,6 +21,7 @@ struct Plant { variant: Int, leaves: Int }
 struct Part { ptr: Int, len: Int, cap: Int }
 struct Wide { small: Int8, big: Int128, tail: Char }
 struct Node { value: Int, next: Option[Box[Node]] }
+enum Tree { Leaf, Fork(Int, Box[Tree]) }
 struct Long { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, text: String }
 enum Shape { Circle(Int), Named(String), Corner(Point), Empty }
 
@@ -41,6 +42,8 @@ fn values(n: Int, name: String, p: Point, s: Shape) -> Int effects { io } capabi
     let _pair = (7, "seven");
     let _node = Node { value: 1, next: Some(box.new_box(Node { value: 2, next: None })) };
     let _none = Shape::Empty;
+    let _tree = Tree::Fork(12, box.new_box(Tree::Leaf));
+    let _leaf = Tree::Leaf;
     let _plant = Plant { variant: 4, leaves: 6 };
     let _part = Part { ptr: 8, len: 7, cap: 6 };
     let long = Long { a: n, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, text: int_to_string(n) };
@@ -295,6 +298,11 @@ fn a_debugger_shows_the_values_of_variables() {
             "_node",
             &["value = 1", "next = ", "variant = ", "Some = ", "0x"],
         );
+        stop.check(
+            "_tree",
+            &["variant = ", "Fork = ", "_0 = 12", "_1 = ", "0x"],
+        );
+        stop.check("_leaf", &["variant = Leaf"]);
     }
 }
 

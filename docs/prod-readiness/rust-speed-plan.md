@@ -89,7 +89,7 @@ Also this table is from before the steps A, B and C. Each number is million cycl
 
 `words` (1.18) and `orders` (1.12) are below the limit of 1.2, and I did not study them.
 
-**Memory.** `files` needs 24 MB and Rust 5.5. `string.split` of the whole file makes 200,000 texts before the loop starts, and Rust looks at one line at a time. [Step G](#what-changed-for-programs) changed this. `trees` needs 7.9 MB and Rust 3.5, because a block has a header of 16 bytes.
+**Memory.** `files` needs 24 MB and Rust 5.5. `string.split` of the whole file makes 200,000 texts before the loop starts, and Rust looks at one line at a time. [Step G](#what-changed-for-programs) changed this. `trees` needs 7.9 MB and Rust 3.5, because a block has a header of 16 bytes. Later, [smaller nodes](ownership-optimizations.md#17-smaller-nodes-of-a-tree) brought it to 5.4 MB.
 
 ## The Next Steps
 
