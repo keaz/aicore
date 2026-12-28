@@ -1108,13 +1108,6 @@ struct InfiniteType {
     fix: String,
 }
 
-/// What a value of some type contains without a heap block in between.
-#[derive(Default)]
-struct InlineContents {
-    params: BTreeSet<usize>,
-    declarations: BTreeSet<TypeKey>,
-}
-
 fn resolve_declaration<'a>(
     module: &str,
     ty: &str,
@@ -1130,49 +1123,6 @@ fn resolve_declaration<'a>(
         return find(module, name);
     }
     find(module, base).or_else(|| declarations.named(base))
-}
-
-/// The type parameters of `owner` and the declarations that a value of type
-/// `ty`, written in the declaration `owner`, contains without indirection.
-fn inline_contents(
-    module: &str,
-    ty: &str,
-    owner: &TypeDeclaration,
-    declarations: &Declarations,
-    inline_params: &BTreeMap<&TypeKey, BTreeSet<usize>>,
-) -> InlineContents {
-    let mut out = InlineContents::default();
-    let mut stack = vec![ty.to_string()];
-    while let Some(current) = stack.pop() {
-        if let Some(param) = owner.generics.iter().position(|param| *param == current) {
-            out.params.insert(param);
-            continue;
-        }
-        let args = extract_generic_args(&current).unwrap_or_default();
-        match base_type_name(&current) {
-            TUPLE_INTERNAL_NAME | "Option" | "Result" | "Ref" | "RefMut" | "Async" => {
-                stack.extend(args);
-                continue;
-            }
-            "Fn" => continue,
-            _ => {}
-        }
-        if parse_dyn_trait_name(&current).is_some() {
-            continue;
-        }
-        let Some(key) = resolve_declaration(module, &current, declarations) else {
-            continue;
-        };
-        out.declarations.insert(key.clone());
-        let inline = inline_params.get(key);
-        stack.extend(
-            args.into_iter()
-                .enumerate()
-                .filter(|(index, _)| inline.is_some_and(|inline| inline.contains(index)))
-                .map(|(_, arg)| arg),
-        );
-    }
-    out
 }
 
 /// A field or variant with its type as a declaration writes it.
@@ -2018,34 +1968,7 @@ impl<'a> Checker<'a> {
     /// value keeps what it holds on the heap, so recursion through one of
     /// them is fine.
     fn find_infinite_types(declarations: &Declarations) -> BTreeMap<TypeKey, InfiniteType> {
-        // The type parameters each declaration contains without indirection:
-        // `Pair[A, B]` contains `A` and `B`, `Vec[T]` does not contain `T`.
-        let mut inline_params: BTreeMap<&TypeKey, BTreeSet<usize>> = BTreeMap::new();
-        loop {
-            let mut changed = false;
-            for (key, declaration) in declarations.iter() {
-                for (_, ty) in &declaration.parts {
-                    let found =
-                        inline_contents(&key.0, ty, declaration, declarations, &inline_params);
-                    let known = inline_params.entry(key).or_default();
-                    for param in found.params {
-                        changed |= known.insert(param);
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        let mut edges: BTreeMap<&TypeKey, Vec<(TypeKey, &str, &str)>> = BTreeMap::new();
-        for (key, declaration) in declarations.iter() {
-            for (part, ty) in &declaration.parts {
-                let found = inline_contents(&key.0, ty, declaration, declarations, &inline_params);
-                for next in found.declarations {
-                    edges.entry(key).or_default().push((next, part, ty));
-                }
-            }
-        }
+        let mut edges = declarations.inline_edges();
         declarations::keep_circles(&mut edges);
         let mut infinite = BTreeMap::new();
         for start in edges.keys() {

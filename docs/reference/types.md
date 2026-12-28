@@ -357,6 +357,25 @@ fn main() -> Int { 0 }
 
 `Box[T]` from `std.box` is one value of type `T` on the heap. `box.new_box(value)` makes it, and it takes the value.
 
+A generic wrapper can break a cycle. What matters is where the wrapper stores its type argument. In this example `Link[Node]` keeps the next node in a box. Changing the field to `Option[T]` would put another `Node` inside every node and produce `E1294`.
+
+```aic
+import std.box;
+
+struct Link[T] { next: Option[Box[T]] }
+struct Node { value: Int, link: Link[Node] }
+
+fn main() -> Int {
+    let end: Link[Node] = Link { next: None() };
+    let tail = Node { value: 42, link: end };
+    let first = Node { value: 1, link: Link { next: Some(box.new_box(tail)) } };
+    match first.link.next {
+        Some(node) => (*node).value - 42,
+        None => 1,
+    }
+}
+```
+
 ```aic
 import std.box;
 

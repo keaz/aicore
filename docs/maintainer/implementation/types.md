@@ -28,6 +28,14 @@ Type checker, generics, traits, modules and names. The [index](../ai-agent-imple
 
 Verification: `an_impl_for_an_alias_is_one_for_its_type` and `an_alias_keeps_its_meaning_out_of_other_modules` in `tests/check_build_parity_tests.rs`; `drop_is_only_for_types_that_run_it` in `tests/ownership_tests.rs`; `a_drop_method_of_an_alias_runs_for_the_type` in `tests/handle_cleanup_tests.rs`.
 
+## Generic fields and recursive types (#723)
+
+`Declarations::inline_contents` in `src/typecheck/declarations.rs` follows a type argument only if the corresponding parameter occurs inline. For a field of type `Outer[Inner[T]]`, the checker saves `Inner[T]` under the first parameter of `Outer` until it finds that parameter in an inline field or payload. A new fact wakes just the arguments waiting for it. A cycle without a starting fact cannot invent one. The check for a cycle of declarations still runs even when no parameter occurs inline.
+
+Each type occurrence enters the worklist at most once. Pending arguments occupy disjoint pieces of the field types, so the extra storage is bounded by the size of those types and their parameter lists. In a chain of n single-field wrappers ending in `T` there are exactly 2n − 1 visits and n facts in either name order. The ordered set of edges uses the owner, field or variant index, and target to preserve the path that `E1294` reports. The check for growing type arguments (`E1337`) is separate.
+
+Run `cargo test --locked --lib -- --nocapture typecheck::declarations::tests` to compare the fixed point and the visit counts with the previous sweeps. The test `recursive_paths_keep_their_order_and_locations_when_a_wrapper_is_renamed` in `tests/check_build_parity_tests.rs` checks the chosen paths and their source spans.
+
 ## Trait Objects Inside New Containers (TRAIT-T5, #481)
 
 - **Checker (`src/typecheck.rs`).** `dyn_bindings_from_result` binds the type parameters that the expected type of a call makes a trait object before the arguments are checked. Otherwise the first argument would bind them (`[Dog { .. }, Cat { .. }]` was `E1214`). `becomes_trait_object` does the same for `Some`, `Ok`, `Err` and tuple elements. `type_argument_compatible` accepts a trait object only for the same trait object: a `Vec[Dog]` for a `Vec[dyn Speak]` passed the check and was `E5007` in code generation.
