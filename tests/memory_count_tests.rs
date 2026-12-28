@@ -1706,3 +1706,43 @@ fn the_text_of_a_type_of_the_program_keeps_its_block() {
          copy.bytes=6 copy.count=3 free.count=2 release.last=2 release.local=2",
     );
 }
+
+#[test]
+fn a_consuming_loop_asks_about_its_source_once() {
+    let body = r#"
+fn move_all(all: Vec[String]) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec_with_capacity(all.len());
+    for item in all { out = vec.push(out, item); };
+    out
+}
+fn main() -> Int {
+    let mut all: Vec[String] = vec.new_vec_with_capacity(32);
+    for i in 0..32 { all = vec.push(all, f"word {i}"); };
+    let copy = move_all(all);
+    if copy[31] == "word 31" { 0 } else { 1 }
+}
+"#;
+    for options in [&[][..], &["--release"]] {
+        let result = count_with(body, options, &[]);
+        assert!(result.output.status.success(), "{}", result.stderr());
+        assert!(result.is_balanced());
+        // Two times 32 pushes. The source needs one check for the entire loop.
+        assert_eq!(result.number("check_unique.count"), 65);
+        assert_eq!(result.number("retain.local"), 0);
+        assert_eq!(result.number("detach.count"), 0);
+
+        // Keep another owner alive through the same call and read it after.
+        let shared = body.replace("if copy[31]", "if all[0] == \"word 0\" && copy[31]");
+        let result = count_with(&shared, options, &[]);
+        assert!(result.output.status.success(), "{}", result.stderr());
+        assert!(result.is_balanced());
+        assert_eq!(result.number("check_unique.count"), 65);
+        assert_eq!(result.number("check_unique.unique"), 64);
+        assert_eq!(result.number("retain.local"), 33);
+        assert_eq!(result.number("detach.count"), 0);
+    }
+    let reference = count_with(body, &["--count-every-copy"], &[]);
+    assert!(reference.output.status.success(), "{}", reference.stderr());
+    assert!(reference.is_balanced());
+    assert!(reference.number("check_unique.count") > 65);
+}

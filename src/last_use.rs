@@ -717,8 +717,9 @@ impl Lowering<'_> {
             self.vec_loops.insert(self.vars.len() - 1);
             return;
         }
-        if loop_mode == Some(LoopMode::Parts) {
-            self.found.loops.insert(symbol, LoopMode::Parts);
+        if let Some(mode @ (LoopMode::HandOver | LoopMode::Parts)) = loop_mode {
+            // The iterator owns each step, even when codegen can walk a buffer directly.
+            self.found.loops.insert(symbol, mode);
         }
         let value = self.expr(expr, steps);
         if name == DISCARD_BINDING {
