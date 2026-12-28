@@ -264,6 +264,33 @@ mod tests {
     }
 
     #[test]
+    fn hover_tracks_the_current_body_even_when_only_its_modes_change() {
+        let (_dir, main, _) = project();
+        let original = "module app.main;\nimport std.map;\nfn count(m: Map[String, Int]) -> Int { map.size(m) }\nfn main() -> Int { 0 }\n";
+        fs::write(&main, original).unwrap();
+        let uri = path_to_uri(&main);
+        let mut server = LspServer::default();
+        let hover = |server: &LspServer| {
+            let reply = server
+                .hover_response(&json!({"params": {
+                    "textDocument": {"uri": uri}, "position": {"line": 2, "character": 4}
+                }}))
+                .unwrap();
+            reply["contents"]["value"].as_str().unwrap().to_owned()
+        };
+        assert!(hover(&server).contains("`m` borrows:"));
+        server.set_document(
+            &uri,
+            &original.replace("map.size(m)", "map.close_map(m); 0"),
+        );
+        assert!(hover(&server).contains("`m` takes:"));
+        server.set_document(&uri, &original.replace("map.size(m)", "missing"));
+        assert!(!hover(&server).contains("**Parameters:**"));
+        server.close_document(&uri);
+        assert!(hover(&server).contains("`m` borrows:"));
+    }
+
+    #[test]
     fn overlays_follow_open_edit_undo_save_and_close_even_after_cancellation() {
         let (_dir, main, lib) = project();
         let mut server = LspServer::default();

@@ -33,6 +33,31 @@ impl ModeIndex {
         let Some(modes) = front.parameter_modes() else {
             return;
         };
+        self.add_modes(front, &modes);
+    }
+
+    /// Hover also shows the reason a cost promise failed. That failure
+    /// leaves a typed program, so its current parameter modes are available.
+    /// Never fill in a missing mode from an older file on disk.
+    pub(crate) fn add_for_hover(&mut self, front: &FrontendOutput) {
+        if !crate::driver::has_errors(&front.diagnostics) {
+            self.add(front);
+        } else if front
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .all(crate::cost::contracts::is_about_promise)
+        {
+            let modes = crate::ownership::parameter_modes(&front.ir, &front.typecheck);
+            self.add_modes(front, &modes);
+        }
+    }
+
+    fn add_modes(
+        &mut self,
+        front: &FrontendOutput,
+        modes: &BTreeMap<ir::SymbolId, Vec<ParameterMode>>,
+    ) {
         for (index, item) in front.ir.items.iter().enumerate() {
             let functions = match item {
                 ir::Item::Function(func) => std::slice::from_ref(func),

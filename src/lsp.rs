@@ -5151,13 +5151,13 @@ fn is_doc_section_heading(line: &str) -> bool {
     )
 }
 
-/// What a function does with each parameter that is not plain. Empty when the
-/// program around it has errors.
+/// What a function does with each parameter that is not plain. Available
+/// on a checked program even if one of its cost promises fails.
 fn parameter_modes_markdown(front: &FrontendOutput, decl: &SymbolDecl) -> String {
     let file = machine_paths::canonical_machine_path(&decl.file);
     let mut index = ModeIndex::default();
     // Parameter modes are a fresh ownership query on the active buffers.
-    index.add(front);
+    index.add_for_hover(front);
     let modes = index.get(&file, decl.span.start, &decl.name);
     let mut text = String::new();
     for param in modes.into_iter().flatten() {
