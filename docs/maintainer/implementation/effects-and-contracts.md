@@ -21,6 +21,7 @@ Effects, capabilities, contracts, proofs and panics that a signature names. The 
 
 - Static verifier: `verify_static(program, file)` in `src/contracts.rs`
 - Runtime lowering: `lower_runtime_asserts(program)`
+- The frontend keeps the checked program for ownership, proofs and other analyses. Contract lowering copies it once and assigns the proof and inherited contract metadata. If there are no clauses, measures or struct invariants and `Int` is already present, it skips allocating IDs and visiting bodies again. Otherwise it visits bodies for struct construction only if there is an invariant to check. See `src/contracts.rs` and [template lowering](syntax.md#template-literals-ergo-t2-168).
 - Guarantees:
   - `requires` checks at function entry
   - `ensures` checks at each exit: at the end of the body, at each `return` and at each `?` that returns

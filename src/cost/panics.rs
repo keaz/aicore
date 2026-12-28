@@ -93,7 +93,7 @@ pub(super) fn analyze(
         ..CodegenOptions::default()
     };
     let resolution = Some(&front.resolution);
-    let output = emit_llvm_of_sources(&lowered, resolution, &front.file, options, sources)?;
+    let output = emit_llvm_of_sources(lowered, resolution, &front.file, options, sources)?;
     let (text, instances) = (output.llvm_ir, output.instances);
     let module = Module::read(&text);
     let subject = Subject::Panics {

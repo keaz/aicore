@@ -24,8 +24,8 @@ use aicore::cli_contract::{
 };
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
-    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
-    EnumStorage, FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
+    emit_llvm_from_lowered, ArtifactKind, CodegenOptions, CompileOptions, EnumStorage, FunctionSet,
+    LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::contracts::trial::Trial;
@@ -2942,8 +2942,8 @@ fn run_cli() -> anyhow::Result<i32> {
                             }
                             print_build_warnings(&front, &diagnostics);
                             let lowered = front.lowered_for(workspace_artifact.to_codegen(), &link);
-                            let llvm = match emit_llvm_with_resolution_and_options(
-                                &lowered,
+                            let llvm = match emit_llvm_from_lowered(
+                                lowered,
                                 Some(&front.resolution),
                                 &entry.to_string_lossy(),
                                 codegen_options,
@@ -3007,8 +3007,8 @@ fn run_cli() -> anyhow::Result<i32> {
                         } else {
                             print_build_warnings(&front, &diagnostics);
                             let lowered = front.lowered_for(artifact.to_codegen(), &link);
-                            let llvm = match emit_llvm_with_resolution_and_options(
-                                &lowered,
+                            let llvm = match emit_llvm_from_lowered(
+                                lowered,
                                 Some(&front.resolution),
                                 &input.to_string_lossy(),
                                 codegen_options,
@@ -3088,8 +3088,8 @@ fn run_cli() -> anyhow::Result<i32> {
                 } else {
                     print_build_warnings(&front, &diagnostics);
                     let lowered = front.lowered_for(artifact.to_codegen(), &link);
-                    let llvm = match emit_llvm_with_resolution_and_options(
-                        &lowered,
+                    let llvm = match emit_llvm_from_lowered(
+                        lowered,
                         Some(&front.resolution),
                         &input.to_string_lossy(),
                         codegen_options,
@@ -5563,8 +5563,8 @@ fn build_file(
     if options.count_every_copy {
         lowered.ownership.count_every_copy();
     }
-    let llvm = match emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = match emit_llvm_from_lowered(
+        lowered,
         Some(&front.resolution),
         &input.to_string_lossy(),
         CodegenOptions {

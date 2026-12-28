@@ -1,9 +1,122 @@
+//! Rewrite interpolations in the IR owned by the code generator. The frontend
+//! keeps its checked IR. A borrowing client with no templates needs no copy.
+
+use std::borrow::Cow;
+
 use crate::ir;
 use crate::span::Span;
 
+/// The owned result for clients that retain the input.
 pub fn lower_template_literals(program: &ir::Program) -> ir::Program {
-    let mut lowerer = TemplateLowerer::new(program);
-    lowerer.lower_program(program)
+    lower_for_codegen(Cow::Borrowed(program)).into_owned()
+}
+
+pub(crate) fn lower_for_codegen(mut program: Cow<'_, ir::Program>) -> Cow<'_, ir::Program> {
+    let sites = Sites::in_program(&program);
+    if sites.targets.is_empty() {
+        return program;
+    }
+    let items = &mut program.to_mut().items;
+    let mut lowerer = TemplateLowerer {
+        next_node: sites.highest + 1,
+    };
+    for target in sites.targets {
+        match target {
+            Target::Function(item, method) => {
+                let func = &mut items[item].functions_mut()[method];
+                for clause in func.requires.iter_mut().chain(&mut func.ensures) {
+                    ir::visit_expr_mut_postorder(clause, &mut |e| lowerer.lower_expr(e));
+                }
+                ir::visit_block_mut_postorder(&mut func.body, &mut |e| lowerer.lower_expr(e));
+            }
+            Target::Struct(item) => {
+                if let ir::Item::Struct(def) = &mut items[item] {
+                    let defaults = def.fields.iter_mut().flat_map(|f| &mut f.default_value);
+                    for expr in def.invariant.iter_mut().chain(defaults) {
+                        ir::visit_expr_mut_postorder(expr, &mut |e| lowerer.lower_expr(e));
+                    }
+                }
+            }
+        }
+    }
+    program
+}
+
+/// Positions in the unchanged item and method lists, in source order.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Function(usize, usize),
+    Struct(usize),
+}
+
+#[derive(Default)]
+struct Sites {
+    highest: u32,
+    templates: usize,
+    targets: Vec<Target>,
+    #[cfg(test)]
+    scanned: usize,
+}
+
+impl Sites {
+    /// Use the node-ID scan to also identify bodies with templates. Block nodes
+    /// participate in the ID space even when the block has no expressions.
+    fn in_program(program: &ir::Program) -> Self {
+        let mut sites = Self::default();
+        for (item_index, item) in program.items.iter().enumerate() {
+            for (method, func) in item.functions().iter().enumerate() {
+                let before = sites.templates;
+                for expr in func.requires.iter().chain(&func.ensures) {
+                    crate::ownership::visit_expr(expr, &mut |e| sites.expression(e));
+                }
+                sites.node(func.body.node);
+                crate::ownership::visit_block(&func.body, &mut |e| sites.expression(e));
+                if sites.templates != before {
+                    sites.targets.push(Target::Function(item_index, method));
+                }
+            }
+            if let ir::Item::Struct(def) = item {
+                let before = sites.templates;
+                let defaults = def.fields.iter().flat_map(|f| &f.default_value);
+                for expr in def.invariant.iter().chain(defaults) {
+                    crate::ownership::visit_expr(expr, &mut |e| sites.expression(e));
+                }
+                if sites.templates != before {
+                    sites.targets.push(Target::Struct(item_index));
+                }
+            }
+        }
+        sites
+    }
+
+    fn node(&mut self, node: ir::NodeId) {
+        self.highest = self.highest.max(node.allocation_id());
+        #[cfg(test)]
+        {
+            self.scanned += 1;
+        }
+    }
+
+    fn expression(&mut self, expr: &ir::Expr) {
+        self.node(expr.node);
+        match &expr.kind {
+            ir::ExprKind::TemplateLiteral { .. } => self.templates += 1,
+            ir::ExprKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                self.node(then_block.node);
+                self.node(else_block.node);
+            }
+            ir::ExprKind::Closure { body, .. }
+            | ir::ExprKind::Loop { body, .. }
+            | ir::ExprKind::While { body, .. }
+            | ir::ExprKind::UnsafeBlock { block: body }
+            | ir::ExprKind::Block { block: body } => self.node(body.node),
+            _ => {}
+        }
+    }
 }
 
 struct TemplateLowerer {
@@ -11,331 +124,18 @@ struct TemplateLowerer {
 }
 
 impl TemplateLowerer {
-    fn new(program: &ir::Program) -> Self {
-        Self {
-            next_node: max_node(program) + 1,
-        }
-    }
-
     fn fresh_node(&mut self) -> ir::NodeId {
         let out = ir::NodeId(self.next_node);
         self.next_node += 1;
         out
     }
 
-    fn lower_program(&mut self, program: &ir::Program) -> ir::Program {
-        let mut lowered = program.clone();
-        lowered.items = program
-            .items
-            .iter()
-            .map(|item| self.lower_item(item))
-            .collect();
-        lowered
-    }
-
-    fn lower_item(&mut self, item: &ir::Item) -> ir::Item {
-        match item {
-            ir::Item::Function(func) => ir::Item::Function(self.lower_function(func)),
-            ir::Item::Struct(def) => {
-                let mut lowered = def.clone();
-                lowered.invariant = def.invariant.as_ref().map(|expr| self.lower_expr(expr));
-                lowered.fields = def
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        let mut lowered_field = field.clone();
-                        lowered_field.default_value = field
-                            .default_value
-                            .as_ref()
-                            .map(|expr| self.lower_expr(expr));
-                        lowered_field
-                    })
-                    .collect();
-                ir::Item::Struct(lowered)
-            }
-            ir::Item::Enum(def) => ir::Item::Enum(def.clone()),
-            ir::Item::Trait(def) => {
-                let mut lowered = def.clone();
-                lowered.methods = def
-                    .methods
-                    .iter()
-                    .map(|method| self.lower_function(method))
-                    .collect();
-                ir::Item::Trait(lowered)
-            }
-            ir::Item::Impl(def) => {
-                let mut lowered = def.clone();
-                lowered.methods = def
-                    .methods
-                    .iter()
-                    .map(|method| self.lower_function(method))
-                    .collect();
-                ir::Item::Impl(lowered)
-            }
-            ir::Item::Effect(def) => ir::Item::Effect(def.clone()),
-        }
-    }
-
-    fn lower_function(&mut self, func: &ir::Function) -> ir::Function {
-        let mut lowered = func.clone();
-        lowered.requires = func.requires.as_ref().map(|expr| self.lower_expr(expr));
-        lowered.ensures = func.ensures.as_ref().map(|expr| self.lower_expr(expr));
-        lowered.body = self.lower_block(&func.body);
-        lowered
-    }
-
-    fn lower_block(&mut self, block: &ir::Block) -> ir::Block {
-        ir::Block {
-            node: block.node,
-            stmts: block
-                .stmts
-                .iter()
-                .map(|stmt| self.lower_stmt(stmt))
-                .collect(),
-            tail: block
-                .tail
-                .as_ref()
-                .map(|expr| Box::new(self.lower_expr(expr))),
-            span: block.span,
-        }
-    }
-
-    fn lower_stmt(&mut self, stmt: &ir::Stmt) -> ir::Stmt {
-        match stmt {
-            ir::Stmt::Let {
-                symbol,
-                name,
-                mutable,
-                ty,
-                pattern,
-                expr,
-                span,
-            } => ir::Stmt::Let {
-                symbol: *symbol,
-                name: name.clone(),
-                mutable: *mutable,
-                ty: *ty,
-                pattern: pattern.clone(),
-                expr: self.lower_expr(expr),
-                span: *span,
-            },
-            ir::Stmt::Assign {
-                target,
-                path,
-                op,
-                expr,
-                span,
-            } => ir::Stmt::Assign {
-                target: target.clone(),
-                path: path.clone(),
-                op: *op,
-                expr: self.lower_expr(expr),
-                span: *span,
-            },
-            ir::Stmt::Expr { expr, span } => ir::Stmt::Expr {
-                expr: self.lower_expr(expr),
-                span: *span,
-            },
-            ir::Stmt::Return { expr, span } => ir::Stmt::Return {
-                expr: expr.as_ref().map(|value| self.lower_expr(value)),
-                span: *span,
-            },
-            ir::Stmt::Assert {
-                expr,
-                message,
-                span,
-            } => ir::Stmt::Assert {
-                expr: self.lower_expr(expr),
-                message: message.clone(),
-                span: *span,
-            },
-        }
-    }
-
-    fn lower_expr(&mut self, expr: &ir::Expr) -> ir::Expr {
-        match &expr.kind {
-            ir::ExprKind::TemplateLiteral { template, args } => {
-                self.lower_template_literal(expr.node, expr.span, template, args)
-            }
-            ir::ExprKind::Call {
-                callee,
-                args,
-                arg_names,
-                symbol,
-                type_args,
-                is_path,
-            } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Call {
-                    is_path: *is_path,
-                    callee: Box::new(self.lower_expr(callee)),
-                    args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
-                    arg_names: arg_names.clone(),
-                    symbol: *symbol,
-                    type_args: type_args.clone(),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Closure {
-                params,
-                ret_type,
-                body,
-            } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Closure {
-                    params: params.clone(),
-                    ret_type: *ret_type,
-                    body: self.lower_block(body),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-            } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::If {
-                    cond: Box::new(self.lower_expr(cond)),
-                    then_block: self.lower_block(then_block),
-                    else_block: self.lower_block(else_block),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::While { cond, body, label } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::While {
-                    label: label.clone(),
-                    cond: Box::new(self.lower_expr(cond)),
-                    body: self.lower_block(body),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Loop { body, label } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Loop {
-                    label: label.clone(),
-                    body: self.lower_block(body),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Break { expr: inner, label } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Break {
-                    label: label.clone(),
-                    expr: inner.as_ref().map(|value| Box::new(self.lower_expr(value))),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Return { expr: inner } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Return {
-                    expr: inner.as_ref().map(|value| Box::new(self.lower_expr(value))),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Match {
-                expr: matched,
-                arms,
-            } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Match {
-                    expr: Box::new(self.lower_expr(matched)),
-                    arms: arms
-                        .iter()
-                        .map(|arm| ir::MatchArm {
-                            pattern: arm.pattern.clone(),
-                            guard: arm.guard.as_ref().map(|guard| self.lower_expr(guard)),
-                            body: self.lower_expr(&arm.body),
-                            span: arm.span,
-                        })
-                        .collect(),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Binary { op, lhs, rhs } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Binary {
-                    op: *op,
-                    lhs: Box::new(self.lower_expr(lhs)),
-                    rhs: Box::new(self.lower_expr(rhs)),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Unary { op, expr: inner } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Unary {
-                    op: *op,
-                    expr: Box::new(self.lower_expr(inner)),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Borrow {
-                mutable,
-                expr: inner,
-            } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Borrow {
-                    mutable: *mutable,
-                    expr: Box::new(self.lower_expr(inner)),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Await { expr: inner } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Await {
-                    expr: Box::new(self.lower_expr(inner)),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Try { expr: inner } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Try {
-                    expr: Box::new(self.lower_expr(inner)),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::UnsafeBlock { block } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::UnsafeBlock {
-                    block: self.lower_block(block),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Block { block } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::Block {
-                    block: self.lower_block(block),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::StructInit { name, fields } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::StructInit {
-                    name: name.clone(),
-                    fields: fields
-                        .iter()
-                        .map(|(field, value, span)| (field.clone(), self.lower_expr(value), *span))
-                        .collect(),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::FieldAccess { base, field } => ir::Expr {
-                node: expr.node,
-                kind: ir::ExprKind::FieldAccess {
-                    base: Box::new(self.lower_expr(base)),
-                    field: field.clone(),
-                },
-                span: expr.span,
-            },
-            ir::ExprKind::Int(..)
-            | ir::ExprKind::Float(..)
-            | ir::ExprKind::Bool(_)
-            | ir::ExprKind::Char(_)
-            | ir::ExprKind::String(_)
-            | ir::ExprKind::Unit
-            | ir::ExprKind::Var(_)
-            | ir::ExprKind::Continue { .. } => expr.clone(),
+    /// The visitor lowers arguments first. New nodes in a nested template
+    /// therefore still precede its enclosing format string and callee.
+    fn lower_expr(&mut self, expr: &mut ir::Expr) {
+        if let ir::ExprKind::TemplateLiteral { template, args } = &mut expr.kind {
+            *expr =
+                self.lower_template_literal(expr.node, expr.span, template, std::mem::take(args));
         }
     }
 
@@ -344,12 +144,8 @@ impl TemplateLowerer {
         root_node: ir::NodeId,
         span: Span,
         template: &str,
-        args: &[ir::Expr],
+        lowered_args: Vec<ir::Expr>,
     ) -> ir::Expr {
-        let lowered_args = args
-            .iter()
-            .map(|arg| self.lower_expr(arg))
-            .collect::<Vec<_>>();
         let texts = crate::ast::template_texts(template);
         if lowered_args.is_empty() {
             return ir::Expr {
@@ -435,167 +231,13 @@ impl TemplateLowerer {
     }
 }
 
-fn max_node(program: &ir::Program) -> u32 {
-    let mut max = 0;
-    for item in &program.items {
-        match item {
-            ir::Item::Function(func) => {
-                max = max.max(max_node_block(&func.body));
-                if let Some(req) = &func.requires {
-                    max = max.max(max_node_expr(req));
-                }
-                if let Some(ens) = &func.ensures {
-                    max = max.max(max_node_expr(ens));
-                }
-            }
-            ir::Item::Struct(def) => {
-                if let Some(inv) = &def.invariant {
-                    max = max.max(max_node_expr(inv));
-                }
-                for field in &def.fields {
-                    if let Some(default_value) = &field.default_value {
-                        max = max.max(max_node_expr(default_value));
-                    }
-                }
-            }
-            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
-            ir::Item::Trait(def) => {
-                for method in &def.methods {
-                    max = max.max(max_node_block(&method.body));
-                    if let Some(req) = &method.requires {
-                        max = max.max(max_node_expr(req));
-                    }
-                    if let Some(ens) = &method.ensures {
-                        max = max.max(max_node_expr(ens));
-                    }
-                }
-            }
-            ir::Item::Impl(def) => {
-                for method in &def.methods {
-                    max = max.max(max_node_block(&method.body));
-                    if let Some(req) = &method.requires {
-                        max = max.max(max_node_expr(req));
-                    }
-                    if let Some(ens) = &method.ensures {
-                        max = max.max(max_node_expr(ens));
-                    }
-                }
-            }
-        }
-    }
-    max
-}
-
-fn max_node_block(block: &ir::Block) -> u32 {
-    let mut max = block.node.allocation_id();
-    for stmt in &block.stmts {
-        match stmt {
-            ir::Stmt::Let { expr, .. }
-            | ir::Stmt::Expr { expr, .. }
-            | ir::Stmt::Assert { expr, .. } => {
-                max = max.max(max_node_expr(expr));
-            }
-            ir::Stmt::Assign { expr, .. } => {
-                max = max.max(max_node_expr(expr));
-            }
-            ir::Stmt::Return { expr, .. } => {
-                if let Some(value) = expr {
-                    max = max.max(max_node_expr(value));
-                }
-            }
-        }
-    }
-    if let Some(tail) = &block.tail {
-        max = max.max(max_node_expr(tail));
-    }
-    max
-}
-
-fn max_node_expr(expr: &ir::Expr) -> u32 {
-    let mut max = expr.node.allocation_id();
-    match &expr.kind {
-        ir::ExprKind::Call { callee, args, .. } => {
-            max = max.max(max_node_expr(callee));
-            for arg in args {
-                max = max.max(max_node_expr(arg));
-            }
-        }
-        ir::ExprKind::TemplateLiteral { args, .. } => {
-            for arg in args {
-                max = max.max(max_node_expr(arg));
-            }
-        }
-        ir::ExprKind::Closure { body, .. } => {
-            max = max.max(max_node_block(body));
-        }
-        ir::ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            max = max.max(max_node_expr(cond));
-            max = max.max(max_node_block(then_block));
-            max = max.max(max_node_block(else_block));
-        }
-        ir::ExprKind::While { cond, body, .. } => {
-            max = max.max(max_node_expr(cond));
-            max = max.max(max_node_block(body));
-        }
-        ir::ExprKind::Loop { body, .. }
-        | ir::ExprKind::UnsafeBlock { block: body }
-        | ir::ExprKind::Block { block: body } => {
-            max = max.max(max_node_block(body));
-        }
-        ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => {
-            if let Some(value) = expr {
-                max = max.max(max_node_expr(value));
-            }
-        }
-        ir::ExprKind::Match { expr, arms } => {
-            max = max.max(max_node_expr(expr));
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    max = max.max(max_node_expr(guard));
-                }
-                max = max.max(max_node_expr(&arm.body));
-            }
-        }
-        ir::ExprKind::Binary { lhs, rhs, .. } => {
-            max = max.max(max_node_expr(lhs));
-            max = max.max(max_node_expr(rhs));
-        }
-        ir::ExprKind::Unary { expr, .. }
-        | ir::ExprKind::Borrow { expr, .. }
-        | ir::ExprKind::Await { expr }
-        | ir::ExprKind::Try { expr } => {
-            max = max.max(max_node_expr(expr));
-        }
-        ir::ExprKind::StructInit { fields, .. } => {
-            for (_, value, _) in fields {
-                max = max.max(max_node_expr(value));
-            }
-        }
-        ir::ExprKind::FieldAccess { base, .. } => {
-            max = max.max(max_node_expr(base));
-        }
-        ir::ExprKind::Int(..)
-        | ir::ExprKind::Float(..)
-        | ir::ExprKind::Bool(_)
-        | ir::ExprKind::Char(_)
-        | ir::ExprKind::String(_)
-        | ir::ExprKind::Unit
-        | ir::ExprKind::Var(_)
-        | ir::ExprKind::Continue { .. } => {}
-    }
-    max
-}
-
 #[cfg(test)]
 mod tests {
-    use super::lower_template_literals;
+    use super::{lower_for_codegen, lower_template_literals, Sites, Target};
     use crate::ir;
     use crate::ir_builder::build;
     use crate::parser::parse;
+    use std::borrow::Cow;
 
     fn parse_ir(source: &str) -> ir::Program {
         let (program, diagnostics) = parse(source, "template_lowering_test.aic");
@@ -604,6 +246,106 @@ mod tests {
             "parse diagnostics: {diagnostics:#?}"
         );
         build(&program.expect("program"))
+    }
+
+    #[test]
+    fn unchanged_inputs_can_stay_borrowed() {
+        let program = parse_ir("fn id[T](x: T) -> T { x }");
+        let lowered = lower_for_codegen(Cow::Borrowed(&program));
+        assert!(matches!(lowered, Cow::Borrowed(_)));
+        assert!(std::ptr::eq(&*lowered, &program));
+    }
+
+    #[test]
+    fn only_the_functions_with_templates_are_rewritten_in_place() {
+        crate::driver::run_on_compiler_stack("template-sites", || {
+            for contracts in ["", " requires x >= 0 ensures result > 0"] {
+                for interval in [None, Some(40), Some(1)] {
+                    let mut source = String::new();
+                    for i in 0..160 {
+                        let text = if interval.is_some_and(|n| i % n == 0) {
+                            r#"f"v={x}""#
+                        } else {
+                            r#""value""#
+                        };
+                        source.push_str(&format!(
+                            "fn op{i}(x: Int) -> Int{contracts} {{ let label = {text}; x + 1 }}\n"
+                        ));
+                    }
+                    source.push_str("fn main() -> Int { let value = 0; value }");
+                    let checked = parse_ir(&source);
+                    let program = crate::contracts::lower_runtime_asserts(&checked);
+                    let sites = Sites::in_program(&program);
+                    let expected = interval.map_or(0, |n| 160 / n);
+                    assert_eq!(sites.templates, expected);
+                    assert_eq!(sites.targets.len(), expected);
+                    eprintln!(
+                        "contracts={} templates={} functions={} scanned={}",
+                        !contracts.is_empty(),
+                        sites.templates,
+                        sites.targets.len(),
+                        sites.scanned
+                    );
+                    let items = program.items.as_ptr();
+                    let stmts = program.items[160].functions()[0].body.stmts.as_ptr();
+                    let result = lower_for_codegen(Cow::Owned(program));
+                    assert_eq!(result.items.as_ptr(), items);
+                    assert_eq!(result.items[160].functions()[0].body.stmts.as_ptr(), stmts);
+                    let after = Sites::in_program(&result);
+                    assert!(after.targets.is_empty());
+                    // Each interpolation adds just the callee and format literal.
+                    assert_eq!(after.scanned, sites.scanned + 2 * expected);
+                }
+            }
+        })
+        .expect("compiler stack");
+    }
+
+    #[test]
+    fn lower_nested_arguments_before_the_outer_format_and_callee() {
+        let mut program = parse_ir(r#"fn label(x: String) -> String { f"outer {f"inner {x}"}" }"#);
+        let body = &mut program.items[0].functions_mut()[0].body;
+        body.node = ir::NodeId(10000);
+        let outer = body.tail.as_mut().expect("outer");
+        outer.node = ir::NodeId(u32::MAX);
+        let span = outer.span;
+        let original = serde_json::to_vec(&program).unwrap();
+        let lowered = lower_for_codegen(Cow::Borrowed(&program));
+        assert!(matches!(lowered, Cow::Owned(_)));
+        assert_eq!(original, serde_json::to_vec(&program).unwrap());
+        let tail = lowered.items[0].functions()[0].body.tail.as_ref().unwrap();
+        assert_eq!(tail.node, ir::NodeId(u32::MAX));
+        assert_eq!(tail.span, span);
+        let ir::ExprKind::Call { callee, args, .. } = &tail.kind else {
+            panic!("outer format");
+        };
+        assert_eq!(args[0].node, ir::NodeId(10003));
+        assert_eq!(callee.node, ir::NodeId(10004));
+        let ir::ExprKind::Call { callee, args, .. } = &args[1].kind else {
+            panic!("inner format");
+        };
+        assert_eq!(args[0].node, ir::NodeId(10001));
+        assert_eq!(callee.node, ir::NodeId(10002));
+    }
+
+    #[test]
+    fn collect_templates_in_fields_invariants_and_method_contracts() {
+        let program = parse_ir(
+            r#"
+struct Label { text: String = f"label {1}" } invariant f"{text}" != ""
+impl Label {
+    fn unchanged(self: Label) -> String { self.text }
+    fn render(self: Label) -> String requires f"{self.text}" != "" ensures f"{result}" != "" {
+        f"{self.text}"
+    }
+}
+"#,
+        );
+        let sites = Sites::in_program(&program);
+        assert_eq!(sites.templates, 5);
+        assert_eq!(sites.targets, [Target::Struct(0), Target::Function(1, 1)]);
+        let result = lower_for_codegen(Cow::Owned(program));
+        assert_eq!(Sites::in_program(&result).templates, 0);
     }
 
     #[test]

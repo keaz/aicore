@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
+use crate::codegen::{emit_llvm_from_lowered, CodegenOptions};
 use crate::contracts::lower_runtime_asserts;
 use crate::driver::has_errors;
 use crate::ir_builder;
@@ -320,8 +320,8 @@ pub fn benchmark_dataset(dataset_root: &Path, iterations: usize) -> anyhow::Resu
             (lowered.ownership.calls, lowered.ownership.borrows, _) =
                 ownership::call_plan(&ir, &typecheck_out, &nothing, &nothing);
             drop(planning);
-            let _ = emit_llvm_with_resolution_and_options(
-                &lowered,
+            let _ = emit_llvm_from_lowered(
+                lowered,
                 Some(&resolution),
                 &path.to_string_lossy(),
                 CodegenOptions::default(),

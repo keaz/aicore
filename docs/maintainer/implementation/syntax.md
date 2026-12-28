@@ -184,7 +184,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 
 - Language surface: `'name: while|loop|for`, `break 'name [value]`, `continue 'name`. Rules: `docs/reference/expressions.md`.
 - Lexer: a quote followed by a name and no closing quote is `TokenKind::Label(name)`; `'a'` stays a `Char`.
-- AST/IR: `While`, `Loop`, `Break` and `Continue` carry `label: Option<String>` (omitted from JSON when absent). `parse_labeled_loop` parses the loop and `set_loop_label` puts the label on the loop node, including the `loop` inside the `if true { ..; loop { .. } }` a `for` desugars to. Passes that rebuild expressions (`ir_builder`, `contracts.rs`, `template_lowering.rs`) copy the label.
+- AST/IR: `While`, `Loop`, `Break` and `Continue` carry `label: Option<String>` (omitted from JSON when absent). `parse_labeled_loop` parses the loop and `set_loop_label` puts the label on the loop node, including the `loop` inside the `if true { ..; loop { .. } }` a `for` desugars to. Passes that rebuild expressions (`ir_builder`, `contracts.rs`) copy the label. Template lowering leaves the label in place.
 - Checker: `LoopContext.label`; `loop_target` resolves the frame a `break`/`continue` targets (E1307), `check_new_loop_label` rejects reused labels (E1308). A labeled break with a value types the target loop.
 - Codegen: `LoopFrame.source_label`; `loop_frame_index` picks the frame, and the break/continue runs drops down to that frame's scope depth before branching.
 - Formatter: prints `'name: ` before `while`, `while let`, `loop` and `for` (`for_loop_label`), and the label after `break`/`continue`.
@@ -258,9 +258,25 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - Verification for #525: `lexer::templates::tests`, formatter test `f_strings_with_quotes_in_their_expressions_round_trip`, rename test `a_rename_of_a_variable_stays_in_its_scope`, `synthesize::tests::a_bracket_in_a_literal_or_in_a_comment_ends_no_spec`, `exec_fstring_expressions_have_quotes_and_braces_of_their_own`, `examples/core/fstring_expressions.aic`.
 - Escaped braces are supported via either `{{`/`}}` or `\{`/`\}`.
 - Parser/IR preserve template literals as explicit expression nodes.
-- A dedicated template-lowering compiler phase (`src/template_lowering.rs`, run by `codegen::emit_llvm_with_resolution_and_options`) rewrites each interpolated template literal to `$template_format(template, arg0, arg1, ...)` (`ast::TEMPLATE_FORMAT_BUILTIN`), keeping the literal's node id. A literal without interpolations becomes a plain string.
+- Before LLVM emission, `src/template_lowering.rs` changes each interpolation to `$template_format(template, arg0, arg1, ...)` (`ast::TEMPLATE_FORMAT_BUILTIN`). It keeps the literal's span and node ID. A literal without interpolations becomes a plain string.
+- `codegen::emit_llvm_from_lowered` takes ownership of the program returned by contract lowering. The frontend retains the checked IR. Clients that need their lowered input afterwards can use `emit_llvm_with_resolution_and_options`. It borrows the input until a template needs rewriting.
+- The scan for the highest allocated node ID also identifies which functions, methods and structs contain templates. Only those items need a second visit. The mutable visitor handles children before their parents so that, for example, the inner format string and callee in `f"outer {f"inner {n}"}"` get IDs before the outer pair. See `examples/core/fstring_expressions.aic` and the tests in `src/template_lowering.rs`.
 - Typechecking accepts `String`, integer, float, `Bool` and `Char` values; it wraps each non-`String` one in `$display` (`ast::DISPLAY_BUILTIN`, an `expr_rewrites` entry), so every `$template_format` argument after the template is a `String`. A type of the program needs an `impl Display`; other types are `E1204`.
 - Reference example: `examples/data/template_literals.aic` (with a line in `scripts/ci/example-results.txt`).
+
+The following example returns zero. The nested interpolation uses both a generic function and a closure in a function with entry and exit checks.
+
+```aic
+fn identity[T](a: T) -> T { a }
+fn render(n: Int) -> String requires n >= 0 ensures result != "" {
+    let fun = |x: Int| -> String { f"{{n}}:{x}" };
+    let text = f"answer {f"left {identity(n)}"} right {fun(9)}";
+    text
+}
+fn main() -> Int {
+    if render(3) == "answer left 3 right {n}:9" { 0 } else { 1 }
+}
+```
 
 ## f-strings Without `std.string` (PARITY-T6, #507)
 

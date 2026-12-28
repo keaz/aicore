@@ -10,8 +10,8 @@ use serde_json::json;
 use crate::associated_types;
 use crate::ast;
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
+    compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CCode,
+    CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::contracts::checked_proofs::CheckedProofs;
 use crate::contracts::proved_steps::ProvedSteps;
@@ -2286,8 +2286,8 @@ pub fn build_with_artifact_options(
     }
 
     let lowered = front.lowered_for(artifact.to_codegen(), &link);
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = emit_llvm_from_lowered(
+        lowered,
         Some(&front.resolution),
         &path.to_string_lossy(),
         CodegenOptions {

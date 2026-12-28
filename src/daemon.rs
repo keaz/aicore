@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
+    compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CodegenOptions,
+    CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::cost::Settings;
 use crate::diagnostics::{dedup_diagnostics, Diagnostic, DiagnosticError};
@@ -466,8 +466,8 @@ impl DaemonState {
 
         let link = link?;
         let lowered = front.lowered_for(artifact.to_codegen(), &link);
-        let llvm = match emit_llvm_with_resolution_and_options(
-            &lowered,
+        let llvm = match emit_llvm_from_lowered(
+            lowered,
             Some(&front.resolution),
             &input.to_string_lossy(),
             CodegenOptions {

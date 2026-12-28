@@ -137,17 +137,17 @@ pub fn analyze_with_sources(
         ..CodegenOptions::default()
     };
     let resolution = Some(&front.resolution);
-    let CodegenOutput {
-        llvm_ir: text,
-        instances,
-        closures,
-    } = emit_llvm_of_sources(&lowered, resolution, &front.file, options, sources)?;
-    let module = telemetry::timed("cost", "read_code", || Module::read(&text));
     // Without `main`, other code calls the functions of the package. C code in an
     // executable calls those that count as exported.
     let is_whole = settings.artifact == ArtifactKind::Exe
         && front.resolution.entry_main().is_some()
         && lowered.ownership.exported.is_empty();
+    let CodegenOutput {
+        llvm_ir: text,
+        instances,
+        closures,
+    } = emit_llvm_of_sources(lowered, resolution, &front.file, options, sources)?;
+    let module = telemetry::timed("cost", "read_code", || Module::read(&text));
     let of_host = settings.is_wasm.then(|| runtime().of_host());
     let runtime = of_host.as_ref().unwrap_or_else(|| runtime());
     let summaries = telemetry::timed("cost", "summaries", || {

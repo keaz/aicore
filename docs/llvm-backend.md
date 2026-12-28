@@ -7,8 +7,8 @@ This document describes the current native backend contract implemented by the R
 ## Backend Flow
 
 1. Frontend pipeline produces typed IR (`run_frontend`).
-2. Contract lowering inserts runtime assertions (`lower_runtime_asserts`).
-3. LLVM IR text is emitted (`emit_llvm` or `emit_llvm_with_options`).
+2. Contract lowering inserts runtime assertions in a copy. The frontend keeps the checked IR for analyses.
+3. The code generator takes that copy (`emit_llvm_from_lowered`), expands [template literals](maintainer/implementation/syntax.md#template-literals-ergo-t2-168) in place and emits LLVM IR. Functions without templates keep their existing bodies. The borrowing APIs (`emit_llvm` and `emit_llvm_with_options`) only need a separate copy when a template changes.
 4. `clang` compiles the LLVM IR and the C runtime to objects, or [the build cache](cli-contract.md#the-build-cache) has them.
 5. `clang` links the objects, or `ar` makes the library.
 

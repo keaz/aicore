@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2606,19 +2607,30 @@ pub fn emit_llvm_with_resolution_and_options(
     file: &str,
     options: CodegenOptions,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_with(program, resolution, file, options, |_| {})
+    emit_llvm_with(Cow::Borrowed(program), resolution, file, options, |_| {})
+}
+
+/// Emit LLVM from the result of contract lowering. The caller still has its
+/// checked IR, and code generation can expand templates in this copy.
+pub fn emit_llvm_from_lowered(
+    program: ir::Program,
+    resolution: Option<&crate::resolver::Resolution>,
+    file: &str,
+    options: CodegenOptions,
+) -> Result<CodegenOutput, Vec<Diagnostic>> {
+    emit_llvm_with(Cow::Owned(program), resolution, file, options, |_| {})
 }
 
 /// The debug information has the lines of the text in `sources`, for the files that have
 /// one there.
 pub(crate) fn emit_llvm_of_sources(
-    program: &ir::Program,
+    program: ir::Program,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
     sources: &Sources,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_with(program, resolution, file, options, |gen| {
+    emit_llvm_with(Cow::Owned(program), resolution, file, options, |gen| {
         gen.use_sources(sources)
     })
 }
@@ -2626,13 +2638,13 @@ pub(crate) fn emit_llvm_of_sources(
 /// When the entry file has the text of `edited`, a panic names a place in the file at the
 /// path, which `edited` comes from.
 pub(crate) fn emit_llvm_of_edited_source(
-    program: &ir::Program,
+    program: ir::Program,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
     edited: Option<(&Path, &EditedSource)>,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_with(program, resolution, file, options, |gen| {
+    emit_llvm_with(Cow::Owned(program), resolution, file, options, |gen| {
         if let Some((path, edited)) = edited {
             gen.use_edited_source(path, edited);
         }
@@ -2640,7 +2652,7 @@ pub(crate) fn emit_llvm_of_edited_source(
 }
 
 fn emit_llvm_with(
-    program: &ir::Program,
+    program: Cow<'_, ir::Program>,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
@@ -2649,7 +2661,7 @@ fn emit_llvm_with(
     let started = Instant::now();
     let _llvm = telemetry::work::phase("llvm");
     let templates = telemetry::work::phase("templates");
-    let template_lowered = crate::template_lowering::lower_template_literals(program);
+    let template_lowered = crate::template_lowering::lower_for_codegen(program);
     drop(templates);
     type_names::start();
     enum_layout::start(options.enums);

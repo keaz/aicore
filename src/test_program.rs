@@ -197,7 +197,7 @@ impl TestProgram {
             None => None,
         };
         let llvm = emit_llvm_of_edited_source(
-            &lowered,
+            lowered,
             Some(&front.resolution),
             &front.file,
             CodegenOptions {

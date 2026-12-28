@@ -5,7 +5,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
+use crate::codegen::{compile_with_clang, emit_llvm_from_lowered, CodegenOptions};
 use crate::driver::{has_errors, run_frontend, run_frontend_without_tests, FrontendOptions};
 use crate::parser;
 use crate::work_dir::WorkDir;
@@ -164,8 +164,8 @@ fn run_codegen_case(path: &Path, expected_output: Option<&str>) -> anyhow::Resul
     }
 
     let lowered = out.lowered();
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = emit_llvm_from_lowered(
+        lowered,
         Some(&out.resolution),
         &path.to_string_lossy(),
         CodegenOptions::default(),
