@@ -24,6 +24,17 @@ class GridTest(unittest.TestCase):
                 self.assertIn("with_capacity(", b)
             self.assertEqual(source.split("fn main()")[1], reserved.split("fn main()")[1])
 
+    def test_template_keeps_the_matrix_and_recurrence(self):
+        for language, path in measure.ORIGINAL.items():
+            reserved = measure.reserve(path.read_text(), language)
+            template = measure.with_template(reserved, language)
+            self.assertEqual(template.split("fn distance(")[0], reserved.split("fn distance(")[0])
+            recurrence = "for i in 1..=a.len"
+            self.assertEqual(template.rsplit(recurrence, 1)[1], reserved.rsplit(recurrence, 1)[1])
+            self.assertIn("row[0] = i", template)
+            with self.assertRaises(ValueError):
+                measure.with_template(template, language)
+
     def test_rejects_missing_or_ambiguous_edits(self):
         for language, path in measure.ORIGINAL.items():
             with self.assertRaises(ValueError):
@@ -43,7 +54,7 @@ class GridTest(unittest.TestCase):
         observations = iter(((999, 999), (1, 3), (2, 2), (100, 400)))
         measured = []
         for i, (grown, reserved) in enumerate(observations):
-            pair = [grown, reserved] if i % 2 else [reserved, grown]
+            pair = [reserved, grown] if i % 2 else [grown, reserved]
             measured.extend(f"{n} 0 0" for n in pair)
         with (tempfile.TemporaryDirectory() as temp, patch.object(measure, "execute", side_effect=measured),
               patch("builtins.print")):

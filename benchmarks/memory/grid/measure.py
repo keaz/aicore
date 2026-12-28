@@ -20,7 +20,7 @@ ORIGINAL = {"aic": GRID / "programs/grid.aic", "rs": GRID / "rust/src/bin/grid.r
 FLAT = HERE.parent / "speed/push.aic"
 # Just before and after an 8 KiB or 16 KiB boundary, with and without a 16-byte header.
 WIDTHS = (1022, 1023, 1024, 1025, 2041, 2046, 2047, 2048, 2049)
-VARIANTS = ("grown", "reserved")
+VARIANTS = ("grown", "reserved", "template")
 CASES = [(language, variant) for variant in VARIANTS for language in ORIGINAL]
 FEATURES = (
     "rows outer_capacity outer_usable cells slots row_usable header "
@@ -59,6 +59,44 @@ def reserve(source: str, language: str) -> str:
     return source
 
 
+def with_template(source: str, language: str) -> str:
+    """Build one zero row. Its first mutation gives each new row independent storage."""
+    before, tail = source.split("fn distance(")
+    if language == "aic":
+        start, end = '    for i in 0..=a.len {', '    for i in 1..=a.len {'
+        replacement = '''    let mut first: Vec[Int] = vec.new_vec_with_capacity(b.len + 1);
+    let mut empty: Vec[Int] = vec.new_vec_with_capacity(b.len + 1);
+    for j in 0..=b.len {
+        first = vec.push(first, j);
+        empty = vec.push(empty, 0);
+    };
+    table = vec.push(table, first);
+    for i in 1..=a.len {
+        let mut row = empty;
+        row[0] = i;
+        table = vec.push(table, row);
+    };
+'''
+    else:
+        start, end = '    for i in 0..=a.len() {', '    for i in 1..=a.len() {'
+        replacement = '''    let mut first = Vec::with_capacity(b.len() + 1);
+    let mut empty = Vec::with_capacity(b.len() + 1);
+    for j in 0..=b.len() {
+        first.push(j as i64);
+        empty.push(0i64);
+    }
+    table.push(first);
+    for i in 1..=a.len() {
+        let mut row = empty.clone();
+        row[0] = i as i64;
+        table.push(row);
+    }
+'''
+    if tail.count(start) != 1 or tail.count(end) != 1:
+        raise ValueError("distance initialization has changed")
+    return before + "fn distance(" + tail[:tail.index(start)] + replacement + tail[tail.index(end):]
+
+
 def phases(source: str, language: str) -> str:
     body, _ = source.split("fn main()")
     if language == "aic":
@@ -89,9 +127,10 @@ def build(aic: Path, out: Path) -> None:
                  "-c", HERE / "observe.c", "-o", out / "runtime.o")
     for language, variant in CASES:
         source = ORIGINAL[language]
-        if variant == "reserved":
-            source = out / f"reserved.{language}"
-            source.write_text(reserve(ORIGINAL[language].read_text(), language))
+        if variant != "grown":
+            source = out / f"{variant}.{language}"
+            code = reserve(ORIGINAL[language].read_text(), language)
+            source.write_text(with_template(code, language) if variant == "template" else code)
         phase = out / f"phases_{variant}.{language}"
         phase.write_text(phases(source.read_text(), language))
         for name, program in (("grid", source), ("phases", phase)):
@@ -175,8 +214,12 @@ def inspect(out: Path, expected: dict[str, str]) -> None:
                 record["vector_growth"] = report["vector_growth"]
                 growth = report["vector_growth"]
                 assert growth["shared_copy"]["count"] == 0
-                if variant == "reserved":
+                if variant != "grown":
                     assert growth["transfer"]["count"] == 0
+                if variant == "template" and name not in ("matrix", "product"):
+                    width = 2041 if name == "grid" else int(name)
+                    assert report["counts"]["detach"]["count"] == 2000
+                    assert report["counts"]["copy"]["bytes"] >= 2000 * width * 8
             if name == "flat":
                 break
             if name == "grid":
@@ -188,7 +231,7 @@ def inspect(out: Path, expected: dict[str, str]) -> None:
                 rows, width = (300, 300) if name in ("matrix", "product") else (2001, int(name))
                 assert group["rows"] == rows and group["cells"] == rows * width
                 assert group["slots"] >= group["cells"] and group["outer_capacity"] >= rows
-                if variant == "reserved":
+                if variant != "grown":
                     assert group["slots"] == rows * width and group["outer_capacity"] == rows
                 group["logical"] = rows * 24 + group["cells"] * 8
                 group["capacity"] = group["outer_capacity"] * 24 + group["slots"] * 8
@@ -208,10 +251,11 @@ def timing(out: Path, expected: dict[str, str], rounds: int) -> None:
     raw = []
     summary = {}
     for name, answer in expected.items():
-        pairs = CASES if name != "flat" else [("aic", variant) for variant in VARIANTS]
+        pairs = CASES if name != "flat" else [("aic", variant) for variant in VARIANTS[:2]]
         for index in range(rounds + 1):
-            # Reverse the within-round order on alternate rounds. Keep the warmup in the raw data.
-            for language, variant in (pairs if index % 2 else reversed(pairs)):
+            # Across 12 rounds each of the six programs occupies each position twice.
+            start = index % len(pairs)
+            for language, variant in pairs[start:] + pairs[:start]:
                 path, args = workload(out, name, language, variant)
                 result = execute([out / "measure", path, *args], answer)
                 user, system, rss = map(int, result.split())
@@ -237,10 +281,12 @@ def timing(out: Path, expected: dict[str, str], rounds: int) -> None:
 
         metrics["aic_reserved_over_grown"] = ratio(("aic", "reserved"), ("aic", "grown"))
         if name != "flat":
+            metrics["aic_template_over_grown"] = ratio(("aic", "template"), ("aic", "grown"))
+            metrics["aic_template_over_reserved"] = ratio(("aic", "template"), ("aic", "reserved"))
             for variant in VARIANTS:
                 metrics[f"{variant}_aic_over_rs"] = ratio(("aic", variant), ("rs", variant))
-        print(name, "reserved/grown CPU", round(metrics["aic_reserved_over_grown"]["median"], 3),
-              flush=True)
+        print(name, {key: round(value["median"], 3) for key, value in metrics.items()
+                     if key.startswith("aic_")}, flush=True)
         (out / "samples.json").write_text(json.dumps(raw, indent=2) + "\n")
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
@@ -262,7 +308,7 @@ def main() -> None:
     out.mkdir(exist_ok=True, parents=True)
     os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
     aic = args.aic.resolve()
-    inputs = [*ORIGINAL.values(), FLAT, HERE / "measure.c", HERE / "observe.c",
+    inputs = [Path(__file__).resolve(), *ORIGINAL.values(), FLAT, HERE / "measure.c", HERE / "observe.c",
               HERE / "phases.aic.in", HERE / "phases.rs.in", HERE / "shared_rows.aic"]
     metadata = {
         "platform": platform.platform(),
