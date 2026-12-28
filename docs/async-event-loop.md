@@ -195,6 +195,14 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
   - queued + active operations are completed/drained,
   - worker is joined before returning.
 
+## File and TLS workers
+
+Each accepted file or TLS operation gets a worker immediately. An idle worker can take the next operation. When all workers are busy, the runtime starts another thread within the existing operation limits. Up to four idle threads per service wait for one second before exiting. A slow file and a slow TLS peer occupy separate workers, and neither service consumes the workers of `std.net`. TLS needs the OpenSSL backend. On Windows a file worker uses the system stack size.
+
+The six `fs.async_*_submit` calls use the file workers. Explicit calls to `fs.spawn_*` and `concurrent.spawn_named` still start individual tasks. An explicit task whose name begins with `fs.` contributes to file pressure, including when you choose the name yourself. The operation limit applies when submitting async file operations. An explicit task can raise the count above that limit.
+
+`fs.async_shutdown` retires idle workers and rejects later file submissions with `Cancelled`. Accepted file operations finish. `tls_async_shutdown` retires idle TLS workers and cancels outstanding operations. Later TLS submissions can start new workers. Wait for a write to finish before starting another if their order matters.
+
 ## Backpressure and Determinism
 
 - Queue-full submission returns `NetError::Timeout`.

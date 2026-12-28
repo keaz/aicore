@@ -4206,9 +4206,10 @@ typedef struct AicConcScopeSlot AicConcScopeSlot;
  * Every `Task` value is an owner. A task without owners runs to its end, and then
  * nobody can ask for its result, so its thread releases it.
  *
- * Whoever sets `taken` releases the result and joins or detaches the thread: the
- * first thread that waits for the task and sees it finished, the last owner of a
- * task whose thread has ended, or that thread itself when nobody else is left.
+ * Whoever sets `taken` releases the result. For a dedicated thread this also
+ * joins or detaches it. For a file worker only the work on this slot must end.
+ * The first waiter, the last owner of an exited task or the worker itself
+ * when nobody else is left can set `taken`.
  * After that the task is `over`. The slot is free again when no owner is left, and
  * the last thread has left the slot. The thread of the task has entered it too.
  */
@@ -4222,7 +4223,12 @@ typedef struct AicConcTaskSlot {
     int64_t waiting; /* threads that wait for the end of the task */
     atomic_int cancelled;
     int panic;
-    int is_fs_operation;
+    int is_fs_operation; /* an "fs." name also counts towards file pressure */
+    int file_worker; /* submitted through std.fs.async_*_submit */
+    uint64_t worker_generation;
+#ifdef AIC_RT_COUNT_MEMORY
+    int32_t place;
+#endif
     AicConcScopeSlot* scope;
     struct AicConcTaskSlot* previous_in_scope;
     struct AicConcTaskSlot* next_in_scope;
@@ -5112,11 +5118,97 @@ static void aic_rt_conc_task_finish(AicConcTaskSlot* slot, int64_t result, int p
     (void)aic_rt_catch(aic_rt_box_release, unused);
 }
 
+/*
+ * Files and TLS can block on an unrelated operation indefinitely. Keep separate
+ * sets of idle threads. A submission takes one immediately or starts a thread,
+ * with the same limit on operations and no queue behind a slow peer or file.
+ * Only idle threads are cached. Excess ones exit, as do those idle for a second.
+ *
+ * Each entry lives on its worker's stack. The pool mutex protects the array
+ * and the handoff. A shutdown retires the idle workers and prevents operations
+ * already in progress from putting their threads back.
+ */
+typedef struct {
+    pthread_cond_t wake;
+    void* next;
+} AicIdleWorker;
+
+typedef struct {
+    pthread_mutex_t mutex;
+    AicIdleWorker* idle[4];
+    size_t count;
+    uint64_t generation;
+} AicWorkers;
+
+static AicWorkers aic_rt_fs_workers = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+
+/* The caller has entered the slot for the worker. On a miss it starts a
+ * thread with the same slot and generation. */
+static int aic_rt_worker_reuse(AicWorkers* workers, void* slot, uint64_t* generation) {
+    pthread_mutex_lock(&workers->mutex);
+    *generation = workers->generation;
+    int found = workers->count != 0;
+    if (found) {
+        AicIdleWorker* worker = workers->idle[--workers->count];
+        worker->next = slot;
+        pthread_cond_signal(&worker->wake);
+    }
+    pthread_mutex_unlock(&workers->mutex);
+    return found;
+}
+
+/* Offer the thread before waking a waiter. A waiter that immediately submits
+ * again can then find the thread that did its last operation. */
+static int aic_rt_worker_offer(AicWorkers* workers, AicIdleWorker* worker, uint64_t generation) {
+    pthread_mutex_lock(&workers->mutex);
+    int keep = generation == workers->generation &&
+        workers->count < sizeof(workers->idle) / sizeof(workers->idle[0]);
+    if (keep) {
+        worker->next = NULL;
+        workers->idle[workers->count++] = worker;
+    }
+    pthread_mutex_unlock(&workers->mutex);
+    return keep;
+}
+
+static void* aic_rt_worker_next(AicWorkers* workers, AicIdleWorker* worker, uint64_t generation) {
+    struct timespec deadline;
+    int error = aic_rt_conc_make_deadline(1000, &deadline);
+    pthread_mutex_lock(&workers->mutex);
+    while (worker->next == NULL && generation == workers->generation) {
+        if (error != 0) {
+            /* No submission or shutdown took the entry before the deadline. */
+            for (size_t i = 0; i < workers->count; ++i) {
+                if (workers->idle[i] == worker) {
+                    workers->idle[i] = workers->idle[--workers->count];
+                    break;
+                }
+            }
+            break;
+        }
+        error = pthread_cond_timedwait(&worker->wake, &workers->mutex, &deadline);
+    }
+    pthread_mutex_unlock(&workers->mutex);
+    return worker->next;
+}
+
+static void aic_rt_workers_retire(AicWorkers* workers) {
+    pthread_mutex_lock(&workers->mutex);
+    workers->generation += 1;
+    while (workers->count != 0) {
+        pthread_cond_signal(&workers->idle[--workers->count]->wake);
+    }
+    pthread_mutex_unlock(&workers->mutex);
+}
+
 /* The last step of the thread. When nobody can ask for the result, the thread
  * clears up behind itself. */
 static void aic_rt_conc_task_exit(AicConcTaskSlot* slot) {
     pthread_mutex_lock(&slot->mutex);
     slot->exited = 1;
+    if (slot->file_worker) {
+        pthread_cond_broadcast(&slot->cond);
+    }
     int is_unwanted = slot->dropped && !slot->taken && slot->waiting == 0;
     slot->taken |= is_unwanted;
     pthread_mutex_unlock(&slot->mutex);
@@ -5127,7 +5219,9 @@ static void aic_rt_conc_task_exit(AicConcTaskSlot* slot) {
     aic_rt_conc_thread_values_end();
     /* The last owner was a value, so the start of the thread is complete, and
      * `thread` is set. */
-    (void)pthread_detach(slot->thread);
+    if (!slot->file_worker) {
+        (void)pthread_detach(slot->thread);
+    }
     aic_rt_conc_task_set_over(slot, aic_rt_conc_task_error(slot));
 }
 
@@ -5174,6 +5268,68 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
     return NULL;
 }
 
+/* Only the six async file operations use these workers. Explicitly spawned
+ * tasks have their own threads, including those with an "fs." name. */
+static void* aic_rt_fs_async_work(void* raw) {
+    AicIdleWorker worker = {.wake = PTHREAD_COND_INITIALIZER};
+    AicConcTaskSlot* slot = (AicConcTaskSlot*)raw;
+    while (slot != NULL) {
+        uint64_t generation = slot->worker_generation;
+#ifdef AIC_RT_COUNT_MEMORY
+        aic_rt_count_at(slot->place);
+#endif
+        aic_rt_conc_set_thread_name(slot->thread_name);
+        aic_rt_conc_task_run(slot);
+        aic_rt_conc_thread_values_end();
+        int keep = !atomic_load(&aic_rt_fs_async_shutdown_requested) &&
+            aic_rt_worker_offer(&aic_rt_fs_workers, &worker, generation);
+        aic_rt_conc_task_exit(slot);
+        aic_rt_conc_task_leave(&slot);
+        (void)atomic_fetch_sub(&aic_rt_conc_thread_count, 1);
+        if (!keep) {
+            break;
+        }
+        slot = (AicConcTaskSlot*)aic_rt_worker_next(&aic_rt_fs_workers, &worker, generation);
+    }
+    pthread_cond_destroy(&worker.wake);
+    return NULL;
+}
+
+static int aic_rt_fs_async_start(AicConcTaskSlot* slot) {
+#ifdef AIC_RT_COUNT_MEMORY
+    slot->place = aic_rt_count_place();
+#endif
+    if (aic_rt_worker_reuse(&aic_rt_fs_workers, slot, &slot->worker_generation)) {
+        return 0;
+    }
+    pthread_t thread;
+    size_t stack = 0;
+#ifndef _WIN32
+    /* The file operations have no recursive calls or user callbacks. */
+    stack = AIC_RT_STACK_MIN_BYTES;
+#endif
+    int error = aic_rt_task_thread_create(&thread, aic_rt_fs_async_work, slot, stack);
+    if (error == 0) {
+        (void)pthread_detach(thread);
+    }
+    return error;
+}
+
+/* A simultaneous submission may have consumed the last place since the
+ * preflight check in std.fs. Reserve it before starting any work. */
+static int64_t aic_rt_fs_async_reserve(void) {
+    if (atomic_load(&aic_rt_fs_async_shutdown_requested)) {
+        return 3;
+    }
+    int64_t count = atomic_load(&aic_rt_fs_async_count);
+    while (count < aic_rt_fs_async_op_limit) {
+        if (atomic_compare_exchange_weak(&aic_rt_fs_async_count, &count, count + 1)) {
+            return 0;
+        }
+    }
+    return 2;
+}
+
 /* Takes a slot for a task that is not started yet. */
 static AicConcTaskSlot* aic_rt_conc_task_take(void) {
     aic_rt_conc_limits_ensure();
@@ -5202,6 +5358,7 @@ static AicConcTaskSlot* aic_rt_conc_task_take(void) {
     atomic_store(&slot->cancelled, 0);
     slot->panic = 0;
     slot->is_fs_operation = 0;
+    slot->file_worker = 0;
     slot->scope = NULL;
     slot->previous_in_scope = NULL;
     slot->next_in_scope = NULL;
@@ -5220,8 +5377,11 @@ static int64_t aic_rt_conc_task_start(
     AicConcScopeSlot* scope,
     int64_t* out_handle
 ) {
-    new_task->is_fs_operation = strncmp(new_task->thread_name, "fs.", 3) == 0;
-    (void)atomic_fetch_add(&aic_rt_fs_async_count, new_task->is_fs_operation);
+    new_task->is_fs_operation = new_task->file_worker ||
+        strncmp(new_task->thread_name, "fs.", 3) == 0;
+    if (!new_task->file_worker && new_task->is_fs_operation) {
+        (void)atomic_fetch_add(&aic_rt_fs_async_count, 1);
+    }
     (void)atomic_fetch_add(&aic_rt_conc_thread_count, 1);
     if (scope != NULL) {
         /* The scope cannot end, because the caller has entered it. */
@@ -5234,12 +5394,11 @@ static int64_t aic_rt_conc_task_start(
     int64_t handle = aic_rt_id_of_handle(slot_handle);
     AicConcTaskSlot* for_thread =
         (AicConcTaskSlot*)aic_rt_slot_enter(&aic_rt_conc_tasks, slot_handle);
-    int error = aic_rt_task_thread_create(
-        &new_task->thread,
-        aic_rt_conc_task_main,
-        for_thread,
-        new_task->stack_bytes
-    );
+    int error = new_task->file_worker
+        ? aic_rt_fs_async_start(for_thread)
+        : aic_rt_task_thread_create(
+            &new_task->thread, aic_rt_conc_task_main, for_thread, new_task->stack_bytes
+        );
     if (error != 0) {
         (void)atomic_fetch_sub(&aic_rt_conc_thread_count, 1);
         (void)atomic_fetch_sub(&aic_rt_fs_async_count, new_task->is_fs_operation);
@@ -5266,18 +5425,22 @@ static int64_t aic_rt_conc_task_start_in(
     int64_t scope_id,
     int64_t* out_handle
 ) {
-    if (scope_id == 0) {
-        return aic_rt_conc_task_start(new_task, NULL, out_handle);
-    }
     int64_t status = 4;
-    AIC_RT_USE_SCOPE(scope, scope_id);
-    if (scope != NULL && pthread_mutex_lock(&scope->mutex) == 0) {
-        status = scope->closed ? 4 : atomic_load(&scope->cancelled) ? 3 : 0;
+    if (scope_id == 0) {
+        status = new_task->file_worker ? aic_rt_fs_async_reserve() : 0;
         if (status == 0) {
-            status = aic_rt_conc_task_start(new_task, scope, out_handle);
-            new_task = NULL;
+            return aic_rt_conc_task_start(new_task, NULL, out_handle);
         }
-        pthread_mutex_unlock(&scope->mutex);
+    } else {
+        AIC_RT_USE_SCOPE(scope, scope_id);
+        if (scope != NULL && pthread_mutex_lock(&scope->mutex) == 0) {
+            status = scope->closed ? 4 : atomic_load(&scope->cancelled) ? 3 : 0;
+            if (status == 0) {
+                status = aic_rt_conc_task_start(new_task, scope, out_handle);
+                new_task = NULL;
+            }
+            pthread_mutex_unlock(&scope->mutex);
+        }
     }
     if (new_task != NULL) {
         (void)atomic_fetch_sub(&aic_rt_conc_task_count, 1);
@@ -5296,6 +5459,7 @@ static int64_t aic_rt_conc_start_thread(
     const char* name_ptr,
     int64_t name_len,
     int64_t stack_bytes,
+    int file_worker,
     int64_t* out_handle
 ) {
     if (out_handle != NULL) {
@@ -5314,6 +5478,7 @@ static int64_t aic_rt_conc_start_thread(
     slot->entry_fn = (AicConcEntryFn)(intptr_t)entry_fn;
     slot->entry_env = (void*)(intptr_t)entry_env;
     slot->stack_bytes = (size_t)stack_bytes;
+    slot->file_worker = file_worker;
     aic_rt_conc_task_set_name(slot, name_ptr, name_len);
     return aic_rt_conc_task_start_in(slot, scope_id, out_handle);
 }
@@ -5327,6 +5492,7 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
     const char* name_ptr,
     int64_t name_len,
     int64_t stack_bytes,
+    int file_worker,
     int64_t* out_handle
 ) {
     int64_t rc = aic_rt_conc_start_thread(
@@ -5336,6 +5502,7 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
         name_ptr,
         name_len,
         stack_bytes,
+        file_worker,
         out_handle
     );
     if (rc != 0) {
@@ -5345,7 +5512,7 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
 }
 
 int64_t aic_rt_conc_spawn_fn(int64_t entry_fn, int64_t entry_env, int64_t* out_handle) {
-    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, 0, NULL, 0, 0, out_handle);
+    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, 0, NULL, 0, 0, 0, out_handle);
 }
 
 /* `std` has checked that `stack_bytes` is above zero. */
@@ -5362,6 +5529,7 @@ int64_t aic_rt_conc_spawn_fn_stack(
         NULL,
         0,
         stack_bytes,
+        0,
         out_handle
     );
 }
@@ -5382,7 +5550,22 @@ int64_t aic_rt_conc_spawn_fn_named(
         name_ptr,
         name_len,
         0,
+        0,
         out_handle
+    );
+}
+
+int64_t aic_rt_fs_async_spawn(
+    int64_t entry_fn,
+    int64_t entry_env,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    int64_t* out_handle
+) {
+    (void)name_cap;
+    return aic_rt_conc_spawn_fn_with_scope(
+        entry_fn, entry_env, 0, name_ptr, name_len, 0, 1, out_handle
     );
 }
 
@@ -5423,7 +5606,7 @@ int64_t aic_rt_conc_scope_spawn_fn(int64_t scope_id, int64_t entry_fn, int64_t e
         aic_rt_box_release((void*)(intptr_t)entry_env);
         return 4;
     }
-    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, scope_id, NULL, 0, 0, out_handle);
+    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, scope_id, NULL, 0, 0, 0, out_handle);
 }
 
 /* What a join does with the result of the task, which is in a box. */
@@ -5495,9 +5678,16 @@ static int64_t aic_rt_conc_join_internal(
         return status;
     }
     slot->taken = 1;
+    /* A worker can already have another job. Wait only for the cleanup of
+     * this task, just as joining its own thread would have done. */
+    while (slot->file_worker && !slot->exited) {
+        pthread_cond_wait(&slot->cond, &slot->mutex);
+    }
     pthread_mutex_unlock(&slot->mutex);
 
-    (void)pthread_join(slot->thread, NULL);
+    if (!slot->file_worker) {
+        (void)pthread_join(slot->thread, NULL);
+    }
     int64_t status = aic_rt_conc_task_error(slot);
     if (status == 0) {
         aic_rt_conc_deliver_result(slot, use, out_value);
@@ -5528,7 +5718,9 @@ int64_t aic_rt_conc_task_end(int64_t handle) {
     slot->taken |= is_unwanted;
     pthread_mutex_unlock(&slot->mutex);
     if (is_unwanted) {
-        (void)pthread_join(slot->thread, NULL);
+        if (!slot->file_worker) {
+            (void)pthread_join(slot->thread, NULL);
+        }
         aic_rt_conc_task_release_result(slot);
         aic_rt_conc_task_set_over(slot, aic_rt_conc_task_error(slot));
     } else if (is_over) {
@@ -5681,6 +5873,7 @@ int64_t aic_rt_fs_async_submit_allowed(int64_t* out_allowed) {
 
 int64_t aic_rt_fs_async_shutdown(int64_t* out_ok) {
     atomic_store(&aic_rt_fs_async_shutdown_requested, 1);
+    aic_rt_workers_retire(&aic_rt_fs_workers);
     if (out_ok != NULL) {
         *out_ok = 1;
     }

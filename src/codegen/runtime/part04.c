@@ -4456,7 +4456,7 @@ typedef struct {
     AicKeptBytes kept;   /* guarded by `mutex` */
 } AicTlsSlot;
 
-/* A send or a receive on a thread of its own. `mutex` guards every field after
+/* A send or a receive with a worker of its own until completion. `mutex` guards every field after
  * it. A thread that uses the operation has entered its slot. The owners have the same
  * meaning as for AicNetAsyncOp. */
 typedef struct {
@@ -4467,6 +4467,7 @@ typedef struct {
     int claimed; /* one caller waits for the result, or took it */
     int abandoned;
     int worker_running;
+    uint64_t worker_generation;
     int op_kind;
     int64_t tls_handle;
     int64_t max_bytes;
@@ -4484,6 +4485,7 @@ static AicSlotTable aic_rt_tls_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicTlsAsyn
 static int64_t aic_rt_tls_table_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_tls_async_op_limit = AIC_RT_TLS_ASYNC_OP_CAP;
 static atomic_int aic_rt_tls_async_threads = 0;
+static AicWorkers aic_rt_tls_workers = {.mutex = PTHREAD_MUTEX_INITIALIZER};
 static pthread_once_t aic_rt_tls_limits_once = PTHREAD_ONCE_INIT;
 #if AIC_RT_TLS_OPENSSL
 static pthread_once_t aic_rt_tls_init_once = PTHREAD_ONCE_INIT;
@@ -5033,12 +5035,12 @@ static void aic_rt_tls_async_thread_ends(atomic_int** threads) {
     (void)atomic_fetch_sub(*threads, 1);
 }
 
-/* The submitting thread entered the operation for this thread. */
-static void* aic_rt_tls_async_worker_main(void* raw) {
+/* The submitting thread entered the operation for this worker. */
+static int aic_rt_tls_async_work(AicTlsAsyncOp* raw, AicIdleWorker* worker) {
     /* Runs last, when the thread holds nothing any more. */
     atomic_int* threads AIC_RT_ON_EXIT(aic_rt_tls_async_thread_ends) = &aic_rt_tls_async_threads;
     (void)threads;
-    AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = (AicTlsAsyncOp*)raw;
+    AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = raw;
     int64_t err = 0;
     int64_t sent = 0;
     if (op->op_kind == AIC_RT_TLS_ASYNC_OP_SEND) {
@@ -5067,12 +5069,27 @@ static void* aic_rt_tls_async_worker_main(void* raw) {
         op->out_int = sent;
         op->done = 1;
     }
+    int keep = aic_rt_worker_offer(&aic_rt_tls_workers, worker, op->worker_generation);
     op->worker_running = 0;
     pthread_cond_broadcast(&op->cond);
     if (op->abandoned) {
         (void)aic_rt_slot_end(op);
     }
     pthread_mutex_unlock(&op->mutex);
+    return keep;
+}
+
+static void* aic_rt_tls_async_worker_main(void* raw) {
+    AicIdleWorker worker = {.wake = PTHREAD_COND_INITIALIZER};
+    AicTlsAsyncOp* op = (AicTlsAsyncOp*)raw;
+    while (op != NULL) {
+        uint64_t generation = op->worker_generation;
+        if (!aic_rt_tls_async_work(op, &worker)) {
+            break;
+        }
+        op = (AicTlsAsyncOp*)aic_rt_worker_next(&aic_rt_tls_workers, &worker, generation);
+    }
+    pthread_cond_destroy(&worker.wake);
     return NULL;
 }
 
@@ -5138,15 +5155,17 @@ static int64_t aic_rt_tls_async_submit(
 
     int64_t op_id = aic_rt_slot_open(op) + AIC_RT_TLS_OP_MARK;
     AIC_RT_USE_TLS_OP(for_worker, op_id);
-    pthread_t worker;
     (void)atomic_fetch_add(&aic_rt_tls_async_threads, 1);
-    if (pthread_create(&worker, NULL, aic_rt_tls_async_worker_main, for_worker) != 0) {
-        (void)atomic_fetch_sub(&aic_rt_tls_async_threads, 1);
-        (void)aic_rt_slot_end(op);
-        return 7;
+    if (!aic_rt_worker_reuse(&aic_rt_tls_workers, for_worker, &op->worker_generation)) {
+        pthread_t worker;
+        if (pthread_create(&worker, NULL, aic_rt_tls_async_worker_main, for_worker) != 0) {
+            (void)atomic_fetch_sub(&aic_rt_tls_async_threads, 1);
+            (void)aic_rt_slot_end(op);
+            return 7;
+        }
+        (void)pthread_detach(worker);
     }
     for_worker = NULL;
-    (void)pthread_detach(worker);
     if (out_op != NULL) {
         *out_op = op_id;
     }
@@ -5414,6 +5433,7 @@ int64_t aic_rt_tls_async_shutdown(void) {
             aic_rt_net_wake_users(stream->fd);
         }
     }
+    aic_rt_workers_retire(&aic_rt_tls_workers);
     return 0;
 }
 

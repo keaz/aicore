@@ -76,6 +76,42 @@ pub fn verify_static_with_context(
     item_modules: Option<&[Option<Vec<String>>]>,
     module_files: Option<&BTreeMap<String, String>>,
 ) -> Vec<Diagnostic> {
+    verify_for_build(program, file, item_modules, module_files, None)
+}
+
+/// The positive verdicts of one immutable build. Symbols and nodes name a clause only
+/// within that build. The program, type information and build settings stay together
+/// in the driver until lowering. Neither serialized IR nor reports carry these facts.
+#[derive(Default)]
+pub(crate) struct VerifiedClauses {
+    proved: BTreeSet<(ir::SymbolId, ClauseKind, ir::NodeId)>,
+}
+
+impl VerifiedClauses {
+    fn accepts(func: &ir::Function) -> bool {
+        (func.requires.is_some() || func.ensures.is_some())
+            && !func.is_extern
+            && !func.is_async
+            && !func.is_unsafe
+            && func.default_method.is_none()
+            && func.generics.is_empty()
+            && func.effects.is_empty()
+            && func.effect_variables.is_empty()
+            && func.capabilities.is_empty()
+            && func
+                .ensures
+                .as_ref()
+                .is_none_or(|ens| old::old_values(ens).is_empty())
+    }
+}
+
+pub(crate) fn verify_for_build(
+    program: &ir::Program,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+    mut verified: Option<&mut VerifiedClauses>,
+) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let files = SourceFiles {
         program,
@@ -90,7 +126,14 @@ pub fn verify_static_with_context(
         let before = diagnostics.len();
         match item {
             ir::Item::Function(func) => {
-                verify_function_contracts(func, None, program, item_file, &mut diagnostics);
+                verify_function_contracts(
+                    func,
+                    None,
+                    program,
+                    item_file,
+                    &mut diagnostics,
+                    verified.as_deref_mut(),
+                );
             }
             ir::Item::Impl(impl_def) => {
                 for method in &impl_def.methods {
@@ -101,6 +144,9 @@ pub fn verify_static_with_context(
                         program,
                         item_file,
                         &mut diagnostics,
+                        verified
+                            .as_deref_mut()
+                            .filter(|_| !program.inherited_contracts.contains_key(&method.symbol)),
                     );
                 }
             }
@@ -771,11 +817,19 @@ fn verify_function_contracts(
     types: &dyn TypeNames,
     item_file: &str,
     diagnostics: &mut Vec<Diagnostic>,
+    verified: Option<&mut VerifiedClauses>,
 ) {
     if func.is_intrinsic {
         // There is no body to prove its clauses with.
         return;
     }
+    // Inherited clauses can change source locations during lowering.
+    let mut verified = verified.filter(|_| of_trait.is_none() && VerifiedClauses::accepts(func));
+    let mut remember = |kind, node| {
+        if let Some(known) = verified.as_deref_mut() {
+            known.proved.insert((func.symbol, kind, node));
+        }
+    };
     // Each written clause is proved and reported on its own, so a false or
     // discharged clause points at that clause (#504).
     let mut requires = func.requires_clauses();
@@ -807,6 +861,9 @@ fn verify_function_contracts(
                 ),
             );
             continue;
+        }
+        if verdict == ProofState::True {
+            remember(ClauseKind::Requires, req.node);
         }
         match verdict {
             ProofState::False => diagnostics.push(
@@ -852,6 +909,9 @@ fn verify_function_contracts(
 
     for (index, ens) in func.ensures_clauses().into_iter().enumerate() {
         let proof = prove_ensures(func, ens, types);
+        if proof.is_proved() {
+            remember(ClauseKind::Ensures, ens.node);
+        }
         let is_about_each_result =
             matches!(proof, EnsuresProof::AlwaysFalse | EnsuresProof::SaysNothing);
         if func.default_method == ir::DefaultMethod::Contract && !is_about_each_result {
@@ -970,6 +1030,18 @@ pub(crate) fn lower_with_proofs(
     program: &ir::Program,
     proofs: Option<CheckedProofs>,
 ) -> ir::Program {
+    lower_program(program, proofs, None)
+}
+
+pub(crate) fn lower_verified(program: &ir::Program, verified: &VerifiedClauses) -> ir::Program {
+    lower_program(program, None, Some(verified))
+}
+
+fn lower_program(
+    program: &ir::Program,
+    proofs: Option<CheckedProofs>,
+    verified: Option<&VerifiedClauses>,
+) -> ir::Program {
     let keeps_all = proofs.is_some();
     let mut lowered = program.clone();
     lowered.checked_proofs = proofs.map(Box::new);
@@ -1011,10 +1083,10 @@ pub(crate) fn lower_with_proofs(
                     c_functions.push(ir::Item::Function(c_function));
                     continue;
                 }
-                checks.lower(func, int, &mut alloc);
+                let rewritten = checks.lower(func, int, &mut alloc);
                 lower_function_contracts(
                     func,
-                    (program, keeps_all),
+                    (program, keeps_all, verified.filter(|_| !rewritten)),
                     &constructors,
                     &mut lowered.ownership.moves,
                     &mut alloc,
@@ -1023,10 +1095,10 @@ pub(crate) fn lower_with_proofs(
             }
             ir::Item::Impl(impl_def) => {
                 for method in &mut impl_def.methods {
-                    checks.lower(method, int, &mut alloc);
+                    let rewritten = checks.lower(method, int, &mut alloc);
                     lower_function_contracts(
                         method,
-                        (program, keeps_all),
+                        (program, keeps_all, verified.filter(|_| !rewritten)),
                         &constructors,
                         &mut lowered.ownership.moves,
                         &mut alloc,
@@ -1072,7 +1144,7 @@ pub(crate) fn lower_with_proofs(
 /// runtime asserts and routes struct literals through invariant constructors.
 fn lower_function_contracts(
     func: &mut ir::Function,
-    (types, keeps_all): (&dyn TypeNames, bool),
+    (types, keeps_all, verified): (&dyn TypeNames, bool, Option<&VerifiedClauses>),
     constructors: &Constructors,
     moves: &mut BTreeMap<ir::NodeId, MovedParts>,
     alloc: &mut IdAlloc,
@@ -1086,16 +1158,27 @@ fn lower_function_contracts(
 
     // Only the clauses the prover cannot discharge are checked at run time,
     // in source order, so the first violated clause panics (#504).
+    let proved = |kind, node| {
+        verified.is_some_and(|known| known.proved.contains(&(func.symbol, kind, node)))
+    };
     let mut residual_requires = func
         .requires_clauses()
         .into_iter()
-        .filter(|req| keeps_all || prove_requires(func, req, types) != ProofState::True)
+        .filter(|req| {
+            keeps_all
+                || (!proved(ClauseKind::Requires, req.node)
+                    && prove_requires(func, req, types) != ProofState::True)
+        })
         .cloned()
         .collect::<Vec<_>>();
     let mut residual_ensures = func
         .ensures_clauses()
         .into_iter()
-        .filter(|ens| keeps_all || !prove_ensures(func, ens, types).is_proved())
+        .filter(|ens| {
+            keeps_all
+                || (!proved(ClauseKind::Ensures, ens.node)
+                    && !prove_ensures(func, ens, types).is_proved())
+        })
         .cloned()
         .collect::<Vec<_>>();
 
@@ -2187,6 +2270,73 @@ mod tests {
         let ir = build(&program.expect("program"));
         let diags = verify_static(&ir, "test.aic");
         assert!(diags.iter().any(|d| d.code == "E4002"));
+    }
+
+    #[test]
+    fn residual_lowering_only_reproves_open_clauses() {
+        use super::{Constructors, IdAlloc, TypeNames, VerifiedClauses};
+        use std::cell::Cell;
+
+        // Both provers ask for the parameter type on entry.
+        struct Types<'a>(&'a ir::Program, Cell<usize>);
+        impl TypeNames for Types<'_> {
+            fn type_name(&self, id: ir::TypeId) -> Option<&str> {
+                self.1.set(self.1.get() + 1);
+                self.0.type_name(id)
+            }
+        }
+        for (clauses, count, all_proved) in [
+            ("requires true ensures result >= 0", 2, true),
+            (
+                "requires x >= 0 requires true ensures result >= 0 ensures result == x",
+                2,
+                false,
+            ),
+            ("requires x >= 0 ensures result == x", 0, false),
+            (
+                "requires x >= 0 requires true ensures result >= 0 ensures result == old(x)",
+                0,
+                false,
+            ),
+            (
+                "effects { panic } requires true ensures result >= 0",
+                0,
+                false,
+            ),
+        ] {
+            let src = format!("fn f(x: Int) -> Int {clauses} {{ if x < 0 {{ 0 }} else {{ x }} }}");
+            let (ast, diagnostics) = parse(&src, "test.aic");
+            assert!(diagnostics.is_empty(), "{clauses}: {diagnostics:?}");
+            let program = build(&ast.expect("program"));
+            let mut known = VerifiedClauses::default();
+            let diagnostics =
+                super::verify_for_build(&program, "test.aic", None, None, Some(&mut known));
+            assert!(
+                !crate::driver::has_errors(&diagnostics),
+                "{clauses}: {diagnostics:?}"
+            );
+            assert_eq!(known.proved.len(), count, "{clauses}");
+            let ir::Item::Function(func) = &program.items[0] else {
+                unreachable!()
+            };
+            let lower = |verified| {
+                let types = Types(&program, Cell::new(0));
+                let mut lowered = func.clone();
+                super::lower_function_contracts(
+                    &mut lowered,
+                    (&types, false, verified),
+                    &Constructors::of(&Default::default(), Default::default()),
+                    &mut Default::default(),
+                    &mut IdAlloc::from_program(&program),
+                );
+                (types.1.get(), serde_json::to_vec(&lowered).unwrap())
+            };
+            let (before, original) = lower(None);
+            let (after, candidate) = lower(Some(&known));
+            assert_eq!(original, candidate, "{clauses}");
+            assert_eq!(after == 0, all_proved, "{clauses}");
+            assert_eq!(after < before, count != 0, "{clauses}");
+        }
     }
 
     fn impl_methods(program: &ir::Program) -> Vec<&ir::Function> {

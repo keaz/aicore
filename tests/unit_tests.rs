@@ -2055,6 +2055,21 @@ fn wrap() -> String {
 }
 
 #[test]
+fn unit_dyn_trait_receivers_cannot_cross_the_c_abi() {
+    let ir = lower(
+        r#"
+trait Handler { fn value(self: Self) -> Int; }
+extern "C" fn c_value(x: dyn Handler) -> Int effects { };
+fn main() -> Int { 0 }
+"#,
+    );
+    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
+    let out = check(&ir, &res, "unit.aic");
+    assert!(out.diagnostics.iter().any(|d| d.code == "E2123"));
+}
+
+#[test]
 fn unit_extern_signature_rejects_non_c_abi_types() {
     let src = r#"
 extern "C" fn c_take_bytes(s: Bytes) -> Int effects { };
@@ -3754,13 +3769,13 @@ fn unit_std_fs_task_async_helpers_are_declared() {
         "concurrent.aic_conc_spawn_fn_named_intrinsic(\"fs.read_bytes\"",
         "concurrent.aic_conc_spawn_fn_named_intrinsic(\"fs.write_bytes\"",
         "concurrent.aic_conc_spawn_fn_named_intrinsic(\"fs.append_bytes\"",
-        "match spawn_read_text(path) {",
-        "match spawn_write_text(path, content) {",
-        "match spawn_append_text(path, content) {",
-        "match spawn_read_bytes(path) {",
-        "match spawn_write_bytes(path, content) {",
-        "match spawn_append_bytes(path, content) {",
         "match aic_fs_async_submit_allowed_intrinsic() {",
+        "aic_fs_async_spawn_intrinsic(\"fs.read_text\"",
+        "aic_fs_async_spawn_intrinsic(\"fs.write_text\"",
+        "aic_fs_async_spawn_intrinsic(\"fs.append_text\"",
+        "aic_fs_async_spawn_intrinsic(\"fs.read_bytes\"",
+        "aic_fs_async_spawn_intrinsic(\"fs.write_bytes\"",
+        "aic_fs_async_spawn_intrinsic(\"fs.append_bytes\"",
         "concurrent.poll_value_task(task)",
         "concurrent.cancel_value_task(fs_async_bool_task(op))",
         "concurrent.cancel_value_task(fs_async_text_task(op))",
@@ -3770,7 +3785,7 @@ fn unit_std_fs_task_async_helpers_are_declared() {
     ] {
         assert!(
             fs_source.contains(lowering),
-            "std/fs.aic task-backed async helper must delegate through named concurrency spawn intrinsic: {lowering}"
+            "std/fs.aic task-backed async helper must keep service submissions separate from explicit tasks: {lowering}"
         );
     }
 }

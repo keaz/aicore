@@ -82,6 +82,16 @@ fn assert_errors(source: &str, expected: &[(&str, &str, &str)]) {
 }
 
 #[test]
+fn local_and_escaping_trait_receivers_keep_their_values() {
+    assert_lines(
+        include_str!("support/trait_receivers.aic"),
+        &[
+            "7", "9", "14", "13", "15", "14", "23", "19", "18", "19", "19", "9",
+        ],
+    );
+}
+
+#[test]
 fn a_generic_method_of_a_bound_has_the_types_of_its_arguments() {
     assert_lines(
         r##"

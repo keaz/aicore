@@ -385,6 +385,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_rand_secure_range(i64, i64, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn_named(i64, i64, i8*, i64, i64, i64*)\n");
+        text.push_str("declare i64 @aic_rt_fs_async_spawn(i64, i64, i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn_stack(i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_join(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_join_value(i64, i64*)\n");
@@ -2646,7 +2647,7 @@ impl<'a> Generator<'a> {
             // Temporaries of the statement live until its end.
             self.open_statement(fctx);
             self.note_place(stmt.span().start, fctx);
-            let binding = self.gen_stmt(stmt, fctx);
+            let binding = self.gen_stmt(block, index, fctx);
             if let Some(slot) = binding.as_ref().and_then(|binding| binding.slot.as_ref()) {
                 self.note_owned_binding(&slot.ty, &slot.ptr, fctx);
             }
@@ -2705,8 +2706,13 @@ impl<'a> Generator<'a> {
 
     /// Lowers one statement. A `let` returns the local it creates, which the
     /// block registers once the temporaries of the statement are released.
-    fn gen_stmt(&mut self, stmt: &ir::Stmt, fctx: &mut FnCtx) -> Option<LetBinding> {
-        match stmt {
+    fn gen_stmt(
+        &mut self,
+        block: &ir::Block,
+        index: usize,
+        fctx: &mut FnCtx,
+    ) -> Option<LetBinding> {
+        match &block.stmts[index] {
             ir::Stmt::Let {
                 symbol,
                 name,
@@ -2756,9 +2762,13 @@ impl<'a> Generator<'a> {
                 let is_step = generator_borrow::is_vec_loop_step(&value.ty);
                 let expected = expected.filter(|_| !is_step);
                 let expected = expected.unwrap_or_else(|| value.ty.clone());
-                let Some(value) = self.coerce_value_to_expected(value, &expected, *span, fctx)
-                else {
-                    return None;
+                let value = match &expected {
+                    LType::DynTrait(trait_name)
+                        if self.can_borrow_receiver(block, index, trait_name, &value.ty, fctx) =>
+                    {
+                        self.make_dyn_value(value, trait_name, *span, true, fctx)?
+                    }
+                    _ => self.coerce_value_to_expected(value, &expected, *span, fctx)?,
                 };
                 if value.ty != expected {
                     self.diagnostics.push(Diagnostic::error(
@@ -6873,11 +6883,25 @@ impl<'a> Generator<'a> {
             );
             return None;
         }
-        let concrete_ty = value.ty.clone();
-        let (vtable_global, trait_info) =
-            self.ensure_dyn_vtable_for_concrete(trait_name, &concrete_ty, span)?;
+        self.make_dyn_value(value, trait_name, span, false, fctx)
+    }
 
-        let data_ptr = self.emit_box_alloc(&value, fctx);
+    fn make_dyn_value(
+        &mut self,
+        value: Value,
+        trait_name: &str,
+        span: crate::span::Span,
+        borrowed: bool,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let (vtable_global, trait_info) =
+            self.ensure_dyn_vtable_for_concrete(trait_name, &value.ty, span)?;
+
+        let data_ptr = if borrowed {
+            self.emit_borrowed_box(&value, fctx)
+        } else {
+            self.emit_box_alloc(&value, fctx)
+        };
 
         let vtable_ptr = self.new_temp();
         fctx.lines.push(format!(
@@ -6908,7 +6932,13 @@ impl<'a> Generator<'a> {
             ty: dyn_ty,
             repr: Some(with_vtable),
         };
-        Some(self.temp_value(value, fctx))
+        if borrowed {
+            // Like a closure that borrows its captures, this local owns no block.
+            fctx.mem.literals.extend(value.repr.clone());
+            Some(value)
+        } else {
+            Some(self.temp_value(value, fctx))
+        }
     }
 
     pub(super) fn ensure_dyn_trait_info(

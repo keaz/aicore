@@ -37,7 +37,9 @@ impl<'a> Generator<'a> {
             "poll_value_task" | "aic_conc_poll_value_intrinsic" => "poll_value_task",
             "cancel_value_task" | "aic_conc_cancel_value_intrinsic" => "cancel_value_task",
             "aic_conc_spawn_fn_intrinsic" => "spawn_fn",
-            "aic_conc_spawn_fn_named_intrinsic" => "spawn_fn_named",
+            "aic_conc_spawn_fn_named_intrinsic" | "aic_fs_async_spawn_intrinsic" => {
+                "spawn_fn_named"
+            }
             "aic_conc_spawn_fn_stack_intrinsic" => "spawn_fn_stack",
             "aic_conc_join_value_intrinsic" => "join_value",
             "aic_conc_scope_new_intrinsic" => "scope_new",
@@ -793,8 +795,13 @@ impl<'a> Generator<'a> {
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
         let err = self.new_temp();
+        let runtime = if name == "aic_fs_async_spawn_intrinsic" {
+            "aic_rt_fs_async_spawn"
+        } else {
+            "aic_rt_conc_spawn_fn_named"
+        };
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_spawn_fn_named(i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64* {})",
+            "  {} = call i64 @{runtime}(i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64* {})",
             err, entry_fn_raw, entry_env_raw, name_ptr, name_len, name_cap, handle_slot
         ));
         let handle = self.new_temp();

@@ -242,6 +242,7 @@ const RUNS_CODE: &[&str] = &[
     "conc_wait_any",
     "conc_wait_pair",
     "env_set_args",
+    "fs_async_spawn",
     "handle_detach",
     "handle_release",
     "run_program",

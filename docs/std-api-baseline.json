@@ -2773,6 +2773,11 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_async_spawn_intrinsic[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_async_submit_allowed_intrinsic() -> Result[Bool, FsError] effects { concurrency }"
     },
     {

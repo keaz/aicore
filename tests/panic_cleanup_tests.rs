@@ -103,6 +103,29 @@ fn assert_cases_with(items: &str, cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn a_panic_in_a_trait_method_releases_only_the_owned_values() {
+    assert_cases_with(
+        r#"
+trait Check { fn read(self: Self) -> Int effects { io } capabilities { io }; }
+struct Plain { n: Int }
+impl Check[Plain] { fn read(self: Plain) -> Int effects { io } capabilities { io } { fail(self.n) } }
+struct Owned { token: Lease }
+impl Check[Owned] { fn read(self: Owned) -> Int effects { io } capabilities { io } { fail(self.token.id) } }
+"#,
+        &[
+            (
+                "let a = lease(1); let item: dyn Check = Plain { n: 1 }; item.read()",
+                "drop 1; panic",
+            ),
+            (
+                "let a = lease(1); let item: dyn Check = Owned { token: lease(2) }; item.read()",
+                "drop 2; drop 1; panic",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn a_panic_releases_what_each_frame_owns() {
     assert_cases(&[
         // The callee borrows the first lease: its owner releases it, once.

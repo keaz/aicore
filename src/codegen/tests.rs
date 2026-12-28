@@ -634,6 +634,41 @@ fn emit_checked_with(src: &str, options: CodegenOptions) -> String {
 }
 
 #[test]
+fn only_a_local_trait_receiver_used_once_can_borrow_its_box() {
+    let llvm = emit_checked(include_str!("../../tests/support/trait_receivers.aic"));
+    for name in ["immediate", "tail_receiver", "default_body"] {
+        let body = function_body(&llvm, &format!("aic_{name}"));
+        assert!(!body.contains("@aic_rt_box_alloc("), "{name}: {body}");
+        assert!(body.contains("@aic_dyn_vtable_"), "{name}: {body}");
+        assert!(body.contains("i64 -1, 0"), "{name}: {body}");
+        assert!(
+            !body.contains("@aic_mem_release_ordered("),
+            "{name}: {body}"
+        );
+    }
+    for name in [
+        "returned",
+        "upcast",
+        "alias",
+        "captured",
+        "stored",
+        "reassigned",
+        "nested",
+        "counted",
+    ] {
+        let body = function_body(&llvm, &format!("aic_{name}"));
+        assert!(body.contains("@aic_rt_box_alloc("), "{name}: {body}");
+    }
+    // The method runs in the poll function. The constructor allocates the frame itself.
+    let poll = function_body(&llvm, "aic_delayed")
+        .split_whitespace()
+        .find(|word| word.starts_with("@__aic_async_poll_"))
+        .expect("the poll function");
+    let body = function_body(&llvm, &poll[1..]);
+    assert!(body.contains("@aic_dyn_vtable_") && body.contains("@aic_rt_box_alloc("));
+}
+
+#[test]
 fn a_for_loop_that_only_leaves_with_an_item_moves_no_other_item() {
     let src = r#"
 import std.vec;
@@ -1990,6 +2025,8 @@ fn fs_runtime_controls_lower_to_filesystem_runtime_symbols() {
 import std.fs;
 
 fn main() -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+let _explicit = spawn_read_text("demo.txt");
+let _submitted = async_read_text_submit("demo.txt");
 let _pressure = async_runtime_pressure();
 let _shutdown = async_shutdown();
 0
@@ -2007,6 +2044,13 @@ let _shutdown = async_shutdown();
     let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let main_block = find_define_block(&output.llvm_ir, "@aic_main(");
+
+    let explicit = find_define_block(&output.llvm_ir, "@aic_spawn_read_text(");
+    let submitted = find_define_block(&output.llvm_ir, "@aic_async_read_text_submit(");
+    assert!(explicit.contains("@aic_rt_conc_spawn_fn_named("));
+    assert!(!explicit.contains("@aic_rt_fs_async_spawn("));
+    assert!(submitted.contains("@aic_rt_fs_async_spawn("));
+    assert!(!submitted.contains("@aic_rt_conc_spawn_fn_named("));
 
     assert!(
         main_block.contains("call i64 @aic_rt_fs_async_pressure("),

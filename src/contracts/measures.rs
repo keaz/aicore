@@ -478,10 +478,16 @@ impl Checks {
     }
 
     /// Writes the checks of `func` into its body, without the one that
-    /// [`add_outer`](Self::add_outer) needs.
-    pub(super) fn lower(&self, func: &mut ir::Function, int: ir::TypeId, alloc: &mut IdAlloc) {
+    /// [`add_outer`](Self::add_outer) needs. Returns whether this could have changed
+    /// the body, so a proof of the original body cannot be reused by accident.
+    pub(super) fn lower(
+        &self,
+        func: &mut ir::Function,
+        int: ir::TypeId,
+        alloc: &mut IdAlloc,
+    ) -> bool {
         if !self.has_clauses.contains(&func.symbol) {
-            return;
+            return false;
         }
         let name = func.name.clone();
         let own = measure(&func.body).map(|own| (own.name.to_string(), own.value.span));
@@ -492,7 +498,7 @@ impl Checks {
             }
         });
         let Some((own, span)) = own else {
-            return;
+            return true;
         };
         ir::visit_block_mut(&mut func.body, &mut |expr| {
             let ir::ExprKind::Closure { body, .. } = &mut expr.kind else {
@@ -522,6 +528,7 @@ impl Checks {
         } else if !self.has_open_call(&func.body) {
             func.body.stmts.remove(0);
         }
+        true
     }
 
     /// Lets `func` take the measure of its caller, before anything else runs.

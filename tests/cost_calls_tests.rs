@@ -453,6 +453,29 @@ fn a_function_of_c_is_unknown_through_every_call() {
 }
 
 #[test]
+fn the_cost_of_a_trait_object_depends_on_the_lifetime_of_its_receiver() {
+    let summaries = costs(
+        r#"
+trait Score { fn points(self: Self, n: Int) -> Int; }
+struct Point { value: Int }
+impl Score[Point] { fn points(self: Point, n: Int) -> Int { self.value + n } }
+fn local(n: Int) -> Int {
+    let item: dyn Score = Point { value: n };
+    item.points(1)
+}
+fn returned(n: Int) -> dyn Score {
+    let item: dyn Score = Point { value: n };
+    item
+}
+fn main() -> Int { local(20) + returned(20).points(1) }
+"#,
+    );
+    assert!(is_absent(&summaries, "local", Allocate));
+    assert!(is_absent(&summaries, "local", Release));
+    possible(&summaries, "returned", Allocate);
+}
+
+#[test]
 fn a_method_of_a_dyn_value_costs_what_its_types_do() {
     let summaries = costs(
         r#"import std.string;

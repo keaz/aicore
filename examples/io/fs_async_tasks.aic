@@ -1,6 +1,7 @@
 module example.io.fs_async_tasks;
 
 import std.io;
+import std.concurrent;
 import std.fs;
 import std.bytes;
 import std.path;
@@ -71,6 +72,17 @@ fn main() -> Int effects { io, fs, env, concurrency, time } capabilities { io, f
         },
         Err(_) => 0,
     };
+
+    // An explicit task has its own thread. Successive submissions can reuse a worker.
+    let Ok(task) = fs.spawn_read_text(text_path) else { return 1; };
+    let Ok(first) = concurrent.join_value(task) else { return 1; };
+    let Ok(original) = first else { return 1; };
+    for _ in 0..16 {
+        let Ok(text) = fs.async_read_text(text_path, 2000) else { return 1; };
+        if text != original { return 1; };
+    };
+    let Ok(pressure) = fs.async_runtime_pressure() else { return 1; };
+    if pressure.active_ops != 0 || pressure.queue_depth != 0 { return 1; };
 
     let deleted_text = ok_bool(delete(text_path));
     let deleted_bytes = ok_bool(delete(bytes_path));

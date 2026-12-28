@@ -161,7 +161,8 @@ Pick one of two protocols for a new table:
 | `aic_rt_json_has_limits` | Atomic. It is 1 after the limits for JSON have their values. |
 | `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
 | `aic_rt_conc_scopes` | A slot table of ids. The list of tasks, `closed` and `error` of a scope have the lock of the scope; `cancelled` is atomic. |
-| `aic_rt_conc_task_count`, `aic_rt_conc_thread_count`, `aic_rt_fs_async_count` | Atomic. |
+| `aic_rt_conc_task_count`, `aic_rt_conc_thread_count`, `aic_rt_fs_async_count`, `aic_rt_tls_async_threads` | Atomic. The thread counts track operations through cleanup. An idle worker has no operation. |
+| `aic_rt_fs_workers`, `aic_rt_tls_workers` | Each mutex protects its idle list, handoffs and shutdown generation. |
 | `aic_rt_conc_tl_key`, `aic_rt_conc_tl_key_error` | Once. |
 | `aic_rt_net_async_queue`, `_queue_head`, `_queue_tail`, `_queue_len`, `aic_rt_net_async_workers`, `_workers_started`, `_worker_count`, `_shutdown_requested` | Lock `aic_rt_net_async_queue_mutex`. |
 | The non-blocking mode of a socket (`nonblocking_users`, `nonblocking_before` in its slot) | Lock `aic_rt_net_nonblocking_mutex`. |
@@ -289,6 +290,9 @@ Verification: `a_task_without_an_owner_runs_to_its_end_and_releases_its_result`,
 
 User-facing rules: [Async Operations End by Themselves](../../io-concurrency-runtime.md#async-operations-end-by-themselves). The five types are in `COUNTED_TYPES`.
 
+- **Worker reuse.** The two `AicWorkers` in `part03.c` and `part04.c` have no work queue. The submitter enters the operation slot before handing it to a worker or starting a thread. The worker offers itself before waking the waiter, finishes cleanup and then takes its next slot. Its idle entry lives on its stack. The mutex serializes reuse, timeout and shutdown. Shutdown changes the generation so older jobs can finish without returning their workers to the list.
+- **File tasks.** Only `aic_fs_async_spawn_intrinsic` requests a worker. The `fs.` prefix affects the pressure counter only. A compare-and-exchange reserves capacity even when two callers pass the preflight check at the same time. A join waits for `exited`, after thread-local cleanup. The worker can already have a next task, so a join or drop never joins its OS thread. Each operation sets the memory-counting location again. Only fixed file operations use the smaller task stack on POSIX.
+- **TLS workers.** Each operation keeps the existing OpenSSL read or write loop with its deadline, cancellation checks and descriptor waits. Socket readiness alone misses decrypted bytes that OpenSSL already holds, bytes put back after an abandoned read and cancellation without network traffic. TLS submissions use a separate idle list to keep a slow peer from delaying a file. See `tests/runtime/async_workers.c` for launch failures, overload and shutdown.
 - **`std.fs`.** An operation is a task under another name: `concurrent.aic_conc_own_handle_intrinsic(AsyncFsTextOp { handle: concurrent.aic_conc_detach_intrinsic(task) })` moves the owner. `counted_handle` gives it the functions of `Task`.
 - **`std.net` and `std.tls`.** Both use `AsyncIntOp` and `AsyncStringOp`, but have a table each. The id of `std.tls` has the mark `AIC_RT_TLS_OP_MARK` (bit 61), so `aic_rt_async_op_retain`, `aic_rt_async_op_end` and `aic_rt_async_poll_*` know the table. The use counter in the handles of both tables has one bit less (`AIC_RT_ASYNC_OP_TABLE_INIT`). Use `aic_rt_tls_op_id_at` to walk over the table of `std.tls`.
 - **Counting.** The slot of an operation is free after the first wait, also while copies exist. So `owners` changes only while the slot is entered. The functions `aic_rt_owner_*` need a slot that stays as long as an owner exists; do not use them here.

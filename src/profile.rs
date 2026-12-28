@@ -10,7 +10,7 @@ use aicore::codegen::{
     CompileOptions, OptimizationLevel,
 };
 use aicore::cost::Settings;
-use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_without_tests, FrontendOptions};
+use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_for_build, FrontendOptions};
 use aicore::project_root::find_project_root;
 use aicore::sandbox::{run_with_policy, SandboxPolicy};
 use aicore::telemetry;
@@ -57,15 +57,18 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     let work = WorkDir::new("run-profile")?;
     let executable = work.path().join("aicore_run_bin");
 
-    let front = run_frontend_without_tests(
+    let checked = run_frontend_for_build(
         options.input,
         FrontendOptions {
             offline: options.offline,
         },
+        Settings::of_program(&link),
+        None,
     )?;
-    let mut diagnostics = front.build_diagnostics(&Settings::of_program(&link));
+    let front = checked.frontend();
+    let mut diagnostics = checked.diagnostics();
     let manifest = project_root.join("aic.toml");
-    diagnostics.extend(options.policy.errors_for_c_code(&front, &link, &manifest));
+    diagnostics.extend(options.policy.errors_for_c_code(front, &link, &manifest));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(RunEnd::NotStarted(EXIT_DIAGNOSTIC_ERROR));
@@ -86,7 +89,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     // This historical sample includes call planning and proof collection.
     // The opt-in compiler work log records each of them separately.
     let lower_started = Instant::now();
-    let lowered = front.lowered_for(ArtifactKind::Exe, &link);
+    let lowered = checked.lowered();
     samples.push(phase_timing(
         "contracts.lower_runtime_asserts",
         duration_ms(lower_started.elapsed()),

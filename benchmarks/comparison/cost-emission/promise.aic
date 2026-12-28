@@ -1,0 +1,11 @@
+import std.vec;
+
+// The diagnostic and its location are part of the comparison.
+#[no_alloc]
+fn grow(value: Int) -> Vec[Int] {
+    vec.vec_of(value)
+}
+
+fn main() -> Int {
+    grow(1)[0]
+}

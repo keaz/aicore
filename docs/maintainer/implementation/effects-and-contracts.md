@@ -28,6 +28,35 @@ Effects, capabilities, contracts, proofs and panics that a signature names. The 
   - struct invariants via synthesized helper constructors (`__aic_invariant_ctor_*`)
 - Exits: `lower_ensures_in_expr` writes the checks of `ensures` before each `return` and at the end. In a function with `ensures`, the type checker has already written each `?` as a `match` with a `return` (`src/typecheck/early_exit.rs`). `contracts/names.rs` first gives each local that hides a name of a clause a new name.
 
+### Reusing a clause proof during one build (#740)
+
+`driver::run_frontend_for_build` keeps the checked program and its settings
+together. A build of an executable for this host with no C inputs can keep a
+positive verdict from `verify_function_contracts`. Within that immutable
+program the function symbol identifies the body, parameter types, assumptions
+and narrowing information. The clause kind and node identify the exact
+written condition. Lowering consults those facts before calling the same
+prover again.
+
+Unknown clauses still go to the prover in source order. So do clauses of
+functions with effects, old values, generic parameters, inherited conditions
+or a body that lowering could have changed for a loop or a measure. A build
+that checks proofs, an explicit target and each analysis use the original
+path. Mutable frontend results and saved IR carry no such verdicts.
+
+For example, `aic check example.aic --show-checks=all` lists an open
+precondition and a proved postcondition in this program. A native build
+retains the entry check and can use the proof of the result. Changing
+the body to `x` requires a fresh proof.
+
+```aic
+fn nonnegative(x: Int) -> Int requires x != -1 ensures result >= 0 {
+    if x < 0 { 0 } else { x }
+}
+fn main() -> Int { nonnegative(-2) }
+```
+
+
 ### Interval Verifier (VERIFY-T3, #489)
 
 - Files under `src/contracts/`: `values.rs` (`IntRange`, `Outcomes`, `Value`: what is known about a value), `intervals.rs` (`Env`: what is known at a place; `Evaluation`: what an expression can give there; the proofs of clauses), `calls.rs` (the walk that finds broken calls), `text.rs` (a clause as text for messages).

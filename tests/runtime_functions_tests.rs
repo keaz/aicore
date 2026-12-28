@@ -53,6 +53,23 @@ fn assert_prints(program: &str, options: &[&str], runs: &[(&[&str], &str)]) {
     }
 }
 
+/// A change of width when growing and shrinking, and all four threads crossing it.
+#[cfg(unix)]
+#[test]
+fn map_index_numbers_survive_rebuilds() {
+    let runs: &[(&[&str], &str)] = &[(&[], "map released\n")];
+    assert_prints(
+        "map_index",
+        &[
+            "-DAIC_RT_CHECK_LEAKS",
+            "-fno-sanitize-recover=all",
+            "-fsanitize=address,undefined",
+        ],
+        runs,
+    );
+    assert_prints("map_index", &["-fsanitize=thread"], runs);
+}
+
 /// The functions that #571 replaced are in `compare_old.c`.
 #[test]
 fn faster_functions_give_the_old_results() {
@@ -134,4 +151,22 @@ fn async_network_readiness_stays_with_its_socket() {
         runs,
     );
     assert_prints("async_reactor", &["-fsanitize=thread"], runs);
+}
+
+/// Count actual thread launches, force failures and race service completion against
+/// close, cancellation and shutdown. No live TLS server is needed for these paths.
+#[cfg(unix)]
+#[test]
+fn async_workers_reuse_threads_and_release_slots() {
+    let runs: &[(&[&str], &str)] = &[(&[], "workers released\n")];
+    assert_prints(
+        "async_workers",
+        &[
+            "-DAIC_RT_CHECK_LEAKS",
+            "-fno-sanitize-recover=all",
+            "-fsanitize=address,undefined",
+        ],
+        runs,
+    );
+    assert_prints("async_workers", &["-fsanitize=thread"], runs);
 }

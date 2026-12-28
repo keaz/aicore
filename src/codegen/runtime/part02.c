@@ -2694,6 +2694,37 @@ static int aic_rt_map_compare_keys(const AicRtMapType* type, const void* left, c
     return (order > 0) - (order < 0);
 }
 
+/* Zero means empty. Entry numbers run from 1 through cap, including
+ * places left by removals. Rebuilding a table can change its width. */
+static AIC_RT_INLINE size_t aic_rt_map_index_width(size_t cap) {
+    return cap <= UINT16_MAX ? sizeof(uint16_t) : sizeof(uint32_t);
+}
+
+/* Read the width once per probe loop. The map stays locked throughout. */
+typedef struct {
+    void* cells;
+    int narrow;
+} AicMapIndex;
+
+static AIC_RT_INLINE AicMapIndex aic_rt_map_index(const AicMapSlot* slot) {
+    return (AicMapIndex){slot->index, aic_rt_map_index_width(slot->cap) == sizeof(uint16_t)};
+}
+
+static AIC_RT_INLINE uint32_t aic_rt_map_index_get(AicMapIndex index, size_t at) {
+    if (index.narrow) {
+        return ((const uint16_t*)index.cells)[at];
+    }
+    return ((const uint32_t*)index.cells)[at];
+}
+
+static AIC_RT_INLINE void aic_rt_map_index_set(AicMapIndex index, size_t at, uint32_t number) {
+    if (index.narrow) {
+        ((uint16_t*)index.cells)[at] = (uint16_t)number;
+    } else {
+        ((uint32_t*)index.cells)[at] = number;
+    }
+}
+
 /* The number of the entry with this key, or -1. */
 static AIC_RT_INLINE int64_t aic_rt_map_find(
     const AicMapSlot* slot,
@@ -2710,8 +2741,9 @@ static AIC_RT_INLINE int64_t aic_rt_map_find(
         }
         return -1;
     }
+    AicMapIndex index = aic_rt_map_index(slot);
     for (size_t at = aic_rt_map_home(slot, hash);; at = (at + 1) & slot->index_mask) {
-        uint32_t number = slot->index[at];
+        uint32_t number = aic_rt_map_index_get(index, at);
         if (number == 0) {
             return -1;
         }
@@ -2724,11 +2756,12 @@ static AIC_RT_INLINE int64_t aic_rt_map_find(
 }
 
 static AIC_RT_INLINE void aic_rt_map_index_add(AicMapSlot* slot, size_t i) {
+    AicMapIndex index = aic_rt_map_index(slot);
     size_t at = aic_rt_map_home(slot, slot->hashes[i]);
-    while (slot->index[at] != 0) {
+    while (aic_rt_map_index_get(index, at) != 0) {
         at = (at + 1) & slot->index_mask;
     }
-    slot->index[at] = (uint32_t)i + 1;
+    aic_rt_map_index_set(index, at, (uint32_t)i + 1);
 }
 
 /* Takes entry `i` out of the index and closes the gap: a later number moves up
@@ -2736,18 +2769,23 @@ static AIC_RT_INLINE void aic_rt_map_index_add(AicMapSlot* slot, size_t i) {
  * home here. It can move or stay, because its place is not used again after this. */
 static void aic_rt_map_index_remove(AicMapSlot* slot, size_t i) {
     size_t mask = slot->index_mask;
+    AicMapIndex index = aic_rt_map_index(slot);
     size_t gap = aic_rt_map_home(slot, slot->hashes[i]);
-    while (slot->index[gap] != (uint32_t)i + 1) {
+    while (aic_rt_map_index_get(index, gap) != (uint32_t)i + 1) {
         gap = (gap + 1) & mask;
     }
-    for (size_t at = (gap + 1) & mask; slot->index[at] != 0; at = (at + 1) & mask) {
-        size_t home = aic_rt_map_home(slot, slot->hashes[slot->index[at] - 1]);
+    for (size_t at = (gap + 1) & mask;; at = (at + 1) & mask) {
+        uint32_t number = aic_rt_map_index_get(index, at);
+        if (number == 0) {
+            break;
+        }
+        size_t home = aic_rt_map_home(slot, slot->hashes[number - 1]);
         if (((at - home) & mask) >= ((at - gap) & mask)) {
-            slot->index[gap] = slot->index[at];
+            aic_rt_map_index_set(index, gap, number);
             gap = at;
         }
     }
-    slot->index[gap] = 0;
+    aic_rt_map_index_set(index, gap, 0);
 }
 
 /* Moves the entries to new storage without the removed ones. At least a quarter
@@ -2756,18 +2794,23 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
     size_t entry_size = (size_t)slot->type->entry_size;
     size_t cap = AIC_RT_MAP_SMALL;
     while (cap - cap / 4 <= slot->len) {
+        /* Keep room for twice the capacity in the index, even with 32-bit size_t. */
+        if (cap > (size_t)UINT32_MAX / 4) {
+            aic_rt_out_of_memory(cap * 2, entry_size);
+        }
         cap *= 2;
     }
-    size_t index_len = cap > AIC_RT_MAP_SMALL ? cap * 2 : 0;
-    /* The index holds entry numbers of 32 bits. */
-    if (cap > (size_t)UINT32_MAX / 2 ||
-        entry_size > (SIZE_MAX / 2) / cap - sizeof(uint64_t) - 2 * sizeof(uint32_t)) {
+    size_t limit = (SIZE_MAX / 2) / cap;
+    size_t overhead = sizeof(uint64_t) + 2 * sizeof(uint32_t);
+    if (limit < overhead || entry_size > limit - overhead) {
         aic_rt_out_of_memory(cap, entry_size);
     }
+    size_t index_len = cap > AIC_RT_MAP_SMALL ? cap * 2 : 0;
+    size_t index_bytes = index_len * aic_rt_map_index_width(cap);
     /* The entries come first: the block has the alignment that they need. */
     size_t hashes_at = (cap * entry_size + 7) & ~(size_t)7;
     size_t index_at = hashes_at + cap * sizeof(uint64_t);
-    unsigned char* storage = (unsigned char*)malloc(index_at + index_len * sizeof(uint32_t));
+    unsigned char* storage = (unsigned char*)malloc(index_at + index_bytes);
     AicMapSlot next;
     memset(&next, 0, sizeof(next));
     next.type = slot->type;
@@ -2775,13 +2818,13 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
     next.hashes = (uint64_t*)(void*)(storage + hashes_at);
     next.cap = cap;
     if (index_len > 0) {
-        next.index = (uint32_t*)(void*)(storage + index_at);
+        next.index = storage + index_at;
         next.index_mask = index_len - 1;
         next.index_shift = 64;
         for (size_t len = index_len; len > 1; len /= 2) {
             next.index_shift -= 1;
         }
-        memset(next.index, 0, index_len * sizeof(uint32_t));
+        memset(next.index, 0, index_bytes);
     }
     if (slot->len == slot->used && slot->len > 0) {
         aic_rt_copy_value(storage, slot->entries, slot->len * entry_size);
@@ -2804,7 +2847,7 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
         }
     }
     if (slot->entries != NULL) {
-        aic_rt_count_as_reallocate(index_at + index_len * sizeof(uint32_t), 0);
+        aic_rt_count_as_reallocate(index_at + index_bytes, 0);
     }
     free(slot->entries);
     slot->entries = next.entries;

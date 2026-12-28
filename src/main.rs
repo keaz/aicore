@@ -40,9 +40,9 @@ use aicore::diagnostic_explain::{explain, explain_text};
 use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
-    diagnostics_pretty, has_errors, run_frontend_with_options, run_frontend_without_tests,
-    run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, CappedDiagnostics,
-    FrontendOptions, FrontendOutput,
+    diagnostics_pretty, has_errors, run_frontend_for_build, run_frontend_with_options,
+    run_frontend_without_tests, run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics,
+    CappedDiagnostics, FrontendOptions, FrontendOutput,
 };
 use aicore::format_files::{format_path, not_verified_message, Outcome};
 use aicore::formatter::format_program;
@@ -2993,20 +2993,25 @@ fn run_cli() -> anyhow::Result<i32> {
                     Ok(None) => {
                         let project_root = find_project_root(&input);
                         let link = resolve_native_link_options(&project_root)?;
-                        let front =
-                            run_frontend_without_tests(&input, FrontendOptions { offline })?;
                         let build = Settings {
                             artifact: artifact.to_codegen(),
                             link: &link,
                             is_wasm: wasm_target,
                         };
-                        let diagnostics = front.build_diagnostics(&build);
+                        let checked = run_frontend_for_build(
+                            &input,
+                            FrontendOptions { offline },
+                            build,
+                            target_triple.as_deref(),
+                        )?;
+                        let front = checked.frontend();
+                        let diagnostics = checked.diagnostics();
                         if has_errors(&diagnostics) {
                             print!("{}", diagnostics_pretty(&diagnostics));
                             EXIT_DIAGNOSTIC_ERROR
                         } else {
-                            print_build_warnings(&front, &diagnostics);
-                            let lowered = front.lowered_for(artifact.to_codegen(), &link);
+                            print_build_warnings(front, &diagnostics);
+                            let lowered = checked.lowered();
                             let llvm = match emit_llvm_from_lowered(
                                 lowered,
                                 Some(&front.resolution),
@@ -3025,7 +3030,7 @@ fn run_cli() -> anyhow::Result<i32> {
                             });
                             let work = WorkDir::new("build")?;
                             let counted = count_memory.then_some(count_memory::CountedBuild {
-                                front: &front,
+                                front,
                                 input: &input,
                                 artifact: artifact.to_codegen(),
                                 target: &target_label,
@@ -3075,19 +3080,25 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 let project_root = find_project_root(&input);
                 let link = resolve_native_link_options(&project_root)?;
-                let front = run_frontend_without_tests(&input, FrontendOptions { offline })?;
                 let build = Settings {
                     artifact: artifact.to_codegen(),
                     link: &link,
                     is_wasm: wasm_target,
                 };
-                let diagnostics = front.build_diagnostics(&build);
+                let checked = run_frontend_for_build(
+                    &input,
+                    FrontendOptions { offline },
+                    build,
+                    target_triple.as_deref(),
+                )?;
+                let front = checked.frontend();
+                let diagnostics = checked.diagnostics();
                 if has_errors(&diagnostics) {
                     print!("{}", diagnostics_pretty(&diagnostics));
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
-                    print_build_warnings(&front, &diagnostics);
-                    let lowered = front.lowered_for(artifact.to_codegen(), &link);
+                    print_build_warnings(front, &diagnostics);
+                    let lowered = checked.lowered();
                     let llvm = match emit_llvm_from_lowered(
                         lowered,
                         Some(&front.resolution),
@@ -3105,7 +3116,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         .unwrap_or_else(|| default_build_output_name(&input, artifact, target));
                     let work = WorkDir::new("build")?;
                     let counted = count_memory.then_some(count_memory::CountedBuild {
-                        front: &front,
+                        front,
                         input: &input,
                         artifact: artifact.to_codegen(),
                         target: &target_label,
@@ -5551,15 +5562,21 @@ fn build_file(
     let offline = options.offline;
     let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
-    let front = run_frontend_without_tests(input, FrontendOptions { offline })?;
-    let mut diagnostics = front.build_diagnostics(&Settings::of_program(&link));
-    diagnostics.extend(policy.errors_for_c_code(&front, &link, &project_root.join("aic.toml")));
+    let checked = run_frontend_for_build(
+        input,
+        FrontendOptions { offline },
+        Settings::of_program(&link),
+        None,
+    )?;
+    let front = checked.frontend();
+    let mut diagnostics = checked.diagnostics();
+    diagnostics.extend(policy.errors_for_c_code(front, &link, &project_root.join("aic.toml")));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(EXIT_DIAGNOSTIC_ERROR);
     }
 
-    let mut lowered = front.lowered_for(ArtifactKind::Exe, &link);
+    let mut lowered = checked.lowered();
     if options.count_every_copy {
         lowered.ownership.count_every_copy();
     }
@@ -5586,7 +5603,7 @@ fn build_file(
             |target| target.canonical_label().to_string(),
         );
         let build = count_memory::CountedBuild {
-            front: &front,
+            front,
             input,
             artifact: ArtifactKind::Exe,
             target: &host_target,
