@@ -1,0 +1,36 @@
+import std.testing;
+import std.vec;
+
+fn main() -> Int effects { panic } {
+    let empty: Vec[Int] = [];
+    let mut row: Vec[Int] = vec.new_vec_with_capacity(5);
+    row = vec.push(row, 9);
+    row = vec.push(row, 11);
+    let before = vec.vec_cap(row);
+    assert(before >= 5);
+    let mut rows: Vec[Vec[Int]] = vec.new_vec_with_capacity(4);
+    rows = vec.push(rows, row);
+    rows = vec.push(rows, empty);
+    rows = vec.push(rows, row);
+    let original = rows;
+    rows[0][0] = 42;
+    assert(rows[2][0] == 9);
+    assert(original[0][0] == 9);
+    assert(row[0] == 9);
+    rows[1] = rows[0];
+    rows[0] = empty;
+    assert(rows[1][0] == 42);
+    assert(rows[0].len == 0);
+    rows[2] = vec.push(rows[2], 13);
+    assert(rows[2][2] == 13);
+    assert(original[2].len == 2);
+    assert(original[1].len == 0);
+    let refused = match vec.try_reserve(row, 9223372036854775807) {
+        Err(TooLarge) => true,
+        _ => false,
+    };
+    assert(refused);
+    assert(vec.vec_cap(row) == before);
+    assert(row == [9, 11]);
+    0
+}

@@ -1,0 +1,48 @@
+// The runner takes the loops from the comparison program. Distance returns
+// the table here so the small checks can inspect every cell.
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let Some(mode) = env.arg_at(1) else { return 1 };
+    if mode == "matrix" {
+        let a = matrix(300, 3);
+        let b = matrix(300, 7);
+        let mut sum = 0.0;
+        for i in 0..a.len {
+            for j in 0..a[i].len {
+                sum += a[i][j] + b[i][j];
+            };
+        };
+        println_str(f"{sum}");
+        return 0
+    };
+    if mode == "product" {
+        let c = product(matrix(300, 3), matrix(300, 7));
+        let mut trace = 0.0;
+        for i in 0..c.len {
+            trace += c[i][i];
+        };
+        println_str(f"{trace}");
+        return 0
+    };
+    if mode == "small" {
+        let Some(left) = env.arg_at(2) else { return 1 };
+        let Some(right) = env.arg_at(3) else { return 1 };
+        let grid = distance(bytes.to_byte_values(bytes.from_string(left)), bytes.to_byte_values(bytes.from_string(right)));
+        for row in grid {
+            for value in row {
+                println_str(f"{value}");
+            };
+        };
+        return 0
+    };
+    let Ok(width) = string.parse_int(mode) else { return 1 };
+    if width < 1 || width > 2049 {
+        return 1
+    };
+    let a = bytes.to_byte_values(bytes.from_string(string.repeat("the quick brown fox ", 100)));
+    let text = string.substring(string.repeat("a lazy dog jumps ", 121), 0, width - 1);
+    let b = bytes.to_byte_values(bytes.from_string(text));
+    let grid = distance(a, b);
+    let answer = grid[a.len][b.len];
+    println_str(f"{answer}");
+    0
+}

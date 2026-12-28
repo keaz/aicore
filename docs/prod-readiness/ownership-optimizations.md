@@ -253,6 +253,8 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 **No** for a compiler that does it itself. It could only reserve up to 16 KB, because `n` can come from outside, and only in a loop without effects. The report finds 4 such loops outside of `benchmarks/`: 3 in the 594 files of `examples/`, 1 in `tests/`, and none in `std` and in three larger projects outside of this repository. `benchmarks/` has 32. Most lists grow in a `while`, in a loop that can end early, or by a condition. That is too little for a change that every program carries, and which moves the place where a program without memory ends. Ask again when loops over a list (`for x in xs`) and `while` with a counter have a known number too.
 
+**Nested lists.** When the sizes of a dense table are known, reserve the rows and each row separately. A few spare cells per row can push every allocation into the next size class. The [grid comparison](../../benchmarks/memory/grid) measures both sizes, copies and resident memory, with the original program as a control ([#714](https://github.com/keaz/aicore/issues/714)).
+
 ### 16. Short texts inside of the value
 
 Before maps with any key type (#483), a map kept texts of up to 23 bytes in its own entry. [#658] asked whether short texts need such a form again. [`texts.aic`](../../benchmarks/memory/candidates/texts.aic) does each step alone, with compiler `28b60612` in two rounds, so before [candidate 7](#7-numbers-in-an-f-string). The raw results have the names `text pool`, `text system` and, for the trial of candidate 7, `text stack`. The table has cycles for one text and one step, without the loop that makes the texts. "System" is a build with `--system-allocator`, so without the pool of small blocks (#618).
