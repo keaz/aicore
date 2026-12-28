@@ -658,15 +658,21 @@ impl<'a> DataAnalysis<'a> {
         }
     }
 
-    /// Whether `symbol` is `string.split`, or only passes its parameters on to it.
-    fn is_split(&self, symbol: ir::SymbolId, depth: usize) -> bool {
+    /// A text operation that can produce items one by one, including a wrapper
+    /// that only passes all its arguments on in order.
+    fn is_text_source(&self, symbol: ir::SymbolId, arity: usize, depth: usize) -> bool {
         let Some(info) = self.analysis.functions.get(&symbol) else {
             return false;
         };
-        if info.func.name == "aic_string_split_intrinsic" {
-            return true;
+        if info.func.is_intrinsic {
+            return matches!(
+                (info.func.name.as_str(), arity),
+                ("aic_string_split_intrinsic", 2) | ("aic_char_chars_intrinsic", 1)
+            );
         }
-        depth <= 8 && passed_on(info.func).is_some_and(|callee| self.is_split(callee, depth + 1))
+        depth <= 8
+            && passed_on(info.func)
+                .is_some_and(|callee| self.is_text_source(callee, arity, depth + 1))
     }
 }
 
@@ -1718,25 +1724,26 @@ impl<'l> Lowering<'l> {
         (short_name(&ty) == "Vec" && self.category(&ty) != ValueCategory::Unique).then_some(source)
     }
 
-    /// The text and the delimiter of `string.split(text, delimiter)`.
-    fn split_text<'e>(&self, source: &'e ir::Expr) -> Option<[&'e ir::Expr; 2]> {
+    /// The text, and for `string.split` also its delimiter.
+    fn text_operands<'e>(&self, source: &'e ir::Expr) -> Option<&'e [ir::Expr]> {
         let ir::ExprKind::Call { args, symbol, .. } = &source.kind else {
             return None;
         };
-        match args.as_slice() {
-            [text, delimiter] if self.data.is_split((*symbol)?, 0) => Some([text, delimiter]),
-            _ => None,
-        }
+        self.data
+            .is_text_source((*symbol)?, args.len(), 0)
+            .then_some(args)
     }
 
     fn bind_iterator(&mut self, key: BindingKey, ty: &str, source: &ir::Expr, out: &mut Vec<Step>) {
         let source_ty = self.expr_type(source);
         // Only the loop sees the parts, so it makes them one by one.
-        let text = self.split_text(source);
+        let text = self.text_operands(source);
         let mut value = match text {
             Some(operands) => {
-                let operands = operands.map(|it| (it, Operand::Keep(Keeper::ForLoop)));
-                self.eval_operands(Vec::from(operands), source.span, out);
+                let operands = operands
+                    .iter()
+                    .map(|it| (it, Operand::Keep(Keeper::ForLoop)));
+                self.eval_operands(operands.collect(), source.span, out);
                 Value::owned()
             }
             None => self.eval(source, &Need::Borrow, out),

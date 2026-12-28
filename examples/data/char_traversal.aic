@@ -1,0 +1,20 @@
+import std.char;
+import std.io;
+
+// Count Unicode scalar values in the first column and stop at its separator.
+fn first_column_length(row: String) -> Int {
+    let mut count = 0;
+    for letter in char.chars(row) {
+        if letter == '\t' {
+            break
+        };
+        count += 1;
+    };
+    count
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // The accent on e counts separately, giving seven scalars.
+    print_int(first_column_length("Se\u{301}oul🚄\ttimetable"));
+    0
+}

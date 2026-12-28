@@ -212,7 +212,7 @@ static void test_copy(TestText text) {
     aic_rt_sys_free(copy);
 }
 
-/* All functions see the same characters: `char.chars`, `char_at`, `substring` and
+/* All functions see the same characters: the loop, `char.chars`, `char_at`, `substring` and
  * `bytes_to_string_lossy`. */
 static void test_characters(TestText text) {
     int64_t len = (int64_t)text.len;
@@ -223,6 +223,7 @@ static void test_characters(TestText text) {
     int64_t shown_len = -1;
     aic_rt_string_bytes_to_string_lossy(text.ptr, len, len, &shown, &shown_len);
     size_t cursor = 0;
+    int64_t next = 0;
     size_t shown_at = 0;
     int64_t index = 0;
     for (; cursor < text.len; ++index) {
@@ -236,6 +237,10 @@ static void test_characters(TestText text) {
             seen = "\xEF\xBF\xBD";
             seen_len = 3;
             width = 1;
+        }
+        if (aic_rt_char_next(text.ptr, len, &next) != (int32_t)codepoint
+            || (size_t)next != cursor + width) {
+            test_fail("a character of the loop", text);
         }
         if (index >= count || all[index] != (int32_t)codepoint) {
             test_fail("char.chars", text);
@@ -257,6 +262,12 @@ static void test_characters(TestText text) {
         free(one);
         shown_at += seen_len;
         cursor += width;
+    }
+    int64_t before = -1, after = len + 1;
+    if (aic_rt_char_next(text.ptr, len, &next) != -1 || next != len
+        || aic_rt_char_next(text.ptr, len, &before) != -1 || before != -1
+        || aic_rt_char_next(text.ptr, len, &after) != -1 || after != len + 1) {
+        test_fail("outside the text", text);
     }
     char* whole = NULL;
     int64_t whole_len = -1;

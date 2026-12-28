@@ -1558,6 +1558,19 @@ int64_t aic_rt_char_int_to_char(int64_t value, int* out_char) {
     return 1;
 }
 
+/* The direct loop over char.chars owns the text and advances the byte index.
+ * A negative result ends the loop. Zero is a character. */
+int32_t aic_rt_char_next(const char* text, int64_t len, int64_t* place) {
+    if (!aic_rt_string_slice_valid(text, len) || place == NULL || *place < 0 || *place >= len) {
+        return -1;
+    }
+    uint32_t codepoint;
+    size_t width = aic_rt_char_decode_utf8(
+        (const unsigned char*)(text + *place), (size_t)(len - *place), &codepoint);
+    *place += (int64_t)width;
+    return (int32_t)codepoint;
+}
+
 void aic_rt_char_chars(
     const char* s_ptr,
     int64_t s_len,

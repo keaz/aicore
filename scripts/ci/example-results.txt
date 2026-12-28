@@ -322,6 +322,7 @@ examples/data/broken_text.aic prints 42
 examples/data/buffer_untyped_literals.aic prints 42
 examples/data/bytes_random_access.aic check
 examples/data/char_ops.aic check
+examples/data/char_traversal.aic prints 7
 examples/data/config_json.aic prints 42
 examples/data/data_stack_negative_cases.aic prints 42
 examples/data/deque_workloads.aic prints 42

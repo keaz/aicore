@@ -273,8 +273,8 @@ pub enum LoopMode {
     Own,
     /// The loop owns the `Vec` and moves its elements out.
     HandOver,
-    /// The `Vec` is the result of `string.split`, and only the loop sees it. There is no
-    /// `Vec`: the loop owns the text, and each turn owns the part that it makes.
+    /// Only the loop sees the `Vec` from `string.split` or `char.chars`. It owns the
+    /// text and produces one string or character at a time without building the `Vec`.
     Parts,
 }
 

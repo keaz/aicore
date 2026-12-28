@@ -1295,6 +1295,27 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
     assert!(names.all(|name| !name.starts_with('/')), "{files:?}");
 }
 
+#[test]
+fn a_character_loop_reads_the_text_without_a_list() {
+    for (body, expected) in [
+        ("for _ in char.chars(text) { n += 1; }; n - 1024", 0),
+        ("for _ in char.chars(text) { n += 1; break; }; n - 1", 0),
+        (
+            "let list = char.chars(text); for _ in list { n += 1; }; n - 1024",
+            1,
+        ),
+    ] {
+        let source = format!(
+            r#"fn main() -> Int {{ let text = "{}"; let mut n = 0; {body} }}"#,
+            "aé界🚀".repeat(256)
+        );
+        let run = count_with(&source, &["--release"], &[]);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+        assert_eq!(run.blocks(), expected, "{body}");
+        assert!(run.is_balanced());
+    }
+}
+
 /// A text of changed letters or of characters has a block of its own size, and is one
 /// copy.
 #[test]

@@ -292,6 +292,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_char_is_whitespace(i32)\n");
         text.push_str("declare i64 @aic_rt_char_to_int(i32)\n");
         text.push_str("declare i64 @aic_rt_char_int_to_char(i64, i32*)\n");
+        text.push_str("declare i32 @aic_rt_char_next(i8*, i64, i64*)\n");
         text.push_str("declare void @aic_rt_char_chars(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_char_from_chars(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_math_abs(i64)\n");

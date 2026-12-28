@@ -488,6 +488,63 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
     );
 }
 
+#[test]
+fn a_direct_character_loop_needs_no_vector() {
+    let code = emit_checked(
+        r#"
+import std.char;
+import std.iterator;
+import std.vec;
+
+fn direct(text: String) -> Int {
+    let mut count = 0;
+    for _ in char.chars(text) { count += 1; };
+    count
+}
+fn letters(text: String) -> Vec[Char] { char.chars(text) }
+fn forwarded(text: String) -> Int {
+    for letter in letters(text) { return char.char_to_int(letter); };
+    0
+}
+fn named(text: String) -> Int {
+    let list = char.chars(text);
+    let mut count = 0;
+    for _ in list { count += 1; };
+    count
+}
+fn indexed(text: String) -> Int { char.char_to_int(char.chars(text)[0]) }
+fn pipeline(text: String) -> Int {
+    let mut count = 0;
+    for _ in char.chars(text).iter().take(2) { count += 1; };
+    count
+}
+fn main() -> Int {
+    let text = f"ab{3}";
+    direct(text) + forwarded(text) + named(text) + indexed(text) + pipeline(text)
+}
+"#,
+    );
+    for (function, streams) in [
+        ("direct", true),
+        ("forwarded", true),
+        ("named", false),
+        ("indexed", false),
+        ("pipeline", false),
+    ] {
+        let body = find_define_block(&code, &format!("@aic_{function}("));
+        assert_eq!(
+            body.contains("@aic_rt_char_next("),
+            streams,
+            "{function}:\n{body}"
+        );
+        assert_eq!(
+            body.contains("@aic_rt_char_chars("),
+            !streams,
+            "{function}:\n{body}"
+        );
+    }
+}
+
 /// A loop over `string.split` makes one part in each turn (#704). Everything else that a
 /// program does with the parts needs the list.
 #[test]

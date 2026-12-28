@@ -98,6 +98,9 @@ fn int_to_char(n: Int) -> Option[Char] {
 /// The characters of `s`, in their order. A byte that belongs to no character, as in a text that a
 /// function of `std.bytes` cut, gives `'\u{FFFD}'`.
 ///
+/// A direct `for letter in char.chars(text)` loop reads one character at a time and can
+/// stop early. Bind the result to a variable for a vector you can index or use again.
+///
 /// ## Example
 /// ```aic
 /// import std.vec;
