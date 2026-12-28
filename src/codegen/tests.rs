@@ -1990,6 +1990,8 @@ fn fs_runtime_controls_lower_to_filesystem_runtime_symbols() {
 import std.fs;
 
 fn main() -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+let _explicit = spawn_read_text("demo.txt");
+let _submitted = async_read_text_submit("demo.txt");
 let _pressure = async_runtime_pressure();
 let _shutdown = async_shutdown();
 0
@@ -2007,6 +2009,13 @@ let _shutdown = async_shutdown();
     let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let main_block = find_define_block(&output.llvm_ir, "@aic_main(");
+
+    let explicit = find_define_block(&output.llvm_ir, "@aic_spawn_read_text(");
+    let submitted = find_define_block(&output.llvm_ir, "@aic_async_read_text_submit(");
+    assert!(explicit.contains("@aic_rt_conc_spawn_fn_named("));
+    assert!(!explicit.contains("@aic_rt_fs_async_spawn("));
+    assert!(submitted.contains("@aic_rt_fs_async_spawn("));
+    assert!(!submitted.contains("@aic_rt_conc_spawn_fn_named("));
 
     assert!(
         main_block.contains("call i64 @aic_rt_fs_async_pressure("),

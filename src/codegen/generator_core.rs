@@ -385,6 +385,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_rand_secure_range(i64, i64, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn_named(i64, i64, i8*, i64, i64, i64*)\n");
+        text.push_str("declare i64 @aic_rt_fs_async_spawn(i64, i64, i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn_stack(i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_join(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_join_value(i64, i64*)\n");

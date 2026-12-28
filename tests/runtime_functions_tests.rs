@@ -152,3 +152,21 @@ fn async_network_readiness_stays_with_its_socket() {
     );
     assert_prints("async_reactor", &["-fsanitize=thread"], runs);
 }
+
+/// Count actual thread launches, force failures and race service completion against
+/// close, cancellation and shutdown. No live TLS server is needed for these paths.
+#[cfg(unix)]
+#[test]
+fn async_workers_reuse_threads_and_release_slots() {
+    let runs: &[(&[&str], &str)] = &[(&[], "workers released\n")];
+    assert_prints(
+        "async_workers",
+        &[
+            "-DAIC_RT_CHECK_LEAKS",
+            "-fno-sanitize-recover=all",
+            "-fsanitize=address,undefined",
+        ],
+        runs,
+    );
+    assert_prints("async_workers", &["-fsanitize=thread"], runs);
+}

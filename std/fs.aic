@@ -134,9 +134,11 @@ struct AsyncFsBytesOp {
     pub(crate) handle: Int,
 }
 
-/// How many async operations run, from `async_runtime_pressure`. `active_ops` is their number and
-/// `op_limit` the highest number, 128 when the environment variable `AIC_RT_LIMIT_FS_ASYNC_OPS`
-/// says nothing else. There is no queue, so `queue_depth` and `queue_limit` are always 0.
+/// `active_ops` counts file tasks until a wait takes their result or the task ends without
+/// an owner. This includes explicit tasks whose name starts with `fs.`. They can bring the
+/// count above `op_limit`, the limit for new async submissions. Its default is 128 and
+/// `AIC_RT_LIMIT_FS_ASYNC_OPS` sets it. Idle workers do not count. There is no queue,
+/// so `queue_depth` and `queue_limit` are always 0.
 struct FsAsyncRuntimePressure {
     active_ops: Int,
     queue_depth: Int,
@@ -289,6 +291,9 @@ intrinsic fn aic_fs_dir_delete_intrinsic(dir: FileHandle, name: String) -> Resul
 /// Whether a new async operation may start: `Ok(false)` after `async_shutdown`, and
 /// `Err(Timeout())` when too many run already. The runtime part of the functions with `_submit`.
 intrinsic fn aic_fs_async_submit_allowed_intrinsic() -> Result[Bool, FsError] effects { concurrency };
+
+/// Runs a file operation on a worker. The runtime part of the functions with `_submit`.
+intrinsic fn aic_fs_async_spawn_intrinsic[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
 
 /// The runtime part of `async_shutdown`.
 intrinsic fn aic_fs_async_shutdown_intrinsic() -> Result[Bool, FsError] effects { concurrency };
@@ -994,7 +999,7 @@ fn fs_async_wait_bytes_task(
     }
 }
 
-/// Starts to read a file in another thread and returns at once. Take the text with
+/// Starts to read a file on a worker and returns at once. Take the text with
 /// `async_wait_text`, or with `await` in an `async fn`. An error of the file, such as `NotFound`,
 /// comes from there and not from here.
 ///
@@ -1013,7 +1018,9 @@ fn async_read_text_submit(
 ) -> Result[AsyncFsTextOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
-            match spawn_read_text(path) {
+            match aic_fs_async_spawn_intrinsic("fs.read_text", || -> Result[String, FsError] {
+                read_text(path)
+            }) {
                 Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsTextOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
                 })),
@@ -1041,7 +1048,9 @@ fn async_write_text_submit(
 ) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
-            match spawn_write_text(path, content) {
+            match aic_fs_async_spawn_intrinsic("fs.write_text", || -> Result[Bool, FsError] {
+                write_text(path, content)
+            }) {
                 Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
                 })),
@@ -1069,7 +1078,9 @@ fn async_append_text_submit(
 ) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
-            match spawn_append_text(path, content) {
+            match aic_fs_async_spawn_intrinsic("fs.append_text", || -> Result[Bool, FsError] {
+                append_text(path, content)
+            }) {
                 Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
                 })),
@@ -1096,7 +1107,9 @@ fn async_read_bytes_submit(
 ) -> Result[AsyncFsBytesOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
-            match spawn_read_bytes(path) {
+            match aic_fs_async_spawn_intrinsic("fs.read_bytes", || -> Result[Bytes, FsError] {
+                read_bytes(path)
+            }) {
                 Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBytesOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
                 })),
@@ -1125,7 +1138,9 @@ fn async_write_bytes_submit(
 ) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
-            match spawn_write_bytes(path, content) {
+            match aic_fs_async_spawn_intrinsic("fs.write_bytes", || -> Result[Bool, FsError] {
+                write_bytes(path, content)
+            }) {
                 Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
                 })),
@@ -1154,7 +1169,9 @@ fn async_append_bytes_submit(
 ) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
-            match spawn_append_bytes(path, content) {
+            match aic_fs_async_spawn_intrinsic("fs.append_bytes", || -> Result[Bool, FsError] {
+                append_bytes(path, content)
+            }) {
                 Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
                 })),

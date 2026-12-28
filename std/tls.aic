@@ -756,7 +756,7 @@ fn tls_recv_bytes_u32(
     }
 }
 
-/// Starts to send all bytes of `data` and returns at once. A thread of its own does the work.
+/// Starts to send all bytes of `data` and returns at once. A worker sends them.
 /// `tls_async_wait_int` waits for the end. The send ends with `Timeout` after `timeout_ms`
 /// milliseconds.
 ///
@@ -775,8 +775,8 @@ fn tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Res
     aic_tls_async_send_submit_intrinsic(stream.handle, data.data, timeout_ms)
 }
 
-/// Starts to wait for bytes, at most `max_bytes`, and returns at once. A thread of its own does the
-/// work. `tls_async_wait_string` waits for the result, which is that of `tls_recv_bytes`. The
+/// Starts to wait for bytes, at most `max_bytes`, and returns at once. A worker reads them.
+/// `tls_async_wait_string` waits for the result, which is that of `tls_recv_bytes`. The
 /// receive ends with `Timeout` after `timeout_ms` milliseconds.
 ///
 /// The start fails with `ProtocolError` for a negative number, and with `Timeout` when too many
@@ -1227,7 +1227,7 @@ fn tls_async_wait_any_string_u32(
     tls_async_wait_many_string_u32(ops, timeout_ms)
 }
 
-/// Sends all bytes of `data` in a thread of its own, waits for the end, and returns their number.
+/// Sends all bytes of `data` on a worker, waits for the end, and returns their number.
 /// `tls_send_bytes_timeout` does the same without a thread. The errors are those of
 /// `tls_send_timeout`.
 ///
@@ -1246,7 +1246,7 @@ fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int
     }
 }
 
-/// Receives bytes in a thread of its own, and waits for them. `tls_recv_bytes` does the same
+/// Receives bytes on a worker and waits for them. `tls_recv_bytes` does the same
 /// without a thread and has the same errors.
 ///
 /// ## Example
@@ -1353,6 +1353,7 @@ fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } c
 
 /// How much the async operations of this module have to do, and their limits. `active_ops` counts
 /// those that are not over, and `queue_depth` also those whose result nobody took yet.
+/// An idle worker takes no operation slot.
 ///
 /// ## Example
 /// ```aic

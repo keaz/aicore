@@ -236,6 +236,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_fs_async_spawn_intrinsic",
+        runtime_symbol: "aic_rt_fs_async_spawn",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["String", "Fn[T]"],
+            ret: "Result[Task[T], ConcurrencyError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_fs_async_submit_allowed_intrinsic",
         runtime_symbol: "aic_rt_fs_async_submit_allowed",
         signatures: &[IntrinsicSignatureShape {
