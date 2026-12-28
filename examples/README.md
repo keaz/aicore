@@ -52,6 +52,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/change_behind_reference.aic` - statements that make the new value of a place behind a `RefMut` from the old one, for maps, options, vectors and types with a `drop` method
 - `core/changed_parameter.aic` - functions that change a value with a `drop` method or a lock guard, and who ends the value then; `core/changed_parameter_invalid.aic` shows the errors
 - `core/update_element.aic` - `v[i] = change(v[i])` in `#[no_share]` functions: the old element moves into the new one, for elements, their parts and generic code
+- `core/loop_over_parts.aic` - loops over the parts of a text that make one part at a time, one that ends early, and one that changes the variable with the text
 - `core/growing_text.aic` - texts that grow in a loop with `+`, `+=` and an f-string, in a variable, a field and behind a `RefMut`, and a copy that stays as it was
 - `core/element_references.aic` - references to elements of a `Vec` that changes in a loop, is in a shared box, or has maps and values with a `drop` method as elements
 - `core/explicit_drop_invalid.aic` - calls of a `drop` method, which only the owner of a value may run

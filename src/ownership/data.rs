@@ -657,6 +657,17 @@ impl<'a> DataAnalysis<'a> {
             ResultView::Element(read) => passed_on(func).map(|_| ResultView::Element(read)),
         }
     }
+
+    /// Whether `symbol` is `string.split`, or only passes its parameters on to it.
+    fn is_split(&self, symbol: ir::SymbolId, depth: usize) -> bool {
+        let Some(info) = self.analysis.functions.get(&symbol) else {
+            return false;
+        };
+        if info.func.name == "aic_string_split_intrinsic" {
+            return true;
+        }
+        depth <= 8 && passed_on(info.func).is_some_and(|callee| self.is_split(callee, depth + 1))
+    }
 }
 
 /// The function that gets all parameters of `func` and gives its result, when that call can
@@ -783,6 +794,8 @@ struct VecLoop {
     kept: Option<usize>,
     /// The elements move out.
     hands_over: bool,
+    /// There is no `Vec`, see [`LoopMode::Parts`].
+    makes_parts: bool,
 }
 
 /// A reference that a closure captured.
@@ -1705,9 +1718,29 @@ impl<'l> Lowering<'l> {
         (short_name(&ty) == "Vec" && self.category(&ty) != ValueCategory::Unique).then_some(source)
     }
 
+    /// The text and the delimiter of `string.split(text, delimiter)`.
+    fn split_text<'e>(&self, source: &'e ir::Expr) -> Option<[&'e ir::Expr; 2]> {
+        let ir::ExprKind::Call { args, symbol, .. } = &source.kind else {
+            return None;
+        };
+        match args.as_slice() {
+            [text, delimiter] if self.data.is_split((*symbol)?, 0) => Some([text, delimiter]),
+            _ => None,
+        }
+    }
+
     fn bind_iterator(&mut self, key: BindingKey, ty: &str, source: &ir::Expr, out: &mut Vec<Step>) {
         let source_ty = self.expr_type(source);
-        let mut value = self.eval(source, &Need::Borrow, out);
+        // Only the loop sees the parts, so it makes them one by one.
+        let text = self.split_text(source);
+        let mut value = match text {
+            Some(operands) => {
+                let operands = operands.map(|it| (it, Operand::Keep(Keeper::ForLoop)));
+                self.eval_operands(Vec::from(operands), source.span, out);
+                Value::owned()
+            }
+            None => self.eval(source, &Need::Borrow, out),
+        };
         let hands_over = self.owners.loops.contains(&key);
         let mut kept = None;
         if hands_over || self.owners.bindings.contains(&key) {
@@ -1719,7 +1752,8 @@ impl<'l> Lowering<'l> {
         let vec_loop = VecLoop {
             owns: value.owned,
             kept,
-            hands_over,
+            hands_over: hands_over || text.is_some(),
+            makes_parts: text.is_some(),
         };
         let value = self.settle(value, &source_ty, out);
         let name = key.2.clone();
@@ -3308,7 +3342,9 @@ impl Liveness<'_, '_> {
             // Nobody else has the `Vec` once the loop runs.
             let is_last = self.last_sources.contains(&root)
                 && vec_loop.kept.is_none_or(|kept| self.shares[kept].is_none());
-            let mode = if vec_loop.hands_over {
+            let mode = if vec_loop.makes_parts {
+                LoopMode::Parts
+            } else if vec_loop.hands_over {
                 LoopMode::HandOver
             } else if is_last && self.kept_items.contains(&root) {
                 self.owners.loops.insert(key.clone());

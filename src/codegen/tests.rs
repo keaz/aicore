@@ -488,6 +488,73 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
     );
 }
 
+/// A loop over `string.split` makes one part in each turn (#704). Everything else that a
+/// program does with the parts needs the list.
+#[test]
+fn a_loop_over_the_parts_of_a_text_makes_no_list() {
+    let code = emit_checked(
+        r#"
+import std.iterator;
+import std.string;
+import std.vec;
+
+fn read(text: String) -> Int {
+    let mut sum = 0;
+    for part in string.split(text, ",") { sum += string.len(part); };
+    sum
+}
+fn method(text: String) -> Int {
+    let mut count = 0;
+    for _ in text.split(",") { count += 1; };
+    count
+}
+fn keep(text: String) -> Vec[String] {
+    let mut kept: Vec[String] = vec.new_vec();
+    for part in string.split(text, ",") { kept = vec.push(kept, part); };
+    kept
+}
+
+fn list_with_name(text: String) -> Int {
+    let parts = string.split(text, ",");
+    let mut sum = 0;
+    for part in parts { sum += string.len(part); };
+    sum
+}
+fn list_with_index(text: String) -> Int { string.len(string.split(text, ",")[0]) }
+fn list_with_iterator(text: String) -> Int {
+    let mut sum = 0;
+    for size in string.split(text, ",").iter().map(|part: String| -> Int { string.len(part) }) { sum += size; };
+    sum
+}
+fn returned(text: String) -> Vec[String] { string.split(text, ",") }
+
+fn main() -> Int {
+    let text = f"a,{1}";
+    read(text) + method(text) + vec.vec_len(keep(text)) + list_with_name(text) + list_with_index(text)
+        + list_with_iterator(text) + vec.vec_len(returned(text))
+}
+"#,
+    );
+    for (function, has_list) in [
+        ("read", false),
+        ("method", false),
+        ("keep", false),
+        ("list_with_name", true),
+        ("list_with_index", true),
+        ("list_with_iterator", true),
+        ("returned", true),
+    ] {
+        let body = find_define_block(&code, &format!("@aic_{function}("));
+        let makes_list = body.contains("@aic_rt_string_split(");
+        let makes_parts = body.contains("@aic_rt_string_next_part(");
+        assert_eq!(
+            (makes_list, makes_parts),
+            (has_list, !has_list),
+            "{function}:\n{body}"
+        );
+    }
+}
+
 /// The code of a program that passes `aic check`.
 fn emit_checked(src: &str) -> String {
     emit_checked_with(src, ALL_FUNCTIONS)

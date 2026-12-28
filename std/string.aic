@@ -357,6 +357,9 @@ fn char_at(s: String, index: Int) -> Option[String] {
 /// The parts of `s` between the delimiters. Two delimiters in a row, and one at an end, give an
 /// empty part. The result is the whole string when the delimiter is not in it or is empty.
 ///
+/// A loop directly over the call, `for line in string.split(text, "\n")`, makes one part in each
+/// turn. It never has all of them in memory.
+///
 /// ## Example
 /// ```aic
 /// import std.vec;

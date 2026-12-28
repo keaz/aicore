@@ -350,6 +350,11 @@
     "examples.core.loop_labels::first_pair_with_product": {"overflow": "1* of 4"},
     "examples.core.loop_labels::main": {"division": "1 of 1", "overflow": "1* of 3"}
   },
+  "examples/core/loop_over_parts.aic": {
+    "largest": {"index": "1 2 3 of 3"},
+    "line_of": {"overflow": "of 1"},
+    "main": {"division": "1 of 1", "overflow": "1 of 1"}
+  },
   "examples/core/map_string_workload.aic": {
     "stress_headers": {"overflow": "1* of 1"}
   },

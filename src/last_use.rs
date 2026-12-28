@@ -701,7 +701,9 @@ impl Lowering<'_> {
     fn bind(&mut self, symbol: ir::SymbolId, name: &str, expr: &ir::Expr, steps: &mut Vec<Step>) {
         let first = self.vars.len();
         let loop_mode = self.borrows.loops.get(&symbol).copied();
-        let source = for_source(expr).filter(|_| loop_mode != Some(LoopMode::HandOver));
+        // A loop that gives its elements away is like an ordinary iterator.
+        let gives_away = matches!(loop_mode, Some(LoopMode::HandOver | LoopMode::Parts));
+        let source = for_source(expr).filter(|_| !gives_away);
         if let (Some(mode), Some(source)) = (loop_mode, source) {
             let value = self.expr(source, steps);
             let mut var = Var::default();
@@ -714,6 +716,9 @@ impl Lowering<'_> {
             self.declare_local(name, var, steps);
             self.vec_loops.insert(self.vars.len() - 1);
             return;
+        }
+        if loop_mode == Some(LoopMode::Parts) {
+            self.found.loops.insert(symbol, LoopMode::Parts);
         }
         let value = self.expr(expr, steps);
         if name == DISCARD_BINDING {

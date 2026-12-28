@@ -91,6 +91,7 @@ mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
 mod generator_text;
+mod generator_text_loop;
 mod generator_traits;
 mod memory_counts;
 mod objects;

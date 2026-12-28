@@ -183,6 +183,8 @@ examples/core/literal_text_and_width.aic prints 42
 examples/core/loop_control.aic prints 42
 examples/core/loop_labels.aic fmt
 examples/core/loop_labels.aic prints 42
+examples/core/loop_over_parts.aic fmt
+examples/core/loop_over_parts.aic prints tea milk sugar 6
 examples/core/map_string_workload.aic prints 42
 examples/core/match_arm_block_constructors.aic prints 42
 examples/core/match_exhaustiveness.aic prints 213

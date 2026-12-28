@@ -89,7 +89,7 @@ Also this table is from before the steps A, B and C. Each number is million cycl
 
 `words` (1.18) and `orders` (1.12) are below the limit of 1.2, and I did not study them.
 
-**Memory.** `files` needs 24 MB and Rust 5.5. `string.split` of the whole file makes 200,000 texts before the loop starts, and Rust looks at one line at a time. `trees` needs 7.9 MB and Rust 3.5, because a block has a header of 16 bytes.
+**Memory.** `files` needs 24 MB and Rust 5.5. `string.split` of the whole file makes 200,000 texts before the loop starts, and Rust looks at one line at a time. [Step G](#what-changed-for-programs) changed this. `trees` needs 7.9 MB and Rust 3.5, because a block has a header of 16 bytes.
 
 ## The Next Steps
 
@@ -103,6 +103,7 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | D | A loop asks for the one owner only in its first turn ([#652]) | done | S, one pass of the code generator | −0.7 %, measured | `sieve` 1.2 to 1.0 |
 | E | A map changes a value in place ([#654]) | done, as `map.update` | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.4 to 1.1 |
 | F | Values go through a channel without a second table ([#655]) | done, in the form "direct" | M, in the compiler, `std` and the runtime | −0.3 %, measured | `tasks` 5 to 6 % fewer cycles |
+| G | A loop over `string.split` makes one part at a time ([#704]) | done | M, one pass of the analysis, the code generator and 1 function of the runtime | not measured for all 21; `files` −9 %, `words` −10 %, `strings` −6 % of the processor time | `files` 1.56 to 1.43, `words` 1.10 to 1.00, both in processor time |
 
 A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
 
@@ -138,6 +139,27 @@ Step D came later. These are 60 rounds in turn on a Mac with little other work (
 - **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs. A condition that is mostly false costs nothing: 40 million items with a true one in 1,000 need 46 million cycles, and 48 before, but a third more instructions. With a random condition they need 46 instead of 305.
 - **D. One owner.** The first write of a loop still asks, and not the start of the loop. So a loop without a turn, or one that writes nothing, asks nothing and copies nothing. The question goes away after the first turn only when nothing in the loop can make another owner, and only for lists whose elements own nothing: the runtime can refuse the mark for the others.
 - **E. Maps.** `map.update(m, key, first, change)` is new. `get` and `insert` do the same as before. The program `groups` uses `update` now, because the Rust program beside it uses `entry`. [The rules](../reference/maps-and-sets.md#change-a-value-in-its-place) say what happens when `change` panics, and in a map that threads share.
+- **G. Loops over parts.** `for line in string.split(whole, "\n")` makes one line in each turn, because no other code can see the list ([rules](../reference/memory.md#value-semantics-of-collections)). The parts are the same as those of the list, and each is still a text of its own.
+
+Step G in numbers, from a quiet Mac: 11 rounds in turn after one for the warmup. The time is user and system time of the processor. A factor is the median of the factors of the rounds.
+
+| Program | Time, before and now | Now / before | Times Rust, before and now | Peak memory in MiB, before, now and Rust |
+|---|---|---|---|---|
+| `files` | 47.0 to 42.8 ms | 0.91 | 1.56 to 1.43 | 23.4, 5.8, 6.0 |
+| `words` | 68.9 to 62.3 ms | 0.90 | 1.10 to 1.00 | 16.6, 15.5, 14.6 |
+| `strings` | 29.1 to 27.3 ms | 0.94 | 0.50 to 0.46 | 2.4, 2.2, 2.7 |
+
+The last loop of `files` alone, which loads a text and goes through its lines:
+
+| Lines | Bytes of the text | Longest line | Time, before and now | Peak memory in MiB: text loaded, no loop | with the loop, before | with the loop, now |
+|---|---|---|---|---|---|---|
+| 20,000 | 363,184 | 18 | 2.4 to 2.2 ms | 2.2 | 4.1 | 2.2 |
+| 200,000 | 4,031,850 | 20 | 7.7 to 5.8 ms | 5.7 | 23.3 | 5.7 |
+| 800,000 | 17,038,516 | 21 | 25.9 to 18.7 ms | 18.1 | 88.5 | 18.1 |
+| 200,000 | 44,031,850 | 220 | 20.5 to 11.8 ms | 43.8 | 99.4 | 43.9 |
+
+- **The loop adds nothing that grows with the text.** What stays is the text itself, and one part.
+- **`files` writes and reads its file line by line before that.** These two parts need 2 MB for each size of the file, and have no change.
 
 ### Risks and acceptance
 
@@ -218,7 +240,7 @@ Cycles for one message with 32 bytes, now measured in programs with AICore code 
 |---|---|---|
 | Overflow stops the program | `collatz` 1.42, `updates` 1.37, a part of `closures`, nothing in most programs | Rust with `overflow-checks=on` |
 | `filter_vec` and `map_vec` make a list | 36 million cycles in `closures`. Rust without lists needs 14, or 29 with overflow checks. | Rust with `collect` between the steps. The lazy `iter()` of AICore avoids the list and has [a cost of its own](ownership-optimizations.md#5-closures-that-move). |
-| `string.split` gives texts and not views | about 25 million cycles in `files`, and its memory | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
+| `string.split` gives texts and not views | a block for each part. A loop directly over the call has only one of them at a time ([#704]). | Rust with `to_string` for each part. [Views were refused](ownership-optimizations.md#12-views-of-a-part). |
 
 - **Leaving out proved checks does not change the first line.** A proved step has no overflow check ([#653]), but the slow steps of these two programs have no proof: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It helps loops with counters, such as `sieve`. That is less than the first plan said.
 - **`sort` stays at about 2.** Rust uses years of work with `unsafe` code, and finds parts that are sorted already.
@@ -283,6 +305,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#652]: https://github.com/keaz/aicore/issues/652
 [#654]: https://github.com/keaz/aicore/issues/654
 [#655]: https://github.com/keaz/aicore/issues/655
+[#704]: https://github.com/keaz/aicore/issues/704
 [#585]: https://github.com/keaz/aicore/issues/585
 [#596]: https://github.com/keaz/aicore/issues/596
 [#610]: https://github.com/keaz/aicore/issues/610

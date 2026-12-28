@@ -1,0 +1,61 @@
+// A loop directly over `string.split` makes one part in each turn and has no list of
+// them, so a long text needs memory for one line at a time. A part is a `String` that the
+// program can keep. A list that the program uses in another way still has all parts.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Order {
+    item: String,
+    count: Int,
+}
+
+fn number(text: String) -> Int {
+    string.parse_int(text).unwrap_or(0)
+}
+
+// Only the two fields of a line stay in memory.
+fn largest(orders: String) -> Order {
+    let mut found = Order { item: "", count: 0 };
+    for line in string.split(orders, "\n") {
+        let fields = string.split(line, ",");
+        if fields.len() == 2 && number(fields[1]) > found.count {
+            found = Order { item: fields[0], count: number(fields[1]) };
+        };
+    };
+    found
+}
+
+// The loop ends at the first match, and the rest of the text is never split.
+fn line_of(text: String, wanted: String) -> Int {
+    let mut line_number = 1;
+    for line in text.split("\n") {
+        if string.contains(line, wanted) {
+            return line_number;
+        };
+        line_number += 1;
+    };
+    0
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut orders = "";
+    for i in 0..1000 {
+        orders += f"item {i},{i * 7 % 1000}\n";
+    };
+    let top = largest(orders);
+    println_str(f"{top.item} {top.count}");
+    println_str(f"line {line_of(orders, "item 42,")}");
+
+    // The loop goes on with the text that it began with.
+    let mut text = "tea,milk,sugar";
+    let mut kept: Vec[String] = vec.new_vec();
+    for part in string.split(text, ",") {
+        text += f",{string.to_upper(part)}";
+        kept = vec.push(kept, part);
+    };
+    println_str(text);
+    println_str(f"{string.join(kept, " ")} {string.split(text, ",").len()}");
+    0
+}

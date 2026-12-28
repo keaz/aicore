@@ -207,6 +207,9 @@ impl<'a> Generator<'a> {
             "declare void @aic_rt_string_split(i8*, i64, i64, i8*, i64, i64, i8**, i64*)\n",
         );
         text.push_str(
+            "declare i64 @aic_rt_string_next_part(i8*, i64, i8*, i64, i64*, i8**, i64*)\n",
+        );
+        text.push_str(
             "declare i64 @aic_rt_string_split_first(i8*, i64, i64, i8*, i64, i64, i8**, i64*)\n",
         );
         text.push_str("declare void @aic_rt_string_trim(i8*, i64, i64, i8**, i64*)\n");

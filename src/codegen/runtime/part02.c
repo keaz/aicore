@@ -1761,7 +1761,7 @@ void aic_rt_panic(
     const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file
 );
 
-static void aic_rt_string_runtime_panic(const char* api, const char* code, const char* detail) {
+static AIC_RT_COLD void aic_rt_string_runtime_panic(const char* api, const char* code, const char* detail) {
     const char* safe_api = api == NULL ? "unknown" : api;
     const char* safe_code = code == NULL ? "UNKNOWN" : code;
     const char* safe_detail = detail == NULL ? "unknown" : detail;
@@ -2110,7 +2110,7 @@ static int64_t aic_rt_string_find_first_raw(
                 return -1;
             }
         }
-        if (memcmp(at + 1, needle + 1, needle_len - 1) == 0) {
+        if (needle_len == 1 || memcmp(at + 1, needle + 1, needle_len - 1) == 0) {
             return (int64_t)(at - haystack);
         }
         at += 1;
