@@ -37,6 +37,8 @@ A debug program with 1 MB (1,048,576 bytes) of LLVM IR or more is divided into p
 - A function that another part calls has hidden visibility. The linker makes it local, so the program shows no more names than a program in one part.
 - Texts, and functions with `alwaysinline`, are in each part that uses them.
 
+While dividing a program, the compiler keeps declarations for callers in other parts. Each worker rewrites ordinary function bodies only for its current part, writes their debug references and metadata directly into that part and releases the temporary bodies. Inlined helpers remain available to every caller. The optimized path also releases the intermediate module before restoring the target and attributes of each part. These changes keep the partition keys, order and contents stable. `AIC_BUILD_JOBS` limits the `clang` workers. The compiler divides the module using its own worker threads.
+
 **With `--debug-info`** each part also has the debug information of its functions (`src/codegen/debug_nodes.rs`), with numbers of its own. It has the lines of the source, so a new line changes each function behind it in the file. For this reason, about eight functions that follow each other go to a part together, and a new line changes few parts. A debugger and a stack trace show the same lines, variables and calls as for a program in one part, except for the names with a checksum. The script with which `gdb` shows values is in the part with `main`, because the linker drops the sections of a part that the program does not use.
 
 **With `--release`, `-O2` and `-O3`** a division before the optimizer would make the program slower, because LLVM cannot put a function of another part into its caller. So LLVM first optimizes [the whole program with the C runtime](#optimization-across-the-c-runtime). Then `src/codegen/optimized_parts.rs` divides the result, and `clang` makes the machine code of each part. This is three quarters of the work for a large program. The 17 programs of `make program-speed` need the same number of instructions in parts as in one piece (0.01 % more on average).
@@ -46,6 +48,16 @@ A text with something that these files do not know stays in one part. The progra
 The same limit decides the [level of a debug build](#optimization-levels-perf-t1): `parts::is_large` is the only place that knows it.
 
 `AIC_BUILD_PARTS=<number>` gives every program this number of parts, and with more than one a debug program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones, in debug and in release builds.
+
+For a repeatable body edit, the measurement script changes the missing-path branch of `check` in a temporary copy of `compiler/aic/tools/aic_selfhost/src/main.aic`. It runs the resulting executable after timing the build. The exact output must contain the new marker, with a successful exit, empty stderr and at least one rebuilt object. An all-hit body edit fails the measurement. An unchanged trial restores both edited files to their original contents.
+
+```sh
+AIC_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --aic target/release/aic \
+  --input large --profile debug-info --edit unchanged --edit body --runs 3 \
+  --compare --json target/body-edits.json
+```
+
+Set `AIC_BUILD_PARTS=1` for a whole-module control. With `--compare`, debug executables containing macOS debug maps are compared by code, data, strings and DWARF information including lines. The maps embed temporary object paths and timestamps. Other executables are compared byte for byte. Clean checks and marker executions are outside the measured build. The processor time includes subprocesses, and the JSON keeps individual samples for each build.
 
 `python3 scripts/ci/edit-builds.py` measures builds after an edit, for a small and a large program and for each profile. It shows the time of each step, how many objects are new, the memory of the largest process and the size of the cache.
 

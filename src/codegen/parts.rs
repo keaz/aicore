@@ -95,21 +95,28 @@ fn divide_module(module: Module, number: usize) -> Option<Vec<String>> {
     let program = Program::of(module)?;
     let mut parts = vec![Vec::new(); number];
     let neighbors = program.first_neighbors();
-    for (name, written) in program.functions.iter().chain(&program.globals) {
-        if !written.is_copied {
+    for definition in program
+        .module
+        .functions
+        .iter()
+        .chain(&program.module.globals)
+    {
+        if !definition.is_copied() {
+            let name = definition.name;
             let first = neighbors.get(name).map(String::as_str);
-            parts[place_of(first.unwrap_or(program.name(name)), number)].push(*name);
+            parts[place_of(first.unwrap_or(program.name(name)), number)].push(name);
         }
     }
     parts.retain(|part| !part.is_empty());
-    let mut texts = in_threads(&parts, |part| program.text_of(part));
+    let rendered = in_threads(&parts, |part| program.text_of(part));
+    let (mut texts, lines): (Vec<_>, Vec<_>) = rendered.into_iter().unzip();
     // The linker drops the sections of a part when the program uses nothing of it.
     let with_main = parts.iter().position(|part| part.contains(&MAIN));
     for line in &program.module.assembler {
         texts[with_main?].extend([line, "\n"]);
     }
     if !program.module.is_optimized {
-        texts.push(program.first_lines());
+        texts.push(program.first_lines(lines.into_iter().flatten()));
     }
     Some(texts)
 }
@@ -448,6 +455,15 @@ impl<'ir> Written<'ir> {
         module: &Module<'ir>,
         name_of: impl Fn(&'ir str) -> &'n str,
     ) -> Self {
+        Self::write(definition, &definition.lines, module, name_of)
+    }
+
+    fn write<'n>(
+        definition: &Definition<'ir>,
+        lines: &[&'ir str],
+        module: &Module<'ir>,
+        name_of: impl Fn(&'ir str) -> &'n str,
+    ) -> Self {
         let mut written = Self {
             is_copied: definition.is_copied(),
             ..Self::default()
@@ -457,7 +473,7 @@ impl<'ir> Written<'ir> {
         let own_name = name_of(definition.name);
         // Debug information has the lines anyway.
         let has_lines = module.is_optimized || definition.lines[0].contains(" !dbg !");
-        for line in &definition.lines {
+        for line in lines {
             let start = written.text.len();
             let has_place = written.push(line, module, &name_of, &mut locals, &mut nodes);
             if has_place && !has_lines {
@@ -687,24 +703,41 @@ fn declaration(head: &str) -> Option<String> {
 struct Program<'ir> {
     module: Module<'ir>,
     names: Names<'ir>,
-    /// By their old names.
-    functions: HashMap<&'ir str, Written<'ir>>,
+    /// Only a function's owner needs the body. Other parts use its declaration.
+    functions: HashMap<&'ir str, (usize, Option<String>)>,
+    /// Inlined helpers are shared by all their callers.
+    copied: HashMap<&'ir str, Written<'ir>>,
     globals: HashMap<&'ir str, Written<'ir>>,
 }
 
 impl<'ir> Program<'ir> {
     fn of(module: Module<'ir>) -> Option<Self> {
         let names = new_names(&module)?;
-        let write = |definitions: &[Definition<'ir>]| {
-            let written = in_threads(definitions, |definition| {
-                let name_of = |name| names.get(name).map_or(name, String::as_str);
-                Written::of(definition, &module, name_of)
-            });
-            definitions.iter().map(|it| it.name).zip(written).collect()
-        };
+        let name_of = |name: &'ir str| names.get(name).map_or(name, String::as_str);
+        let mut copied = HashMap::new();
+        let mut functions = HashMap::new();
+        for (index, function) in module.functions.iter().enumerate() {
+            if function.is_copied() {
+                copied.insert(function.name, Written::of(function, &module, name_of));
+            } else {
+                let head = Written::write(function, &function.lines[..1], &module, name_of);
+                let declare = declaration(head.text.trim_end_matches('\n'));
+                functions.insert(function.name, (index, declare));
+            }
+        }
+        let written = in_threads(&module.globals, |global| {
+            Written::of(global, &module, name_of)
+        });
+        let globals = module
+            .globals
+            .iter()
+            .map(|it| it.name)
+            .zip(written)
+            .collect();
         Some(Self {
-            functions: write(&module.functions),
-            globals: write(&module.globals),
+            functions,
+            copied,
+            globals,
             module,
             names,
         })
@@ -740,24 +773,41 @@ impl<'ir> Program<'ir> {
     }
 
     /// The module with the functions and globals in `own`, and with all that they need.
-    fn text_of(&self, own: &[&'ir str]) -> String {
+    fn text_of(&self, own: &[&'ir str]) -> (String, Vec<String>) {
+        // Normalize bodies while writing their part, so they die before the next part.
+        let bodies: HashMap<_, _> = own
+            .iter()
+            .filter_map(|&name| {
+                let &(index, _) = self.functions.get(name)?;
+                let function = &self.module.functions[index];
+                let body = Written::of(function, &self.module, |name| self.name(name));
+                Some((name, body))
+            })
+            .collect();
         let mut types = BTreeSet::new();
         let mut lines = BTreeSet::new();
         let mut functions = BTreeMap::new();
         let mut seen: HashSet<&str> = own.iter().copied().collect();
         let mut pending: Vec<(&str, bool)> = own.iter().map(|name| (*name, true)).collect();
         while let Some((name, is_own)) = pending.pop() {
-            let written = self.functions.get(name).or_else(|| self.globals.get(name));
+            if !is_own {
+                if let Some((_, declare)) = self.functions.get(name) {
+                    lines.extend(declare.iter().cloned());
+                    continue;
+                }
+            }
+            let function = bodies.get(name).or_else(|| self.copied.get(name));
+            let written = function.or_else(|| self.globals.get(name));
             let Some(written) = written else {
                 lines.extend(self.module.declarations.get(name).map(ToString::to_string));
                 continue;
             };
-            let is_function = self.functions.contains_key(name);
+
             if is_own || written.is_copied {
                 let new = written.uses.iter().filter(|name| seen.insert(name));
                 pending.extend(new.map(|name| (*name, false)));
                 types.extend(written.types.iter().copied());
-                if is_function {
+                if function.is_some() {
                     functions.insert(self.name(name), written);
                     let line = written.first_line.map(|_| self.first_line_of(name));
                     lines.extend(line.map(|it| format!("{it} = external hidden constant i64")));
@@ -765,11 +815,12 @@ impl<'ir> Program<'ir> {
                 }
             }
             let first = written.text.lines().next().unwrap_or_default();
-            lines.extend(match (is_function, is_own) {
-                (true, _) => declaration(first),
-                (false, true) => visible_global(first),
-                (false, false) if written.is_copied => Some(first.to_string()),
-                (false, false) => external_global(first),
+            lines.extend(if is_own {
+                visible_global(first)
+            } else if written.is_copied {
+                Some(first.to_string())
+            } else {
+                external_global(first)
             });
         }
 
@@ -788,20 +839,23 @@ impl<'ir> Program<'ir> {
         for line in lines {
             text.extend([line.as_str(), "\n"]);
         }
+        text.reserve_exact(functions.values().map(|f| f.text.len()).sum());
         let functions = functions.into_values().map(|function| {
             let internal = function.text.strip_prefix("define internal ");
-            let text = match internal.filter(|_| !function.is_copied) {
-                Some(rest) => format!("define hidden {rest}"),
-                None => function.text.clone(),
+            let (prefix, body) = match internal.filter(|_| !function.is_copied) {
+                Some(rest) => ("define hidden ", rest),
+                None => ("", function.text.as_str()),
             };
-            (text, function.nodes.as_slice())
+            (prefix, body, function.nodes.as_slice())
         });
-        let mut functions: Vec<_> = functions.collect();
-        let nodes = &self.module.nodes;
-        let nodes = nodes.of_part(&mut functions, |name| self.name(name));
-        text.extend(functions.into_iter().map(|(text, _)| text));
-        text.push_str(&nodes);
-        text
+        self.module
+            .nodes
+            .append(&mut text, functions, |name| self.name(name));
+        text.shrink_to_fit();
+        let lines = bodies
+            .iter()
+            .filter_map(|(name, body)| self.line(name, body));
+        (text, lines.collect())
     }
 
     fn types_in(&self, line: &str) -> Vec<&'ir str> {
@@ -818,14 +872,19 @@ impl<'ir> Program<'ir> {
         format!("@{FIRST_LINE}{}", self.name(function))
     }
 
-    /// The part with the first line of each function, and what is there once.
-    fn first_lines(&self) -> String {
-        let lines = self.functions.iter().filter_map(|(name, function)| {
-            let line = function.first_line?;
-            let name = self.first_line_of(name);
-            Some(format!("{name} = hidden constant i64 {line}\n"))
-        });
-        let lines: BTreeSet<String> = lines.collect();
+    fn line(&self, name: &str, function: &Written) -> Option<String> {
+        let line = function.first_line?;
+        let name = self.first_line_of(name);
+        Some(format!("{name} = hidden constant i64 {line}\n"))
+    }
+
+    /// The part with all first lines, including helpers without callers.
+    fn first_lines(&self, lines: impl Iterator<Item = String>) -> String {
+        let copied = self
+            .copied
+            .iter()
+            .filter_map(|(name, body)| self.line(name, body));
+        let lines: BTreeSet<_> = lines.chain(copied).collect();
         let start = "source_filename = \"main.ll\"\n".to_string();
         std::iter::once(start).chain(lines).collect()
     }
@@ -965,7 +1024,7 @@ entry:
         let whole = program(10, 0, "");
         let program = Program::of(Module::read(&whole, false).expect("a module"));
         let program = program.expect("names");
-        let text = program.text_of(&["aic_f__s13"]);
+        let (text, lines) = program.text_of(&["aic_f__s13"]);
         let name = program.name("aic_f__s13");
         let constant = program.name(".str.11");
         let wanted = format!(
@@ -1007,9 +1066,61 @@ define internal void @aic_mem_panic_if_empty(i8* %ptr, i64 %line, i64 %column, i
         let wanted = wanted.replace("LINE", ids[0]).replace("NEXT", ids[1]);
         assert_eq!(text, wanted);
         assert_eq!(
-            program.first_lines(),
+            program.first_lines(lines.into_iter()),
             format!("source_filename = \"main.ll\"\n@aic_line.{name} = hidden constant i64 7\n")
         );
+    }
+
+    #[test]
+    fn a_caller_uses_only_the_normalized_declaration_of_a_foreign_body() {
+        let whole = program(10, 0, "");
+        let module = Module::read(&whole, false).expect("module");
+        let program = Program::of(module).expect("names");
+        let (caller, lines) = program.text_of(&["main"]);
+        let name = program.name("aic_f__s13");
+        let head = format!("hidden i64 @{name}(%type.a %arg.0)");
+        assert!(caller.contains(&format!("declare {head}\n")));
+        assert!(!caller.contains("aic_rt_panic"));
+        assert!(lines.is_empty());
+        let (together, lines) = program.text_of(&["main", "aic_f__s13"]);
+        assert!(together.contains(&format!("define {head} {{\n")));
+        assert!(!together.contains(&format!("declare {head}")));
+        assert_eq!(lines.len(), 1);
+    }
+
+    #[test]
+    fn lines_of_inline_helpers_appear_once_even_without_callers() {
+        let extra = "define internal void @helper() alwaysinline {\n  \
+                call void @aic_rt_panic(i8* null, i64 0, i64 0, i64 313, i64 5, i8* null)\n  \
+                unreachable\n}";
+        for caller in ["", "  call void @helper()\n"] {
+            let source = program(10, 0, extra).replace("entry:\n", &format!("entry:\n{caller}"));
+            let parts = divide_into(&source, 32).expect("parts");
+            let (lines, bodies) = parts.split_last().expect("lines");
+            let wanted = "@aic_line.helper = hidden constant i64 313\n";
+            assert_eq!(lines.matches(wanted).count(), 1);
+            assert!(bodies.iter().all(|body| !body.contains(wanted)));
+            for body in bodies {
+                let uses = body.contains("call void @helper()");
+                assert_eq!(body.contains("define internal void @helper()"), uses);
+                assert_eq!(body.contains("@aic_line.helper = external"), uses);
+            }
+        }
+    }
+
+    #[test]
+    fn debug_numbers_remain_local_when_combining_many_bodies() {
+        let labels: Vec<_> = (0..100).map(|i| format!("f{i}")).collect();
+        let names: Vec<_> = labels.iter().map(String::as_str).collect();
+        let parts = |first| {
+            let source = program_with_lines(first, &names, |i| 7 * i + 1);
+            divide_into(&source, 2).expect("parts")
+        };
+        let before = parts(10);
+        assert_eq!(before, parts(1_000_000));
+        let all = before.concat();
+        assert_eq!(all.matches("distinct !DISubprogram(").count(), 100);
+        assert_eq!(all.matches("name: \"!7\"").count(), 100);
     }
 
     #[test]
@@ -1106,7 +1217,7 @@ define hidden void @{name}() !dbg !0 {{
 !6 = !DIFile(filename: "app.aic", directory: "/!1")
 "#
         );
-        assert_eq!(program.text_of(&["aic_two__s1"]), wanted);
+        assert_eq!(program.text_of(&["aic_two__s1"]).0, wanted);
     }
 
     /// `gdb` needs such lines once. The linker drops the sections of a part when the program
