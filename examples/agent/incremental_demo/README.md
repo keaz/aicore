@@ -24,3 +24,6 @@ To observe dependency invalidation:
 3. Run the same `check` request again.
 
 The third response should return `cache_hit: false` with a new fingerprint.
+Repeat the check without editing and expect a hit with the same diagnostics.
+Undo the dependency edit and check again. The first fingerprint and diagnostics
+should return. Compare the result with `aic check examples/agent/incremental_demo/app/src/main.aic --json`.

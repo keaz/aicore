@@ -213,14 +213,22 @@ impl FrontendOutput {
             return;
         }
         let started = Instant::now();
-        let mut found = panic_setting::check(self, sources, Product::Program);
+        let found = self.panic_diagnostics(sources);
         if !found.is_empty() {
-            let spans = found.iter_mut().flat_map(|it| &mut it.spans);
-            attach_positions(spans, sources);
             self.diagnostics.extend(found);
             sort_diagnostics(&mut self.diagnostics);
         }
         self.timings.verify_ms += elapsed_ms(started);
+    }
+
+    /// Diagnostics for the editor without modifying the program used by name lookup.
+    pub(crate) fn panic_diagnostics(&self, sources: &Sources) -> Vec<Diagnostic> {
+        let mut found = panic_setting::check(self, sources, Product::Program);
+        if !found.is_empty() {
+            let spans = found.iter_mut().flat_map(|it| &mut it.spans);
+            attach_positions(spans, sources);
+        }
+        found
     }
 
     /// The errors of `[checks] panic = "deny"` that an object file or a library has and the

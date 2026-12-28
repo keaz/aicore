@@ -17,6 +17,7 @@ pub struct LoadRequest<'a> {
     contexts: BTreeMap<(PathBuf, bool), Context>,
     shared: Option<ParsedFiles>,
     last_entry: bool,
+    history: Option<&'a mut SyntaxCache>,
 }
 
 pub(super) type ParsedFiles = BTreeMap<PathBuf, Rc<ParsedModule>>;
@@ -40,7 +41,14 @@ impl<'a> LoadRequest<'a> {
             contexts: BTreeMap::new(),
             shared: Some(BTreeMap::new()),
             last_entry: false,
+            history: None,
         }
+    }
+
+    /// Opt in to reusing byte-identical syntax, never a previous resolution.
+    pub(crate) fn reusing(mut self, history: &'a mut SyntaxCache) -> Self {
+        self.history = Some(history);
+        self
     }
 
     /// Only a folder check can have further entries in this request.
@@ -119,6 +127,7 @@ impl<'a> LoadRequest<'a> {
             context,
             self.sources,
             self.shared.as_mut(),
+            self.history.as_deref_mut(),
         );
         loader
             .diagnostics

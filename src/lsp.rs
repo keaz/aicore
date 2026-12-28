@@ -3,6 +3,10 @@ mod effects;
 mod modules;
 mod ownership;
 mod references;
+mod revisions;
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::ast;
-use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::formatter::format_source;
 use crate::loop_clauses::{is_measure, DECREASES};
 use crate::lsp_names::{Kind, Meaning, Names};
@@ -26,7 +30,6 @@ use crate::quantifiers::{EXISTS, FORALL};
 use crate::span::Span;
 use crate::std_policy;
 use crate::unstable;
-use crate::unused_analysis::unused_variables;
 
 /// `RequestFailed` of the protocol: the request is right, but has no result.
 const REQUEST_FAILED: i32 = -32803;
@@ -35,6 +38,7 @@ struct LspServer {
     root_uri: Option<String>,
     shutdown_requested: bool,
     documents: BTreeMap<String, String>,
+    revisions: RefCell<revisions::Revisions>,
     /// The manifests and lockfiles with diagnostics in the editor, for each project.
     manifests: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     inlay_type_hints: bool,
@@ -53,6 +57,7 @@ impl Default for LspServer {
             root_uri: None,
             shutdown_requested: false,
             documents: BTreeMap::new(),
+            revisions: RefCell::default(),
             manifests: BTreeMap::new(),
             inlay_type_hints: true,
             inlay_effect_hints: true,
@@ -418,7 +423,7 @@ impl LspServer {
                         text_doc.get("uri").and_then(Value::as_str),
                         text_doc.get("text").and_then(Value::as_str),
                     ) {
-                        self.documents.insert(uri.to_string(), text.to_string());
+                        self.set_document(uri, text);
                         outbound.extend(self.publish_diagnostics(uri)?);
                     }
                 }
@@ -442,8 +447,7 @@ impl LspServer {
                             .and_then(|v| v.get("text"))
                             .and_then(Value::as_str)
                         {
-                            self.documents
-                                .insert(uri.to_string(), last_text.to_string());
+                            self.set_document(uri, last_text);
                         }
                     }
                     outbound.extend(self.publish_diagnostics(uri)?);
@@ -456,7 +460,23 @@ impl LspServer {
                     .and_then(|td| td.get("uri"))
                     .and_then(Value::as_str)
                 {
+                    if let Some(text) = message.pointer("/params/text").and_then(Value::as_str) {
+                        self.set_document(uri, text);
+                    }
                     outbound.extend(self.publish_diagnostics(uri)?);
+                }
+            }
+            "textDocument/didClose" => {
+                if let Some(uri) = message
+                    .pointer("/params/textDocument/uri")
+                    .and_then(Value::as_str)
+                {
+                    self.close_document(uri);
+                    outbound.push(json!({
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/publishDiagnostics",
+                        "params": {"uri": uri, "diagnostics": []}
+                    }));
                 }
             }
             "workspace/didChangeConfiguration" => {
@@ -682,7 +702,8 @@ impl LspServer {
             return Ok(Value::Null);
         };
 
-        let found = match self.symbol_at(&path, &symbol, start) {
+        let (names, active) = self.names_for(&path, &symbol);
+        let found = match self.symbol_at(&path, start, names) {
             SymbolAt::Symbol(decl) => vec![*decl],
             SymbolAt::Place(file, span) => {
                 let text = self.text_of(&file);
@@ -704,11 +725,13 @@ impl LspServer {
             .signature
             .split_once('(')
             .is_some_and(|(_, rest)| !rest.starts_with(')'));
-        if first.kind == "function" && has_parameters {
-            markdown.push_str(&parameter_modes_markdown(&path, first));
-        }
         if first.kind == "function" {
-            markdown.push_str(&effects::markdown(&path, first, &self.open_files()));
+            if let Some(front) = active.or_else(|| self.program_of(&path).ok()) {
+                if has_parameters {
+                    markdown.push_str(&parameter_modes_markdown(&front, first));
+                }
+                markdown.push_str(&effects::markdown(&front, first, &self.open_files()));
+            }
         }
         if first.kind == "function" && self.hover_ownership {
             markdown.push_str(&ownership::markdown(&path, first, &self.open_files()));
@@ -754,7 +777,8 @@ impl LspServer {
                 "range": offset_range_to_lsp_range(&self.text_of(file), span.start, end)
             })
         };
-        Ok(match self.symbol_at(&path, &symbol, start) {
+        let (names, _) = self.names_for(&path, &symbol);
+        Ok(match self.symbol_at(&path, start, names) {
             SymbolAt::Symbol(decl) => location(&decl.file, decl.span),
             SymbolAt::Place(file, span) => location(&file, span),
             SymbolAt::Nothing => Value::Null,
@@ -769,20 +793,9 @@ impl LspServer {
         })
     }
 
-    /// The text of the open files, by their canonical paths.
-    fn open_files(&self) -> Sources {
-        let files = self.documents.iter().filter_map(|(uri, text)| {
-            let path = uri_to_path(uri)?;
-            let path = machine_paths::canonical_machine_path_buf(&path);
-            Some((path, text.clone()))
-        });
-        files.collect()
-    }
-
-    /// What the word `symbol` at `start` in the file `path` stands for.
-    fn symbol_at(&self, path: &Path, symbol: &str, start: usize) -> SymbolAt {
+    /// What the word at `start` in the file `path` stands for.
+    fn symbol_at(&self, path: &Path, start: usize, mut names: Names) -> SymbolAt {
         let open = self.open_files();
-        let mut names = Names::new(symbol, open.clone());
         let (place, kind) = match names.meaning(path, start) {
             Some(Meaning::Declared { shown, kind, .. }) => (shown, kind),
             Some(Meaning::FieldAndLocal { field, .. }) => (field, Kind::Field),
@@ -1133,7 +1146,7 @@ impl LspServer {
             &source,
             self.inlay_type_hints,
             self.inlay_effect_hints,
-            contracts.as_ref(),
+            contracts.as_deref(),
         )?;
         hints.retain(|hint| inlay_hint_in_range(hint, &requested_range));
         hints.sort_by(|a, b| {
@@ -1339,7 +1352,7 @@ impl LspServer {
         files.sort();
 
         let open = self.open_files();
-        let mut names = Names::new(&old_name, open.clone());
+        let (mut names, _) = self.names_for(&entry_path, &old_name);
         let edits = match names.rename(&entry_path, start, &new_name, &files) {
             Ok(edits) => edits,
             Err(reason) => return Ok(Err(reason)),
@@ -1377,7 +1390,7 @@ impl LspServer {
         let Some(path) = uri_to_path(&uri) else {
             return Ok(json!([]));
         };
-        let front = self.checked_program(&path)?;
+        let diagnostics = self.checked_diagnostics(&path)?;
         let canonical_target = fs::canonicalize(&path).unwrap_or(path.clone());
         let source = self.document_text(&uri)?;
 
@@ -1388,7 +1401,7 @@ impl LspServer {
             .unwrap_or_else(|| full_document_range(&source));
 
         let mut actions = Vec::new();
-        for diag in &front.diagnostics {
+        for diag in diagnostics.iter() {
             let Some(diag_span) = diag.spans.first() else {
                 continue;
             };
@@ -1755,21 +1768,6 @@ impl LspServer {
         Ok(json!({ "data": data }))
     }
 
-    /// The program of `path`, with the text that the editor has for its open files.
-    fn program_of(&self, path: &Path) -> anyhow::Result<FrontendOutput> {
-        let path = machine_paths::canonical_machine_path_buf(path);
-        run_frontend_with_sources(&path, FrontendOptions::default(), &self.open_files())
-    }
-
-    /// [`Self::program_of`] with the diagnostics that `aic check` shows for it.
-    fn checked_program(&self, path: &Path) -> anyhow::Result<FrontendOutput> {
-        let mut front = self.program_of(path)?;
-        front.check_panic_setting(&self.open_files());
-        let warnings = unused_variables(&front);
-        front.diagnostics.extend(warnings);
-        Ok(front)
-    }
-
     /// The notifications with the diagnostics of the file `uri`, and of the manifests and
     /// lockfiles of its program. The editor shows these in the list of all problems, also
     /// when their files are not open.
@@ -1777,10 +1775,10 @@ impl LspServer {
         let Some(path) = uri_to_path(uri) else {
             return Ok(Vec::new());
         };
-        let front = self.checked_program(&path)?;
+        let diagnostics = self.checked_diagnostics(&path)?;
         let target = fs::canonicalize(&path).unwrap_or(path);
 
-        let files = front.diagnostics.iter().filter_map(|it| it.spans.first());
+        let files = diagnostics.iter().filter_map(|it| it.spans.first());
         let mut manifests: BTreeSet<PathBuf> = files
             .map(|span| PathBuf::from(&span.file))
             .filter(|file| matches!(file.extension(), Some(it) if it == "toml" || it == "lock"))
@@ -1793,7 +1791,7 @@ impl LspServer {
 
         let notification = |uri: &str, file: &Path| {
             let source = self.text_of(file);
-            let diagnostics = front.diagnostics.iter();
+            let diagnostics = diagnostics.iter();
             let diagnostics: Vec<_> = diagnostics
                 .filter_map(|it| lsp_diagnostic_for_file(it, file, &source))
                 .collect();
@@ -5155,15 +5153,11 @@ fn is_doc_section_heading(line: &str) -> bool {
 
 /// What a function does with each parameter that is not plain. Empty when the
 /// program around it has errors.
-fn parameter_modes_markdown(active_path: &Path, decl: &SymbolDecl) -> String {
+fn parameter_modes_markdown(front: &FrontendOutput, decl: &SymbolDecl) -> String {
     let file = machine_paths::canonical_machine_path(&decl.file);
     let mut index = ModeIndex::default();
-    index.add_program(active_path);
-    index.complete(std::iter::once((
-        file.as_str(),
-        decl.span.start,
-        decl.name.as_str(),
-    )));
+    // Parameter modes are a fresh ownership query on the active buffers.
+    index.add(front);
     let modes = index.get(&file, decl.span.start, &decl.name);
     let mut text = String::new();
     for param in modes.into_iter().flatten() {

@@ -14,6 +14,20 @@ Related docs:
 
 Implementation source: [`src/lsp.rs`](../../../src/lsp.rs).
 
+## Editing more than one file
+
+Send the current full text on open and change. Diagnostics and fixes use the
+positions in those buffers, including edits to another open module. A save
+can include the new text. Closing a document clears its diagnostics and
+returns subsequent queries to the copy on disk.
+
+The server can share one checked program across requests. Before reuse it
+checks the overlay and the current package, dependencies, workspace, lock
+and selected standard library. A change to any of them causes a new check
+of callers, even if a function kept its signature. A loose file or a small
+program can be cheaper to check again. Ownership and cost queries still
+run their own analyses.
+
 ## When to use
 
 Use `aic lsp` for long-lived interactive workflows:

@@ -485,7 +485,7 @@ fn canonicalize_named_cycle(cycle: &[String]) -> Vec<String> {
     canonical
 }
 
-fn find_workspace_root(path: &Path) -> Option<PathBuf> {
+pub(crate) fn find_workspace_root(path: &Path) -> Option<PathBuf> {
     let mut dir = if path.is_dir() {
         path.to_path_buf()
     } else {
@@ -504,6 +504,18 @@ pub fn resolve_dependency_context(
     project_root: &Path,
     options: PackageOptions,
 ) -> anyhow::Result<DependencyContext> {
+    resolve_with_checksums(project_root, options, &mut BTreeMap::new())
+}
+
+/// The digest of an unlocked path dependency is also the one needed for
+/// the editor fingerprint of this request. Locked copies still get their
+/// independent verification, including when resolving offline.
+pub(crate) fn resolve_with_checksums(
+    project_root: &Path,
+    options: PackageOptions,
+    checksums: &mut BTreeMap<PathBuf, PackageRevision>,
+) -> anyhow::Result<DependencyContext> {
+    checksums.clear();
     let written_root = project_root;
     let project_root = canonical_or_self(written_root.to_path_buf());
     let shown = |path: &Path| message_path(written_root, &project_root, path);
@@ -560,6 +572,9 @@ pub fn resolve_dependency_context(
             &mut commits,
         )?)
     };
+    if lock.is_none() {
+        *checksums = commits.checksums;
+    }
     let problems = expected.iter().flat_map(|locked| &locked.problems);
     let of_project = problems.filter(|it| it.package == project_root);
     let mut problems: Vec<_> = of_project.map(|it| it.error.clone()).collect();

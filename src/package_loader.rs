@@ -16,8 +16,10 @@ use crate::toolchain;
 use crate::type_names;
 
 mod request;
+mod revisions;
 pub use request::LoadRequest;
 use request::{Context, ParsedFiles};
+pub(crate) use revisions::SyntaxCache;
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -178,6 +180,7 @@ struct Loader<'a> {
     entry_path: PathBuf,
     context: &'a Context,
     shared: Option<&'a mut ParsedFiles>,
+    history: Option<&'a mut SyntaxCache>,
     parse_cache: ParsedFiles,
     /// `std.iterator` as in its file, while `parse_cache` has it without its parts about
     /// the [`COLLECTIONS`].
@@ -211,6 +214,7 @@ impl<'a> Loader<'a> {
         context: &'a Context,
         sources: &'a Sources,
         shared: Option<&'a mut ParsedFiles>,
+        history: Option<&'a mut SyntaxCache>,
     ) -> Self {
         Self {
             sources,
@@ -218,6 +222,7 @@ impl<'a> Loader<'a> {
             entry_path: canonical_or_self(entry_path),
             context,
             shared,
+            history,
             parse_cache: BTreeMap::new(),
             whole_iterator: None,
             needs_whole_iterator: false,
@@ -821,13 +826,19 @@ impl<'a> Loader<'a> {
                 &on_disk
             }
         };
-        let parse_label = machine_paths::normalize_separators_path(&canonical);
-        let (program, diagnostics) = parser::parse(source, &parse_label);
-        let parsed = Rc::new(ParsedModule {
-            program,
-            diagnostics,
-            names_collections: names_collections(source),
-        });
+        let parse = || {
+            let parse_label = machine_paths::normalize_separators_path(&canonical);
+            let (program, diagnostics) = parser::parse(source, &parse_label);
+            Rc::new(ParsedModule {
+                program,
+                diagnostics,
+                names_collections: names_collections(source),
+            })
+        };
+        let parsed = match &mut self.history {
+            Some(cache) => cache.parse(&canonical, source, parse),
+            None => parse(),
+        };
         if let Some(shared) = &mut self.shared {
             shared.insert(canonical.clone(), Rc::clone(&parsed));
         }

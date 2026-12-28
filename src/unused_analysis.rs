@@ -45,10 +45,18 @@ pub fn analyze_unused_warnings(
 /// The warnings for the variables of the entry file of a program without errors. They
 /// have the position of each variable.
 pub fn unused_variables(front: &FrontendOutput) -> Vec<Diagnostic> {
+    unused_variables_with_sources(front, &crate::package_loader::ON_DISK)
+}
+
+/// The text and byte offsets must be those of the same editor revision.
+pub(crate) fn unused_variables_with_sources(
+    front: &FrontendOutput,
+    sources: &crate::package_loader::Sources,
+) -> Vec<Diagnostic> {
     if has_errors(&front.diagnostics) {
         return Vec::new();
     }
-    let Ok(source) = std::fs::read_to_string(&front.file) else {
+    let Some(source) = crate::package_loader::source_text(sources, &front.file) else {
         return Vec::new();
     };
     let modules = modules_of(front);
