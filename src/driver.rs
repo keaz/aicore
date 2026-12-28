@@ -15,7 +15,7 @@ use crate::codegen::{
 };
 use crate::contracts::checked_proofs::CheckedProofs;
 use crate::contracts::proved_steps::ProvedSteps;
-use crate::contracts::{self, lower_with_proofs, verify_static_with_context};
+use crate::contracts::{self, lower_with_proofs, VerifiedClauses};
 use crate::cost;
 use crate::diagnostics::{
     attach_line_columns, attach_positions, Diagnostic, DiagnosticError, Severity, SuggestedFix,
@@ -255,10 +255,19 @@ impl FrontendOutput {
     /// hands its arguments over: all of them in an object file or a library, and those
     /// that the C code in `link` names in an executable.
     pub fn lowered_for(&self, artifact: ArtifactKind, link: &LinkOptions) -> ir::Program {
+        self.lowered_for_build(artifact, link, None)
+    }
+
+    fn lowered_for_build(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+        verified: Option<&VerifiedClauses>,
+    ) -> ir::Program {
         // Only a program that runs can check the proofs.
         let is_program = artifact == ArtifactKind::Exe;
         let proofs = is_program.then(|| CheckedProofs::from_env(self)).flatten();
-        let checks = proofs.map_or(Checks::WithoutProved, Checks::Marked);
+        let checks = proofs.map_or(Checks::WithoutProved(verified), Checks::Marked);
         self.lowered_with(artifact, link, BTreeSet::new(), checks)
     }
 
@@ -307,7 +316,7 @@ impl FrontendOutput {
         link: &LinkOptions,
         with_code: BTreeSet<ir::SymbolId>,
     ) -> ir::Program {
-        self.lowered_with(artifact, link, with_code, Checks::WithoutProved)
+        self.lowered_with(artifact, link, with_code, Checks::WithoutProved(None))
     }
 
     /// Like `lowered_with_code`, for an analysis that asks nothing about checks. The code has
@@ -327,17 +336,15 @@ impl FrontendOutput {
         artifact: ArtifactKind,
         link: &LinkOptions,
         with_code: BTreeSet<ir::SymbolId>,
-        checks: Checks,
+        checks: Checks<'_>,
     ) -> ir::Program {
         let _lower = telemetry::work::phase("lowering");
         let exported = self.exported(artifact, link);
-        let leaves_out = matches!(checks, Checks::WithoutProved);
-        let proofs = match checks {
-            Checks::Marked(proofs) => Some(proofs),
-            Checks::WithoutProved | Checks::All => None,
-        };
-        let mut lowered = telemetry::timed("lowering", "contracts", || {
-            lower_with_proofs(&self.ir, proofs)
+        let leaves_out = matches!(checks, Checks::WithoutProved(_));
+        let mut lowered = telemetry::timed("lowering", "contracts", || match checks {
+            Checks::WithoutProved(Some(verified)) => contracts::lower_verified(&self.ir, verified),
+            Checks::Marked(proofs) => lower_with_proofs(&self.ir, Some(proofs)),
+            Checks::WithoutProved(None) | Checks::All => lower_with_proofs(&self.ir, None),
         });
         let (calls, borrows, reached) = telemetry::timed("lowering", "call_plan", || {
             ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code)
@@ -356,9 +363,9 @@ impl FrontendOutput {
 }
 
 /// The checks at run time that the lowered program has.
-enum Checks {
+enum Checks<'a> {
     /// Those of a build, which leaves out the overflow checks of proved steps.
-    WithoutProved,
+    WithoutProved(Option<&'a VerifiedClauses>),
     All,
     /// All of them, and each one says whether the proofs have it.
     Marked(CheckedProofs),
@@ -466,7 +473,15 @@ impl LoadRequest<'_> {
         path: &Path,
         options: FrontendOptions,
     ) -> anyhow::Result<FrontendOutput> {
-        run_frontend_and_keep_costs(path, options, self, Tests::Checked, Recovery::Full, |_| ())
+        run_frontend_and_keep_costs(
+            path,
+            options,
+            self,
+            Tests::Checked,
+            Recovery::Full,
+            |_| (),
+            None,
+        )
     }
 
     /// Plain CLI diagnostics may discard type checking after a syntax error.
@@ -482,6 +497,7 @@ impl LoadRequest<'_> {
             Tests::Checked,
             Recovery::Diagnostics,
             |_| (),
+            None,
         )
     }
 
@@ -493,8 +509,15 @@ impl LoadRequest<'_> {
     ) -> anyhow::Result<FrontendOutput> {
         let mut costs = None;
         let keep = |found| costs = Some(found);
-        let mut front =
-            run_frontend_and_keep_costs(path, options, self, Tests::Checked, Recovery::Full, keep)?;
+        let mut front = run_frontend_and_keep_costs(
+            path,
+            options,
+            self,
+            Tests::Checked,
+            Recovery::Full,
+            keep,
+            None,
+        )?;
         front.known_costs = costs;
         Ok(front)
     }
@@ -516,7 +539,78 @@ pub fn run_frontend_without_tests(
     path: &Path,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend_with_tests(path, options, &ON_DISK, Tests::LeftOut)?;
+    run_build_passes(path, options, None)
+}
+
+/// One build owns both the checked program and its clause verdicts. The program
+/// remains available for diagnostics, but cannot be edited between verification
+/// and lowering. A mutable [`FrontendOutput`] never carries these facts.
+pub struct BuildFrontend<'a> {
+    front: FrontendOutput,
+    settings: cost::Settings<'a>,
+    verified: Option<VerifiedClauses>,
+}
+
+impl BuildFrontend<'_> {
+    pub fn frontend(&self) -> &FrontendOutput {
+        &self.front
+    }
+
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.front.build_diagnostics(&self.settings)
+    }
+
+    /// Lower the checked program for this build only. Call this after an
+    /// error-free [`Self::diagnostics`].
+    pub fn lowered(&self) -> ir::Program {
+        self.front.lowered_for_build(
+            self.settings.artifact,
+            self.settings.link,
+            self.verified.as_ref(),
+        )
+    }
+}
+
+/// Like [`run_frontend_without_tests`], but for a single build with fixed
+/// settings. Only an ordinary executable for this host can reuse the proofs
+/// of the frontend. Explicit targets and foreign callers take the general path.
+pub fn run_frontend_for_build<'a>(
+    path: &Path,
+    options: FrontendOptions,
+    settings: cost::Settings<'a>,
+    target: Option<&str>,
+) -> anyhow::Result<BuildFrontend<'a>> {
+    let native = target.is_none()
+        && !settings.is_wasm
+        && settings.artifact == ArtifactKind::Exe
+        && *settings.link == LinkOptions::default()
+        && !CheckedProofs::requested();
+    let mut verified = native.then(VerifiedClauses::default);
+    let front = run_build_passes(path, options, verified.as_mut())?;
+    if has_errors(&front.diagnostics) {
+        verified = None;
+    }
+    Ok(BuildFrontend {
+        front,
+        settings,
+        verified,
+    })
+}
+
+fn run_build_passes(
+    path: &Path,
+    options: FrontendOptions,
+    verified: Option<&mut VerifiedClauses>,
+) -> anyhow::Result<FrontendOutput> {
+    let mut front = run_frontend_and_keep_costs(
+        path,
+        options,
+        &mut LoadRequest::single(&ON_DISK),
+        Tests::LeftOut,
+        Recovery::Full,
+        |_| (),
+        verified,
+    )?;
     front.check_panic_setting(&ON_DISK);
     Ok(front)
 }
@@ -556,6 +650,7 @@ fn run_frontend_with_tests(
         tests,
         Recovery::Full,
         |_| (),
+        None,
     )
 }
 
@@ -567,9 +662,10 @@ fn run_frontend_and_keep_costs(
     tests: Tests,
     recovery: Recovery,
     keep: impl FnOnce(cost::KnownCosts),
+    verified: Option<&mut VerifiedClauses>,
 ) -> anyhow::Result<FrontendOutput> {
     let sources = request.sources;
-    let mut front = run_frontend_passes(path, options, request, tests, recovery)?;
+    let mut front = run_frontend_passes(path, options, request, tests, recovery, verified)?;
     if !has_errors(&front.diagnostics) {
         let started = Instant::now();
         let _unstable = telemetry::work::phase("unstable");
@@ -603,6 +699,7 @@ fn run_frontend_passes(
     request: &mut LoadRequest<'_>,
     tests: Tests,
     recovery: Recovery,
+    verified: Option<&mut VerifiedClauses>,
 ) -> anyhow::Result<FrontendOutput> {
     let sources = request.sources;
     let entry = match package_loader::resolve_entry_path(path) {
@@ -886,11 +983,12 @@ fn run_frontend_passes(
     drop(ownership_phase);
     let verify_phase = telemetry::work::phase("verify");
     let verify_started = Instant::now();
-    diagnostics.extend(verify_static_with_context(
+    diagnostics.extend(contracts::verify_for_build(
         &ir,
         &file,
         Some(&item_modules),
         Some(&load.module_files),
+        verified.filter(|_| is_accepted),
     ));
     if is_accepted {
         diagnostics.extend(contracts::check_calls(
@@ -2284,16 +2382,17 @@ pub fn build_with_artifact_options(
 ) -> anyhow::Result<PathBuf> {
     let project_root = find_project_root(path);
     let link = resolve_native_link_options(&project_root)?;
-    let front = run_frontend_without_tests(path, FrontendOptions::default())?;
     let build = cost::Settings {
         artifact: artifact.to_codegen(),
         ..cost::Settings::of_program(&link)
     };
-    if has_errors(&front.build_diagnostics(&build)) {
+    let checked = run_frontend_for_build(path, FrontendOptions::default(), build, None)?;
+    let front = checked.frontend();
+    if has_errors(&checked.diagnostics()) {
         anyhow::bail!("build failed due to diagnostics")
     }
 
-    let lowered = front.lowered_for(artifact.to_codegen(), &link);
+    let lowered = checked.lowered();
     let llvm = emit_llvm_from_lowered(
         lowered,
         Some(&front.resolution),
@@ -2415,6 +2514,100 @@ fn resolve_native_path(project_root: &Path, value: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_proofs_stay_with_their_body_and_assumptions() {
+        run_on_compiler_stack("aic-test-build-proofs", || {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("app.aic");
+            let link = LinkOptions::default();
+            let check = |requires: &str, body: &str| {
+                let source = format!(
+                    "fn f(x: Int) -> Int {requires} ensures result >= 0 {{ {body} }}\n\
+                     fn main() -> Int {{ f(0) }}"
+                );
+                fs::write(&path, source).unwrap();
+                let checked = run_frontend_for_build(
+                    &path,
+                    FrontendOptions::default(),
+                    cost::Settings::of_program(&link),
+                    None,
+                )
+                .unwrap();
+                assert!(!has_errors(&checked.diagnostics()));
+                assert_eq!(checked.verified.is_some(), !CheckedProofs::requested());
+                let expected = checked.frontend().lowered();
+                let actual = checked.lowered();
+                assert_eq!(
+                    serde_json::to_vec(&actual).unwrap(),
+                    serde_json::to_vec(&expected).unwrap()
+                );
+                actual
+            };
+            let proved = check("requires x >= 0", "x");
+            let unknown = check("requires x < 10", "x");
+            let changed = check("requires x >= 0", "0 - x");
+            if !CheckedProofs::requested() {
+                let checks = |program: &ir::Program| {
+                    let ir::Item::Function(f) = &program.items[0] else {
+                        unreachable!()
+                    };
+                    f.body
+                        .stmts
+                        .iter()
+                        .filter(|s| matches!(s, ir::Stmt::Assert { .. }))
+                        .count()
+                };
+                assert!(checks(&proved) < checks(&unknown));
+                assert!(checks(&proved) < checks(&changed));
+            }
+        })
+        .expect("compiler stack");
+    }
+
+    #[test]
+    fn foreign_targets_and_failed_builds_do_not_keep_clause_proofs() {
+        run_on_compiler_stack("aic-test-build-settings", || {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("app.aic");
+            fs::write(&path, "fn main() -> Int ensures result == 0 { 0 }").unwrap();
+            let link = LinkOptions::default();
+            let foreign = LinkOptions {
+                objects: vec!["caller.o".into()],
+                ..Default::default()
+            };
+            let ordinary = cost::Settings::of_program(&link);
+            for (build, target) in [
+                (ordinary.clone(), Some("another-target")),
+                (
+                    cost::Settings {
+                        is_wasm: true,
+                        ..ordinary.clone()
+                    },
+                    None,
+                ),
+                (
+                    cost::Settings {
+                        artifact: ArtifactKind::Lib,
+                        ..ordinary.clone()
+                    },
+                    None,
+                ),
+                (cost::Settings::of_program(&foreign), None),
+            ] {
+                let checked =
+                    run_frontend_for_build(&path, FrontendOptions::default(), build, target)
+                        .unwrap();
+                assert!(checked.verified.is_none());
+            }
+            fs::write(&path, "fn main() -> Int ensures result == 0 { 1 }").unwrap();
+            let checked =
+                run_frontend_for_build(&path, FrontendOptions::default(), ordinary, None).unwrap();
+            assert!(has_errors(&checked.diagnostics()));
+            assert!(checked.verified.is_none());
+        })
+        .expect("compiler stack");
+    }
 
     fn stack_hungry_depth(depth: usize) -> usize {
         let frame = std::hint::black_box([depth as u8; 4096]);

@@ -51,9 +51,13 @@ pub struct CheckedProofs {
 type Key = (String, usize, usize, Check);
 
 impl CheckedProofs {
+    pub(crate) fn requested() -> bool {
+        env_flag_enabled(VARIABLE)
+    }
+
     /// The proofs for a build, when the environment asks for them.
     pub(crate) fn from_env(front: &FrontendOutput) -> Option<Self> {
-        env_flag_enabled(VARIABLE).then(|| {
+        Self::requested().then(|| {
             let trusts_each = std::env::var(VARIABLE).is_ok_and(|value| value.trim() == "wrong");
             let is_proved = |place: &Place| trusts_each || place.state.is_claimed();
             Self::of(front, is_proved, |_, _| {})
