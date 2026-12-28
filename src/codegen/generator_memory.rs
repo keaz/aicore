@@ -256,6 +256,9 @@ pub(super) struct MemCtx {
     /// vector, by the register that gets the address right before the call, see
     /// `gen_argument`.
     pub(super) late_borrows: BTreeMap<String, LateBorrow>,
+    /// The arguments, by register, whose call has to keep the values that it can change,
+    /// see `keep_lent_values`.
+    pub(super) overlaps: BTreeSet<String>,
     /// The slots with the indexes in places, by the node of the index, see
     /// `gen_place_indexes`.
     pub(super) place_indexes: BTreeMap<ir::NodeId, String>,
@@ -295,6 +298,8 @@ pub(super) enum GlueKind {
     Release,
     /// A copy that owns the handles together with the value.
     Share,
+    /// [`Self::Share`] for a value that can be an alias. Its owner has to be there.
+    Keep,
     /// Prepares a value in its place for another thread.
     HandOver,
     /// Marks the `Vec` buffers that a heap block is about to refer to.
@@ -329,6 +334,7 @@ impl GlueKind {
             GlueKind::Retain => "retain",
             GlueKind::Release => "release",
             GlueKind::Share => "share",
+            GlueKind::Keep => "keep",
             GlueKind::HandOver => "hand_over",
             GlueKind::Hold => "hold",
         }
@@ -872,7 +878,7 @@ impl<'a> Generator<'a> {
         let lines = match kind {
             GlueKind::Retain => self.retain_glue_body(ty, &name),
             GlueKind::Release => self.release_glue_body(ty, &name),
-            GlueKind::Share => self.share_glue_body(ty, &name),
+            GlueKind::Share | GlueKind::Keep => self.share_glue_body(kind, ty, &name),
             GlueKind::HandOver => self.hand_over_glue_body(ty, &name),
             GlueKind::Hold => self.hold_glue_body(ty, &name),
         };
@@ -2020,10 +2026,21 @@ impl<'a> Generator<'a> {
     /// owns the handles together with the value. The last one to go closes them.
     /// Drop flags are copied as they are, see `push_share_drop_flags`.
     pub(super) fn push_share(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
+        self.push_second_owner(GlueKind::Share, ty, repr, lines)
+    }
+
+    /// See [`Self::push_share`] and [`GlueKind::Keep`].
+    fn push_second_owner(
+        &mut self,
+        kind: GlueKind,
+        ty: &LType,
+        repr: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
         if !self.type_has_alias(ty) {
             return self.push_retain(ty, repr, lines);
         }
-        let glue = self.memory_glue(GlueKind::Share, ty);
+        let glue = self.memory_glue(kind, ty);
         let llvm_ty = llvm_type(ty);
         let copy = self.new_temp();
         lines.push(format!(
@@ -2090,7 +2107,7 @@ impl<'a> Generator<'a> {
 
     /// `define T @share(T %v)`, for a type whose copies would have aliases of
     /// its handles (see `type_has_alias`). See `push_share`.
-    fn share_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
+    fn share_glue_body(&mut self, kind: GlueKind, ty: &LType, name: &str) -> Vec<String> {
         let llvm_ty = llvm_type(ty);
         let mut lines = vec![
             format!("define internal {llvm_ty} @{name}({llvm_ty} %v) {{"),
@@ -2115,6 +2132,16 @@ impl<'a> Generator<'a> {
                 self.declare_runtime("declare void @aic_rt_handle_share(i64, i64 (i64)*)");
                 let handle = self.new_temp();
                 lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
+                let handle = if kind == GlueKind::Keep {
+                    let owner = self.push_handle_id(&handle, &mut lines);
+                    current = self.new_temp();
+                    lines.push(format!(
+                        "  {current} = insertvalue {llvm_ty} %v, i64 {owner}, {index}"
+                    ));
+                    owner
+                } else {
+                    handle
+                };
                 let share = format!(
                     "  call void @aic_rt_handle_share(i64 {handle}, i64 (i64)* @{close_fn})"
                 );
@@ -2122,8 +2149,8 @@ impl<'a> Generator<'a> {
             }
             LType::Struct(layout) => {
                 for (index, field) in layout.fields.iter().enumerate() {
-                    current =
-                        self.push_part_share(&llvm_ty, &field.ty, index, &current, &mut lines);
+                    current = self
+                        .push_part_share(kind, &llvm_ty, &field.ty, index, &current, &mut lines);
                 }
             }
             LType::Enum(layout) => {
@@ -2131,8 +2158,14 @@ impl<'a> Generator<'a> {
                 self.push_owned_payload(&llvm_ty, &shared, &mut lines);
                 for (index, payload) in &shared {
                     lines.push(format!("variant_{index}:"));
-                    let copied =
-                        self.push_part_share(&llvm_ty, payload, index + 1, &current, &mut lines);
+                    let copied = self.push_part_share(
+                        kind,
+                        &llvm_ty,
+                        payload,
+                        index + 1,
+                        &current,
+                        &mut lines,
+                    );
                     lines.push(format!("  ret {llvm_ty} {copied}"));
                 }
                 lines.push("done:".to_string());
@@ -2146,6 +2179,7 @@ impl<'a> Generator<'a> {
 
     fn push_part_share(
         &mut self,
+        kind: GlueKind,
         llvm_ty: &str,
         part_ty: &LType,
         index: usize,
@@ -2157,7 +2191,7 @@ impl<'a> Generator<'a> {
         }
         let part = self.new_temp();
         lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
-        let copy = self.push_share(part_ty, &part, lines);
+        let copy = self.push_second_owner(kind, part_ty, &part, lines);
         if copy == part {
             return current.to_string();
         }
@@ -2628,16 +2662,52 @@ impl<'a> Generator<'a> {
     /// result is one too.
     fn share_place(&mut self, place: &ValuePlace, ty: &LType, fctx: &mut FnCtx) -> Value {
         let ptr = self.place_ptr(place, fctx);
+        self.share_at(&ptr, ty, fctx)
+    }
+
+    /// [`Self::share_place`] for the value of type `ty` at the address `ptr`.
+    pub(super) fn share_at(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) -> Value {
         let llvm_ty = llvm_type(ty);
         let loaded = self.new_temp();
         let mut lines = Vec::new();
-        self.push_share_drop_flags(ty, &ptr, &mut lines);
+        self.push_share_drop_flags(ty, ptr, &mut lines);
         lines.push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {ptr}"));
         let copy = self.push_share(ty, &loaded, &mut lines);
         fctx.lines.extend(lines);
         Value {
             ty: ty.clone(),
             repr: Some(copy),
+        }
+    }
+
+    /// An owner for `value`, which can be a name for a value that something else owns.
+    pub(super) fn keep_value(&mut self, value: &Value, fctx: &mut FnCtx) -> Value {
+        let repr = coerce_repr(value, &value.ty);
+        let mut lines = Vec::new();
+        let copy = self.push_second_owner(GlueKind::Keep, &value.ty, &repr, &mut lines);
+        fctx.lines.extend(lines);
+        Value {
+            ty: value.ty.clone(),
+            repr: Some(copy),
+        }
+    }
+
+    /// Whether a value of `ty` stores directly who has to end it, and a copy of the value
+    /// does not: a drop flag, or the frame of a future.
+    pub(super) fn has_drop_state(&self, ty: &LType) -> bool {
+        match ty {
+            LType::Async(_) => true,
+            LType::Struct(_) if is_vec_type(ty) || is_box_type(ty) => false,
+            LType::Struct(layout) => {
+                let mut fields = layout.fields.iter();
+                layout.drop_flag || fields.any(|field| self.has_drop_state(&field.ty))
+            }
+            LType::Enum(layout) => {
+                let payloads = layout.variants.iter();
+                let mut payloads = payloads.filter_map(|variant| variant.payload.as_ref());
+                layout.drop_flag || payloads.any(|payload| self.has_drop_state(payload))
+            }
+            _ => false,
         }
     }
 

@@ -4409,7 +4409,8 @@ impl<'a> Generator<'a> {
                 return false;
             }
             if modes.get(index) == Some(&ParamMode::Use) && self.type_has_shared(ty) {
-                if !Self::outlives_frame(arg, fctx) {
+                let is_overlap = self.program.ownership.overlaps.contains(&arg.node);
+                if is_overlap || !Self::outlives_frame(arg, fctx) {
                     return false;
                 }
                 borrowed.insert(index);
@@ -6306,6 +6307,7 @@ impl<'a> Generator<'a> {
             let modes = self.modes_of_symbol(symbol).to_vec();
             let rendered_args = self.call_operands(operands, Some(symbol), &modes, None, fctx);
             self.finish_borrows(&values, fctx);
+            self.keep_lent_values(&values, None, fctx);
 
             let llvm_name = mangle(&instance.mangled);
             self.hand_measure_over(Some(symbol), fctx);
@@ -6412,6 +6414,7 @@ impl<'a> Generator<'a> {
             self.call_operands(operands, call_symbol, &modes, None, fctx)
         };
         self.finish_borrows(&values, fctx);
+        self.keep_lent_values(&values, None, fctx);
         self.hand_measure_over(call_symbol, fctx);
         self.pass_call_place(call_symbol, span, fctx);
         if sig.ret == LType::Unit {
@@ -7405,6 +7408,7 @@ impl<'a> Generator<'a> {
         let values: Vec<Value> = operands.iter().map(|(value, _)| value.clone()).collect();
         let call_args = self.call_operands(operands, None, &method.modes, None, fctx);
         self.finish_borrows(&values, fctx);
+        self.keep_lent_values(&values, None, fctx);
 
         let obj_slot = self.new_temp();
         fctx.lines.push(format!(
@@ -7866,12 +7870,15 @@ impl<'a> Generator<'a> {
             let modes = self.modes_of_symbol(symbol).to_vec();
             let (receiver, temporary_receiver) =
                 self.receiver_storage(by_ref_receiver, &receiver_place, &operands, fctx);
+            let receiver_ty = operands.first().map(|(_, ty)| ty.clone());
             let (rendered_args, taken) =
                 self.take_operands(operands, Some(symbol), &modes, receiver.as_deref(), fctx);
             if let Some(place) = &receiver_place {
                 self.finish_receiver(place, &taken, fctx);
             }
             self.finish_borrows(&values, fctx);
+            let lent = receiver.as_deref().zip(receiver_ty.as_ref());
+            self.keep_lent_values(&values, lent, fctx);
 
             let llvm_name = mangle(&instance.mangled);
             self.hand_measure_over(Some(symbol), fctx);
@@ -7954,12 +7961,15 @@ impl<'a> Generator<'a> {
         let modes = self.modes_of(&mangled).to_vec();
         let (receiver, temporary_receiver) =
             self.receiver_storage(by_ref_receiver, &receiver_place, &operands, fctx);
+        let receiver_ty = operands.first().map(|(_, ty)| ty.clone());
         let (rendered_args, taken) =
             self.take_operands(operands, symbol, &modes, receiver.as_deref(), fctx);
         if let Some(place) = &receiver_place {
             self.finish_receiver(place, &taken, fctx);
         }
         self.finish_borrows(&values, fctx);
+        let lent = receiver.as_deref().zip(receiver_ty.as_ref());
+        self.keep_lent_values(&values, lent, fctx);
         self.hand_measure_over(symbol, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
@@ -8763,6 +8773,7 @@ impl<'a> Generator<'a> {
         let operands = values.iter().cloned().zip(layout.params.iter().cloned());
         let rendered = self.call_operands(operands.collect(), None, &modes, None, fctx);
         self.finish_borrows(&values, fctx);
+        self.keep_lent_values(&values, None, fctx);
 
         let callee_repr = callee
             .repr
@@ -8970,6 +8981,9 @@ impl<'a> Generator<'a> {
             } else {
                 self.capture_local(node, name, local, fctx)
             };
+            if matches!(local.ty, LType::Ref { is_mutable, .. } if is_mutable) {
+                generator_reference::note_captured_reference(local, fctx);
+            }
             let captured = slot_repr(&value, &local.ty);
             let next = self.new_temp();
             fctx.lines.push(format!(

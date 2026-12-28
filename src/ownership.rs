@@ -193,6 +193,9 @@ pub struct Ownership {
     /// and is a name for a kept value on another one. The callee gets a second owner of
     /// these parts, because the result can outlive the variable.
     pub shares: BTreeMap<ir::NodeId, MovedParts>,
+    /// The arguments with a single owner that the same call can close through a `RefMut`,
+    /// as in `with(v[0], &mut v)`. The call needs an owner of its own for them.
+    pub overlaps: BTreeSet<ir::NodeId>,
     /// The same for data; empty until [`analyze_data`] runs.
     pub data: DataOwnership,
     /// The modes that generated code uses; empty until the caller of the code
@@ -425,6 +428,7 @@ pub fn check(
         functions: analysis.summaries,
         moves,
         shares: analysis.shares,
+        overlaps: analysis.overlaps,
         data: DataOwnership::default(),
         calls: CallModes::new(),
         borrows: Borrows::default(),
@@ -905,6 +909,8 @@ struct Analysis<'a> {
     moves_without_error: BTreeMap<ir::SymbolId, BTreeMap<ir::NodeId, MovedParts>>,
     /// See [`Ownership::shares`].
     shares: BTreeMap<ir::NodeId, MovedParts>,
+    /// See [`Ownership::overlaps`].
+    overlaps: BTreeSet<ir::NodeId>,
     /// Answers of `holds`, by the type parameters in scope and the type.
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
     /// Answers of `can_be_used_up`.
@@ -980,6 +986,7 @@ impl<'a> Analysis<'a> {
             summaries_read: RefCell::default(),
             moves_without_error: BTreeMap::new(),
             shares: BTreeMap::new(),
+            overlaps: BTreeSet::new(),
             known_holds: RefCell::default(),
             known_used_up: RefCell::default(),
             sources: None,
@@ -1240,12 +1247,14 @@ impl<'a> Analysis<'a> {
         while let Some((_, symbol)) = pending.pop_first() {
             let walked = Walker::analyze(self, &self.functions[&symbol], false);
             let (found, kept_at, shares) = (walked.summary, walked.kept_at, walked.shares);
+            let overlaps = walked.overlaps;
             if walked.has_error {
                 self.moves_without_error.remove(&symbol);
             } else {
                 self.moves_without_error.insert(symbol, walked.moves);
             }
             self.shares.extend(shares);
+            self.overlaps.extend(overlaps);
             for callee in self.summaries_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
             }
@@ -1955,6 +1964,8 @@ struct Walker<'w, 'a> {
     moves: BTreeMap<ir::NodeId, MovedParts>,
     /// See [`Ownership::shares`].
     shares: BTreeMap<ir::NodeId, MovedParts>,
+    /// See [`Ownership::overlaps`].
+    overlaps: BTreeSet<ir::NodeId>,
     /// Arguments that the result of their call takes along, because something
     /// keeps the result. This is known only after the code behind the call was
     /// analyzed, so it comes from an earlier pass over the function.
@@ -2028,6 +2039,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             has_error: false,
             moves: BTreeMap::new(),
             shares: BTreeMap::new(),
+            overlaps: BTreeSet::new(),
             kept_arguments: BTreeMap::new(),
             changed_params: BTreeMap::new(),
             replaced: Vec::new(),
@@ -4407,6 +4419,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.refuse_replaced(&place, replaced[index], operand.span);
             }
         }
+        let stays = |index: &usize| !callee.summary.takes(*index) && !moved[*index];
+        let staying = (0..operands.len()).filter(stays);
+        self.note_overlaps(callee, &held, operands, &flows, staying);
         if let (true, Some(flow)) = (callee.mutable_receiver, flows.first()) {
             // The method can replace any part of the receiver.
             if let Some(receiver) = self.place_of(operands[0]) {

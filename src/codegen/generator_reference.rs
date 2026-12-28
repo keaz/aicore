@@ -34,6 +34,23 @@ pub(super) fn referenced_local(base: &ir::Expr, fctx: &FnCtx) -> Option<Local> {
     behind_reference(&find_local(&fctx.vars, name)?)
 }
 
+/// Starts the name of a hidden local for what is behind a `RefMut` that a closure
+/// captured. No variable of a program can have such a name.
+const CAPTURED: &str = "&mut ";
+
+/// A closure captures the variable `local`, a `RefMut`. A hidden local in the scope of the
+/// variable says so. It is still there when another variable takes the name.
+pub(super) fn note_captured_reference(local: &Local, fctx: &mut FnCtx) {
+    let has_variable = |scope: &&mut BTreeMap<String, Local>| {
+        let mut known = scope.values();
+        known.any(|known| known.ptr == local.ptr)
+    };
+    let scope = fctx.vars.iter_mut().rev().find(has_variable);
+    if let (Some(scope), Some(behind)) = (scope, behind_reference(local)) {
+        scope.insert(format!("{CAPTURED}{}", local.ptr), behind);
+    }
+}
+
 /// The argument `&place` or `&mut place` for a place in a box or in a vector.
 #[derive(Debug, Clone)]
 pub(super) struct LateBorrow {
@@ -88,7 +105,8 @@ impl<'a> Generator<'a> {
             expr: place,
         } = &arg.kind
         else {
-            return self.gen_expr_with_expected(arg, expected, fctx);
+            let value = self.gen_expr_with_expected(arg, expected, fctx)?;
+            return Some(self.keep_for_call(arg.node, value, fctx));
         };
         let lent = self.lent_place(place, fctx);
         let Some(LentPlace { owner, ty, .. }) = lent.filter(|lent| lent.is_shared) else {
@@ -114,6 +132,64 @@ impl<'a> Generator<'a> {
             },
             repr: Some(ptr),
         })
+    }
+
+    /// The argument `value`, which the call can close when it is in
+    /// [`Ownership::overlaps`]: it gets an owner that ends after the call. A name for a
+    /// value with a `drop` method has nothing that could make a second owner, so then
+    /// `keep_lent_values` keeps what the call can change.
+    ///
+    /// [`Ownership::overlaps`]: crate::ownership::Ownership::overlaps
+    fn keep_for_call(&mut self, node: ir::NodeId, value: Value, fctx: &mut FnCtx) -> Value {
+        let is_overlap = self.program.ownership.overlaps.contains(&node);
+        if fctx.terminated || !is_overlap || !self.type_is_unique(&value.ty) {
+            return value;
+        }
+        if self.has_drop_state(&value.ty) {
+            fctx.mem.overlaps.extend(value.repr.clone());
+            return value;
+        }
+        let kept = self.keep_value(&value, fctx);
+        self.temp_value(kept, fctx)
+    }
+
+    /// Gives the values behind the `RefMut` arguments of a call, and behind those that a
+    /// closure among `args` captured, a second owner until the call is over. `receiver` is
+    /// the address of a `&mut self` receiver. All addresses are known here.
+    pub(super) fn keep_lent_values(
+        &mut self,
+        args: &[Value],
+        receiver: Option<(&str, &LType)>,
+        fctx: &mut FnCtx,
+    ) {
+        let mut registers = args.iter().filter_map(|arg| arg.repr.as_ref());
+        if !registers.any(|repr| fctx.mem.overlaps.contains(repr)) {
+            return;
+        }
+        let mut lent: Vec<(String, LType)> = Vec::new();
+        lent.extend(receiver.map(|(ptr, ty)| (ptr.to_string(), ty.clone())));
+        for arg in args {
+            match (&arg.ty, &arg.repr) {
+                (LType::Ref { is_mutable, target }, Some(ptr)) if *is_mutable => {
+                    lent.push((ptr.clone(), target.as_ref().clone()));
+                }
+                (LType::Fn(_), _) => {
+                    let locals = fctx.vars.iter().flatten();
+                    let captured = locals.filter(|(name, _)| name.starts_with(CAPTURED));
+                    let captured: Vec<Local> = captured.map(|(_, local)| local.clone()).collect();
+                    for local in captured {
+                        lent.push((self.local_ptr(&local, fctx), local.ty));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (ptr, ty) in lent {
+            if self.type_has_shared(&ty) {
+                let kept = self.share_at(&ptr, &ty, fctx);
+                self.temp_value(kept, fctx);
+            }
+        }
     }
 
     /// Computes the addresses that `gen_argument` left out in `args`. Nothing

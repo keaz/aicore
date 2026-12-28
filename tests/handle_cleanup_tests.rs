@@ -3183,3 +3183,89 @@ fn main() -> Int effects { io } capabilities { io } {
          close e",
     );
 }
+
+/// A call gets a value and can change the place of the value through a `RefMut`, a
+/// `&mut self` receiver or a closure. The value stays open until the call is over.
+#[test]
+fn an_argument_stays_open_when_the_call_changes_its_place() {
+    assert_output(
+        r#"
+type Maps = Vec[Map[Int, Int]];
+struct Desk { maps: Vec[Map[Int, Int]], own: Map[Int, Int], res: Vec[Res], one: Res }
+impl Desk {
+    fn swap(&mut self, m: Map[Int, Int]) -> Int { self.maps = []; self.own = map.new_map(); map.size(m) }
+    fn change(&mut self, r: Res) -> () effects { io } capabilities { io } { self.res = []; self.one = open("8"); look(r); }
+}
+fn table() -> Map[Int, Int] { map.insert(map.new_map(), 1, 1) }
+fn desk() -> Desk { Desk { maps: [table()], own: table(), res: [open("in")], one: open("one") } }
+fn first(v: Maps) -> Map[Int, Int] { v[0] }
+fn put(m: Map[Int, Int], r: RefMut[Maps]) -> Int { (*r)[0] = map.new_map(); map.size(m) }
+fn empty(m: Map[Int, Int], r: RefMut[Maps]) -> Int { *r = []; map.size(m) }
+fn drained(s: Set[Int], r: RefMut[Vec[Set[Int]]]) -> Int { *r = []; set.set_size(s) }
+fn inner(m: Map[Int, Int], r: RefMut[Vec[Maps]]) -> Int { (*r)[0][0] = map.new_map(); map.size(m) }
+fn generic[T](a: T, r: RefMut[Vec[T]], n: T, f: Fn(Ref[T]) -> Int) -> Int { (*r)[0] = n; f(&a) }
+fn after[effect E](m: Map[Int, Int], f: Fn() -> Int effects { E }) -> Int effects { E } { f(); map.size(m) }
+fn look_after[effect E](r: Res, f: Fn() -> Int effects { E }) -> () effects { io, E } capabilities { io } { f(); look(r); }
+fn seen(x: Res, r: RefMut[Vec[Res]]) -> () effects { io } capabilities { io } { (*r)[0] = open("new"); look(x); }
+fn maps() -> String {
+    let mut v = [table(), table()];
+    let element = put(v[0], &mut v);
+    let mut w = [table(), table()];
+    let a = w[0];
+    let name = put(a, &mut w);
+    let mut x = [table()];
+    let result = empty(first(x), &mut x);
+    let mut y = [table(), table(), table()];
+    let r = &mut y;
+    let closure = after((*r)[0], || -> Int { (*r)[0] = map.new_map(); 1 });
+    let b = (*r)[1];
+    let of_name = after(b, || -> Int { *r = []; 1 });
+    let mut s = [set.add(set.new_set(), 1)];
+    let of_set = drained(s[0], &mut s);
+    let mut n = [[table(), table()]];
+    let deep = inner(n[0][0], &mut n);
+    let mut g = [table()];
+    let of_type = generic(g[0], &mut g, map.new_map(), |m: Ref[Map[Int, Int]]| -> Int { map.size(*m) });
+    let mut loops = 0;
+    let mut l = [table(), table()];
+    for i in 0..2 { loops = loops + put(l[i], &mut l); };
+    f"{element} {name} {result} {closure} {of_name} {of_set} {deep} {map.size(n[0][1])} {of_type} {loops}"
+}
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(maps());
+    let mut d = desk();
+    println_str(f"{d.swap(d.maps[0])} {d.maps.len}");
+    let mut e = desk();
+    println_str(f"{e.swap(e.own)} {map.size(e.own)}");
+    d.change(d.res[0]);
+    d.change(d.one);
+    let mut v = [open("1"), open("2")];
+    seen(v[0], &mut v);
+    let a = v[1];
+    let r = &mut v;
+    let f = || -> Int { *r = []; 1 };
+    let r = 5;
+    look_after(a, f);
+    println_str(f"end {r}");
+    0
+}
+"#,
+        "1 1 1 1 1 1 1 1 1 2;
+         1 0;
+         1 0;
+         look in 0;
+         close in;
+         close one;
+         look 8 0;
+         close 8;
+         look 1 0;
+         close 1;
+         look 2 0;
+         close new;
+         close 2;
+         end 5;
+         close in;
+         close one;
+         close 8",
+    );
+}

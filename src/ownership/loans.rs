@@ -559,6 +559,55 @@ impl Walker<'_, '_> {
         }
     }
 
+    /// Notes the arguments, all of them in `staying`, whose owner is in a place that the
+    /// same call can change. See [`super::Ownership::overlaps`].
+    pub(super) fn note_overlaps(
+        &mut self,
+        callee: &Callee,
+        held: &[Held],
+        operands: &[&ir::Expr],
+        flows: &[Flow],
+        staying: impl Iterator<Item = usize>,
+    ) {
+        let mut changing = BTreeSet::new();
+        for held in held.iter().filter(|held| held.mutable) {
+            let lent = self.state.loans.get(&held.root).into_iter().flatten();
+            changing.extend(lent.map(|(place, _)| place.clone()));
+        }
+        if let (true, Some(flow)) = (callee.mutable_receiver, flows.first()) {
+            let places = flow.places.keys().cloned();
+            for place in places.chain(self.place_of(operands[0])) {
+                changing.extend(self.reached(&place).0);
+            }
+        }
+        if changing.is_empty() {
+            return;
+        }
+        for index in staying {
+            let is_receiver = index == 0 && callee.mutable_receiver;
+            if is_receiver || !self.holds(&self.expr_type(operands[index])).any() {
+                continue;
+            }
+            let mut open: Vec<Place> = flows[index].places.keys().cloned().collect();
+            let mut seen = BTreeSet::new();
+            while let Some(place) = open.pop() {
+                if !seen.insert(place.clone()) {
+                    continue;
+                }
+                open.extend(self.reached(&place).0);
+                let owners = self.views_of(&place).into_iter();
+                open.extend(owners.filter_map(|(owner, _)| match owner {
+                    Owner::Place(place) => Some(place),
+                    Owner::Other(_) => None,
+                }));
+            }
+            let is_changed = |place: &Place| changing.iter().any(|other| place.overlaps(other));
+            if seen.iter().any(is_changed) {
+                self.overlaps.insert(operands[index].node);
+            }
+        }
+    }
+
     /// The places that the value of `expr` can be in, when it is not plain.
     fn places_of_value(&self, expr: &ir::Expr, out: &mut Vec<(Place, Span)>) {
         let mut tail = |block: &ir::Block| {
