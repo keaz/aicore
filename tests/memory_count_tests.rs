@@ -1746,3 +1746,34 @@ fn main() -> Int {
     assert!(reference.is_balanced());
     assert!(reference.number("check_unique.count") > 65);
 }
+
+#[test]
+fn known_size_pairs_request_one_buffer_and_ignore_the_longer_tail() {
+    for (expr, len, cap) in [
+        ("vec.zip(small, large)", 5, 8),
+        ("vec.zip(large, small)", 5, 8),
+        ("vec.enumerate(large)", 9, 16),
+        ("vec.enumerate(empty)", 0, 0),
+        ("vec.zip(empty, large)", 0, 0),
+        ("vec.zip(large, empty)", 0, 0),
+    ] {
+        let source = format!(
+            "fn main() -> Int {{
+            let small = [1, 2, 3, 4, 5];
+            let large = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+            let empty: Vec[Int] = [];
+            let pairs = {expr};
+            pairs.len - {len}
+        }}"
+        );
+        let expected = if cap == 0 {
+            String::new()
+        } else {
+            format!(
+                "first_buffer.count=1 requests.bytes={} requests.capacity={cap} requests.count=1",
+                cap * 16
+            )
+        };
+        assert_eq!(growth_of(&source), expected, "{expr}");
+    }
+}

@@ -411,3 +411,60 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
         assert_eq!(ends(room, count, "2"), (Some(0), text("100 ")));
     }
 }
+
+#[test]
+fn an_output_allocation_failure_preserves_the_first_map_effect() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("map.aic");
+    std::fs::write(
+        &source,
+        r#"
+import std.io;
+import std.vec;
+fn effect(n: Int) -> Int effects { io } capabilities { io } { print_int(n); n }
+fn main() -> Int effects { io } capabilities { io } {
+    let input = [1, 2, 3, 4, 5];
+    print_int(0);
+    let out = vec.map_vec(input, effect);
+    print_int(out.len);
+    0
+}
+"#,
+    )
+    .unwrap();
+    let binary = build(&source, &["--release"], &[("AIC_CHECK_LEAKS", "1")]);
+    // An eager allocation for all five elements would fail after printing
+    // 0 but before the mapper has printed 1.
+    let mut saw_first = false;
+    for n in 1..=16 {
+        let output = run(&binary, &[("AIC_TEST_FAIL_ALLOCATION", &n.to_string())]);
+        if output.status.success() {
+            assert_eq!(output.stdout, b"0\n1\n2\n3\n4\n5\n5\n");
+            break;
+        }
+        assert_eq!(output.status.code(), Some(OUT_OF_MEMORY));
+        assert_ne!(output.stdout, b"0\n");
+        saw_first |= output.stdout == b"0\n1\n";
+    }
+    assert!(saw_first);
+}
+
+#[test]
+fn known_size_output_buffers_still_report_allocation_failure() {
+    assert_no_allocation_fails_silently(
+        "pairs",
+        r#"
+import std.io;
+import std.vec;
+fn main() -> Int effects { io } capabilities { io } {
+    for n in 1..6 {
+        let input = [n, n + 1, n + 2, n + 3, n + 4];
+        let entries = vec.enumerate(input);
+        let pairs = vec.zip(entries, input);
+        print_int(pairs[4].left.value + pairs[4].right);
+    };
+    0
+}
+"#,
+    );
+}

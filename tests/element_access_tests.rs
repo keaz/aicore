@@ -544,3 +544,45 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+#[test]
+fn known_size_outputs_preserve_capacity_and_input_aliases_and_map_panic_order() {
+    assert_prints(
+        r#"
+fn traced(number: Int) -> String effects { io } capabilities { io } {
+    print_int(number);
+    let one = [number];
+    if number == 3 { let _ = one[number]; };
+    f"item {number}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let empty: Vec[String] = [];
+    let labels = ["a", "b", "c", "d", "e"];
+    let ids = [10, 20, 30];
+    let left = vec.zip(labels, ids);
+    let right = vec.zip(ids, labels);
+    let entries = vec.enumerate(labels);
+    print_int(vec.vec_cap(vec.zip(empty, ids)));
+    print_int(vec.vec_cap(vec.zip(ids, empty)));
+    print_int(vec.vec_cap(vec.enumerate(empty)));
+    print_int(vec.vec_cap(left));
+    print_int(vec.vec_cap(right));
+    print_int(vec.vec_cap(entries));
+    println_str(f"{left[2].left} {right[2].right} {entries[4].value}");
+    let changed = labels.push("f");
+    println_str(f"{entries[4].index} {labels.len} {changed.len}");
+    let sparse = vec.filter_vec(labels, |s: String| -> Bool { s == "b" });
+    print_int(vec.vec_cap(sparse));
+    match panic.catch(|| -> Int { vec.map_vec([1, 2, 3, 4, 5], traced).len }) {
+        Ok(n) => print_int(n),
+        Err(_) => println_str("caught"),
+    };
+    0
+}
+"#,
+        &[
+            "0", "0", "0", "4", "4", "8", "c c e", "4 5 6", "4", "1", "2", "3", "caught",
+        ],
+    );
+}

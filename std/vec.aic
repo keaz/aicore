@@ -873,6 +873,7 @@ fn count[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Int 
 fn zip[T, U](left: Vec[T], right: Vec[U]) -> Vec[ZipPair[T, U]] {
     let mut out: Vec[ZipPair[T, U]] = new_vec();
     let limit = if left.len < right.len { left.len } else { right.len };
+    out = aic_vec_reserve_intrinsic(out, limit);
     let mut i = 0;
     while i < limit {
         out = match aic_vec_get_intrinsic(left, i) {
@@ -900,6 +901,7 @@ fn zip[T, U](left: Vec[T], right: Vec[U]) -> Vec[ZipPair[T, U]] {
 /// ```
 fn enumerate[T](v: Vec[T]) -> Vec[IndexedValue[T]] {
     let mut out: Vec[IndexedValue[T]] = new_vec();
+    out = aic_vec_reserve_intrinsic(out, v.len);
     let mut i = 0;
     while i < v.len {
         out = match aic_vec_get_intrinsic(v, i) {
