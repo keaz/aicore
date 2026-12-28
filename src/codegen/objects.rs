@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use super::parts::{self, SMALLEST_PROGRAM};
 use super::{optimized_parts, run_checked_command};
 use crate::build_cache::BuildCache;
+use crate::telemetry::work;
 
 /// Variables that change what `clang` does. Most of them also show in its arguments.
 const VARIABLES_OF_CLANG: [&str; 14] = [
@@ -149,7 +150,9 @@ impl<'a> Objects<'a> {
         let processors = std::thread::available_parallelism().map_or(1, usize::from);
         let threads = limit.unwrap_or(processors).min(sources.len());
         let made: anyhow::Result<Vec<(usize, Made)>> = std::thread::scope(|scope| {
-            let threads: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+            let threads: Vec<_> = (1..threads)
+                .map(|_| scope.spawn(work::worker(work)))
+                .collect();
             let mut made = work();
             for thread in threads {
                 made.extend(thread.join().expect("a thread that builds objects"));
@@ -189,6 +192,7 @@ impl<'a> Objects<'a> {
         });
         let key = cached.as_ref().map(|(_, key)| key.clone());
         if let Some((cache, key)) = cached.as_ref().filter(|_| self.reads_cache) {
+            let _read = work::phase("object_read");
             if let Some(files) = self.files_from(cache, key, &object)? {
                 self.from_cache.fetch_add(files.len(), Ordering::Relaxed);
                 let key = Some(key.clone());
@@ -257,6 +261,7 @@ impl<'a> Objects<'a> {
         input: &Path,
         output: &Path,
     ) -> anyhow::Result<()> {
+        let _compile = work::phase("compile");
         let mut command = self.command(source);
         command.args(options).arg("-c").arg(input);
         command.arg("-o").arg(output);
@@ -356,6 +361,7 @@ impl<'a> Objects<'a> {
 
     /// Nothing when some part of it is not known.
     fn key(&self, source: &Source) -> Option<String> {
+        let _key = work::phase("object_key");
         let is_c = source.file.ends_with(".c");
         let surroundings = {
             let mut known = self.surroundings.lock().ok()?;
@@ -375,9 +381,9 @@ impl<'a> Objects<'a> {
         };
         // Each of them starts `clang`, so a small program would wait for all.
         let (surroundings, text, runtime) = std::thread::scope(|scope| {
-            let text = scope.spawn(text);
+            let text = scope.spawn(work::worker(text));
             let runtime = source.joined.as_deref();
-            let runtime = runtime.map(|runtime| scope.spawn(|| self.key(runtime)));
+            let runtime = runtime.map(|runtime| scope.spawn(work::worker(|| self.key(runtime))));
             let surroundings = surroundings.get_or_init(|| self.surroundings_of(source));
             (
                 surroundings,

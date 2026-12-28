@@ -389,6 +389,9 @@ fn split_nested_tuple_index(literal: &crate::lexer::FloatLiteralToken) -> Option
 }
 
 pub fn parse(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
+    let _parse = crate::telemetry::work::phase("parse");
+    crate::telemetry::work::count("files_parsed", 1);
+    crate::telemetry::work::count("bytes_parsed", source.len() as u64);
     let (program, diagnostics, _stats) = parse_with_stats(source, file);
     (program, diagnostics)
 }

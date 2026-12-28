@@ -594,6 +594,81 @@ fn a_build_says_how_long_each_step_takes() {
     assert!(sum > 0.0 && sum <= whole, "{sum} of {whole}");
 }
 
+#[test]
+fn compiler_work_separates_nested_phases_and_only_counts_real_compiles() {
+    let project = Project::new();
+    let path = project.path("compiler-work.jsonl");
+    let work = || {
+        project.build(
+            &["--debug-info"],
+            &[
+                ("AIC_COMPILER_WORK_PATH", path.to_str().unwrap()),
+                ("AIC_BUILD_JOBS", "2"),
+            ],
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let events: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for event in &events {
+            assert_eq!(event["version"], 1);
+            let nested = events
+                .iter()
+                .filter(|child| child["parent"] == event["id"] && child["parallel"] == false)
+                .map(|child| child["elapsed_ns"].as_u64().unwrap())
+                .sum::<u64>();
+            assert_eq!(
+                event["elapsed_ns"],
+                event["self_ns"].as_u64().unwrap() + nested
+            );
+        }
+        events
+    };
+    let cold = work();
+    let warm = work();
+    let has = |events: &[serde_json::Value], name: &str| {
+        events.iter().any(|event| event["phase"] == name)
+    };
+    for events in [&cold, &warm] {
+        for phase in [
+            "load",
+            "parse",
+            "ir",
+            "resolve",
+            "effects",
+            "typecheck",
+            "ownership",
+            "verify",
+            "lowering",
+            "contracts",
+            "call_plan",
+            "proved_steps",
+            "templates",
+            "llvm",
+            "object_key",
+            "link",
+        ] {
+            assert!(has(events, phase), "{phase}");
+        }
+        if cfg!(target_os = "macos") {
+            assert!(has(events, "sign") && has(events, "debug"));
+        }
+        for count in ["files_parsed", "checker_passes", "bodies_checked"] {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["work"][count].as_u64().unwrap_or(0) > 0),
+                "{count}"
+            );
+        }
+        assert!(events.iter().any(|event| event["parallel"] == true));
+    }
+    assert!(has(&cold, "compile"));
+    assert!(!has(&warm, "compile"));
+}
+
 /// A program that could not be divided works, so only this says that its builds are slow.
 #[test]
 fn a_build_says_how_many_parts_the_program_has() {

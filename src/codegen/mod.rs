@@ -2647,7 +2647,10 @@ fn emit_llvm_with(
     prepare: impl FnOnce(&mut Generator),
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
+    let _llvm = telemetry::work::phase("llvm");
+    let templates = telemetry::work::phase("templates");
     let template_lowered = crate::template_lowering::lower_template_literals(program);
+    drop(templates);
     type_names::start();
     enum_layout::start(options.enums);
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
@@ -2795,6 +2798,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             target_triple.unwrap_or("host target")
         );
     }
+    let _backend = telemetry::work::phase("backend");
+    let prepare = telemetry::work::phase("prepare");
     let started = Instant::now();
     let (clang_bin, toolchain) = resolve_clang_binary()?;
     ensure_supported_toolchain(&toolchain)?;
@@ -2953,7 +2958,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             false => sources.push(runtime),
         }
     }
+    drop(prepare);
     let mut steps = Steps::after("prepare", started);
+    let object_phase = telemetry::work::phase("objects");
     let cache = BuildCache::of_user();
     let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
     let files = objects.all(&sources)?;
@@ -2966,6 +2973,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let parts_of_program = files.len() + modules.len() - sources.len();
     let attrs = [("parts", parts_of_program), ("parts_wanted", wanted)];
     let attrs = attrs.map(|(name, number)| (name.to_string(), json!(number)));
+    drop(object_phase);
     steps.done_with("objects", BTreeMap::from(attrs));
 
     match artifact {
@@ -2986,6 +2994,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 );
             }
             let link = || {
+                let _link = telemetry::work::phase("link");
                 let mut command = Command::new(&clang_bin);
                 command.args(&flags).args(&files);
                 if options.static_link {
@@ -4129,6 +4138,7 @@ fn target_is_windows(target_triple: Option<&str>) -> bool {
 }
 
 fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::Result<()> {
+    let _sign = telemetry::work::phase("sign");
     remove_macos_signature(path)?;
     let uuid = normalize_macos_uuid(path)?;
     // Otherwise the folder is there from an older build, and a debugger must ignore it.
@@ -4157,6 +4167,7 @@ fn debug_symbols_of(program: &Path) -> Option<PathBuf> {
 /// Makes the `.dSYM` of a program. The program only names the objects of the build, which
 /// go away. `clang` does this alone when it links a source.
 fn collect_debug_info(clang_bin: &str, program: &Path) -> anyhow::Result<()> {
+    let _debug = telemetry::work::phase("debug");
     let name = Command::new(clang_bin)
         .arg("-print-prog-name=dsymutil")
         .output();

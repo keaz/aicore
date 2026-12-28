@@ -1766,6 +1766,9 @@ impl<'a> Checker<'a> {
     }
 
     fn run(&mut self) {
+        let _pass = crate::telemetry::work::phase("checker");
+        crate::telemetry::work::count("checker_passes", 1);
+        crate::telemetry::work::count("bodies_checked", 0);
         if self.stop_at_large_declaration() {
             return;
         }
@@ -3693,6 +3696,7 @@ impl<'a> Checker<'a> {
             // Each `impl` has a body.
             ret_type.clone()
         } else {
+            crate::telemetry::work::count("bodies_checked", 1);
             self.check_block(
                 &func.body,
                 &mut locals,

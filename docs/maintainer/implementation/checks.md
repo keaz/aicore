@@ -80,6 +80,35 @@ Gates, fuzzing, speed, releases and the self-host compiler. The [index](../ai-ag
   - `make test-e8` in Linux full validation job.
   - per-target perf gate run in `execution-matrix` job (Linux + macOS) with perf artifacts uploaded.
 
+### Compiler work
+
+`src/telemetry/work.rs` appends one event per phase when the process starts
+with `AIC_COMPILER_WORK_PATH` set. Give each invocation a new file. An event is
+identified by `process` and `id`. `parent` refers to another event in that process,
+which can appear later in the file. `start_ns` is relative to the first event in the
+process. `elapsed_ns` includes children. `self_ns` subtracts only direct children
+on the same thread. For a worker, `parallel` is true and `parent` identifies the
+spawning phase. Never subtract the worker from its parent. The corresponding
+`thread_cpu_ns` and `self_cpu_ns` use the thread CPU clock on macOS and Linux.
+Other targets record `null`. Counts in `work` belong only to the phase that recorded
+them. Sum each once. A missing counter is unknown.
+
+The old synthetic typecheck and codegen times still include earlier passes. Their
+`dataset.*` events show where the time went. The opt-in [build summary](../../llvm-backend.md#measuring-a-build)
+also keeps new phase names, including the separate lowering and ownership events.
+The Python reader rejects invalid parent references, duplicate events and
+inconsistent durations. Its tests run in `make cached-builds`.
+
+`scripts/ci/compiler_work.py` uses the edit runner with a new project and cache
+per size. It builds a clean entry and one module per part, repeats the build,
+edits one body and then changes that function’s signature and caller. It executes
+all four versions. An unchanged build must compile no new objects. Each size
+allows one parse and one checked body per source, with one checker pass. These
+bounds apply to this fixture. Run again with `--seed-extra-parse` to add a
+zero-valued call and an extra module during the body edit. The measured work
+must exceed the original bound. Remove that option to check recovery. Neither
+elapsed nor CPU time decides the result.
+
 ### Deterministic concurrency stress/replay (AGX3-T3)
 
 - Plan:

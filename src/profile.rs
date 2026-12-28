@@ -83,6 +83,8 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
         phase_timing("frontend.verify", front.timings.verify_ms),
     ];
 
+    // This historical sample includes call planning and proof collection.
+    // The opt-in compiler work log records each of them separately.
     let lower_started = Instant::now();
     let lowered = front.lowered_for(ArtifactKind::Exe, &link);
     samples.push(phase_timing(

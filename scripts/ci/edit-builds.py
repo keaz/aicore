@@ -6,6 +6,7 @@
     edit-builds.py --profile debug-info     only one profile
     edit-builds.py --compare                also compares each program with a clean build
     edit-builds.py --json times.json        writes all runs to a file
+    edit-builds.py --compiler-work         record exclusive phases and work counts
 
 The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is
 written in AICore. The script changes copies of them. Each run has another edit, so an
@@ -35,6 +36,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import compiler_work as work
 import example_programs as examples
 
 PROFILES = {"debug": [], "release": ["--release"], "debug-info": ["--debug-info"]}
@@ -112,7 +114,8 @@ def edited(text: str, edits: list[tuple[str, str]], edit: str, run: int) -> str:
     return text
 
 
-def build(aic: str, program: Path, output: Path, options: list[str], cache: str) -> dict:
+def build(aic: str, program: Path, output: Path, options: list[str], cache: str,
+          *, compiler_work: bool = False) -> dict:
     """The numbers of one build."""
     telemetry = output.parent / "telemetry.jsonl"
     telemetry.unlink(missing_ok=True)
@@ -122,6 +125,10 @@ def build(aic: str, program: Path, output: Path, options: list[str], cache: str)
         "AIC_BUILD_CACHE": cache,
         "AIC_TELEMETRY_PATH": str(telemetry),
     }
+    if compiler_work:
+        events = output.parent / "compiler-work.jsonl"
+        events.unlink(missing_ok=True)
+        environment["AIC_COMPILER_WORK_PATH"] = str(events)
     log = output.parent / "log.txt"
     command = [aic, "build", str(program), "-o", str(output), *options]
     with log.open("wb") as file:
@@ -147,6 +154,8 @@ def build(aic: str, program: Path, output: Path, options: list[str], cache: str)
         if "objects" in event["attrs"]:
             run["objects"] = event["attrs"]["objects"]
             run["new"] = run["objects"] - event["attrs"]["objects_from_cache"]
+    if compiler_work:
+        run["compiler_work"] = work.read(events)
     return {**run, "steps": steps}
 
 
@@ -183,7 +192,8 @@ def measure(aic: str, name: str, profile: str, options: argparse.Namespace) -> l
                 text = edited(original, source.edits.get(edit, []), edit, number)
                 file.write_text(text, encoding="utf-8")
                 used = "off" if edit == "clean" else str(cache)
-                run = build(aic, copy / source.target, output, flags, used)
+                run = build(aic, copy / source.target, output, flags, used,
+                            compiler_work=options.compiler_work)
                 if options.compare and not is_clean(aic, copy / source.target, output, flags):
                     raise SystemExit(f"edit-builds: {name}, {profile}, {edit}: not a clean build")
                 runs.append(run)
@@ -206,6 +216,20 @@ def text_of(row: dict) -> str:
         for step in STEPS
         if (value := statistics.median(run["steps"][step] for run in runs)) >= 0.005
     ]
+    if "compiler_work" in runs[0]:
+        phases = [run["compiler_work"]["phases"] for run in runs]
+        # Report only observed phases. Each run in the JSON preserves missing samples.
+        for name in sorted(set.union(*(set(row) for row in phases))):
+            observed = [row[name] for row in phases if row.get(name) is not None]
+            if observed:
+                cpu = [row["self_cpu_ns"] for row in observed]
+                cpu_ms = "n/a" if None in cpu else f"{statistics.median(cpu) / 1e6:.3f}"
+                elapsed_ms = median(observed, "self_ns") / 1e6
+                steps.append(f"{name} self {elapsed_ms:.3f} ms, CPU {cpu_ms} ms "
+                             f"({len(observed)}/{len(runs)})")
+        counts = [run["compiler_work"]["counts"] for run in runs]
+        for name in sorted(set.intersection(*(set(row) for row in counts))):
+            steps.append(f"{name} {median(counts, name):g}")
     return (
         f"{row['input']:5} {row['profile']:10} {row['edit']:9} "
         f"{statistics.median(seconds):6.2f} s ({min(seconds):.2f} to {max(seconds):.2f}), "
@@ -223,6 +247,7 @@ def main() -> int:
     parser.add_argument("--profile", action="append", choices=PROFILES)
     parser.add_argument("--edit", action="append", choices=EDITS)
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--compiler-work", action="store_true", help="record exclusive work by phase")
     parser.add_argument("--compare", action="store_true", help="compare with clean builds")
     parser.add_argument("--json", type=Path, help="write all runs to this file")
     options = parser.parse_args()

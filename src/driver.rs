@@ -321,6 +321,7 @@ impl FrontendOutput {
         with_code: BTreeSet<ir::SymbolId>,
         checks: Checks,
     ) -> ir::Program {
+        let _lower = telemetry::work::phase("lowering");
         let exported = self.exported(artifact, link);
         let leaves_out = matches!(checks, Checks::WithoutProved);
         let proofs = match checks {
@@ -500,13 +501,16 @@ fn run_frontend_and_keep_costs(
     keep: impl FnOnce(cost::KnownCosts),
 ) -> anyhow::Result<FrontendOutput> {
     let mut front = run_frontend_passes(path, options, sources, tests)?;
+
     if !has_errors(&front.diagnostics) {
         let started = Instant::now();
+        let _unstable = telemetry::work::phase("unstable");
         front = unstable::check(front, sources);
         sort_diagnostics(&mut front.diagnostics);
         front.timings.typecheck_ms += elapsed_ms(started);
     }
     if !has_errors(&front.diagnostics) && cost::contracts::is_used(&front.ir) {
+        let _costs = telemetry::work::phase("cost_checks");
         let started = Instant::now();
         let link = resolve_native_link_options(&find_project_root(path))?;
         let build = cost::Settings::of_program(&link);
@@ -538,6 +542,7 @@ fn run_frontend_passes(
     };
     let file = machine_paths::canonical_machine_path(&entry);
     let mut timings = FrontendTimings::default();
+    let load_phase = telemetry::work::phase("load");
     let load_started = Instant::now();
     let mut load = package_loader::load_entry_with_sources(
         path,
@@ -547,6 +552,7 @@ fn run_frontend_passes(
         sources,
     )?;
     timings.load_ms = elapsed_ms(load_started);
+    drop(load_phase);
     let mut diagnostics = Vec::new();
     diagnostics.append(&mut load.diagnostics);
     // Lexer, parser and package errors leave a partial program. Semantic
@@ -639,6 +645,7 @@ fn run_frontend_passes(
     let had_tests = tests != Tests::Checked
         && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports, kept);
 
+    let ir_phase = telemetry::work::phase("ir");
     let ir_build_started = Instant::now();
     let modules = type_names::Modules {
         of_items: &item_modules,
@@ -662,10 +669,14 @@ fn run_frontend_passes(
     program.items.truncate(written_items);
     let traits_of_paths = originals.restore(program);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
+    drop(ir_phase);
+    let effects_phase = telemetry::work::phase("effects");
     let normalize_started = Instant::now();
     crate::effects::normalize(&mut ir);
     timings.effect_normalize_ms = elapsed_ms(normalize_started);
+    drop(effects_phase);
 
+    let resolve_phase = telemetry::work::phase("resolve");
     let resolve_started = Instant::now();
     let (resolution, resolve_diags) = resolver::resolve_with_package_context(
         &ir,
@@ -676,8 +687,10 @@ fn run_frontend_passes(
         Some(&load.module_packages),
     );
     timings.resolve_ms = elapsed_ms(resolve_started);
+    drop(resolve_phase);
     diagnostics.extend(resolve_diags);
 
+    let typecheck_phase = telemetry::work::phase("typecheck");
     let typecheck_started = Instant::now();
     let mut typecheck = typecheck::check_with_context(
         &ir,
@@ -721,6 +734,8 @@ fn run_frontend_passes(
         typecheck::change_effect::add_change_effects(&mut typecheck, unapplied, &mut ir, around);
     }
     timings.typecheck_ms = elapsed_ms(typecheck_started);
+    drop(typecheck_phase);
+    let contracts_phase = telemetry::work::phase("contract_checks");
     contracts::operations::drop_proved(&ir, &typecheck.open_checks, &mut typecheck.diagnostics);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     let has_errors_so_far = has_errors(&diagnostics) || has_errors(&typecheck.diagnostics);
@@ -733,6 +748,8 @@ fn run_frontend_passes(
             &load.module_files,
         );
     }
+    drop(contracts_phase);
+    let ownership_phase = telemetry::work::phase("ownership");
     let mut ownership_diagnostics = ownership::check(
         &mut ir,
         &typecheck,
@@ -781,6 +798,8 @@ fn run_frontend_passes(
     }
 
     let is_accepted = !has_errors(&diagnostics);
+    drop(ownership_phase);
+    let verify_phase = telemetry::work::phase("verify");
     let verify_started = Instant::now();
     diagnostics.extend(verify_static_with_context(
         &ir,
@@ -817,6 +836,7 @@ fn run_frontend_passes(
         ));
     }
     timings.verify_ms = elapsed_ms(verify_started);
+    drop(verify_phase);
 
     if load_failed {
         diagnostics.truncate(load_diagnostic_count);

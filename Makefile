@@ -451,6 +451,7 @@ memory-counts-update:
 	python3 scripts/ci/memory-counts.py --update
 
 cached-builds:
+	python3 scripts/ci/compiler_work_tests.py
 	python3 scripts/ci/cached-builds.py
 	python3 scripts/ci/cached-builds.py --option=--release
 

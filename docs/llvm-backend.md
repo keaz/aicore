@@ -39,6 +39,32 @@ The same limit decides the [level of a debug build](#optimization-levels-perf-t1
 
 `python3 scripts/ci/edit-builds.py` measures builds after an edit, for a small and a large program and for each profile. It shows the time of each step, how many objects are new, the memory of the largest process and the size of the cache.
 
+### Measuring a build
+
+Use a release compiler to compare the same input with and without the optional work log.
+The first command checks every edited executable against a clean build. The second
+also runs a generated program after each change to check its result.
+
+```sh
+cargo build --locked --release --bin aic
+python3 scripts/ci/edit-builds.py --aic target/release/aic --input small --profile debug --compare --compiler-work --json target/edits.json
+python3 scripts/ci/compiler_work.py --aic target/release/aic --sizes 4 8 16 --json target/series.json
+```
+
+For one command, set `AIC_COMPILER_WORK_PATH` to a fresh JSONL path before
+`aic check`, `aic build` or `aic run --profile`. The compiler appends version 1
+events there. The regular telemetry, profile, performance budgets and agent replies
+keep their existing formats. Timing with the work log enabled includes the cost of
+recording it. Time release programs separately.
+
+The summary gives the elapsed time on each thread and its CPU time, excluding
+nested calls. For example, load excludes parsing, and lowering excludes contracts,
+call planning and proof collection. Workers can run at the same time. Their total
+elapsed time can exceed the duration of the build. Thread CPU excludes subprocesses
+such as clang. Use the runner’s processor measurement for the whole process tree.
+A missing phase or an unavailable CPU measurement is `null`. A measured zero is
+`0`. See the [event fields and scaling check](maintainer/implementation/checks.md#compiler-work).
+
 ## Toolchain Strategy (E5-T1)
 
 - Backend uses the system `clang` executable.

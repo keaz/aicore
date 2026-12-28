@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+pub mod work;
+
 pub const TELEMETRY_SCHEMA_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,7 +89,8 @@ pub fn emit_phase(
 
 /// Does `work` and says how long it took. The number of these events is the number of times
 /// that a command does the same work.
-pub(crate) fn timed<T>(command: &str, phase: &str, work: impl FnOnce() -> T) -> T {
+pub(crate) fn timed<T>(command: &str, phase: &'static str, work: impl FnOnce() -> T) -> T {
+    let _phase = work::phase(phase);
     let started = Instant::now();
     let result = work();
     emit_phase(command, phase, "ok", started.elapsed(), BTreeMap::new());

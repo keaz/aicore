@@ -261,22 +261,32 @@ pub fn benchmark_dataset(dataset_root: &Path, iterations: usize) -> anyhow::Resu
     let loops = iterations.max(1);
 
     for _ in 0..loops {
+        let parse = crate::telemetry::work::phase("dataset.parse");
         let start = Instant::now();
         for (path, source) in &files {
             let (_program, _diags) = parser::parse(source, &path.to_string_lossy());
         }
         parser_ns += start.elapsed().as_nanos() as f64;
+        drop(parse);
+        let typing = crate::telemetry::work::phase("dataset.typecheck");
 
         let start = Instant::now();
         for (path, source) in &files {
             let (program, _parse_diags) = parser::parse(source, &path.to_string_lossy());
             if let Some(program) = program {
+                let build_ir = crate::telemetry::work::phase("ir");
                 let ir = ir_builder::build(&program);
+                drop(build_ir);
+                let resolve = crate::telemetry::work::phase("resolve");
                 let (resolution, _resolve_diags) = resolver::resolve(&ir, &path.to_string_lossy());
+                drop(resolve);
+                let _types = crate::telemetry::work::phase("typecheck");
                 let _ = typecheck::check(&ir, &resolution, &path.to_string_lossy());
             }
         }
         typecheck_ns += start.elapsed().as_nanos() as f64;
+        drop(typing);
+        let _codegen = crate::telemetry::work::phase("dataset.codegen");
 
         let start = Instant::now();
         for (path, source) in &files {
@@ -287,19 +297,29 @@ pub fn benchmark_dataset(dataset_root: &Path, iterations: usize) -> anyhow::Resu
             let Some(program) = program else {
                 anyhow::bail!("benchmark parse produced no AST in {}", path.display());
             };
+            let build_ir = crate::telemetry::work::phase("ir");
             let ir = ir_builder::build(&program);
+            drop(build_ir);
+            let resolve = crate::telemetry::work::phase("resolve");
             let (resolution, resolve_diags) = resolver::resolve(&ir, &path.to_string_lossy());
+            drop(resolve);
             if resolve_diags.iter().any(|d| d.is_error()) {
                 anyhow::bail!("benchmark resolve failure in {}", path.display());
             }
+            let types = crate::telemetry::work::phase("typecheck");
             let typecheck_out = typecheck::check(&ir, &resolution, &path.to_string_lossy());
+            drop(types);
             if has_errors(&typecheck_out.diagnostics) {
                 anyhow::bail!("benchmark typecheck failure in {}", path.display());
             }
+            let lowering = crate::telemetry::work::phase("lowering");
             let mut lowered = lower_runtime_asserts(&ir);
+            drop(lowering);
+            let planning = crate::telemetry::work::phase("call_plan");
             let nothing = BTreeSet::new();
             (lowered.ownership.calls, lowered.ownership.borrows, _) =
                 ownership::call_plan(&ir, &typecheck_out, &nothing, &nothing);
+            drop(planning);
             let _ = emit_llvm_with_resolution_and_options(
                 &lowered,
                 Some(&resolution),
