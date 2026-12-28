@@ -1115,41 +1115,41 @@ fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects {
         WriteFile(file) => Some(file.handle),
         WriteTcp(_) => None(),
     };
-    if let (Some(input), Some(output)) = (source, destination) {
-        loop {
-            let written = aic_io_copy_chunk_intrinsic(input, output)?;
-            if written == 0 {
+    loop {
+        let written = if let (Some(input), Some(output)) = (source, destination) {
+            let amount = aic_io_copy_chunk_intrinsic(input, output)?;
+            if amount == 0 {
                 return io_ok_int(copied);
             };
-            copied += written;
-        };
-    };
-    loop {
-        let chunk = match reader {
-            ReadStdin => aic_io_read_chunk_intrinsic(-1),
-            ReadFile(file) => aic_io_read_chunk_intrinsic(file.handle),
-            ReadTcp(state) => aic_io_tcp_recv_intrinsic(state.stream.handle, state.max_bytes, state.timeout_ms),
-        };
-        match chunk {
-            Ok(bytes) => {
-                let expected = string.byte_length(bytes);
-                let written = write_stream(writer, bytes)?;
-                if written != expected {
-                    return io_err_int_result();
-                };
-                copied += written;
-            },
-            Err(err) => match err {
-                EndOfInput => {
-                    // A TCP writer sends immediately. All other writers need a checked flush.
-                    if let Some(output) = destination {
-                        let _ = aic_io_copy_chunk_intrinsic(-2, output)?;
+            amount
+        } else {
+            let chunk = match reader {
+                ReadStdin => aic_io_read_chunk_intrinsic(-1),
+                ReadFile(file) => aic_io_read_chunk_intrinsic(file.handle),
+                ReadTcp(state) => aic_io_tcp_recv_intrinsic(state.stream.handle, state.max_bytes, state.timeout_ms),
+            };
+            match chunk {
+                Ok(bytes) => {
+                    let expected = string.byte_length(bytes);
+                    let amount = write_stream(writer, bytes)?;
+                    if amount != expected {
+                        return io_err_int_result();
                     };
-                    return io_ok_int(copied);
+                    amount
                 },
-                _ => return io_err_int_result_with(err),
-            },
+                Err(err) => match err {
+                    EndOfInput => {
+                        // TCP sends immediately. All other writers need a checked flush.
+                        if let Some(output) = destination {
+                            let _ = aic_io_copy_chunk_intrinsic(-2, output)?;
+                        };
+                        return io_ok_int(copied);
+                    },
+                    _ => return io_err_int_result_with(err),
+                },
+            }
         };
+        copied += written;
     }
 }
 
