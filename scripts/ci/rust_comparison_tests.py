@@ -267,6 +267,18 @@ class Comparison(unittest.TestCase):
         self.assertIn("average          +41.4% (with 1 of 2 changes that have a note)", output)
         self.assertIn("not compared, no number before: Linux test does not count them", output)
 
+    def test_a_value_of_zero_has_no_part_in_a_comparison(self):
+        report = self.run_set()[1]
+        for when, side in (("before", "aic"), ("before", "rust"), ("after", "aic"), ("after", "rust")):
+            with self.subTest(when=when, side=side):
+                reports = {"before": report, "after": report}
+                reports[when] = copy.deepcopy(report)
+                reports[when]["pairs"]["one"]["metrics"]["instructions"][side] = 0
+                code, output = self.compare(reports["before"], reports["after"])
+                self.assertEqual(code, 0, output)
+                self.assertIn("one              not compared, a value is 0", output)
+                self.assertIn("average          none, a pair is missing", output)
+
     def test_a_missing_pair_has_no_part_in_a_comparison(self):
         report, less = self.run_set()[1], self.run_set("--skip", "two")[1]
         code, output = self.compare(report, less)

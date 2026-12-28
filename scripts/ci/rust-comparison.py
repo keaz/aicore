@@ -559,7 +559,8 @@ def change_of(metric: str, before: dict, after: dict) -> dict:
     for when, entry in (("before", before), ("after", after)):
         if "unavailable" in entry:
             return {"note": f"no number {when}: {entry['unavailable']}"}
-    if not (before["aic"] and before["rust"]):
+    # A short program can end before the clock of the processor has moved.
+    if not all(entry[side] for entry in (before, after) for side in ("aic", "rust")):
         return {"note": "a value is 0"}
     aic, rust = after["aic"] / before["aic"], after["rust"] / before["rust"]
     noise = max((spread or 0) for entry in (before, after) for spread in entry["spread"].values())
