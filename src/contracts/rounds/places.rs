@@ -126,8 +126,19 @@ pub(in crate::contracts) struct Asked<'c> {
     /// The `ensures` clauses of C functions are facts, although no proof stands behind them.
     /// They are not when an answer decides which checks the program has.
     pub(in crate::contracts) believes_c: bool,
-    /// Without notes, the answers are the same and take less time.
-    pub(in crate::contracts) writes_notes: bool,
+    /// Only these operations are asked about, and nobody reads a note. Without it, all
+    /// places are.
+    pub(in crate::contracts) only: Option<Only<'c>>,
+}
+
+/// A walk that looks for proofs of some operations, for a build.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::contracts) struct Only<'c> {
+    pub(in crate::contracts) operations: &'c BTreeMap<Operation, Option<IntKind>>,
+    /// More ways than this at one place become one.
+    pub(in crate::contracts) most_ways: usize,
+    /// The work for the function.
+    pub(in crate::contracts) most_effort: usize,
 }
 
 /// What the walk found out about all places of a function.
@@ -136,6 +147,10 @@ pub(in crate::contracts) struct Findings {
     pub(in crate::contracts) notes: BTreeMap<Question, Note>,
     /// The work for one function was used up, so the rest of it has no proof.
     pub(in crate::contracts) is_cut: bool,
+    /// Whether ways became one because there were too many of them.
+    pub(in crate::contracts) has_joined: bool,
+    /// The work of the walk.
+    pub(in crate::contracts) work: usize,
     /// The structs with an invariant that the walk met and could count on.
     pub(in crate::contracts) met: BTreeSet<String>,
 }
@@ -146,7 +161,9 @@ pub(super) struct Talk<'c> {
     pub(super) wanted: &'c Wanted,
     pub(super) counts_on: &'c BTreeSet<String>,
     believes_c: bool,
-    writes_notes: bool,
+    /// The operations that can still get a proof, when nobody asks about anything else. One
+    /// that has none on one way is not here anymore.
+    still_open: Option<BTreeSet<Operation>>,
     pub(super) met: BTreeSet<String>,
     pub(super) notes: BTreeMap<Question, Note>,
     /// Whether the lists of a type have a limit for their length.
@@ -162,7 +179,7 @@ impl<'c> Talk<'c> {
             wanted: asked.wanted,
             counts_on: asked.counts_on,
             believes_c: asked.believes_c,
-            writes_notes: asked.writes_notes,
+            still_open: asked.only.map(|it| it.operations.keys().copied().collect()),
             met: BTreeSet::new(),
             notes: BTreeMap::new(),
             limited: BTreeMap::new(),
@@ -184,8 +201,13 @@ pub(in crate::contracts) fn examine_places<'p>(
     cycle: &BTreeSet<ir::SymbolId>,
     asked: Asked,
 ) -> Findings {
-    let walk = walked(scope, func, cycle, &asked.wanted.operations, Some(asked));
+    let operations = match asked.only {
+        Some(only) => only.operations,
+        None => &asked.wanted.operations,
+    };
+    let walk = walked(scope, func, cycle, operations, Some(asked));
     let is_cut = walk.effort.is_used_up();
+    let work = walk.effort.done();
     let (notes, met) = walk
         .talk
         .map(|talk| (talk.notes, talk.met))
@@ -194,6 +216,8 @@ pub(in crate::contracts) fn examine_places<'p>(
         answers: walk.answers,
         notes,
         is_cut,
+        has_joined: walk.has_joined,
+        work,
         met,
     }
 }
@@ -226,11 +250,26 @@ type Condition = (Option<Sum>, String);
 impl<'p> Walk<'p, '_> {
     /// Whether the walk asks about all places, and is at one of the function itself.
     fn is_asking(&self) -> bool {
-        self.talk.is_some() && self.silent == 0 && !self.is_strict
+        self.writes_notes() && self.silent == 0 && !self.is_strict
     }
 
-    fn writes_notes(&self) -> bool {
-        self.talk.as_ref().is_some_and(|talk| talk.writes_notes)
+    pub(super) fn writes_notes(&self) -> bool {
+        let talk = self.talk.as_ref();
+        talk.is_some_and(|talk| talk.still_open.is_none())
+    }
+
+    /// `operation` has no proof on one way, so it needs none on the others.
+    pub(super) fn is_refuted(&mut self, operation: Operation) {
+        let talk = self.talk.as_mut();
+        if let Some(open) = talk.and_then(|talk| talk.still_open.as_mut()) {
+            open.remove(&operation);
+        }
+    }
+
+    /// Whether no way can change what the walk says.
+    pub(super) fn has_all_answers(&self) -> bool {
+        let open = self.talk.as_ref().and_then(|talk| talk.still_open.as_ref());
+        open.is_some_and(BTreeSet::is_empty)
     }
 
     /// Whether the walk may use what the C function `callee` says about its result.

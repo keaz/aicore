@@ -6,11 +6,15 @@
 //! too large gives no answer, which means "not proved". The same is true when the
 //! [`Effort`] is used up.
 
-use std::cell::Cell;
+mod witness;
+
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
+
+use witness::Witness;
 
 /// A number that no program can change: the value of a name at one moment.
 pub(super) type Atom = u32;
@@ -117,6 +121,7 @@ impl Factors {
 impl Deref for Factors {
     type Target = [(Atom, i128)];
 
+    #[inline]
     fn deref(&self) -> &Self::Target {
         match self {
             Factors::None => &[],
@@ -225,6 +230,7 @@ impl Sum {
         self.factors.iter().map(|(atom, _)| *atom)
     }
 
+    #[inline]
     fn factor_of(&self, atom: Atom) -> i128 {
         let index = self.factors.binary_search_by_key(&atom, |(atom, _)| *atom);
         index.map_or(0, |index| self.factors[index].1)
@@ -322,6 +328,7 @@ impl Atoms {
         self.bits[index] |= bit;
     }
 
+    #[inline]
     fn contains(&self, atom: Atom) -> bool {
         let bits = self.bits.get(atom as usize / 64);
         bits.is_some_and(|bits| bits & (1 << (atom % 64)) != 0)
@@ -361,6 +368,16 @@ struct Entry {
     before: Option<Rc<Entry>>,
     /// Whether the facts here and before are not possible together, after a proof looked.
     has_conflict: Cell<Option<bool>>,
+    /// Values that make the facts here and before true, after a proof looked for some.
+    witness: OnceCell<Option<Rc<Witness>>>,
+}
+
+impl Entry {
+    /// The sum, and whether it is not 0 instead of at least 0.
+    #[inline]
+    fn parts(&self) -> (&Sum, bool) {
+        (&self.fact.sum, self.fact.is_not_zero)
+    }
 }
 
 impl Drop for Entry {
@@ -413,6 +430,7 @@ impl Facts {
             count: self.count() + 1,
             before: self.last.take(),
             has_conflict: Cell::new(None),
+            witness: OnceCell::new(),
         }));
     }
 
@@ -533,6 +551,36 @@ impl Facts {
         }
     }
 
+    /// Values that make all facts true, if they are easy to find.
+    fn witness(&self) -> Option<Rc<Witness>> {
+        let Some(last) = &self.last else {
+            return Some(Rc::default());
+        };
+        let found = last.witness.get_or_init(|| {
+            let mut entries = self.entries();
+            let known = entries.find_map(|it| Some((it.count, it.witness.get()?)));
+            let (count, before) = match known {
+                Some((count, before)) => (count, before.clone()?),
+                None => (0, Rc::default()),
+            };
+            let facts = self.entries().map(Entry::parts);
+            let new = facts.clone().take(last.count - count);
+            if new.clone().all(|fact| before.fulfills(fact)) {
+                return Some(before);
+            }
+            let mut witness = Rc::unwrap_or_clone(before);
+            let is_found = witness.fulfill(new, facts.skip(last.count - count));
+            is_found.then(|| Rc::new(witness))
+        });
+        found.clone()
+    }
+
+    /// The number that `sum` has when all facts are true, if this is easy to find. There can
+    /// be others.
+    pub(super) fn example_of(&self, sum: &Sum) -> Option<i128> {
+        self.witness()?.number_of(sum)
+    }
+
     /// Whether one of the facts alone says that `sum >= 0`.
     fn has(&self, sum: &Sum) -> bool {
         match sum.factors.is_empty() {
@@ -548,9 +596,25 @@ impl Facts {
         if effort.is_focused && self.has(sum) {
             return effort.spend(1);
         }
+        let witness = effort.is_focused.then(|| self.witness()).flatten();
+        let number = witness.as_ref().and_then(|it| it.number_of(sum));
+        if number.is_some_and(|number| number < 0) {
+            effort.spend(1);
+            return false;
+        }
         // The opposite is `-sum - 1 >= 0`.
-        let opposite = sum.times(-1).and_then(|sum| sum.plus(-1, &Sum::number(1)));
-        opposite.is_some_and(|opposite| self.excludes([opposite], effort))
+        let Some(opposite) = Sum::number(-1).plus(-1, sum) else {
+            return false;
+        };
+        if let Some(witness) = witness {
+            effort.spend(1 + self.count() / 16);
+            let new = std::iter::once((&opposite, false));
+            let facts = self.entries().map(Entry::parts);
+            if Rc::unwrap_or_clone(witness).fulfill(new, facts) {
+                return false;
+            }
+        }
+        self.excludes([opposite], effort)
     }
 
     /// Whether `sum == 0` is not possible.
@@ -619,6 +683,11 @@ impl Facts {
             return known;
         }
         if effort.is_used_up() {
+            return false;
+        }
+        if self.witness().is_some() {
+            effort.spend(1);
+            last.has_conflict.set(Some(false));
             return false;
         }
         let new = self
@@ -999,6 +1068,47 @@ mod tests {
         assert!(facts.prove(&sum(1, 0, 0), &effort));
         assert!(facts.prove(&sum(-1, 0, 5), &effort));
         assert!(!facts.prove(&sum(-1, 0, 4), &effort));
+    }
+
+    /// Numbers that make the facts true and the sum negative say at once that there is no
+    /// proof. Many small facts about two numbers give the same answer without them.
+    #[test]
+    fn an_example_changes_no_answer() {
+        let mut different = Vec::new();
+        for code in 0..3_i128.pow(6) {
+            let digit = |place: u32| code / 3_i128.pow(place) % 3 - 1;
+            let mut facts = Facts::default();
+            facts.add(sum(digit(0), digit(1), digit(2)));
+            facts.add(sum(digit(3), digit(4), digit(5)));
+            facts.add(sum(-2, 1, 3));
+            facts.add_not_zero(sum(1, 0, -1));
+            let all = |effort: &Effort| {
+                if facts.has_conflict(effort) {
+                    return None;
+                }
+                let wanted = [sum(1, 0, 0), sum(0, 1, -1), sum(-1, 1, 2), sum(1, 1, 0)];
+                Some(wanted.map(|wanted| facts.prove(&wanted, effort)))
+            };
+            let (focused, plain) = (all(&Effort::focused(10_000)), all(&effort()));
+            if focused != plain {
+                different.push((code, focused, plain));
+            }
+        }
+        assert!(different.is_empty(), "{different:?}");
+    }
+
+    /// A long list of facts, and a sum about which they say nothing.
+    #[test]
+    fn a_proof_that_fails_needs_little_work() {
+        let mut facts = Facts::default();
+        for atom in 0..200 {
+            let next = Sum::atom(atom + 1).plus(-1, &Sum::atom(atom));
+            facts.add(next.expect("a small sum"));
+        }
+        let effort = Effort::focused(10_000);
+        let wanted = Sum::atom(0).plus(-1, &Sum::atom(200));
+        assert!(!facts.prove(&wanted.expect("a small sum"), &effort));
+        assert!(effort.done() < 50, "{}", effort.done());
     }
 
     #[test]

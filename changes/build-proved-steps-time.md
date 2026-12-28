@@ -1,0 +1,1 @@
+- A build of a program with long functions and many branches is much faster. Since overflow checks with a proof are left out, the compiler needed more than a second for one such function. It now needs less than a tenth of this, and leaves out the same checks and a few more.

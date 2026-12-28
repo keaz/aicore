@@ -633,13 +633,15 @@ impl<'p> Walk<'p, '_> {
         });
         let before = sums.collect::<Vec<_>>();
         if let Known::Int(value, _) = &number {
-            let limits = ways.iter().zip(&before);
-            let limits = limits.map(|(way, sum)| way.facts.limits_of(sum, &self.effort));
-            let (lows, highs): (Vec<_>, Vec<_>) = limits.unzip();
-            let low = lows.into_iter().collect::<Option<Vec<_>>>();
-            let low = low.and_then(|lows| lows.into_iter().min());
-            let high = highs.into_iter().collect::<Option<Vec<_>>>();
-            let high = high.and_then(|highs| highs.into_iter().max());
+            let mut limits = ways.iter().zip(&before);
+            let limits = limits.try_fold((Some(i128::MAX), Some(i128::MIN)), |all, (way, sum)| {
+                let (low, high) = way.facts.limits_of(sum, &self.effort);
+                let low = all.0.zip(low).map(|(a, b)| a.min(b));
+                let high = all.1.zip(high).map(|(a, b)| a.max(b));
+                // Without a limit on both sides, the other ways cannot say more.
+                (low.is_some() || high.is_some()).then_some((low, high))
+            });
+            let (low, high) = limits.unwrap_or_default();
             all.facts.add_all([
                 low.and_then(|low| value.plus(-1, &Sum::number(low))),
                 high.and_then(|high| Sum::number(high).plus(-1, value)),
@@ -658,8 +660,24 @@ impl<'p> Walk<'p, '_> {
                 fact.is_some_and(|fact| way.facts.prove(&fact, &self.effort))
             })
         };
+        // An example of each number on each way. Most pairs are in no order in the examples.
+        let examples = |sum: &dyn Fn(usize) -> Sum| {
+            let numbers = ways.iter().enumerate();
+            numbers
+                .map(|(index, way)| way.facts.example_of(&sum(index)))
+                .collect::<Vec<_>>()
+        };
+        let can_hold = |a: &[Option<i128>], b: &[Option<i128>]| {
+            let mut pairs = a.iter().zip(b);
+            !pairs.any(|(a, b)| a.zip(*b).is_some_and(|(a, b)| a < b))
+        };
+        let meetings = &meetings[..meetings.len().min(MAX_MEETINGS)];
+        let of_meetings = meetings
+            .iter()
+            .map(|it| examples(&|way| it.before[way].clone()));
+        let of_meetings = of_meetings.collect::<Vec<_>>();
         let mut facts = Vec::new();
-        for (index, it) in meetings.iter().take(MAX_MEETINGS).enumerate() {
+        for (index, it) in meetings.iter().enumerate() {
             let own = |way: usize| it.before[way].clone();
             for length in lengths {
                 let last = length.plus(1, &Sum::number(-1));
@@ -669,12 +687,13 @@ impl<'p> Walk<'p, '_> {
                     facts.push(bound.plus(-1, &it.value));
                 }
             }
-            for other in meetings.iter().take(MAX_MEETINGS).skip(index + 1) {
+            for (second, other) in meetings.iter().enumerate().skip(index + 1) {
                 let others = |way: usize| other.before[way].clone();
-                if holds(&others, &own) {
+                let (a, b) = (&of_meetings[index], &of_meetings[second]);
+                if can_hold(b, a) && holds(&others, &own) {
                     facts.push(other.value.plus(-1, &it.value));
                 }
-                if holds(&own, &others) {
+                if can_hold(a, b) && holds(&own, &others) {
                     facts.push(it.value.plus(-1, &other.value));
                 }
             }

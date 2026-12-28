@@ -57,7 +57,7 @@ use crate::ir;
 use crate::loop_clauses::{condition, measure, Measure};
 use crate::totality::{for_each_child, Child, Operation};
 use loops::{Changes, Limit, Term};
-pub(super) use places::{examine_places, Asked, Findings, Wanted};
+pub(super) use places::{examine_places, Asked, Findings, Only, Wanted};
 pub(super) use places::{Fact, Lookup, LookupForm, Note, Source};
 use places::{Operand, Talk};
 use results::NumberMethod;
@@ -80,6 +80,8 @@ const MAX_SMALL: usize = 60;
 /// only knows its clauses. Without this limit, a function with many ways that says nothing about
 /// its result takes all the work of its caller.
 const MAX_EFFORT_FOR_SMALL: usize = 20_000;
+/// The same for the walks of a build, which must be short.
+const MAX_EFFORT_FOR_SMALL_IN_BUILD: usize = 5_000;
 /// Reading a function with less work than this, like `vec_len`, does not count.
 const CHEAP: usize = 100;
 /// How many loops around a loop leave time to look for limits of its variables.
@@ -354,9 +356,17 @@ fn walked<'p, 'c>(
         claims: 0,
         done_in_claims: 0,
         effort: match wanted {
-            Some(_) => Effort::focused(MAX_EFFORT_FOR_PLACES),
+            Some(asked) => Effort::focused(
+                asked
+                    .only
+                    .map_or(MAX_EFFORT_FOR_PLACES, |it| it.most_effort),
+            ),
             None => Effort::new(MAX_EFFORT),
         },
+        most_ways: wanted
+            .and_then(|it| it.only)
+            .map_or(MAX_WAYS, |it| it.most_ways),
+        has_joined: false,
         answers: Answers::default(),
         source: Source::Parameter,
         exits: wanted.map(|_| func),
@@ -597,6 +607,10 @@ struct Walk<'p, 'c> {
     /// The work for all these clauses.
     done_in_claims: usize,
     effort: Effort,
+    /// More ways than this at one place become one.
+    most_ways: usize,
+    /// Whether ways became one because there were too many of them.
+    has_joined: bool,
     answers: Answers,
     /// Where the new values come from.
     source: Source,
@@ -822,7 +836,7 @@ impl<'p> Walk<'p, '_> {
 
     /// Keeps the number of ways small.
     fn joined(&mut self, ways: Values<Known>) -> Values<Known> {
-        let is_few = ways.len() <= MAX_WAYS / 2 && !self.is_brief();
+        let is_few = ways.len() <= self.most_ways / 2 && !self.is_brief();
         if ways.len() < 2 || is_few {
             return ways;
         }
@@ -839,10 +853,11 @@ impl<'p> Walk<'p, '_> {
     }
 
     fn joined_ways(&mut self, mut ways: Vec<Way>) -> Vec<Way> {
-        let most = if self.is_brief() { 1 } else { MAX_WAYS };
+        let most = if self.is_brief() { 1 } else { self.most_ways };
         if ways.len() > 1 && ways.len() > most / 2 {
             ways.retain(|way| !way.facts.has_conflict(&self.effort));
         }
+        self.has_joined |= ways.len() > most;
         if ways.len() > most && self.talk.is_some() {
             ways = self.joined_twins(ways);
         }
@@ -1222,7 +1237,7 @@ impl<'p> Walk<'p, '_> {
 
     fn expr(&mut self, way: Way, expr: &'p ir::Expr) -> Values<Known> {
         self.effort.spend(1 + way.locals.len() / 32);
-        if self.effort.is_over() {
+        if self.effort.is_over() || self.has_all_answers() {
             return Vec::new();
         }
         let kind = self.scope.integer_type(expr);
@@ -1941,9 +1956,11 @@ impl<'p> Walk<'p, '_> {
 
     /// The work that is left for reading `callee` inside of its callers, if it is small.
     fn effort_for(&mut self, callee: &'p ir::Function) -> Option<usize> {
+        let is_build = self.talk.is_some() && !self.writes_notes();
         let left = self.small.entry(callee.symbol).or_insert_with(|| {
             let is_name = callee.body.stmts.is_empty();
             match is_name || has_few_expressions(&callee.body, &mut { MAX_SMALL }) {
+                true if is_build => MAX_EFFORT_FOR_SMALL_IN_BUILD,
                 true => MAX_EFFORT_FOR_SMALL,
                 false => 0,
             }
@@ -2400,6 +2417,7 @@ impl<'p> Walk<'p, '_> {
                 true => ways.yes = true,
                 false => {
                     ways.unknown = true;
+                    self.is_refuted(operation);
                     self.explain_operation(way, (question, op, kind), [lhs, rhs], operands);
                 }
             }

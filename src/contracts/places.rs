@@ -14,7 +14,7 @@ use super::checked_proofs::Check;
 use super::counters::steps_of_counters;
 use super::inherit::TraitContracts;
 use super::operations::methods_with_clauses_of_traits;
-use super::rounds::{examine_places, Answer, Asked, Findings, Question, Scope, Wanted};
+use super::rounds::{examine_places, Answer, Asked, Findings, Only, Question, Scope, Wanted};
 use super::rounds::{Fact, Lookup, LookupForm, Note, Source};
 use super::solver::in_parallel;
 use super::{foreign, head_of, measures, prove_ensures, requires_checked_at_runtime, text};
@@ -143,11 +143,9 @@ pub(super) fn steps_without_check<'p>(
     with_open_places(program, &BTreeSet::new(), functions, |scope, mut open| {
         open.retain(|it| it.has_steps());
         let found = in_parallel(&open, |it| {
-            let findings = it.shown(scope);
-            let steps = it.found.iter().filter_map(|found| {
-                let step = found.step.filter(|_| !found.is_without_check)?;
-                Some((step, found.is_shown(&findings)))
-            });
+            let shown = it.shown(scope);
+            let steps = it.found.iter().filter_map(Found::open_step);
+            let steps = steps.map(|step| (step, shown.contains(&step.0)));
             steps.collect::<Vec<_>>()
         });
         found.concat()
@@ -231,10 +229,22 @@ struct OpenFunction<'s, 'p> {
 /// What the walk found out when it counted on the invariants of some structs.
 type Reliant = (BTreeSet<String>, Findings);
 
+/// The walks that look for steps without a check: how many ways lead to one place at most, and
+/// how much work the walk may do. Each one looks only at the steps that the walks before it did
+/// not prove. With one way, the walk knows only what all branches have in common. This is enough
+/// for most steps, and takes a tenth of the work. A short function then gets all ways, and a
+/// long one gets some.
+const WALKS_FOR_STEPS: [(usize, usize); 3] = [(1, 3_000_000), (24, 10_000), (4, 400_000)];
+
 /// With more structs than this in one function, a proof names all of them.
 const MAX_STRUCTS_ONE_BY_ONE: usize = 4;
 
 impl Found {
+    /// The step, when the ranges do not prove it.
+    fn open_step(&self) -> Option<Step> {
+        self.step.filter(|_| !self.is_without_check)
+    }
+
     fn has_answers(&self, findings: &Findings) -> bool {
         let mut questions = self.questions.iter();
         !self.questions.is_empty() && questions.all(|it| findings.answers.to(*it) == Answer::Yes)
@@ -246,8 +256,7 @@ impl Found {
     fn is_shown(&self, findings: &Findings) -> bool {
         let answers = &findings.answers;
         let mut questions = self.questions.iter();
-        self.step.is_some()
-            && !findings.is_cut
+        !findings.is_cut
             && self.has_answers(findings)
             && !questions.any(|it| answers.is_never_reached(*it))
     }
@@ -259,7 +268,7 @@ impl<'p> OpenFunction<'_, 'p> {
             wanted: &self.wanted,
             counts_on,
             believes_c: true,
-            writes_notes: true,
+            only: None,
         };
         examine_places(scope, self.func, self.cycle, asked)
     }
@@ -267,20 +276,58 @@ impl<'p> OpenFunction<'_, 'p> {
     /// The answers from facts that the compiler shows or the program checks: no invariant of a
     /// value from other code, and no clause of a C function. A build and the list of places
     /// both ask here, so they agree about the checks in the program.
-    fn shown(&self, scope: &Scope<'p>) -> Findings {
-        let asked = Asked {
-            wanted: &self.wanted,
-            counts_on: &BTreeSet::new(),
-            believes_c: false,
-            writes_notes: false,
-        };
-        examine_places(scope, self.func, self.cycle, asked)
+    fn shown(&self, scope: &Scope<'p>) -> BTreeSet<Operation> {
+        self.shown_by(&WALKS_FOR_STEPS, scope).0
+    }
+
+    /// The operations that `walks` prove, and the work for this.
+    fn shown_by(
+        &self,
+        walks: &[(usize, usize)],
+        scope: &Scope<'p>,
+    ) -> (BTreeSet<Operation>, usize) {
+        let mut shown = BTreeSet::new();
+        let mut work = 0;
+        for &(most_ways, most_effort) in walks {
+            let mut open = self
+                .found
+                .iter()
+                .filter_map(Found::open_step)
+                .collect::<Vec<_>>();
+            open.retain(|(operation, ..)| !shown.contains(operation));
+            let open = open
+                .into_iter()
+                .map(|(operation, _, kind)| (operation, Some(kind)));
+            let operations = open.collect::<BTreeMap<_, _>>();
+            if operations.is_empty() {
+                break;
+            }
+            let asked = Asked {
+                wanted: &self.wanted,
+                counts_on: &BTreeSet::new(),
+                believes_c: false,
+                only: Some(Only {
+                    operations: &operations,
+                    most_ways,
+                    most_effort,
+                }),
+            };
+            let findings = examine_places(scope, self.func, self.cycle, asked);
+            let steps = self.found.iter().filter(|it| it.is_shown(&findings));
+            shown.extend(steps.filter_map(Found::open_step).map(|step| step.0));
+            work += findings.work;
+            if !findings.has_joined {
+                // With more ways, the walk would be the same.
+                break;
+            }
+        }
+        (shown, work)
     }
 
     /// Whether the function has a step that the ranges do not prove.
     fn has_steps(&self) -> bool {
         let mut found = self.found.iter();
-        found.any(|it| it.step.is_some() && !it.is_without_check)
+        found.any(|it| it.open_step().is_some())
     }
 
     /// Looks again at the places that `findings` leaves open, with the invariants of the
@@ -321,7 +368,7 @@ impl<'p> OpenFunction<'_, 'p> {
         // Most functions have no open place, or no counter.
         let mut counters = None;
         let is_cut = findings.as_ref().is_some_and(|it| it.is_cut);
-        let shown = self.has_steps().then(|| self.shown(scope));
+        let shown = self.shown(scope);
         let places = self.found.iter().map(|it| {
             let (answers, notes) = match &findings {
                 Some(findings) => (&findings.answers, &findings.notes),
@@ -332,7 +379,7 @@ impl<'p> OpenFunction<'_, 'p> {
             let has_questions = !it.questions.is_empty();
             let is_never_reached =
                 has_questions && questions.all(|it| answers.is_never_reached(*it));
-            let is_shown = shown.as_ref().is_some_and(|shown| it.is_shown(shown));
+            let is_shown = it.open_step().is_some_and(|step| shown.contains(&step.0));
             let is_without_check = it.is_without_check || is_shown;
             let state = match is_without_check || has_questions && is_proved {
                 _ if is_never_reached => State::NotReached,
@@ -1051,5 +1098,70 @@ pub(super) fn names_of_pattern(pattern: &ir::Pattern, names: &mut Vec<(String, O
             patterns.for_each(|it| names_of_pattern(it, names));
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+
+    use super::{with_open_places, WALKS_FOR_STEPS};
+    use crate::driver::run_frontend;
+    use crate::ir;
+
+    /// How many steps of the function `f` each of the lists of walks proves, and with how much
+    /// work.
+    fn steps_and_work(source: &str, walks: &[&[(usize, usize)]]) -> Vec<(usize, usize)> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("test.aic");
+        std::fs::write(&file, source).expect("write source");
+        let front = run_frontend(&file).expect("frontend");
+        let errors = front.diagnostics.iter().filter(|it| it.is_error());
+        let errors = errors.map(|it| &it.message).collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let functions = front.ir.items.iter().flat_map(ir::Item::functions);
+        let func = functions.filter(|func| func.name == "f");
+        with_open_places(&front.ir, &BTreeSet::new(), func, |scope, open| {
+            let found = walks.iter().map(|walks| open[0].shown_by(walks, scope));
+            found.map(|(shown, work)| (shown.len(), work)).collect()
+        })
+    }
+
+    /// A function with `count` branches one after the other, which change numbers that depend
+    /// on each other. The steps in the loop at the end have a proof.
+    fn with_branches(count: usize) -> String {
+        let mut body = String::new();
+        for k in 0..count {
+            let (a, b) = (k % 5, (k + 2) % 5);
+            writeln!(
+                body,
+                "    if items.len > {k} {{ x{a} = x{b} % 100 + 1; }} else {{ x{b} = x{a} % 50 + 2; }};"
+            )
+            .expect("write");
+        }
+        let names = (0..5).map(|k| format!("    let mut x{k} = items.len % 7;\n"));
+        format!(
+            "import std.vec;\nfn f(items: Vec[Int]) -> Int {{\n{}{body}    let mut i = 0;\n    \
+             while i < items.len {{ i += 1; }};\n    x0 % 9 + x1 % 9 + i % 9\n}}\n\
+             fn main() -> Int {{ f([1, 2, 3]) }}\n",
+            names.collect::<String>()
+        )
+    }
+
+    /// Before, one walk with 24 ways did everything (defect 220). A build does this for each
+    /// function, so the work has to stay small when a function has many branches.
+    #[test]
+    fn many_branches_need_little_work() {
+        let all_ways: &[(usize, usize)] = &[(24, 3_000_000)];
+        let found = steps_and_work(&with_branches(120), &[&WALKS_FOR_STEPS, all_ways]);
+        let [(steps, work), (steps_before, work_before)] = found[..] else {
+            panic!("two results");
+        };
+        assert!(steps >= steps_before && steps > 0, "{found:?}");
+        assert!(work * 5 < work_before, "{found:?}");
+        // The number of facts grows with the branches too, but the number of ways does not.
+        let double = steps_and_work(&with_branches(240), &[&WALKS_FOR_STEPS]);
+        assert!(double[0].1 < 4 * work, "{double:?} after {found:?}");
     }
 }
