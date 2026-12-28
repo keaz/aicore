@@ -452,9 +452,11 @@ memory-counts-update:
 
 cached-builds:
 	python3 scripts/ci/cached-builds.py
+	python3 scripts/ci/cached-builds.py --option=--release
 
 cached-builds-all:
 	python3 scripts/ci/cached-builds.py --all
+	python3 scripts/ci/cached-builds.py --all --option=--release
 
 # AGAINST=REF also compares with the commit where this branch left REF, and its std.
 ownership-check:

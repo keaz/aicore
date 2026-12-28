@@ -45,6 +45,7 @@ Core fields:
 Examples:
 
 - phase event: `frontend.resolve`, `codegen.llvm_emit`, `run.execute`
+- steps of `clang` and the linker in a build: `codegen.prepare` (writes the input files), `codegen.objects`, `codegen.link`, and on macOS `codegen.debug_symbols` and `codegen.sign`. In `codegen.objects`, `parts` is the number of [parts of the program](../llvm-backend.md#large-programs-in-parts) and `parts_wanted` the number for its size. When only `parts` is 1, the program could not be divided
 - metric event: `diagnostic_count`, `llvm_emit_diagnostic_count`, `exit_code`
 
 ## Correlation behavior

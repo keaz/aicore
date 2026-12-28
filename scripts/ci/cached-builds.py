@@ -4,6 +4,8 @@ build without it.
 
     cached-builds.py                 40 programs, for `make ci`
     cached-builds.py --all           every example that builds
+    cached-builds.py --option=--release
+                                     builds with this option of `aic build`
     cached-builds.py <program>..     only these files
 
 Each program is built in parts, as a large program is, so the gate also checks this
@@ -72,13 +74,13 @@ IN_PARTS = {"AIC_BUILD_PARTS": "8"}
 
 
 def build(
-    aic: str, target: str, scratch: Path, env: dict[str, str]
+    aic: str, target: str, scratch: Path, env: dict[str, str], options: list[str]
 ) -> tuple[bytes, dict[str, int]]:
     """The program, and what the build says about its objects."""
     output, telemetry = scratch / "program", scratch / "telemetry.jsonl"
     telemetry.unlink(missing_ok=True)
     env = {**env, "AIC_TELEMETRY_PATH": str(telemetry)}
-    command = ["build", target, "-o", str(output)]
+    command = ["build", target, "-o", str(output), *options]
     result = examples.run_aic(aic, *command, scratch=scratch, env=env)
     if result.returncode != 0:
         text = (result.stdout + result.stderr).decode("utf-8", "replace")
@@ -93,11 +95,13 @@ def run(scratch: Path) -> tuple[int, bytes, bytes]:
     return result.returncode, result.stdout, result.stderr
 
 
-def differs_from_whole(aic: str, target: str, scratch: Path) -> str | None:
+def differs_from_whole(
+    aic: str, target: str, scratch: Path, options: list[str]
+) -> str | None:
     """Compares the program in parts, which is there now, with the one in one part."""
     in_parts = run(scratch)
     whole = {"AIC_BUILD_PARTS": "1", "AIC_BUILD_CACHE": str(scratch / "cache")}
-    build(aic, target, scratch, whole)
+    build(aic, target, scratch, whole, options)
     expected = run(scratch)
     # Some programs print a time or a number of their process.
     if in_parts == expected or expected != run(scratch):
@@ -105,22 +109,26 @@ def differs_from_whole(aic: str, target: str, scratch: Path) -> str | None:
     return f"the program in parts ends with {in_parts}, the whole one with {expected}"
 
 
-def check(aic: str, program: str) -> tuple[str, str, str]:
+def check(aic: str, program: str, options: list[str]) -> tuple[str, str, str]:
     """Returns the program, its status and what is wrong."""
     with examples.example(program) as (target, scratch):
         try:
             cache = {**IN_PARTS, "AIC_BUILD_CACHE": str(scratch / "cache")}
-            clean, about = build(aic, target, scratch, {**IN_PARTS, "AIC_BUILD_CACHE": "off"})
+            no_cache = {**IN_PARTS, "AIC_BUILD_CACHE": "off"}
+            clean, about = build(aic, target, scratch, no_cache, options)
+            # The C runtime is an object too.
+            if about["objects"] < 3:
+                return program, "failed", "the program has only one part"
             if about["objects_from_cache"] != 0:
                 return program, "failed", "a build without the cache used it"
-            if build(aic, target, scratch, cache)[0] != clean:
+            if build(aic, target, scratch, cache, options)[0] != clean:
                 return program, "failed", "another program when the build fills the cache"
-            cached, about = build(aic, target, scratch, cache)
+            cached, about = build(aic, target, scratch, cache, options)
             if about["objects_from_cache"] != about["objects"]:
                 return program, "failed", f"not all objects came from the cache: {about}"
             if cached != clean:
                 return program, "failed", "another program when the objects are in the cache"
-            if (wrong := differs_from_whole(aic, target, scratch)) is not None:
+            if (wrong := differs_from_whole(aic, target, scratch, options)) is not None:
                 return program, "failed", wrong
         except subprocess.TimeoutExpired:
             return program, "failed", f"no result after {examples.TIMEOUT_SECONDS} s"
@@ -133,6 +141,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("programs", nargs="*", help="check only these files")
     parser.add_argument("--all", action="store_true", help="every example that builds")
+    parser.add_argument(
+        "--option", action="append", default=[], help="another option for `aic build`"
+    )
     examples.add_common_options(parser)
     options = parser.parse_args()
 
@@ -147,7 +158,7 @@ def main() -> int:
     started = time.monotonic()
     counts: dict[str, int] = {}
     results = examples.map_parallel(
-        lambda name: check(aic, name), selected, options.jobs
+        lambda name: check(aic, name, options.option), selected, options.jobs
     )
     for name, status, problem in results:
         counts[status] = counts.get(status, 0) + 1

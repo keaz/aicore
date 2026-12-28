@@ -69,6 +69,25 @@ impl Project {
         names.filter(|name| !name.starts_with('.')).collect()
     }
 
+    /// The program with its debug information. On macOS it also has the names and times of
+    /// the objects of the build, so tools show the code and the information there.
+    fn code_and_lines(&self) -> Vec<u8> {
+        let program = self.path("program");
+        if !cfg!(target_os = "macos") {
+            return fs::read(program).expect("read the program");
+        }
+        let shown = |tool: &str, options: &[&str], file: PathBuf| {
+            let output = Command::new(tool).args(options).arg(file).output();
+            let output = output.expect(tool);
+            assert!(output.status.success(), "{output:?}");
+            output.stdout
+        };
+        let mut text = shown("otool", &["-t", "-V"], program);
+        let all = ["--debug-info", "--debug-line"];
+        text.extend(shown("dwarfdump", &all, self.path("program.dSYM")));
+        text
+    }
+
     fn program_prints(&self, wanted: &str) {
         let output = Command::new(self.path("program")).output().expect("run");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), wanted);
@@ -474,5 +493,230 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
         // The panic names the right line, although no part has it.
         project.build(&[], &[("AIC_BUILD_PARTS", "1")]);
         assert_eq!(run(), result, "{name}");
+    }
+}
+
+/// The same with the information for a debugger. It has the lines of the source, so a new
+/// line changes each function behind it.
+#[test]
+fn a_changed_program_with_debug_info_in_parts_is_the_one_of_a_clean_build() {
+    let project = Project::new();
+    // The panic shows the lines of all calls.
+    let run = || {
+        let mut command = Command::new(project.path("program"));
+        let output = command.env("AIC_BACKTRACE", "1").output().expect("run");
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        let places = text.lines().map(str::trim_start);
+        let places =
+            places.filter(|line| line.starts_with("at ") || line.starts_with("AICore panic"));
+        let places: Vec<String> = places.map(str::to_string).collect();
+        (output.stdout, output.status.code(), places)
+    };
+    type Row<'a> = (
+        &'a str,
+        &'a [(&'a str, &'a str)],
+        std::ops::RangeInclusive<usize>,
+    );
+    let rows: [Row; 6] = [
+        ("the first build", &[], 10..=100),
+        ("nothing", &[], 0..=0),
+        (
+            "a function",
+            &[("shape.width * shape.height", "shape.width * 2")],
+            1..=1,
+        ),
+        // Only `main` is behind it, and what the compiler makes for `main`.
+        (
+            "a line at the end",
+            &[("    stop(half(20));", "\n    stop(half(20));")],
+            1..=2,
+        ),
+        (
+            "a line at the start",
+            &[("struct", "// A comment.\nstruct")],
+            1..=12,
+        ),
+        (
+            "a new field",
+            &[
+                ("    height: Int,\n", "    height: Int, depth: Int,\n"),
+                ("\", width", "\", depth: 7, width"),
+            ],
+            2..=40,
+        ),
+    ];
+    for (name, changes, wanted) in rows {
+        let mut text = LARGE_PROGRAM.to_string();
+        for (old, new) in changes {
+            assert!(text.contains(old), "{name}: {old}");
+            text = text.replace(old, new);
+        }
+        project.write("main.aic", &text);
+        let before = project.entries();
+        let in_parts = ("AIC_BUILD_PARTS", "64");
+        project.build(&["--debug-info"], &[in_parts]);
+        let new = project.entries().difference(&before).count();
+        assert!(wanted.contains(&new), "{name}: {new} new objects");
+        let program = project.code_and_lines();
+        let result = run();
+        assert_eq!(result.1, Some(1), "{name}: {result:?}");
+        // The message, and the calls of `stop` and `main`.
+        assert!(result.2.len() >= 3, "{name}: {result:?}");
+
+        project.build(&["--debug-info"], &[in_parts, ("AIC_BUILD_CACHE", "off")]);
+        assert!(program == project.code_and_lines(), "{name}");
+        project.build(&["--debug-info"], &[("AIC_BUILD_PARTS", "1")]);
+        assert_eq!(run(), result, "{name}");
+    }
+}
+
+#[test]
+fn a_build_says_how_long_each_step_takes() {
+    let project = Project::new();
+    let telemetry = project.path("telemetry.jsonl");
+    let path = telemetry.to_str().expect("a UTF-8 path");
+    project.build(&["--debug-info"], &[("AIC_TELEMETRY_PATH", path)]);
+    let events = aicore::telemetry::read_events(&telemetry).expect("telemetry");
+    let time = |step: &str| {
+        let mut of_step = events
+            .iter()
+            .filter(|event| event.command == "codegen" && event.phase.as_deref() == Some(step));
+        let event = of_step.next().unwrap_or_else(|| panic!("no {step}"));
+        assert!(of_step.next().is_none(), "{step}");
+        event.duration_ms.expect("a time")
+    };
+    let mut steps = vec!["prepare", "objects", "link"];
+    if cfg!(target_os = "macos") {
+        steps.extend(["debug_symbols", "sign"]);
+    }
+    let sum: f64 = steps.into_iter().map(time).sum();
+    let whole = time("clang_compile");
+    assert!(sum > 0.0 && sum <= whole, "{sum} of {whole}");
+}
+
+/// A program that could not be divided works, so only this says that its builds are slow.
+#[test]
+fn a_build_says_how_many_parts_the_program_has() {
+    let project = Project::new();
+    project.write("main.aic", LARGE_PROGRAM);
+    let telemetry = project.path("telemetry.jsonl");
+    let path = telemetry.to_str().expect("a UTF-8 path");
+    let rows: [(&[&str], &str, bool); 5] = [
+        (&[], "16", true),
+        (&["--debug-info"], "16", true),
+        (&["--release"], "16", true),
+        (&["--release"], "1", false),
+        (&["--release", "--debug-info"], "16", false),
+    ];
+    for (options, number, is_divided) in rows {
+        // The second build takes all objects from the cache.
+        for _ in 0..2 {
+            let _ = fs::remove_file(&telemetry);
+            let environment = [("AIC_TELEMETRY_PATH", path), ("AIC_BUILD_PARTS", number)];
+            project.build(options, &environment);
+            let events = aicore::telemetry::read_events(&telemetry).expect("telemetry");
+            let mut objects = events.iter().filter(|event| {
+                event.command == "codegen" && event.phase.as_deref() == Some("objects")
+            });
+            let attrs = &objects.next().expect("the objects").attrs;
+            let (parts, wanted) = (attrs["parts"].as_u64(), attrs["parts_wanted"].as_u64());
+            let name = format!("{options:?}: {parts:?} of {wanted:?}");
+            assert_eq!(parts > Some(1), is_divided, "{name}");
+            assert_eq!(wanted, Some(if is_divided { 16 } else { 1 }), "{name}");
+        }
+    }
+}
+
+/// A large release program is optimized as a whole, and then its machine code comes from
+/// parts. It is the one of a clean build, and does the same as the one in one part.
+#[test]
+fn a_changed_release_program_in_parts_is_the_one_of_a_clean_build() {
+    let project = Project::new();
+    let in_parts = ("AIC_BUILD_PARTS", "32");
+    let run = || {
+        let mut command = Command::new(project.path("program"));
+        let output = command.env("AIC_BACKTRACE", "0").output().expect("run");
+        (output.stdout, output.stderr, output.status.code())
+    };
+    let program = || fs::read(project.path("program")).expect("read the program");
+    type Row<'a> = (
+        &'a str,
+        &'a [(&'a str, &'a str)],
+        std::ops::RangeInclusive<usize>,
+    );
+    // The C runtime and the list of the parts are entries too.
+    let rows: [Row; 4] = [
+        ("the first build", &[], 12..=34),
+        ("nothing", &[], 0..=0),
+        ("a text", &[("\"b\"", "\"d\"")], 2..=4),
+        (
+            "a new field",
+            &[
+                ("    height: Int,\n", "    height: Int, depth: Int,\n"),
+                ("\", width", "\", depth: 7, width"),
+                ("shape.width * shape.height", "shape.width * shape.depth"),
+            ],
+            2..=20,
+        ),
+    ];
+    for (name, changes, wanted) in rows {
+        let mut text = LARGE_PROGRAM.to_string();
+        for (old, new) in changes {
+            assert!(text.contains(old), "{name}: {old}");
+            text = text.replace(old, new);
+        }
+        project.write("main.aic", &text);
+        let before = project.entries();
+        project.build(&["--release"], &[in_parts]);
+        let new = project.entries().difference(&before).count();
+        assert!(wanted.contains(&new), "{name}: {new} new entries");
+        let (built, result) = (program(), run());
+        assert_eq!(result.2, Some(1), "{name}: {result:?}");
+
+        project.build(&["--release"], &[in_parts, ("AIC_BUILD_CACHE", "off")]);
+        assert!(built == program(), "{name}");
+        project.build(&["--release"], &[("AIC_BUILD_PARTS", "1")]);
+        assert_eq!(run(), result, "{name}");
+    }
+
+    // The list names the parts, and some of them are gone or broken.
+    let right = {
+        project.build(&["--release"], &[in_parts]);
+        program()
+    };
+    for (index, entry) in project.entries().iter().enumerate() {
+        let entry = project.objects().join(entry);
+        match index % 3 {
+            0 => fs::remove_file(entry).expect("remove an entry"),
+            1 => fs::write(entry, "broken").expect("break an entry"),
+            _ => {}
+        }
+    }
+    let output = project.build(&["--release"], &[in_parts]);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(!errors.contains("link failed"), "{errors}");
+    assert!(program() == right);
+}
+
+#[test]
+fn builds_in_parts_at_the_same_time_share_the_cache() {
+    let project = Project::new();
+    project.write("main.aic", LARGE_PROGRAM);
+    for option in ["--release", "--debug-info"] {
+        let folders = ["a", "b", "c"].map(|name| format!("{name}{option}"));
+        let builds = folders.clone().map(|folder| {
+            fs::create_dir(project.path(&folder)).expect("create a folder");
+            let mut build = project.command(&["build", "main.aic", option, "-o"]);
+            build.arg(format!("{folder}/program"));
+            build.env("AIC_BUILD_PARTS", "16").spawn().expect("run aic")
+        });
+        for mut build in builds {
+            assert!(build.wait().expect("wait for aic").success());
+        }
+        for folder in folders {
+            let mut program = Command::new(project.path(&folder).join("program"));
+            let run = program.output().expect("run the program");
+            assert_eq!(run.stdout, b"42\nlarge\nb\n", "{folder}");
+        }
     }
 }

@@ -90,14 +90,17 @@ fn uses_gdb() -> bool {
     cfg!(target_os = "linux") && has("gdb")
 }
 
+/// A program is one object, or many as a large one is. A debugger shows the same.
+const PARTS: [&str; 2] = ["1", "32"];
+
 /// What the debugger prints about the variables at each line with one of `marks`, in the
 /// order in which the program comes there.
-fn stops(options: &[&str], marks: &[&str]) -> Vec<Stop> {
-    stops_with(options, marks, false)
+fn stops(options: &[&str], marks: &[&str], parts: &str) -> Vec<Stop> {
+    stops_with(options, marks, parts, false)
 }
 
 /// The same, with the script that `aic build` puts into the debug information.
-fn stops_with(options: &[&str], marks: &[&str], has_script: bool) -> Vec<Stop> {
+fn stops_with(options: &[&str], marks: &[&str], parts: &str, has_script: bool) -> Vec<Stop> {
     // Not in `TMPDIR`: macOS asks the user before a program that lldb starts can read a
     // removable disk, and the program waits for the answer.
     let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
@@ -106,6 +109,7 @@ fn stops_with(options: &[&str], marks: &[&str], has_script: bool) -> Vec<Stop> {
     let output = Command::new(support::aic())
         .args(["build", "main.aic", "--debug-info", "-o", "program"])
         .args(options)
+        .env("AIC_BUILD_PARTS", parts)
         .current_dir(dir.path())
         .output()
         .expect("run aic");
@@ -273,68 +277,74 @@ impl Stop {
 #[test]
 #[ignore = "needs lldb or gdb; `make debugger-check` runs it"]
 fn a_debugger_shows_the_values_of_variables() {
-    let stops = stops(&[], &["values"]);
-    let stop = &stops[0];
-    assert!(stop.value("n").starts_with("21 "), "{}", stop.text);
-    assert!(stop.value("twice").starts_with("42 "), "{}", stop.text);
-    stop.check("name", &["ptr = ", "\"hallo\"", "len = 5", "cap = 5"]);
-    stop.check("p", &["x = 4", "tall = true", "y = 6"]);
-    stop.check("s", &["variant = Circle", "Circle = 9"]);
-    stop.check("_none", &["variant = Empty"]);
-    stop.check("_names", &["ptr = 0x", "len = 2", "cap = 2"]);
-    stop.check("_wide", &["small = ", "big = 5", "tail = ", "'x"]);
-    assert!(stop.value("_ratio").starts_with("2.5 "), "{}", stop.text);
-    stop.check("_pair", &["_0 = 7", "_1 = ", "\"seven\""]);
-    // The address of the box is the only thing that shows the variant.
-    stop.check(
-        "_node",
-        &["value = 1", "next = ", "variant = ", "Some = ", "0x"],
-    );
+    for parts in PARTS {
+        let stops = stops(&[], &["values"], parts);
+        let stop = &stops[0];
+        assert!(stop.value("n").starts_with("21 "), "{}", stop.text);
+        assert!(stop.value("twice").starts_with("42 "), "{}", stop.text);
+        stop.check("name", &["ptr = ", "\"hallo\"", "len = 5", "cap = 5"]);
+        stop.check("p", &["x = 4", "tall = true", "y = 6"]);
+        stop.check("s", &["variant = Circle", "Circle = 9"]);
+        stop.check("_none", &["variant = Empty"]);
+        stop.check("_names", &["ptr = 0x", "len = 2", "cap = 2"]);
+        stop.check("_wide", &["small = ", "big = 5", "tail = ", "'x"]);
+        assert!(stop.value("_ratio").starts_with("2.5 "), "{}", stop.text);
+        stop.check("_pair", &["_0 = 7", "_1 = ", "\"seven\""]);
+        // The address of the box is the only thing that shows the variant.
+        stop.check(
+            "_node",
+            &["value = 1", "next = ", "variant = ", "Some = ", "0x"],
+        );
+    }
 }
 
 #[test]
 #[ignore = "needs lldb or gdb; `make debugger-check` runs it"]
 fn a_name_is_there_only_where_the_source_has_it() {
-    let marks = ["values", "shadow", "loop", "closure", "arm", "after"];
-    let stops = stops(&[], &marks);
-    let [values, shadow, first, second, closure, arm, after] = &stops[..] else {
-        let lines = stops.iter().map(|stop| stop.line).collect::<Vec<_>>();
-        panic!("stops at {lines:?}");
-    };
-    for name in ["sum", "item", "add", "radius"] {
-        values.has_no(name);
-        shadow.has_no(name);
-    }
-    shadow.check("n", &["\"hidden\"", "len = 6"]);
-    assert!(first.value("item").starts_with("10"), "{}", first.text);
-    assert!(second.value("item").starts_with("20"), "{}", second.text);
-    assert!(second.value("sum").starts_with("10"), "{}", second.text);
-    for (name, value) in [("k", "5"), ("more", "47"), ("twice", "42")] {
-        let found = closure.value(name);
-        assert!(found.starts_with(value), "{name}: {}", closure.text);
-    }
-    arm.has_no("item");
-    assert!(arm.value("radius").starts_with('9'), "{}", arm.text);
-    after.has_no("radius");
-    // The names that the compiler makes stay hidden.
-    for stop in &stops {
-        assert!(!stop.text.contains("aic_for"), "{}", stop.text);
-        assert!(!stop.text.contains("__aic_for"), "{}", stop.text);
+    for parts in PARTS {
+        let marks = ["values", "shadow", "loop", "closure", "arm", "after"];
+        let stops = stops(&[], &marks, parts);
+        let [values, shadow, first, second, closure, arm, after] = &stops[..] else {
+            let lines = stops.iter().map(|stop| stop.line).collect::<Vec<_>>();
+            panic!("stops at {lines:?}");
+        };
+        for name in ["sum", "item", "add", "radius"] {
+            values.has_no(name);
+            shadow.has_no(name);
+        }
+        shadow.check("n", &["\"hidden\"", "len = 6"]);
+        assert!(first.value("item").starts_with("10"), "{}", first.text);
+        assert!(second.value("item").starts_with("20"), "{}", second.text);
+        assert!(second.value("sum").starts_with("10"), "{}", second.text);
+        for (name, value) in [("k", "5"), ("more", "47"), ("twice", "42")] {
+            let found = closure.value(name);
+            assert!(found.starts_with(value), "{name}: {}", closure.text);
+        }
+        arm.has_no("item");
+        assert!(arm.value("radius").starts_with('9'), "{}", arm.text);
+        after.has_no("radius");
+        // The names that the compiler makes stay hidden.
+        for stop in &stops {
+            assert!(!stop.text.contains("aic_for"), "{}", stop.text);
+            assert!(!stop.text.contains("__aic_for"), "{}", stop.text);
+        }
     }
 }
 
 #[test]
 #[ignore = "needs lldb or gdb; `make debugger-check` runs it"]
 fn a_method_and_an_async_function_have_their_variables() {
-    let stops = stops(&[], &["method", "async"]);
-    let [method, waiting] = &stops[..] else {
-        panic!("{} stops", stops.len());
-    };
-    method.check("self", &["x = 4", "tall = true", "y = 6"]);
-    assert!(method.value("total").starts_with("10"), "{}", method.text);
-    for (name, value) in [("n", "3"), ("one", "4"), ("two", "8")] {
-        let found = waiting.value(name);
-        assert!(found.starts_with(value), "{name}: {}", waiting.text);
+    for parts in PARTS {
+        let stops = stops(&[], &["method", "async"], parts);
+        let [method, waiting] = &stops[..] else {
+            panic!("{} stops", stops.len());
+        };
+        method.check("self", &["x = 4", "tall = true", "y = 6"]);
+        assert!(method.value("total").starts_with("10"), "{}", method.text);
+        for (name, value) in [("n", "3"), ("one", "4"), ("two", "8")] {
+            let found = waiting.value(name);
+            assert!(found.starts_with(value), "{name}: {}", waiting.text);
+        }
     }
 }
 
@@ -342,34 +352,36 @@ fn a_method_and_an_async_function_have_their_variables() {
 #[test]
 #[ignore = "needs lldb or gdb; `make debugger-check` runs it"]
 fn the_script_shows_values_as_the_source_has_them() {
-    if cfg!(target_os = "linux") && !uses_gdb() {
-        // lldb finds the script only in a `.dSYM`.
-        return;
+    for parts in PARTS {
+        if cfg!(target_os = "linux") && !uses_gdb() {
+            // lldb finds the script only in a `.dSYM`.
+            return;
+        }
+        let stops = stops_with(&[], &["values", "after"], parts, true);
+        let [values, after] = &stops[..] else {
+            panic!("{} stops", stops.len());
+        };
+        assert!(
+            values.value("name").starts_with("\"hallo\""),
+            "{}",
+            values.text
+        );
+        values.check("_names", &["len = 2", "\"ab\"", "\"cde\""]);
+        values.check("s", &["Circle", "Circle = 9"]);
+        assert!(!values.text.contains("Named"), "{}", values.text);
+        assert!(!values.text.contains("Corner"), "{}", values.text);
+        assert!(
+            values.value("_none").starts_with("Empty"),
+            "{}",
+            values.text
+        );
+        values.check("_pair", &["_0 = 7", "_1 = \"seven\""]);
+        values.check("_node", &["value = 1", "next = Some", "0x"]);
+        // Structs of the program with the names of members that the script looks for.
+        values.check("_plant", &["variant = 4", "leaves = 6"]);
+        values.check("_part", &["ptr = 8", "len = 7", "cap = 6"]);
+        assert!(after.value("sum").starts_with("30"), "{}", after.text);
     }
-    let stops = stops_with(&[], &["values", "after"], true);
-    let [values, after] = &stops[..] else {
-        panic!("{} stops", stops.len());
-    };
-    assert!(
-        values.value("name").starts_with("\"hallo\""),
-        "{}",
-        values.text
-    );
-    values.check("_names", &["len = 2", "\"ab\"", "\"cde\""]);
-    values.check("s", &["Circle", "Circle = 9"]);
-    assert!(!values.text.contains("Named"), "{}", values.text);
-    assert!(!values.text.contains("Corner"), "{}", values.text);
-    assert!(
-        values.value("_none").starts_with("Empty"),
-        "{}",
-        values.text
-    );
-    values.check("_pair", &["_0 = 7", "_1 = \"seven\""]);
-    values.check("_node", &["value = 1", "next = Some", "0x"]);
-    // Structs of the program with the names of members that the script looks for.
-    values.check("_plant", &["variant = 4", "leaves = 6"]);
-    values.check("_part", &["ptr = 8", "len = 7", "cap = 6"]);
-    assert!(after.value("sum").starts_with("30"), "{}", after.text);
 }
 
 /// The optimizer removes values. A debugger shows the right value, or says that there is
@@ -399,7 +411,7 @@ fn an_optimized_program_shows_no_wrong_value() {
         value.starts_with('<') && words.iter().any(|it| value[..end].contains(it))
     };
     for level in ["1", "2", "3"] {
-        let stops = stops(&["--opt-level", level], &["values", "after"]);
+        let stops = stops(&["--opt-level", level], &["values", "after"], PARTS[0]);
         let mut shown = 0;
         for stop in &stops {
             for (name, allowed) in numbers {

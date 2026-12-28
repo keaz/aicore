@@ -8,16 +8,21 @@
 //! - the lines that a panic names: the code has the distance to the first line of its
 //!   function, and all first lines are in a small part of their own.
 //!
+//! Debug information has the lines themselves, and no other text can stand for them. So the
+//! functions of a file are neighbors in the parts then, see [`Program::first_neighbors`].
+//!
 //! A name that is less stable than it could be costs time and nothing else: the names of
 //! one build always fit together.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
 
+use super::debug_nodes::{Nodes, Origin};
 use super::reach::names_in;
 use crate::core_traits::CoreTrait;
 
@@ -35,8 +40,14 @@ const PANICS: [(&str, &[usize]); 3] = [
 ];
 /// The global with the place of a call. Its first field is the line.
 const CALLER: &str = "aic_caller_place";
+/// The function that the system calls.
+const MAIN: &str = "main";
 /// Before the name of a function: the constant with its first line.
 const FIRST_LINE: &str = "aic_line.";
+
+/// About how many functions that follow each other in a file go to a part together, when they
+/// have debug information.
+const FUNCTIONS_TOGETHER: u64 = 8;
 
 /// How often the checksum of a helper takes in the checksums of those that it uses, when
 /// it needs them to be the only one.
@@ -49,15 +60,25 @@ pub(super) fn is_large(llvm_ir: &str) -> bool {
 }
 
 /// How many parts a program with this text gets.
-fn number_for(llvm_ir: &str) -> usize {
+pub(super) fn number_for(llvm_ir: &str) -> usize {
+    number_for_size(llvm_ir.len())
+}
+
+fn number_for_size(size: usize) -> usize {
     let wanted = std::env::var(ENV_BUILD_PARTS).ok();
     let wanted = wanted.and_then(|wanted| wanted.trim().parse().ok());
-    match (wanted, llvm_ir.len()) {
+    match (wanted, size) {
         (Some(wanted), _) => wanted,
         (None, 0..SMALLEST_PROGRAM) => 1,
         // A power of two, so that a program that grows a little keeps its parts.
         (None, size) => (size / SIZE_OF_A_PART).next_power_of_two(),
     }
+}
+
+/// The same for a program that gets its parts behind the optimizer.
+pub(super) fn number_for_optimized(llvm_ir: &Path) -> usize {
+    let size = std::fs::metadata(llvm_ir).map_or(0, |about| about.len());
+    number_for_size(usize::try_from(size).unwrap_or(usize::MAX))
 }
 
 /// The text of each part. Nothing when the program is small, or when it has something that
@@ -67,26 +88,48 @@ pub(super) fn divide(llvm_ir: &str) -> Option<Vec<String>> {
     (number > 1).then(|| divide_into(llvm_ir, number))?
 }
 
+/// The parts of a text that `optimized_parts.rs` prepared.
+pub(super) fn divide_optimized(llvm_ir: &str, number: usize) -> Option<Vec<String>> {
+    divide_module(Module::read(llvm_ir, true)?, number)
+}
+
 /// At most `number` parts, and one with the lines.
 fn divide_into(llvm_ir: &str, number: usize) -> Option<Vec<String>> {
-    let program = Program::of(Module::read(llvm_ir)?)?;
+    divide_module(Module::read(llvm_ir, false)?, number)
+}
+
+fn divide_module(module: Module, number: usize) -> Option<Vec<String>> {
+    let program = Program::of(module)?;
     let mut parts = vec![Vec::new(); number];
+    let neighbors = program.first_neighbors();
     for (name, written) in program.functions.iter().chain(&program.globals) {
         if !written.is_copied {
-            parts[place_of(program.name(name), number)].push(*name);
+            let first = neighbors.get(name).map(String::as_str);
+            parts[place_of(first.unwrap_or(program.name(name)), number)].push(*name);
         }
     }
     parts.retain(|part| !part.is_empty());
     let mut texts = in_threads(&parts, |part| program.text_of(part));
-    texts.push(program.first_lines());
+    // The linker drops the sections of a part when the program uses nothing of it.
+    let with_main = parts.iter().position(|part| part.contains(&MAIN));
+    for line in &program.module.assembler {
+        texts[with_main?].extend([line, "\n"]);
+    }
+    if !program.module.is_optimized {
+        texts.push(program.first_lines());
+    }
     Some(texts)
 }
 
 fn place_of(name: &str, number: usize) -> usize {
+    (number_of(name) % number as u64) as usize
+}
+
+/// The start of the checksum of `name`.
+fn number_of(name: &str) -> u64 {
     let checksum = Sha256::digest(name);
     let start = checksum.iter().take(8);
-    let start = start.fold(0, |start, byte| (start << 8) | u64::from(*byte));
-    (start % number as u64) as usize
+    start.fold(0, |start, byte| (start << 8) | u64::from(*byte))
 }
 
 fn checksum(text: &str) -> String {
@@ -158,15 +201,25 @@ struct Module<'ir> {
     declarations: HashMap<&'ir str, &'ir str>,
     globals: Vec<Definition<'ir>>,
     functions: Vec<Definition<'ir>>,
+    /// The debug information.
+    nodes: Nodes<'ir>,
+    /// Lines for the assembler.
+    assembler: Vec<&'ir str>,
+    /// The optimizer wrote it, so its functions stay as they are, also the lines in them.
+    is_optimized: bool,
 }
 
 impl<'ir> Module<'ir> {
-    fn read(llvm_ir: &'ir str) -> Option<Self> {
+    fn read(llvm_ir: &'ir str, is_optimized: bool) -> Option<Self> {
         // Names in quotes. The generator makes none.
         if llvm_ir.contains("@\"") || llvm_ir.contains("%\"") {
             return None;
         }
-        let mut module = Self::default();
+        let mut module = Self {
+            is_optimized,
+            ..Self::default()
+        };
+        module.nodes.are_lists_for_all = is_optimized;
         let mut lines = llvm_ir.lines();
         while let Some(line) = lines.next() {
             let name = || names_in(line).next();
@@ -191,6 +244,10 @@ impl<'ir> Module<'ir> {
                 });
             } else if line.starts_with('%') {
                 module.types.insert(line.split_once(" = ")?.0, line);
+            } else if line.starts_with('!') {
+                module.nodes.add(line)?;
+            } else if line.starts_with("module asm ") {
+                module.assembler.push(line);
             } else if !(line.is_empty()
                 || line.starts_with(';')
                 || line.starts_with("source_filename = "))
@@ -230,6 +287,13 @@ fn number_in(name: &str) -> Option<(Numbered, Range<usize>)> {
     let is_helper = is_start_of_helper(&name[..start]);
     let number = number_at(start).filter(|number| is_helper && is_last(number))?;
     Some((Numbered::Helper, number))
+}
+
+/// The same for a name of the optimizer, which puts more numbers behind equal names.
+fn number_of_optimizer(name: &str) -> Option<(Numbered, Range<usize>)> {
+    let before = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let is_number = name[before.len()..].starts_with('.') && !name.ends_with('.');
+    is_number.then(|| (Numbered::Helper, before.len() + 1..name.len()))
 }
 
 /// Whether the generator puts a number behind `start`. A function of the program can have
@@ -280,7 +344,8 @@ fn new_names<'ir>(module: &Module<'ir>) -> Option<Names<'ir>> {
     let definitions = module.functions.iter().chain(&module.globals);
     for definition in definitions.filter(|it| it.is_internal()) {
         let name = definition.name;
-        match number_in(name) {
+        let of_optimizer = module.is_optimized.then(|| number_of_optimizer(name));
+        match of_optimizer.flatten().or_else(|| number_in(name)) {
             Some((Numbered::Symbol, number)) => {
                 // What is behind the parameters can change with the body.
                 let types = declaration(definition.lines[0]).unwrap_or_default();
@@ -376,6 +441,9 @@ struct Written<'ir> {
     uses: BTreeSet<&'ir str>,
     /// With the `%`.
     types: BTreeSet<&'ir str>,
+    /// The debug information that it names. The text has the place in this list, and not
+    /// the number of the node.
+    nodes: Vec<&'ir str>,
     /// The line of the source that the others are compared with.
     first_line: Option<u64>,
     is_copied: bool,
@@ -392,11 +460,14 @@ impl<'ir> Written<'ir> {
             ..Self::default()
         };
         let mut locals = HashMap::new();
+        let mut nodes = HashMap::new();
         let own_name = name_of(definition.name);
+        // Debug information has the lines anyway.
+        let has_lines = module.is_optimized || definition.lines[0].contains(" !dbg !");
         for line in &definition.lines {
             let start = written.text.len();
-            let has_place = written.push(line, module, &name_of, &mut locals);
-            if has_place {
+            let has_place = written.push(line, module, &name_of, &mut locals, &mut nodes);
+            if has_place && !has_lines {
                 written.replace_source_lines(start, own_name);
             }
             written.text.push('\n');
@@ -412,6 +483,7 @@ impl<'ir> Written<'ir> {
         module: &Module<'ir>,
         name_of: &impl Fn(&'ir str) -> &'n str,
         locals: &mut HashMap<&'ir str, usize>,
+        nodes: &mut HashMap<&'ir str, usize>,
     ) -> bool {
         let mut has_place = false;
         let mut rest = line;
@@ -420,7 +492,10 @@ impl<'ir> Written<'ir> {
             self.push_local(label, locals);
             rest = &line[label.len()..];
         }
-        while let Some(at) = rest.bytes().position(|it| matches!(it, b'%' | b'@' | b'"')) {
+        while let Some(at) = rest
+            .bytes()
+            .position(|it| matches!(it, b'%' | b'@' | b'"' | b'!'))
+        {
             let (before, found) = rest.split_at(at + 1);
             self.text.push_str(before);
             if before.ends_with('"') {
@@ -428,6 +503,19 @@ impl<'ir> Written<'ir> {
                 let end = found.find('"').map_or(found.len(), |end| end + 1);
                 self.text.push_str(&found[..end]);
                 rest = &found[end..];
+                continue;
+            }
+            if before.ends_with('!') {
+                let end = found.bytes().position(|it| !it.is_ascii_digit());
+                let (node, after) = found.split_at(end.unwrap_or(found.len()));
+                if !node.is_empty() {
+                    let number = *nodes.entry(node).or_insert_with(|| {
+                        self.nodes.push(node);
+                        self.nodes.len() - 1
+                    });
+                    let _ = write!(self.text, "{number}");
+                }
+                rest = after;
                 continue;
             }
             let end = found.bytes().position(|it| !is_part_of_name(it));
@@ -517,7 +605,7 @@ fn places_of_lines(instruction: &str) -> Vec<Range<usize>> {
 }
 
 /// The parts of a list with commas, up to the `)` that ends it.
-fn arguments_from(text: &str, start: usize) -> Vec<Range<usize>> {
+pub(super) fn arguments_from(text: &str, start: usize) -> Vec<Range<usize>> {
     let mut arguments = Vec::new();
     let mut depth = 0;
     let mut first = start;
@@ -570,7 +658,10 @@ fn external_global(line: &str) -> Option<String> {
     let (kind, value) = rest.split_at(ends.into_iter().flatten().min()?);
     let kind = kind.replace("unnamed_addr ", "");
     let ty = &value[..length_of_type(value)];
-    Some(format!("{name} = external {visibility}{kind}{ty}"))
+    let align = value.rsplit_once(", align ").map(|(_, align)| align);
+    let align = align.filter(|align| align.bytes().all(|it| it.is_ascii_digit()));
+    let align = align.map_or_else(String::new, |align| format!(", align {align}"));
+    Some(format!("{name} = external {visibility}{kind}{ty}{align}"))
 }
 
 /// The length of the type at the start of `text`.
@@ -594,7 +685,10 @@ fn declaration(head: &str) -> Option<String> {
     let name = rest.find('@')?;
     let start = name + rest[name..].find('(')? + 1;
     let end = arguments_from(rest, start).last()?.end;
-    Some(format!("declare {visibility}{})", &rest[..end]))
+    let words = rest[end..].split(' ');
+    let words = words.filter(|word| word.ends_with("unnamed_addr") || word.starts_with('#'));
+    let words: String = words.flat_map(|word| [" ", word]).collect();
+    Some(format!("declare {visibility}{}){words}", &rest[..end]))
 }
 
 struct Program<'ir> {
@@ -621,6 +715,31 @@ impl<'ir> Program<'ir> {
             module,
             names,
         })
+    }
+
+    /// For each function that knows its place in the source: the name of the first one that
+    /// goes to the same part. The place is in the debug information. So a new line changes
+    /// all functions behind it in its file, and they are in a few parts this way. The names
+    /// alone say where the next part starts, so a change of one does not move the others.
+    fn first_neighbors(&self) -> HashMap<&'ir str, String> {
+        let known = self.module.functions.iter().filter_map(|function| {
+            let origin = self.module.nodes.origin(function.lines[0])?;
+            Some((origin, self.name(function.name), function.name))
+        });
+        let mut known: Vec<(Origin, &str, &'ir str)> = known.collect();
+        known.sort_unstable();
+        let mut first = String::new();
+        let mut file = None;
+        let neighbors = known.into_iter().map(|(origin, name, old)| {
+            if file != Some(origin.file) {
+                file = Some(origin.file);
+                first = origin.file.to_string();
+            } else if number_of(name) % FUNCTIONS_TOGETHER == 0 {
+                first = name.to_string();
+            }
+            (old, first.clone())
+        });
+        neighbors.collect()
     }
 
     fn name<'n>(&'n self, old: &'n str) -> &'n str {
@@ -676,13 +795,19 @@ impl<'ir> Program<'ir> {
         for line in lines {
             text.extend([line.as_str(), "\n"]);
         }
-        for function in functions.into_values() {
+        let functions = functions.into_values().map(|function| {
             let internal = function.text.strip_prefix("define internal ");
-            match internal.filter(|_| !function.is_copied) {
-                Some(rest) => text.extend(["define hidden ", rest]),
-                None => text.push_str(&function.text),
-            }
-        }
+            let text = match internal.filter(|_| !function.is_copied) {
+                Some(rest) => format!("define hidden {rest}"),
+                None => function.text.clone(),
+            };
+            (text, function.nodes.as_slice())
+        });
+        let mut functions: Vec<_> = functions.collect();
+        let nodes = &self.module.nodes;
+        let nodes = nodes.of_part(&mut functions, |name| self.name(name));
+        text.extend(functions.into_iter().map(|(text, _)| text));
+        text.push_str(&nodes);
         text
     }
 
@@ -700,7 +825,7 @@ impl<'ir> Program<'ir> {
         format!("@{FIRST_LINE}{}", self.name(function))
     }
 
-    /// The part with the first line of each function.
+    /// The part with the first line of each function, and what is there once.
     fn first_lines(&self) -> String {
         let lines = self.functions.iter().filter_map(|(name, function)| {
             let line = function.first_line?;
@@ -845,7 +970,7 @@ entry:
     #[test]
     fn a_part_has_all_that_it_needs_and_no_more() {
         let whole = program(10, 0, "");
-        let program = Program::of(Module::read(&whole).expect("a module"));
+        let program = Program::of(Module::read(&whole, false).expect("a module"));
         let program = program.expect("names");
         let text = program.text_of(&["aic_f__s13"]);
         let name = program.name("aic_f__s13");
@@ -918,12 +1043,120 @@ define internal void @aic_mem_panic_if_empty(i8* %ptr, i64 %line, i64 %column, i
     #[test]
     fn a_program_with_something_new_is_not_divided() {
         let more = [
-            "!0 = !{}",
+            "!aic = !{}",
             "attributes #0 = { nounwind }",
             "@\"a b\" = internal global i64 0",
         ];
         for more in more {
             assert_eq!(divide_into(&program(1, 0, more), 4), None, "{more}");
         }
+    }
+
+    /// The functions `names` of one file with debug information. The numbers of the nodes
+    /// start at `first`, and `line` is the first line of a function in the source.
+    fn program_with_lines(first: usize, names: &[&str], line: impl Fn(usize) -> usize) -> String {
+        let mut text = String::from("source_filename = \"app.aic\"\n");
+        let mut nodes = vec![
+            "distinct !DICompileUnit(language: DW_LANG_C, file: !FILE, producer: \"a !0\")".into(),
+            "!DIFile(filename: \"app.aic\", directory: \"/!1\")".to_string(),
+            "!{i32 2, !\"Debug Info Version\", i32 3}".to_string(),
+            "!{!\"aicore\"}".to_string(),
+        ];
+        nodes[0] = nodes[0].replace("FILE", &(first + 1).to_string());
+        for (index, name) in names.iter().enumerate() {
+            let (scope, line) = (first + nodes.len(), line(index));
+            text += &format!(
+                "define internal void @aic_{name}__s{index}() !dbg !{scope} {{\n  \
+                 call void @llvm.dbg.value(metadata i64 1, metadata !{}, metadata !DIExpression()), !dbg !{}\n  \
+                 ret void, !dbg !{}\n}}\n",
+                scope + 1, scope + 2, scope + 2,
+            );
+            nodes.extend([
+                format!("distinct !DISubprogram(name: \"{name}\", linkageName: \"aic_{name}__s{index}\", file: !{file}, line: {line}, unit: !{first}, retainedNodes: !{{!{}}})", scope + 1, file = first + 1),
+                format!("!DILocalVariable(name: \"!7\", scope: !{scope}, line: {line})"),
+                format!("!DILocation(line: {}, column: 5, scope: !{scope})", line + 1),
+            ]);
+        }
+        text += "declare void @llvm.dbg.value(metadata, metadata, metadata)\n";
+        text += &format!("!llvm.dbg.cu = !{{!{first}}}\n");
+        text += &format!("!llvm.module.flags = !{{!{}}}\n", first + 2);
+        text += &format!("!llvm.ident = !{{!{}}}\n", first + 3);
+        for (number, node) in nodes.iter().enumerate() {
+            text += &format!("!{} = {node}\n", first + number);
+        }
+        text
+    }
+
+    #[test]
+    fn a_part_has_only_its_own_debug_information() {
+        let whole = program_with_lines(20, &["one", "two"], |index| 10 * index + 3);
+        let program = Program::of(Module::read(&whole, false).expect("a module"));
+        let program = program.expect("names");
+        let name = program.name("aic_two__s1");
+        assert_ne!(name, "aic_two__s1");
+        let wanted = format!(
+            r#"source_filename = "main.ll"
+declare void @llvm.dbg.value(metadata, metadata, metadata)
+define hidden void @{name}() !dbg !0 {{
+  call void @llvm.dbg.value(metadata i64 1, metadata !1, metadata !DIExpression()), !dbg !2
+  ret void, !dbg !2
+}}
+!llvm.dbg.cu = !{{!3}}
+!llvm.module.flags = !{{!4}}
+!llvm.ident = !{{!5}}
+!0 = distinct !DISubprogram(name: "two", linkageName: "{name}", file: !6, line: 13, unit: !3, retainedNodes: !{{!1}})
+!1 = !DILocalVariable(name: "!7", scope: !0, line: 13)
+!2 = !DILocation(line: 14, column: 5, scope: !0)
+!3 = distinct !DICompileUnit(language: DW_LANG_C, file: !6, producer: "a !0")
+!4 = !{{i32 2, !"Debug Info Version", i32 3}}
+!5 = !{{!"aicore"}}
+!6 = !DIFile(filename: "app.aic", directory: "/!1")
+"#
+        );
+        assert_eq!(program.text_of(&["aic_two__s1"]), wanted);
+    }
+
+    /// `gdb` needs such lines once. The linker drops the sections of a part when the program
+    /// uses nothing of it, so they are where the program starts.
+    #[test]
+    fn lines_for_the_assembler_are_only_in_the_part_with_main() {
+        let names: Vec<String> = (0..80).map(|index| format!("f{index}x")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let main = "define i32 @main() {\n  ret i32 0\n}\n";
+        let line = "module asm \".section .debug_gdb_scripts\"\n";
+        let whole = program_with_lines(0, &names, |index| index + 1) + main + line;
+        let parts = divide_into(&whole, 16).expect("parts");
+        assert!(parts.len() > 2, "{} parts", parts.len());
+        for part in &parts {
+            let wanted = usize::from(part.contains(main));
+            assert_eq!(part.matches(line).count(), wanted, "{part}");
+        }
+        assert_eq!(parts.concat().matches(line).count(), 1);
+    }
+
+    /// An absolute line is in the debug information of a function. So the functions behind a
+    /// new line change, and those before it are in other parts.
+    #[test]
+    fn a_new_line_changes_only_the_parts_behind_it() {
+        let names: Vec<String> = (0..400).map(|index| format!("f{index}x")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let parts = |first: usize, from: usize| {
+            let line = |index: usize| 5 * index + usize::from(index >= from);
+            divide_into(&program_with_lines(first, &names, line), 512).expect("parts")
+        };
+        let before = parts(0, 400);
+        assert!(before.len() > 10, "{} parts", before.len());
+        // Other numbers of the nodes change nothing.
+        assert_eq!(parts(7, 400), before);
+        let changed = |from: usize| {
+            let after = parts(0, from);
+            after.iter().filter(|part| !before.contains(part)).count()
+        };
+        assert_eq!(changed(0), before.len() - 1);
+        assert!(
+            (1..before.len() / 4).contains(&changed(360)),
+            "{}",
+            changed(360)
+        );
     }
 }

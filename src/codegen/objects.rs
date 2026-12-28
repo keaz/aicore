@@ -17,8 +17,8 @@ use std::time::UNIX_EPOCH;
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
-use super::parts::SMALLEST_PROGRAM;
-use super::run_checked_command;
+use super::parts::{self, SMALLEST_PROGRAM};
+use super::{optimized_parts, run_checked_command};
 use crate::build_cache::BuildCache;
 
 /// Variables that change what `clang` does. Most of them also show in its arguments.
@@ -76,8 +76,22 @@ pub(super) struct Source<'a> {
 /// `clang` then writes a file that can be joined with a program. It does this itself, so it
 /// needs no linker that can optimize.
 pub(super) const AS_BITCODE: &str = "-emit-llvm";
+/// The start of an entry of the cache that has the keys of the parts, one in each line.
+const LIST_OF_PARTS: &[u8] = b"aicore parts\n";
 /// Older versions of `clang` ignore the option for a program in LLVM IR.
 pub(super) const FIRST_CLANG_THAT_JOINS: u32 = 18;
+
+/// What one source gives.
+struct Made {
+    files: Vec<PathBuf>,
+    /// The one of the cache.
+    key: Option<String>,
+}
+
+/// The name of the file with the LLVM IR of a part.
+pub(super) fn name_of_part(number: usize) -> String {
+    format!("part-{number:03}.ll")
+}
 
 impl<'a> Objects<'a> {
     /// `folder` is an absolute path.
@@ -107,26 +121,34 @@ impl<'a> Objects<'a> {
         self.from_cache() + self.made.load(Ordering::Relaxed)
     }
 
-    /// The objects of `sources`, in the same order. It starts several calls of `clang` at a
-    /// time.
+    /// The objects of `sources`, in the same order. A large program with optimization has
+    /// several. It starts several calls of `clang` at a time.
     pub(super) fn all(&self, sources: &[Source]) -> anyhow::Result<Vec<PathBuf>> {
+        let made = self.made_from(sources)?;
+        Ok(made.into_iter().flat_map(|made| made.files).collect())
+    }
+
+    fn made_from(&self, sources: &[Source]) -> anyhow::Result<Vec<Made>> {
         let next = AtomicUsize::new(0);
         let work = || {
             let mut made = Vec::new();
-            while let Some(source) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(source) = sources.get(index) else {
+                    return made;
+                };
                 let object = self.object(source);
                 if object.is_err() {
                     next.store(sources.len(), Ordering::Relaxed);
                 }
-                made.push(object);
+                made.push(object.map(|object| (index, object)));
             }
-            made
         };
         let limit = std::env::var(ENV_BUILD_JOBS).ok();
         let limit = limit.and_then(|limit| limit.trim().parse().ok());
         let processors = std::thread::available_parallelism().map_or(1, usize::from);
         let threads = limit.unwrap_or(processors).min(sources.len());
-        let made: anyhow::Result<Vec<PathBuf>> = std::thread::scope(|scope| {
+        let made: anyhow::Result<Vec<(usize, Made)>> = std::thread::scope(|scope| {
             let threads: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
             let mut made = work();
             for thread in threads {
@@ -134,21 +156,23 @@ impl<'a> Objects<'a> {
             }
             made.into_iter().collect()
         });
-        made?;
-        Ok(sources.iter().map(|source| self.path_of(source)).collect())
+        let mut made = made?;
+        made.sort_unstable_by_key(|(index, _)| *index);
+        Ok(made.into_iter().map(|(_, made)| made).collect())
     }
 
     /// Makes all objects again and does not look into the cache, but puts them there.
-    /// Whether one of them is another one now.
-    pub(super) fn make_again(&mut self, sources: &[Source]) -> anyhow::Result<bool> {
-        let read = |path: PathBuf| fs::read(path).ok();
-        let before: Vec<_> = sources
-            .iter()
-            .map(|source| read(self.path_of(source)))
-            .collect();
+    /// Whether one of them is another one than in `files`, which `all` gave.
+    pub(super) fn make_again(
+        &mut self,
+        sources: &[Source],
+        files: &[PathBuf],
+    ) -> anyhow::Result<bool> {
+        let read = |path: &PathBuf| fs::read(path).ok();
+        let before: Vec<_> = files.iter().map(read).collect();
         self.reads_cache = false;
-        let after = self.all(sources)?.into_iter().map(read);
-        Ok(!before.into_iter().eq(after))
+        let after = self.all(sources)?;
+        Ok(!before.into_iter().eq(after.iter().map(read)))
     }
 
     fn path_of(&self, source: &Source) -> PathBuf {
@@ -157,34 +181,73 @@ impl<'a> Objects<'a> {
         self.folder.join(source.file).with_extension(extension)
     }
 
-    fn object(&self, source: &Source) -> anyhow::Result<PathBuf> {
+    fn object(&self, source: &Source) -> anyhow::Result<Made> {
         let object = self.path_of(source);
         let cached = self.cache.and_then(|cache| {
             let key = self.key(source)?;
             Some((cache, key))
         });
+        let key = cached.as_ref().map(|(_, key)| key.clone());
         if let Some((cache, key)) = cached.as_ref().filter(|_| self.reads_cache) {
-            if let Some(content) = cache.get(key) {
-                fs::write(&object, content)
-                    .with_context(|| format!("failed to write {}", object.display()))?;
-                self.from_cache.fetch_add(1, Ordering::Relaxed);
-                return Ok(object);
+            if let Some(files) = self.files_from(cache, key, &object)? {
+                self.from_cache.fetch_add(files.len(), Ordering::Relaxed);
+                let key = Some(key.clone());
+                return Ok(Made { files, key });
             }
         }
-        match &source.joined {
+        let parts = match &source.joined {
             None => {
                 let input = self.folder.join(source.file);
                 self.compile(source, &[], &input, &object)?;
+                None
             }
             Some(runtime) => self.compile_joined(source, runtime, &object)?,
-        }
-        self.made.fetch_add(1, Ordering::Relaxed);
-        if let Some((cache, key)) = &cached {
-            if let Ok(content) = fs::read(&object) {
-                cache.put(key, &content);
+        };
+        let Some(parts) = parts else {
+            self.made.fetch_add(1, Ordering::Relaxed);
+            if let Some((cache, key)) = &cached {
+                if let Ok(content) = fs::read(&object) {
+                    cache.put(key, &content);
+                }
             }
+            let files = vec![object];
+            return Ok(Made { files, key });
+        };
+        let keys: Option<Vec<&str>> = parts.iter().map(|part| part.key.as_deref()).collect();
+        if let (Some((cache, key)), Some(keys)) = (&cached, keys) {
+            cache.put(key, &[LIST_OF_PARTS, keys.join("\n").as_bytes()].concat());
         }
-        Ok(object)
+        let files = parts.into_iter().flat_map(|part| part.files).collect();
+        Ok(Made { files, key })
+    }
+
+    /// The object with this key, or its parts. Nothing when one of them is not there.
+    fn files_from(
+        &self,
+        cache: &BuildCache,
+        key: &str,
+        object: &Path,
+    ) -> anyhow::Result<Option<Vec<PathBuf>>> {
+        let Some(content) = cache.get(key) else {
+            return Ok(None);
+        };
+        let write = |path: PathBuf, content: Vec<u8>| {
+            fs::write(&path, content)
+                .with_context(|| format!("failed to write {}", path.display()))?;
+            Ok(path)
+        };
+        let Some(keys) = content.strip_prefix(LIST_OF_PARTS) else {
+            return write(object.to_path_buf(), content).map(|path| Some(vec![path]));
+        };
+        let keys = String::from_utf8_lossy(keys);
+        let contents: Option<Vec<_>> = keys.lines().map(|key| cache.get(key)).collect();
+        let Some(contents) = contents else {
+            return Ok(None);
+        };
+        let names = (0..).map(|number| self.folder.join(name_of_part(number)));
+        let files = names.zip(contents);
+        let files = files.map(|(path, content)| write(path.with_extension("o"), content));
+        files.collect::<anyhow::Result<Vec<_>>>().map(Some)
     }
 
     fn compile(
@@ -202,15 +265,19 @@ impl<'a> Objects<'a> {
 
     /// The program is optimized by itself first, as before a link with optimization. In one
     /// step LLVM finds less in some loops: a program that changes a list needed 15 % more
-    /// instructions. A large program gets one step, because the first one takes a sixth of
-    /// the time.
+    /// instructions. A large program does not get this step, because it takes a sixth of the
+    /// time.
+    ///
+    /// The machine code of a large program takes three quarters of the time. So `clang`
+    /// makes it from parts of the optimized program, and these are the result.
     fn compile_joined(
         &self,
         source: &Source,
         runtime: &Source,
         object: &Path,
-    ) -> anyhow::Result<()> {
-        let runtime = self.object(runtime)?;
+    ) -> anyhow::Result<Option<Vec<Made>>> {
+        self.object(runtime)?;
+        let runtime = self.path_of(runtime);
         let mut program = self.folder.join(source.file);
         let is_large = |about: fs::Metadata| about.len() >= SMALLEST_PROGRAM as u64;
         if !fs::metadata(&program).is_ok_and(is_large) {
@@ -224,7 +291,61 @@ impl<'a> Objects<'a> {
             "-Xclang".as_ref(),
             runtime.as_os_str(),
         ];
-        self.compile(source, &join, &program, object)
+        let number = self.number_of_parts(source);
+        if number == 1 {
+            self.compile(source, &join, &program, object)?;
+            return Ok(None);
+        }
+
+        let optimized = self.folder.join("optimized.ll");
+        // Without its names `clang` can write a text with two values of one name.
+        let as_text = ["-fno-discard-value-names", "-S", AS_BITCODE].map(OsStr::new);
+        self.compile(
+            source,
+            &[&join[..], &as_text].concat(),
+            &program,
+            &optimized,
+        )?;
+        let only_machine_code = ["-Xclang", "-disable-llvm-passes"];
+        let text = fs::read_to_string(&optimized)
+            .with_context(|| format!("failed to read {}", optimized.display()))?;
+        let Some(parts) = optimized_parts::divide(&text, number) else {
+            self.compile(
+                source,
+                &only_machine_code.map(OsStr::new),
+                &optimized,
+                object,
+            )?;
+            return Ok(None);
+        };
+        drop(text);
+        let names: Vec<String> = (0..parts.len()).map(name_of_part).collect();
+        for (name, part) in names.iter().zip(parts) {
+            let path = self.folder.join(name);
+            fs::write(&path, part)
+                .with_context(|| format!("failed to write {}", path.display()))?;
+        }
+        let mut flags = source.flags.clone();
+        flags.extend(only_machine_code.map(str::to_string));
+        let sources = names.iter().map(|file| Source {
+            file,
+            flags: flags.clone(),
+            action: source.action,
+            joined: None,
+        });
+        self.made_from(&sources.collect::<Vec<_>>()).map(Some)
+    }
+
+    /// Into how many parts a program goes behind the optimizer. The optimizer mixes the debug
+    /// information of functions, so a program with it stays whole.
+    pub(super) fn number_of_parts(&self, source: &Source) -> usize {
+        if source.joined.is_none() {
+            return 1;
+        }
+        match source.flags.iter().any(|flag| flag == "-g") {
+            true => 1,
+            false => parts::number_for_optimized(&self.folder.join(source.file)),
+        }
     }
 
     fn command(&self, source: &Source) -> Command {
@@ -268,6 +389,7 @@ impl<'a> Objects<'a> {
         key.add(text?);
         if let Some(runtime) = runtime {
             key.add(runtime?);
+            key.add(self.number_of_parts(source).to_string());
         }
         Some(key.finish())
     }

@@ -27,11 +27,17 @@ A debug program with 1 MB (1,048,576 bytes) of LLVM IR or more is divided into p
 - A function that another part calls has hidden visibility. The linker makes it local, so the program shows no more names than a program in one part.
 - Texts, and functions with `alwaysinline`, are in each part that uses them.
 
-A text with something that `parts.rs` does not know, such as metadata, stays in one part. The program is right then, and its build is slower. These programs always have one part: `--release` and `-O1` to `-O3`, `--debug-info`, objects, libraries and WebAssembly.
+**With `--debug-info`** each part also has the debug information of its functions (`src/codegen/debug_nodes.rs`), with numbers of its own. It has the lines of the source, so a new line changes each function behind it in the file. For this reason, about eight functions that follow each other go to a part together, and a new line changes few parts. A debugger and a stack trace show the same lines, variables and calls as for a program in one part, except for the names with a checksum. The script with which `gdb` shows values is in the part with `main`, because the linker drops the sections of a part that the program does not use.
+
+**With `--release`, `-O2` and `-O3`** a division before the optimizer would make the program slower, because LLVM cannot put a function of another part into its caller. So LLVM first optimizes [the whole program with the C runtime](#optimization-across-the-c-runtime). Then `src/codegen/optimized_parts.rs` divides the result, and `clang` makes the machine code of each part. This is three quarters of the work for a large program. The 17 programs of `make program-speed` need the same number of instructions in parts as in one piece (0.01 % more on average).
+
+A text with something that these files do not know stays in one part. The program is right then, and its build is slower. The event `codegen.objects` of the [telemetry](security-ops/telemetry.md) shows this: `parts` is 1 and `parts_wanted` is more. These programs always have one part: `-O1`, `--release` together with `--debug-info`, builds without [optimization across the C runtime](#optimization-across-the-c-runtime) such as those with an older `clang`, objects, libraries and WebAssembly.
 
 The same limit decides the [level of a debug build](#optimization-levels-perf-t1): `parts::is_large` is the only place that knows it.
 
-`AIC_BUILD_PARTS=<number>` gives every debug program this number of parts, and with more than one the program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones.
+`AIC_BUILD_PARTS=<number>` gives every program this number of parts, and with more than one a debug program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones, in debug and in release builds.
+
+`python3 scripts/ci/edit-builds.py` measures builds after an edit, for a small and a large program and for each profile. It shows the time of each step, how many objects are new, the memory of the largest process and the size of the cache.
 
 ## Toolchain Strategy (E5-T1)
 
@@ -270,7 +276,7 @@ Without one of them it is a debug build, and `aic` chooses the level:
 |---|---|---|
 | a program with less than 1 MB of LLVM IR, usually 600 to 2,000 lines | `-O1`, and each function stays a function of its own | In the middle of the 17 programs of `make program-speed`, it is five times as fast as with `-O0`. `clang` needs less than 0.1 s more, and up to 0.3 s near the limit. |
 | a larger program | `-O0`, [in parts](#large-programs-in-parts) | `clang` needs several times as long with `-O1`: 140 s instead of 25 s for 44,000 lines. |
-| a program with `--debug-info` | `-O0` | A debugger shows all variables. |
+| a program with `--debug-info` | `-O0`, a large one [in parts](#large-programs-in-parts) | A debugger shows all variables. |
 | a program with `--check-leaks`, `--asan`, `--tsan`, `--count-memory` or `AIC_CHECK_PROOFS=1` | `-O0` | An optimizer can remove the access or the check that such a build is about. |
 
 - **A program that grows over the limit** gets `-O0` from then on. It does the same, but it can need several times as long, and its builds need less time. `-O1` or `-O0` on the command line gives each program this level.
@@ -285,7 +291,7 @@ With `--release`, `-O2` or `-O3`, LLVM sees the program and the C runtime togeth
 
 1. `clang` compiles the C runtime to bitcode instead of an object. The build cache has it after the first build.
 2. `clang` optimizes the program by itself. A program with 1 MB of LLVM IR or more goes to the next step at once, because this one takes a sixth of the time there.
-3. `clang` adds the functions of the runtime that the program needs (`-mlink-builtin-bitcode`), optimizes again, and writes one object. The linker does nothing special, so this works with each linker.
+3. `clang` adds the functions of the runtime that the program needs (`-mlink-builtin-bitcode`), optimizes again, and writes one object. For a large program it writes [several](#large-programs-in-parts). The linker does nothing special, so this works with each linker.
 
 A build after a change starts `clang` once more for this, which takes 0.1 to 0.3 s for a small program and nothing for a large one. A build without a change takes the object from [the build cache](cli-contract.md#the-build-cache).
 

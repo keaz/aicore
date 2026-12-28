@@ -46,6 +46,10 @@ struct Program {
 }
 
 fn build(options: &[&str]) -> Program {
+    build_with(options, &[])
+}
+
+fn build_with(options: &[&str], environment: &[(&str, &str)]) -> Program {
     let dir = tempdir().expect("tempdir");
     let source = dir.path().join("src/shop");
     fs::create_dir_all(&source).expect("make folders");
@@ -57,6 +61,7 @@ fn build(options: &[&str]) -> Program {
     let output = Command::new(support::aic())
         .args(["build", "src/shop/main.aic", "-o", "program"])
         .args(options)
+        .envs(environment.iter().copied())
         .current_dir(dir.path())
         .output()
         .expect("run aic");
@@ -94,7 +99,17 @@ const PLACES: [&str; 3] = [
 
 #[test]
 fn a_panic_in_the_third_function_shows_three_lines() {
-    let program = build(&["--debug-info"]);
+    a_trace_has_three_lines(&build(&["--debug-info"]));
+}
+
+/// The three functions are in three objects, and each one has lines of its own.
+#[test]
+fn a_program_in_parts_shows_the_same_lines() {
+    let in_parts = [("AIC_BUILD_PARTS", "32")];
+    a_trace_has_three_lines(&build_with(&["--debug-info"], &in_parts));
+}
+
+fn a_trace_has_three_lines(program: &Program) {
     let trace = trace(&program.path);
     assert_eq!(places(&trace), PLACES, "{trace}");
     for name in ["pick", "twice", "aic_main"] {

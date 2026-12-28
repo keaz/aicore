@@ -202,6 +202,18 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
         "{found:?}"
     );
 
+    // A large program is built in parts, and each part has its own debug information.
+    let args = ["build", root.to_str().expect("path"), "--debug-info", "-o"];
+    let in_parts = root.join("in_parts").to_str().expect("path").to_string();
+    let output = Command::new(support::aic())
+        .args(args)
+        .arg(&in_parts)
+        .env("AIC_BUILD_PARTS", "16")
+        .output()
+        .expect("run aic");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(rows(&in_parts), found);
+
     // Optimized code keeps the information.
     let optimized = rows(&build("optimized", &["--release"]));
     assert!(optimized.iter().any(|(name, _)| name == "main.aic"));

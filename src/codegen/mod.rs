@@ -39,7 +39,7 @@ pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, Fit, OverflowOperand};
 pub(crate) use self::generator_box::{BOX_OWN, PANIC_IF_EMPTY, PANIC_OF_EMPTY_PLACE};
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
-use self::objects::{Objects, Source, AS_BITCODE, FIRST_CLANG_THAT_JOINS};
+use self::objects::{name_of_part, Objects, Source, AS_BITCODE, FIRST_CLANG_THAT_JOINS};
 use self::panic_place::{modules_of_contracts, Callers, PanicPlace, SourceFiles};
 use self::type_names::TypeText;
 
@@ -47,6 +47,7 @@ mod async_keep;
 mod c_callers;
 mod checked_proofs;
 mod debug_info;
+mod debug_nodes;
 mod debug_printers;
 mod debug_types;
 mod edited_source;
@@ -93,6 +94,7 @@ mod generator_text;
 mod generator_traits;
 mod memory_counts;
 mod objects;
+mod optimized_parts;
 mod owner_marks;
 mod panic_place;
 mod parts;
@@ -2703,11 +2705,12 @@ fn emit_llvm_with(
         );
         return Err(gen.diagnostics);
     }
-    telemetry::emit_phase("codegen", "llvm_emit", "ok", started.elapsed(), attrs);
     let instances = std::mem::take(&mut gen.instances);
     let closures = std::mem::take(&mut gen.closures);
+    let llvm_ir = gen.finish();
+    telemetry::emit_phase("codegen", "llvm_emit", "ok", started.elapsed(), attrs);
     Ok(CodegenOutput {
-        llvm_ir: gen.finish(),
+        llvm_ir,
         instances,
         closures,
     })
@@ -2757,6 +2760,27 @@ pub fn compile_with_clang_artifact_with_options(
         options,
         RuntimeInstrumentationOptions::from_env(),
     )
+}
+
+/// The time of each step behind the code generator, as telemetry.
+struct Steps(Instant);
+
+impl Steps {
+    fn after(first: &str, started: Instant) -> Self {
+        let mut steps = Self(started);
+        steps.done(first);
+        steps
+    }
+
+    /// `step` started when the last one was done.
+    fn done(&mut self, step: &str) {
+        self.done_with(step, BTreeMap::new());
+    }
+
+    fn done_with(&mut self, step: &str, attrs: BTreeMap<String, serde_json::Value>) {
+        telemetry::emit_phase("codegen", step, "ok", self.0.elapsed(), attrs);
+        self.0 = Instant::now();
+    }
 }
 
 pub fn compile_with_clang_artifact_with_options_and_runtime(
@@ -2880,18 +2904,16 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         None => RuntimeTlsCompileFlags::without_openssl(),
     };
     // `can_unwind` is false for the systems that have no hidden symbols. A part loses what
-    // an optimizer finds between functions, and has no debug information of its own.
-    let can_be_divided = artifact == ArtifactKind::Exe
-        && can_unwind
-        && options.opt_level == OptimizationLevel::O0
-        && !options.debug_info;
+    // an optimizer finds between functions.
+    let can_be_divided =
+        artifact == ArtifactKind::Exe && can_unwind && options.opt_level == OptimizationLevel::O0;
     let parts = match can_be_divided {
         true => parts::divide(&llvm_to_compile),
         false => None,
     };
     let modules: Vec<(String, &str)> = match &parts {
         Some(parts) => {
-            let name = |(number, text): (usize, _)| (format!("part-{number:03}.ll"), text);
+            let name = |(number, text): (usize, _)| (name_of_part(number), text);
             let texts = parts.iter().map(String::as_str);
             texts.enumerate().map(name).collect()
         }
@@ -2959,9 +2981,20 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             false => sources.push(runtime),
         }
     }
+    let mut steps = Steps::after("prepare", started);
     let cache = BuildCache::of_user();
     let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
     let files = objects.all(&sources)?;
+    // A program that could not be divided works, but its builds are slow.
+    let wanted = match can_be_divided {
+        true => parts::number_for(&llvm_to_compile),
+        false => objects.number_of_parts(&sources[0]),
+    };
+    // The other sources have one object each.
+    let parts_of_program = files.len() + modules.len() - sources.len();
+    let attrs = [("parts", parts_of_program), ("parts_wanted", wanted)];
+    let attrs = attrs.map(|(name, number)| (name.to_string(), json!(number)));
+    steps.done_with("objects", BTreeMap::from(attrs));
 
     match artifact {
         ArtifactKind::Exe => {
@@ -3012,16 +3045,19 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                     return Err(error);
                 }
                 eprintln!("aic: the link failed, so the build cache is not used and all objects are made again");
-                if !objects.make_again(&sources)? {
+                if !objects.make_again(&sources, &files)? {
                     return Err(error);
                 }
                 link()?;
             }
+            steps.done("link");
             if !wasm_target && target_is_macos(target_triple) {
                 if options.debug_info {
                     collect_debug_info(&clang_bin, output_path)?;
+                    steps.done("debug_symbols");
                 }
                 normalize_macos_uuid_and_codesign(output_path, options.debug_info)?;
+                steps.done("sign");
             }
         }
         ArtifactKind::Obj => {
