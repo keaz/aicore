@@ -398,6 +398,32 @@ fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
 }
 
 #[test]
+fn bytes_order_and_string_search_use_no_scratch_blocks() {
+    let body = format!(
+        r#"import std.bytes;
+        fn main() -> Int {{
+            let text = "{}";
+            let needle = "{}ba";
+            let order = bytes.compare_bytes(bytes.from_string(text), bytes.from_string(needle));
+            if order == -1 && string.index_of(text, needle) == None()
+                && string.last_index_of(text, needle) == None() {{
+                0
+            }} else {{
+                1
+            }}
+        }}"#,
+        "a".repeat(2048),
+        "a".repeat(126)
+    );
+    let run = count_with(&body, &["--release", "--count-every-copy"], &[]);
+    assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+    assert_eq!(run.blocks(), 0);
+    assert_eq!(run.number("copy.bytes"), 0);
+    // Access to a literal need not retain its storage once for each byte.
+    assert!(run.number("static_data.retain") <= 16);
+}
+
+#[test]
 fn texts_and_growing_vectors_count_their_bytes() {
     // The two literals are static data. A text with one owner would grow in place, so `+`
     // asks for that.

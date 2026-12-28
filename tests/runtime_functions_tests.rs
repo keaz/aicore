@@ -63,6 +63,15 @@ fn faster_functions_give_the_old_results() {
     );
 }
 
+#[test]
+fn string_search_limits_the_work_on_repeated_prefixes() {
+    assert_prints(
+        "search_work",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        &[(&[], "bounded\n")],
+    );
+}
+
 /// Threads that make, give away and end blocks (#618). A build with a sanitizer uses the
 /// allocator of the system otherwise, so the option asks for the one of the runtime.
 #[test]

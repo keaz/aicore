@@ -17768,6 +17768,86 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 }
 
 #[test]
+fn bytes_order_and_string_search_preserve_binary_values_and_offsets() {
+    let src = r#"
+import std.bytes;
+import std.io;
+import std.result;
+import std.string;
+import std.testing;
+import std.vec;
+
+fn reference(a: Bytes, b: Bytes) -> Int {
+    let n = bytes.byte_len(a);
+    let m = bytes.byte_len(b);
+    let mut i = 0;
+    while i < n && i < m {
+        let x = bytes.byte_at(a, i).unwrap_or(0);
+        let y = bytes.byte_at(b, i).unwrap_or(0);
+        if x != y {
+            return if x < y { -1 } else { 1 };
+        };
+        i = i + 1;
+    };
+    if n == m { 0 } else if n < m { -1 } else { 1 }
+}
+
+fn check_order(a: Bytes, b: Bytes) -> () effects { panic } {
+    let expected = reference(a, b);
+    assert_eq(bytes.compare_bytes(a, b), expected);
+    assert_eq(bytes.compare_bytes(b, a), -expected);
+    assert_eq(bytes.compare_bytes(a, a), 0);
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let binary = bytes.from_byte_values([0u8, 255u8]).unwrap_or(bytes.empty());
+    check_order(bytes.empty(), binary);
+    check_order(bytes.from_string("\0"), binary);
+    assert_eq(bytes.compare_bytes(binary, bytes.from_string("\0a")), 1);
+    let mut state = 1843;
+    for round in 0..256 {
+        let mut values: Vec[UInt8] = [];
+        for i in 0..round {
+            state = state * 48271 % 2147483647;
+            values = values.push(state.wrapping_to_u8());
+        };
+        let left = bytes.from_byte_values(values).unwrap_or(bytes.empty());
+        let right = bytes.from_byte_values(values.push(0u8)).unwrap_or(bytes.empty());
+        check_order(left, right);
+        let other = bytes.from_byte_values(values.push(255u8)).unwrap_or(bytes.empty());
+        check_order(right, other);
+        let high = state.wrapping_to_u8();
+        let low = (state / 256).wrapping_to_u8();
+        let a = bytes.from_byte_values(values.push(high).push(1u8)).unwrap_or(bytes.empty());
+        let b = bytes.from_byte_values(values.push(low).push(2u8)).unwrap_or(bytes.empty());
+        check_order(a, b);
+        check_order(binary, left);
+    };
+
+    let run = string.repeat("a", 1024);
+    let text = "é\0" + run + "ba" + run + "ba" + run + "😀";
+    let needle = string.repeat("a", 64) + "ba";
+    assert(string.index_of(text, needle) == Some(963));
+    assert(string.last_index_of(text, needle) == Some(1989));
+    assert(string.index_of(text, "\0") == Some(2));
+    assert(string.last_index_of(text, "😀") == Some(3079));
+    assert(string.index_of(text, "") == Some(0));
+    assert(string.last_index_of(text, "") == Some(3083));
+    assert(!string.contains(run, needle));
+    let repeated = string.repeat("ab", 1024);
+    let overlap = string.repeat("ab", 32);
+    assert(string.index_of(repeated, overlap) == Some(0));
+    assert(string.last_index_of(repeated, overlap) == Some(1984));
+    println_str("same");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(stdout, "same\n");
+}
+
+#[test]
 fn exec_bytes_and_buffer_random_access_helpers() {
     let src = r#"
 import std.io;

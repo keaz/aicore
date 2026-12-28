@@ -89,6 +89,7 @@ int main(void) {
     test_texts();
     test_numbers();
     test_json_texts();
+    test_long_searches();
     printf("the same\n");
     return 0;
 }
