@@ -260,6 +260,14 @@ pub fn lex_with_comments(source: &str, file: &str) -> (Vec<Token>, Vec<Comment>,
     (lexer.tokens, lexer.comments, lexer.diagnostics)
 }
 
+/// Stop at the first item. The lexer still handles comments, keywords and
+/// malformed tokens exactly as for the full parser.
+pub(crate) fn declarations(source: &str) -> Vec<Token> {
+    let mut lexer = Lexer::new(source, "");
+    lexer.scan::<true>();
+    lexer.tokens
+}
+
 struct Lexer<'a> {
     source: &'a str,
     file: &'a str,
@@ -285,7 +293,13 @@ impl<'a> Lexer<'a> {
     }
 
     fn run(&mut self) {
+        self.scan::<false>();
+    }
+
+    fn scan<const DECLARATIONS: bool>(&mut self) {
+        let mut at_start = true;
         while let Some(c) = self.peek() {
+            let before = self.tokens.len();
             match c {
                 ' ' | '\n' | '\r' | '\t' => {
                     self.bump();
@@ -536,6 +550,24 @@ impl<'a> Lexer<'a> {
                         Span::new(start, self.offset),
                     );
                 }
+            }
+            if DECLARATIONS && self.tokens.len() > before {
+                let kind = &self.tokens[before].kind;
+                if (at_start && !matches!(kind, TokenKind::KwModule | TokenKind::KwImport))
+                    || matches!(
+                        kind,
+                        TokenKind::KwFn
+                            | TokenKind::KwPub
+                            | TokenKind::KwStruct
+                            | TokenKind::KwEnum
+                            | TokenKind::KwTrait
+                            | TokenKind::KwImpl
+                            | TokenKind::KwConst
+                    )
+                {
+                    break;
+                }
+                at_start = matches!(kind, TokenKind::Semi);
             }
         }
         self.tokens.push(Token {

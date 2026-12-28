@@ -17,8 +17,7 @@ use crate::codegen::{
 use crate::cost::Settings;
 use crate::diagnostics::{dedup_diagnostics, Diagnostic, DiagnosticError};
 use crate::driver::{
-    has_errors, run_frontend_with_options, run_frontend_without_tests, sort_diagnostics,
-    FrontendOptions, FrontendOutput,
+    has_errors, run_frontend_without_tests, sort_diagnostics, FrontendOptions, FrontendOutput,
 };
 use crate::machine_paths;
 use crate::package_check::check_package;
@@ -339,8 +338,10 @@ impl DaemonState {
 
         let mut diagnostics = Vec::new();
         let mut cache_hit = true;
+        let mut request = crate::package_loader::LoadRequest::for_input(&input, &ON_DISK);
         let mut check = |file: &Path| {
-            let (front, is_hit) = self.frontend_output(file, offline, &fingerprint, false)?;
+            let (front, is_hit) =
+                self.frontend_output(file, offline, &fingerprint, Some(&mut request))?;
             diagnostics.extend(front.diagnostics.iter().cloned());
             diagnostics.extend(unused_variables(&front));
             cache_hit &= is_hit;
@@ -434,7 +435,7 @@ impl DaemonState {
         self.stats.build_cache_misses += 1;
 
         let (front, frontend_cache_hit) =
-            self.frontend_output(&input, offline, &output_fingerprint, true)?;
+            self.frontend_output(&input, offline, &output_fingerprint, None)?;
         let input_path = normalize_path(&canonical_or_self(input.clone()));
         let failed = |diagnostics: &[Diagnostic]| {
             json!({
@@ -610,8 +611,9 @@ impl DaemonState {
         input: &Path,
         offline: bool,
         fingerprint: &str,
-        is_build: bool,
+        request: Option<&mut crate::package_loader::LoadRequest<'_>>,
     ) -> anyhow::Result<(Arc<FrontendOutput>, bool)> {
+        let is_build = request.is_none();
         // The protocol has the error `file_not_found` for this, and no diagnostic.
         fs::metadata(input)
             .with_context(|| format!("failed to read input '{}'", input.display()))?;
@@ -630,11 +632,11 @@ impl DaemonState {
         }
 
         self.stats.frontend_cache_misses += 1;
-        let run = match is_build {
-            true => run_frontend_without_tests,
-            false => run_frontend_with_options,
+        let options = FrontendOptions { offline };
+        let mut output = match request {
+            None => run_frontend_without_tests(input, options)?,
+            Some(request) => request.frontend(input, options)?,
         };
-        let mut output = run(input, FrontendOptions { offline })?;
         if !is_build {
             output.check_panic_setting(&ON_DISK);
         }

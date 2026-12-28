@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use crate::ast;
 use crate::contracts::trial::Trial;
 use crate::diagnostics::Diagnostic;
-use crate::driver::{run_frontend_with_sources, FrontendOptions};
+use crate::driver::FrontendOptions;
 use crate::full_check::{complete_check, Steps};
 use crate::machine_paths;
 use crate::package_check::{check_package, packages_of};
+use crate::package_loader::LoadRequest;
 use crate::package_loader::{source_text, Sources};
 use crate::package_workflow::{collect_project_sources, read_manifest};
 use crate::project_root::find_manifest_root;
@@ -854,7 +855,11 @@ impl PatchedProject {
             let mut errors = check.errors.clone();
             let is_part = Some(&check.program) == main.as_ref();
             if !errors.is_empty() && !is_part && !changed_files.contains(&check.program) {
-                let old = check_program(Path::new(&check.program), before, Some(&mut Vec::new()));
+                let old = check_program(
+                    Path::new(&check.program),
+                    &mut LoadRequest::single(before),
+                    Some(&mut Vec::new()),
+                );
                 for old in old.errors {
                     let same = errors.iter().position(|error| error.key == old.key);
                     same.map(|index| errors.remove(index));
@@ -943,6 +948,7 @@ impl PatchedProject {
         let mut trials = Vec::new();
         let mut files = BTreeSet::new();
         let mut covered = BTreeSet::new();
+        let mut request = LoadRequest::new(sources);
         let mut visit = |input: &Path, is_full: bool| {
             if found.is_some() || covered.contains(&display_path(input)) {
                 return Ok(BTreeMap::new());
@@ -950,7 +956,7 @@ impl PatchedProject {
             let text = sources.get(input).filter(|text| is_spec_file(text));
             let check = match text {
                 Some(text) => check_spec_file(&self.root, input, text, sources),
-                None => check_program(input, sources, is_full.then_some(&mut trials)),
+                None => check_program(input, &mut request, is_full.then_some(&mut trials)),
             };
             let errors = wanted(&check);
             files.extend(check.files);
@@ -1231,9 +1237,14 @@ fn names_with_a_new_form(operation: &PatchOperation, file: &SourceFile) -> BTree
 /// Checks the program of `input` as `aic check` does. `trials` has the functions that ran for
 /// another program with the same texts, and gets those of this one. Without it, only the
 /// frontend checks the program.
-fn check_program(input: &Path, sources: &Sources, trials: Option<&mut Vec<Trial>>) -> Check {
-    let run = |trials: Option<&Vec<Trial>>| {
-        let mut front = run_frontend_with_sources(input, FrontendOptions::default(), sources)?;
+fn check_program(
+    input: &Path,
+    request: &mut LoadRequest<'_>,
+    trials: Option<&mut Vec<Trial>>,
+) -> Check {
+    let mut run = |trials: Option<&Vec<Trial>>| {
+        let sources = request.sources;
+        let mut front = request.frontend(input, FrontendOptions::default())?;
         let Some(trials) = trials else {
             return Ok((front, None));
         };

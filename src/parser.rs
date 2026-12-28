@@ -388,6 +388,17 @@ fn split_nested_tuple_index(literal: &crate::lexer::FloatLiteralToken) -> Option
     Some((normalize(first)?, normalize(second)?))
 }
 
+/// Read the header for package discovery. Use the ordinary recovery rules
+/// on the header tokens when, for example, a semicolon is missing.
+pub(crate) fn declarations(source: &str) -> Option<(Option<ModuleDecl>, Vec<ImportDecl>)> {
+    let mut parser = Parser::new("", crate::lexer::declarations(source));
+    parser.source = source;
+    parser.declarations().or_else(|| {
+        let (_, program) = foreign_forms::parse(source, "", parser.tokens, None, &mut Vec::new());
+        program.map(|program| (program.module, program.imports))
+    })
+}
+
 pub fn parse(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
     let _parse = crate::telemetry::work::phase("parse");
     crate::telemetry::work::count("files_parsed", 1);
@@ -666,8 +677,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_items(&mut self) -> Option<Program> {
-        let start = self.current_span().start;
+    fn declarations(&mut self) -> Option<(Option<ModuleDecl>, Vec<ImportDecl>)> {
         let module = if self.at_kind(|k| matches!(k, TokenKind::KwModule)) {
             self.bump();
             let (path, span) = self.parse_path()?;
@@ -698,6 +708,12 @@ impl<'a> Parser<'a> {
             });
         }
 
+        Some((module, imports))
+    }
+
+    fn parse_items(&mut self) -> Option<Program> {
+        let start = self.current_span().start;
+        let (module, imports) = self.declarations()?;
         let mut items = Vec::new();
         while !self.at_kind(|k| matches!(k, TokenKind::Eof)) {
             let item_start = self.index;

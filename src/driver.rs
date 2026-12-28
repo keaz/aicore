@@ -25,7 +25,7 @@ use crate::ir_builder;
 use crate::machine_paths;
 use crate::ownership;
 use crate::package_loader;
-use crate::package_loader::{LoadOptions, Sources, ON_DISK};
+use crate::package_loader::{LoadOptions, LoadRequest, Sources, ON_DISK};
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
@@ -432,14 +432,7 @@ pub fn run_frontend_for_diagnostics(
     path: &Path,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    run_frontend_and_keep_costs(
-        path,
-        options,
-        &ON_DISK,
-        Tests::Checked,
-        Recovery::Diagnostics,
-        |_| (),
-    )
+    LoadRequest::single(&ON_DISK).frontend_for_diagnostics(path, options)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -455,18 +448,48 @@ pub fn run_frontend_for_costs(
     path: &Path,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    let mut costs = None;
-    let keep = |found| costs = Some(found);
-    let mut front = run_frontend_and_keep_costs(
-        path,
-        options,
-        &ON_DISK,
-        Tests::Checked,
-        Recovery::Full,
-        keep,
-    )?;
-    front.known_costs = costs;
-    Ok(front)
+    LoadRequest::single(&ON_DISK).frontend_for_costs(path, options)
+}
+
+impl LoadRequest<'_> {
+    /// Check one entry against the package request's immutable sources.
+    pub fn frontend(
+        &mut self,
+        path: &Path,
+        options: FrontendOptions,
+    ) -> anyhow::Result<FrontendOutput> {
+        run_frontend_and_keep_costs(path, options, self, Tests::Checked, Recovery::Full, |_| ())
+    }
+
+    /// Plain CLI diagnostics may discard type checking after a syntax error.
+    pub fn frontend_for_diagnostics(
+        &mut self,
+        path: &Path,
+        options: FrontendOptions,
+    ) -> anyhow::Result<FrontendOutput> {
+        run_frontend_and_keep_costs(
+            path,
+            options,
+            self,
+            Tests::Checked,
+            Recovery::Diagnostics,
+            |_| (),
+        )
+    }
+
+    /// Check an entry and retain only this entry's costs in its output.
+    pub fn frontend_for_costs(
+        &mut self,
+        path: &Path,
+        options: FrontendOptions,
+    ) -> anyhow::Result<FrontendOutput> {
+        let mut costs = None;
+        let keep = |found| costs = Some(found);
+        let mut front =
+            run_frontend_and_keep_costs(path, options, self, Tests::Checked, Recovery::Full, keep)?;
+        front.known_costs = costs;
+        Ok(front)
+    }
 }
 
 /// Like [`run_frontend_with_options`], with the text of `sources` for the files
@@ -518,19 +541,27 @@ fn run_frontend_with_tests(
     sources: &Sources,
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
-    run_frontend_and_keep_costs(path, options, sources, tests, Recovery::Full, |_| ())
+    run_frontend_and_keep_costs(
+        path,
+        options,
+        &mut LoadRequest::single(sources),
+        tests,
+        Recovery::Full,
+        |_| (),
+    )
 }
 
 /// `keep` gets the costs of the program when a promise needs them.
 fn run_frontend_and_keep_costs(
     path: &Path,
     options: FrontendOptions,
-    sources: &Sources,
+    request: &mut LoadRequest<'_>,
     tests: Tests,
     recovery: Recovery,
     keep: impl FnOnce(cost::KnownCosts),
 ) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend_passes(path, options, sources, tests, recovery)?;
+    let sources = request.sources;
+    let mut front = run_frontend_passes(path, options, request, tests, recovery)?;
     if !has_errors(&front.diagnostics) {
         let started = Instant::now();
         let _unstable = telemetry::work::phase("unstable");
@@ -561,10 +592,11 @@ fn run_frontend_and_keep_costs(
 fn run_frontend_passes(
     path: &Path,
     options: FrontendOptions,
-    sources: &Sources,
+    request: &mut LoadRequest<'_>,
     tests: Tests,
     recovery: Recovery,
 ) -> anyhow::Result<FrontendOutput> {
+    let sources = request.sources;
     let entry = match package_loader::resolve_entry_path(path) {
         // The load below reports the error of the manifest.
         Err(err) if err.is::<DiagnosticError>() => path.join("aic.toml"),
@@ -574,12 +606,11 @@ fn run_frontend_passes(
     let mut timings = FrontendTimings::default();
     let load_phase = telemetry::work::phase("load");
     let load_started = Instant::now();
-    let mut load = package_loader::load_entry_with_sources(
+    let mut load = request.load_entry(
         path,
         LoadOptions {
             offline: options.offline,
         },
-        sources,
     )?;
     timings.load_ms = elapsed_ms(load_started);
     drop(load_phase);

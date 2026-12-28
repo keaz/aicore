@@ -40,9 +40,9 @@ use aicore::diagnostic_explain::{explain, explain_text};
 use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
-    diagnostics_pretty, has_errors, run_frontend_for_costs, run_frontend_for_diagnostics,
-    run_frontend_with_options, run_frontend_without_tests, run_on_compiler_stack,
-    sort_and_cap_diagnostics, sort_diagnostics, CappedDiagnostics, FrontendOptions, FrontendOutput,
+    diagnostics_pretty, has_errors, run_frontend_with_options, run_frontend_without_tests,
+    run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, CappedDiagnostics,
+    FrontendOptions, FrontendOutput,
 };
 use aicore::format_files::{format_path, not_verified_message, Outcome};
 use aicore::formatter::format_program;
@@ -5756,11 +5756,12 @@ fn collect_check_data_unpositioned(
     };
     let mut all = CheckData::default();
     let mut reported = checks::Reported::default();
+    let mut request = aicore::package_loader::LoadRequest::for_input(input, &ON_DISK);
     let mut check = |file: &Path| {
         let front = match options.report_ownership {
-            Some(_) => run_frontend_for_costs(file, frontend)?,
-            None if options.show_holes => run_frontend_with_options(file, frontend)?,
-            None => run_frontend_for_diagnostics(file, frontend)?,
+            Some(_) => request.frontend_for_costs(file, frontend)?,
+            None if options.show_holes => request.frontend(file, frontend)?,
+            None => request.frontend_for_diagnostics(file, frontend)?,
         };
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();

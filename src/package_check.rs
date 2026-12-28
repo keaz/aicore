@@ -86,10 +86,10 @@ fn imported_last(files: Vec<PathBuf>, sources: &Sources) -> Vec<PathBuf> {
     let mut imported = BTreeSet::new();
     let modules = files.into_iter().map(|file| {
         let source = source_text(sources, &canonical_machine_path(&file)).unwrap_or_default();
-        let program = parser::parse(&source, "").0;
-        let module = program.and_then(|program| {
-            imported.extend(program.imports.into_iter().map(|import| import.path));
-            program.module
+        let header = parser::declarations(&source);
+        let module = header.and_then(|(module, imports)| {
+            imported.extend(imports.into_iter().map(|import| import.path));
+            module
         });
         (file, module)
     });
