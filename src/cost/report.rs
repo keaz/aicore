@@ -32,6 +32,7 @@ use crate::package_loader::Sources;
 use crate::span::Span;
 use crate::suggest::closest_name;
 use crate::symbol_query::QueryError;
+use crate::telemetry;
 
 pub use json::{one_line_from, to_json};
 pub(crate) use names::{name_below, Files};
@@ -407,15 +408,28 @@ pub fn program_costs(
         Some(summaries) => summaries,
         None => analyze_with_sources(front, &settings, sources)?,
     };
+    Ok(telemetry::timed("cost", "report", || {
+        costs_of_functions(front, request, &summaries, shares, &modes)
+    }))
+}
+
+fn costs_of_functions(
+    front: &FrontendOutput,
+    request: &Request,
+    summaries: &Summaries,
+    shares: Vec<ShareEntry>,
+    modes: &BTreeMap<ir::SymbolId, Vec<ParameterMode>>,
+) -> ProgramCosts {
+    let sources = request.sources;
     let files = Files::new(front, request.root);
-    let functions = Functions::new(front, &summaries, sources);
+    let functions = Functions::new(front, summaries, sources);
     let is_full = request.form() == Form::Full;
     let places = match is_full {
         true => Places::read(front, sources),
         false => Places::default(),
     };
     let builder = Builder {
-        summaries: &summaries,
+        summaries,
         functions: &functions,
         files: &files,
         sites: Sites::new(summaries.trace(), &functions, &places),
@@ -451,13 +465,13 @@ pub fn program_costs(
         }
     }
     costs.sort_by(|left, right| left.key.cmp(&right.key));
-    Ok(ProgramCosts {
+    ProgramCosts {
         package: files.package(&front.file),
         input: files.name(&front.file),
         digest: files.digest(front, sources),
         functions: costs,
         names: names_of(&functions),
-    })
+    }
 }
 
 fn names_of(functions: &Functions) -> BTreeSet<String> {

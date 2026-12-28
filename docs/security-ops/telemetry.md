@@ -46,6 +46,7 @@ Examples:
 
 - phase event: `frontend.resolve`, `codegen.llvm_emit`, `run.execute`
 - steps of `clang` and the linker in a build: `codegen.prepare` (writes the input files), `codegen.objects`, `codegen.link`, and on macOS `codegen.debug_symbols` and `codegen.sign`. In `codegen.objects`, `parts` is the number of [parts of the program](../llvm-backend.md#large-programs-in-parts) and `parts_wanted` the number for its size. When only `parts` is 1, the program could not be divided
+- parts of the analysis for [ownership reports](../agent-tooling/ownership-report.md) and promises such as `#[no_alloc]`: `lowering.contracts`, `lowering.call_plan`, `codegen.llvm_emit`, `cost.read_code`, `cost.summaries`, `ownership.analyze_data`, `cost.report` and `cost.json`. The number of events of one phase says how often a command did this work. `lowering.proved_steps`, which finds the overflow checks without a use, belongs to a build
 - metric event: `diagnostic_count`, `llvm_emit_diagnostic_count`, `exit_code`
 
 ## Correlation behavior

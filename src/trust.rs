@@ -673,7 +673,7 @@ fn intrinsics(
             plain.iter().map(|func| func.symbol).collect(),
         ),
     };
-    let lowered = front.lowered_with_code(artifact, link, with_code);
+    let lowered = front.lowered_for_analysis(artifact, link, with_code);
     let code = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
