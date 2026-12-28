@@ -214,6 +214,7 @@
         "src/package_git.rs",
         "src/package_git/**/*.rs",
         "src/package_loader.rs",
+        "src/package_loader/**/*.rs",
         "src/package_registry.rs",
         "src/package_workflow.rs",
         "src/package_workflow/**/*.rs",
