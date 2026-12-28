@@ -40,9 +40,9 @@ use aicore::diagnostic_explain::{explain, explain_text};
 use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
-    diagnostics_pretty, has_errors, run_frontend_for_costs, run_frontend_with_options,
-    run_frontend_without_tests, run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics,
-    CappedDiagnostics, FrontendOptions, FrontendOutput,
+    diagnostics_pretty, has_errors, run_frontend_for_costs, run_frontend_for_diagnostics,
+    run_frontend_with_options, run_frontend_without_tests, run_on_compiler_stack,
+    sort_and_cap_diagnostics, sort_diagnostics, CappedDiagnostics, FrontendOptions, FrontendOutput,
 };
 use aicore::format_files::{format_path, not_verified_message, Outcome};
 use aicore::formatter::format_program;
@@ -1779,6 +1779,7 @@ fn run_cli() -> anyhow::Result<i32> {
             });
             let options = CheckOptions {
                 offline,
+                show_holes,
                 warn_unused,
                 report_shares,
                 report_ownership: request.as_ref(),
@@ -5656,6 +5657,7 @@ fn line_number_for_offset(source: &str, offset: usize) -> usize {
 #[derive(Debug, Clone, Copy, Default)]
 struct CheckOptions<'a> {
     offline: bool,
+    show_holes: bool,
     warn_unused: bool,
     report_shares: bool,
     report_ownership: Option<&'a ownership_report::Request<'a>>,
@@ -5757,7 +5759,8 @@ fn collect_check_data_unpositioned(
     let mut check = |file: &Path| {
         let front = match options.report_ownership {
             Some(_) => run_frontend_for_costs(file, frontend)?,
-            None => run_frontend_with_options(file, frontend)?,
+            None if options.show_holes => run_frontend_with_options(file, frontend)?,
+            None => run_frontend_for_diagnostics(file, frontend)?,
         };
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();

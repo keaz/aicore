@@ -426,6 +426,28 @@ pub fn run_frontend_with_options(
     run_frontend_with_sources(path, options, &ON_DISK)
 }
 
+/// A CLI check reports only the load diagnostics when a file does not parse.
+/// Editors and the CLI display of inferred holes still need the partial check.
+pub fn run_frontend_for_diagnostics(
+    path: &Path,
+    options: FrontendOptions,
+) -> anyhow::Result<FrontendOutput> {
+    run_frontend_and_keep_costs(
+        path,
+        options,
+        &ON_DISK,
+        Tests::Checked,
+        Recovery::Diagnostics,
+        |_| (),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    Full,
+    Diagnostics,
+}
+
 /// Like [`run_frontend_with_options`], for a report about the costs of the program
 /// ([`cost::report`]). The check of a promise such as `#[no_alloc]` needs the costs of all
 /// functions too. This keeps them, so that the report does not have to find them again.
@@ -435,7 +457,14 @@ pub fn run_frontend_for_costs(
 ) -> anyhow::Result<FrontendOutput> {
     let mut costs = None;
     let keep = |found| costs = Some(found);
-    let mut front = run_frontend_and_keep_costs(path, options, &ON_DISK, Tests::Checked, keep)?;
+    let mut front = run_frontend_and_keep_costs(
+        path,
+        options,
+        &ON_DISK,
+        Tests::Checked,
+        Recovery::Full,
+        keep,
+    )?;
     front.known_costs = costs;
     Ok(front)
 }
@@ -489,7 +518,7 @@ fn run_frontend_with_tests(
     sources: &Sources,
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
-    run_frontend_and_keep_costs(path, options, sources, tests, |_| ())
+    run_frontend_and_keep_costs(path, options, sources, tests, Recovery::Full, |_| ())
 }
 
 /// `keep` gets the costs of the program when a promise needs them.
@@ -498,10 +527,10 @@ fn run_frontend_and_keep_costs(
     options: FrontendOptions,
     sources: &Sources,
     tests: Tests,
+    recovery: Recovery,
     keep: impl FnOnce(cost::KnownCosts),
 ) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend_passes(path, options, sources, tests)?;
-
+    let mut front = run_frontend_passes(path, options, sources, tests, recovery)?;
     if !has_errors(&front.diagnostics) {
         let started = Instant::now();
         let _unstable = telemetry::work::phase("unstable");
@@ -534,6 +563,7 @@ fn run_frontend_passes(
     options: FrontendOptions,
     sources: &Sources,
     tests: Tests,
+    recovery: Recovery,
 ) -> anyhow::Result<FrontendOutput> {
     let entry = match package_loader::resolve_entry_path(path) {
         // The load below reports the error of the manifest.
@@ -690,19 +720,35 @@ fn run_frontend_passes(
     drop(resolve_phase);
     diagnostics.extend(resolve_diags);
 
-    let typecheck_phase = telemetry::work::phase("typecheck");
+    // A stopped check reports E1381 even after a load error. Do not discard
+    // that check, or a partial check requested by a client such as the editor.
+    let diagnostics_only = load_failed && recovery == Recovery::Diagnostics;
+    let discard = diagnostics_only && !typecheck::may_exceed_type_limit(&ir);
+    let typecheck_phase = (!discard).then(|| telemetry::work::phase("typecheck"));
     let typecheck_started = Instant::now();
-    let mut typecheck = typecheck::check_with_context(
-        &ir,
-        &resolution,
-        &file,
-        Some(&item_modules),
-        Some(&load.module_files),
-        sources,
-    );
-    if typecheck.is_stopped {
-        timings.typecheck_ms = elapsed_ms(typecheck_started);
-        diagnostics.append(&mut typecheck.diagnostics);
+    let mut typecheck = if discard {
+        TypecheckOutput::default()
+    } else {
+        typecheck::check_with_context(
+            &ir,
+            &resolution,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+            sources,
+        )
+    };
+    if diagnostics_only || typecheck.is_stopped {
+        if !discard {
+            timings.typecheck_ms = elapsed_ms(typecheck_started);
+        }
+        if typecheck.is_stopped {
+            diagnostics.append(&mut typecheck.diagnostics);
+        } else {
+            // Even if we needed the type limit check, none of the ownership
+            // or verification results on this partial file would be reported.
+            diagnostics.truncate(load_diagnostic_count);
+        }
         sort_diagnostics(&mut diagnostics);
         return Ok(FrontendOutput {
             ast,

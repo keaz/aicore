@@ -68,6 +68,7 @@ mod supertraits;
 mod text_types;
 mod trait_methods;
 mod type_size;
+pub(crate) use type_size::may_exceed_type_limit;
 mod unknown_names;
 mod unused_results;
 
@@ -724,6 +725,23 @@ struct AliasDef {
     module: String,
     generics: Vec<String>,
     target: String,
+}
+
+// The indexes built before checking bodies. A text inference pass can return them to
+// the next pass after putting the original signatures back.
+struct DeclarationTables<'a> {
+    types: BTreeMap<ir::TypeId, String>,
+    functions: BTreeMap<String, FnSig>,
+    module_functions: BTreeMap<(String, String), FnSig>,
+    function_module_by_symbol: BTreeMap<ir::SymbolId, String>,
+    generic_arity: BTreeMap<String, usize>,
+    type_aliases: BTreeMap<String, AliasDef>,
+    separated_types: BTreeMap<String, BTreeMap<String, String>>,
+    const_types: BTreeMap<String, String>,
+    total_fns: BTreeMap<ir::SymbolId, TotalFnFacts<'a>>,
+    functions_without_effects: BTreeMap<ir::SymbolId, &'a ir::Function>,
+    function_names_by_symbol: BTreeMap<ir::SymbolId, String>,
+    effect_index: EffectIndex,
 }
 
 struct Checker<'a> {
@@ -1587,6 +1605,42 @@ impl<'a> Checker<'a> {
                 item_bounds: Vec::new(),
             },
         );
+        let tables = DeclarationTables {
+            types,
+            functions,
+            module_functions,
+            function_module_by_symbol,
+            generic_arity,
+            type_aliases,
+            separated_types,
+            const_types,
+            total_fns: collect_total_fn_facts(program),
+            functions_without_effects: unused_results::functions_without_effects(program),
+            function_names_by_symbol: collect_function_names(program),
+            effect_index: EffectIndex::new(program, item_modules.unwrap_or_default()),
+        };
+        let around = drop_effects::Surroundings {
+            resolution,
+            file,
+            item_modules,
+            module_files,
+            sources: open,
+        };
+        Self::with_tables(program, around, tables)
+    }
+
+    fn with_tables(
+        program: &'a ir::Program,
+        around: drop_effects::Surroundings<'a>,
+        tables: DeclarationTables<'a>,
+    ) -> Self {
+        let drop_effects::Surroundings {
+            resolution,
+            file,
+            item_modules,
+            module_files,
+            sources: open,
+        } = around;
         let impl_method_traits = program
             .items
             .iter()
@@ -1616,14 +1670,14 @@ impl<'a> Checker<'a> {
             open_sources: open,
             source_cache,
             diagnostics: Vec::new(),
-            types,
-            functions,
-            module_functions,
-            function_module_by_symbol,
-            effect_index: EffectIndex::new(program, item_modules.unwrap_or_default()),
+            types: tables.types,
+            functions: tables.functions,
+            module_functions: tables.module_functions,
+            function_module_by_symbol: tables.function_module_by_symbol,
+            effect_index: tables.effect_index,
             impl_method_traits,
             trait_contracts: crate::contracts::TraitContracts::of(program).of_methods(),
-            generic_arity,
+            generic_arity: tables.generic_arity,
             effect_usage: BTreeMap::new(),
             closure_depth: 0,
             effect_reasons: BTreeMap::new(),
@@ -1658,7 +1712,7 @@ impl<'a> Checker<'a> {
             instantiation_seen: BTreeMap::new(),
             mangled_keys: BTreeMap::new(),
             enforce_import_visibility: false,
-            type_aliases,
+            type_aliases: tables.type_aliases,
             normalized_types: RefCell::default(),
             has_too_large_type: Cell::default(),
             diagnostics_at_stop: None,
@@ -1683,10 +1737,10 @@ impl<'a> Checker<'a> {
                 )
                 .any(|bounds| !bounds.is_empty()),
             infinite_types: BTreeMap::new(),
-            separated_types,
+            separated_types: tables.separated_types,
             names_of_aliases: BTreeMap::new(),
             watched_call: Default::default(),
-            const_types,
+            const_types: tables.const_types,
             compile_time_evals: CompileTimeEvals::default(),
             current_item_index: 0,
             typed_holes: Vec::new(),
@@ -1744,10 +1798,10 @@ impl<'a> Checker<'a> {
             failed_sources: 0,
             open_loop_values: BTreeSet::new(),
             open_calls: BTreeMap::new(),
-            total_fns: collect_total_fn_facts(program),
-            functions_without_effects: unused_results::functions_without_effects(program),
+            total_fns: tables.total_fns,
+            functions_without_effects: tables.functions_without_effects,
             unchanged_values: BTreeMap::new(),
-            function_names_by_symbol: collect_function_names(program),
+            function_names_by_symbol: tables.function_names_by_symbol,
             invariant_structs: program
                 .items
                 .iter()
@@ -1790,6 +1844,11 @@ impl<'a> Checker<'a> {
         self.drop_targets = self.collect_drop_targets();
         self.must_end_targets = self.collect_must_end_targets();
         for (index, item) in self.program.items.iter().enumerate() {
+            if let ir::Item::Function(func) = item {
+                if self.text_types.skips(func.symbol) {
+                    continue;
+                }
+            }
             self.activate_item_file(index);
             self.current_item_index = index;
             // Type names in struct, enum, trait and impl declarations resolve
@@ -1891,6 +1950,9 @@ impl<'a> Checker<'a> {
                     self.report_overlaps(index, impl_def);
                     self.params_of_impl = impl_def.generics.len();
                     for method in &impl_def.methods {
+                        if self.text_types.skips(method.symbol) {
+                            continue;
+                        }
                         self.enter_type_params(&method.generics);
                         self.type_params_in_scope.extend(undeclared.iter().cloned());
                         self.check_function(method);
@@ -1909,6 +1971,10 @@ impl<'a> Checker<'a> {
             if self.diagnostics_at_stop.is_some() {
                 return;
             }
+        }
+        // Only the complete pass produces global diagnostics and effects.
+        if self.text_types.is_probe() {
+            return;
         }
         self.enter_type_params(&[]);
         self.evaluate_compile_time_values();
@@ -3513,6 +3579,8 @@ impl<'a> Checker<'a> {
     }
 
     fn check_function(&mut self, func: &ir::Function) {
+        #[cfg(test)]
+        text_types::BODY_CHECKS.set(text_types::BODY_CHECKS.get() + 1);
         if self.repeat_first_check(func) {
             return;
         }
@@ -3805,6 +3873,7 @@ impl<'a> Checker<'a> {
         // Another module can have a function with the same name.
         let checked = self.functions.get_mut(&func.name);
         if let Some(sig) = checked.filter(|it| it.symbol == Some(func.symbol)) {
+            self.text_types.before_inference(&func.name, sig);
             for (idx, inferred) in param_inferred.into_iter().enumerate() {
                 if let Some(inferred) = inferred {
                     sig.params[idx] = merge_types(&sig.params[idx], &inferred);
@@ -5638,6 +5707,7 @@ impl<'a> Checker<'a> {
         observed: &str,
     ) {
         let Some(function) = function else { return };
+        self.text_types.note_open_binding(self.current_symbol);
         let key = (function, index);
         let merged = self
             .fn_param_inferred
@@ -9127,6 +9197,7 @@ impl<'a> Checker<'a> {
                     // Another module can have a function with the same name.
                     let called = self.functions.get_mut(&resolved_name);
                     if let Some(sig_mut) = called.filter(|it| it.symbol == sig.symbol) {
+                        self.text_types.before_inference(&resolved_name, sig_mut);
                         for (idx, inferred) in param_inferred.into_iter().enumerate() {
                             if let Some(inferred) = inferred {
                                 sig_mut.params[idx] = merge_types(&sig_mut.params[idx], &inferred);
