@@ -343,6 +343,14 @@ Verification: `tests/generic_map_tests.rs`, `tests/map_update_tests.rs` and `an_
 - `refuse_default_drop` (`src/typecheck/trait_methods.rs`) reports `E1342`. `src/typecheck/drop_shape.rs` reports it for another form of the method, and warns about `drop` in an inherent `impl`. A contract stays with the default body, so the function above checks it.
 - Tests: `tests/default_method_tests.rs` (each kind of receiver, `dyn`, generic traits and types, modules, one owner compared with written bodies, `async`, the errors, coverage and documentation). Examples: `examples/core/trait_default_methods.aic` and `examples/core/trait_default_methods_invalid.aic`.
 
+## A local trait receiver (#742)
+
+`can_borrow_receiver` in `src/codegen/generator_dyn.rs` checks an immutable local initialized by a struct literal. The next statement or block result must be a call on this very name. The last-use pass must mark the receiver as its final read. Arguments are scalar literals or other names. Code generation also checks the receiver mode, the concrete implementation signature and the result. Async frames, foreign and generic targets, counted fields and `Drop` keep the ordinary path. Limiting the struct to four scalars bounds each payload by 64 bytes.
+
+`make_dyn_value` keeps the vtable, wrapper and panic path. For the local case it uses the same frame storage and static header as a borrowed closure. There is no counted owner to release, including when unwinding. The cost report sees the emitted operations. `tests/support/trait_receivers.aic` covers calls and escapes. See also the tests of call costs, foreign signatures and panic cleanup.
+
+Run `aic build --release --count-memory benchmarks/memory/traits/receivers.aic -o /tmp/receivers`, then `AIC_COUNT_MEMORY_OUTPUT=/tmp/receivers.json /tmp/receivers`. The five million calls print `146935859`. For the concrete control, remove `: dyn Score` from the `let item` line in a copy. Compare the allocation counts. Build both versions again without `--count-memory` for timing.
+
 ## Supertraits (TRAIT-T3, #479)
 
 - `ast::Supertrait` is a trait name with its type arguments. The parser reads the clause (`Parser::parse_supertraits`), `src/type_names.rs` renames it, and the resolver puts it into `TraitInfo::supertraits` together with the bounds of the trait's first type parameter, which mean the same.

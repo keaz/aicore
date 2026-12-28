@@ -1,0 +1,28 @@
+import std.io;
+
+trait Score {
+    fn points(self: Self, salt: Int) -> Int;
+}
+
+struct PlusOne {
+    value: Int,
+}
+
+impl Score[PlusOne] {
+    fn points(self: PlusOne, salt: Int) -> Int {
+        self.value + salt + 1
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut x = 12345;
+    let mut total = 0;
+    for i in 0..5000000 {
+        x = (x * 48271 + 1) % 2147483647;
+        let item: dyn Score = PlusOne {value: x};
+        let answer = item.points(i);
+        total = (total + answer) % 1000000007;
+    };
+    println_int(total);
+    0
+}

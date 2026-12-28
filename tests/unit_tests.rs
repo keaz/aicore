@@ -2055,6 +2055,21 @@ fn wrap() -> String {
 }
 
 #[test]
+fn unit_dyn_trait_receivers_cannot_cross_the_c_abi() {
+    let ir = lower(
+        r#"
+trait Handler { fn value(self: Self) -> Int; }
+extern "C" fn c_value(x: dyn Handler) -> Int effects { };
+fn main() -> Int { 0 }
+"#,
+    );
+    let (res, resolve_diags) = resolve(&ir, "unit.aic");
+    assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
+    let out = check(&ir, &res, "unit.aic");
+    assert!(out.diagnostics.iter().any(|d| d.code == "E2123"));
+}
+
+#[test]
 fn unit_extern_signature_rejects_non_c_abi_types() {
     let src = r#"
 extern "C" fn c_take_bytes(s: Bytes) -> Int effects { };

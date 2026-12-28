@@ -300,8 +300,8 @@ impl<'a> Generator<'a> {
         self.note_variable(name, None, fctx);
     }
 
-    /// Puts `value` into a block in the frame, for a closure that ends before
-    /// the frame does. The header is that of a static block, so nobody counts
+    /// Puts `value` into the frame for a closure or a trait object that ends
+    /// before the frame does. The header is that of a static block, so nobody counts
     /// or releases it.
     pub(super) fn emit_borrowed_box(&mut self, value: &Value, fctx: &mut FnCtx) -> String {
         let fields = [

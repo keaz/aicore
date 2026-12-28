@@ -251,8 +251,9 @@ pub(super) struct MemCtx {
     pub(super) assigned_indexes: Vec<String>,
     /// The values that are still in that place, by register.
     pub(super) refilled: BTreeMap<String, RefilledPlace>,
-    /// The registers of string literals, function names and closures that borrow
-    /// what they capture. Nobody counts these values.
+    /// The registers of string literals, function names, closures that borrow
+    /// their captures and local trait objects that borrow their receiver.
+    /// Nobody counts these values.
     pub(super) literals: BTreeSet<String>,
     /// The names that borrow, by slot.
     pub(super) aliases: BTreeMap<String, Alias>,

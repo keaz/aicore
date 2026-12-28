@@ -1,0 +1,127 @@
+import std.io;
+import std.string;
+import std.vec;
+
+trait Score {
+    fn points(self: Self, salt: Int) -> Int;
+    fn twice(self: Self) -> Int {
+        self.points(0) * 2
+    }
+}
+
+trait Tagged: Score {
+    fn tag(self: Self) -> Int;
+}
+
+struct Point {
+    value: Int,
+}
+
+impl Score[Point] {
+    fn points(self: Point, salt: Int) -> Int {
+        self.value + salt
+    }
+}
+
+impl Tagged[Point] {
+    fn tag(self: Point) -> Int {
+        self.value
+    }
+}
+
+struct Label {
+    text: String,
+}
+
+impl Score[Label] {
+    fn points(self: Label, salt: Int) -> Int {
+        self.text.len() + salt
+    }
+}
+
+fn immediate(n: Int) -> Int {
+    let item: dyn Score = Point {value: n};
+    let answer = item.points(2);
+    answer
+}
+
+fn tail_receiver(n: Int) -> Int {
+    let item: dyn Score = Point {value: n};
+    item.points(3)
+}
+
+fn default_body(n: Int) -> Int {
+    let item: dyn Score = Point {value: n};
+    item.twice()
+}
+
+fn returned(n: Int) -> dyn Score {
+    let item: dyn Score = Point {value: n};
+    let _ = item.points(1);
+    item
+}
+
+fn upcast(n: Int) -> dyn Score {
+    let item: dyn Tagged = Point {value: n};
+    item
+}
+
+fn alias(n: Int) -> Int {
+    let item: dyn Score = Point {value: n};
+    let other = item;
+    other.points(4)
+}
+
+fn captured(n: Int) -> Fn() -> Int {
+    let item: dyn Score = Point {value: n};
+    let before = item.points(1);
+    || -> Int {
+        item.points(before)
+    }
+}
+
+fn stored(n: Int) -> Vec[dyn Score] {
+    let item: dyn Score = Point {value: n};
+    [item]
+}
+
+fn reassigned(n: Int) -> Int {
+    let mut item: dyn Score = Point {value: n};
+    let answer = item.points(2);
+    item = Point {value: answer};
+    item.points(3)
+}
+
+fn nested(n: Int) -> Int {
+    let item: dyn Score = Point {value: n};
+    item.points(item.points(1))
+}
+
+fn counted(n: Int) -> Int {
+    let item: dyn Score = Label {text: f"value {n}"};
+    item.points(1)
+}
+
+async fn delayed(n: Int) -> Int {
+    let item: dyn Score = Point {value: n};
+    item.points(6)
+}
+
+async fn main() -> Int effects { io } capabilities { io } {
+    let keep = captured(11);
+    let list = stored(12);
+    let later = await delayed(13);
+    println_int(immediate(5));
+    println_int(tail_receiver(6));
+    println_int(default_body(7));
+    println_int(returned(8).points(5));
+    println_int(upcast(9).points(6));
+    println_int(alias(10));
+    println_int(keep());
+    println_int(list[0].points(7));
+    println_int(reassigned(13));
+    println_int(later);
+    println_int(nested(9));
+    println_int(counted(23));
+    0
+}
