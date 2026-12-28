@@ -2170,7 +2170,7 @@ typedef struct {
     const AicRtMapType* type;
     unsigned char* entries;
     uint64_t* hashes;
-    uint32_t* index; /* entry number plus 1, or 0; NULL for a small map */
+    void* index; /* entry number plus 1, or 0; NULL for a small map */
     size_t index_mask;
     size_t len;  /* entries without the removed ones */
     size_t used; /* entries with the removed ones */

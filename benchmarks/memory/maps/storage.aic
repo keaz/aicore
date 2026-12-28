@@ -1,0 +1,89 @@
+import std.env;
+import std.io;
+import std.map;
+import std.option;
+import std.string;
+import std.vec;
+
+// Separate index work from formatting. Example: storage churn 32768 500000.
+// The result checks every key and value without materializing another table.
+
+fn integer_keys(mode: String, n: Int, steps: Int) -> Int {
+    let m: Map[Int, Int] = map.new_map();
+    for i in 0..n {
+        map.insert(m, i, i);
+    };
+    let mut total = 0;
+    if mode == "churn" {
+        for i in 0..steps {
+            let key = i % n;
+            map.remove(m, key);
+            map.insert(m, key, i);
+        };
+    } else if mode == "put" {
+        for i in 0..steps {
+            map.insert(m, i % n, i);
+        };
+    } else {
+        for i in 0..steps {
+            total += map.get(m, i % n).unwrap_or(-1);
+        };
+    };
+    for i in 0..n {
+        total = (total * 31 + map.get(m, i).unwrap_or(-1)) % 1000000007;
+    };
+    total + map.size(m)
+}
+
+fn text_keys(mode: String, n: Int, steps: Int) -> Int {
+    let m: Map[String, Int] = map.new_map();
+    let mut keys: Vec[String] = [];
+    for i in 0..n {
+        let key = f"key{i}";
+        map.insert(m, key, i);
+        keys = vec.push(keys, key);
+    };
+    let mut total = 0;
+    if mode == "format" {
+        for i in 0..steps {
+            let key = f"key{i % n}";
+            map.insert(m, key, i);
+        };
+    } else if mode == "text-put" {
+        for i in 0..steps {
+            map.insert(m, keys[i % n], i);
+        };
+    } else {
+        for i in 0..steps {
+            total += map.get(m, keys[i % n]).unwrap_or(-1);
+        };
+    };
+    for i in 0..n {
+        total = (total * 31 + map.get(m, keys[i]).unwrap_or(-1)) % 1000000007;
+    };
+    total + map.size(m)
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let mode = env.arg_at(1).unwrap_or("");
+    let Ok(n) = string.parse_int(env.arg_at(2).unwrap_or("")) else {
+        return 1;
+    };
+    let Ok(steps) = string.parse_int(env.arg_at(3).unwrap_or("")) else {
+        return 1;
+    };
+    if n <= 0 || n > 1000000 || steps < 0 || steps > 10000000 {
+        return 1;
+    };
+    let result = match mode {
+        "get" => integer_keys(mode, n, steps),
+        "put" => integer_keys(mode, n, steps),
+        "churn" => integer_keys(mode, n, steps),
+        "text-get" => text_keys(mode, n, steps),
+        "text-put" => text_keys(mode, n, steps),
+        "format" => text_keys(mode, n, steps),
+        _ => return 1,
+    };
+    println_int(result);
+    0
+}

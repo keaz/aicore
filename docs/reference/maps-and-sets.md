@@ -119,6 +119,8 @@ A generic function can use its type parameter as a key without a bound. Each cal
 
 `for entry in m { .. }` goes through `entries(m)`, and `for item in s { .. }` through `set.to_vec(s)`. The list is made once, before the first turn, so the body can change the map or set: `m = map.remove(m, entry.key);`. The loop does not see the change.
 
+The size counts live entries. A removed entry can leave space in the table until a later insertion rebuilds it. During a rebuild the old and new tables briefly occupy memory together. `clear` releases the table while keeping the map available.
+
 A program that has no memory for a new entry [ends with a message](./memory.md#running-out-of-memory).
 
 ## Empty a map or set in order
