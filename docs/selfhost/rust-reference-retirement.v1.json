@@ -330,6 +330,7 @@
         "benchmarks/agent-tasks/pairs/*/rust/start/src/*.rs",
         "benchmarks/agent-tasks/pairs/*/rust/start/tests/*.rs",
         "benchmarks/comparison/original-*/*.rs",
+        "benchmarks/comparison/reductions/*.rs",
         "benchmarks/comparison/rust/src/bin/*.rs",
         "benchmarks/speed/rust/src/bin/*.rs",
         "tests/**/*.rs"
