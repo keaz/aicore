@@ -353,6 +353,7 @@ examples/data/map_update.aic prints 42
 examples/data/math_functions.aic prints 42
 examples/data/math_ops.aic prints 42
 examples/data/net_typed_endpoint_u16.aic check
+examples/data/read_values_in_a_map.aic prints station 3: 1
 examples/data/serde_models.aic prints 42
 examples/data/serde_negative_cases.aic prints 42
 examples/data/string_comparison_eq_ne.aic check

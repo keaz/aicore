@@ -181,6 +181,19 @@ const MAX_SUMMARY_PATH: usize = 16;
 /// the place it names. The empty path stands for the whole value.
 pub type MovedParts = BTreeSet<Vec<String>>;
 
+/// What identifies a binding: the kind of its declaration, the symbol or the node, and the
+/// name.
+pub type BindingKey = (u8, u32, String);
+
+/// What a variable with a handle stands for, when it is not the only way to its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NameFor {
+    /// The value came in through a parameter.
+    Argument,
+    /// Something else keeps the value, on one path at least.
+    KeptValue,
+}
+
 /// The result of the pass, for the code generator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ownership {
@@ -196,6 +209,8 @@ pub struct Ownership {
     /// The arguments with a single owner that the same call can close through a `RefMut`,
     /// as in `with(v[0], &mut v)`. The call needs an owner of its own for them.
     pub overlaps: BTreeSet<ir::NodeId>,
+    /// The variables that can stand for a value which another place or the caller has too.
+    pub names: BTreeMap<BindingKey, NameFor>,
     /// The same for data; empty until [`analyze_data`] runs.
     pub data: DataOwnership,
     /// The modes that generated code uses; empty until the caller of the code
@@ -269,6 +284,8 @@ pub enum ElementRead {
     Get,
     First,
     Last,
+    /// `map.get`: the value stays in the map.
+    MapGet,
 }
 
 /// How a `for` loop goes through a `Vec` of data.
@@ -429,6 +446,7 @@ pub fn check(
         moves,
         shares: analysis.shares,
         overlaps: analysis.overlaps,
+        names: analysis.names,
         data: DataOwnership::default(),
         calls: CallModes::new(),
         borrows: Borrows::default(),
@@ -565,6 +583,7 @@ enum RootKind {
 
 #[derive(Debug, Clone)]
 struct Root {
+    key: BindingKey,
     name: String,
     ty: String,
     kind: RootKind,
@@ -911,6 +930,8 @@ struct Analysis<'a> {
     shares: BTreeMap<ir::NodeId, MovedParts>,
     /// See [`Ownership::overlaps`].
     overlaps: BTreeSet<ir::NodeId>,
+    /// See [`Ownership::names`].
+    names: BTreeMap<BindingKey, NameFor>,
     /// Answers of `holds`, by the type parameters in scope and the type.
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
     /// Answers of `can_be_used_up`.
@@ -987,6 +1008,7 @@ impl<'a> Analysis<'a> {
             moves_without_error: BTreeMap::new(),
             shares: BTreeMap::new(),
             overlaps: BTreeSet::new(),
+            names: BTreeMap::new(),
             known_holds: RefCell::default(),
             known_used_up: RefCell::default(),
             sources: None,
@@ -1248,6 +1270,7 @@ impl<'a> Analysis<'a> {
             let walked = Walker::analyze(self, &self.functions[&symbol], false);
             let (found, kept_at, shares) = (walked.summary, walked.kept_at, walked.shares);
             let overlaps = walked.overlaps;
+            let names = walked.names;
             if walked.has_error {
                 self.moves_without_error.remove(&symbol);
             } else {
@@ -1255,6 +1278,10 @@ impl<'a> Analysis<'a> {
             }
             self.shares.extend(shares);
             self.overlaps.extend(overlaps);
+            for (key, name_for) in names {
+                let known = self.names.entry(key).or_insert(name_for);
+                *known = name_for.max(*known);
+            }
             for callee in self.summaries_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
             }
@@ -1966,6 +1993,8 @@ struct Walker<'w, 'a> {
     shares: BTreeMap<ir::NodeId, MovedParts>,
     /// See [`Ownership::overlaps`].
     overlaps: BTreeSet<ir::NodeId>,
+    /// See [`Ownership::names`].
+    names: BTreeMap<BindingKey, NameFor>,
     /// Arguments that the result of their call takes along, because something
     /// keeps the result. This is known only after the code behind the call was
     /// analyzed, so it comes from an earlier pass over the function.
@@ -2040,6 +2069,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             moves: BTreeMap::new(),
             shares: BTreeMap::new(),
             overlaps: BTreeSet::new(),
+            names: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
             changed_params: BTreeMap::new(),
             replaced: Vec::new(),
@@ -2154,6 +2184,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     ) -> RootId {
         let key = (key.0, key.1, name.to_string());
         let root = Root {
+            key: key.clone(),
             name: name.to_string(),
             ty,
             kind,
@@ -3044,10 +3075,18 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.state.moved.keys().any(|moved| moved.overlaps(place))
     }
 
+    /// See [`Ownership::names`].
+    fn note_name(&mut self, root: RootId, name_for: NameFor) {
+        let key = self.roots[root].key.clone();
+        let known = self.names.entry(key).or_insert(name_for);
+        *known = name_for.max(*known);
+    }
+
     fn store_views(&mut self, root: RootId, views: Views, may_own: bool) {
         if views.is_empty() {
             return;
         }
+        self.note_name(root, NameFor::KeptValue);
         self.state.views.insert(root, views);
         if may_own {
             self.state.may_own.insert(root);
@@ -3066,6 +3105,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         self.store_views(root, flow.views, flow.may_own);
         if !flow.carried.is_empty() {
+            self.note_name(root, NameFor::Argument);
             self.state.carried.insert(root, flow.carried);
         }
     }
@@ -3288,9 +3328,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             if !taken.views.is_empty() {
                 // The parts around the assigned one keep their owner.
                 self.state.may_own.insert(root);
+                self.note_name(root, NameFor::KeptValue);
                 join_views(self.state.views.entry(root).or_default(), taken.views);
             }
             if !taken.carried.is_empty() {
+                self.note_name(root, NameFor::Argument);
                 self.state
                     .carried
                     .entry(root)

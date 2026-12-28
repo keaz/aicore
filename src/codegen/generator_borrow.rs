@@ -82,6 +82,71 @@ pub(super) struct BranchValue {
     marker: String,
 }
 
+/// The reads of maps whose value the name of a `let` can stand for. When another thread
+/// can reach the map, the value needs an owner that lives as long as the name.
+#[derive(Debug, Clone, Default)]
+pub(super) struct NamedReads {
+    nodes: BTreeSet<ir::NodeId>,
+    /// The scope of the name.
+    scope: usize,
+    /// The line where `start` goes: the places of the owners are empty from there on.
+    marker: String,
+    start: Vec<String>,
+    owners: Vec<DropSlot>,
+}
+
+/// Adds the reads of maps that the value of `expr` can be a part of. Each of them runs at
+/// most once for one value.
+fn named_map_reads(
+    expr: &ir::Expr,
+    elements: &BTreeMap<ir::NodeId, ElementRead>,
+    nodes: &mut BTreeSet<ir::NodeId>,
+) {
+    let mut look = |expr: &ir::Expr| named_map_reads(expr, elements, nodes);
+    match &expr.kind {
+        ir::ExprKind::Call { callee, args, .. } => match elements.get(&expr.node) {
+            Some(ElementRead::MapGet) => {
+                nodes.insert(expr.node);
+            }
+            Some(read) => {
+                let count = if *read == ElementRead::Get { 2 } else { 1 };
+                match &callee.kind {
+                    ir::ExprKind::FieldAccess { base, .. } if args.len() < count => look(base),
+                    _ => args.iter().take(1).for_each(look),
+                }
+            }
+            None => {}
+        },
+        ir::ExprKind::FieldAccess { base: value, .. } | ir::ExprKind::Try { expr: value } => {
+            look(value);
+        }
+        ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => {
+            block.tail.iter().for_each(|tail| look(tail));
+        }
+        ir::ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            let tails = [then_block, else_block].map(|block| &block.tail);
+            tails.into_iter().flatten().for_each(|tail| look(tail));
+        }
+        ir::ExprKind::Match { expr, arms } => {
+            look(expr);
+            arms.iter().for_each(|arm| look(&arm.body));
+        }
+        _ => {}
+    }
+}
+
+/// Replaces the line `marker` of a function by `start`.
+fn replace_marker(marker: &str, start: Vec<String>, fctx: &mut FnCtx) {
+    let index = fctx.lines.iter().rposition(|line| line == marker);
+    if let Some(index) = index {
+        fctx.lines.splice(index..=index, start);
+    }
+}
+
 impl<'a> Generator<'a> {
     /// Whether values of `ty` can be borrowed: they have parts to count, but
     /// not a single owner.
@@ -536,12 +601,8 @@ impl<'a> Generator<'a> {
         start: Vec<String>,
         fctx: &mut FnCtx,
     ) {
-        if branches.marker.is_empty() {
-            return;
-        }
-        let marker = fctx.lines.iter().rposition(|line| *line == branches.marker);
-        if let Some(index) = marker {
-            fctx.lines.splice(index..=index, start);
+        if !branches.marker.is_empty() {
+            replace_marker(&branches.marker, start, fctx);
         }
     }
 
@@ -557,7 +618,11 @@ impl<'a> Generator<'a> {
     ) -> Option<Option<Value>> {
         let read = *self.last_uses.borrows().elements.get(&node)?;
         let mut operands: Vec<&ir::Expr> = Vec::with_capacity(2);
-        if args.len() < if read == ElementRead::Get { 2 } else { 1 } {
+        let count = match read {
+            ElementRead::Get | ElementRead::MapGet => 2,
+            ElementRead::First | ElementRead::Last => 1,
+        };
+        if args.len() < count {
             let ir::ExprKind::FieldAccess { base, .. } = &callee.kind else {
                 return None;
             };
@@ -565,6 +630,9 @@ impl<'a> Generator<'a> {
         }
         operands.extend(args);
         let vec = operands.first()?;
+        if read == ElementRead::MapGet {
+            return Some(self.read_map_value(node, &operands, span, fctx));
+        }
         Some(self.read_element(read, vec, operands.get(1).copied(), span, fctx))
     }
 
@@ -610,6 +678,115 @@ impl<'a> Generator<'a> {
         };
         let owners = self.owners_of(&vec, fctx);
         self.element_option(&option_ty, element, &has_value, owners, span, fctx)
+    }
+
+    /// `map.get(m, key)`, whose value stays in the map.
+    fn read_map_value(
+        &mut self,
+        node: ir::NodeId,
+        operands: &[&ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let map = self.gen_expr(operands[0], fctx)?;
+        let found = self.gen_map_peek(node, &map, operands[0].span, operands[1], fctx)?;
+        let option_ty = format!("Option[{}]", render_type(&found.value.ty));
+        let option_ty = self.parse_type_repr(&option_ty, span)?;
+        let owners = self.owners_of(&map, fctx).map(|mut owners| {
+            owners.extend(found.keeper.clone());
+            owners
+        });
+        self.element_option(
+            &option_ty,
+            found.value,
+            &found.has_value,
+            owners,
+            span,
+            fctx,
+        )
+    }
+
+    /// The place that owns `value`, which the read `node` found in a map. It has the value
+    /// until the end of the statement, or as long as the name of a `let` can stand for it.
+    pub(super) fn keep_found_value(
+        &mut self,
+        node: ir::NodeId,
+        value: &Value,
+        fctx: &mut FnCtx,
+    ) -> ValuePlace {
+        let slot = self.alloc_binding_slot(&value.ty, fctx);
+        self.store_in_slot(value, &slot, fctx);
+        let owner = DropSlot {
+            ty: value.ty.clone(),
+            ptr: slot.clone(),
+        };
+        let scope = if fctx.mem.named_reads.nodes.contains(&node) {
+            // The block can end before this code runs.
+            let llvm_ty = llvm_type(&value.ty);
+            let mut start = vec![format!(
+                "  store {llvm_ty} zeroinitializer, {llvm_ty}* {slot}"
+            )];
+            start.extend(self.owned_binding_event(&value.ty, &slot, fctx));
+            let reads = &mut fctx.mem.named_reads;
+            reads.start.extend(start);
+            reads.owners.push(owner.clone());
+            reads.scope
+        } else {
+            self.note_owned_binding(&value.ty, &slot, fctx);
+            fctx.drop_scopes.len() - 1
+        };
+        fctx.drop_scopes[scope].bindings.push(owner);
+        ValuePlace::of_owner(Local {
+            ty: value.ty.clone(),
+            ptr: slot,
+            indirect: false,
+        })
+    }
+
+    /// Starts the `let` that gives `symbol` the value of `expr`. Returns the state of the
+    /// `let` around it, for `close_named_reads`.
+    pub(super) fn open_named_reads(
+        &mut self,
+        symbol: ir::SymbolId,
+        expr: &ir::Expr,
+        fctx: &mut FnCtx,
+    ) -> NamedReads {
+        let borrows = self.last_uses.borrows();
+        let mut reads = NamedReads::default();
+        if borrows.lets.contains(&symbol) {
+            named_map_reads(expr, &borrows.elements, &mut reads.nodes);
+        }
+        if !reads.nodes.is_empty() {
+            reads.scope = fctx.drop_scopes.len().saturating_sub(2);
+            reads.marker = format!("  ; owners of {}", self.new_temp());
+            fctx.lines.push(reads.marker.clone());
+        }
+        std::mem::replace(&mut fctx.mem.named_reads, reads)
+    }
+
+    /// The value of the `let` is ready.
+    pub(super) fn close_named_reads(
+        &mut self,
+        symbol: ir::SymbolId,
+        outer: NamedReads,
+        fctx: &mut FnCtx,
+    ) {
+        let reads = std::mem::replace(&mut fctx.mem.named_reads, outer);
+        if reads.nodes.is_empty() {
+            return;
+        }
+        replace_marker(&reads.marker, reads.start, fctx);
+        // The end of a branch forgets what the branch declared in the scopes around it.
+        let scope = &mut fctx.drop_scopes[reads.scope];
+        let is_owner = |slot: &DropSlot| reads.owners.iter().any(|owner| owner.ptr == slot.ptr);
+        scope.bindings.retain(|slot| !is_owner(slot));
+        match <[DropSlot; 1]>::try_from(reads.owners) {
+            // The value ends in the order of the names.
+            Ok([owner]) => {
+                scope.locals.insert(symbol, owner);
+            }
+            Err(owners) => scope.bindings.extend(owners),
+        }
     }
 
     /// `Some(element)` when `has_value` holds, else `None`. The element stays

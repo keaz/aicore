@@ -25,9 +25,11 @@ from dataclasses import dataclass
 PRELUDE = '''module mem.fuzz;
 
 import std.box;
+import std.concurrent;
 import std.io;
 import std.map;
 import std.string;
+import std.traits;
 import std.vec;
 
 trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
@@ -131,6 +133,38 @@ fn less(v: Vec[String], k: Int) -> Vec[String] { if v.len > 1 { vec.take_at(v, k
 fn second(a: Noisy, b: Noisy) -> Noisy effects { io } capabilities { io } { let (taken, _) = vec.take_at([a, b], 1); match taken { Some(d) => d, None => noisy("none", ["none"]) } }
 
 fn look(m: Map[String, String], k: String) -> String { so(map.get(m, k)) }
+
+fn users(n: Int) -> Map[String, User] { let m: Map[String, User] = map.new_map(); for k in 0..n { map.insert(m, f"k{k}", mk(k)); }; m }
+
+fn gaze(u: User) -> String { f"{u.name}+{u.tags.debug()}" }
+
+fn lower(u: User) -> User { let mut v = u; v.tags[0] = "low"; v }
+
+fn seen_users(n: Int) -> Map[String, User] effects { concurrency } capabilities { concurrency } { match try_arc_new(users(n)) { Ok(all) => arc_get(all).unwrap_or(map.new_map()), Err(_) => map.new_map() } }
+
+fn have(m: RefMut[Map[String, User]], k: String) -> () { if map.contains_key(*m, k) { () } else { map.insert(*m, k, mk(sl(k))); }; }
+
+fn redo(m: RefMut[Map[String, User]], k: String) -> () { *m = map.insert(*m, k, mk(7)); }
+
+fn redone(m: RefMut[Map[String, User]], k: String) -> Int { redo(m, k); 1 }
+
+fn drain(m: RefMut[Map[String, User]]) -> Int { let n = map.size(*m); map.clear(*m); for k in 0..3 { map.insert(*m, f"k{k}", mk(k + 3)); }; n }
+
+fn drained(m: Map[String, User]) -> (Map[String, User], Int) { let n = map.size(m); map.clear(m); for k in 0..3 { map.insert(m, f"k{k}", mk(k + 5)); }; (m, n) }
+
+fn twice(a: Map[String, User], b: Map[String, User], k: String) -> (Map[String, User], String) { let u = map.get(a, k).unwrap_or(mk(2)); map.remove(b, k); map.insert(b, k, mk(sl(k) + 4)); (b, su(u)) }
+
+fn during[effect E](m: Map[String, User], k: String, f: Fn(Int) -> Int effects { E }) -> String effects { E } { let u = m[k]; let n = f(1); both(gaze(u), f"{n}") }
+
+fn around[effect E](u: User, f: Fn(Int) -> Int effects { E }) -> String effects { E } { let n = f(2); both(gaze(u), f"{n}") }
+
+fn census(m: Map[String, User]) -> String { f"{map.size(m)} {map.contains_key(m, "k0")}" }
+
+fn replaced(m: Map[String, User], r: RefMut[Vec[Map[String, User]]], i: Int) -> String { r[i] = users(i); census(m) }
+
+fn emptied(m: Map[String, User], r: RefMut[Vec[Vec[Map[String, User]]]]) -> String { *r = [[users(3), users(1)], [users(2), users(3)]]; census(m) }
+
+fn while_f[effect E](m: Map[String, User], f: Fn() -> Int effects { E }) -> String effects { E } { let n = f(); if n < 0 { "none" } else { census(m) } }
 
 fn stash(m: Map[String, String]) -> String { let kept = vec.vec_of(m); f"kept {kept.len}" }
 
@@ -255,6 +289,8 @@ match try_spawn(work) { Ok(task) => match join_value(task) { Ok(_) => (), Err(Pa
 '''
 
 EFFECTS = "effects { io } capabilities { io }"
+# For a map that threads share.
+SHARED_EFFECTS = "effects { io, concurrency } capabilities { io, concurrency }"
 PANIC_EFFECTS = "effects { io, env, concurrency } capabilities { io, env, concurrency }"
 
 TYPES = {
@@ -1178,11 +1214,13 @@ class Generator:
                 Node("stmt", "println_str(su(s)); println_str(sv(v));"),
                 Node("stmt", "println_str(su(u)); println_str(sv(w)); println_str(se(e));"),
                 Node("stmt", f"let k = [4, 5, 6]; show(w{self.seed}(k, {self.seed % 5})); println_str(sn(k));"),
+                Node("stmt", f"println_str(m{self.seed}({self.seed % 5}));"),
             ),
             "}\n",
         ))
         nodes.insert(-1, lender)
         nodes.insert(-1, Writer(self.seed).function())
+        nodes.insert(-1, Looker(self.seed).function())
         return nodes
 
 
@@ -1667,6 +1705,236 @@ class Writer:
         ]))
 
 
+class Looker:
+    """Makes the function of a case that reads values of a map and changes the map
+    while names and operands still need them.
+
+    A value stays in the map as long as no change of the map can come before its last
+    use (`src/ownership/data/map_reads.rs`). A change that the analysis does not see
+    releases a value that the function prints later. The function has its own random
+    numbers, so the other functions of the case do not depend on it.
+
+    Most cases have several ways to the map, and change it through any of them: a second
+    name for an element of a vector, such a name on one path only, an `Arc`, and a
+    `ThreadLocal`. At the end, a closure with a reference to the map changes it, and
+    calls change vectors of maps (`rack`). In an `Arc` the map counts as one that other
+    threads can reach, where each read makes an owner. With a `ThreadLocal` in it, a whole program reads maps like
+    this, so these cases come in groups of 40, which are never in a program with others."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+        self.random = random.Random(f"maps {seed}")
+        self.names = 0
+
+    def name(self, prefix: str) -> str:
+        self.names += 1
+        return f"{prefix}{self.names}"
+
+    def function(self) -> Node:
+        kind = "local" if self.seed // 40 % 4 == 3 else ["own", "arc", "name", "path"][self.seed % 4]
+        self.make = "seen_users" if kind == "arc" else "users"
+        # The first statements, and the other ways to the map.
+        start, self.others = {
+            "own": ("let mut m = users(3);", []),
+            "arc": (
+                "let Ok(cell) = try_arc_new(users(3)) else { return \"\" }; "
+                "let mut m = arc_get(cell).unwrap_or(map.new_map()); "
+                "let other = arc_get(cell).unwrap_or(map.new_map());",
+                ["other"],
+            ),
+            "name": ("let shelf = [users(3), users(2)]; let mut m = shelf[0]; let other = shelf[0];", ["shelf[0]", "other"]),
+            "path": (
+                "let shelf = [users(3), users(2)]; let mut m = if flag(n) { shelf[0] } else { users(3) }; let other = shelf[0];",
+                ["shelf[0]", "other"],
+            ),
+            "local": (
+                "let cell = thread_local(|| users(3)); let mut m = tl_get(cell); let other = tl_get(cell);",
+                ["tl_get(cell)", "other"],
+            ),
+        }[kind]
+        return Node(
+            "function",
+            f"fn m{self.seed}(n: Int) -> String {EFFECTS} {{\n",
+            f"{start} let mut kept = [mk(n)]; let mut turns = 0;",
+            self.block([], 0),
+            self.closure(),
+            self.rack(),
+            'println_str(sw(kept)); f"{map.size(m)}"\n}\n',
+        )
+
+    def closure(self) -> Node:
+        """A closure with a reference to the map changes it while a call or a name needs a
+        value of it. It has random numbers of its own, like the function."""
+        chance = random.Random(f"closures {self.seed}")
+        key = chance.choice(['"k0"', '"k1"', '"k2"', 'f"k{n % 3}"'])
+        change = chance.choice([
+            f"map.remove(*r, {key}); 1", "map.clear(*r); 2", "drained(*r).1", f"map.insert(*r, {key}, mk(z)); z",
+            f"map.size(map.update(*r, {key}, mk(z), |u| lower(u)))",
+        ])
+        use = chance.choice([
+            f"println_str(during(*r, {key}, f));", f"println_str(around((*r)[{key}], f));",
+            f"let u = (*r)[{key}]; println_str(around(u, f));",
+            f"let u = (*r)[{key}]; let _ = f(3); println_str(gaze(u));",
+            f'println_str(both(gaze((*r)[{key}]), f"{{f(4)}}"));',
+            f"match map.get(*r, {key}) {{ Some(u) if f(5) > 90 => println_str(u.name), Some(u) => println_str(gaze(u)), None => () }};",
+        ])
+        body = f"let f = |z: Int| -> Int {{ {change} }}; {use}"
+        return Node("stmt", f"have(&mut m, {key}); {{ let r = &mut m; {body} }};")
+
+    def rack(self) -> Node:
+        """Vectors of maps, whose maps change while a call or a second name of the vector
+        still has them. A map that closes too early is empty in each build, so `same`
+        compares it with what it was before."""
+        chance = random.Random(f"racks {self.seed}")
+        parts = ["let mut rack = [[users(3), users(1)], [users(2), users(3)]];"]
+        for _ in range(chance.randrange(2, 5)):
+            i, j, k = (chance.randrange(2) for _ in range(3))
+            spot = f"rack[{i}][{j}]"
+            before = f"let was = census({spot}); let near = census(rack[{i}][{1 - j}]);"
+            near = f"same(census(rack[{i}][{1 - j}]), near);"
+            shown = chance.choice([
+                f"same(replaced({spot}, &mut rack[{i}], {j}), was); {near}",
+                f"let a = {spot}; same(replaced(a, &mut rack[{i}], {j}), was); {near}",
+                f"same(emptied({spot}, &mut rack), was);",
+                f"let a = {spot}; same(emptied(a, &mut rack), was);",
+                f"let r = &mut rack; same(while_f({spot}, || -> Int {{ (*r)[{i}] = [users({k}), users(3)]; 1 }}), was);"
+                .replace(spot, f"(*r)[{i}][{j}]"),
+                f"let r = &mut rack; let a = (*r)[{i}][{j}]; "
+                f"same(while_f(a, || -> Int {{ (*r)[{i}][{j}] = users({k}); 1 }}), was); {near}",
+                f"{{ let a = rack[{i}]; rack[{i}][{j}] = users({k}); }}; {near}",
+                f"{{ let a = rack[{i}]; let u = census(a[{j}]); same(u, was); map.insert(rack[{i}][{j}], \"k9\", mk(1)); }}; {near}",
+            ])
+            parts.append(f"{{ {before} {shown} }};")
+        parts.append('println_str(f"{census(rack[0][0])} {census(rack[0][1])} {census(rack[1][0])} {census(rack[1][1])}");')
+        return Node("stmt", " ".join(parts))
+
+    def through(self, text: str) -> str:
+        """`text`, where a call that changes `m` can name the map in another way."""
+        if not self.others or self.random.random() < 0.5:
+            return text
+        other = self.random.choice(self.others)
+        return re.sub(r"\bmap\.(insert|update|remove|clear)\(m\b", rf"map.\1({other}", text)
+
+    def shown(self, user: str) -> str:
+        """`su` keeps parts of its argument, and `gaze` only looks at it."""
+        return f"{self.random.choice(['su', 'gaze'])}({user})"
+
+    def key(self) -> str:
+        return self.random.choice(['"k0"', '"k1"', '"k1"', '"k2"', 'f"k{n % 3}"'])
+
+    def block(self, seen: list[str], depth: int) -> Node:
+        """`seen` has the texts that print a name for a value of the map."""
+        seen, parts = list(seen), []
+        for _ in range(self.random.randrange(4, 8) - 2 * depth):
+            parts.append(self.statement(seen, depth))
+        parts += [Node("stmt", f"println_str({text});") for text in seen[-3:]]
+        return Node("block", *parts)
+
+    def statement(self, seen: list[str], depth: int) -> Node:
+        share = self.random.random()
+        if share < 0.35:
+            return self.read(seen)
+        if share < 0.6:
+            return Node("stmt", self.change())
+        if share < 0.75:
+            return Node("stmt", self.operands())
+        if share < 0.85 and seen:
+            return Node("stmt", f"println_str({self.random.choice(seen)});")
+        if depth == 2:
+            return Node("stmt", self.change())
+        inner = self.block(seen, depth + 1)
+        kind = self.random.randrange(3)
+        if kind == 0:
+            return Node("stmt", f"if flag(n + map.size(m)) {{", inner, "} else { () };")
+        name = self.name("i")
+        if kind == 1:
+            leave = self.random.choice(["break", "continue"])
+            limit = f"turns = turns + 1; if turns > {TURNS} {{ {leave}; }} else {{ () }};"
+            return Node("stmt", f"for {name} in 0..3 {{", Node("code", limit), inner, "};")
+        # The value of the map has a name in the arm.
+        seen = [*seen, self.shown(name)]
+        guard = self.random.choice(["", f" if sl({name}.name) > 1", " if drain(&mut m) > 1"])
+        return Node(
+            "stmt", f"match map.get(m, {self.key()}) {{ Some({name}){guard} => {{",
+            self.block(seen, depth + 1), "}, _ => { ", self.change(), " } };",
+        )
+
+    def read(self, seen: list[str]) -> Node:
+        x, y, key = self.name("x"), self.name("y"), self.key()
+        # The next reads need the key, so `have` can change the map in front of them. That
+        # hides what a read alone does to the names before it.
+        if self.random.random() < 0.4:
+            texts = [f"let {x} = map.get(m, {key});", self.change(key), f"let {y} = map.get(m, {self.key()});"]
+            count = self.random.choice([1, 3])
+            for name in [x, y][:count]:
+                seen.append(f"(match {name} {{ Some(u) => {self.shown('u')}, None => \"-\" }})")
+            return Node("stmt", "\n".join(texts[:count]))
+        text, shown = self.random.choice([
+            (f"let {x} = m[{key}];", self.shown(x)),
+            (f"let {x} = m[{key}];", self.shown(x)),
+            (f"let {x} = m[{key}].tags;", f"sv({x})"),
+            (f"let {x} = m[{key}].name;", x),
+            (f"let {x} = m[{key}].best;", f"so({x})"),
+            (f"let {x} = map.get(m, {key}).unwrap_or(mk(9));", self.shown(x)),
+            (f"let {x} = {{ let u = m[{key}]; u }};", self.shown(x)),
+            (f"let {x} = if flag(n) {{ m[{key}] }} else {{ mk(5) }};", self.shown(x)),
+            (f"let {x} = if flag(n) {{ m[{key}] }} else {{ kept[0] }};", self.shown(x)),
+            (f"let {x} = match map.get(m, {key}) {{ Some(u) => u.tags, None => [\"none\"] }};", f"sv({x})"),
+            (f"let {x} = match map.get(m, {key}) {{ Some(u) => u.name, None => \"none\" }};", x),
+            (f"let {x} = (m[{key}], n);", f"su({x}.0)"),
+            (f"let {x} = [m[{key}], mk(4)];", f"sw({x})"),
+            (f"let {x} = pick(m[{key}], mk(6), flag(n));", self.shown(x)),
+            (f"let {y} = m[{key}]; let {x} = {y};", self.shown(x)),
+            (f"let {y} = m[{key}]; let {x} = &{y};", f"see({x})"),
+            (f"let {y} = m[{key}]; let {x} = |z: String| -> String {{ both(z, su({y})) }};", f"{x}(\"z\")"),
+            (f"let mut {x} = m[{key}]; {x}.tag(\"more\");", self.shown(x)),
+            (f"let {x} = m[{key}]; kept = vec.push(kept, {x});", self.shown(x)),
+        ])
+        seen.append(shown)
+        return Node("stmt", f"have(&mut m, {key}); {text}")
+
+    def change(self, key: str = "") -> str:
+        key, new = key or self.key(), self.random.randrange(9)
+        return self.through(self.random.choice([
+            f"m = map.insert(m, {key}, mk({new}));",
+            f"redo(&mut m, {key});",
+            "let _ = drained(m);",
+            f"map.insert(m, {key}, mk({new}));",
+            f"map.insert(m, {key}, kept[0]);",
+            f"let _ = map.update(m, {key}, mk({new}), |u| swap(u, \"up\"));",
+            f"let _ = map.update(m, {key}, mk({new}), |u| lower(u));",
+            f"have(&mut m, {key}); map.insert(m, {key}, swap(m[{key}], \"new\"));",
+            f"map.remove(m, {key});",
+            "map.clear(m); for k in 0..3 { map.insert(m, f\"k{k}\", mk(k + 1)); };",
+            "let _ = drain(&mut m);",
+            f"{{ let r = &mut m; map.remove(*r, {key}); }};",
+            f"for k in 0..20 {{ map.insert(m, f\"g{{k}}\", mk(k)); }};",
+            f"m = {self.make}(2);",
+            *(f"println_str(twice(m, {other}, {key}).1);" for other in self.others),
+        ]))
+
+    def operands(self) -> str:
+        """An expression that changes the map after it read a value."""
+        key = self.key()
+        change = self.through(self.random.choice([
+            "drain(&mut m)", f"map.size(map.update(m, {key}, mk(8), |u| lower(u)))", f"map.size(map.remove(m, {key}))", f"map.size(map.insert(m, {key}, mk(8)))",
+            "drained(m).1", f"redone(&mut m, {key})",
+        ]))
+        text = self.random.choice([
+            f"println_str(both(su(m[{key}]), f\"{{{change}}}\"));",
+            f"println_str(both(m[{key}].name, f\"{{{change}}}\"));",
+            f"println_str(f\"{{m[{key}].name}} {{{change}}}\");",
+            f"println_str(at(m[{key}].tags, {change} % 2));",
+            f"println_str(m[{key}].tags[{{ let _ = {change}; 1 }}]);",
+            f"println_str(su(swap(m[{key}], f\"{{{change}}}\")));",
+            f"kept = vec.push([m[{key}]], mk({change}));",
+            f"kept = [pick(m[{key}], mk(1), {change} > 1)];",
+            f"let (u, _) = (m[{key}], {change}); println_str(su(u));",
+            f"for s in m[{key}].tags {{ println_str(s); let _ = {change}; }};",
+        ])
+        return f"have(&mut m, {key}); {text}"
+
+
 @dataclass
 class Case:
     seed: int
@@ -1688,16 +1956,17 @@ def program(cases: list[Case], prelude: str = PRELUDE) -> str:
     """The source of a program that runs `cases` one after the other."""
     calls = "".join(f'println_str("{MARKER}{case.seed}"); run{case.seed}();\n' for case in cases)
     main = f"fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{calls}0\n}}\n"
-    return "\n".join([prelude, *(case.text() for case in cases), main])
+    source = "\n".join([prelude, *(case.text() for case in cases), main])
+    return source.replace(EFFECTS, SHARED_EFFECTS)
 
 
 def with_panics(source: str, place: str) -> str:
     """A program of `program`, where a case can panic at a `place` of `PANICS`."""
     for text, other in PANICS[place].items():
         source = source.replace(text, other)
-    source = source.replace("import std.io;", "import std.io;\nimport std.env;\nimport std.concurrent;")
+    source = source.replace("import std.io;", "import std.io;\nimport std.env;")
     source = re.sub(r"^(println_str\(.*\); )(run\d+)\(\);$", r"\1guarded(|| -> () { \2(); });", source, flags=re.MULTILINE)
-    return (source + GUARDED).replace(EFFECTS, PANIC_EFFECTS)
+    return source.replace(SHARED_EFFECTS, PANIC_EFFECTS) + GUARDED.replace(EFFECTS, PANIC_EFFECTS)
 
 
 def reductions(node: Node) -> Iterator[Node]:

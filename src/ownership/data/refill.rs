@@ -298,7 +298,7 @@ impl<'w, 'l> RefillWalk<'w, 'l> {
             Step::Choice(branches) => branches.iter().flatten().any(|step| self.reads(step)),
             Step::Loop(_, body) => body.iter().any(|step| self.reads(step)),
             // What these put in a place does not need the old value.
-            Step::Write(_) | Step::Begin(_) => false,
+            Step::Write(_) | Step::Begin(_) | Step::Elsewhere(..) => false,
             Step::Break(_) | Step::Continue(_) | Step::Return | Step::Stop => false,
         }
     }

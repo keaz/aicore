@@ -26,6 +26,7 @@ use crate::contracts::old::{old_value, old_values};
 use crate::ir_builder::PLACE_INDEX_BINDING_PREFIX;
 use refill::{Index, Refill};
 
+mod map_reads;
 mod refill;
 
 /// What [`analyze_data`] found out.
@@ -304,6 +305,13 @@ pub(super) struct DataAnalysis<'a> {
     handles: &'a BTreeMap<ir::SymbolId, FnOwnership>,
     /// Where handles move.
     moves: &'a BTreeMap<ir::NodeId, MovedParts>,
+    /// The variables that stand for a value which something else has too.
+    names: &'a BTreeMap<BindingKey, NameFor>,
+    /// The types of the values in a `ThreadLocal`, see `map_reads.rs`.
+    in_thread_locals: BTreeSet<String>,
+    /// The types of the values that a closure of the program can change through a `RefMut`
+    /// which it captured, see `map_reads.rs`.
+    in_closures: BTreeSet<String>,
     order: CallOrder,
     /// The types of the expressions that `TypecheckOutput::expr_types` leaves
     /// out.
@@ -353,6 +361,9 @@ impl<'a> DataAnalysis<'a> {
             analysis,
             handles: &program.ownership.functions,
             moves: &program.ownership.moves,
+            names: &program.ownership.names,
+            in_thread_locals: BTreeSet::new(),
+            in_closures: BTreeSet::new(),
             params: BTreeMap::new(),
             caught_params: BTreeMap::new(),
             borrows: BTreeMap::new(),
@@ -363,6 +374,8 @@ impl<'a> DataAnalysis<'a> {
             visible_ends: BTreeMap::new(),
         };
         data.find_visible_ends(&checked.generic_instantiations);
+        data.find_thread_locals(&checked.generic_instantiations);
+        data.find_changing_closures(checked);
         data
     }
 
@@ -637,6 +650,7 @@ impl<'a> DataAnalysis<'a> {
             "aic_vec_get_intrinsic" => return Some(ResultView::Element(ElementRead::Get)),
             "aic_vec_first_intrinsic" => return Some(ResultView::Element(ElementRead::First)),
             "aic_vec_last_intrinsic" => return Some(ResultView::Element(ElementRead::Last)),
+            "aic_map_get_intrinsic" => return Some(ResultView::Element(ElementRead::MapGet)),
             name if known_summary(name).is_some_and(|known| known.borrowed_result) => {
                 return Some(ResultView::Shared);
             }
@@ -711,9 +725,6 @@ struct Analyzed {
     borrows: Borrows,
 }
 
-/// What identifies a binding when a function is turned into steps again.
-type BindingKey = (u8, u32, String);
-
 /// The first part of the key of a `let` binding, with its symbol.
 const LET_KEY: u8 = 1;
 /// The first part of the key of a name in a pattern, with its node.
@@ -732,6 +743,8 @@ struct Owners {
     matches: BTreeSet<ir::NodeId>,
     /// The hidden iterators of the `for` loops that move the elements out.
     loops: BTreeSet<BindingKey>,
+    /// The calls that read a value of a `Map` and give it an owner.
+    reads: BTreeSet<ir::NodeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -789,6 +802,12 @@ struct Local {
     /// The binding is a reference; then `origins` has the places that it can
     /// refer to, of all its assignments.
     is_reference: bool,
+    /// Set for the hidden local that a read of a `Map` makes: the call.
+    map_read: Option<ir::NodeId>,
+    /// The type of that `Map`.
+    map_type: String,
+    /// What the value is when the local is not the only way to it.
+    name_for: Option<NameFor>,
 }
 
 /// A `for` loop over a `Vec`.
@@ -820,6 +839,8 @@ enum Lent {
     /// Stands for all references in the closure that the caller passes for the
     /// parameter with this index.
     InParam(usize),
+    /// The same for a parameter of a closure.
+    InClosureParam,
 }
 
 /// The places behind the references, as far as the function knows them.
@@ -827,7 +848,7 @@ fn places_behind(references: &[Captured]) -> impl Iterator<Item = &Place> {
     let known = references.iter();
     known.filter_map(|captured| match &captured.lent {
         Lent::Place { place, .. } => Some(place),
-        Lent::InParam(_) => None,
+        Lent::InParam(_) | Lent::InClosureParam => None,
     })
 }
 
@@ -880,6 +901,9 @@ enum Step {
     Write(Place),
     /// The value in the place changes.
     Change(Place, Span),
+    /// A value of this type changes or goes away through one of several names for it: other
+    /// locals than these can stand for it too, see `map_reads.rs`.
+    Elsewhere(String, BTreeSet<RootId>),
     /// Values with a single owner move out of these places, with the data in
     /// them.
     Move(Vec<Place>),
@@ -912,6 +936,9 @@ struct Keep {
     is_refilled: bool,
     /// See [`Operand::Grow`]. No reason for a second owner.
     grows: bool,
+    /// A function value gets the value in a generic function. The code of an instance can
+    /// lend the value, which its types decide, see [`DataAnalysis::lends`].
+    can_be_lent: bool,
 }
 
 /// What the code around an expression does with its value.
@@ -1204,6 +1231,13 @@ impl<'l> Lowering<'l> {
             branches: BTreeSet::new(),
             vec_loop: None,
             is_reference: self.is_reference(ty),
+            map_read: None,
+            map_type: String::new(),
+            name_for: match kind {
+                LocalKind::Owned => None,
+                LocalKind::Outside => Some(NameFor::KeptValue),
+                _ => Some(NameFor::Argument),
+            },
         });
         self.locals.len() - 1
     }
@@ -1389,6 +1423,7 @@ impl<'l> Lowering<'l> {
                         self.caught_references.push((captured, runner.clone()));
                     }
                 }
+                Lent::InClosureParam => {}
             }
         }
     }
@@ -1421,6 +1456,9 @@ impl<'l> Lowering<'l> {
         match self.category(&value.ty) {
             ValueCategory::Plain => return,
             ValueCategory::Unique => {
+                for place in &value.places {
+                    self.change_elsewhere(place, out);
+                }
                 out.push(Step::Move(value.places.clone()));
                 return;
             }
@@ -1442,6 +1480,7 @@ impl<'l> Lowering<'l> {
             refilled: value.refilled,
             is_refilled: false,
             grows: false,
+            can_be_lent: false,
         });
     }
 
@@ -1459,6 +1498,7 @@ impl<'l> Lowering<'l> {
             refilled: value.refilled,
             is_refilled: false,
             grows: true,
+            can_be_lent: false,
         });
     }
 
@@ -1473,11 +1513,13 @@ impl<'l> Lowering<'l> {
 
     fn write(&mut self, place: Place, out: &mut Vec<Step>) {
         self.changes.extend(self.changed_with(&place));
+        self.change_elsewhere(&place, out);
         out.push(Step::Write(place));
     }
 
     fn change(&mut self, place: Place, span: Span, out: &mut Vec<Step>) {
         self.changes.extend(self.changed_with(&place));
+        self.change_elsewhere(&place, out);
         out.push(Step::Change(place, span));
     }
 
@@ -1539,6 +1581,7 @@ impl<'l> Lowering<'l> {
             self.locals[local].branches = value.branches;
             self.locals[local].closures = value.closures;
             self.locals[local].captures = value.captures;
+            self.locals[local].name_for = self.data.names.get(&key).copied();
             self.locals[local].key = Some(key);
         }
         self.locals[local].hold_references(references);
@@ -1557,6 +1600,8 @@ impl<'l> Lowering<'l> {
         self.locals[local].closures = value.closures;
         self.locals[local].captures = value.captures;
         self.locals[local].hold_references(value.references);
+        // A call can give a name for a value that its argument keeps.
+        self.locals[local].name_for = Some(NameFor::KeptValue);
         out.push(Step::Begin(Place::root(local)));
         Value {
             places: vec![Place::root(local)],
@@ -1678,6 +1723,7 @@ impl<'l> Lowering<'l> {
             || self.category(&ty) == ValueCategory::Unique
             || self.is_part_of_destructured(expr)
         {
+            let name_for = self.data.names.get(&key).copied();
             let name = key.2;
             let keeper = match &expr.kind {
                 ir::ExprKind::Call { callee, .. } if callee_name(callee) == FOR_ITERATOR => {
@@ -1687,6 +1733,7 @@ impl<'l> Lowering<'l> {
             };
             let references = self.keep_expr(expr, &ty, keeper, out);
             let local = self.new_local(&name, &ty, LocalKind::Owned);
+            self.locals[local].name_for = name_for;
             self.locals[local].hold_references(references);
             out.push(Step::Begin(Place::root(local)));
             self.name_local(&name, local);
@@ -2310,9 +2357,10 @@ impl<'l> Lowering<'l> {
                 let mut guard_steps = Vec::new();
                 let since = self.changes.len();
                 self.eval(guard, &Need::Borrow, &mut guard_steps);
+                let is_changed_elsewhere = self.is_changed_in(&value, &guard_steps);
                 out.push(Step::Choice(vec![guard_steps, Vec::new()]));
                 let is_data = self.category(&ty) == ValueCategory::Data;
-                if is_data && self.are_changed(&bases, since) {
+                if is_data && (is_changed_elsewhere || self.are_changed(&bases, since)) {
                     self.owners.matches.insert(node);
                 }
             }
@@ -2470,6 +2518,7 @@ impl<'l> Lowering<'l> {
             let place = Place::root(local);
             self.read(&place, expr.span, out);
             if moves.is_some_and(|moves| moves.contains(&vec![name.clone()])) {
+                self.change_elsewhere(&place, out);
                 out.push(Step::Move(vec![place.clone()]));
             }
             let mut references = Vec::new();
@@ -2527,6 +2576,14 @@ impl<'l> Lowering<'l> {
                 false => LocalKind::Owned,
             };
             let local = self.new_local(&param.name, &ty, kind);
+            self.locals[local].name_for = Some(NameFor::Argument);
+            if short_name(&self.data.analysis.expand(&ty)) == "Fn" {
+                self.locals[local].references.push(Captured {
+                    lent: Lent::InClosureParam,
+                    name: param.name.clone(),
+                    closure: expr.span,
+                });
+            }
             self.name_local(&param.name, local);
         }
         let ret = body.tail.as_ref().map(|tail| self.expr_type(tail));
@@ -2594,7 +2651,13 @@ impl<'l> Lowering<'l> {
                     };
                     operands.push((arg, operand));
                 }
+                let first = self.keeps.len();
                 self.eval_operands(operands, expr.span, out);
+                if !self.generics.is_empty() {
+                    let kept = self.keeps[first..].iter_mut();
+                    kept.filter(|keep| keep.keeper == Keeper::Call(name.clone()))
+                        .for_each(|keep| keep.can_be_lent = true);
+                }
                 return self.owned_unless_plain(&ty);
             }
             let analysis = self.data.analysis;
@@ -2675,8 +2738,19 @@ impl<'l> Lowering<'l> {
                 ty,
                 ..Value::default()
             },
+            Some(ResultView::Element(ElementRead::MapGet))
+                if self.owners.reads.contains(&expr.node)
+                    || !self.stays_in_map(exprs.first().copied(), values.first()) =>
+            {
+                Value::owned()
+            }
             Some(ResultView::Element(read)) => {
                 self.borrows.elements.insert(expr.node, read);
+                if read == ElementRead::MapGet {
+                    let map = values.into_iter().next().unwrap_or_default();
+                    let map_type = self.expr_type(exprs[0]);
+                    return self.read_in_map(expr.node, (map, &map_type), &ty, expr.span, out);
+                }
                 match values.into_iter().next() {
                     Some(container) if !container.places.is_empty() => {
                         self.part(&container, ELEMENT, &ty, expr.span)
@@ -2894,6 +2968,10 @@ impl<'l> Lowering<'l> {
             if matches!(operand, Operand::Change) && value.places.is_empty() {
                 // A plain receiver can be in a box or in a vector.
                 value.places.extend(self.place_of(expr));
+                if value.places.is_empty() {
+                    let ty = self.expr_type(expr);
+                    steps.push(Step::Elsewhere(ty, BTreeSet::new()));
+                }
             }
             parts.push((steps, value, operand, self.changes.len()));
         }
@@ -2934,6 +3012,8 @@ impl<'l> Lowering<'l> {
         let mut kept: Vec<usize> = (0..values.len())
             .filter(|index| matches!(modes[*index], Operand::Keep(_)))
             .collect();
+        let lent = values.iter().flat_map(|value| self.references_in(value));
+        let lent: Vec<Lent> = lent.map(|captured| captured.lent).collect();
         // A part first, then the whole: that shares less.
         kept.sort_by_key(|index| {
             let places = values[*index].places.iter();
@@ -2947,6 +3027,7 @@ impl<'l> Lowering<'l> {
                 }
             }
         }
+        self.change_in_closures(&lent, out);
         for (value, mode) in values.iter().zip(&modes) {
             match mode {
                 Operand::Keep(_) => {}
@@ -3075,6 +3156,7 @@ fn find_repeated(
             Step::Read(..)
             | Step::Write(_)
             | Step::Change(..)
+            | Step::Elsewhere(..)
             | Step::Move(_)
             | Step::Source(_)
             | Step::Begin(_) => {}
@@ -3131,6 +3213,7 @@ impl Liveness<'_, '_> {
         // The steps came with these.
         self.owners.closures.extend(&self.lowering.owners.closures);
         self.owners.matches.extend(&self.lowering.owners.matches);
+        self.owners.reads.extend(self.lowering.kept_reads());
         let mut end = Live::new();
         for (root, local) in self.lowering.locals.iter().enumerate() {
             if local.kind == LocalKind::MutableSelf {
@@ -3179,10 +3262,13 @@ impl Liveness<'_, '_> {
                         self.lose_borrows(&place, &live);
                     }
                 }
+                Step::Elsewhere(ty, known) => self.lose_reads(ty, known, &live),
                 Step::Source(root) => self.source(*root, &live),
                 Step::Begin(place) => {
-                    // A reference can get to a place later than here.
-                    if !self.lowering.locals[place.root].is_reference {
+                    // Other names of the same value have it before this one too, and a
+                    // reference can get to a place later than here.
+                    let local = &self.lowering.locals[place.root];
+                    if !local.is_reference && (local.origins.is_empty() || !place.path.is_empty()) {
                         for place in self.lowering.bases(place) {
                             live.retain(|(read, _), _| !read.is_within(&place));
                         }
@@ -3415,6 +3501,25 @@ impl Liveness<'_, '_> {
         self.lose_borrows_of(place, live, |_| true);
     }
 
+    /// The binding `root` has to own its value, or the one that the reference `root` stands
+    /// for.
+    fn own(&mut self, root: RootId, seen: &mut BTreeSet<RootId>) {
+        if !seen.insert(root) {
+            return;
+        }
+        let lowering = self.lowering;
+        let local = &lowering.locals[root];
+        self.owners.closures.extend(&local.closures);
+        self.owners.reads.extend(local.map_read);
+        if local.is_reference {
+            for origin in &local.origins {
+                self.own(origin.root, seen);
+            }
+        } else if !local.origins.is_empty() {
+            self.owners.bindings.extend(local.key.clone());
+        }
+    }
+
     fn lose_borrows_of(&mut self, place: &Place, live: &Live, concerns: impl Fn(RootId) -> bool) {
         for ((read, through), later) in live {
             let Some(root) = through else {
@@ -3423,11 +3528,7 @@ impl Liveness<'_, '_> {
             if !reads(read, later, place) || !concerns(*root) {
                 continue;
             }
-            let local = &self.lowering.locals[*root];
-            self.owners.closures.extend(&local.closures);
-            if !local.origins.is_empty() {
-                self.owners.bindings.extend(local.key.clone());
-            }
+            self.own(*root, &mut BTreeSet::new());
         }
     }
 }

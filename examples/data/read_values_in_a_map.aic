@@ -1,0 +1,53 @@
+module example.data.read_values_in_a_map;
+
+import std.io;
+import std.map;
+import std.option;
+import std.string;
+import std.vec;
+
+struct Station { name: String, trains: Vec[Int] }
+
+fn stations() -> Map[Int, Station] {
+    let all: Map[Int, Station] = map.new_map();
+    for id in 0..4 {
+        map.insert(all, id, Station { name: f"station {id}", trains: [id, id * 10] });
+    }
+    all
+}
+
+// Reads each station in the place where the map keeps it. No name here is an owner.
+fn count_trains(all: Map[Int, Station]) -> Int {
+    let mut sum = 0;
+    for id in 0..5 {
+        match map.get(all, id) {
+            Some(station) => { sum += station.trains.len(); },
+            None => (),
+        };
+    }
+    sum
+}
+
+// `closed` is still in use when the map changes, so it is an owner of its value.
+fn close(all: RefMut[Map[Int, Station]], id: Int) -> String {
+    let closed = (*all)[id];
+    map.remove(*all, id);
+    f"{closed.name} had {closed.trains.len()} trains"
+}
+
+// The map and the list have the same station. The change makes a copy of its trains first.
+fn with_train(all: Map[Int, Station], id: Int, train: Int) -> Vec[Int] {
+    let mut trains = all[id].trains;
+    trains[0] = train;
+    trains
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut all = stations();
+    println_int(count_trains(all));
+    println_str(close(&mut all, 2));
+    println_int(count_trains(all));
+    println_int(with_train(all, 1, 77)[0]);
+    println_str(f"{all[3].name}: {all[1].trains[0]}");
+    0
+}

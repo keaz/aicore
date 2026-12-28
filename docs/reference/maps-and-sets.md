@@ -197,6 +197,37 @@ fn main() -> Int effects { io } capabilities { io } {
 - A panic loses nothing.
 - When another thread changes the entry in the meantime, that change is lost. Use a `Mutex` around the map, as with `get` and `insert`.
 
+## Reading Costs
+
+`m[key]` and `map.get(m, key)` read the value in the place where the map keeps it. Nothing is copied or counted, for a short and for a long value:
+
+```aic
+import std.map;
+import std.vec;
+
+struct Station { name: String, trains: Vec[Int] }
+
+fn trains_at(all: Map[Int, Station], id: Int) -> Int {
+    match map.get(all, id) {
+        Some(station) => station.trains.len(), // the map stays the only owner
+        None => 0,
+    }
+}
+
+fn main() -> Int { trains_at(map.new_map(), 1) }
+```
+
+The compiler gives the value a second owner when it has to outlive its place in the map. That costs one count and copies nothing:
+
+- The program keeps the value: it returns the value, or puts it into a list, a struct or a closure that leaves the scope.
+- The map can change while a name for the value is still in use, as in `let old = m[key]; map.remove(m, key); show(old)`. The same holds for an argument and for the guard of a `match`: `show(m[key], map.size(map.clear(m)))` shows the value from before.
+- A second thread can reach the map. Then each read makes an owner, because the other thread could remove the entry.
+- The map can have another name, and a change through that name does not show here. So a read makes an owner when the map itself is a name for a value that something else keeps, as `row` in `let row = rows[0]; row[key]`. A read of `rows[0][key]` makes none. A change through such a name, or of a parameter, counts as a change of each map with the same type.
+- A call can run a closure that captured a `RefMut` to such a map, as `f()` in `let old = m[key]; f(); show(old)`. The call counts as a change of the map when a closure of the program has a reference to a value with this type of map in it.
+- A `ThreadLocal` of the program can hold a map of this type. Then each read of such a map makes an owner, in the whole program.
+
+So a value from a map is always the value at the time of the read. No program can see where it is, except through speed.
+
 ## Memory
 
 A map owns its keys and values.
@@ -211,6 +242,7 @@ A map owns its keys and values.
 - [`examples/core/changed_maps.aic`](../../examples/core/changed_maps.aic): functions that change a map or set of their caller, and [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic): `E1378`
 - [`examples/data/map_update.aic`](../../examples/data/map_update.aic): lists, texts and structs in a map that change in their place
 - [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
+- [`examples/data/read_values_in_a_map.aic`](../../examples/data/read_values_in_a_map.aic): reads that make no owner, and those that need one
 - [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
 - [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values
 - [`examples/core/map_string_workload.aic`](../../examples/core/map_string_workload.aic): a loop that replaces a value, to measure

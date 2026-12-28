@@ -257,6 +257,7 @@ const RUNS_OPERANDS: &[&str] = &[
     "map_get",
     "map_insert",
     "map_items",
+    "map_peek",
     "map_put_back",
     "map_remove",
     "map_take",

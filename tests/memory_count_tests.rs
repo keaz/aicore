@@ -397,6 +397,86 @@ fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
     }
 }
 
+/// A read of a map leaves the value where it is. When another thread can reach the map, the
+/// value gets one owner. So does a value that the program keeps, also in a map of its own.
+#[test]
+fn a_read_of_a_map_makes_no_owner_without_need() {
+    let own = "let m = table();";
+    let shared = "let Ok(all) = try_arc_new(table()) else { return 1 };
+        let Ok(m) = arc_get(all) else { return 1 };";
+    for (turn, in_own, in_shared) in [
+        ("n += m[i].list[0];", 0, 3),
+        ("let it = m[i]; n += it.list[0];", 0, 3),
+        ("let list = m[i].list; n += list[0];", 0, 3),
+        (
+            "let it = m[i]; if i == 1 { continue; }; n += it.list[0];",
+            0,
+            3,
+        ),
+        (
+            "let it = if i > 1 { m[i] } else { m[0] }; n += it.list[0];",
+            0,
+            3,
+        ),
+        (
+            "match map.get(m, i) { Some(it) => { n += it.list[0]; }, None => () };",
+            0,
+            3,
+        ),
+        (
+            "let Some(it) = map.get(m, i) else { return 1 }; n += it.list[0];",
+            0,
+            3,
+        ),
+        // A generic function that lends the value to a closure.
+        (
+            "n += with(m, i, |it: Info| -> Int { it.list[0] }).unwrap_or(0);",
+            0,
+            3,
+        ),
+        // The value has another owner after the change.
+        ("let it = m[i]; map.remove(m, i); n += it.list[0];", 3, 3),
+        // The program keeps the whole value on each path that uses it.
+        ("let it = m[i]; kept = vec.push(kept, it);", 3, 3),
+        (
+            "match map.get(m, i) { Some(it) => { kept = vec.push(kept, it); }, None => () };",
+            3,
+            3,
+        ),
+    ] {
+        for (map, expected) in [(own, in_own), (shared, in_shared)] {
+            let body = format!(
+                "struct Info {{ name: String, list: Vec[Int] }}
+                fn table() -> Map[Int, Info] {{
+                    let m: Map[Int, Info] = map.new_map();
+                    for i in 0..3 {{ map.insert(m, i, Info {{ name: \"n\", list: vec.vec_of(i) }}); }};
+                    m
+                }}
+                fn with[R](m: Map[Int, Info], key: Int, look: Fn(Info) -> R) -> Option[R] {{
+                    match map.get(m, key) {{ Some(it) => Some(look(it)), None => None }}
+                }}
+                fn main() -> Int {{
+                    {map}
+                    let mut n = 0;
+                    let mut kept: Vec[Info] = [];
+                    for i in 0..3 {{ {turn} }};
+                    n * 0
+                }}"
+            );
+            let counted = count_with(&body, &[], &[]);
+            assert_eq!(
+                counted.output.status.code(),
+                Some(0),
+                "{}",
+                counted.stderr()
+            );
+            let made = counted.number("retain.local") + counted.number("retain.atomic");
+            assert_eq!(made, expected, "{turn} {map}");
+            assert!(counted.is_balanced(), "{turn} {map}");
+        }
+    }
+}
+
 #[test]
 fn bytes_order_and_string_search_use_no_scratch_blocks() {
     let body = format!(

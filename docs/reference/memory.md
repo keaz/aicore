@@ -389,6 +389,7 @@ See [`examples/verify/conn_states.aic`](../../examples/verify/conn_states.aic). 
 A name that borrows costs nothing: no count changes when it gets the value or when its scope ends. The compiler decides it for each name, and falls back to an owner of its own when it is not sure:
 
 - **A name for a part of a value** (`let n = user.name;`, `match user { ... }`, `let (a, b) = pair;`) borrows while the value stays as it is. If the value is assigned, changed or handed over while the name is still in use, the name owns its part. So `n` always keeps the value it had at the start.
+- **A value of a map** (`let user = users[id];`, `match map.get(users, id) { ... }`) stays in the map, and the name borrows it, with the same rule: when the map changes while the name is in use, the name owns the value. In a map that a second thread can reach, each read makes an owner. See [Reading costs](./maps-and-sets.md#reading-costs).
 - **Parts leave one by one.** `User { name: u.name, tags: vec.push(u.tags, t) }` takes both fields out of `u` when nothing reads them later, so `vec.push` changes the vector in place.
 - **A new value from the old one.** `v[i] = change(v[i]);`, `rows[i].cells = vec.push(rows[i].cells, x);` and `*r = change(*r);` move the old value into the call, because the statement gives the place a new one. So `change` gets the only owner and works in place. The value gets a second owner, and a change copies it, when the place can still need it:
   - the statement reads the place, or another element of the same `Vec`, after the call got the value

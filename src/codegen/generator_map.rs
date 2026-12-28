@@ -1,6 +1,7 @@
 //! `std.map`: the calls of the runtime functions for maps, and the descriptor
 //! that tells the runtime about the keys and values of a `Map[K, V]`.
 
+use super::generator_memory::ValuePlace;
 use super::*;
 use crate::core_traits::CoreTrait;
 
@@ -38,6 +39,14 @@ impl MapTypes {
         let (key, value) = (llvm_slot_type(&self.key), llvm_slot_type(&self.value));
         format!("{{ {key}, {value} }}")
     }
+}
+
+/// A value in the place where a map keeps it.
+pub(super) struct FoundValue {
+    pub(super) value: Value,
+    pub(super) has_value: String,
+    /// Owns the value when another thread can reach the map, and has nothing otherwise.
+    pub(super) keeper: Option<ValuePlace>,
 }
 
 /// The map argument of a call.
@@ -463,6 +472,56 @@ impl<'a> Generator<'a> {
             map.descriptor, map.handle, numbers[2], numbers[0], numbers[1]
         ));
         Some(self.share_value(map.value, fctx))
+    }
+
+    /// Looks a key up and leaves the value to the map. When another thread can reach the
+    /// map, the value gets an owner here, see `keep_found_value`.
+    pub(super) fn gen_map_peek(
+        &mut self,
+        node: ir::NodeId,
+        map: &Value,
+        map_span: crate::span::Span,
+        key: &ir::Expr,
+        fctx: &mut FnCtx,
+    ) -> Option<FoundValue> {
+        let types = self.map_types(&map.ty, "get", map_span)?;
+        let handle = self.extract_named_handle_from_value(map, "Map", "get", map_span, fctx)?;
+        let descriptor = self.map_type_operand(&types);
+        let key = self.gen_map_element("get key", key, &types.key, fctx)?;
+        let hash = self.map_key_hash(&key, fctx);
+        let key = self.value_to_i8_ptr(&key, fctx);
+        let slot = self.alloc_entry_slot(&types.value, fctx);
+        let ty = llvm_slot_type(&types.value);
+        let [out, status, has_value, value, is_owned, owned] =
+            std::array::from_fn(|_| self.new_temp());
+        fctx.lines.extend([
+            format!("  {out} = bitcast {ty}* {slot} to i8*"),
+            format!(
+                "  {status} = call i64 @aic_rt_map_peek(i8* {descriptor}, i64 {handle}, i64 {hash}, i8* {key}, i8* {out})"
+            ),
+            format!("  {has_value} = icmp ne i64 {status}, 0"),
+            format!("  {value} = load {ty}, {ty}* {slot}"),
+        ]);
+        let mut keeper = None;
+        if self.type_has_shared(&types.value) {
+            fctx.lines.extend([
+                format!("  {is_owned} = icmp eq i64 {status}, 2"),
+                format!("  {owned} = select i1 {is_owned}, {ty} {value}, {ty} zeroinitializer"),
+            ]);
+            let owned = Value {
+                ty: types.value.clone(),
+                repr: Some(owned),
+            };
+            keeper = Some(self.keep_found_value(node, &owned, fctx));
+        }
+        Some(FoundValue {
+            value: Value {
+                repr: (types.value != LType::Unit).then_some(value),
+                ty: types.value,
+            },
+            has_value,
+            keeper,
+        })
     }
 
     fn gen_map_get_call(

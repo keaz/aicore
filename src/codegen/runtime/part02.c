@@ -3097,6 +3097,14 @@ void aic_rt_map_insert(
     }
 }
 
+static void aic_rt_map_no_value(const AicRtMapType* type, void* out_value) {
+    if (type->value_size == 8) {
+        memset(out_value, 0, 8);
+    } else {
+        memset(out_value, 0, (size_t)type->value_size);
+    }
+}
+
 /* Returns 1 and writes the value, which the caller owns, or returns 0 and
  * writes zeros. */
 int64_t aic_rt_map_get(
@@ -3112,11 +3120,7 @@ int64_t aic_rt_map_get(
         found = aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key);
     }
     if (found < 0) {
-        if (type->value_size == 8) {
-            memset(out_value, 0, 8);
-        } else {
-            memset(out_value, 0, (size_t)type->value_size);
-        }
+        aic_rt_map_no_value(type, out_value);
         return 0;
     }
     aic_rt_map_elem_copy(
@@ -3127,6 +3131,33 @@ int64_t aic_rt_map_get(
         atomic_load_explicit(&slot->shared, memory_order_relaxed)
     );
     return 1;
+}
+
+/* As `aic_rt_map_get`, but the map stays the only owner of the value, and the result is 1.
+ * When another thread can remove the entry, the caller gets an owner, and the result is 2. */
+int64_t aic_rt_map_peek(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    const void* key,
+    void* out_value
+) {
+    AIC_RT_USE_MAP(slot, handle);
+    int64_t found = -1;
+    if (slot != NULL && aic_rt_map_has_type(slot, type)) {
+        found = aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key);
+    }
+    if (found < 0) {
+        aic_rt_map_no_value(type, out_value);
+        return 0;
+    }
+    void* value = aic_rt_map_value_at(slot, (size_t)found);
+    if (atomic_load_explicit(&slot->shared, memory_order_relaxed) == 0) {
+        aic_rt_map_copy(out_value, value, type->value_size);
+        return 1;
+    }
+    aic_rt_map_elem_copy(type->value_ops, out_value, value, type->value_size, 1);
+    return 2;
 }
 
 int64_t aic_rt_map_contains(

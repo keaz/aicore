@@ -701,6 +701,13 @@
   "examples/data/net_typed_endpoint_u16.aic": {
     "main": {"overflow": "1* 2* 3* of 3"}
   },
+  "examples/data/read_values_in_a_map.aic": {
+    "example.data.read_values_in_a_map::close": {"index": "of 1"},
+    "example.data.read_values_in_a_map::count_trains": {"overflow": "of 1"},
+    "example.data.read_values_in_a_map::main": {"index": "1 of 4"},
+    "example.data.read_values_in_a_map::stations": {"overflow": "1 of 1"},
+    "example.data.read_values_in_a_map::with_train": {"index": "of 2"}
+  },
   "examples/data/regex_capture_groups.aic": {
     "example.data.regex_capture_groups::main": {"overflow": "1* 2* of 2"}
   },

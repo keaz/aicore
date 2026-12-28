@@ -239,6 +239,8 @@ pub(super) struct MemCtx {
     pub(super) operand_hazard: bool,
     /// The places of values, by register.
     pub(super) places: BTreeMap<String, ValuePlace>,
+    /// The reads of maps whose value the current `let` can name.
+    pub(super) named_reads: generator_borrow::NamedReads,
     /// Pointers to the locals whose whole value certainly moved away here, so
     /// that no code is needed to release them.
     pub(super) empty_slots: BTreeSet<String>,
