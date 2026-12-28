@@ -245,6 +245,22 @@ def check_overflow(builder: Builder) -> dict[str, str]:
     return found
 
 
+def is_reading(value: object) -> bool:
+    """Whether the value can be a measured number. A report from a file can have anything."""
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return is_number and 0 <= value <= sys.float_info.max
+
+
+def ratio_of(value: float, base: float) -> float | None:
+    """`value / base` when both are more than 0 and a number can say it. Only such a ratio
+    has a logarithm. A short program can end before the clock of the processor has moved,
+    so a time of 0 is no error, but it says nothing about a factor or a change."""
+    if not (value and base):
+        return None
+    ratio = value / base
+    return ratio if 0 < ratio <= sys.float_info.max else None
+
+
 def spread_of(values: list[float]) -> float | None:
     """How far the middle half of the runs is apart. One run says nothing about it."""
     if len(values) < 2:
@@ -270,7 +286,11 @@ def summary_of(runs: list[dict], name: str, statistic: str, missing: dict[str, s
             metrics[metric] = {"unavailable": missing.get(metric, reason)}
             continue
         entry = {side: STATISTICS[statistic](values[side]) for side in SIDES}
-        entry["ratio"] = entry["aic"] / entry["rust"] if entry["rust"] else None
+        entry["ratio"] = ratio_of(entry["aic"], entry["rust"])
+        if entry["ratio"] is None and entry["aic"] and entry["rust"]:
+            reason = f"the ratio of {entry['aic']} and {entry['rust']} is too large for a number"
+            metrics[metric] = {"unavailable": reason}
+            continue
         entry["spread"] = {side: spread_of(values[side]) for side in SIDES}
         entry["noisy"] = any((spread or 0) > NOISE_LIMIT for spread in entry["spread"].values())
         metrics[metric] = entry
@@ -316,7 +336,11 @@ class Measurement:
                     if case.name in self.errors:
                         break
                     try:
-                        numbers = measure(self.programs[case.name][side], case.output)
+                        program = self.programs[case.name][side]
+                        numbers = measure(program, case.output)
+                        for metric, value in numbers.items():
+                            if not is_reading(value):
+                                raise failed(f"{program.name}: {metric} is {value}")
                     except Result as result:
                         if result.status != "failed":
                             raise
@@ -469,9 +493,12 @@ def print_report(report: dict) -> None:
         ratio = averages.get(metric, {}).get("ratio")
         cells.append(f"{ratio:.2f}" + ("~" if averages[metric]["noisy"] else "") if ratio else "-")
     print(f"  {'average':16}{''.join(f'{cell:>14}' for cell in cells)}")
-    reasons = {entry["unavailable"] for entry in averages.values() if "unavailable" in entry}
-    for reason in sorted(reasons):
-        print(f"  no average: {reason}")
+    reasons: dict[str, list[str]] = {}
+    for metric, entry in averages.items():
+        if "unavailable" in entry:
+            reasons.setdefault(entry["unavailable"], []).append(metric)
+    for reason, metrics in reasons.items():
+        print(f"  no average of {', '.join(metrics)}: {reason}")
     startup = [
         f"{metric} {shown(metric, entry['aic'])} and {shown(metric, entry['rust'])}"
         for metric, entry in report["startup"].items()
@@ -554,15 +581,37 @@ def differences_between(before: dict, after: dict) -> list[str]:
     return reasons
 
 
+def wrong_numbers_of(report: dict) -> list[str]:
+    """The numbers of a report that no measurement gives. The times of a pair can be 0."""
+    wrong = []
+    for name, pair in report["pairs"].items():
+        for metric, entry in pair.get("metrics", {}).items():
+            if "unavailable" in entry:
+                continue
+            values = {side: entry.get(side) for side in SIDES}
+            spreads = {f"the spread of {side}": it for side, it in entry.get("spread", {}).items()}
+            found = {**values, **{what: it for what, it in spreads.items() if it is not None}}
+            bad = [f"{what} is {value}" for what, value in found.items() if not is_reading(value)]
+            if not bad:
+                expected, ratio = ratio_of(values["aic"], values["rust"]) or 0, entry.get("ratio")
+                fits = is_reading(ratio) and math.isclose(ratio, expected, rel_tol=1e-9)
+                if not fits and (expected or ratio is not None):
+                    bad.append(f"the ratio is {ratio}, and the values give {expected or 'none'}")
+            wrong += [f"{name}, {metric}: {reason}" for reason in bad]
+    return wrong
+
+
 def change_of(metric: str, before: dict, after: dict) -> dict:
     """How one metric of a pair changed, and what a reader must know about it."""
     for when, entry in (("before", before), ("after", after)):
         if "unavailable" in entry:
             return {"note": f"no number {when}: {entry['unavailable']}"}
-    # A short program can end before the clock of the processor has moved.
-    if not all(entry[side] for entry in (before, after) for side in ("aic", "rust")):
-        return {"note": "a value is 0"}
-    aic, rust = after["aic"] / before["aic"], after["rust"] / before["rust"]
+    if not all(entry[side] for entry in (before, after) for side in SIDES):
+        values = [" to ".join(shown(metric, entry[side]) for entry in (before, after)) for side in SIDES]
+        return {"note": f"a value is 0: AICore {values[0]}, Rust {values[1]}"}
+    aic, rust = (ratio_of(after[side], before[side]) for side in SIDES)
+    if aic is None or rust is None:
+        return {"note": "the change is too large for a number"}
     noise = max((spread or 0) for entry in (before, after) for spread in entry["spread"].values())
     notes = []
     if before["noisy"] or after["noisy"]:
@@ -580,12 +629,15 @@ def compare(options: argparse.Namespace) -> int:
         before, after = read_report(options.before), read_report(options.after)
         if reasons := differences_between(before, after):
             raise failed("the reports do not fit together:\n  " + "\n  ".join(reasons))
+        reports = {"before": before, "after": after}
+        if wrong := [f"{when}: {reason}" for when, it in reports.items() for reason in wrong_numbers_of(it)]:
+            raise failed("a report has wrong numbers:\n  " + "\n  ".join(wrong))
     except Result as result:
         print(f"rust-comparison: NOT COMPARED: {result}", file=sys.stderr)
         return 1
     set_name, profile = after["set"]["name"], after["profile"]["name"]
     print(f"rust-comparison: set {set_name}, profile {profile}, {after['method']['statistic']}")
-    for when, report in (("before", before), ("after", after)):
+    for when, report in reports.items():
         revision = report["revision"]
         changed = " with changed files" if revision["changed_files"] else ""
         given = f", with another compiler ({report['compiler']['sha256'][:10]})" * report["compiler_was_given"]

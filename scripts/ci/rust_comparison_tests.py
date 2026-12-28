@@ -11,7 +11,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import io
+import itertools
 import json
+import math
 import os
 import re
 import unittest
@@ -190,7 +192,8 @@ class Comparison(unittest.TestCase):
         self.assertEqual((code, report["status"]), (0, "incomplete"), output)
         self.assertEqual(report["pairs"]["two"]["status"], "skipped")
         self.assertIn("unavailable", report["averages"]["instructions"])
-        self.assertIn("no average: no numbers for two", output)
+        metrics = ", ".join(module.AVERAGED)
+        self.assertIn(f"no average of {metrics}: no numbers for two", output)
         self.assertEqual(self.run_set("--skip", "three")[0], 1)
 
     def test_a_metric_that_the_machine_does_not_count_has_no_number(self):
@@ -256,7 +259,8 @@ class Comparison(unittest.TestCase):
         after["revision"]["commit"] = "bbbbbb0123"
         entry = after["pairs"]["one"]["metrics"]["instructions"]
         entry.update(aic=2_000_000, ratio=2)
-        after["pairs"]["two"]["metrics"]["instructions"]["rust"] *= 1.5
+        entry = after["pairs"]["two"]["metrics"]["instructions"]
+        entry.update(rust=1_500_000, ratio=1 / 1.5)
         code, output = self.compare(report, after)
         self.assertEqual(code, 0, output)
         self.assertNotIn("each change is noise", output)
@@ -267,17 +271,124 @@ class Comparison(unittest.TestCase):
         self.assertIn("average          +41.4% (with 1 of 2 changes that have a note)", output)
         self.assertIn("not compared, no number before: Linux test does not count them", output)
 
-    def test_a_value_of_zero_has_no_part_in_a_comparison(self):
-        report = self.run_set()[1]
-        for when, side in (("before", "aic"), ("before", "rust"), ("after", "aic"), ("after", "rust")):
-            with self.subTest(when=when, side=side):
-                reports = {"before": report, "after": report}
-                reports[when] = copy.deepcopy(report)
-                reports[when]["pairs"]["one"]["metrics"]["instructions"][side] = 0
-                code, output = self.compare(reports["before"], reports["after"])
+    @staticmethod
+    def with_values(report: dict, metric: str, **values: float) -> dict:
+        """A copy of the report, in which the pair `one` has these values and their ratio."""
+        report = copy.deepcopy(report)
+        entry = report["pairs"]["one"]["metrics"][metric]
+        entry.update(values)
+        entry["ratio"] = entry["aic"] / entry["rust"] if entry["aic"] and entry["rust"] else None
+        return report
+
+    def part_of(self, output: str, metric: str) -> list[str]:
+        """The lines of `compare` for this metric."""
+        lines = output.splitlines()
+        start = lines.index(f"  {metric}") + 1
+        following = (at for at, line in enumerate(lines[start:], start) if not line.startswith("    "))
+        return lines[start : next(following, len(lines))]
+
+    def test_a_time_of_zero_has_no_part_in_a_comparison(self):
+        full, less = self.run_set()[1], self.run_set("--skip", "two")[1]
+        changes = {"0.0 ms to 2.0 ms": (0.0, 0.002), "2.0 ms to 0.0 ms": (0.002, 0.0), "0.0 ms to 0.0 ms": (0.0, 0.0)}
+        for base, metric, side, (shown, values) in itertools.product(
+            (full, less), ("user_cpu", "system_cpu", "instructions"), ("aic", "rust"), changes.items()
+        ):
+            with self.subTest(metric=metric, side=side, values=values, status=base["status"]):
+                other = "rust" if side == "aic" else "aic"
+                before, after = (self.with_values(base, metric, **{side: it, other: 0.004}) for it in values)
+                code, output = self.compare(before, after)
                 self.assertEqual(code, 0, output)
-                self.assertIn("one              not compared, a value is 0", output)
-                self.assertIn("average          none, a pair is missing", output)
+                part = self.part_of(output, metric)
+                self.assertIn("one              not compared, a value is 0", part[0])
+                if metric != "instructions":
+                    self.assertIn(shown, part[0])
+                    self.assertIn("4.0 ms to 4.0 ms", part[0])
+                self.assertNotIn("%", part[0])
+                self.assertNotIn("the machine was different", part[0])
+                # The other pair and the other metrics keep their numbers.
+                self.assertEqual("%" in part[1], base is full, output)
+                self.assertIn("%", self.part_of(output, "elapsed")[0])
+                if metric == "system_cpu":
+                    self.assertEqual(len(part), 2)
+                else:
+                    self.assertEqual(part[2:], ["    average          none, a pair is missing"])
+
+    def test_a_report_with_a_wrong_number_is_refused(self):
+        full, less = self.run_set()[1], self.run_set("--skip", "two")[1]
+        wrong = (-0.001, math.nan, math.inf, -math.inf, 10**400, None, "1", True)
+        places = [(side, value) for side in ("aic", "rust", "ratio") for value in wrong]
+        # A pair with two real times has a factor, and it is the one of these times.
+        places = [it for it in places if it != ("ratio", None)] + [("ratio", 0), ("ratio", 7.0), ("ratio", None)]
+        for base, metric, when, (place, value) in itertools.product(
+            (full, less), ("user_cpu", "system_cpu", "elapsed"), ("before", "after"), places
+        ):
+            with self.subTest(metric=metric, when=when, place=place, value=value, status=base["status"]):
+                reports = dict.fromkeys(("before", "after"), self.with_values(base, metric, aic=0.004, rust=0.004))
+                reports[when] = copy.deepcopy(reports[when])
+                reports[when]["pairs"]["one"]["metrics"][metric][place] = value
+                code, output = self.compare(**reports)
+                self.assertEqual(code, 1, output)
+                self.assertIn("NOT COMPARED", output)
+                self.assertIn(f"{when}: one, {metric}: ", output)
+                self.assertNotIn("%", output)
+        report = self.with_values(full, "user_cpu", aic=0.0)
+        report["pairs"]["one"]["metrics"]["user_cpu"]["ratio"] = math.nan
+        self.assertIn("one, user_cpu: the ratio is nan", self.compare(full, report)[1])
+        report = copy.deepcopy(full)
+        report["pairs"]["two"]["metrics"]["peak_rss"]["spread"]["rust"] = math.nan
+        code, output = self.compare(report, full)
+        self.assertEqual(code, 1, output)
+        self.assertIn("before: two, peak_rss: the spread of rust is nan", output)
+
+    def test_a_change_that_no_number_can_say_is_not_compared(self):
+        report = self.run_set()[1]
+        small, large = (self.with_values(report, "user_cpu", aic=it, rust=it) for it in (1e-300, 1e300))
+        for before, after in ((small, large), (large, small)):
+            code, output = self.compare(before, after)
+            self.assertEqual(code, 0, output)
+            part = self.part_of(output, "user_cpu")
+            self.assertIn("one              not compared, the change is too large for a number", part[0])
+            self.assertEqual(part[2], "    average          none, a pair is missing")
+
+    def test_a_run_with_a_wrong_number_fails(self):
+        launch = module.launch
+        for value in (-0.01, math.nan, math.inf):
+            with self.subTest(value):
+
+                def broken(program: Path):
+                    code, output, errors, numbers = launch(program)
+                    if program.name == "one-rust":
+                        numbers["system_cpu"] = value
+                    return code, output, errors, numbers
+
+                with mock.patch.object(module, "launch", broken):
+                    code, report, output = self.run_set()
+                self.assertEqual((code, report["status"]), (1, "failed"), output)
+                self.assertEqual(report["pairs"]["one"]["reason"], f"one-rust: system_cpu is {value}")
+                self.assertEqual(report["pairs"]["two"]["status"], "measured")
+                self.assertEqual(report["averages"]["user_cpu"], {"unavailable": "no numbers for one"})
+
+    def test_a_time_of_zero_has_no_factor_and_no_average(self):
+        def entry(aic: float, rust: float) -> dict:
+            runs = [
+                {"case": "one", "side": side, "warmup": False, "user_cpu": value}
+                for side, value in (("aic", aic), ("rust", rust))
+            ]
+            return module.summary_of(runs, "one", "median", {})["user_cpu"]
+
+        for values in ((0.0, 0.002), (0.002, 0.0), (0.0, 0.0)):
+            with self.subTest(values):
+                zero = entry(*values)
+                self.assertEqual((zero["aic"], zero["rust"], zero["ratio"]), (*values, None))
+                pairs = {
+                    name: {"status": "measured", "metrics": dict.fromkeys(module.UNITS, it)}
+                    for name, it in (("one", zero), ("two", entry(0.004, 0.002)))
+                }
+                averages = module.averages_of(pairs)
+                self.assertEqual(averages["user_cpu"], {"unavailable": "one: a value is 0"})
+                self.assertNotIn("system_cpu", averages)
+        reason = "the ratio of 1e+300 and 1e-300 is too large for a number"
+        self.assertEqual(entry(1e300, 1e-300), {"unavailable": reason})
 
     def test_a_missing_pair_has_no_part_in_a_comparison(self):
         report, less = self.run_set()[1], self.run_set("--skip", "two")[1]

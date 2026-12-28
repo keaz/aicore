@@ -60,6 +60,7 @@ The check covers the code of the programs and their crates. The standard library
 - **Start:** the report has the same metrics for an empty program, under `startup`. The other values include the start, and nothing is subtracted.
 - **Noise:** a number has the mark `~` when the middle half of its runs is more than 5% apart. Then repeat it on a quiet machine.
 - **Average:** the geometric mean of the factors, and only over a whole set. When one pair failed or was left out with `--skip`, there is none.
+- **A time of 0:** a short program can end before the clock of the processor has moved. The report keeps the 0, but there is no factor and no average, because a 0 says nothing about either.
 - **No number:** a metric that the machine cannot count is `unavailable`, with the reason. Linux also has no peak memory for a program that needs less than the script itself.
 - The report also has the commit, the versions of the tools, the processor and the load, and a checksum of each source, of the compiler and of `std`. It has no local path and no name of a user.
 
@@ -70,6 +71,8 @@ python3 scripts/ci/rust-comparison.py compare before.json after.json
 ```
 
 Both reports must have the same set and programs, profile, method, machine, versions of clang and Rust, and sources. Otherwise the command names each difference and ends with 1. Only the compiler, `std` and the commit may differ. A new version of clang or Rust therefore needs a new "before".
+
+A value of 0 in one of the reports gives no change: the command shows the values of both languages, writes "not compared" for this pair and metric, and gives no average for the metric. The other pairs and metrics keep their numbers. A report with a number that no measurement gives is refused as a whole, and the command names the pair and the metric. That is a negative number, `NaN`, an infinite one, or a factor that is not the one of its two values. `run` ends with such an error too, when a tool says such a number.
 
 For each metric you see both values, the change and both factors. Three notes tell you when not to trust a change: "noisy", "not more than the noise", and "Rust changed, so the machine was different".
 
