@@ -178,12 +178,14 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 - Worker-pool size is configurable at process start via `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default `1`, max `32`, clamped to the async op limit).
 - Submit paths enqueue opaque operation handles and operation metadata into a shared bounded queue.
 - A worker pool activates operations from the shared queue and advances them through per-thread reactors.
-- A worker uses a descriptor only while something keeps the socket open, because another thread can cancel the operation and close the socket at any time, and then the number can stand for another file. It gives the socket to `epoll` or `kqueue` while it holds the lock of the operation, and a closed socket leaves them by itself. With `poll` or `select`, the worker is a user of the socket until the wait ends, at most 25 ms, so a close can take effect that much later.
+- A worker groups operations on the same socket and checks them in start order when the socket is ready. You can submit both a read and a write on one stream before waiting, as in the [event loop example](../examples/io/async_net_event_loop.aic).
+- A descriptor number can be reused as soon as the socket closes. The worker checks the socket generation as well as its descriptor. It keeps the socket open during registration and reuses registrations only while the same sockets in the same order still need the same events. When the worker goes idle, it closes its poller.
+- If creating the poller or registering a socket fails, the worker keeps the sockets open through the fallback wait. A close can then take effect up to 25 ms later.
 - Accepted TCP sockets are registered through the synchronized net handle table, so parallel async accept workers cannot publish duplicate or lost stream handles.
 - Reactor backends:
   - Linux: `epoll`
   - macOS/BSD: `kqueue`
-  - Fallback: `poll`
+  - Other Unix systems and the Unix fallback use `poll`. Windows uses `select`.
 - Active sockets are temporarily switched to non-blocking mode while an async op is in flight and restored when the op completes.
 - Completion data is published through per-operation condition variables.
 - Cancelled operations resolve as typed cancellation errors (`NetError::Cancelled` / `TlsError::Cancelled`).

@@ -122,3 +122,16 @@ fn selections_unregister_after_send_close_timeout_and_cancellation() {
     assert_prints("select_channels", &["-fsanitize=thread"], runs);
     assert_prints("select_channels", &["-DAIC_RT_CHECK_LEAKS=1"], runs);
 }
+
+/// Both native pollers and their poll fallback must tolerate descriptor reuse.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn async_network_readiness_stays_with_its_socket() {
+    let runs: &[(&[&str], &str)] = &[(&[], "ordered reads and no stale events\n")];
+    assert_prints(
+        "async_reactor",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        runs,
+    );
+    assert_prints("async_reactor", &["-fsanitize=thread"], runs);
+}

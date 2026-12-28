@@ -297,6 +297,14 @@ User-facing rules: [Async Operations End by Themselves](../../io-concurrency-run
 
 Verification: `a_forgotten_receive_gives_its_place_and_its_data_back`, `a_forgotten_accept_or_send_leaves_nothing_behind`, `a_forgotten_tls_operation_gives_its_place_and_its_data_back` and `the_last_copy_of_a_file_operation_ends_it` in `tests/handle_cleanup_tests.rs`; `a_future_that_is_dropped_while_it_waits_ends_its_network_operation` in `tests/memory_management_tests.rs`. Example: `examples/io/async_ops_end_themselves.aic`.
 
+### Network worker readiness
+
+One worker handles at most 512 active operations. Its `AicNetAsyncReactor` indexes them by descriptor and full socket handle, including the slot generation. A watcher combines the read and write interests of one socket. Its chain links the positions in `active_ops` in start order. The worker visits only the chains with a ready event, checks each operation under its mutex and compacts the remaining handles in order after dispatch. Kept bytes, close and deadlines are checked before and after the wait.
+
+A watcher holds a socket reference through registration. If opening the poller or registering any socket fails, the worker closes the partial poller and keeps these references through `poll` or `select`. For `epoll` and `kqueue` it releases them before waiting. The worker reuses registrations only if every position in the kernel event list still names the same descriptor, generation and interests. It discards the poller on a change, a wait failure or before the worker goes idle. No watcher owns a socket across turns.
+
+The `async_network_readiness_stays_with_its_socket` test drives cancellation between readiness and dispatch, immediate descriptor and slot reuse, duplicate readers, timeouts, concurrent close and shutdown. It forces both poller creation and registration failures. [The event loop example](../../../examples/io/async_net_event_loop.aic) submits a read and a write on one stream before waiting for either.
+
 ## Sockets and Processes (MEM-T16)
 
 User-facing rules: [Ownership of resource handles](../../reference/memory.md#ownership-of-resource-handles) and the [migration table](../../io-migration.md#9-sockets-and-processes-have-one-owner). `TcpListener`, `TcpStream`, `UdpSocket` and `ProcHandle` are in `HANDLE_TYPES` (`src/ownership.rs`), like `FileHandle`.
