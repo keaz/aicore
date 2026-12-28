@@ -1090,11 +1090,12 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 
 #[test]
 fn sending_a_value_with_one_owner_allocates_nothing() {
+    // The queue of the channel gets its memory with the first message, and keeps it.
     let source = SEND_LOOP.replace("BODY", "let _ = send(tx, words);");
-    let (none, allocations_for_none, _) = memory_usage(&source, "0");
+    let (one, allocations_for_one, _) = memory_usage(&source, "1");
     let (text, allocations, _) = memory_usage(&source, "10000");
-    assert_eq!((none.as_str(), text.as_str()), ("14", "14"));
-    assert_eq!(allocations, allocations_for_none);
+    assert_eq!((one.as_str(), text.as_str()), ("14", "14"));
+    assert_eq!(allocations, allocations_for_one);
 }
 
 #[test]

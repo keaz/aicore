@@ -388,11 +388,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_conc_join_timeout(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_cancel(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_channel_int(i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_send_int(i64, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_conc_try_send_int(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_conc_recv_int(i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_try_recv_int(i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_select_recv_int(i64, i64, i64, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_close_channel(i64)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_int(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_lock(i64, i64, i64*)\n");
@@ -403,8 +398,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_conc_rwlock_write_lock(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_rwlock_write_unlock(i64, i64)\n");
         text.push_str("declare i64 @aic_rt_conc_rwlock_close(i64)\n");
-        text.push_str("declare i64 @aic_rt_conc_payload_store(i8*, i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_payload_take(i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_payload_drop(i64, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_conc_arc_new(i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_arc_clone(i64, i64*)\n");

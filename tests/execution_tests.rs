@@ -11483,13 +11483,6 @@ fn is_invalid(err: ConcurrencyError) -> Int {
     }
 }
 
-fn is_closed(err: ChannelError) -> Int {
-    match err {
-        Closed => 1,
-        _ => 0,
-    }
-}
-
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
     let pair: (Sender[Int], Receiver[Int]) = channel();
     let tx: Sender[Int] = pair.0;
@@ -11526,26 +11519,6 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(_) => 0,
     };
 
-    let payload_id = match store_payload_for_channel_u32("hello") {
-        Ok(id) => id,
-        Err(_) => 0u32,
-    };
-    let payload_text_ok = match take_payload_string_u32(payload_id) {
-        Ok(_) => 1,
-        Err(_) => 0,
-    };
-
-    let payload_pair: (Sender[Int], Receiver[Int]) = channel();
-    let payload_rx: Receiver[Int] = payload_pair.1;
-    let payload_id_int = match store_payload_for_channel_u32(77) {
-        Ok(id) => id,
-        Err(_) => 0u32,
-    };
-    let payload_int_ok = match take_payload_for_channel_u32(payload_id_int, payload_rx) {
-        Ok(_) => 1,
-        Err(_) => 0,
-    };
-
     let invalid_task_value: Task[Int] = Task { handle: -1 };
     let invalid_task = match task_handle_u32(invalid_task_value) {
         Err(err) => is_invalid(err),
@@ -11572,18 +11545,6 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Ok(_) => 0,
     };
 
-    let too_large: UInt32 = 2147483648u32;
-    let invalid_payload_string = match take_payload_string_u32(too_large) {
-        Err(err) => is_closed(err),
-        Ok(_) => 0,
-    };
-    let invalid_pair: (Sender[Int], Receiver[Int]) = channel();
-    let invalid_payload_rx: Receiver[Int] = invalid_pair.1;
-    let invalid_payload_take = match take_payload_for_channel_u32(too_large, invalid_payload_rx) {
-        Err(err) => is_closed(err),
-        Ok(_) => 0,
-    };
-
     let close_tx = match close_sender(tx) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
@@ -11599,18 +11560,14 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         + scope_handle_ok
         + arc_handle_ok
         + arc_count_ok
-        + payload_text_ok
-        + payload_int_ok
         + invalid_task
         + invalid_scope
         + invalid_sender
         + invalid_receiver
         + invalid_arc
-        + invalid_payload_string
-        + invalid_payload_take
         + close_tx
         + close_rx
-        == 17
+        == 13
     {
         print_int(42);
     } else {

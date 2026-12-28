@@ -7223,19 +7223,6 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains(
         "fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]"
     ));
-    assert!(source.contains("pub(crate) fn store_payload_for_channel_u32[T]("));
-    assert!(source
-        .contains(") -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }"));
-    assert!(source.contains("pub(crate) fn take_payload_string_u32("));
-    assert!(source.contains("payload_id: ConcurrencyPayloadIdU32,"));
-    assert!(source.contains("pub(crate) fn take_payload_for_channel_u32[T]("));
-    assert!(source.contains(
-        "pub(crate) fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }"
-    ));
-    assert!(source.contains(
-        "pub(crate) fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }"
-    ));
-    assert!(source.contains("pub(crate) fn take_payload_for_channel[T]("));
     assert!(source.contains("fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]"));
     assert!(source.contains(
         "intrinsic fn aic_conc_payload_store_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency };"
@@ -7249,11 +7236,14 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains(
         "intrinsic fn aic_conc_cancel_value_intrinsic[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects { concurrency };"
     ));
-    assert!(source.contains("match store_payload_for_channel(value)"));
-    assert!(source.contains("take_payload_for_channel(payload_id, rx)"));
+    assert!(source.contains(
+        "intrinsic fn aic_conc_send_value_intrinsic[T](channel: Int, value: T, timeout_ms: Int) -> Result[Bool, ChannelError] effects { concurrency };"
+    ));
+    assert!(source.contains(
+        "intrinsic fn aic_conc_recv_value_intrinsic[T](channel: Int, timeout_ms: Int, marker: Option[T]) -> Result[T, ChannelError] effects { concurrency };"
+    ));
     assert!(source.contains("    send(tx, value)\n"));
     assert!(source.contains("    try_send(tx, value)\n"));
-    assert!(source.contains("Ok(payload) => Ok(Bytes { data: payload })"));
 
     assert_delegate_call(
         &source,
@@ -7361,11 +7351,8 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_conc_scope_cancel_intrinsic", 1usize),
         ("aic_conc_scope_close_intrinsic", 1usize),
         ("aic_conc_channel_int_intrinsic", 1usize),
-        ("aic_conc_send_int_intrinsic", 3usize),
-        ("aic_conc_try_send_int_intrinsic", 2usize),
-        ("aic_conc_recv_int_intrinsic", 2usize),
-        ("aic_conc_try_recv_int_intrinsic", 1usize),
-        ("aic_conc_select_recv_int_intrinsic", 3usize),
+        ("aic_conc_send_value_intrinsic", 3usize),
+        ("aic_conc_recv_value_intrinsic", 3usize),
         ("aic_conc_close_channel_intrinsic", 1usize),
         ("aic_conc_arc_new_intrinsic", 1usize),
         ("aic_conc_arc_clone_intrinsic", 1usize),

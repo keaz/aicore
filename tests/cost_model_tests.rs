@@ -428,6 +428,11 @@ fn a_function_of_the_runtime_that_calls_the_system_is_unknown() {
     for name in ["aic_rt_string_hash", "aic_rt_map_text_hash"] {
         assert!(costs(name).is_empty(), "{name}: {:?}", costs(name));
     }
+    // A word of the language is no call.
+    let keyword = Unknown::Library("_Alignas".to_string());
+    for name in ["aic_rt_conc_send_value", "aic_rt_conc_recv_value"] {
+        assert!(!costs(name).unknown.contains(&keyword), "{name}");
+    }
     for (name, function) in [
         ("aic_rt_fs_read_text", "fopen"),
         ("aic_rt_conc_spawn_fn", "pthread_create"),

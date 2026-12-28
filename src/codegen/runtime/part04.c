@@ -105,29 +105,6 @@ static int64_t aic_rt_conc_string_value(const char* ptr, int64_t len, AicString*
     return 0;
 }
 
-int64_t aic_rt_conc_payload_store(
-    const char* payload_ptr,
-    int64_t payload_len,
-    int64_t payload_cap,
-    int64_t* out_payload_id
-) {
-    (void)payload_cap;
-    if (out_payload_id != NULL) {
-        *out_payload_id = 0;
-    }
-    AicString text;
-    int64_t rc = aic_rt_conc_string_value(payload_ptr, payload_len, &text);
-    if (rc != 0) {
-        return rc;
-    }
-    return aic_rt_conc_payload_store_value(
-        &text,
-        (int64_t)sizeof(text),
-        &aic_rt_conc_string_ops,
-        out_payload_id
-    );
-}
-
 /* Takes the value out of the table. Returns 0 when there was none. */
 static int aic_rt_conc_payload_remove(int64_t payload_id, AicConcValue* out) {
     int64_t handle = aic_rt_handle_of_id(payload_id);
@@ -148,20 +125,6 @@ int64_t aic_rt_conc_payload_take_value(int64_t payload_id, void* out, int64_t si
         return 1;
     }
     return aic_rt_conc_value_move(&value, out, size);
-}
-
-int64_t aic_rt_conc_payload_take(int64_t payload_id, char** out_ptr, int64_t* out_len) {
-    AicString text = {NULL, 0, 0};
-    int64_t rc = aic_rt_conc_payload_take_value(payload_id, &text, (int64_t)sizeof(text));
-    if (out_len != NULL) {
-        *out_len = text.len;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)(uintptr_t)text.ptr;
-    } else {
-        aic_rt_conc_string_release(&text);
-    }
-    return rc;
 }
 
 int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped) {

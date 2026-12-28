@@ -909,6 +909,11 @@
     {
       "module": "std.bytes",
       "kind": "fn",
+      "signature": "aic_bytes_find_byte_intrinsic(data: String, value: UInt8) -> Option[Int]"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
       "signature": "aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String"
     },
     {
@@ -920,6 +925,11 @@
       "module": "std.bytes",
       "kind": "fn",
       "signature": "aic_bytes_len_intrinsic(data: String) -> Int"
+    },
+    {
+      "module": "std.bytes",
+      "kind": "fn",
+      "signature": "aic_bytes_to_byte_values_intrinsic(data: String) -> Vec[UInt8]"
     },
     {
       "module": "std.bytes",
@@ -1215,7 +1225,17 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_channel_int_intrinsic(capacity: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "aic_conc_clock_ms_intrinsic() -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_close_channel_intrinsic(channel: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1298,20 +1318,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_payload_store_intrinsic(payload: String) -> Result[Int, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "aic_conc_payload_store_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency }",
       "modes": {
         "payload": "takes"
       }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_payload_take_intrinsic(payload_id: Int) -> Result[String, ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1325,6 +1335,14 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "aic_conc_poll_value_intrinsic[T](task: Task[T]) -> Result[Option[T], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_recv_value_intrinsic[T](channel: Int, timeout_ms: Int, marker: Option[T]) -> Result[T, ChannelError] effects { concurrency }",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1387,6 +1405,14 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "aic_conc_scope_spawn_fn_intrinsic[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_send_value_intrinsic[T](channel: Int, value: T, timeout_ms: Int) -> Result[Bool, ChannelError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1662,12 +1688,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "decode_payload_for_rwlock[T](payload_id: Int, hint: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency }",
       "visibility": "pub(crate)"
     },
@@ -1681,12 +1701,6 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "decode_rwlock_write_payload[T](rw: RwLock[T], payload_id: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "decode_task_payload[T](payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency }",
       "visibility": "pub(crate)"
     },
     {
@@ -1929,12 +1943,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> ChannelError effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "sender_handle_u32[T](tx: Sender[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]"
     },
     {
@@ -1946,81 +1954,6 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }",
-      "modes": {
-        "value": "takes"
-      },
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency }",
-      "modes": {
-        "value": "takes"
-      },
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "store_payload_for_channel_u32[T](value: T) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }",
-      "modes": {
-        "value": "takes"
-      },
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_bytes_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[Bytes, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_for_channel[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_for_channel_int[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_for_channel_u32[T](payload_id: ConcurrencyPayloadIdU32, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "take_payload_string_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[String, ChannelError] effects { concurrency }",
-      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2144,12 +2077,6 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "try_send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency }",
-      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -8587,7 +8514,19 @@
     {
       "module": "std.time",
       "kind": "fn",
+      "signature": "date_time_at(utc_days: Int, utc_ms: Int, offset_minutes: Int) -> DateTime",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
       "signature": "day_of_week(value: DateTime) -> Int"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
+      "signature": "days_before_month(year: Int, month: Int) -> Int",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.time",
@@ -8685,6 +8624,12 @@
       "module": "std.time",
       "kind": "fn",
       "signature": "own_time_left(deadline_ms: Int) -> Int effects { time }",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
+      "signature": "pad_text(digits: String, width: Int) -> String",
       "visibility": "pub(crate)"
     },
     {

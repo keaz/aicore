@@ -1,0 +1,11 @@
+// `select2` ends at its time limit, also in a sandbox without the clock of `std.time`.
+// `e8_concurrency_stress_tests.rs` runs it.
+import std.concurrent;
+import std.io;
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let Ok((a, ra)) = try_buffered_channel::[Int](4) else { return 1; };
+    let Ok((_b, rb)) = try_buffered_channel::[String](4) else { return 1; };
+    let _ = send(a, 1);
+    for _ in 0..2 { println_str(match select2(ra, rb, 50) { First(n) => f"first {n}", Second(w) => w, Timeout => "timeout", Closed => "closed" }); };
+    0
+}

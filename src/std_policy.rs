@@ -182,14 +182,14 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "json_encode_payload",
-        replacement: "std.concurrent.store_payload_for_channel",
+        replacement: "std.concurrent.send",
         since: "0.1.0",
         note: "values cross threads without JSON",
     },
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "json_stringify_payload",
-        replacement: "std.concurrent.store_payload_for_channel",
+        replacement: "std.concurrent.send",
         since: "0.1.0",
         note: "values cross threads without JSON",
     },

@@ -322,7 +322,7 @@ fn each_value_of_a_channel_comes_once_and_ends_once() {
             .expect("run aic build");
         assert!(built.status.success(), "{built:?}");
         for _ in 0..5 {
-            let output = run_for(&binary, Duration::from_secs(60));
+            let output = run_for(&mut Command::new(&binary), Duration::from_secs(60));
             let text = String::from_utf8_lossy(&output.stdout);
             assert!(output.status.success(), "{options:?}: {output:?}");
             let lines: Vec<&str> = text.lines().collect();
@@ -343,9 +343,121 @@ ended 7";
     }
 }
 
+/// The output of a program of `tests/runtime` that must not leave a block behind.
+fn output_without_leaks(name: &str) -> String {
+    let output = Command::new(support::aic())
+        .args(["run", "--check-leaks"])
+        .arg(repo_root().join("tests/runtime").join(name))
+        .output()
+        .expect("run aic run");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).expect("utf-8")
+}
+
+#[test]
+fn each_form_of_send_and_receive_has_its_result() {
+    // Among them are a ring of messages that grows while its first place is in the middle,
+    // `()`, which needs no place, and a value that is too large for one.
+    let expected = "try_recv: empty
+timeout 0: timeout
+timeout 5: timeout
+negative: closed
+try_send: full
+ 0 1 2 3 4 5 6 7
+after: closed
+after try: closed
+unit full: full
+units 5
+big 0 2 0
+closed true
+send after: closed
+bytes 3
+bytes: empty
+bytes: timeout
+first 5
+second word
+timeout
+second late
+timeout
+closed
+closed
+";
+    assert_eq!(output_without_leaks("channel_forms.aic"), expected);
+}
+
+#[test]
+fn select2_has_its_results_for_ready_closed_and_cancelled() {
+    let expected = "first 0
+first 1
+first 2
+second w0
+second w1
+second w2
+timeout
+timeout
+closed
+second max
+timeout true
+first 9
+timeout
+second last
+closed
+closed
+cancel true
+second after false
+cancel true
+timeout true
+";
+    assert_eq!(output_without_leaks("channel_select.aic"), expected);
+}
+
+#[test]
+fn select2_ends_at_its_time_limit_in_a_sandbox_without_a_clock() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = dir.path().join("select");
+    let built = Command::new(support::aic())
+        .arg("build")
+        .arg(repo_root().join("tests/runtime/channel_select_sandbox.aic"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("run aic build");
+    assert!(built.status.success(), "{built:?}");
+    let mut command = Command::new(&binary);
+    command.env("AIC_SANDBOX_ALLOW_TIME", "0");
+    let output = run_for(&mut command, Duration::from_secs(30));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "first 1\ntimeout\n"
+    );
+}
+
+#[test]
+fn a_panic_in_a_drop_leaves_no_value_of_a_channel_behind() {
+    // The `drop` of one value panics while the others are still in the channel, or in the
+    // hands of the function that sends, receives or closes. Each value ends once.
+    let mut expected = String::new();
+    for kind in ["mark", "wide"] {
+        for (way, has_panic, ended) in [
+            ("closed", true, 3),
+            ("full", true, 4),
+            ("receiver ends", true, 6),
+            ("close receiver", true, 6),
+            ("taken", true, 6),
+            ("sender last", true, 6),
+            ("panic with values", true, 6),
+            ("channel in channel", false, 6),
+        ] {
+            expected += &format!("{kind} {way}: {has_panic} {ended}\n");
+        }
+    }
+    assert_eq!(output_without_leaks("channel_panics.aic"), expected);
+}
+
 /// A wake-up that is lost would let the program wait forever, so it has a limit.
-fn run_for(binary: &Path, limit: Duration) -> std::process::Output {
-    let mut child = Command::new(binary)
+fn run_for(command: &mut Command, limit: Duration) -> std::process::Output {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

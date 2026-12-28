@@ -9,7 +9,7 @@ pub(super) struct ValueTable {
     load: &'static str,
 }
 
-/// Values in flight: channel messages and what a mutex or lock protects.
+/// What a mutex or lock protects, and values that `std` keeps by a number.
 const PAYLOAD_VALUES: ValueTable = ValueTable {
     store: "aic_rt_conc_payload_store_value",
     load: "aic_rt_conc_payload_take_value",
@@ -45,11 +45,8 @@ impl<'a> Generator<'a> {
             "aic_conc_scope_cancel_intrinsic" => "scope_cancel",
             "aic_conc_scope_close_intrinsic" => "scope_close",
             "aic_conc_channel_int_intrinsic" => "channel_int",
-            "aic_conc_send_int_intrinsic" => "send_int",
-            "aic_conc_try_send_int_intrinsic" => "try_send_int",
-            "aic_conc_recv_int_intrinsic" => "recv_int",
-            "aic_conc_try_recv_int_intrinsic" => "try_recv_int",
-            "aic_conc_select_recv_int_intrinsic" => "select_recv_int",
+            "aic_conc_send_value_intrinsic" => "send_value",
+            "aic_conc_recv_value_intrinsic" => "recv_value",
             "aic_conc_close_channel_intrinsic" => "close_channel",
             "mutex_int" | "aic_conc_mutex_int_intrinsic" => "mutex_int",
             "lock_int" | "aic_conc_mutex_lock_intrinsic" => "lock_int",
@@ -62,9 +59,7 @@ impl<'a> Generator<'a> {
             "close_rwlock" | "aic_conc_rwlock_close_intrinsic" => "close_rwlock",
             "aic_conc_lock_clear_panic_intrinsic" => "lock_clear_panic",
             "aic_conc_clock_ms_intrinsic" => "clock_ms",
-            "aic_conc_payload_store_intrinsic" => "payload_store",
             "aic_conc_payload_store_value_intrinsic" => "payload_store_value",
-            "aic_conc_payload_take_intrinsic" => "payload_take",
             "aic_conc_payload_take_value_intrinsic" => "payload_take_value",
             "aic_conc_payload_drop_intrinsic" => "payload_drop",
             "aic_conc_arc_new_intrinsic" => "arc_new",
@@ -157,43 +152,8 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_concurrency_channel_int_call(name, args, span, fctx))
             }
-            "send_int"
-                if self.sig_matches_shape(
-                    name,
-                    &["Int", "Int", "Int"],
-                    "Result[Bool, ConcurrencyError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_send_int_call(name, args, span, fctx))
-            }
-            "try_send_int"
-                if self.sig_matches_shape(name, &["Int", "Int"], "Result[Bool, ChannelError]") =>
-            {
-                Some(self.gen_concurrency_try_send_int_call(name, args, span, fctx))
-            }
-            "recv_int"
-                if self.sig_matches_shape(
-                    name,
-                    &["Int", "Int"],
-                    "Result[Int, ConcurrencyError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_recv_int_call(name, args, span, fctx))
-            }
-            "try_recv_int"
-                if self.sig_matches_shape(name, &["Int"], "Result[Int, ChannelError]") =>
-            {
-                Some(self.gen_concurrency_try_recv_int_call(name, args, span, fctx))
-            }
-            "select_recv_int"
-                if self.sig_matches_shape(
-                    name,
-                    &["Int", "Int", "Int"],
-                    "Result[ChannelSelection, ChannelError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_select_recv_int_call(name, args, span, fctx))
-            }
+            "send_value" => Some(self.gen_channel_send_call(name, args, span, fctx)),
+            "recv_value" => Some(self.gen_channel_recv_call(name, args, span, fctx)),
             "close_channel"
                 if self.sig_matches_shape(name, &["Int"], "Result[Bool, ConcurrencyError]") =>
             {
@@ -279,18 +239,8 @@ impl<'a> Generator<'a> {
             "lock_clear_panic" => {
                 Some(self.gen_concurrency_lock_clear_panic_call(name, args, span, fctx))
             }
-            "payload_store"
-                if self.sig_matches_shape(name, &["String"], "Result[Int, ConcurrencyError]") =>
-            {
-                Some(self.gen_concurrency_payload_store_call(name, args, span, fctx))
-            }
             "payload_store_value" => {
                 Some(self.gen_concurrency_store_value_call(name, &PAYLOAD_VALUES, args, span, fctx))
-            }
-            "payload_take"
-                if self.sig_matches_shape(name, &["Int"], "Result[String, ConcurrencyError]") =>
-            {
-                Some(self.gen_concurrency_payload_take_call(name, args, span, fctx))
             }
             "payload_take_value" => {
                 Some(self.gen_concurrency_load_value_call(name, &PAYLOAD_VALUES, args, span, fctx))
@@ -1610,85 +1560,53 @@ impl<'a> Generator<'a> {
         Some(id.repr.unwrap_or_else(|| "0".to_string()))
     }
 
-    pub(super) fn gen_concurrency_send_int_call(
+    /// The operand of the time limit of a channel operation.
+    fn gen_channel_timeout(
         &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
+        arg: &ir::Expr,
+        context: &str,
         fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 3 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "send_int expects three arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let handle = self.gen_channel_id(&args[0], "send_int", fctx)?;
-        let value = self.gen_expr(&args[1], fctx)?;
-        let timeout_ms = self.gen_expr(&args[2], fctx)?;
-        if value.ty != LType::Int || timeout_ms.ty != LType::Int {
+    ) -> Option<String> {
+        let timeout_ms = self.gen_expr(arg, fctx)?;
+        if timeout_ms.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "send_int expects (Int, Int, Int)",
+                format!("{context} expects a time limit of type Int"),
                 self.file,
-                span,
+                arg.span,
             ));
             return None;
         }
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_send_int(i64 {}, i64 {}, i64 {})",
-            err,
-            handle,
-            value.repr.clone().unwrap_or_else(|| "0".to_string()),
-            timeout_ms.repr.clone().unwrap_or_else(|| "0".to_string())
-        ));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let ok_payload = Value {
-            ty: LType::Bool,
-            repr: Some("1".to_string()),
-        };
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
+        Some(timeout_ms.repr.unwrap_or_else(|| "0".to_string()))
     }
 
-    pub(super) fn gen_concurrency_try_send_int_call(
+    /// Moves a value into a channel, without a table between them.
+    fn gen_channel_send_call(
         &mut self,
         name: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 2 {
+        let [channel, value, timeout_ms] = args else {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "try_send_int expects two arguments",
+                format!("{name} expects three arguments"),
                 self.file,
                 span,
             ));
             return None;
-        }
-        let handle = self.gen_channel_id(&args[0], "try_send_int", fctx)?;
-        let value = self.gen_expr(&args[1], fctx)?;
-        if value.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "try_send_int expects (Int, Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
+        };
+        let handle = self.gen_channel_id(channel, name, fctx)?;
+        let value = self.gen_expr(value, fctx)?;
+        let timeout_ms = self.gen_channel_timeout(timeout_ms, name, fctx)?;
+        let (value, size, ops) = self.emit_message_for_runtime(&value, fctx);
+        self.declare_runtime("declare i64 @aic_rt_conc_send_value(i64, i8*, i64, i8*, i64)");
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_try_send_int(i64 {}, i64 {})",
-            err,
-            handle,
-            value.repr.clone().unwrap_or_else(|| "0".to_string())
+            "  {err} = call i64 @aic_rt_conc_send_value(i64 {handle}, i8* {value}, i64 {size}, i8* {ops}, i64 {timeout_ms})"
         ));
-        let result_ty = self.concurrency_result_ty(name, span)?;
+        let result_ty = self.parse_type_repr("Result[Bool, ChannelError]", span)?;
         let ok_payload = Value {
             ty: LType::Bool,
             repr: Some("1".to_string()),
@@ -1696,182 +1614,31 @@ impl<'a> Generator<'a> {
         self.wrap_channel_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_concurrency_recv_int_call(
+    /// Moves the next value out of a channel. `marker: Option[T]` gives its type.
+    fn gen_channel_recv_call(
         &mut self,
         name: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 2 {
+        let [channel, timeout_ms, marker] = args else {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "recv_int expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let handle = self.gen_channel_id(&args[0], "recv_int", fctx)?;
-        let timeout_ms = self.gen_expr(&args[1], fctx)?;
-        if timeout_ms.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "recv_int expects (Int, Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let value_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", value_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_recv_int(i64 {}, i64 {}, i64* {})",
-            err,
-            handle,
-            timeout_ms.repr.clone().unwrap_or_else(|| "0".to_string()),
-            value_slot
-        ));
-        let out_value = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i64, i64* {}", out_value, value_slot));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let ok_payload = Value {
-            ty: LType::Int,
-            repr: Some(out_value),
-        };
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
-    pub(super) fn gen_concurrency_try_recv_int_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "try_recv_int expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let handle = self.gen_channel_id(&args[0], "try_recv_int", fctx)?;
-        let value_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", value_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_try_recv_int(i64 {}, i64* {})",
-            err, handle, value_slot
-        ));
-        let out_value = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i64, i64* {}", out_value, value_slot));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let ok_payload = Value {
-            ty: LType::Int,
-            repr: Some(out_value),
-        };
-        self.wrap_channel_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
-    pub(super) fn gen_concurrency_select_recv_int_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 3 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "select_recv_int expects three arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let first_handle = self.gen_channel_id(&args[0], "select_recv_int", fctx)?;
-        let second_handle = self.gen_channel_id(&args[1], "select_recv_int", fctx)?;
-        let timeout_ms = self.gen_expr(&args[2], fctx)?;
-        if timeout_ms.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_recv_int expects (Int, Int, Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let selected_index_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", selected_index_slot));
-        let value_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", value_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_select_recv_int(i64 {}, i64 {}, i64 {}, i64* {}, i64* {})",
-            err,
-            first_handle,
-            second_handle,
-            timeout_ms.repr.clone().unwrap_or_else(|| "0".to_string()),
-            selected_index_slot,
-            value_slot
-        ));
-        let selected_index = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            selected_index, selected_index_slot
-        ));
-        let selected_value = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            selected_value, value_slot
-        ));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
-        let LType::Struct(layout) = ok_ty else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_recv_int expects Result[ChannelSelection, ChannelError] return type",
+                format!("{name} expects three arguments"),
                 self.file,
                 span,
             ));
             return None;
         };
-        if base_type_name(&layout.repr) != "ChannelSelection"
-            || layout.fields.len() != 2
-            || layout.fields[0].ty != LType::Int
-            || layout.fields[1].ty != LType::Int
-        {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_recv_int expects Result[ChannelSelection, ChannelError] return type",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let ok_payload = self.build_struct_value(
-            &layout,
-            &[
-                Value {
-                    ty: LType::Int,
-                    repr: Some(selected_index),
-                },
-                Value {
-                    ty: LType::Int,
-                    repr: Some(selected_value),
-                },
-            ],
-            span,
-            fctx,
-        )?;
-        self.wrap_channel_result(&result_ty, ok_payload, &err, span, fctx)
+        let handle = self.gen_channel_id(channel, name, fctx)?;
+        let timeout_ms = self.gen_channel_timeout(timeout_ms, name, fctx)?;
+        let (ty, ty_name) = self.gen_type_marker(name, marker, fctx)?;
+        self.declare_runtime("declare i64 @aic_rt_conc_recv_value(i64, i64, i8*, i64)");
+        let call = format!("@aic_rt_conc_recv_value(i64 {handle}, i64 {timeout_ms}");
+        let (value, err) = self.emit_value_from_runtime(ty, &call, fctx);
+        let result_ty = self.parse_type_repr(&format!("Result[{ty_name}, ChannelError]"), span)?;
+        self.wrap_channel_result(&result_ty, value, &err, span, fctx)
     }
 
     pub(super) fn gen_concurrency_close_channel_call(
@@ -2371,56 +2138,6 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_concurrency_payload_store_call(
-        &mut self,
-        _name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "aic_conc_payload_store_intrinsic expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let payload = self.gen_expr(&args[0], fctx)?;
-        if payload.ty != LType::String {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "aic_conc_payload_store_intrinsic expects String",
-                self.file,
-                args[0].span,
-            ));
-            return None;
-        }
-        let (ptr, len, cap) = self.string_parts(&payload, args[0].span, fctx)?;
-        let payload_id_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", payload_id_slot));
-        fctx.lines
-            .push(format!("  store i64 0, i64* {}", payload_id_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_payload_store(i8* {}, i64 {}, i64 {}, i64* {})",
-            err, ptr, len, cap, payload_id_slot
-        ));
-        let payload_id = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            payload_id, payload_id_slot
-        ));
-        let result_ty = self.parse_type_repr("Result[Int, ConcurrencyError]", span)?;
-        let ok_payload = Value {
-            ty: LType::Int,
-            repr: Some(payload_id),
-        };
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
     /// Moves a value into a runtime table. The runtime also prepares its blocks
     /// for the threads that get it.
     pub(super) fn gen_concurrency_store_value_call(
@@ -2444,11 +2161,7 @@ impl<'a> Generator<'a> {
         let payload_id_slot = self.alloc_entry_slot(&LType::Int, fctx);
         fctx.lines
             .push(format!("  store i64 0, i64* {}", payload_id_slot));
-        let (value, size, ops) = if payload.ty == LType::Unit {
-            ("null".to_string(), "0".to_string(), "null".to_string())
-        } else {
-            self.emit_value_for_runtime(&payload, fctx)
-        };
+        let (value, size, ops) = self.emit_message_for_runtime(&payload, fctx);
         self.extern_decls
             .insert(format!("declare i64 @{}(i8*, i64, i8*, i64*)", table.store));
         let err = self.new_temp();
@@ -2467,49 +2180,6 @@ impl<'a> Generator<'a> {
             repr: Some(payload_id),
         };
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
-    pub(super) fn gen_concurrency_payload_take_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "aic_conc_payload_take_intrinsic expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let payload_id = self.gen_expr(&args[0], fctx)?;
-        if payload_id.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "aic_conc_payload_take_intrinsic expects Int",
-                self.file,
-                args[0].span,
-            ));
-            return None;
-        }
-        let out_ptr_slot = self.new_temp();
-        let out_len_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
-        fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_payload_take(i64 {}, i8** {}, i64* {})",
-            err,
-            payload_id.repr.clone().unwrap_or_else(|| "0".to_string()),
-            out_ptr_slot,
-            out_len_slot
-        ));
-        let payload = self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)?;
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        self.wrap_concurrency_result(&result_ty, payload, &err, span, fctx)
     }
 
     /// Loads a value that `gen_concurrency_store_value_call` stored: the stored
@@ -2541,78 +2211,93 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let marker = self.gen_expr(&args[1], fctx)?;
-        let LType::Enum(marker_layout) = marker.ty.clone() else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                format!("{name} expects (Int, Option[T])"),
-                self.file,
-                args[1].span,
-            ));
-            return None;
-        };
-        if base_type_name(&marker_layout.repr) != "Option" {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                format!("{name} expects (Int, Option[T])"),
-                self.file,
-                args[1].span,
-            ));
-            return None;
-        }
-        let marker_args = extract_generic_args(&marker_layout.repr).unwrap_or_default();
-        if marker_args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                format!("{name} expects (Int, Option[T])"),
-                self.file,
-                args[1].span,
-            ));
-            return None;
-        }
-        let ok_ty = self.parse_type_repr(&marker_args[0], args[1].span)?;
-        let result_ty = self.parse_type_repr(
-            &format!("Result[{}, ConcurrencyError]", marker_args[0]),
-            span,
-        )?;
+        let (ty, ty_name) = self.gen_type_marker(name, &args[1], fctx)?;
         self.extern_decls
             .insert(format!("declare i64 @{}(i64, i8*, i64)", table.load));
-        let err = self.new_temp();
-        let id = payload_id.repr.clone().unwrap_or_else(|| "0".to_string());
-        let ok_payload = if ok_ty == LType::Unit {
-            fctx.lines.push(format!(
-                "  {} = call i64 @{}(i64 {}, i8* null, i64 0)",
-                err, table.load, id
-            ));
-            Value {
-                ty: LType::Unit,
-                repr: None,
-            }
+        let id = payload_id.repr.unwrap_or_else(|| "0".to_string());
+        let call = format!("@{}(i64 {id}", table.load);
+        let (value, err) = self.emit_value_from_runtime(ty, &call, fctx);
+        let result_ty =
+            self.parse_type_repr(&format!("Result[{ty_name}, ConcurrencyError]"), span)?;
+        self.wrap_concurrency_result(&result_ty, value, &err, span, fctx)
+    }
+
+    /// The pointer, the size and the operations of a value that a runtime function takes
+    /// over. `()` has no place in memory.
+    fn emit_message_for_runtime(
+        &mut self,
+        value: &Value,
+        fctx: &mut FnCtx,
+    ) -> (String, String, String) {
+        if value.ty == LType::Unit {
+            ("null".to_string(), "0".to_string(), "null".to_string())
         } else {
-            let ok_llvm = llvm_type(&ok_ty);
-            // The value stays zero when the runtime has none.
-            let slot = self.alloc_entry_slot(&ok_ty, fctx);
-            let raw = self.new_temp();
-            let loaded = self.new_temp();
-            fctx.lines.extend([
-                format!(
-                    "  store {ok_llvm} {}, {ok_llvm}* {slot}",
-                    default_value(&ok_ty)
-                ),
-                format!("  {raw} = bitcast {ok_llvm}* {slot} to i8*"),
-                format!(
-                    "  {err} = call i64 @{}(i64 {id}, i8* {raw}, i64 {})",
-                    table.load,
-                    generator_memory::llvm_size_of(&ok_llvm)
-                ),
-                format!("  {loaded} = load {ok_llvm}, {ok_llvm}* {slot}"),
-            ]);
-            Value {
-                ty: ok_ty,
-                repr: Some(loaded),
+            self.emit_value_for_runtime(value, fctx)
+        }
+    }
+
+    /// The type `T` of an argument `marker: Option[T]`, and its name. An intrinsic has such
+    /// an argument when nothing else names the type of its result.
+    fn gen_type_marker(
+        &mut self,
+        name: &str,
+        marker: &ir::Expr,
+        fctx: &mut FnCtx,
+    ) -> Option<(LType, String)> {
+        let value = self.gen_expr(marker, fctx)?;
+        if let LType::Enum(layout) = &value.ty {
+            let args = extract_generic_args(&layout.repr).unwrap_or_default();
+            if let ("Option", [ty_name]) = (base_type_name(&layout.repr), args.as_slice()) {
+                let ty = self.parse_type_repr(ty_name, marker.span)?;
+                return Some((ty, ty_name.clone()));
             }
+        }
+        self.diagnostics.push(Diagnostic::error(
+            "E5011",
+            format!("{name} expects a marker of type Option[T]"),
+            self.file,
+            marker.span,
+        ));
+        None
+    }
+
+    /// Calls a runtime function that writes a value of type `ty`, and returns the value and
+    /// the status. `call` has the function and its first arguments. The place and its size
+    /// are the last two.
+    fn emit_value_from_runtime(
+        &mut self,
+        ty: LType,
+        call: &str,
+        fctx: &mut FnCtx,
+    ) -> (Value, String) {
+        let err = self.new_temp();
+        if ty == LType::Unit {
+            fctx.lines
+                .push(format!("  {err} = call i64 {call}, i8* null, i64 0)"));
+            return (Value { ty, repr: None }, err);
+        }
+        let llvm_ty = llvm_type(&ty);
+        // The value stays zero when the runtime has none.
+        let slot = self.alloc_entry_slot(&ty, fctx);
+        let raw = self.new_temp();
+        let loaded = self.new_temp();
+        fctx.lines.extend([
+            format!(
+                "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+                default_value(&ty)
+            ),
+            format!("  {raw} = bitcast {llvm_ty}* {slot} to i8*"),
+            format!(
+                "  {err} = call i64 {call}, i8* {raw}, i64 {})",
+                generator_memory::llvm_size_of(&llvm_ty)
+            ),
+            format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {slot}"),
+        ]);
+        let value = Value {
+            ty,
+            repr: Some(loaded),
         };
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
+        (value, err)
     }
 
     pub(super) fn gen_concurrency_payload_drop_call(

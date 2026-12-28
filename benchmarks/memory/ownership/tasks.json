@@ -15,7 +15,7 @@
     {
       "package": "",
       "input": "tasks.aic",
-      "digest": "3d6f8acae61a816d0d0bea7fbf243d5376e776c5f2d4e3df145cae59344da8d7",
+      "digest": "11f1915dcec7fadbe493676bcab16ed7c703d4e8c386c853d9553c1b705f2ace",
       "functions": [
         {
           "key": "main",
@@ -80,14 +80,14 @@
               "steps": [
                 {
                   "function": "main",
-                  "site": "call:try_arc_new#1",
-                  "at": {"file": "tasks.aic", "line": 18, "column": 22},
-                  "in_loop": false
+                  "site": "call:send#1",
+                  "at": {"file": "tasks.aic", "line": 38, "column": 21},
+                  "in_loop": true
                 },
                 {
-                  "function": "std.concurrent::try_arc_new[Vec[String]]",
-                  "site": "call:aic_conc_arc_new_value_intrinsic#1",
-                  "at": {"file": "std/concurrent.aic", "line": 1725, "column": 11},
+                  "function": "std.concurrent::send[Vec[String]]",
+                  "site": "call:aic_conc_send_value_intrinsic#1",
+                  "at": {"file": "std/concurrent.aic", "line": 892, "column": 5},
                   "in_loop": false
                 }
               ]
@@ -172,7 +172,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -192,7 +192,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -212,7 +212,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -232,7 +232,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -252,7 +252,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -272,7 +272,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -306,7 +306,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -326,7 +326,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -346,7 +346,7 @@
                   {
                     "function": "std.concurrent::try_spawn[Int]",
                     "site": "call:aic_conc_spawn_fn_intrinsic#1",
-                    "at": {"file": "std/concurrent.aic", "line": 1222, "column": 5},
+                    "at": {"file": "std/concurrent.aic", "line": 1038, "column": 5},
                     "in_loop": false
                   }
                 ]
@@ -663,7 +663,7 @@
                 {
                   "function": "std.concurrent::arc_get[Vec[String]]",
                   "site": "call:aic_conc_arc_get_value_intrinsic#1",
-                  "at": {"file": "std/concurrent.aic", "line": 1787, "column": 5},
+                  "at": {"file": "std/concurrent.aic", "line": 1620, "column": 5},
                   "in_loop": false
                 }
               ]

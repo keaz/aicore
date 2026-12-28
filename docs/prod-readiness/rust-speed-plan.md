@@ -104,7 +104,7 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | C | `if c { n += 1 }` adds 0 or 1 ([#651]) | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
 | D | A loop asks for the one owner only in its first turn ([#652]) | done | S, one pass of the code generator | −0.7 %, measured | `sieve` 1.2 to 1.0 |
 | E | A map changes a value in place ([#654]) | tried, needs a decision | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.5 to about 1.2 |
-| F | Values go through a channel without a second table ([#655]) | tried, needs a decision | M, in the compiler, `std` and the runtime | −0.5 %, measured | `tasks` 2.0 to about 1.8 |
+| F | Values go through a channel without a second table ([#655]) | done, in the form "direct" | M, in the compiler, `std` and the runtime | −0.3 %, measured | `tasks` 5 to 6 % fewer cycles |
 
 A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
 
@@ -177,7 +177,25 @@ Both ran in copies of the runtime, on a quiet Mac, in turn with the programs of 
 
 - **`tasks`** needs 9 to 14 % fewer cycles with carry than now, in three runs of 60 rounds: 1,355 to 1,226, 1,369 to 1,248 and 1,546 to 1,331. In two more runs, while other programs used the Mac, there was no difference.
 - **Carry is not worth it.** A thread that uses a channel alone pays up to 22 % more, and the value waits in a place of the thread between two calls of the runtime.
-- **Direct is worth a step of its own.** It needs two new functions of the runtime and of the compiler, and `send` and `recv` of `std` use them. No program was measured with it.
+- **Direct is done.** `send` and `recv` call two new functions of the runtime. They copy the value once into the queue and once out of it. A value above 64 bytes gets a block of its own, and the queue has its address.
+
+Cycles for one message with 32 bytes, now measured in programs with AICore code on a quiet Mac:
+
+| Threads | Messages in flight | Table and queue | Direct |
+|---|---|---|---|
+| one, with its own channel | 64 | 127 | 105 |
+| eight, each with its own channel | 64 | 420 | 95 |
+| one sender and one receiver | 1 | 10,330 | 10,410 |
+| the same | 64 | 516 | 445 |
+| the same | 1,024 | 462 | 259 |
+| 4 senders and 4 receivers at one channel | 1 | 19,800 | 19,600 |
+| the same | 64 | 14,940 | 10,410 |
+| the same | 1,024 | 8,430 | 2,540 |
+
+- **`tasks`** needs 5 to 6 % fewer cycles in three runs of 120 rounds: 984 to 933, 1,026 to 964 and 1,015 to 953 million. A rank test finds the difference in each run.
+- **No size loses.** With 0 to 128 bytes and with a text in the message, one thread with its own channel needs 10 to 25 % fewer cycles.
+- **The order of the fields in the slot of a channel decides.** The first version had the lock and the queue in two lines of the cache. Then one sender and one receiver with 1,024 messages in flight needed 1,390 cycles for a message, three times as many as before, because each core took both lines from the other one all the time. In one line they need 259.
+- **One case is slower.** One task asks with `try_send` or `try_recv` in a loop without a pause, and one other task waits for it, with room for 1 or 2 values. 30,000 messages take 40 to 70 ms and took 20 to 40 ms before. The task that waits is faster now, so it finds the queue full or empty more often and sleeps. Such a loop is a mistake in most programs: `recv` and `recv_timeout` wait without work. With four such pairs at one channel the new way is 11 to 20 % faster, because a call that cannot succeed does not take the lock.
 
 **A defect that these trials found is corrected.** All maps, messages and values behind a lock have a place in a table of the runtime. Each new one and each closed one changed the same word of the table, so tasks that share nothing waited for each other. Eight tasks that make and drop their own maps needed 100 times as long as one. Now each thread has up to 32 free places for itself. With eight tasks, the program needs 1.1 times the cycles of one for each map, and before 80 times. `tasks` itself may need 4 to 6 % more than before; the three runs are too different to prove it.
 

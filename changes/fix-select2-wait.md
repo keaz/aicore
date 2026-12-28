@@ -1,0 +1,1 @@
+- `concurrent.select2` takes a value faster and always ends at its time limit. It slept a millisecond between two looks, and now it waits at the channels. In a sandbox without the clock it did not end when no value came.

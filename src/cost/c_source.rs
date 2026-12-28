@@ -297,6 +297,7 @@ const WITHOUT_MEMORY: &[&str] = &[
     "WTERMSIG",
     "__darwin_arm_thread_state64_get_sp",
     // Parts of the language.
+    "_Alignas",
     "__asm__",
     "__attribute__",
     "aligned",
@@ -1021,6 +1022,7 @@ fn copies_a_payload(arguments: &str) -> bool {
             "(size_t)ops->size",
             "(size_t)size",
             "(size_t)value->size",
+            "(size_t)messages->place_size",
         ]
         .contains(&size);
     !is_type_size

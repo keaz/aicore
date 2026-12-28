@@ -1,0 +1,50 @@
+// The results of `select2`: which of two ready channels wins, its time limit, closed channels,
+// and a task that is cancelled while it waits. `e8_concurrency_stress_tests.rs` runs it.
+import std.concurrent;
+import std.io;
+import std.time;
+import std.vec;
+fn shown(r: SelectResult[Int, String]) -> String {
+    match r { First(n) => f"first {n}", Second(w) => f"second {w}", Timeout => "timeout", Closed => "closed" }
+}
+fn main() -> Int effects { concurrency, io, time, env, panic } capabilities { concurrency, io, time, env } {
+    // Both ready: the first one wins until it is empty.
+    let Ok((a, ra)) = try_buffered_channel::[Int](4) else { return 1; };
+    let Ok((b, rb)) = try_buffered_channel::[String](4) else { return 1; };
+    for i in 0..3 { let _ = send(a, i); let _ = send(b, f"w{i}"); };
+    for _ in 0..7 { println_str(shown(select2(ra, rb, 5))); };
+    // Zero, negative and largest time.
+    println_str(shown(select2(ra, rb, 0))); println_str(shown(select2(ra, rb, -1)));
+    let _ = send(b, "max"); println_str(shown(select2(ra, rb, 9223372036854775807)));
+    // The time limit.
+    let start = monotonic_ms(); let r = shown(select2(ra, rb, 60)); let took = monotonic_ms() - start;
+    println_str(f"{r} {took >= 60}");
+    // One closed channel with a value left, then only the other one.
+    let _ = send(a, 9); let _ = close_sender(a);
+    println_str(shown(select2(ra, rb, 50))); println_str(shown(select2(ra, rb, 30)));
+    let _ = send(b, "last"); let _ = close_sender(b);
+    println_str(shown(select2(ra, rb, 50))); println_str(shown(select2(ra, rb, 20000)));
+    // Both close while it waits.
+    let Ok((e, re)) = try_channel::[Int]() else { return 1; };
+    let Ok((f, rf)) = try_channel::[String]() else { return 1; };
+    let Ok(closer) = try_spawn(|| -> Int { sleep_ms(30); let _ = close_sender(e); let _ = close_sender(f); 0 }) else { return 1; };
+    println_str(shown(select2(re, rf, 20000))); let _ = join(closer);
+    // A task that is cancelled while it waits goes on: it takes a value that comes later, and
+    // without one it waits until its time is over.
+    for limit in [20000, 300] {
+        let Ok((_g, rg)) = try_channel::[Int]() else { return 1; };
+        let Ok((h, rh)) = try_channel::[String]() else { return 1; };
+        let Ok((out, results)) = try_buffered_channel::[String](2) else { return 1; };
+        let Ok(waiter) = try_spawn(|| -> Int {
+            let begin = monotonic_ms();
+            let text = shown(select2(rg, rh, limit));
+            let _ = send(out, f"{text} {monotonic_ms() - begin >= limit}");
+            0
+        }) else { return 1; };
+        sleep_ms(30);
+        println_str(match cancel_task(waiter) { Ok(is_cancelled) => f"cancel {is_cancelled}", Err(_) => "cancel error" });
+        if limit > 300 { let _ = send(h, "after"); };
+        println_str(recv_timeout(results, 30000).unwrap_or("no result"));
+    };
+    0
+}

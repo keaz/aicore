@@ -258,43 +258,19 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_send_int_intrinsic",
-        runtime_symbol: "aic_rt_conc_send_int",
+        intrinsic: "aic_conc_send_value_intrinsic",
+        runtime_symbol: "aic_rt_conc_send_value",
         signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int", "Int"],
-            ret: "Result[Bool, ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_try_send_int_intrinsic",
-        runtime_symbol: "aic_rt_conc_try_send_int",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int"],
+            params: &["Int", "T", "Int"],
             ret: "Result[Bool, ChannelError]",
         }],
     },
     IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_recv_int_intrinsic",
-        runtime_symbol: "aic_rt_conc_recv_int",
+        intrinsic: "aic_conc_recv_value_intrinsic",
+        runtime_symbol: "aic_rt_conc_recv_value",
         signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int"],
-            ret: "Result[Int, ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_try_recv_int_intrinsic",
-        runtime_symbol: "aic_rt_conc_try_recv_int",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int"],
-            ret: "Result[Int, ChannelError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_select_recv_int_intrinsic",
-        runtime_symbol: "aic_rt_conc_select_recv_int",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int", "Int"],
-            ret: "Result[ChannelSelection, ChannelError]",
+            params: &["Int", "Int", "Option[T]"],
+            ret: "Result[T, ChannelError]",
         }],
     },
     IntrinsicBindingExpectation {
@@ -394,27 +370,11 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_payload_store_intrinsic",
-        runtime_symbol: "aic_rt_conc_payload_store",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["String"],
-            ret: "Result[Int, ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
         intrinsic: "aic_conc_payload_store_value_intrinsic",
         runtime_symbol: "aic_rt_conc_payload_store_value",
         signatures: &[IntrinsicSignatureShape {
             params: &["T"],
             ret: "Result[Int, ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_payload_take_intrinsic",
-        runtime_symbol: "aic_rt_conc_payload_take",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int"],
-            ret: "Result[String, ConcurrencyError]",
         }],
     },
     IntrinsicBindingExpectation {

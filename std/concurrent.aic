@@ -168,13 +168,6 @@ struct IntRwLock {
     pub(crate) handle: Int,
 }
 
-/// The message that `aic_conc_select_recv_int_intrinsic` took, and its channel: 0 is the first one
-/// and 1 the second one.
-pub(crate) struct ChannelSelection {
-    channel_index: Int,
-    value: Int,
-}
-
 /// What `select2` returns.
 enum SelectResult[A, B] {
     /// A value from the first receiver.
@@ -215,19 +208,15 @@ intrinsic fn aic_conc_scope_cancel_intrinsic(scope: Scope) -> Result[Bool, Concu
 intrinsic fn aic_conc_scope_close_intrinsic(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// The runtime part of `try_buffered_channel`.
 intrinsic fn aic_conc_channel_int_intrinsic(capacity: Int) -> Result[Int, ConcurrencyError] effects { concurrency };
-/// The runtime part of `send`.
-intrinsic fn aic_conc_send_int_intrinsic(channel: Int, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
-/// The runtime part of `try_send`.
-intrinsic fn aic_conc_try_send_int_intrinsic(channel: Int, value: Int) -> Result[Bool, ChannelError] effects { concurrency };
-/// The runtime part of `recv`, `recv_timeout` and `recv_bytes_timeout`.
-intrinsic fn aic_conc_recv_int_intrinsic(channel: Int, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency };
-/// The runtime part of `close_receiver`, `try_recv` and `try_recv_bytes`.
-intrinsic fn aic_conc_try_recv_int_intrinsic(channel: Int) -> Result[Int, ChannelError] effects { concurrency };
-/// The runtime part of `select2`.
-intrinsic fn aic_conc_select_recv_int_intrinsic(first: Int, second: Int, timeout_ms: Int) -> Result[ChannelSelection, ChannelError] effects { concurrency };
+/// The runtime part of `send` and `try_send`. With the time 0 it does not wait: a full channel is
+/// `Full` then.
+intrinsic fn aic_conc_send_value_intrinsic[T](channel: Int, value: T, timeout_ms: Int) -> Result[Bool, ChannelError] effects { concurrency };
+/// The runtime part of all functions that take a value out of a channel. With the time 0 it does not
+/// wait: an empty channel is `Empty` then. `marker` gives the type of the value.
+intrinsic fn aic_conc_recv_value_intrinsic[T](channel: Int, timeout_ms: Int, marker: Option[T]) -> Result[T, ChannelError] effects { concurrency };
 /// The runtime part of `close_sender` and `close_receiver`.
 intrinsic fn aic_conc_close_channel_intrinsic(channel: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
-/// The runtime part of `select_any`.
+/// The runtime part of `select2` and `select_any`.
 intrinsic fn aic_conc_clock_ms_intrinsic() -> Int effects { concurrency };
 /// The runtime part of `try_buffered_channel`, `try_arc_new`, `try_arc_clone`, `try_atomic_int`,
 /// `try_atomic_bool`, `try_thread_local`, `try_new_mutex` and `try_new_rwlock`.
@@ -256,17 +245,11 @@ intrinsic fn aic_conc_rwlock_write_unlock_intrinsic(rwlock: IntRwLock, value: In
 intrinsic fn aic_conc_rwlock_close_intrinsic(rwlock: IntRwLock) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// The runtime part of `clear_panic` and `clear_rwlock_panic`.
 intrinsic fn aic_conc_lock_clear_panic_intrinsic(handle: Int, is_rwlock: Bool) -> Result[Bool, ConcurrencyError] effects { concurrency };
-/// Puts a text into the table of values and returns its number. `std` does not call it any more.
-intrinsic fn aic_conc_payload_store_intrinsic(payload: String) -> Result[Int, ConcurrencyError] effects { concurrency };
-/// The runtime part of `store_payload_for_channel_int`, `try_new_mutex` and `try_new_rwlock`.
+/// The runtime part of `try_new_mutex` and `try_new_rwlock`.
 intrinsic fn aic_conc_payload_store_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency };
-/// The runtime part of `take_payload_string_int`.
-intrinsic fn aic_conc_payload_take_intrinsic(payload_id: Int) -> Result[String, ConcurrencyError] effects { concurrency };
-/// The runtime part of `take_payload_for_channel_int`, `decode_payload_for_mutex` and
-/// `decode_payload_for_rwlock`.
+/// The runtime part of `decode_payload_for_mutex` and `decode_payload_for_rwlock`.
 intrinsic fn aic_conc_payload_take_value_intrinsic[T](payload_id: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency };
-/// The runtime part of `close_receiver`, `send_cleanup_error`, `try_send_cleanup_error`,
-/// `try_new_mutex` and `try_new_rwlock`.
+/// The runtime part of `try_new_mutex` and `try_new_rwlock`, when there is no lock for the value.
 intrinsic fn aic_conc_payload_drop_intrinsic(payload_id: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// Gives a text several owners and returns its number. `std` does not call it any more.
 intrinsic fn aic_conc_arc_new_intrinsic(payload: String) -> Result[Int, ConcurrencyError] effects { concurrency };
@@ -527,47 +510,6 @@ fn select_closed[A, B]() -> SelectResult[A, B] {
     out
 }
 
-/// Takes a text out of the table of values.
-pub(crate) fn take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
-    match aic_conc_payload_take_intrinsic(payload_id) {
-        Ok(payload) => Ok(payload),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
-}
-
-/// Takes a text out of the table of values.
-pub(crate) fn take_payload_string_u32(
-    payload_id: ConcurrencyPayloadIdU32,
-) -> Result[String, ChannelError] effects { concurrency } {
-    match conc_u32_to_int_result(payload_id) {
-        Ok(payload_id_int) => take_payload_string_int(payload_id_int),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
-}
-
-/// Takes a text out of the table of values.
-pub(crate) fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
-    take_payload_string_int(payload_id)
-}
-
-/// Takes `Bytes` out of the table of values.
-pub(crate) fn take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { concurrency } {
-    match take_payload_string(payload_id) {
-        Ok(payload) => Ok(Bytes { data: payload }),
-        Err(err) => Err(err),
-    }
-}
-
-/// Takes `Bytes` out of the table of values.
-pub(crate) fn take_payload_bytes_u32(
-    payload_id: ConcurrencyPayloadIdU32,
-) -> Result[Bytes, ChannelError] effects { concurrency } {
-    match take_payload_string_u32(payload_id) {
-        Ok(payload) => Ok(Bytes { data: payload }),
-        Err(err) => Err(err),
-    }
-}
-
 /// The text of a JSON value, or `Closed` when it has none. Call `json.stringify` instead, which
 /// says why.
 ///
@@ -607,32 +549,6 @@ fn json_encode_payload[T](value: T) -> Result[String, ChannelError] {
     }
 }
 
-/// Puts a value into the table of values and returns its number.
-pub(crate) fn store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
-    match aic_conc_payload_store_value_intrinsic(value) {
-        Ok(payload_id) => Ok(payload_id),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
-}
-
-/// Puts a value into the table of values and returns its number.
-pub(crate) fn store_payload_for_channel_u32[T](
-    value: T,
-) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency } {
-    match store_payload_for_channel_int(value) {
-        Ok(payload_id) => match conc_int_to_u32_result(payload_id) {
-            Ok(payload_id_u32) => Ok(payload_id_u32),
-            Err(err) => Err(map_concurrency_to_channel_error(err)),
-        },
-        Err(err) => Err(err),
-    }
-}
-
-/// Puts a value into the table of values and returns its number.
-pub(crate) fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
-    store_payload_for_channel_int(value)
-}
-
 /// `None`, with the type of the values of `hint`. `std` tells the compiler with it which type it
 /// needs.
 ///
@@ -644,50 +560,6 @@ pub(crate) fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError
 fn none_from_receiver[T](hint: Receiver[T]) -> Option[T] {
     let _hint = hint;
     None()
-}
-
-/// Takes a value out of the table of values. `hint` gives its type.
-pub(crate) fn take_payload_for_channel_int[T](
-    payload_id: Int,
-    hint: Receiver[T],
-) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_payload_take_value_intrinsic(payload_id, none_from_receiver(hint)) {
-        Ok(value) => Ok(value),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
-}
-
-/// Takes a value out of the table of values. `hint` gives its type.
-pub(crate) fn take_payload_for_channel_u32[T](
-    payload_id: ConcurrencyPayloadIdU32,
-    hint: Receiver[T],
-) -> Result[T, ChannelError] effects { concurrency } {
-    match conc_u32_to_int_result(payload_id) {
-        Ok(payload_id_int) => take_payload_for_channel_int(payload_id_int, hint),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
-}
-
-/// Takes a value out of the table of values. `hint` gives its type.
-pub(crate) fn take_payload_for_channel[T](
-    payload_id: Int,
-    hint: Receiver[T],
-) -> Result[T, ChannelError] effects { concurrency } {
-    take_payload_for_channel_int(payload_id, hint)
-}
-
-/// Takes a value out of the table of values. `hint` gives its type.
-pub(crate) fn decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
-    take_payload_for_channel(payload_id, hint)
-}
-
-/// Takes a value out of the table of values.
-pub(crate) fn decode_task_payload[T](payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency } {
-    let hint: Receiver[T] = Receiver { handle: 0 };
-    match decode_payload_for_receiver(payload_id, hint) {
-        Ok(value) => Ok(value),
-        Err(err) => Err(map_channel_to_concurrency_error(err)),
-    }
 }
 
 /// `None`, with the type of the value of `hint`. `std` tells the compiler with it which type it
@@ -950,33 +822,13 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 /// ```
 fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
     let handle = rx.handle;
+    let marker = none_from_receiver(rx);
     let closed = aic_conc_close_channel_intrinsic(rx.handle);
-    match closed {
-        Ok(_) => if true {
-            // Drop the payloads still buffered.
-            let mut draining = true;
-            while draining {
-                match aic_conc_try_recv_int_intrinsic(handle) {
-                    Ok(payload_id) => if true {
-                        let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
-                        ()
-                    } else {
-                        ()
-                    },
-                    Err(_) => if true {
-                        draining = false;
-                        ()
-                    } else {
-                        ()
-                    },
-                };
-            };
-            closed
-        } else {
-            closed
-        },
-        Err(_) => closed,
-    }
+    if closed.is_ok() {
+        // Drop the values that are still in the channel.
+        while let Ok(_) = aic_conc_recv_value_intrinsic(handle, 0, marker) {};
+    };
+    closed
 }
 
 /// A channel for `Bytes` with room for one value. Use `try_channel` instead, which can have each
@@ -1027,12 +879,6 @@ fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes
     }
 }
 
-/// Drops the value that did not go into the channel, and returns the error for the program.
-pub(crate) fn send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> ChannelError effects { concurrency } {
-    let _drop_payload = aic_conc_payload_drop_intrinsic(payload_id);
-    map_concurrency_to_channel_error(err)
-}
-
 /// Puts `value` into the channel, and waits while there is no room. When it returns `Closed`,
 /// nobody can receive, and the value is gone.
 ///
@@ -1043,13 +889,7 @@ pub(crate) fn send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> Chan
 /// assert_eq(concurrent.recv(rx).unwrap_or(""), "hello");
 /// ```
 fn send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency } {
-    match store_payload_for_channel(value) {
-        Ok(payload_id) => match aic_conc_send_int_intrinsic(tx.handle, payload_id, default_blocking_timeout_ms()) {
-            Ok(_) => Ok(true),
-            Err(err) => Err(send_cleanup_error(payload_id, err)),
-        },
-        Err(err) => Err(err),
-    }
+    aic_conc_send_value_intrinsic(tx.handle, value, default_blocking_timeout_ms())
 }
 
 /// The same as `send`, for `Bytes`.
@@ -1065,14 +905,9 @@ fn send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] eff
     send(tx, value)
 }
 
-/// Drops the value that did not go into the channel, and returns the error for the program.
-pub(crate) fn try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency } {
-    let _drop_payload = aic_conc_payload_drop_intrinsic(payload_id);
-    err
-}
-
 /// Puts `value` into the channel and does not wait: `Full` when there is no room, and `Closed` when
-/// nobody can receive. The value is gone then.
+/// nobody can receive. The value is gone then. To wait for room, use `send`: a loop that calls
+/// `try_send` again and again keeps a core busy.
 ///
 /// ## Example
 /// ```aic
@@ -1084,13 +919,7 @@ pub(crate) fn try_send_cleanup_error(payload_id: Int, err: ChannelError) -> Chan
 /// }
 /// ```
 fn try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency } {
-    match store_payload_for_channel(value) {
-        Ok(payload_id) => match aic_conc_try_send_int_intrinsic(tx.handle, payload_id) {
-            Ok(_) => Ok(true),
-            Err(err) => Err(try_send_cleanup_error(payload_id, err)),
-        },
-        Err(err) => Err(err),
-    }
+    aic_conc_send_value_intrinsic(tx.handle, value, 0)
 }
 
 /// The same as `try_send`, for `Bytes`.
@@ -1116,10 +945,7 @@ fn try_send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError]
 /// assert_eq(concurrent.recv(rx).unwrap_or(0), 7);
 /// ```
 fn recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_recv_int_intrinsic(rx.handle, default_blocking_timeout_ms()) {
-        Ok(payload_id) => take_payload_for_channel(payload_id, rx),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
+    aic_conc_recv_value_intrinsic(rx.handle, default_blocking_timeout_ms(), none_from_receiver(rx))
 }
 
 /// The same as `recv`, for `Bytes`.
@@ -1133,11 +959,12 @@ fn recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
 /// assert_eq(bytes.byte_len(data), 2);
 /// ```
 fn recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { concurrency } {
-    recv_bytes_timeout(rx, default_blocking_timeout_ms())
+    recv(rx)
 }
 
 /// Takes the next value out of the channel and does not wait: `Empty` when there is none yet, and
-/// `Closed` when none can come.
+/// `Closed` when none can come. To wait for a value, use `recv` or `recv_timeout`: a loop that calls
+/// `try_recv` again and again keeps a core busy.
 ///
 /// ## Example
 /// ```aic
@@ -1150,10 +977,7 @@ fn recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { conc
 /// assert_eq(concurrent.try_recv(rx).unwrap_or(0), 7);
 /// ```
 fn try_recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_try_recv_int_intrinsic(rx.handle) {
-        Ok(payload_id) => take_payload_for_channel(payload_id, rx),
-        Err(err) => Err(err),
-    }
+    aic_conc_recv_value_intrinsic(rx.handle, 0, none_from_receiver(rx))
 }
 
 /// The same as `try_recv`, for `Bytes`.
@@ -1165,10 +989,7 @@ fn try_recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency
 /// assert(concurrent.try_recv_bytes(rx).is_err());
 /// ```
 fn try_recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { concurrency } {
-    match aic_conc_try_recv_int_intrinsic(rx.handle) {
-        Ok(payload_id) => take_payload_bytes(payload_id),
-        Err(err) => Err(err),
-    }
+    try_recv(rx)
 }
 
 /// Takes the next value out of the channel, and waits at most `timeout_ms` milliseconds: then it
@@ -1183,9 +1004,9 @@ fn try_recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { 
 /// }
 /// ```
 fn recv_timeout[T](rx: Receiver[T], timeout_ms: Int) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_recv_int_intrinsic(rx.handle, timeout_ms) {
-        Ok(payload_id) => take_payload_for_channel(payload_id, rx),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
+    match aic_conc_recv_value_intrinsic(rx.handle, timeout_ms, none_from_receiver(rx)) {
+        Err(Empty) => Err(channel_timeout()),
+        result => result,
     }
 }
 
@@ -1201,10 +1022,7 @@ fn recv_bytes_timeout(
     rx: Receiver[Bytes],
     timeout_ms: Int,
 ) -> Result[Bytes, ChannelError] effects { concurrency } {
-    match aic_conc_recv_int_intrinsic(rx.handle, timeout_ms) {
-        Ok(payload_id) => take_payload_bytes(payload_id),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
+    recv_timeout(rx, timeout_ms)
 }
 
 /// Starts `f` in a thread of its own. The task owns what `f` captured, and `join` gives its result.
@@ -1607,27 +1425,44 @@ fn cancel_value_task[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects
 /// }
 /// ```
 fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectResult[A, B] effects { concurrency } {
-    match aic_conc_select_recv_int_intrinsic(
-        rx1.handle,
-        rx2.handle,
-        timeout_ms,
-    ) {
-        Ok(selection) => if selection.channel_index == 0 {
-            match decode_payload_for_receiver(selection.value, rx1) {
-                Ok(value) => First(value),
-                Err(_) => select_closed(),
-            }
+    if timeout_ms < 0 {
+        return select_closed();
+    };
+    let deadline = aic_conc_clock_ms_intrinsic().saturating_add(timeout_ms);
+    // Which receiver comes first in a round. It changes, so a full channel does not hide the
+    // other one.
+    let mut starts_with_second = false;
+    loop {
+        let mut is_first_open = false;
+        let mut is_second_open = false;
+        for step in 0..2 {
+            if (step == 0) != starts_with_second {
+                match try_recv(rx1) {
+                    Ok(value) => return First(value),
+                    Err(Closed) => (),
+                    Err(_) => { is_first_open = true; },
+                };
+            } else {
+                match try_recv(rx2) {
+                    Ok(value) => return Second(value),
+                    Err(Closed) => (),
+                    Err(_) => { is_second_open = true; },
+                };
+            };
+        };
+        if !is_first_open && !is_second_open {
+            return select_closed();
+        };
+        if aic_conc_clock_ms_intrinsic() >= deadline {
+            return select_timeout();
+        };
+        // Wait a short time for the receiver that is next.
+        if is_first_open && (!starts_with_second || !is_second_open) {
+            match recv_timeout(rx1, 1) { Ok(value) => return First(value), Err(_) => () };
         } else {
-            match decode_payload_for_receiver(selection.value, rx2) {
-                Ok(value) => Second(value),
-                Err(_) => select_closed(),
-            }
-        },
-        Err(err) => match err {
-            Timeout => select_timeout(),
-            Closed => select_closed(),
-            _ => select_closed(),
-        },
+            match recv_timeout(rx2, 1) { Ok(value) => return Second(value), Err(_) => () };
+        };
+        starts_with_second = !starts_with_second;
     }
 }
 

@@ -22,11 +22,9 @@ std.concurrent [-]
   close_sender
   decode_mutex_locked_payload
   decode_payload_for_mutex
-  decode_payload_for_receiver
   decode_payload_for_rwlock
   decode_rwlock_read_payload
   decode_rwlock_write_payload
-  decode_task_payload
   join
   join_task
   join_value
@@ -50,18 +48,6 @@ std.concurrent [-]
   select_any_u32
   send
   send_bytes
-  send_cleanup_error
-  store_payload_for_channel
-  store_payload_for_channel_int
-  store_payload_for_channel_u32
-  take_payload_bytes
-  take_payload_bytes_u32
-  take_payload_for_channel
-  take_payload_for_channel_int
-  take_payload_for_channel_u32
-  take_payload_string
-  take_payload_string_int
-  take_payload_string_u32
   timeout_task
   tl_get
   tl_set
@@ -72,7 +58,6 @@ std.concurrent [-]
   try_scope_spawn
   try_send
   try_send_bytes
-  try_send_cleanup_error
   unlock_guard
   unlock_int
   write_lock

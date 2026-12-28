@@ -76,9 +76,9 @@ const BORROWING: &[&str] = &[
     "aic_conc_join_value_intrinsic",
     "aic_conc_mutex_lock_intrinsic",
     "aic_conc_mutex_unlock_intrinsic",
-    "aic_conc_payload_store_intrinsic",
     "aic_conc_payload_take_value_intrinsic",
     "aic_conc_poll_value_intrinsic",
+    "aic_conc_recv_value_intrinsic",
     "aic_conc_rwlock_read_intrinsic",
     "aic_conc_rwlock_write_lock_intrinsic",
     "aic_conc_rwlock_write_unlock_intrinsic",
@@ -325,6 +325,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_regex_compile_intrinsic" => (&[0], &[], &[]),
         "aic_conc_tl_set_intrinsic"
         | "aic_conc_scope_spawn_fn_intrinsic"
+        | "aic_conc_send_value_intrinsic"
         | "aic_conc_spawn_fn_named_intrinsic" => (&[1], &[], &[]),
         "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
         "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),

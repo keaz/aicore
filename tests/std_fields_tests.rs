@@ -229,12 +229,12 @@ fn the_help_says_how_to_share_a_connection() {
 fn the_functions_for_payload_numbers_are_for_std() {
     let main = "\nfn main() -> Int { 0 }";
     for call in [
-        "decode_task_payload::[Vec[Int]](3)",
-        "concurrent.take_payload_string(3)",
-        "store_payload_for_channel(\"text\")",
+        "decode_payload_for_mutex(3, m)",
+        "concurrent.decode_payload_for_mutex(3, m)",
+        "decode_rwlock_read_payload(w, 3)",
     ] {
         let source = format!(
-            "import std.concurrent;\nfn f() -> () effects {{ concurrency }} capabilities {{ concurrency }} {{ let _ = {call}; }}{main}"
+            "import std.concurrent;\nfn f(m: Mutex[Int], w: RwLock[Int]) -> () effects {{ concurrency }} capabilities {{ concurrency }} {{ let _ = {call}; }}{main}"
         );
         let found = errors(&source);
         assert_eq!(found.len(), 1, "{call}: {found:#?}");
@@ -244,8 +244,8 @@ fn the_functions_for_payload_numbers_are_for_std() {
     }
     check(&[(
         "as a value",
-        "import std.concurrent;\nfn main() -> Int { let f = take_payload_string; 0 }",
-        &["E2102 symbol 'std.concurrent.take_payload_string' belongs to `std`"],
+        "import std.concurrent;\nfn main() -> Int { let f = decode_payload_for_mutex; 0 }",
+        &["E2102 symbol 'std.concurrent.decode_payload_for_mutex' belongs to `std`"],
     )]);
 }
 

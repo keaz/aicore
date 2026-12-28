@@ -143,7 +143,7 @@
       "output": "4240\n",
       "counts": {
         "blocks.count": 323,
-        "blocks.bytes": 33067,
+        "blocks.bytes": 34347,
         "reallocate.count": 85,
         "reallocate.bytes": 21184,
         "copy.count": 121,
@@ -158,15 +158,15 @@
         "cross_thread.marked": 2,
         "cross_thread.copied": 60,
         "static_data.release": 82,
-        "bookkeeping.count": 65
+        "bookkeeping.count": 64
       },
       "places": [
         {"file": "std/concurrent.aic", "function": "arc_get", "code": "aic_conc_arc_get_value_intrinsic(a.handle, none_from_arc(a))", "counts": {"retain.atomic": 20}},
-        {"file": "std/concurrent.aic", "function": "store_payload_for_channel_int", "code": "aic_conc_payload_store_value_intrinsic(value) {", "counts": {"bookkeeping.count": 1}},
-        {"file": "std/concurrent.aic", "function": "take_payload_for_channel_int", "code": "aic_conc_payload_take_value_intrinsic(payload_id, none_from_receiver(hint)) {", "counts": {"check_unique.count": 80}},
+        {"file": "std/concurrent.aic", "function": "recv", "code": "aic_conc_recv_value_intrinsic(rx.handle, default_blocking_timeout_ms(), none_from_receiver(rx))", "counts": {"check_unique.count": 80}},
+        {"file": "std/concurrent.aic", "function": "send", "code": "aic_conc_send_value_intrinsic(tx.handle, value, default_blocking_timeout_ms())", "counts": {"blocks.count": 20, "blocks.bytes": 1920}},
         {"file": "std/concurrent.aic", "function": "try_arc_clone", "code": "aic_conc_arc_clone_intrinsic(a.handle) {", "counts": {"retain.owner": 20}},
         {"file": "std/concurrent.aic", "function": "try_arc_new", "code": "aic_conc_arc_new_value_intrinsic(value) {", "counts": {"cross_thread.marked": 2, "bookkeeping.count": 1}},
-        {"file": "std/concurrent.aic", "function": "try_buffered_channel", "code": "aic_conc_channel_int_intrinsic(capacity) {", "counts": {"blocks.count": 20, "blocks.bytes": 640, "bookkeeping.count": 1}},
+        {"file": "std/concurrent.aic", "function": "try_buffered_channel", "code": "aic_conc_channel_int_intrinsic(capacity) {", "counts": {"bookkeeping.count": 1}},
         {"file": "std/concurrent.aic", "function": "try_spawn", "code": "aic_conc_spawn_fn_intrinsic(f)", "counts": {"blocks.count": 100, "blocks.bytes": 25760, "copy.count": 40, "copy.bytes": 24000, "retain.local": 60, "retain.owner": 20, "release.local": 140, "release.owner": 20, "cross_thread.copied": 60, "bookkeeping.count": 61}},
         {"file": "std/concurrent.aic", "function": "try_spawn", "code": "}", "counts": {"release.local": 60, "release.owner": 20}},
         {"file": "tasks.aic", "function": "closure", "code": "});", "counts": {"release.atomic": 20}},

@@ -4205,6 +4205,27 @@ typedef struct {
     int64_t waiting;
 } AicConcSignal;
 
+/* A value up to this size lies where a table or a channel keeps it. A larger one has a
+ * box, so that nobody copies it while a lock is held. */
+#define AIC_RT_CONC_VALUE_BYTES 64
+
+/*
+ * The messages in a channel, in a ring. They all have one type, so `size` and `ops` are
+ * there once, and a place has only the bytes of the value, or the pointer to its box.
+ *
+ * The ring starts without places and grows when a message finds none. So a channel with
+ * room for a million values needs memory only for the ones that wait in it.
+ */
+typedef struct {
+    _Atomic int64_t len; /* changes under the lock, and `aic_rt_conc_channel_find` reads it without */
+    int64_t head;
+    int64_t count;      /* places */
+    unsigned char* places;
+    const AicRtBoxOps* ops;
+    int64_t size;       /* of a value */
+    int64_t place_size; /* the same, or the size of a pointer */
+} AicConcMessages;
+
 /*
  * Channels and locks.
  *
@@ -4218,22 +4239,29 @@ typedef struct {
  * A thread that works with an object has entered its slot. The slot is free
  * again when the object is closed, has no owner left, and the last thread has
  * left it. Its mutex and its conditions are made once and stay with the slot.
+ *
+ * The order of the fields matters: what each `send` and `recv` writes comes first and
+ * fits into one line of the cache, up to `places` in `messages`. When it lies in two
+ * lines, a sender and a receiver on two cores take both from each other all the time,
+ * and a message needs three to five times as long when many are in flight.
  */
 typedef struct {
     _Alignas(AIC_RT_CACHE_LINE) AicSlotHeader header;
+    pthread_mutex_t mutex;
     int ready;
-    int closed;
+    _Atomic int closed; /* like `len` in `messages` */
+    AicConcMessages messages;
+    int64_t cap;
     _Atomic int64_t senders;
     _Atomic int64_t receivers;
-    int64_t* values;
-    int64_t cap;
-    int64_t len;
-    int64_t head;
-    int64_t tail;
-    pthread_mutex_t mutex;
     AicConcSignal not_empty;
     AicConcSignal not_full;
 } AicConcChannelSlot;
+
+_Static_assert(
+    offsetof(AicConcChannelSlot, messages) + offsetof(AicConcMessages, ops) <= AIC_RT_CACHE_LINE,
+    "what each message changes is in one line of the cache"
+);
 
 /* A mutex or a reader-writer lock. A reader gets a second owner of the value, so
  * it does not hold the lock, and only a writer sets `locked`. `has_panic` is the
@@ -4257,8 +4285,6 @@ typedef struct {
  * allocates nothing, or in `box` when it is too large for that. `ops` is NULL
  * for a value without counted blocks and handles, and for `()`, whose size is
  * 0. */
-#define AIC_RT_CONC_VALUE_BYTES 64
-
 typedef struct {
     const AicRtBoxOps* ops;
     void* box;
@@ -4266,7 +4292,7 @@ typedef struct {
     _Alignas(16) unsigned char bytes[AIC_RT_CONC_VALUE_BYTES];
 } AicConcValue;
 
-/* The message of a channel, or what a mutex or a reader-writer lock protects. */
+/* What a mutex or a reader-writer lock protects. */
 typedef struct {
     AicSlotHeader header;
     AicConcValue value;
@@ -4495,57 +4521,126 @@ static int aic_rt_conc_channel_prepare(AicConcChannelSlot* slot) {
 
 /* Enters the slot of a channel and locks it. Every call that does not return
  * NULL needs one `aic_rt_conc_channel_leave`. */
-static AicConcChannelSlot* aic_rt_conc_channel_enter(int64_t id, int64_t* out_status) {
+static AicConcChannelSlot* aic_rt_conc_channel_find(int64_t id, int64_t* out_status) {
     int64_t handle = aic_rt_handle_of_id(id);
     AicConcChannelSlot* slot =
         (AicConcChannelSlot*)aic_rt_slot_enter(&aic_rt_conc_channels, handle);
     if (slot == NULL) {
         *out_status = aic_rt_conc_gone_status(&aic_rt_conc_channels, handle);
-        return NULL;
     }
-    (void)pthread_mutex_lock(&slot->mutex);
     return slot;
 }
 
-int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped);
+static AicConcChannelSlot* aic_rt_conc_channel_enter(int64_t id, int64_t* out_status) {
+    AicConcChannelSlot* slot = aic_rt_conc_channel_find(id, out_status);
+    if (slot != NULL) {
+        (void)pthread_mutex_lock(&slot->mutex);
+    }
+    return slot;
+}
 
-/* The messages in a channel: the ids of values in the table of payloads. */
-typedef struct {
-    int64_t* values;
-    int64_t cap;
-    int64_t head;
-    int64_t len;
-} AicConcMessages;
+static int64_t aic_rt_conc_messages_len(const AicConcMessages* messages) {
+    return atomic_load_explicit(&messages->len, memory_order_relaxed);
+}
+
+static int aic_rt_conc_channel_is_closed(const AicConcChannelSlot* slot) {
+    return atomic_load_explicit(&slot->closed, memory_order_relaxed);
+}
 
 /* The caller has locked the slot, or no other thread can reach it. */
 static AicConcMessages aic_rt_conc_channel_empty(AicConcChannelSlot* slot) {
-    AicConcMessages messages = {slot->values, slot->cap, slot->head, slot->len};
-    slot->values = NULL;
-    slot->cap = 0;
-    slot->len = 0;
+    AicConcMessages messages = slot->messages;
+    memset(&slot->messages, 0, sizeof(slot->messages));
     return messages;
 }
 
-static void aic_rt_conc_message_ids_free(int64_t** values) {
-    free(*values);
+/* Makes room for more messages in a ring whose places are all in use. */
+static AIC_RT_NOINLINE void aic_rt_conc_messages_grow(AicConcMessages* messages, int64_t cap) {
+    int64_t count = messages->count > 0 ? messages->count * 2 : 4;
+    count = count < cap ? count : cap;
+    if (messages->place_size > 0) {
+        size_t before_head = (size_t)(messages->head * messages->place_size);
+        size_t from_head = (size_t)(messages->count * messages->place_size) - before_head;
+        unsigned char* places =
+            (unsigned char*)malloc((size_t)count * (size_t)messages->place_size);
+        if (messages->count > 0) {
+            memcpy(places, messages->places + before_head, from_head);
+            memcpy(places + from_head, messages->places, before_head);
+        }
+        free(messages->places);
+        messages->places = places;
+    }
+    messages->head = 0;
+    messages->count = count;
+}
+
+/* The place of message `index`, counted from the next one that goes out. */
+static void* aic_rt_conc_message_place(const AicConcMessages* messages, int64_t index) {
+    int64_t place = messages->head + index;
+    if (place >= messages->count) {
+        place -= messages->count;
+    }
+    return messages->places + place * messages->place_size;
+}
+
+/* Takes the next message out of the ring. Its value goes to `out`, or the pointer to its
+ * box, which has `place_size` bytes too. */
+static void aic_rt_conc_message_take(AicConcMessages* messages, void* out) {
+    if (messages->place_size > 0) {
+        void* place = aic_rt_conc_message_place(messages, 0);
+        aic_rt_copy_value(out, place, (size_t)messages->place_size);
+    }
+    messages->head = messages->head + 1 == messages->count ? 0 : messages->head + 1;
+    int64_t len = aic_rt_conc_messages_len(messages);
+    atomic_store_explicit(&messages->len, len - 1, memory_order_relaxed);
+}
+
+static void aic_rt_conc_message_places_free(unsigned char** places) {
+    free(*places);
+}
+
+/* Ends a value that did not get through a channel. This can run a `drop` method: no lock
+ * may be held. */
+static void aic_rt_conc_message_release(void* value, void* box, const AicRtBoxOps* ops) {
+    if (box != NULL) {
+        aic_rt_box_release(box);
+    } else if (ops != NULL && ops->release != NULL) {
+        ops->release(value);
+    }
 }
 
 /* A panic in a `drop` method ends this. The caller runs it again on its way out. */
 static void aic_rt_conc_messages_left_drop(AicConcMessages* left) {
-    while (left->len > 0) {
-        int64_t payload_id = left->values[left->head];
-        left->head = (left->head + 1) % left->cap;
-        left->len -= 1;
-        (void)aic_rt_conc_payload_drop(payload_id, NULL);
+    while (aic_rt_conc_messages_len(left) > 0) {
+        union {
+            void* box;
+            _Alignas(16) unsigned char bytes[AIC_RT_CONC_VALUE_BYTES];
+        } message;
+        aic_rt_conc_message_take(left, &message);
+        aic_rt_conc_message_release(
+            &message,
+            left->size > AIC_RT_CONC_VALUE_BYTES ? message.box : NULL,
+            left->ops
+        );
     }
 }
 
 /* This can run `drop` methods, which can use channels, so the caller holds no
  * lock and has left the slot. */
 static void aic_rt_conc_messages_drop(AicConcMessages messages) {
-    int64_t* values AIC_RT_ON_EXIT(aic_rt_conc_message_ids_free) = messages.values;
+    unsigned char* places AIC_RT_ON_EXIT(aic_rt_conc_message_places_free) = messages.places;
     AicConcMessages left AIC_RT_ON_EXIT(aic_rt_conc_messages_left_drop) = messages;
     aic_rt_conc_messages_left_drop(&left);
+}
+
+/* Leaves the slot, which this thread has not locked. The last one in a channel that has
+ * ended releases what is left in it. */
+static void aic_rt_conc_channel_leave_unlocked(AicConcChannelSlot* slot) {
+    if (aic_rt_slot_leave(slot)) {
+        AicConcMessages messages = aic_rt_conc_channel_empty(slot);
+        aic_rt_slot_put(&aic_rt_conc_channels, slot);
+        aic_rt_conc_messages_drop(messages);
+    }
 }
 
 /* Unlocks and leaves the slot, and ends the channel once it is closed and nobody
@@ -4553,17 +4648,13 @@ static void aic_rt_conc_messages_drop(AicConcMessages messages) {
  * receiver has counted down and has not entered the slot yet, so there can be
  * messages left. */
 static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
-    int is_over = slot->closed && atomic_load(&slot->senders) == 0 &&
+    int is_over = aic_rt_conc_channel_is_closed(slot) && atomic_load(&slot->senders) == 0 &&
         atomic_load(&slot->receivers) == 0;
     pthread_mutex_unlock(&slot->mutex);
     if (is_over) {
         (void)aic_rt_slot_end(slot);
     }
-    if (aic_rt_slot_leave(slot)) {
-        AicConcMessages messages = aic_rt_conc_channel_empty(slot);
-        aic_rt_slot_put(&aic_rt_conc_channels, slot);
-        aic_rt_conc_messages_drop(messages);
-    }
+    aic_rt_conc_channel_leave_unlocked(slot);
 }
 
 /* The time limit of an operation. The clock is read before the first wait, because most
@@ -5586,26 +5677,19 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
         return 4;
     }
 
-    int64_t* values = (int64_t*)malloc((size_t)capacity * sizeof(int64_t));
     AicConcChannelSlot* slot = (AicConcChannelSlot*)
         aic_rt_slot_take(&aic_rt_conc_channels, aic_rt_conc_channel_limit);
     if (slot == NULL) {
-        free(values);
         return 7;
     }
     if (!aic_rt_conc_channel_prepare(slot)) {
         aic_rt_slot_put(&aic_rt_conc_channels, slot);
-        free(values);
         return 7;
     }
     slot->closed = 0;
     atomic_store(&slot->senders, 1);
     atomic_store(&slot->receivers, 1);
-    slot->values = values;
     slot->cap = capacity;
-    slot->len = 0;
-    slot->head = 0;
-    slot->tail = 0;
     int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
     if (out_handle != NULL) {
         *out_handle = handle;
@@ -5613,107 +5697,132 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
     return 0;
 }
 
-/* Both need the lock of the slot. */
-static void aic_rt_conc_channel_put(AicConcChannelSlot* slot, int64_t value) {
-    slot->values[slot->tail] = value;
-    slot->tail = (slot->tail + 1) % slot->cap;
-    slot->len += 1;
-    aic_rt_conc_wake_one(&slot->not_empty);
-}
-
-static int64_t aic_rt_conc_channel_take(AicConcChannelSlot* slot) {
-    int64_t value = slot->values[slot->head];
-    slot->head = (slot->head + 1) % slot->cap;
-    slot->len -= 1;
-    aic_rt_conc_wake_one(&slot->not_full);
-    return value;
-}
-
-int64_t aic_rt_conc_send_int(int64_t handle, int64_t value, int64_t timeout_ms) {
-    if (timeout_ms < 0) {
+/* Puts a message into the channel, whose slot is locked and has room. `place` has the
+ * value, or the pointer to its box. Returns 0, or 4 for a value of another type. */
+static int64_t aic_rt_conc_channel_put(
+    AicConcChannelSlot* slot,
+    const void* place,
+    int64_t size,
+    const AicRtBoxOps* ops
+) {
+    AicConcMessages* messages = &slot->messages;
+    int64_t len = aic_rt_conc_messages_len(messages);
+    if (messages->count == 0) {
+        messages->ops = ops;
+        messages->size = size;
+        messages->place_size =
+            size > AIC_RT_CONC_VALUE_BYTES ? (int64_t)sizeof(void*) : size;
+    } else if (messages->size != size) {
         return 4;
     }
-    int64_t status = 0;
-    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
+    if (len == messages->count) {
+        aic_rt_conc_messages_grow(messages, slot->cap);
+    }
+    if (messages->place_size > 0) {
+        aic_rt_copy_value(
+            aic_rt_conc_message_place(messages, len),
+            place,
+            (size_t)messages->place_size
+        );
+    }
+    atomic_store_explicit(&messages->len, len + 1, memory_order_relaxed);
+    aic_rt_conc_wake_one(&slot->not_empty);
+    return 0;
+}
+
+/*
+ * `try_send` and `try_recv` do not lock a channel that is full or empty. A loop that asks
+ * again and again would have the lock nearly all the time, and the thread that it waits for
+ * would have to sleep for it. What they read without the lock was true at that moment, and
+ * the next call sees a later change.
+ */
+
+/* Sends the value at `value`, and takes it over, whatever the result is. It waits for room
+ * for at most `timeout_ms`, and with 0 not at all: then a full channel gives 8 instead of 2.
+ * What the value owns goes over before the channel is locked, because that can copy blocks. */
+int64_t aic_rt_conc_send_value(
+    int64_t handle,
+    void* value,
+    int64_t size,
+    const AicRtBoxOps* ops,
+    int64_t timeout_ms
+) {
+    void* box = NULL;
+    aic_rt_contents_hand_over(value, ops, AIC_RT_SEND);
+    if (size > AIC_RT_CONC_VALUE_BYTES) {
+        box = aic_rt_box_alloc(size, ops);
+        aic_rt_copy_value(box, value, (size_t)size);
+    }
+    int64_t status = timeout_ms < 0 ? 4 : 0;
+    AicConcChannelSlot* slot = status == 0 ? aic_rt_conc_channel_find(handle, &status) : NULL;
+    if (slot != NULL && timeout_ms == 0 && !aic_rt_conc_channel_is_closed(slot) &&
+        aic_rt_conc_messages_len(&slot->messages) >= slot->cap) {
+        status = 8; // Full
+        aic_rt_conc_channel_leave_unlocked(slot);
+    } else if (slot != NULL) {
+        (void)pthread_mutex_lock(&slot->mutex);
+        AicConcLimit limit = {timeout_ms, 0, {0, 0}};
+        while (status == 0 && !aic_rt_conc_channel_is_closed(slot) &&
+               aic_rt_conc_messages_len(&slot->messages) >= slot->cap) {
+            status = timeout_ms == 0
+                ? 8 // Full
+                : aic_rt_conc_wait(&slot->not_full, &slot->mutex, &limit);
+        }
+        if (aic_rt_conc_channel_is_closed(slot)) {
+            status = status == 0 ? 6 : status;
+        } else if (aic_rt_conc_messages_len(&slot->messages) < slot->cap) {
+            status = aic_rt_conc_channel_put(slot, box != NULL ? &box : value, size, ops);
+        }
+        aic_rt_conc_channel_leave(slot);
+    }
+    if (status != 0) {
+        aic_rt_conc_message_release(value, box, ops);
+    }
+    return status;
+}
+
+/* Moves the next value to `out`, which has room for `size` bytes. It waits for one for at
+ * most `timeout_ms`, and with 0 not at all: then an empty channel gives 9 instead of 2. */
+int64_t aic_rt_conc_recv_value(int64_t handle, int64_t timeout_ms, void* out, int64_t size) {
+    const AicRtBoxOps* ops = NULL;
+    void* box = NULL;
+    int64_t status = timeout_ms < 0 ? 4 : 0;
+    AicConcChannelSlot* slot = status == 0 ? aic_rt_conc_channel_find(handle, &status) : NULL;
     if (slot == NULL) {
         return status;
     }
+    AicConcMessages* messages = &slot->messages;
+    if (timeout_ms == 0 && !aic_rt_conc_channel_is_closed(slot) &&
+        aic_rt_conc_messages_len(messages) == 0) {
+        aic_rt_conc_channel_leave_unlocked(slot);
+        return 9; // Empty
+    }
+    (void)pthread_mutex_lock(&slot->mutex);
     AicConcLimit limit = {timeout_ms, 0, {0, 0}};
-    while (status == 0 && !slot->closed && slot->len >= slot->cap) {
-        status = aic_rt_conc_wait(&slot->not_full, &slot->mutex, &limit);
+    while (status == 0 && !aic_rt_conc_channel_is_closed(slot) &&
+           aic_rt_conc_messages_len(messages) == 0) {
+        status = timeout_ms == 0
+            ? 9 // Empty
+            : aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &limit);
     }
-    if (!slot->closed && slot->len < slot->cap) {
-        aic_rt_conc_channel_put(slot, value);
-        status = 0;
-    } else if (status == 0) {
-        status = 6;
-    }
-    aic_rt_conc_channel_leave(slot);
-    return status;
-}
-
-int64_t aic_rt_conc_try_send_int(int64_t handle, int64_t value) {
-    int64_t status = 0;
-    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
-    if (slot == NULL) {
-        return 6;
-    }
-    if (slot->closed) {
-        status = 6;
-    } else if (slot->len >= slot->cap) {
-        status = 8;
-    } else {
-        aic_rt_conc_channel_put(slot, value);
-    }
-    aic_rt_conc_channel_leave(slot);
-    return status;
-}
-
-int64_t aic_rt_conc_recv_int(int64_t handle, int64_t timeout_ms, int64_t* out_value) {
-    int64_t value = 0;
-    int64_t status = 0;
-    AicConcChannelSlot* slot = NULL;
-    if (timeout_ms < 0) {
+    /* A closed channel first gives out what is still in it. */
+    if (aic_rt_conc_messages_len(messages) == 0) {
+        status = status == 0 ? 6 : status;
+    } else if (messages->size != size) {
         status = 4;
     } else {
-        slot = aic_rt_conc_channel_enter(handle, &status);
+        ops = messages->ops;
+        aic_rt_conc_message_take(messages, size > AIC_RT_CONC_VALUE_BYTES ? &box : out);
+        aic_rt_conc_wake_one(&slot->not_full);
+        status = 0;
     }
-    if (slot != NULL) {
-        AicConcLimit limit = {timeout_ms, 0, {0, 0}};
-        while (status == 0 && !slot->closed && slot->len == 0) {
-            status = aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &limit);
-        }
-        /* A closed channel first gives out what is still in it. */
-        if (slot->len > 0) {
-            value = aic_rt_conc_channel_take(slot);
-            status = 0;
-        } else if (status == 0) {
-            status = 6;
-        }
-        aic_rt_conc_channel_leave(slot);
+    aic_rt_conc_channel_leave(slot);
+    if (box != NULL) {
+        aic_rt_copy_value(out, box, (size_t)size);
+        aic_rt_heap_free(box);
     }
-    if (out_value != NULL) {
-        *out_value = value;
-    }
-    return status;
-}
-
-int64_t aic_rt_conc_try_recv_int(int64_t handle, int64_t* out_value) {
-    int64_t value = 0;
-    int64_t status = 0;
-    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
-    if (slot == NULL) {
-        status = 6;
-    } else {
-        if (slot->len > 0) {
-            value = aic_rt_conc_channel_take(slot);
-        } else {
-            status = slot->closed ? 6 : 9;
-        }
-        aic_rt_conc_channel_leave(slot);
-    }
-    if (out_value != NULL) {
-        *out_value = value;
+    if (status == 0) {
+        aic_rt_contents_arrive(out, ops);
     }
     return status;
 }
@@ -5722,79 +5831,6 @@ int64_t aic_rt_conc_try_recv_int(int64_t handle, int64_t* out_value) {
  * does not stop it, like the time limits of the other functions here. */
 int64_t aic_rt_conc_clock_ms(void) {
     return aic_rt_clock_monotonic_ms();
-}
-
-int64_t aic_rt_conc_select_recv_int(
-    int64_t first_handle,
-    int64_t second_handle,
-    int64_t timeout_ms,
-    int64_t* out_selected_index,
-    int64_t* out_value
-) {
-    if (out_selected_index != NULL) {
-        *out_selected_index = 0;
-    }
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    if (timeout_ms < 0) {
-        return 4;
-    }
-
-    int64_t started_ms = aic_rt_time_monotonic_ms();
-    if (started_ms < 0) {
-        started_ms = 0;
-    }
-    int64_t turn = 0;
-    for (;;) {
-        int64_t handles[2];
-        if ((turn & 1) == 0) {
-            handles[0] = first_handle;
-            handles[1] = second_handle;
-        } else {
-            handles[0] = second_handle;
-            handles[1] = first_handle;
-        }
-        int indices[2] = {(turn & 1) == 0 ? 0 : 1, (turn & 1) == 0 ? 1 : 0};
-        int all_closed = 1;
-
-        for (int i = 0; i < 2; ++i) {
-            int64_t value = 0;
-            int64_t rc = aic_rt_conc_try_recv_int(handles[i], &value);
-            if (rc == 0) {
-                if (out_selected_index != NULL) {
-                    *out_selected_index = indices[i];
-                }
-                if (out_value != NULL) {
-                    *out_value = value;
-                }
-                return 0;
-            }
-            if (rc == 9) {
-                all_closed = 0;
-                continue;
-            }
-            if (rc != 6) {
-                return rc;
-            }
-        }
-
-        if (all_closed) {
-            return 6;
-        }
-        if (timeout_ms == 0) {
-            return 2;
-        }
-        int64_t now_ms = aic_rt_time_monotonic_ms();
-        if (now_ms < 0) {
-            now_ms = started_ms;
-        }
-        if (now_ms - started_ms >= timeout_ms) {
-            return 2;
-        }
-        aic_rt_time_sleep_ms(1);
-        turn += 1;
-    }
 }
 
 static void aic_rt_conc_channel_set_closed(AicConcChannelSlot* slot) {
@@ -6022,6 +6058,8 @@ int64_t aic_rt_conc_lock_clear_panic(int64_t handle, int64_t is_rwlock, int64_t*
     aic_rt_conc_lock_leave(table, slot);
     return status;
 }
+
+int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped);
 
 /* Closes the lock. The value of a `Mutex` or `RwLock` goes with it, unless a guard
  * has it. */

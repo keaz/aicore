@@ -11,7 +11,11 @@ grows ([Runtime Tables and Threads](implementation/runtime.md#runtime-tables-and
 and a `Sender` or `Receiver` counts as an owner of its channel. A slot is free again
 when the last owner of both ends is gone, not when the channel is closed and empty.
 An id has 12 bits for the slot and 18 bits for its use counter, so it is still at
-most `2^30`. Channels beyond the first 4,096 open ones have larger ids. The rest of
+most `2^30`. Channels beyond the first 4,096 open ones have larger ids.
+
+Changed by #655: the messages are in the queue of the channel, not in
+`aic_rt_conc_payloads`, so the runtime releases them itself
+([Values Between Threads](implementation/runtime.md#values-between-threads-trait-t8)). The rest of
 this page describes the design of #500.
 
 ## Problem (before the fix)

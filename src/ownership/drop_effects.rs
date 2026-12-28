@@ -46,6 +46,7 @@ const DROP_PAYLOAD: &str = "aic_conc_payload_drop_intrinsic";
 /// The intrinsics that let values of their type parameters go.
 const ENDING: &[&str] = &[
     "aic_conc_cancel_value_intrinsic",
+    "aic_conc_send_value_intrinsic",
     "aic_conc_tl_set_intrinsic",
     "aic_map_clear_intrinsic",
     "aic_map_close_intrinsic",

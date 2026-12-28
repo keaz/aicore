@@ -2324,15 +2324,6 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_conc_channel_int(i64, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_conc_try_send_int(i64, i64)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_conc_try_recv_int(i64, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_conc_select_recv_int(i64, i64, i64, i64*, i64*)"));
-    assert!(output
-        .llvm_ir
         .contains("declare i64 @aic_rt_conc_arc_new(i8*, i64, i64, i64*)"));
     assert!(output
         .llvm_ir
@@ -2709,11 +2700,8 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("int64_t aic_rt_conc_join_poll(int64_t handle, int64_t* out_value)"));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle)"));
-    assert!(runtime_c_source()
-        .contains("int64_t aic_rt_conc_try_send_int(int64_t handle, int64_t value)"));
-    assert!(runtime_c_source()
-        .contains("int64_t aic_rt_conc_try_recv_int(int64_t handle, int64_t* out_value)"));
-    assert!(runtime_c_source().contains("int64_t aic_rt_conc_select_recv_int("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_conc_send_value("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_conc_recv_value("));
     assert!(runtime_c_source().contains(
         "int64_t aic_rt_conc_mutex_lock(int64_t handle, int64_t timeout_ms, int64_t* out_value)"
     ));
@@ -4028,6 +4016,17 @@ static int64_t changes(AicSlotTable* table) {
     return (int64_t)(atomic_load(&table->free_head) >> 32);
 }
 
+/* No free slot, and no thread, may name a slot that the table never handed out. */
+static void check_free_slots(AicSlotTable* table, AicSlotSpares* spares) {
+    int64_t len = aic_rt_slot_table_len(table);
+    check((int64_t)(atomic_load(&table->free_head) & UINT64_C(0xffffffff)) <= len, "head", len);
+    check(spares->first <= len && spares->full <= len, "a spare slot", len);
+    for (int64_t i = 0; i < len; ++i) {
+        AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(table, i);
+        check(slot->next_spare <= len && slot->next_free <= len, "a slot that names one", i);
+    }
+}
+
 static int64_t queue[IN_FLIGHT];
 static _Atomic int64_t sent;
 static _Atomic int64_t received;
@@ -4085,8 +4084,23 @@ static void* makes_maps(void* unused) {
 }
 
 int main(void) {
-    /* One thread with its own objects. The first of them fills the spare slots. */
-    take(store(0), 0);
+    /* A thread that uses up each group of new slots, and then closes an object. */
+    int64_t ids[20 * AIC_RT_SLOT_GROUP];
+    for (int i = 0; i < 20 * AIC_RT_SLOT_GROUP; ++i) {
+        ids[i] = store(i);
+        check_free_slots(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);
+        if (i % AIC_RT_SLOT_GROUP == AIC_RT_SLOT_GROUP - 1) {
+            take(ids[i / 2], i / 2);
+            check_free_slots(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);
+            ids[i / 2] = store(i / 2);
+        }
+    }
+    for (int i = 0; i < 20 * AIC_RT_SLOT_GROUP; ++i) {
+        take(ids[i], i);
+        check_free_slots(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);
+    }
+
+    /* One thread with its own objects. */
     int64_t before = changes(&aic_rt_conc_payloads);
     for (int64_t i = 0; i < VALUES; ++i) {
         int64_t id = store(i);

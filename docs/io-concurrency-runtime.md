@@ -472,11 +472,11 @@ These parts are not in `std` any more. A program that uses one gets an error wit
 - Buffered channel creation:
   - `try_buffered_channel`, `try_buffered_channel_u32` and `try_channel` (one place) create bounded buffered channels.
   - Capacity must be positive and within runtime limits.
-- Generic channel payload transport:
-  - `send[T]` moves the value into a payload slot. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the last receiver goes away.
-  - Channel runtime transports payload IDs across thread boundaries. Only `std` can use such an ID (`E2102`): a program that reads one with another type than it was stored with would take the memory of one type for the other.
-  - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` move the value out of its payload slot.
-  - On send failure paths, staged payloads are dropped to avoid payload-slot leaks.
+- How a value goes through a channel:
+  - `send[T]` moves the value into the queue of the channel. A value of more than 64 bytes gets a block of its own, and the queue has its address. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the last receiver goes away.
+  - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` move the value out of the queue.
+  - A value that did not get into the channel ends in the call of `send` or `try_send`.
+  - The queue needs memory for the values that wait in it, and not for its whole capacity.
   - `send_bytes`/`try_send_bytes` and `recv_bytes`/`try_recv_bytes`/`recv_bytes_timeout` do the same as the generic functions with `Bytes`.
   - No value goes through JSON. A program that needs JSON text sends a `String` that it made with `std.json`.
 - Backpressure when full:
@@ -484,13 +484,15 @@ These parts are not in `std` any more. A program that uses one gets an error wit
 - Non-blocking channel operations:
   - `try_send` returns `Err(Full)` when buffer is full and `Err(Closed)` when closed.
   - `try_recv` returns `Err(Empty)` when buffer is empty but open, and `Err(Closed)` when closed and drained.
+  - A loop that calls one of them again and again keeps a core busy. `send`, `recv` and `recv_timeout` wait without work.
 - Typed select helpers:
   - `select2(rx1, rx2, timeout_ms)` returns `SelectResult[A, B]`:
     - `First(a)`: first receiver won.
     - `Second(b)`: second receiver won.
     - `Timeout`: timeout.
-    - `Closed`: channel closed/invalid payload path.
-  - `select2` alternates the order in which it looks at the two channels, to reduce starvation.
+    - `Closed`: both channels are closed and empty, or the time was negative.
+  - `select2` alternates the order in which it looks at the two channels, to reduce starvation. When both have a value at the start, the first one wins.
+  - While `select2` and `select_any` wait, they wait at one channel after the other, for a millisecond each. So a value comes at once or up to a millisecond later for each other channel. Cancelling the task does not end the wait.
   - `select_any(receivers, timeout_ms)` supports fan-in for `N` same-typed receivers and returns `(receiver_index, value)` (`effects { concurrency, env }`).
   - `select_any_u32(receivers, timeout_ms)` is the phase-1 fixed-width wrapper that returns `ConcurrencyIndexU32` indices.
   - `select_any` tries the receivers in turn, so a full channel does not hide the others. It waits for the whole time limit as long as one channel is open, and returns `Closed` when all are closed and empty.
@@ -571,11 +573,8 @@ Codegen lowers to these runtime symbols:
 - `aic_rt_conc_scope_cancel`
 - `aic_rt_conc_scope_close`
 - `aic_rt_conc_channel_int`
-- `aic_rt_conc_send_int`
-- `aic_rt_conc_try_send_int`
-- `aic_rt_conc_recv_int`
-- `aic_rt_conc_try_recv_int`
-- `aic_rt_conc_select_recv_int`
+- `aic_rt_conc_send_value`
+- `aic_rt_conc_recv_value`
 - `aic_rt_conc_close_channel`
 - `aic_rt_conc_mutex_int`
 - `aic_rt_conc_mutex_lock`
@@ -586,9 +585,7 @@ Codegen lowers to these runtime symbols:
 - `aic_rt_conc_rwlock_write_lock`
 - `aic_rt_conc_rwlock_write_unlock`
 - `aic_rt_conc_rwlock_close`
-- `aic_rt_conc_payload_store`
 - `aic_rt_conc_payload_store_value`
-- `aic_rt_conc_payload_take`
 - `aic_rt_conc_payload_take_value`
 - `aic_rt_conc_payload_drop`
 - `aic_rt_conc_arc_new`

@@ -1,0 +1,58 @@
+// Each way of a value into a channel and out of it, and each result when there is none.
+// `e8_concurrency_stress_tests.rs` runs it.
+import std.concurrent;
+import std.bytes;
+import std.io;
+import std.time;
+import std.vec;
+struct Big { a: String, rest: Vec[Int], n1: Int, n2: Int, n3: Int, n4: Int, n5: Int, n6: Int, n7: Int }
+fn show[T](name: String, r: Result[T, ChannelError]) -> () effects { io } capabilities { io } {
+    let text = match r { Ok(_) => "ok", Err(Closed) => "closed", Err(Full) => "full", Err(Empty) => "empty", Err(Timeout) => "timeout" };
+    println_str(f"{name}: {text}");
+}
+fn main() -> Int effects { concurrency, io, time, env, panic } capabilities { concurrency, io, time, env } {
+    let Ok((tx, rx)) = try_buffered_channel::[Int](6) else { return 1; };
+    show("try_recv", try_recv(rx)); show("timeout 0", recv_timeout(rx, 0)); show("timeout 5", recv_timeout(rx, 5)); show("negative", recv_timeout(rx, -1));
+    // The ring grows from 4 to 6 places while its first place is not the first one.
+    let _ = send(tx, 1); let _ = send(tx, 2); let _ = recv(rx); let _ = recv(rx);
+    for i in 0..6 { let _ = send(tx, i); };
+    show("try_send", try_send(tx, 9));
+    let mut all = "";
+    for _ in 0..3 { all = f"{all} {recv(rx).unwrap_or(-1)}"; };
+    let _ = try_send(tx, 6); let _ = try_send(tx, 7);
+    let _ = close_sender(tx);
+    while let Ok(x) = recv(rx) { all = f"{all} {x}"; };
+    println_str(all); show("after", recv(rx)); show("after try", try_recv(rx));
+    let Ok((utx, urx)) = try_buffered_channel::[()](5) else { return 1; };
+    for _ in 0..5 { let _ = send(utx, ()); };
+    show("unit full", try_send(utx, ()));
+    let mut units = 0; while try_recv(urx).is_ok() { units += 1; };
+    println_str(f"units {units}");
+    let Ok((btx, brx)) = try_buffered_channel::[Big](3) else { return 1; };
+    for i in 0..3 { let _ = send(btx, Big { a: f"big {i}", rest: [i, i + 1], n1: i, n2: i, n3: i, n4: i, n5: i, n6: i, n7: i }); };
+    let Ok(big) = recv(brx) else { return 1; };
+    println_str(f"{big.a} {big.rest.len} {big.n7}");
+    let closed = close_receiver(brx).is_ok();
+    println_str(f"closed {closed}");
+    show("send after", send(btx, big));
+    let Ok((ytx, yrx)) = try_channel::[Bytes]() else { return 1; };
+    let _ = send_bytes(ytx, bytes.from_string("abc"));
+    println_str(f"bytes {bytes.byte_len(recv_bytes(yrx).unwrap_or(bytes.empty()))}");
+    show("bytes", try_recv_bytes(yrx)); show("bytes", recv_bytes_timeout(yrx, 1));
+    // select2
+    let Ok((ltx, lrx)) = try_channel::[Int]() else { return 1; };
+    let Ok((stx, srx)) = try_channel::[String]() else { return 1; };
+    let _ = send(ltx, 5); let _ = send(stx, "word");
+    for _ in 0..3 {
+        match select2(lrx, srx, 20) { First(n) => println_str(f"first {n}"), Second(w) => println_str(f"second {w}"), Timeout => println_str("timeout"), Closed => println_str("closed") };
+    };
+    let Ok(later) = try_spawn(|| -> Int { sleep_ms(20); let _ = send(stx, "late"); 0 }) else { return 1; };
+    let _ = close_sender(ltx);
+    match select2(lrx, srx, 2000) { Second(w) => println_str(f"second {w}"), _ => println_str("wrong") };
+    let _ = join(later);
+    match select2(lrx, srx, 0) { Timeout => println_str("timeout"), _ => println_str("wrong") };
+    let _ = close_sender(stx);
+    match select2(lrx, srx, 100) { Closed => println_str("closed"), _ => println_str("wrong") };
+    match select2(lrx, srx, -1) { Closed => println_str("closed"), _ => println_str("wrong") };
+    0
+}

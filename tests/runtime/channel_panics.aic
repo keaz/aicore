@@ -1,0 +1,58 @@
+// `e8_concurrency_stress_tests.rs` runs this. Each line has the name of a way through a channel,
+// whether a panic came out of it, and how many values ended.
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.vec;
+// Values whose `drop` can panic, on each way through a channel. Each one ends once.
+struct Mark { id: Int, text: String, ended: AtomicInt, bad: Int }
+struct Wide { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, mark: Mark }
+trait Drop[T] { fn drop(self: T) -> () effects { concurrency, panic } capabilities { concurrency }; }
+impl Drop[Mark] {
+    fn drop(self: Mark) -> () effects { concurrency, panic } capabilities { concurrency } {
+        let _ = atomic_add(self.ended, 1);
+        if self.id == self.bad { panic(f"drop {self.id}"); };
+    }
+}
+trait Make[T] { fn make(id: Int, ended: AtomicInt, bad: Int) -> T; }
+impl Make[Mark] { fn make(id: Int, ended: AtomicInt, bad: Int) -> Mark { Mark { id: id, text: f"mark {id}", ended: ended, bad: bad } } }
+impl Make[Wide] {
+    fn make(id: Int, ended: AtomicInt, bad: Int) -> Wide {
+        let mark = Mark { id: id, text: f"wide {id}", ended: ended, bad: bad };
+        Wide { a: id, b: id, c: id, d: id, e: id, f: id, g: id, mark: mark }
+    }
+}
+fn full[T: Make + Send](count: Int, room: Int, ended: AtomicInt, bad: Int) -> (Sender[T], Receiver[T]) effects { concurrency, panic } capabilities { concurrency } {
+    let Ok((tx, rx)) = try_buffered_channel::[T](room) else { panic("no channel") };
+    for i in 0..count { let _ = send(tx, T::make(i, ended, bad)); };
+    (tx, rx)
+}
+fn case(name: String, ended: AtomicInt, body: Fn() -> Int effects { concurrency, panic }) -> () effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let result = panic.catch(body);
+    println_str(f"{name}: {result.is_err()} {atomic_swap(ended)}");
+}
+fn atomic_swap(counter: AtomicInt) -> Int effects { concurrency } capabilities { concurrency } {
+    let now = atomic_load(counter);
+    let _ = atomic_sub(counter, now);
+    now
+}
+fn all[T: Make + Send](kind: Option[T], name: String) -> () effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let _ = kind;
+    let Ok(ended) = try_atomic_int(0) else { panic("no counter") };
+    case(f"{name} closed", ended, || -> Int { let (tx, rx) = full::[T](2, 9, ended, 5); let _ = close_receiver(rx); let _ = send(tx, T::make(5, ended, 5)); 0 });
+    case(f"{name} full", ended, || -> Int { let (tx, rx) = full::[T](3, 3, ended, 5); let _ = try_send(tx, T::make(5, ended, 5)); let _ = rx; 0 });
+    case(f"{name} receiver ends", ended, || -> Int { let (tx, rx) = full::[T](6, 9, ended, 2); let _ = recv(rx); let _ = tx; 0 });
+    case(f"{name} close receiver", ended, || -> Int { let (_tx, rx) = full::[T](6, 9, ended, 2); let _ = close_receiver(rx); 0 });
+    case(f"{name} taken", ended, || -> Int { let (_tx, rx) = full::[T](6, 9, ended, 0); let _ = recv(rx); 0 });
+    case(f"{name} sender last", ended, || -> Int { let (tx, rx) = full::[T](6, 9, ended, 5); let _ = close_sender(tx); let Ok(_a) = recv(rx) else { return 0; }; 0 });
+    case(f"{name} panic with values", ended, || -> Int { let (_tx, rx) = full::[T](6, 9, ended, 99); let Ok(_a) = recv(rx) else { return 0; }; panic("stop") });
+    case(f"{name} channel in channel", ended, || -> Int {
+        let (tx, rx) = full::[T](6, 9, ended, 99);
+        let Ok((otx, orx)) = try_buffered_channel::[(Sender[T], Receiver[T])](1) else { return 0; };
+        let _ = send(otx, (tx, rx)); let _ = orx; 0 });
+}
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let mark: Option[Mark] = None; let wide: Option[Wide] = None;
+    all(mark, "mark"); all(wide, "wide");
+    0
+}
