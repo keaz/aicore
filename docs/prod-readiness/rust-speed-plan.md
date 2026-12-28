@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler. The last one, [a proved step has no overflow check](#the-steps), came on 2026-12-28 and is not in the numbers below. This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They and D are in the compiler. E and F are [tried, and not in the compiler](#what-the-trials-of-e-and-f-showed): both need a decision.
+Status: the user accepted the first plan on 2026-12-26. Its steps are in the compiler. The last one, [a proved step has no overflow check](#the-steps), came on 2026-12-28 and is not in the numbers below. This page has the measurement after them, and [the next steps](#the-next-steps). The user accepted the steps A, B and C on 2026-12-27. They, D, E and F are in the compiler. [What the trials of E and F showed](#what-the-trials-of-e-and-f-showed) has the measurements of the last two.
 
 - [Answer](#answer)
 - [How it was measured](#how-it-was-measured)
@@ -17,7 +17,7 @@ Status: the user accepted the first plan on 2026-12-26. Its steps are in the com
 
 ## Answer
 
-**AICore needs about 1.15 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the four programs that changed since then.
+**AICore needs about 1.14 times the cycles of Rust, as an average of 21 programs. Before the first plan it was 2.33, and after it 1.28.** The numbers below are from after the first plan. [The next steps](#the-next-steps) have the programs that changed since then.
 
 After the first plan, five programs were faster than Rust, and seven more needed at most 1.2 times its cycles. Nine needed more:
 
@@ -25,8 +25,6 @@ After the first plan, five programs were faster than Rust, and seven more needed
 2. **A condition with `n += 1` cost too much.** The check for overflow keeps LLVM from code without a branch. The compiler and `std` write it without one now, which helps `closures` and `sieve`.
 3. **Two are a decision of the language:** `collatz` and `updates` pay only for the check for overflow. Rust with the same check needs nearly the same cycles. The lists between the steps of `closures` are a decision too.
 4. **`bodies` has no fault.** Rust sees that the list has five items and unrolls the loop. When Rust cannot see it, both need the same.
-
-With step E the average would be about 1.14.
 
 ## How It Was Measured
 
@@ -103,7 +101,7 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | B | Reading a line takes the lock once ([#650]) | done | S, 3 functions of the runtime | −3 % | `files` 3.7 to 1.8 |
 | C | `if c { n += 1 }` adds 0 or 1 ([#651]) | done | S in `std` (`vec.count`) and in the compiler | −2 % | `closures` 2.7 to 2.1, `sieve` 1.4 to 1.2 |
 | D | A loop asks for the one owner only in its first turn ([#652]) | done | S, one pass of the code generator | −0.7 %, measured | `sieve` 1.2 to 1.0 |
-| E | A map changes a value in place ([#654]) | tried, needs a decision | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.5 to about 1.2 |
+| E | A map changes a value in place ([#654]) | done, as `map.update` | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.4 to 1.1 |
 | F | Values go through a channel without a second table ([#655]) | done, in the form "direct" | M, in the compiler, `std` and the runtime | −0.3 %, measured | `tasks` 5 to 6 % fewer cycles |
 
 A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
@@ -121,7 +119,7 @@ On Linux (processor time, median of 9 runs), `sort` goes from 99 to 39 ms, `clos
 
 `sort` needs a quarter more instructions, because it computes each choice instead of guessing it. The 13 other programs of `make program-speed` have the same instructions as before, with a difference below 0.5 %.
 
-**My recommendation for the rest:** E, as a new function `map.update`. It matters most for programs with long lists in a map. F after it, in the form that I call direct below. It matters for programs in which many tasks use one channel, and hardly for the average.
+E matters most for programs with long lists in a map. F matters for programs in which many tasks use one channel, and hardly for the average.
 
 Step D came later. These are 60 rounds in turn on a Mac with little other work (load about 8 on 14 cores). Only five of the 17 programs of `make program-speed` get other code. The other twelve have the same.
 
@@ -139,10 +137,11 @@ Step D came later. These are 60 rounds in turn on a Mac with little other work (
 - **B. Reading.** A line still belongs to one reader. The standard input has the same change.
 - **C. Count.** `n + 0` never overflows, so the panic comes at the same place. Only a literal moves out of the condition: a larger expression made a loop with a condition that is mostly false slower (29 to 38). A build with `--debug-info` keeps the branch, because a debugger shows each line that runs. A condition that is mostly false costs nothing: 40 million items with a true one in 1,000 need 46 million cycles, and 48 before, but a third more instructions. With a random condition they need 46 instead of 305.
 - **D. One owner.** The first write of a loop still asks, and not the start of the loop. So a loop without a turn, or one that writes nothing, asks nothing and copies nothing. The question goes away after the first turn only when nothing in the loop can make another owner, and only for lists whose elements own nothing: the runtime can refuse the mark for the others.
+- **E. Maps.** `map.update(m, key, first, change)` is new. `get` and `insert` do the same as before. The program `groups` uses `update` now, because the Rust program beside it uses `entry`. [The rules](../reference/maps-and-sets.md#change-a-value-in-its-place) say what happens when `change` panics, and in a map that threads share.
 
 ### Risks and acceptance
 
-- **E. Maps.** *Risk:* low for the code. It is a new function that everybody has to know, such as `map.update(m, key, first, change)`. It needs the runtime, so a package cannot have it. *A decision for the user.*
+- **E. Maps.** *Risk:* low for the code. It is a new function that everybody has to know. It needs the runtime, so a package cannot have it. The user accepted `map.update(m, key, first, change)` on 2026-12-28.
 - **F. Channels.** *Risk:* high: a lost wake-up stops a program forever. `each_value_of_a_channel_comes_once_and_ends_once` checks today's channels now, and has to pass for a new form too.
 
 ### What the trials of E and F showed
@@ -162,7 +161,21 @@ Both ran in copies of the runtime, on a quiet Mac, in turn with the programs of 
 - **The copy costs more than the second search.** After `get`, the list has two owners, so `list[i] = x` copies all of it. In `cells` that is 1.6 GB.
 - **To remember the last entry brings nothing**, because the copy stays.
 - **`map.update` moves the value out, changes it and puts it back.** The entry has to keep its place in the index of the map, with a mark. The first trial took it out of the index, and `counts` needed 374.
-- **For a value without a heap block** it needs 11 % more than today, because it calls a function.
+- **For a value without a heap block** the trial needs 11 % more than today, because it calls a function.
+
+What is in the compiler now, in million cycles, as the best of 80 rounds in turn. No other build or test ran:
+
+| Program | `get`, change, `insert` | `map.update` | Rust with `entry` |
+|---|---|---|---|
+| `groups` | 192 | 147 | 139 |
+| `cells` | 181 | 18 | |
+| `aliases` | 184 | 37 | |
+| `counts` | 149 | 153 | |
+| `fresh` | 150 | 144 | |
+
+- **`groups`** needed 1.39 times the cycles of Rust, after other changes since the first table, and needs 1.04 to 1.06 times with `map.update`.
+- **A counter needs 3 % more** than with `get` and `insert`, and not 11 % as in the trial. The second half does not write the key again, because its bytes are still in the entry.
+- **No gain** in a map that threads share, and for a list of closures or `dyn` values. Both still copy.
 
 **F. Values in the queue of the channel.** Cycles for one message with 32 bytes. "Before" is the runtime without the correction below. "Carry" is a trial that needs no change of the compiler. "Direct" is what it could be at best: one copy into the queue and one out of it, measured in C.
 

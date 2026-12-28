@@ -106,6 +106,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 |---|---|---|
 | `new_map()` | An empty map | O(1) |
 | `insert(m, k, v)` | Puts `v` under `k`. When the map has an equal key, that key stays and its old value goes | O(1) on average |
+| `update(m, k, first, change)` | Puts `change(v)` in the place of the value `v`, or `change(first)` for a new key. See [Change a value in its place](#change-a-value-in-its-place) | O(1) on average |
 | `get(m, k)` | The value, or `None` | O(1) on average |
 | `contains_key(m, k)` | Whether there is a value | O(1) on average |
 | `remove(m, k)` | Takes the key and its value out | O(1) on average |
@@ -114,25 +115,72 @@ A generic function can use its type parameter as a key without a bound. Each cal
 | `keys(m)`, `values(m)`, `entries(m)` | A new `Vec` in the order of the map | O(n log n) with `Ord`, O(n) without |
 | `close_map(m)` | Ends the map before its owner does | O(n) |
 
-`insert`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`. A function that does this with a map of its caller takes a `RefMut[Map[K, V]]` or returns the map, otherwise it is [`E1378`](./memory.md#changes-of-a-map-or-set-of-the-caller).
+`insert`, `update`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`. A function that does this with a map of its caller takes a `RefMut[Map[K, V]]` or returns the map, otherwise it is [`E1378`](./memory.md#changes-of-a-map-or-set-of-the-caller).
 
 `for entry in m { .. }` goes through `entries(m)`, and `for item in s { .. }` through `set.to_vec(s)`. The list is made once, before the first turn, so the body can change the map or set: `m = map.remove(m, entry.key);`. The loop does not see the change.
 
 A program that has no memory for a new entry [ends with a message](./memory.md#running-out-of-memory).
+
+## Change A Value In Its Place
+
+`map.update` gives the value to a function and puts the result into the same entry. For a key that is not in the map, the function gets `first`:
+
+```aic
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut by_length: Map[Int, Vec[String]] = map.new_map();
+    for word in ["tea", "milk", "rum"] {
+        by_length = map.update(by_length, word.len(), [], |words| vec.push(words, word));
+    }
+    println_int(by_length[3].len); // 2
+    0
+}
+```
+
+**When to use it.** The function is the only owner of the value, so it changes the value without a copy. After `get`, the value has two owners, the map and the program. Then `list[i] = x` copies the whole list, and `vec.push` copies it when it grows. With lists of 1,000 numbers, a program that changes one number at a time needs about a tenth of the time with `update`.
+
+| The value | Better |
+|---|---|
+| a `Vec`, a `String`, or a struct, enum or tuple with one of them | `update` |
+| a number, a `Bool` or a `Char` | `get` and `insert`, which are a little faster (3 % for a counter) |
+| a `Vec` of functions or `dyn` values | no difference: a change copies such a list in both ways |
+
+**What it promises.**
+
+- The function runs once, and the map stores its result once. The map hashes the key once and searches for it once.
+- The program makes `first` before the call, also when the map has the key and does not need it. `[]` and `""` cost nothing.
+- As with `insert`, the key that is in the map stays, and the entry keeps its place in the [order](#order). A new entry comes in when the function has returned.
+- Who got the value from the map before keeps it as it was.
+- `update` has the [effects](./effects.md) of the function.
+
+**While the function runs, the map does not have the key.**
+
+- When the function panics, the key and its value are gone. All other entries stay.
+- The function cannot capture the map itself (`E1277`), but it can reach the same map through a `RefMut` or a `ThreadLocal`. It finds no entry for the key there. When it puts one in, the result of the function replaces it.
+
+**A map that threads share** is a map in an `Arc`, a `Mutex` or a `RwLock`, or one that a closure took to another thread. Such a map keeps the entry until the function has returned, because another thread could look for it. So there, `update` does the same as `get` and `insert`:
+
+- The change copies the value.
+- A panic loses nothing.
+- When another thread changes the entry in the meantime, that change is lost. Use a `Mutex` around the map, as with `get` and `insert`.
 
 ## Memory
 
 A map owns its keys and values.
 
 - `insert` keeps the key and the value that it gets. If you need one of them later, the value gets a second owner, and `aic check --report-shares` shows the place. When the map has the key already, the new key is released.
-- `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`.
-- To change one element of a long list in a map without a copy of the list, take the list out first: `get`, `remove`, `list[i] = x`, `insert`. After `get` alone the map still has the list, so the write copies all of it. The way with `remove` searches the key once more, and a key without `Ord` becomes the last one.
+- `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`, or use `update`, which makes no copy: `map.update(m, k, [], |list| { let mut changed = list; changed[i] = x; changed })`.
 - A replaced, removed or cleared entry is released at once. The rest goes with the map, at the end of its owner or with `close_map`.
 - When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), the storage of its keys and values is marked as shared between threads, see [Values that cross threads](./memory.md#values-that-cross-threads). Nothing is copied. This also happens after the program reads the field `handle` of a map.
 
 ## Examples
 
 - [`examples/core/changed_maps.aic`](../../examples/core/changed_maps.aic): functions that change a map or set of their caller, and [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic): `E1378`
+- [`examples/data/map_update.aic`](../../examples/data/map_update.aic): lists, texts and structs in a map that change in their place
 - [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
 - [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
 - [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values

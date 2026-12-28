@@ -2237,9 +2237,12 @@ static int aic_rt_map_key_compare_raw(
  * Maps.
  *
  * The entries are in one array, in the order in which their keys came, and have
- * the layout of `MapEntry[K, V]`. A second array has the hash of each entry; the
- * hash 0 marks a removed one. A map with more than AIC_RT_MAP_SMALL places also
- * has an index: a table of entry numbers with open addressing.
+ * the layout of `MapEntry[K, V]`. A second array has the hash of each entry, or
+ * one of two marks. AIC_RT_MAP_REMOVED: the entry is gone. AIC_RT_MAP_TAKEN: its
+ * key and value are outside of the map while the program changes the value, see
+ * `aic_rt_map_take`. No key has a mark as its hash. A map with more than
+ * AIC_RT_MAP_SMALL places also has an index: a table of entry numbers with open
+ * addressing. It has the taken entries, but not the removed ones.
  *
  * A map owns its keys and values. Whatever leaves it, by a new value, `remove`
  * or `close`, is released after the slot is unlocked, because the release of a
@@ -2257,6 +2260,9 @@ static int aic_rt_map_key_compare_raw(
  * `eq` and `cmp` run under the lock.
  */
 #define AIC_RT_MAP_SMALL 8u
+
+#define AIC_RT_MAP_REMOVED 0u
+#define AIC_RT_MAP_TAKEN 1u
 
 /* Shifts a hash of 64 bits down to a place in the index. */
 #define AIC_RT_MAP_SPREAD UINT64_C(0x9E3779B97F4A7C15)
@@ -2405,7 +2411,12 @@ static int aic_rt_map_is_shared(int64_t handle) {
 }
 
 static AIC_RT_INLINE uint64_t aic_rt_map_hash_mark(int64_t hash) {
-    return hash == 0 ? 1 : (uint64_t)hash;
+    return (uint64_t)hash <= AIC_RT_MAP_TAKEN ? AIC_RT_MAP_TAKEN + 1 : (uint64_t)hash;
+}
+
+/* Whether place `i` has a key and a value. */
+static AIC_RT_INLINE int aic_rt_map_has_entry(const AicMapSlot* slot, size_t i) {
+    return slot->hashes[i] > AIC_RT_MAP_TAKEN;
 }
 
 static AIC_RT_INLINE size_t aic_rt_map_home(const AicMapSlot* slot, uint64_t hash) {
@@ -2486,7 +2497,8 @@ static AIC_RT_INLINE void aic_rt_map_index_add(AicMapSlot* slot, size_t i) {
 }
 
 /* Takes entry `i` out of the index and closes the gap: a later number moves up
- * when the gap is on the way from its home. */
+ * when the gap is on the way from its home. The number of a taken entry has no
+ * home here. It can move or stay, because its place is not used again after this. */
 static void aic_rt_map_index_remove(AicMapSlot* slot, size_t i) {
     size_t mask = slot->index_mask;
     size_t gap = aic_rt_map_home(slot, slot->hashes[i]);
@@ -2542,7 +2554,7 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
         next.used = slot->len;
     } else {
         for (size_t i = 0; i < slot->used; ++i) {
-            if (slot->hashes[i] != 0) {
+            if (aic_rt_map_has_entry(slot, i)) {
                 aic_rt_copy_value(
                     storage + next.used * entry_size, aic_rt_map_key_at(slot, i), entry_size
                 );
@@ -2593,6 +2605,7 @@ static AicMapSlot aic_rt_map_take_all(AicMapSlot* slot) {
         taken.entries = slot->entries;
         taken.hashes = slot->hashes;
         taken.used = slot->used;
+        slot->changes += 1;
         slot->entries = NULL;
         slot->hashes = NULL;
         slot->index = NULL;
@@ -2616,7 +2629,7 @@ static void aic_rt_map_entries_left_release(AicMapEntriesLeft* left) {
     while (left->next < taken->used) {
         size_t i = left->next;
         left->next += 1;
-        if (taken->hashes[i] != 0) {
+        if (aic_rt_map_has_entry(taken, i)) {
             AIC_RT_OWN_ELEM(value, type->value_ops, aic_rt_map_value_at(taken, i));
             AIC_RT_OWN_ELEM(key, type->key_ops, aic_rt_map_key_at(taken, i));
         }
@@ -2679,7 +2692,7 @@ static void aic_rt_map_expose_entries(int64_t handle) {
         return;
     }
     for (size_t i = 0; i < slot->used; ++i) {
-        if (slot->hashes[i] != 0) {
+        if (aic_rt_map_has_entry(slot, i)) {
             aic_rt_map_elem_expose(type->key_ops, aic_rt_map_key_at(slot, i));
             aic_rt_map_elem_expose(type->value_ops, aic_rt_map_value_at(slot, i));
         }
@@ -2728,6 +2741,32 @@ void aic_rt_map_expose(int64_t handle) {
     memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
 }
 
+/* Moves the key and the value into a new entry. The map does not have the key. */
+static AIC_RT_INLINE void aic_rt_map_add(
+    AicMapSlot* slot,
+    uint64_t hash,
+    const void* key,
+    const void* value
+) {
+    const AicRtMapType* type = slot->type;
+    if (slot->used == slot->cap) {
+        aic_rt_map_rebuild(slot);
+    }
+    size_t i = slot->used;
+    unsigned char* entry = aic_rt_map_key_at(slot, i);
+    aic_rt_map_copy(entry, key, type->key_size);
+    aic_rt_map_copy(entry + type->value_offset, value, type->value_size);
+    aic_rt_vec_elem_hold(type->key_ops, entry);
+    aic_rt_vec_elem_hold(type->value_ops, entry + type->value_offset);
+    slot->hashes[i] = hash;
+    slot->used += 1;
+    slot->len += 1;
+    slot->changes += 1;
+    if (slot->index != NULL) {
+        aic_rt_map_index_add(slot, i);
+    }
+}
+
 /* Returns 1 when the map took the key and the value, and 0 when the caller has
  * to release both: a known key stays, and `value` then holds the old value. */
 static int aic_rt_map_put(
@@ -2754,21 +2793,7 @@ static int aic_rt_map_put(
         aic_rt_vec_elem_hold(type->value_ops, place);
         return 0;
     }
-    if (slot->used == slot->cap) {
-        aic_rt_map_rebuild(slot);
-    }
-    size_t i = slot->used;
-    unsigned char* entry = aic_rt_map_key_at(slot, i);
-    aic_rt_map_copy(entry, key, type->key_size);
-    aic_rt_map_copy(entry + type->value_offset, value, type->value_size);
-    aic_rt_vec_elem_hold(type->key_ops, entry);
-    aic_rt_vec_elem_hold(type->value_ops, entry + type->value_offset);
-    slot->hashes[i] = hash;
-    slot->used += 1;
-    slot->len += 1;
-    if (slot->index != NULL) {
-        aic_rt_map_index_add(slot, i);
-    }
+    aic_rt_map_add(slot, hash, key, value);
     return 1;
 }
 
@@ -2837,8 +2862,154 @@ int64_t aic_rt_map_contains(
         aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key) >= 0;
 }
 
+/*
+ * `map.update` takes the value out of the map, calls the function of the program,
+ * and puts the result into the same place. Between the two calls nobody else has
+ * the value, so the program changes a list or a text without a copy.
+ *
+ * The entry has the mark AIC_RT_MAP_TAKEN then, and the index keeps its number.
+ * So nothing else moves, and the second call does not search. When the function
+ * panics, there is no second call: the key is not in the map any more, and the
+ * next `aic_rt_map_rebuild` uses the place again.
+ *
+ * The function can reach the map in rare cases, for example through a
+ * `ThreadLocal`. When it changed the entries, the second call is an `insert`.
+ *
+ * A shared map does not lose the entry, not even for a moment, because another
+ * thread could look for it. There, `map.update` is a `get` and an `insert`.
+ */
+typedef struct {
+    int64_t entry; /* the number of the entry, or one of the two below */
+    int64_t changes; /* `changes` of the map */
+} AicMapPlace;
+
+/* The map does not have the key. */
+#define AIC_RT_MAP_NEW_ENTRY (-1)
+/* The place is not known: put the value into the map with `aic_rt_map_insert`. */
+#define AIC_RT_MAP_NO_PLACE (-2)
+
+/* Returns 1 when `out_value` has the value of the map. `out_key` has the key of the
+ * map then, unless `place->entry` is AIC_RT_MAP_NO_PLACE. */
+static int aic_rt_map_take_value(
+    const AicRtMapType* type,
+    int64_t handle,
+    uint64_t hash,
+    const void* key,
+    void* out_key,
+    void* out_value,
+    AicMapPlace* place
+) {
+    *place = (AicMapPlace){AIC_RT_MAP_NO_PLACE, 0};
+    AIC_RT_USE_MAP(slot, handle);
+    if (slot == NULL || !aic_rt_map_has_type(slot, type)) {
+        return 0;
+    }
+    int64_t found = aic_rt_map_find(slot, hash, key);
+    if (atomic_load_explicit(&slot->shared, memory_order_relaxed)) {
+        if (found >= 0) {
+            unsigned char* value = aic_rt_map_value_at(slot, (size_t)found);
+            aic_rt_map_elem_copy(type->value_ops, out_value, value, type->value_size, 1);
+        }
+        return found >= 0;
+    }
+    *place = (AicMapPlace){found, (int64_t)slot->changes};
+    if (found < 0) {
+        return 0;
+    }
+    const unsigned char* entry = aic_rt_map_key_at(slot, (size_t)found);
+    aic_rt_map_copy(out_key, entry, type->key_size);
+    aic_rt_map_copy(out_value, entry + type->value_offset, type->value_size);
+    slot->hashes[found] = AIC_RT_MAP_TAKEN;
+    slot->len -= 1;
+    return 1;
+}
+
+/* The first half of `map.update`. It takes over `key` and `first`, and writes a key
+ * and a value that the caller owns: the ones of the map, or `key` and `first`. */
+void aic_rt_map_take(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    void* key,
+    void* first,
+    void* out_key,
+    void* out_value,
+    AicMapPlace* place
+) {
+    AIC_RT_OWN_ELEM(result_value, NULL, out_value);
+    AIC_RT_OWN_ELEM(result_key, NULL, out_key);
+    {
+        AIC_RT_OWN_ELEM(given_value, type->value_ops, first);
+        AIC_RT_OWN_ELEM(given_key, type->key_ops, key);
+        int found = aic_rt_map_take_value(
+            type, handle, aic_rt_map_hash_mark(hash), key, out_key, out_value, place
+        );
+        if (!found) {
+            aic_rt_map_copy(out_value, first, type->value_size);
+            given_value.ops = NULL;
+        }
+        if (!found || place->entry == AIC_RT_MAP_NO_PLACE) {
+            aic_rt_map_copy(out_key, key, type->key_size);
+            given_key.ops = NULL;
+        }
+        /* A `drop` method of what nobody needs can panic here. Then the caller does not
+         * get the results. */
+        result_value.ops = type->value_ops;
+        result_key.ops = type->key_ops;
+    }
+    result_key.ops = NULL;
+    result_value.ops = NULL;
+}
+
+/* Returns 0 when `place` is not valid any more. */
+static int aic_rt_map_put_at(
+    int64_t handle,
+    uint64_t hash,
+    const void* key,
+    const void* value,
+    AicMapPlace place
+) {
+    if (place.entry == AIC_RT_MAP_NO_PLACE) {
+        return 0;
+    }
+    AIC_RT_USE_MAP(slot, handle);
+    if (slot == NULL || (int64_t)slot->changes != place.changes ||
+        atomic_load_explicit(&slot->shared, memory_order_relaxed)) {
+        return 0;
+    }
+    if (place.entry == AIC_RT_MAP_NEW_ENTRY) {
+        aic_rt_map_add(slot, hash, key, value);
+        return 1;
+    }
+    /* The entry still has the bytes of the key. Only their owner changes. */
+    const AicRtMapType* type = slot->type;
+    unsigned char* entry_value = aic_rt_map_value_at(slot, (size_t)place.entry);
+    aic_rt_map_copy(entry_value, value, type->value_size);
+    aic_rt_vec_elem_hold(type->value_ops, entry_value);
+    slot->hashes[place.entry] = hash;
+    slot->len += 1;
+    return 1;
+}
+
+/* The second half of `map.update`. It takes over the key and the value. `entry` and
+ * `changes` are the place from `aic_rt_map_take`. */
+void aic_rt_map_put_back(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    void* key,
+    void* value,
+    int64_t entry,
+    int64_t changes
+) {
+    AicMapPlace place = {entry, changes};
+    if (!aic_rt_map_put_at(handle, aic_rt_map_hash_mark(hash), key, value, place)) {
+        aic_rt_map_insert(type, handle, hash, key, value);
+    }
+}
+
 /* Moves the entry with this key out of the map. */
-static int aic_rt_map_take(
+static int aic_rt_map_take_entry(
     const AicRtMapType* type,
     int64_t handle,
     uint64_t hash,
@@ -2858,9 +3029,10 @@ static int aic_rt_map_take(
     if (slot->index != NULL) {
         aic_rt_map_index_remove(slot, i);
     }
-    slot->hashes[i] = 0;
+    slot->hashes[i] = AIC_RT_MAP_REMOVED;
     slot->len -= 1;
-    while (slot->used > 0 && slot->hashes[slot->used - 1] == 0) {
+    slot->changes += 1;
+    while (slot->used > 0 && slot->hashes[slot->used - 1] == AIC_RT_MAP_REMOVED) {
         slot->used -= 1;
     }
     return 1;
@@ -2874,7 +3046,7 @@ void aic_rt_map_remove(
     const void* key,
     void* scratch
 ) {
-    if (aic_rt_map_take(type, handle, aic_rt_map_hash_mark(hash), key, scratch)) {
+    if (aic_rt_map_take_entry(type, handle, aic_rt_map_hash_mark(hash), key, scratch)) {
         AIC_RT_OWN_ELEM(value, type->value_ops, (unsigned char*)scratch + type->value_offset);
         AIC_RT_OWN_ELEM(removed_key, type->key_ops, scratch);
     }
@@ -2927,7 +3099,7 @@ static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
     size_t count = 0;
     int is_sorted = 1;
     for (size_t i = 0; i < slot->used; ++i) {
-        if (slot->hashes[i] == 0) {
+        if (!aic_rt_map_has_entry(slot, i)) {
             continue;
         }
         if (has_order && is_sorted && count > 0) {

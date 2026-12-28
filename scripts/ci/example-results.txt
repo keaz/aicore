@@ -342,6 +342,8 @@ examples/data/map_bool_values.aic check
 examples/data/map_bytes_and_u64_keys_values.aic prints 42
 examples/data/map_headers.aic prints 42
 examples/data/map_u64_values.aic prints 42
+examples/data/map_update.aic formatted
+examples/data/map_update.aic prints 42
 examples/data/math_functions.aic prints 42
 examples/data/math_ops.aic prints 42
 examples/data/net_typed_endpoint_u16.aic check

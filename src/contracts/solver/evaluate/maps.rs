@@ -75,6 +75,17 @@ impl<'p> Run<'p, '_> {
                 self.pay(self.maps[id].len() / 16)?;
                 Ok(as_map())
             }
+            // The two halves of `update`. The numbers of a place have no meaning here.
+            ("take", [key, first]) => {
+                let found = find(&self.maps[id], key)?.ok();
+                let value = found.map(|place| self.maps[id].remove(place).1);
+                self.pay(self.maps[id].len() / 16)?;
+                let value = value.unwrap_or_else(|| first.clone());
+                self.tuple(ty, vec![whole(0), whole(0), whole(0), key.clone(), value])
+            }
+            ("put_back", [_, _, _, key, value]) => {
+                self.map_function("insert", vec![as_map(), key.clone(), value.clone()], ty)
+            }
             ("get", [key]) => {
                 let found = find(&self.maps[id], key)?.ok();
                 let value = found.map(|place| self.maps[id][place].1.clone());

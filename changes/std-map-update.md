@@ -1,0 +1,1 @@
+- `map.update(m, key, first, change)` changes a value of a `Map` in its place, with one search for the key, so that a write to a `Vec` in a map does not copy it ([rules](../docs/reference/maps-and-sets.md#change-a-value-in-its-place)).

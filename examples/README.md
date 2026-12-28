@@ -65,6 +65,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `io/async_nested_futures.aic` - nested async futures suspending through filesystem submit awaits
 - `core/effects_capabilities_patterns_tour.aic` - effects, capabilities, and pattern matching
 - `data/generic_map_keys.aic` - structs and enums as keys of a map, `Vec`, closure and `dyn` values, and the order of a map; `data/generic_map_keys_invalid.aic` shows the errors
+- `data/map_update.aic` - lists, texts and structs in a map that `map.update` changes in their place
 - `io/scoped_directory.aic` - functions with a `Dir` or a `ReadDir` that can use the files below one directory only, and a scratch directory that goes away; `io/scoped_directory_invalid.aic` shows the errors
 - `io/terminal_prompt.aic` - prints a prompt for a person at a terminal, and only the result for a pipe
 - `io/tls_certificate_text.aic` - a `TlsConfig` holds the text of certificates, so only the function that reads them needs the right to use files

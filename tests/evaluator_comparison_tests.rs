@@ -485,6 +485,8 @@ fn changed_map() -> String { let mut m: Map[Int, Int] = map.new_map(); m = map.i
 fn removed_map() -> String { let mut m: Map[String, Int] = map.new_map(); m = map.insert(m, "b", 2); m = map.insert(m, "a", 1); m = map.insert(m, "c", 3); m = map.remove(m, "b"); m = map.remove(m, "x"); let mut out = ""; for e in map.entries(m) { out = f"{out}{e.key}={e.value};"; } f"{out}{map.contains_key(m, "a")}{map.contains_key(m, "b")}" }
 fn filled(n: Int) -> Map[Int, Int] { let mut m: Map[Int, Int] = map.new_map(); for i in 0..n { m = map.insert(m, n - i, i); } m }
 fn cleared_map() -> String { let full = filled(20); let keys = show(map.keys(full)); let n = map.clear(full); f"{keys}{map.size(n)}" }
+fn updated_map(n: Int) -> String { let mut m: Map[Int, Vec[Int]] = map.new_map(); for i in 0..n { m = map.update(m, i % 3, [i], |v| vec.push(v, i * 10)); } let mut out = f"{map.size(m)}"; for e in map.entries(m) { out = f"{out} {e.key}={show(e.value)}"; } out }
+fn panicking_update(n: Int) -> String { let mut m: Map[String, Int] = map.new_map(); m = map.update(m, "a", n, |v| 10 / v); f"{num(map.get(m, "a"))}" }
 fn sets() -> String { let a = set.add(set.add(set.new_set(), 3), 1); let b = set.add(set.add(set.new_set(), 3), 5); f"{show(set.to_vec(set.union(a, b)))}{show(set.to_vec(set.intersection(a, b)))}{set.has(a, 1)}{set.set_size(b)}" }
 fn missing(k: Int) -> String { let mut m: Map[Int, Int] = map.new_map(); m = map.insert(m, 1, 5); f"{m[k]}" }
 fn ranges(a: Int, b: Int) -> String { let mut out = ""; for i in a..b { out = f"{out}{i},"; } for i in a..=b { out = f"{out}{i};"; } out }
@@ -541,6 +543,10 @@ fn zipped() -> String { let mut out = ""; for z in vec.zip([1, 2, 3], ["a", "b"]
         "changed_map()",
         "removed_map()",
         "cleared_map()",
+        "updated_map(0)",
+        "updated_map(7)",
+        "panicking_update(5)",
+        "panicking_update(0)",
         "sets()",
         "missing(1)",
         "missing(2)",

@@ -1,0 +1,64 @@
+// `map.update` changes a value of a map in its place. The function gets the value, or the
+// first one for a new key, and its result goes into the map.
+import std.io;
+import std.map;
+import std.option;
+import std.string;
+import std.vec;
+
+struct Account {
+    owner: String,
+    balance: Int,
+    history: Vec[Int],
+}
+
+// The words of a text by their length. Each `vec.push` adds to the list in the map.
+fn by_length(text: String) -> Map[Int, Vec[String]] {
+    let mut words: Map[Int, Vec[String]] = map.new_map();
+    for word in string.split(text, " ") {
+        words = map.update(words, word.len(), [], |list| vec.push(list, word));
+    };
+    words
+}
+
+fn book(accounts: Map[String, Account], owner: String, amount: Int) -> Map[String, Account] {
+    let empty = Account {owner: owner, balance: 0, history: []};
+    map.update(
+        accounts,
+        owner,
+        empty,
+        |account| Account {
+            owner: account.owner,
+            balance: account.balance + amount,
+            history: vec.push(account.history, amount),
+        },
+    )
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let words = by_length("a map of lists is a map too");
+    for entry in words {
+        println_str(f"{entry.key}: {string.join(entry.value, " ")}");
+    };
+
+    let mut accounts: Map[String, Account] = map.new_map();
+    accounts = book(accounts, "Ada", 50);
+    accounts = book(accounts, "Bob", 10);
+    accounts = book(accounts, "Ada", -8);
+
+    // This value stays as it is, also when the map changes its own.
+    let before = accounts["Ada"];
+    accounts = book(accounts, "Ada", 100);
+    println_str(f"{accounts["Ada"].balance} after {accounts["Ada"].history.len} changes");
+
+    // For a plain number, `get` and `insert` are a little faster than `update`.
+    let mut counts: Map[String, Int] = map.new_map();
+    for word in ["tea", "milk", "tea"] {
+        let count = map.get(counts, word).unwrap_or(0);
+        counts = map.insert(counts, word, count + 1);
+    };
+    println_int(counts["tea"]);
+
+    println_int(before.balance);
+    0
+}

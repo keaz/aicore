@@ -75,6 +75,8 @@ impl<'a> Generator<'a> {
             }
             "close_map" | "aic_map_close_intrinsic" => self.gen_map_close_call(args, span, fctx),
             "insert" | "aic_map_insert_intrinsic" => self.gen_map_insert_call(args, span, fctx),
+            "aic_map_take_intrinsic" => self.gen_map_take_call(args, span, fctx),
+            "aic_map_put_back_intrinsic" => self.gen_map_put_back_call(args, span, fctx),
             "get" | "aic_map_get_intrinsic" => self.gen_map_get_call(args, span, fctx),
             "contains_key" | "aic_map_contains_key_intrinsic" => {
                 self.gen_map_contains_key_call(args, span, fctx)
@@ -366,6 +368,99 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  call void @aic_rt_map_insert(i8* {}, i64 {}, i64 {hash}, i8* {key}, i8* {value})",
             map.descriptor, map.handle
+        ));
+        Some(self.share_value(map.value, fctx))
+    }
+
+    /// `aic_map_take_intrinsic(m, key, first)`, the first half of `update`: the two numbers of
+    /// the place (`AicMapPlace`), the hash, and a key and a value that belong to the caller.
+    fn gen_map_take_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let map = self.gen_map_operand("update", args, 3, span, fctx)?;
+        let key = self.gen_map_element("update key", &args[1], &map.types.key, fctx)?;
+        let first = self.gen_map_element("update value", &args[2], &map.types.value, fctx)?;
+        let hash = self.map_key_hash(&key, fctx);
+        let key = self.own_operand(key, fctx);
+        let first = self.own_operand(first, fctx);
+        let key = self.value_to_i8_ptr(&key, fctx);
+        let first = self.value_to_i8_ptr(&first, fctx);
+        let place = self.alloc_entry_slot_llvm("[2 x i64]", fctx);
+        let place_ptr = self.new_temp();
+        let key_slot = self.alloc_entry_slot(&map.types.key, fctx);
+        let value_slot = self.alloc_entry_slot(&map.types.value, fctx);
+        let [key_ty, value_ty] = [&map.types.key, &map.types.value].map(llvm_slot_type);
+        let [out_key, out_value] = std::array::from_fn(|_| self.new_temp());
+        fctx.lines.extend([
+            format!("  {place_ptr} = bitcast [2 x i64]* {place} to i8*"),
+            format!("  {out_key} = bitcast {key_ty}* {key_slot} to i8*"),
+            format!("  {out_value} = bitcast {value_ty}* {value_slot} to i8*"),
+            format!(
+                "  call void @aic_rt_map_take(i8* {}, i64 {}, i64 {hash}, i8* {key}, i8* {first}, i8* {out_key}, i8* {out_value}, i8* {place_ptr})",
+                map.descriptor, map.handle
+            ),
+        ]);
+        let mut loaded = |ty: &LType, slot: &str| {
+            let llvm_ty = llvm_slot_type(ty);
+            let repr = self.new_temp();
+            fctx.lines
+                .push(format!("  {repr} = load {llvm_ty}, {llvm_ty}* {slot}"));
+            Value {
+                repr: (*ty != LType::Unit).then_some(repr),
+                ty: ty.clone(),
+            }
+        };
+        let key = loaded(&map.types.key, &key_slot);
+        let value = loaded(&map.types.value, &value_slot);
+        let place = [0, 1].map(|index| {
+            let part = self.new_temp();
+            fctx.lines.push(format!(
+                "  {part} = getelementptr [2 x i64], [2 x i64]* {place}, i64 0, i64 {index}"
+            ));
+            let repr = self.new_temp();
+            fctx.lines.push(format!("  {repr} = load i64, i64* {part}"));
+            repr
+        });
+        let [entry, changes] = place;
+        let numbers = [entry, changes, hash].map(|repr| Value {
+            ty: LType::Int,
+            repr: Some(repr),
+        });
+        let parts = numbers.into_iter().chain([key, value]).collect::<Vec<_>>();
+        let types = parts.iter().map(|part| part.ty.clone()).collect::<Vec<_>>();
+        let result = render_applied_type(TUPLE_INTERNAL_NAME, &types);
+        let Some(LType::Struct(layout)) = self.parse_type_repr(&result, span) else {
+            return None;
+        };
+        self.build_struct_value(&layout, &parts, span, fctx)
+    }
+
+    /// `aic_map_put_back_intrinsic(m, entry, changes, hash, key, value)`, the second half of
+    /// `update`.
+    fn gen_map_put_back_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let map = self.gen_map_operand("update", args, 6, span, fctx)?;
+        let mut numbers = Vec::new();
+        for arg in &args[1..4] {
+            let number = self.gen_map_element("update place", arg, &LType::Int, fctx)?;
+            numbers.push(slot_repr(&number, &number.ty));
+        }
+        let key = self.gen_map_element("update key", &args[4], &map.types.key, fctx)?;
+        let value = self.gen_map_element("update value", &args[5], &map.types.value, fctx)?;
+        let key = self.own_operand(key, fctx);
+        let value = self.own_operand(value, fctx);
+        let key = self.value_to_i8_ptr(&key, fctx);
+        let value = self.value_to_i8_ptr(&value, fctx);
+        fctx.lines.push(format!(
+            "  call void @aic_rt_map_put_back(i8* {}, i64 {}, i64 {}, i8* {key}, i8* {value}, i64 {}, i64 {})",
+            map.descriptor, map.handle, numbers[2], numbers[0], numbers[1]
         ));
         Some(self.share_value(map.value, fctx))
     }

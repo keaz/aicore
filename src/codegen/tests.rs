@@ -3300,6 +3300,7 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
         include_str!("generator_fs_env.rs"),
         include_str!("generator_io.rs"),
         include_str!("generator_json_regex.rs"),
+        include_str!("generator_map.rs"),
         include_str!("generator_memory.rs"),
         include_str!("generator_net_tls_buffer.rs"),
         include_str!("generator_path_proc.rs"),
@@ -4606,6 +4607,62 @@ int main(void) {
     }
     printf("%zu entries, %zu steps\n", slot->len, steps);
     return slot->len == COUNT && steps < 4 * COUNT ? 0 : 1;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    build_runtime_harness(dir.path(), HARNESS);
+    let output = std::process::Command::new(dir.path().join("harness"))
+        .output()
+        .expect("run harness");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+/// `map.update` compares as often as `map.get`: once for a key with a hash of its own.
+#[test]
+fn an_update_of_a_map_searches_once() {
+    const HARNESS: &str = r#"#include "runtime.c"
+static int compared;
+
+static int64_t eq(const void* left, const void* right) {
+    compared += 1;
+    return *(const int64_t*)left == *(const int64_t*)right;
+}
+
+static const AicRtMapType type = {7, AIC_RT_MAP_KEY_OTHER, 8, 8, 8, 16, NULL, NULL, eq, NULL};
+
+int main(void) {
+    int64_t map = 0;
+    aic_rt_map_new(&type, &map);
+    for (int64_t n = 0; n < 200; ++n) {
+        int64_t key = n % 100;
+        int64_t hash = key + 10;
+        int64_t first = 1000;
+        int64_t held = 0;
+        int64_t value = 0;
+        AicMapPlace place;
+        compared = 0;
+        aic_rt_map_take(&type, map, hash, &key, &first, &held, &value, &place);
+        value += key;
+        aic_rt_map_put_back(&type, map, hash, &held, &value, place.entry, place.changes);
+        int64_t len = 0;
+        aic_rt_map_size(map, &len);
+        if (compared != (n < 100 ? 0 : 1) || held != key || len != (n < 100 ? n + 1 : 100)) {
+            printf("key %d: %d compared, %d entries\n", (int)key, compared, (int)len);
+            return 1;
+        }
+    }
+    for (int64_t key = 0; key < 100; ++key) {
+        int64_t value = 0;
+        if (!aic_rt_map_get(&type, map, key + 10, &key, &value) || value != 1000 + 2 * key) {
+            printf("key %d has %d\n", (int)key, (int)value);
+            return 1;
+        }
+    }
+    return 0;
 }
 "#;
     let dir = tempdir().expect("tempdir");

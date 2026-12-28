@@ -182,7 +182,7 @@ error[E1277]: use of moved value 'scores'
       = value moved here, into 'archive'
   --> examples/core/moved_by_call_invalid.aic:14:12
       = 'archive' passes 'scores' to 'finish' here, and the last function of these calls, 'close_map', takes it over
-  --> std/map.aic:210:29
+  --> std/map.aic:120:29
       = 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over
 ```
 
@@ -695,7 +695,7 @@ error[E1378]: 'has_stock' changes its parameter 'stock', and its signature does 
       help: or return the changed value: `-> (Map[String, Int], Bool)`
 ```
 
-- `map.insert`, `map.remove`, `map.clear`, `set.add` and `set.discard` change their first argument, and so does each function that passes its parameter on to one of them. An error after several calls names the last function too.
+- `map.insert`, `map.update`, `map.remove`, `map.clear`, `set.add` and `set.discard` change their first argument, and so does each function that passes its parameter on to one of them. An error after several calls names the last function too.
 - The map can be the parameter or a part of it: a field, an element, the payload of an `Option`. Another name (`let n = m;`), a pattern and `Ref[Map[K, V]]` do not hide the change. A `Ref` is for reading.
 - `self` is a parameter too. A method that changes a map in its value has `&mut self`, and the call needs a `let mut` name.
 - A function that takes the value over can change it before: it closes the map, stores it or sends it away, and the caller cannot use it afterwards.
