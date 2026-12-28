@@ -15747,6 +15747,83 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, format!("0 wrong, 0 lost\n{words}\n"));
 }
 
+/// More than 512 elements get in order in two halves, with room for one of them. The number of
+/// steps of a half says where it starts, so the lengths have an even and an odd number. The list
+/// is there once with a second owner and once without, and the reference is a simple stable sort.
+#[test]
+fn exec_vec_sort_of_a_long_list_is_right_and_keeps_its_input() {
+    let src = r#"
+import std.io;
+import std.vec;
+
+struct Item { key: Int, at: Int, name: String }
+
+fn items(n: Int, order: Int) -> Vec[Item] {
+    let mut list: Vec[Item] = [];
+    for at in 0..n {
+        let random = (at * 7919 + n * 31) % 10007;
+        let keys = [random, at, n - at, random % 5, if at % 50 == 0 { random } else { at }, if at == n - 1 { 0 } else { 1 }];
+        let key = keys[order];
+        list = list.push(Item { key: key, at: at, name: f"name {key} {at}" });
+    };
+    list
+}
+
+fn simple(list: Vec[Item]) -> Vec[Item] {
+    let mut out: Vec[Item] = [];
+    for item in list {
+        let mut low = 0;
+        let mut high = out.len;
+        while low < high {
+            let middle = (low + high) / 2;
+            if item.key < out[middle].key { high = middle; } else { low = middle + 1; };
+        };
+        out = vec.insert(out, low, item);
+    };
+    out
+}
+
+fn is_same(a: Vec[Item], b: Vec[Item]) -> Bool {
+    let mut same = a.len == b.len;
+    for i in 0..a.len {
+        if a[i].at != b[i].at || a[i].key != b[i].key || a[i].name != b[i].name { same = false; };
+    };
+    same
+}
+
+fn has_all(list: Vec[Item], n: Int) -> Bool {
+    is_same(vec.sort(list, |a: Item, b: Item| -> Bool { a.at < b.at }), items(n, 1))
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut wrong = 0;
+    let mut changed = 0;
+    let mut lost = 0;
+    for n in [511, 512, 513, 514, 516, 519, 520, 600, 1023, 1024, 1025, 1033, 2047, 2053, 2100] {
+        for order in 0..6 {
+            let list = items(n, order);
+            let expected = simple(list);
+            let sorted = vec.sort(list, |a: Item, b: Item| -> Bool { a.key < b.key });
+            if !is_same(sorted, expected) { wrong += 1; };
+            if !is_same(list, items(n, order)) { changed += 1; };
+            if !is_same(vec.sort(items(n, order), |a: Item, b: Item| -> Bool { a.key < b.key }), expected) { wrong += 1; };
+        };
+        let list = items(n, 1);
+        let always = vec.sort(list, |_a: Item, _b: Item| -> Bool { true });
+        let or_equal = vec.sort(items(n, 1), |a: Item, b: Item| -> Bool { a.key % 7 <= b.key % 7 });
+        let nonsense = vec.sort(items(n, 1), |a: Item, b: Item| -> Bool { (a.at * 5 + b.at * 3 + a.key) % 7 < 3 });
+        if !has_all(always, n) || !has_all(or_equal, n) || !has_all(nonsense, n) { lost += 1; };
+        if !is_same(list, items(n, 1)) { changed += 1; };
+    };
+    println_str(f"{wrong} wrong, {changed} changed, {lost} lost");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "0 wrong, 0 changed, 0 lost\n");
+}
+
 #[test]
 fn exec_vec_sort_returns_sorted_copy_and_keeps_input() {
     let src = r#"

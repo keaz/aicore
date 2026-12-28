@@ -104,6 +104,7 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | E | A map changes a value in place ([#654]) | done, as `map.update` | M, a new function in `std.map` | −1.2 %, measured | `groups` 1.4 to 1.1 |
 | F | Values go through a channel without a second table ([#655]) | done, in the form "direct" | M, in the compiler, `std` and the runtime | −0.3 %, measured | `tasks` 5 to 6 % fewer cycles |
 | G | A loop over `string.split` makes one part at a time ([#704]) | done | M, one pass of the analysis, the code generator and 1 function of the runtime | not measured for all 21; `files` −9 %, `words` −10 %, `strings` −6 % of the processor time | `files` 1.56 to 1.43, `words` 1.10 to 1.00, both in processor time |
+| H | `sort` needs room for half of a long list ([#707]) | done | M, about 90 lines in `std/vec.aic` | none for the time: it saves memory | `sort` 1.67 to 1.63 in processor time, no clear difference; its peak memory goes from 25.9 to 14.4 MiB, and Rust needs 19.4 |
 
 A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
 
@@ -140,6 +141,7 @@ Step D came later. These are 60 rounds in turn on a Mac with little other work (
 - **D. One owner.** The first write of a loop still asks, and not the start of the loop. So a loop without a turn, or one that writes nothing, asks nothing and copies nothing. The question goes away after the first turn only when nothing in the loop can make another owner, and only for lists whose elements own nothing: the runtime can refuse the mark for the others.
 - **E. Maps.** `map.update(m, key, first, change)` is new. `get` and `insert` do the same as before. The program `groups` uses `update` now, because the Rust program beside it uses `entry`. [The rules](../reference/maps-and-sets.md#change-a-value-in-its-place) say what happens when `change` panics, and in a map that threads share.
 - **G. Loops over parts.** `for line in string.split(whole, "\n")` makes one line in each turn, because no other code can see the list ([rules](../reference/memory.md#value-semantics-of-collections)). The parts are the same as those of the list, and each is still a text of its own.
+- **H. Sort in less memory.** A list of more than 512 elements needs room for half of them, and not for two more lists. A list that nothing else uses is sorted in its own memory, and a list in order comes back as it is ([rules](../reference/memory.md#value-semantics-of-collections)). The result and the order of equal elements are the same.
 
 Step G in numbers, from a quiet Mac: 11 rounds in turn after one for the warmup. The time is user and system time of the processor. A factor is the median of the factors of the rounds.
 
@@ -160,6 +162,22 @@ The last loop of `files` alone, which loads a text and goes through its lines:
 
 - **The loop adds nothing that grows with the text.** What stays is the text itself, and one part.
 - **`files` writes and reads its file line by line before that.** These two parts need 2 MB for each size of the file, and have no change.
+
+Step H in numbers. The program before had the list and two more of the same size at once. Now it has the list and a half, and a copy of the list only when the program uses the old one again. The Mac was busy with other builds, so the main result is the instructions and the peak memory, which do not depend on them. The time is the processor time of 11 rounds in turn: the median of the factors inside the rounds, with the quartiles.
+
+| Program | Million instructions, before and now | Peak memory in MiB, before, now and Rust | Time, now / before | Time, times Rust, before and now |
+|---|---|---|---|---|
+| `sort`: 1,000,000 numbers | 495 to 512 | 25.9, 14.4, 19.4 | 0.95 (0.92 to 1.02) | 1.67 to 1.63 |
+| the same, and the program reads the old list after it | 500 to 517 | 25.9, 22.1, 27.1 | 1.01 (0.98 to 1.04) | 1.63 to 1.63 |
+| 1,000,000 numbers in order | 127 to 64 | 25.9, 10.6, not measured | 0.58 (0.51 to 0.61) | not measured |
+| 200,000 texts | 547 to 540 | 23.5, 16.7, not measured | 0.93 (0.80 to 1.07) | not measured |
+| 200,000 texts, old list still in use | 544 to 549 | 23.5, 21.3, not measured | 0.96 (0.93 to 1.12) | not measured |
+| 200,000 records of 64 bytes | 528 to 506 | 52.2, 33.9, not measured | 0.91 (0.88 to 0.96) | not measured |
+| 200,000 records, old list still in use | 531 to 529 | 52.2, 46.2, not measured | 0.96 (0.93 to 1.08) | not measured |
+
+- **The time is about the same for a list that is not in order.** For `sort`, the quartiles are on both sides of 1, so this shows no clear difference. In a second program with numbers, the sort of a list that stays in use needed 2 % more time. Records out of use needed 9 % less. A list in order needs about half of the time.
+- **1,000,000 numbers ask for 4 MB** beside the list, and 16 MB before. With the old list still in use they ask for 12.4 MB.
+- **Short lists pay a little.** Each step is a call now. Lists of 2 to 50 numbers need up to 34 % more instructions when the program uses the old list again, which is 80 for a sort of 4 numbers and 260 for one of 8. Out of use, the old list is the second one, and lists of texts from 5 elements on need fewer instructions than before.
 
 ### Risks and acceptance
 
@@ -306,6 +324,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#654]: https://github.com/keaz/aicore/issues/654
 [#655]: https://github.com/keaz/aicore/issues/655
 [#704]: https://github.com/keaz/aicore/issues/704
+[#707]: https://github.com/keaz/aicore/issues/707
 [#585]: https://github.com/keaz/aicore/issues/585
 [#596]: https://github.com/keaz/aicore/issues/596
 [#610]: https://github.com/keaz/aicore/issues/610

@@ -1777,3 +1777,33 @@ fn known_size_pairs_request_one_buffer_and_ignore_the_longer_tail() {
         assert_eq!(growth_of(&source), expected, "{expr}");
     }
 }
+
+/// What `vec.sort` asks for beside the list of 8 bytes for each element (#707).
+#[test]
+fn a_sort_asks_for_half_of_a_list_and_copies_only_a_list_in_use() {
+    let sorted = |n: usize, key: &str, use_after: &str| {
+        let body = format!(
+            "fn main() -> Int {{
+                let mut list: Vec[Int] = vec.new_vec_with_capacity({n});
+                for i in 0..{n} {{ list = list.push({key}); }};
+                let sorted = vec.sort(list, |a: Int, b: Int| -> Bool {{ a < b }});
+                sorted[1] - sorted[0] - 1{use_after}
+            }}"
+        );
+        let counted = count_with(&body, &[], &[]);
+        assert_eq!(counted.output.status.code(), Some(0), "{body}");
+        assert!(counted.is_balanced(), "{body}");
+        let bytes = counted.number("allocate.bytes") - counted.number("bookkeeping.bytes");
+        (counted.blocks(), bytes, counted.number("copy.bytes"))
+    };
+    let kept = " + list.len() - list.len()";
+    // The room for the half is the only new block. A list with another owner is copied too.
+    assert_eq!(sorted(1000, "1000 - i", ""), (2, 12_000, 4_000));
+    assert_eq!(sorted(1000, "1000 - i", kept), (3, 20_000, 12_000));
+    // A long list in order comes back as it is.
+    assert_eq!(sorted(1000, "i", ""), (1, 8_000, 0));
+    assert_eq!(sorted(1000, "i", kept), (1, 8_000, 0));
+    // A short one gets a second list, and the first one takes part when nobody else has it.
+    assert_eq!(sorted(100, "100 - i", ""), (2, 1_600, 800));
+    assert_eq!(sorted(100, "100 - i", kept), (3, 2_400, 1_600));
+}

@@ -609,122 +609,210 @@ fn sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] 
     if n <= 1 {
         return v;
     };
-    let mut from = aic_vec_slice_intrinsic(v, 0, n);
+    // A second vector of the same size makes the fewest steps, and for so few elements it is small.
+    if n > 512 {
+        return sort_long(v, less);
+    };
+    let mut from = sort_fours(v, 0, aic_vec_slice_intrinsic(v, 0, n), 0, n, less);
     let mut width = 4;
-    let mut start = 0;
-    while start + 4 <= n {
-        // Each half of the four in order: `a` before `b`, and `c` before `d`.
-        let is_first_swapped = less(v[start + 1], v[start]);
-        let is_second_swapped = less(v[start + 3], v[start + 2]);
-        let a = if is_first_swapped { start + 1 } else { start };
-        let b = if is_first_swapped { start } else { start + 1 };
-        let c = if is_second_swapped { start + 3 } else { start + 2 };
-        let d = if is_second_swapped { start + 2 } else { start + 3 };
-        // Two comparisons find the first and the last of the four. The other two are `x` and
-        // `y`, and `x` was before `y`.
-        let is_c_first = less(v[c], v[a]);
-        let is_b_last = less(v[d], v[b]);
-        let first = if is_c_first { c } else { a };
-        let last = if is_b_last { b } else { d };
-        let x = if is_c_first { a } else { if is_b_last { c } else { b } };
-        let y = if is_b_last { d } else { if is_c_first { b } else { c } };
-        let is_middle_swapped = less(v[y], v[x]);
-        from[start] = v[first];
-        from[start + 1] = v[if is_middle_swapped { y } else { x }];
-        from[start + 2] = v[if is_middle_swapped { x } else { y }];
-        from[start + 3] = v[last];
-        start = start + 4;
-    };
-    // The last 1 to 3 elements: each one goes to its place before those that are in order.
-    let mut next = start + 1;
-    while next < n {
-        let value = from[next];
-        let mut at = next;
-        while at > start && less(value, from[at - 1]) {
-            from[at] = from[at - 1];
-            at = at - 1;
-        };
-        if at < next {
-            from[at] = value;
-        };
-        next = next + 1;
-    };
     if n > width {
-        let mut into = aic_vec_slice_intrinsic(from, 0, n);
+        // The elements are in `from`. So `v` can take the next ones, in its own memory when
+        // nothing else uses it.
+        let mut into = v;
         while width < n {
-            let mut left = 0;
-            while left < n {
-                let middle = if left + width < n { left + width } else { n };
-                let stop = if middle + width < n { middle + width } else { n };
-                if middle == stop || !less(from[middle], from[middle - 1]) {
-                    // Both are in order already, one after the other.
-                    while left < stop {
-                        into[left] = from[left];
-                        left = left + 1;
-                    };
-                    continue;
-                };
-                if stop - left == width * 2 {
-                    // Two of the same length: a step takes the next element from the start and
-                    // one from the end. After `width` steps both sides meet. No index leaves its
-                    // half in these steps, whatever `less` says.
-                    let mut i = left;
-                    let mut j = middle;
-                    let mut k = left;
-                    let mut i_end = middle - 1;
-                    let mut j_end = stop - 1;
-                    let mut k_end = stop - 1;
-                    for _ in 0..width {
-                        let is_right = less(from[j], from[i]);
-                        into[k] = from[if is_right { j } else { i }];
-                        let step = if is_right { 1 } else { 0 };
-                        j = j + step;
-                        i = i + 1 - step;
-                        k = k + 1;
-                        let is_left_last = less(from[j_end], from[i_end]);
-                        into[k_end] = from[if is_left_last { i_end } else { j_end }];
-                        let back = if is_left_last { 1 } else { 0 };
-                        i_end = i_end - back;
-                        j_end = j_end - 1 + back;
-                        k_end = k_end - 1;
-                    };
-                    if i == i_end + 1 && j == j_end + 1 {
-                        left = stop;
-                        continue;
-                    };
-                    // `less` contradicts itself, so an element can be there twice. The merge
-                    // from one side starts again and takes each element once.
-                };
-                let mut i = left;
-                let mut j = middle;
-                let mut k = left;
-                while i < middle && j < stop {
-                    let is_right = less(from[j], from[i]);
-                    into[k] = from[if is_right { j } else { i }];
-                    let step = if is_right { 1 } else { 0 };
-                    j = j + step;
-                    i = i + 1 - step;
-                    k = k + 1;
-                };
-                while i < middle {
-                    into[k] = from[i];
-                    i = i + 1;
-                    k = k + 1;
-                };
-                while j < stop {
-                    into[k] = from[j];
-                    j = j + 1;
-                    k = k + 1;
-                };
-                left = stop;
-            };
-            let sorted = into;
+            let sorted = sort_merge(from, 0, into, 0, n, width, less);
             into = from;
             from = sorted;
             width = width * 2;
         };
     };
     from
+}
+
+/// Sorts more than a few elements with room for half of them. The first half gets in order in
+/// `items`, and the second one in `room`. The merge of both fills `items` from its end, where the
+/// second half was.
+pub(crate) fn sort_long[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
+    let n = v.len;
+    let mut next = 1;
+    while next < n && !less(v[next], v[next - 1]) {
+        next = next + 1;
+    };
+    if next == n {
+        return v;
+    };
+    // The first half has whole groups of 4, and it is not shorter than the second one.
+    let half = (n + 7) / 8 * 4;
+    let mut items = v;
+    let mut room = aic_vec_slice_intrinsic(items, 0, half);
+    for part in 0..2 {
+        let base = part * half;
+        let size = if part == 0 { half } else { n - half };
+        // Each step goes to the other vector, so the number of steps says where to start.
+        let mut is_in_room = part == 0;
+        let mut width = 4;
+        while width < size {
+            is_in_room = !is_in_room;
+            width = width * 2;
+        };
+        if is_in_room && part == 1 {
+            // `room` has a copy of the first half only.
+            for i in 0..size {
+                room[i] = items[base + i];
+            };
+        };
+        if is_in_room {
+            items = sort_fours(room, 0, items, base, size, less);
+        } else {
+            room = sort_fours(items, base, room, 0, size, less);
+        };
+        width = 4;
+        while width < size {
+            is_in_room = !is_in_room;
+            if is_in_room {
+                items = sort_merge(room, 0, items, base, size, width, less);
+            } else {
+                room = sort_merge(items, base, room, 0, size, width, less);
+            };
+            width = width * 2;
+        };
+    };
+    // `k` is `i + j`, so this writes no place of the first half that is not read yet.
+    let mut i = half;
+    let mut j = n - half;
+    let mut k = n;
+    while i > 0 && j > 0 {
+        let left = items[i - 1];
+        let right = room[j - 1];
+        let is_left_last = less(right, left);
+        k = k - 1;
+        items[k] = if is_left_last { left } else { right };
+        let back = if is_left_last { 1 } else { 0 };
+        i = i - back;
+        j = j - 1 + back;
+    };
+    while j > 0 {
+        j = j - 1;
+        items[j] = room[j];
+    };
+    items
+}
+
+/// The first step of `sort`: brings each 4 of the `size` elements of `from` in order, and the rest.
+/// They start at `from_at` and go to the same number of places in `to`, which start at `to_at`.
+pub(crate) fn sort_fours[T, effect E](from: Vec[T], from_at: Int, to: Vec[T], to_at: Int, size: Int, less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
+    let mut into = to;
+    let mut start = from_at;
+    let mut k = to_at;
+    for _ in 0..(size / 4) {
+        // Each half of the four in order: `a` before `b`, and `c` before `d`.
+        let is_first_swapped = less(from[start + 1], from[start]);
+        let is_second_swapped = less(from[start + 3], from[start + 2]);
+        let a = if is_first_swapped { start + 1 } else { start };
+        let b = if is_first_swapped { start } else { start + 1 };
+        let c = if is_second_swapped { start + 3 } else { start + 2 };
+        let d = if is_second_swapped { start + 2 } else { start + 3 };
+        // Two comparisons find the first and the last of the four. The other two are `x` and
+        // `y`, and `x` was before `y`.
+        let is_c_first = less(from[c], from[a]);
+        let is_b_last = less(from[d], from[b]);
+        let first = if is_c_first { c } else { a };
+        let last = if is_b_last { b } else { d };
+        let x = if is_c_first { a } else { if is_b_last { c } else { b } };
+        let y = if is_b_last { d } else { if is_c_first { b } else { c } };
+        let is_middle_swapped = less(from[y], from[x]);
+        into[k] = from[first];
+        into[k + 1] = from[if is_middle_swapped { y } else { x }];
+        into[k + 2] = from[if is_middle_swapped { x } else { y }];
+        into[k + 3] = from[last];
+        start = start + 4;
+        k = k + 4;
+    };
+    // The last 1 to 3 elements: each one goes to its place before those that are in order.
+    for next in 0..(size % 4) {
+        let value = from[start + next];
+        let mut at = k + next;
+        while at > k && less(value, into[at - 1]) {
+            into[at] = into[at - 1];
+            at = at - 1;
+        };
+        into[at] = value;
+    };
+    into
+}
+
+/// One more step of `sort`: merges each two neighbors of `width` elements, which are in order. The
+/// places are those of `sort_fours`.
+pub(crate) fn sort_merge[T, effect E](from: Vec[T], from_at: Int, to: Vec[T], to_at: Int, size: Int, width: Int, less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
+    let mut into = to;
+    let end = from_at + size;
+    let shift = to_at - from_at;
+    let mut left = from_at;
+    while left < end {
+        let middle = if left + width < end { left + width } else { end };
+        let stop = if middle + width < end { middle + width } else { end };
+        if middle == stop || !less(from[middle], from[middle - 1]) {
+            // Both are in order already, one after the other.
+            while left < stop {
+                into[left + shift] = from[left];
+                left = left + 1;
+            };
+            continue;
+        };
+        // A step takes the next element from the start and one from the end. There are as many
+        // steps as the second neighbor has elements, and the first one is not shorter. So no
+        // index leaves its neighbor in these steps, whatever `less` says.
+        let mut i = left;
+        let mut j = middle;
+        let mut k = left + shift;
+        let mut i_end = middle - 1;
+        let mut j_end = stop - 1;
+        let mut k_end = stop - 1 + shift;
+        for _ in 0..(stop - middle) {
+            let is_right = less(from[j], from[i]);
+            into[k] = from[if is_right { j } else { i }];
+            let step = if is_right { 1 } else { 0 };
+            j = j + step;
+            i = i + 1 - step;
+            k = k + 1;
+            let is_left_last = less(from[j_end], from[i_end]);
+            into[k_end] = from[if is_left_last { i_end } else { j_end }];
+            let back = if is_left_last { 1 } else { 0 };
+            i_end = i_end - back;
+            j_end = j_end - 1 + back;
+            k_end = k_end - 1;
+        };
+        if i > i_end + 1 || j > j_end + 1 {
+            // `less` contradicts itself, so an element can be there twice. The merge starts
+            // again, only from the start, and takes each element once.
+            i = left;
+            j = middle;
+            k = left + shift;
+            i_end = middle - 1;
+            j_end = stop - 1;
+        };
+        // What both sides left between them: nothing for neighbors of the same length.
+        while i <= i_end && j <= j_end {
+            let is_right = less(from[j], from[i]);
+            into[k] = from[if is_right { j } else { i }];
+            let step = if is_right { 1 } else { 0 };
+            j = j + step;
+            i = i + 1 - step;
+            k = k + 1;
+        };
+        while i <= i_end {
+            into[k] = from[i];
+            i = i + 1;
+            k = k + 1;
+        };
+        while j <= j_end {
+            into[k] = from[j];
+            j = j + 1;
+            k = k + 1;
+        };
+        left = stop;
+    };
+    into
 }
 
 /// One vector in the order of `less` from two that have this order already. Of two equal elements,

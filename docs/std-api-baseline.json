@@ -10039,8 +10039,37 @@
       "kind": "fn",
       "signature": "sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E }",
       "modes": {
-        "v": "takes_if_result_kept"
+        "v": "takes"
       }
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "sort_fours[T, effect E](from: Vec[T], from_at: Int, to: Vec[T], to_at: Int, size: Int, less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E }",
+      "modes": {
+        "from": "borrows",
+        "to": "takes"
+      },
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "sort_long[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E }",
+      "modes": {
+        "v": "takes"
+      },
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "sort_merge[T, effect E](from: Vec[T], from_at: Int, to: Vec[T], to_at: Int, size: Int, width: Int, less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E }",
+      "modes": {
+        "from": "borrows",
+        "to": "takes"
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.vec",

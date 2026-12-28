@@ -3197,7 +3197,73 @@ fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, 
     0
 }
 "#,
-        &["907 panics, 0 changed"],
+        &["919 panics, 0 changed"],
+    );
+}
+
+/// The same for more than 512 elements, where the sort writes into the list that it got. `less`
+/// panics at each 97th call. The first list has a second owner, and must keep its elements. Only
+/// the sort has the other one.
+#[test]
+fn a_panic_in_the_comparison_of_a_long_sort_releases_the_list_and_the_room() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+struct Part { key: Int, name: String, more: Option[Vec[String]] }
+
+fn parts(n: Int) -> Vec[Part] {
+    let mut list: Vec[Part] = [];
+    for at in 0..n {
+        let more = if at % 3 == 0 { None } else { Some([f"{at}"]) };
+        list = list.push(Part { key: at * 7919 % 1009, name: f"part {at}", more: more });
+    };
+    list
+}
+
+fn sum(list: Vec[Part]) -> Int {
+    let mut sum = 0;
+    for part in list {
+        let more = match part.more { Some(texts) => texts[0].len(), None => 0 };
+        sum = (sum * 31 + part.key + part.name.len() + more) % 1000003;
+    };
+    sum
+}
+
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let calls = atomic_int(0);
+    let mut panics = 0;
+    let mut changed = 0;
+    for n in [513, 1030] {
+        let list = parts(n);
+        let before = sum(list);
+        for is_kept in [true, false] {
+            let mut last = 1;
+            let mut is_sorted = false;
+            while !is_sorted {
+                atomic_store(calls, 0);
+                let result = panic.catch(|| {
+                    let input = if is_kept { list } else { parts(n) };
+                    vec.sort(input, |a: Part, b: Part| -> Bool {
+                        if atomic_add(calls, 1) + 1 == last { io.panic("no order"); };
+                        a.key < b.key
+                    }).len()
+                });
+                if result.is_ok() { is_sorted = true; } else { panics += 1; };
+                if sum(list) != before { changed += 1; };
+                last += 97;
+            };
+        };
+    };
+    println_str(f"{panics > 100}, {changed} changed");
+    0
+}
+"#,
+        &["true, 0 changed"],
     );
 }
 
