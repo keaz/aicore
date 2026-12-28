@@ -12,6 +12,16 @@ This document describes the current native backend contract implemented by the R
 4. `clang` compiles the LLVM IR and the C runtime to objects, or [the build cache](cli-contract.md#the-build-cache) has them.
 5. `clang` links the objects, or `ar` makes the library.
 
+### Looking up objects
+
+The compiler hashes the emitted LLVM text in memory. For each set of flags, `clang -###` needs a file name to show the commands it would run. An empty file is enough. Only a cache miss writes the LLVM text for compilation. Parts that the optimizer has already written to disk use their files. A build of a standalone object skips the C runtime.
+
+A release object that includes the runtime also includes its key. The build preprocesses the runtime once, with the actual headers, target and options. If the program changes, the runtime lookup uses that same key. Every new build checks the headers and toolchain again. If a key cannot be computed, the compiler builds the object from source.
+
+The linker still reads the libraries and any C inputs on every executable build. The object keys alone do not cover linker inputs, external debug files or the signature of an existing executable. A build recreates the output and runs the same debug and signing steps even when all the objects come from the cache.
+
+To compare changed and unchanged release builds of `benchmarks/speed/orders.aic` with independent clean builds, run `python3 scripts/ci/edit-builds.py --input small --profile release --compare`.
+
 ### Names of types
 
 The text of an LLVM type with more than 64 characters is there once, with a name such as `%type.95f8427f98116f16`. The name is a checksum of the text, so equal types have one name in each build. `src/codegen/type_names.rs` makes these names. `llvm_type` gives the name, and `type_names::text_of` gives the type behind it.

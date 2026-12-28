@@ -90,6 +90,7 @@ impl Project {
 
     fn program_prints(&self, wanted: &str) {
         let output = Command::new(self.path("program")).output().expect("run");
+        assert!(output.status.success(), "{output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), wanted);
     }
 }
@@ -178,6 +179,87 @@ fn a_program_is_the_same_with_and_without_the_cache() {
         assert!(programs[0] == programs[2], "old objects, {options:?}");
     }
     assert_eq!(project.entries().len(), 4);
+}
+
+/// A cache hit is still a real link. No build may trust the executable it
+/// finds at the output path or a signature made by another program.
+#[test]
+fn a_warm_release_replaces_the_existing_output() {
+    let project = Project::new();
+    let program = project.path("program");
+    project.build(&["--release"], &[("AIC_BUILD_CACHE", "off")]);
+    let clean = fs::read(&program).expect("the clean program");
+    project.build(&["--release"], &[]);
+    let entries = project.entries();
+    let check = || {
+        project.build(&["--release"], &[]);
+        assert_eq!(entries, project.entries());
+        assert!(fs::read(&program).expect("read the program") == clean);
+        #[cfg(target_os = "macos")]
+        assert!(Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&program)
+            .status()
+            .expect("verify the signature")
+            .success());
+        project.program_prints("42");
+    };
+    fs::remove_file(&program).expect("remove the output");
+    check();
+    fs::write(&program, "not an executable").expect("damage the output");
+    check();
+    #[cfg(target_os = "macos")]
+    for args in [
+        &["--force", "--sign", "-", "--identifier", "another.program"][..],
+        &["--remove-signature"][..],
+    ] {
+        let result = Command::new("codesign")
+            .args(args)
+            .arg(&program)
+            .output()
+            .expect("change the signature");
+        assert!(result.status.success(), "{result:?}");
+        assert!(fs::read(&program).expect("read the program") != clean);
+        check();
+    }
+    // Even with a complete cache and a ready executable, verify the toolchain.
+    let mismatch = project
+        .command(&["build", "--release", "main.aic", "-o", "program"])
+        .env("AIC_LLVM_PIN_MAJOR", "999999")
+        .output()
+        .expect("build with a different pin");
+    assert!(!mismatch.status.success());
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr).contains("toolchain pin mismatch"),
+        "{mismatch:?}"
+    );
+}
+
+/// The contents of a header can change while every argument of clang stays
+/// the same. In a release build even the program object can contain this code.
+#[test]
+fn a_changed_header_reaches_the_release_program() {
+    let project = Project::new();
+    let headers = project.path("headers");
+    fs::create_dir(&headers).expect("the folder with a header");
+    let folder = ("CPATH", headers.to_str().expect("a UTF-8 path"));
+    for marker in ['A', 'Z'] {
+        // print_int writes to stdout through fwrite.
+        let header = format!(
+            "#pragma once
+#include_next <stdio.h>
+#undef fwrite
+#define fwrite(p,s,n,f) (fputc('{marker}',f),fwrite(p,s,n,f))
+"
+        );
+        project.write("headers/stdio.h", &header);
+        project.build(&["--release"], &[folder]);
+        project.program_prints(&format!("{marker}42"));
+        let read = || fs::read(project.path("program")).expect("read program");
+        let cached = read();
+        project.build(&["--release"], &[folder, ("AIC_BUILD_CACHE", "off")]);
+        assert!(cached == read());
+    }
 }
 
 #[test]

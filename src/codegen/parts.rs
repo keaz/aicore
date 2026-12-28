@@ -17,7 +17,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
@@ -73,12 +72,6 @@ fn number_for_size(size: usize) -> usize {
         // A power of two, so that a program that grows a little keeps its parts.
         (None, size) => (size / SIZE_OF_A_PART).next_power_of_two(),
     }
-}
-
-/// The same for a program that gets its parts behind the optimizer.
-pub(super) fn number_for_optimized(llvm_ir: &Path) -> usize {
-    let size = std::fs::metadata(llvm_ir).map_or(0, |about| about.len());
-    number_for_size(usize::try_from(size).unwrap_or(usize::MAX))
 }
 
 /// The text of each part. Nothing when the program is small, or when it has something that

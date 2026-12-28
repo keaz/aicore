@@ -2908,10 +2908,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         }
         None => vec![("main.ll".to_string(), &llvm_to_compile)],
     };
-    for (file, text) in &modules {
-        fs::write(work_dir.join(file), text)?;
-    }
-    if !wasm_target {
+    if has_runtime {
+        // The preprocessor needs the real source path and all headers for this build.
         fs::write(&runtime_path, runtime_c_source())?;
     }
 
@@ -2932,11 +2930,13 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
 
     let mut sources: Vec<Source> = modules
         .iter()
-        .map(|(file, _)| Source {
-            file,
-            flags: general_flags.clone(),
-            action: "building the object of the program",
-            joined: None,
+        .map(|(file, text)| {
+            Source::new(
+                file,
+                general_flags.clone(),
+                "building the object of the program",
+                Some(text),
+            )
         })
         .collect();
     if has_runtime {
@@ -2959,12 +2959,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         flags.extend(tls_flags.cflags.iter().cloned());
         flags.push(tls_flags.define_flag.clone());
         flags.extend(is_joined.then(|| AS_BITCODE.to_string()));
-        let runtime = Source {
-            file: "runtime.c",
+        let runtime = Source::new(
+            "runtime.c",
             flags,
-            action: "building the object of the C runtime",
-            joined: None,
-        };
+            "building the object of the C runtime",
+            None,
+        );
         match is_joined {
             true => sources[0].joined = Some(Box::new(runtime)),
             false => sources.push(runtime),
