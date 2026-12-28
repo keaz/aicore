@@ -1,0 +1,58 @@
+import std.env;
+import std.io;
+import std.testing;
+import std.vec;
+
+// These loops have an early exit, an observable operation or a dependency
+// carried by the writes. None is a candidate for a block sum.
+fn early(xs: Vec[Int8]) -> Int8 {
+    let mut sum = 0i8;
+    for value in xs {
+        if value < 0i8 {
+            break;
+        };
+        sum += value;
+    };
+    sum
+}
+
+fn changed(xs: Vec[Int8]) -> Int8 effects { panic } {
+    let copy = xs;
+    let mut items = xs;
+    let mut sum = 0i8;
+    for i in 0..items.len {
+        sum += items[i];
+        if i + 1 < items.len {
+            items[i + 1] = 1i8;
+        };
+    };
+    assert(copy[1] == 127i8);
+    sum
+}
+
+fn main() -> Int effects { env, io, panic } capabilities { env, io } {
+    let xs: Vec[Int8] = [1i8, 127i8, -1i8];
+    assert(changed(xs) == 3i8);
+    assert(early([127i8, -1i8, 1i8]) == 127i8);
+    let mode = match env.arg_at(1) {
+        Some(text) => text,
+        None => "",
+    };
+    if mode == "bounds" {
+        let mut sum = 0i8;
+        for i in 0..=xs.len {
+            sum += xs[xs.len - i];
+        };
+        return 1
+    };
+    if mode == "effects" {
+        let mut sum = 0i8;
+        for i in 0..xs.len {
+            println_int(i);
+            sum += xs[i];
+        };
+        return 1
+    };
+    println_int(42);
+    0
+}

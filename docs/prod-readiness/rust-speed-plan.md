@@ -249,7 +249,7 @@ Cycles for one message with 32 bytes, now measured in programs with AICore code 
 ## What Is Faster Than Rust
 
 - **Programs with many small texts, boxes and trees:** `strings` 0.65, `trees` 0.66, `json` 0.71, `calc` 0.85, `maps` 0.87. The reason is the allocator for small blocks ([#618]). A Rust programmer can choose another allocator too and then gets a similar gain. The advantage of AICore is that every program has it.
-- **An idea that is not in the compiler:** sums that check for overflow only once for a block. In a loop without effects, the compiler can add a block of numbers without checks, and compute it again step by step when one of them is large enough to overflow. The result and the panic are the same. A trial in C needed 108 million cycles instead of 217 with a check at each step, and 49 without any check. Rust with overflow checks does not do this. It needs the same knowledge about loops as step 13.
+- **Checked block sums stay experimental.** An early C trial took 108 million cycles with one check per block, 217 with a check per step and 49 without checks. The [AICore experiment for #743](../../benchmarks/comparison/reductions/README.md) proves every prefix safe or replays checked additions from the unchanged sum. Long lists of small values benefited on arm64. Short lists and sums near a limit often slowed down, and code size grew on arm64 and x86-64. The compiler keeps the scalar loop.
 
 ## The Steps
 
