@@ -276,7 +276,12 @@ def build(aic: str, scratch: Path, is_checked: bool) -> Path:
     return program
 
 
-def soak(program: Path, count: int) -> list[int]:
+def growth_of(sizes: list[int]) -> float:
+    """How much the memory grew from the first value to the last, in percent."""
+    return 100 * (sizes[-1] - sizes[0]) / sizes[0]
+
+
+def soak(program: Path, count: int, limit: float) -> list[int]:
     """Sends `count` requests and returns the memory after each tenth."""
     # A file, because nobody reads a pipe while the server writes its panics.
     log = program.with_suffix(".log")
@@ -304,6 +309,9 @@ def soak(program: Path, count: int) -> list[int]:
                 each = count // TENTHS // CLIENTS
                 list(pool.map(lambda client: client.run(each), clients))
                 sizes.append(memory_of(server.pid))
+        if growth_of(sizes) > limit and sys.platform == "darwin":
+            # Says which kind of memory grew: blocks, stacks or the pages of the program.
+            subprocess.run(["vmmap", "-summary", str(server.pid)], stdout=sys.stderr, timeout=60)
         for client in clients:
             client.disconnect()
         stop = Connection(address)
@@ -351,12 +359,12 @@ def main() -> int:
             try:
                 program = build(aic, Path(name), is_checked)
                 started = time.monotonic()
-                sizes = soak(program, options.requests)
+                sizes = soak(program, options.requests, options.limit)
             except SoakError as error:
                 print(f"memory-soak: FAILED {build_name}: {error}", file=sys.stderr)
                 return 1
             seconds = time.monotonic() - started
-            growth = 100 * (sizes[-1] - sizes[0]) / sizes[0]
+            growth = growth_of(sizes)
             print(f"memory-soak: {build_name}: {options.requests} requests in {seconds:.0f} s")
             print("  KiB after each tenth:", *(size // 1024 for size in sizes))
             print(f"  from the first to the last: {growth:+.1f} %", flush=True)
