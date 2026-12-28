@@ -2218,7 +2218,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         let known = methods.iter().filter_map(|method| functions.get(method));
         let makes_new = (known.into_iter())
             .any(|own| own.returned.is_empty() && !has_other_owner(own))
-            || (summary.new_result && has_other_owner(&summary));
+            || (summary.result_may_own.alone && has_other_owner(&summary));
         shows_argument &= !makes_new;
         let is_view = !makes_new && has_other_owner(&summary);
         match self.new_value(ty) {

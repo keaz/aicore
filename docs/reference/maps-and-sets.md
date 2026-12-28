@@ -57,34 +57,51 @@ The seed changes neither `hash()`, which gives the same value in every run, nor 
 
 ## Values
 
-A value can be of any type that is data: numbers, texts, structs, enums, `Vec`, `Box`, recursive types, function values, `dyn` values and `()`.
+A value can be of any type that is data: numbers, texts, structs, enums, `Vec`, `Box`, recursive types, function values, `dyn` values and `()`. It can also have one owner: another `Map`, a `Set`, a file, a future, a type with a `drop` method, and every type with one of these in it. See [Values with one owner](#values-with-one-owner).
 
-A type with one owner cannot be a key or a value (`E1362`). That is a resource handle (also a `Map` or `Set`), a future, a type with a `drop` method, and every type with one of these in it. `map.get` returns a copy of the value, and a value with one owner has no copies. Keep such values in a `Vec` and store the index of each value in the map:
+These types cannot be stored (`E1362`):
+
+- A type with one owner as a key of a `Map` or a member of a `Set`.
+- A reference (`Ref[T]`, `RefMut[T]`).
+- A type with `#[must_end(..)]` as a value, because no check can follow which entries are still there. Keep such values in a `Vec`.
+
+A generic function can use its type parameter as a key without a bound. Each call is then checked with its type, and the error is at the call.
+
+## Values With One Owner
+
+A map owns its values. For a value with one owner, `m[k]` and `map.get(m, k)` give a name for the value in the map, as `v[0]` does for a `Vec`:
 
 ```aic
+import std.io;
 import std.map;
-import std.vec;
 
-struct Tables { all: Vec[Map[Int, Int]], by_name: Map[String, Int] }
-
-fn add(tables: Tables, name: String, table: Map[Int, Int]) -> Tables {
-    let index = vec.vec_len(tables.all);
-    Tables {
-        all: vec.push(tables.all, table),
-        by_name: map.insert(tables.by_name, name, index),
-    }
-}
-
-fn main() -> Int {
-    let mut tables = Tables { all: [], by_name: map.new_map() };
-    tables = add(tables, "scores", map.new_map());
-    map.size(tables.by_name) - 1
+fn main() -> Int effects { io } capabilities { io } {
+    let mut calls: Map[String, Map[String, Int]] = map.new_map();
+    calls = map.insert(calls, "main", map.new_map());
+    // Changes the inner map in its place.
+    map.insert(calls["main"], "parse", 3);
+    // The same for a key that can be missing.
+    calls = map.update(calls, "check", map.new_map(), |inner: Map[String, Int]| -> Map[String, Int] {
+        map.insert(inner, "resolve", 5)
+    });
+    println_int(calls["main"]["parse"] + calls["check"]["resolve"]);
+    0
 }
 ```
 
-References (`Ref[T]`, `RefMut[T]`) cannot be stored either (`E1362`).
+- `insert` moves the value into the map. The value ends when its entry goes: with `insert` for the same key, `remove`, `clear`, or the end of the map. A `drop` method runs then, and the function that makes the change needs its effects.
+- A name ends with each change of the map that owns the value, also when the change is for another key and nobody uses its result. A later use is `E1277`:
 
-A generic function can use its type parameter as a key without a bound. Each call is then checked with its type, and the error is at the call.
+  ```aic,ignore
+  let inner = calls["main"];
+  map.remove(calls, "check");
+  map.size(inner); // E1277
+  ```
+
+  A change of the inner map itself, such as `map.insert(inner, "parse", 4)`, does not end the name.
+- Nothing else can keep the value: `[calls["main"]]` is `E1327`. A program that takes values out keeps each one in a `Vec`, as in `Map[String, Vec[Map[String, Int]]]`. The function of `update` then puts the list into a variable of the caller through a `RefMut`, and returns `[]`.
+- `values` and `entries` copy the values, so they are `E1328` here. Go through `keys(m)` and read `m[k]`. A `for` loop over the map uses `entries`.
+- When a second thread can reach the map, `m[k]` is an owner of its own, so the value stays there while the name is in use, also when the other thread removes the entry. The last owner ends the value.
 
 ## Order
 
@@ -112,7 +129,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 | `remove(m, k)` | Takes the key and its value out | O(1) on average |
 | `clear(m)` | Takes all entries out | O(n) |
 | `size(m)` | The number of entries | O(1) |
-| `keys(m)`, `values(m)`, `entries(m)` | A new `Vec` in the order of the map | O(n log n) with `Ord`, O(n) without |
+| `keys(m)`, `values(m)`, `entries(m)` | A new `Vec` in the order of the map. `values` and `entries` need [values that have copies](#values-with-one-owner) | O(n log n) with `Ord`, O(n) without |
 | `close_map(m)` | Ends the map before its owner does | O(n) |
 
 `insert`, `update`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`. A function that does this with a map of its caller takes a `RefMut[Map[K, V]]` or returns the map, otherwise it is [`E1378`](./memory.md#changes-of-a-map-or-set-of-the-caller).
@@ -243,6 +260,7 @@ A map owns its keys and values.
 - [`examples/data/map_update.aic`](../../examples/data/map_update.aic): lists, texts and structs in a map that change in their place
 - [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
 - [`examples/data/read_values_in_a_map.aic`](../../examples/data/read_values_in_a_map.aic): reads that make no owner, and those that need one
+- [`examples/data/maps_in_maps.aic`](../../examples/data/maps_in_maps.aic): maps, sets and values with a `drop` method in a map, and [`maps_in_maps_invalid.aic`](../../examples/data/maps_in_maps_invalid.aic): names that are used too late
 - [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
 - [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values
 - [`examples/core/map_string_workload.aic`](../../examples/core/map_string_workload.aic): a loop that replaces a value, to measure

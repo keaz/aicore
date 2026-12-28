@@ -531,7 +531,38 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let map = self.gen_map_operand("get", args, 2, span, fctx)?;
-        let key = self.gen_map_element("get key", &args[1], &map.types.key, fctx)?;
+        self.gen_map_lookup(&map, &args[1], span, fctx)
+    }
+
+    /// `map.get(map, key)`, whose result has references of its own.
+    pub(super) fn gen_map_find(
+        &mut self,
+        map: &Value,
+        map_span: crate::span::Span,
+        key: &ir::Expr,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let types = self.map_types(&map.ty, "get", map_span)?;
+        let handle = self.extract_named_handle_from_value(map, "Map", "get", map_span, fctx)?;
+        let descriptor = self.map_type_operand(&types);
+        let map = MapOperand {
+            value: map.clone(),
+            types,
+            handle,
+            descriptor,
+        };
+        self.gen_map_lookup(&map, key, span, fctx)
+    }
+
+    fn gen_map_lookup(
+        &mut self,
+        map: &MapOperand,
+        key: &ir::Expr,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let key = self.gen_map_element("get key", key, &map.types.key, fctx)?;
         let hash = self.map_key_hash(&key, fctx);
         let key = self.value_to_i8_ptr(&key, fctx);
         let value_ty = map.types.value.clone();

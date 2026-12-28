@@ -257,7 +257,7 @@ fn main() -> Int {
 
 To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `impl[T] Drop[Named[T]]` is for all types `Named`. `impl Drop[Named[Int]]` is for this one only, and a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.aic`](../../examples/core/drop_single_owner.aic).
 
-`Map` and `Set` cannot store a value with one owner (`E1362`): keep such values in a `Vec` and store their indexes.
+A `Map` can have values with one owner, and `m[k]` is a name for the value in the map. See [Values with one owner](./maps-and-sets.md#values-with-one-owner). A key of a `Map` and a member of a `Set` cannot have one owner (`E1362`).
 
 ## Values that must be ended
 
@@ -1347,7 +1347,8 @@ These limits belong to the model. No later version is planned to remove them.
 | Without memory or stack the program ends at once: no `drop` runs, no handle closes, and nothing in the program can catch it. Texts that wait for an open file are still written ([when](../io-filesystem.md#when-a-write-reaches-the-file)). | Set limits for sizes from outside and use `vec.try_reserve`, see [Running out of memory](#running-out-of-memory). For data that can be nested without a limit, use a loop or a task with a larger stack, see [Running out of stack](#running-out-of-stack). |
 | `exit` ends the program without cleanup, and the leak check does not run. | Return from `main` instead. |
 | On Windows and WebAssembly (`wasm32`) a panic ends the program: no `drop` runs, no handle closes, and `panic.catch` does not catch it. A better way is not planned at the moment (2026-12-24). | Use functions that return an `Option` or a `Result`, such as `vec.get` and `checked_add`. Run a server on Linux or macOS. |
-| A `Map` or `Set` cannot store a value with one owner (`E1362`). | Keep the values in a `Vec`, and store their indexes in the map. |
+| A key of a `Map` and a member of a `Set` cannot have one owner (`E1362`). | Use a number or a text that names the value as the key. |
+| Nothing takes a value with one owner out of a `Map`. | Change it in its place, or use a `Vec`, which has `vec.take_at`. |
 | A `for` loop over a `Vec` of values with one owner takes the vector. | Use an index to keep it: `for i in 0..vec.vec_len(maps) { map.size(maps[i]); }`. |
 | A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. |
 | A panic and `exit` call no method of `#[must_end(..)]`. | Put a part with a `drop` method or a handle into the value, see [Values that must be ended](#values-that-must-be-ended). |
@@ -1390,7 +1391,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1342`: `drop` of a trait `Drop` has a default body or another form than `fn drop(self: T) -> ();`; as a warning, `drop` is in an `impl` without the trait
 - `E1353`: a `Drop` implementation for all types, or with a bound that the struct does not have
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
-- `E1362`: a `Map` or `Set` should keep such a value
+- `E1362`: a key of a `Map` or a member of a `Set` is such a value
 - `E1328`: a generic function that copies its argument is called with such a value
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value
 - `E1373`: `#[no_share]` on something that is not a function with a body

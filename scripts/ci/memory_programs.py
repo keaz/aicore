@@ -150,6 +150,13 @@ fn redone(m: RefMut[Map[String, User]], k: String) -> Int { redo(m, k); 1 }
 
 fn drain(m: RefMut[Map[String, User]]) -> Int { let n = map.size(*m); map.clear(*m); for k in 0..3 { map.insert(*m, f"k{k}", mk(k + 3)); }; n }
 
+fn small(n: Int) -> Map[String, Int] { let m: Map[String, Int] = map.new_map(); for k in 0..n { map.insert(m, f"a{k}", k); }; m }
+fn nest(n: Int) -> Map[String, Map[String, Int]] { let m: Map[String, Map[String, Int]] = map.new_map(); for k in 0..n { map.insert(m, f"k{k}", small(k + 1)); }; m }
+fn seen_nest(n: Int) -> Map[String, Map[String, Int]] effects { concurrency } capabilities { concurrency } { match try_arc_new(nest(n)) { Ok(all) => arc_get(all).unwrap_or(map.new_map()), Err(_) => map.new_map() } }
+fn inner(m: Map[String, Map[String, Int]], k: String) -> Map[String, Int] { m[k] }
+fn same_map(m: Map[String, Int]) -> Map[String, Int] { m }
+fn put_in(m: RefMut[Map[String, Map[String, Int]]], k: String) -> () { map.insert((*m)[k], "ref", 1); }
+fn must(found: Int, wanted: Int) -> () effects { io } capabilities { io } { if found != wanted { println_str(f"WRONG {found} {wanted}"); let _ = [0][found + 9]; } else { () } }
 fn drained(m: Map[String, User]) -> (Map[String, User], Int) { let n = map.size(m); map.clear(m); for k in 0..3 { map.insert(m, f"k{k}", mk(k + 5)); }; (m, n) }
 
 fn twice(a: Map[String, User], b: Map[String, User], k: String) -> (Map[String, User], String) { let u = map.get(a, k).unwrap_or(mk(2)); map.remove(b, k); map.insert(b, k, mk(sl(k) + 4)); (b, su(u)) }
@@ -1215,12 +1222,14 @@ class Generator:
                 Node("stmt", "println_str(su(u)); println_str(sv(w)); println_str(se(e));"),
                 Node("stmt", f"let k = [4, 5, 6]; show(w{self.seed}(k, {self.seed % 5})); println_str(sn(k));"),
                 Node("stmt", f"println_str(m{self.seed}({self.seed % 5}));"),
+                Node("stmt", f"println_str(o{self.seed}({self.seed % 5}));"),
             ),
             "}\n",
         ))
         nodes.insert(-1, lender)
         nodes.insert(-1, Writer(self.seed).function())
         nodes.insert(-1, Looker(self.seed).function())
+        nodes.insert(-1, Nester(self.seed).function())
         return nodes
 
 
@@ -1933,6 +1942,136 @@ class Looker:
             f"for s in m[{key}].tags {{ println_str(s); let _ = {change}; }};",
         ])
         return f"have(&mut m, {key}); {text}"
+
+
+class Nester:
+    """Makes the function of a case with a map whose values are maps.
+
+    The generator follows what the maps have in them, so the program compares each number
+    with the right one. A map that ended too early has no entries. A name for an inner map
+    is over with each change of the outer map, and a later use would be `E1277`."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+        self.random = random.Random(f"nested {seed}")
+        self.names = 0
+        self.all = {f"k{k}": {f"a{i}" for i in range(k + 1)} for k in range(3)}
+
+    def name(self, prefix: str) -> str:
+        self.names += 1
+        return f"{prefix}{self.names}"
+
+    def function(self) -> Node:
+        make = "seen_nest" if self.seed % 2 else "nest"
+        return Node(
+            "function",
+            f"fn o{self.seed}(n: Int) -> String {EFFECTS} {{\n",
+            f"let mut m = {make}(3);",
+            self.block({}, 0),
+            f'must(map.size(m), {len(self.all)}); f"{{map.size(m)}}"\n}}\n',
+        )
+
+    def block(self, seen: dict[str, str], depth: int) -> Node:
+        """`seen` has the names for inner maps, with their keys."""
+        parts, outer = [], seen
+        seen = dict(seen)
+        for _ in range(self.random.randrange(5, 10) - 3 * depth):
+            parts.append(Node("checked", self.statement(seen, depth)))
+            parts += [Node("checked", self.check(name, key)) for name, key in list(seen.items())[-3:]]
+        for name in [name for name in outer if name not in seen]:
+            del outer[name]
+        # The smaller versions of a case would need other numbers.
+        return Node("fixed", *parts)
+
+    def check(self, name: str, key: str) -> str:
+        return f"must(map.size({name}), {len(self.all[key])});"
+
+    def statement(self, seen: dict[str, str], depth: int) -> str | Node:
+        key = self.random.choice(sorted(self.all))
+        share = self.random.random()
+        if share < 0.4:
+            return self.read(seen, key)
+        if share < 0.65:
+            return self.change_inner(seen, key)
+        if share < 0.85 or depth == 2:
+            return self.change_outer(seen, key)
+        # The condition always holds. The other path only ends names.
+        inner = self.block(seen, depth + 1)
+        other = self.random.choice(["()", "map.clear(m);", f'm = map.remove(m, "{key}");'])
+        if other != "()":
+            seen.clear()
+        return Node("fixed", "if n < 99 {", inner, f"}} else {{ {other} }};")
+
+    def read(self, seen: dict[str, str], key: str) -> str:
+        x, y = self.name("x"), self.name("y")
+        named = self.random.choice([
+            f'let {x} = m["{key}"];',
+            f'let {x} = inner(m, "{key}");',
+            f'let {x} = map.get(m, "{key}").unwrap_or(small(9));',
+            f'let {x} = if n > 99 {{ small(9) }} else {{ m["{key}"] }};',
+            f'let {x} = same_map(m["{key}"]);',
+            f'let {x} = {{ let {y} = m["{key}"]; same_map({y}) }};',
+            f'let {x} = match map.get(m, "{key}") {{ Some(u) => u, None => small(9) }};',
+            "",
+        ])
+        if named:
+            seen[x] = key
+            return named
+        size = len(self.all[key])
+        return self.random.choice([
+            f'must(map.size(m["{key}"]), {size});',
+            f'match map.get(m, "{key}") {{ Some({x}) => must(map.size({x}), {size}), None => must(0, 1) }};',
+            f'must(vec.vec_len(map.keys(m["{key}"])), {size});',
+            'match map.get(m, "none") { Some(_) => must(0, 1), None => () };',
+        ])
+
+    def change_inner(self, seen: dict[str, str], key: str) -> str:
+        named = [name for name, of in seen.items() if of == key]
+        place = self.random.choice([*named, f'm["{key}"]'])
+        item = self.random.choice([*sorted(self.all[key]), f"b{self.random.randrange(4)}"])
+        kind = self.random.randrange(5)
+        if kind == 0:
+            self.all[key].discard(item)
+            return f'map.remove({place}, "{item}");'
+        if kind == 1:
+            self.all[key].clear()
+            return f"map.clear({place});"
+        self.all[key].add(item)
+        if kind == 2:
+            y = self.name("y")
+            seen[y] = key
+            return f'let {y} = map.insert({place}, "{item}", 5);'
+        if kind == 3:
+            return f'let _ = map.update({place}, "{item}", 1, |v| v + 1);'
+        return f'map.insert({place}, "{item}", 5);'
+
+    def change_outer(self, seen: dict[str, str], key: str) -> str:
+        seen.clear()
+        new = self.random.choice([key, f"g{self.random.randrange(3)}"])
+        back = self.random.choice(["m = ", "let _ = ", ""])
+        size = self.random.randrange(4)
+        fresh = {f"a{i}" for i in range(size)}
+        kind = self.random.randrange(7)
+        if kind == 0 and len(self.all) > 1:
+            del self.all[key]
+            return f'{back}map.remove(m, "{key}");'
+        if kind == 1:
+            self.all = {"k0": fresh}
+            return f'map.clear(m); map.insert(m, "k0", small({size}));'
+        if kind == 2:
+            self.all.setdefault(new, set(fresh)).add("up")
+            return f'{back}map.update(m, "{new}", small({size}), |u: Map[String, Int]| -> Map[String, Int] {{ map.insert(u, "up", 1) }});'
+        if kind == 3:
+            self.all[new] = {"a0", "a1"}
+            return f'{back}map.update(m, "{new}", small({size}), |u: Map[String, Int]| -> Map[String, Int] {{ small(2) }});'
+        if kind == 4:
+            self.all[key].add("ref")
+            return f'put_in(&mut m, "{key}");'
+        if kind == 5:
+            self.all.update({f"h{i}": {"a0"} for i in range(20)})
+            return 'for k in 0..20 { map.insert(m, f"h{k}", small(1)); };'
+        self.all[new] = fresh
+        return f'{back}map.insert(m, "{new}", small({size}));'
 
 
 @dataclass

@@ -1,7 +1,9 @@
 //! The key and value types of `Map` and `Set` in the type checker.
 //!
-//! A key needs `Hash` and `Eq` (`E1361`). A map copies its keys and values out,
-//! so none of them can have one owner (`E1362`).
+//! A key needs `Hash` and `Eq` (`E1361`). A map copies its keys out, so none of them can
+//! have one owner (`E1362`). It owns its values and gives names for them, so a value can
+//! have one owner. It cannot be a reference, and not a value that must be ended, because
+//! nobody can follow which entries are still there.
 
 use super::*;
 use crate::core_traits::CoreTrait;
@@ -87,12 +89,20 @@ impl Checker<'_> {
             (Element::Key, _) => "a key of a `Map` or a member of a `Set`".to_string(),
             (Element::Value, _) => "a value of a `Map`".to_string(),
         };
-        if let Some(part) = self.single_owner_part(&ty, params, &mut BTreeSet::new()) {
+        let refused = match element {
+            Element::Key => self.single_owner_part(&ty, params, &mut BTreeSet::new()),
+            Element::Value => self.refused_value_part(&ty, params, &mut BTreeSet::new()),
+        };
+        if let Some(part) = refused {
             let is_reference = matches!(base_type_name(&part), "Ref" | "RefMut");
             let reason = match (is_reference, part == ty) {
                 (true, true) => "is a reference".to_string(),
                 (true, false) => format!("holds the reference '{part}'"),
+                (false, true) if element == Element::Value => "must be ended".to_string(),
                 (false, true) => "has one owner".to_string(),
+                (false, false) if element == Element::Value => {
+                    format!("holds '{part}', which must be ended")
+                }
                 (false, false) => format!("holds '{part}', which has one owner"),
             };
             let help = match element {
@@ -131,6 +141,35 @@ impl Checker<'_> {
         params: &mut BTreeSet<String>,
         visited: &mut BTreeSet<String>,
     ) -> Option<String> {
+        self.first_part(ty, params, visited, &|ty, base| {
+            matches!(base, "Ref" | "RefMut")
+                || crate::ownership::HANDLE_TYPES.contains(&base)
+                || self.has_drop_target(&impl_type_key(ty))
+                || self.has_must_end_target(&impl_type_key(ty))
+        })
+    }
+
+    /// The first part of `ty` that a map cannot own as a value: a reference, or a type
+    /// with `#[must_end(..)]`.
+    fn refused_value_part(
+        &self,
+        ty: &str,
+        params: &mut BTreeSet<String>,
+        visited: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        self.first_part(ty, params, visited, &|ty, base| {
+            matches!(base, "Ref" | "RefMut") || self.has_must_end_target(&impl_type_key(ty))
+        })
+    }
+
+    /// The first part of `ty` for which `is_wanted` holds, by the type and its short name.
+    fn first_part(
+        &self,
+        ty: &str,
+        params: &mut BTreeSet<String>,
+        visited: &mut BTreeSet<String>,
+        is_wanted: &dyn Fn(&str, &str) -> bool,
+    ) -> Option<String> {
         if ty == NEVER_TYPE || !visited.insert(ty.to_string()) {
             return None;
         }
@@ -142,11 +181,7 @@ impl Checker<'_> {
         if base == "Fn" || parse_dyn_trait_name(ty).is_some() {
             return None;
         }
-        if matches!(base, "Ref" | "RefMut")
-            || crate::ownership::HANDLE_TYPES.contains(&base)
-            || self.has_drop_target(&impl_type_key(ty))
-            || self.has_must_end_target(&impl_type_key(ty))
-        {
+        if is_wanted(ty, base) {
             return Some(ty.to_string());
         }
         let args = extract_generic_args(ty).unwrap_or_default();
@@ -159,7 +194,7 @@ impl Checker<'_> {
         };
         parts
             .iter()
-            .find_map(|part| self.single_owner_part(part, params, visited))
+            .find_map(|part| self.first_part(part, params, visited, is_wanted))
     }
 
     /// The types with a `drop` method, each with the type parameters of its `impl`. An

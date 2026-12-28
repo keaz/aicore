@@ -170,7 +170,6 @@ const BORROWING: &[&str] = &[
     "aic_json_stringify_intrinsic",
     "aic_map_contains_key_intrinsic",
     "aic_map_entries_intrinsic",
-    "aic_map_get_intrinsic",
     "aic_map_keys_intrinsic",
     "aic_map_size_intrinsic",
     "aic_map_values_intrinsic",
@@ -339,7 +338,8 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         "aic_map_take_intrinsic" => (&[1, 2], &[], &[]),
         "aic_map_put_back_intrinsic" => (&[4, 5], &[0], &[]),
         "aic_map_clear_intrinsic" | "aic_map_remove_intrinsic" => (&[], &[0], &[]),
-        "aic_vec_get_intrinsic"
+        "aic_map_get_intrinsic"
+        | "aic_vec_get_intrinsic"
         | "aic_vec_first_intrinsic"
         | "aic_vec_last_intrinsic"
         | "aic_vec_slice_intrinsic" => (&[], &[], &[0]),
@@ -361,6 +361,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
             .insert(*index, BTreeSet::from([Vec::new()]));
     }
     summary.viewed.extend(viewed);
+    summary.result_may_own.counted = name == "aic_map_get_intrinsic";
     if CHANGING.contains(&name) {
         summary.change(0, Vec::new());
     }

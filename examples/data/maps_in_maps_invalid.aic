@@ -1,0 +1,30 @@
+// Mistakes with a map that owns other maps.
+import std.map;
+import std.vec;
+
+// E1277: the change of `all` can end the map that `inner` is a name for.
+fn too_late(all: RefMut[Map[String, Map[String, Int]]]) -> Int {
+    let inner = (*all)["main"];
+    map.remove(*all, "main");
+    map.size(inner)
+}
+
+// E1327: the inner map has one owner, which is `all`.
+fn kept(all: Map[String, Map[String, Int]]) -> Int {
+    let list = [all["main"]];
+    list.len
+}
+
+// E1328: `map.values` copies the values.
+fn copied(all: Map[String, Map[String, Int]]) -> Int {
+    map.values(all).len
+}
+
+// E1378: the caller does not see that its map changes.
+fn hidden(all: Map[String, Map[String, Int]]) -> () {
+    map.insert(all["main"], "parse", 1);
+}
+
+fn main() -> Int {
+    0
+}

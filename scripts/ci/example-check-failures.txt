@@ -77,6 +77,7 @@ examples/core/unknown_type_invalid.aic E1228,E1230 # shows unknown type errors
 examples/core/unused_result_invalid.aic E6008,E6009 # shows a new value and an error that get lost
 examples/core/user_effects/main_invalid.aic E2001,E2003,E2009,E2022,E2023,E2102 # shows the errors about declared effects
 examples/data/generic_map_keys_invalid.aic E1361,E1362 # shows types that cannot be keys or values of a map
+examples/data/maps_in_maps_invalid.aic E1277,E1327,E1328,E1378 # shows names that are used after a change of their map, and copies of values with one owner
 examples/data/json_derive_invalid.aic E1228,E1359,E1360 # shows `#[derive(Serialize, Deserialize)]` for types whose parts give no JSON form
 examples/test/derived_generators_invalid.aic E1258,E1359,E1360,E4003 # shows `#[derive(Arbitrary)]` for types whose values a test cannot make by their parts
 examples/data/json_field_names_invalid.aic E1376,E1395,E1396 # shows wrong names of fields in written data

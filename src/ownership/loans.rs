@@ -683,7 +683,8 @@ impl Walker<'_, '_> {
         let found = lent.map(|(lent, _)| lent).find_map(|lent| {
             let mut moved = self.state.moved.iter();
             let (moved, why) = moved.find(|(moved, why)| {
-                matches!(why.how, MovedHow::OwnerGone(..)) && moved.overlaps(lent)
+                matches!(why.how, MovedHow::OwnerGone(..) | MovedHow::MapChanged(_))
+                    && moved.overlaps(lent)
             })?;
             Some((lent.clone(), moved.clone(), why.clone()))
         });

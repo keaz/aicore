@@ -1,5 +1,5 @@
 // Types that a `Map` or a `Set` cannot store. `aic check` reports E1361 for a
-// key without `Hash`, and E1362 for a value with one owner.
+// key without `Hash`, and E1362 for a key with one owner and for a reference.
 import std.fs;
 import std.map;
 import std.set;
@@ -19,13 +19,13 @@ fn prices(names: Map[Float64, String]) -> Int {
     map.size(names)
 }
 
-// E1362: a file has one owner, and `map.get` returns a copy.
-fn files(open: Map[String, FileHandle]) -> Int {
-    map.size(open)
+// E1362: a file has one owner, and `map.keys` copies the keys.
+fn files(names: Map[FileHandle, String]) -> Int {
+    map.size(names)
 }
 
-// E1362: a `Map` is a handle too.
-fn tables(all: Map[String, Map[Int, Int]]) -> Int {
+// E1362: a map keeps values and no references.
+fn borrowed(all: Map[String, Ref[Int]]) -> Int {
     map.size(all)
 }
 

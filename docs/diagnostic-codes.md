@@ -163,7 +163,7 @@ Notes on some codes. The catalog has all of them:
 - `E1359`: a trait is derived for a struct or enum with a field or payload that does not have it. The error shows all of these parts. A type parameter is no error; the use is checked with its type.
 - `E1360`: a trait is derived whose rule the parts do not give: `Display` for a type with several parts, `Clone` for a type with a `drop` method, `Hash` or `Ord` for a type with an `impl Eq`, `Serialize` or `Deserialize` for a type with an `impl` of the other one, `Arbitrary` for a struct with an `invariant`, for a newtype whose condition does more than compare `self` with constants, or for a type without a first value.
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
-- `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
+- `E1362`: a key of a `Map` or a member of a `Set` has one owner, or a value of a `Map` must be ended. A reference is refused in each place.
 - `E1365`: an `impl IntoError` between two types that are not structs or enums of the program, such as `impl IntoError[Int, String]`. The outer type counts, so `Vec[AppError]` is not one of them.
 - `E1367`: the condition of a [refinement type](reference/types.md#refinement-types) stands on a type that cannot have one: only a number, `Bool`, `Char` and `String` can.
 - `E1368`: code changes the value in a refinement type or a newtype with a condition (`p.0 = 0`, `&mut p.0`, a `&mut self` method of the base).
@@ -435,7 +435,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1359` | A part of the type has no trait that is derived. | Derive the trait for the type of the part too, change the part, or write the `impl`. |
 | `E1360` | The parts of the type do not decide what the derived trait does. | Write the `impl` that the help shows. For a text of all parts, derive `Debug`. |
 | `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Derive or implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |
-| `E1362` | A `Map` or `Set` should keep a value with one owner, or a reference. | Keep the values in a `Vec` and store the index of each value in the map. |
+| `E1362` | A key of a `Map` or a member of a `Set` has one owner, a value of a `Map` must be ended, or one of them is a reference. | Use a number or a text as the key. Keep values that must be ended in a `Vec` and store the index of each value in the map. |
 | `E1365` | `IntoError` between two types that are not of the program. | Convert the error with `map_err` before `?`, or return a struct or enum of the program as the error. |
 | `E1367` | A condition stands on a type that cannot have one. | Use a struct with an `invariant` for a value with parts. For another refinement type, write the whole condition over its base. |
 | `E1368` | Code changes the value in a type with a condition. | Make a new value: `p = Port(p + 1);`. |

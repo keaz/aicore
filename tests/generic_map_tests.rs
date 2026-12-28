@@ -447,7 +447,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 #[test]
 fn types_that_cannot_be_stored_have_a_diagnostic() {
-    let one_owner_help = "keep the values in a `Vec` and store the index of each value in the map";
+    let one_owner_help = "use a number or a text that names the value";
     let cases: &[(&str, &[&str])] = &[
         (
             "fn f(m: Map[Float64, Int]) -> Int { 0 }",
@@ -462,22 +462,22 @@ fn types_that_cannot_be_stored_have_a_diagnostic() {
             &["E1361", "'Float32' has no `Hash`"],
         ),
         (
-            "fn f(m: Map[Int, FileHandle]) -> Int { 0 }",
+            "fn f(m: Map[FileHandle, Int]) -> Int { 0 }",
             &[
-                "E1362 'FileHandle' cannot be a value of a `Map`, because it has one owner",
+                "E1362 'FileHandle' cannot be a key of a `Map`, because it has one owner",
                 one_owner_help,
             ],
         ),
         (
-            "fn f(m: Map[Int, Map[Int, Int]]) -> Int { 0 }",
-            &["E1362 'Map[Int, Int]' cannot be a value of a `Map`", one_owner_help],
+            "fn f(m: Map[Int, Map[Map[Int, Int], Int]]) -> Int { 0 }",
+            &["E1362 'Map[Int, Int]' cannot be a key of a `Map`", one_owner_help],
         ),
         (
-            "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(\"x\"); } }\nfn f(m: Map[Int, Vec[Lease]]) -> Int { 0 }",
+            "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(\"x\"); } }\nfn f(m: Set[Vec[Lease]]) -> Int { 0 }",
             &["E1362", "because it holds 'Lease', which has one owner", one_owner_help],
         ),
         (
-            "struct Node { file: FileHandle, next: Option[Box[Node]] }\nfn f(m: Map[Int, Box[Node]]) -> Int { 0 }",
+            "struct Node { file: FileHandle, next: Option[Box[Node]] }\nfn f(m: Map[Box[Node], Int]) -> Int { 0 }",
             &["E1362", "because it holds 'FileHandle', which has one owner", one_owner_help],
         ),
         (

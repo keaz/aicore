@@ -955,7 +955,7 @@ fn in_a_map(values: Map[String, Txn]) -> Int { 0 }
 fn sorted(items: Vec[Txn]) -> Bool { vec.any(items, |t: Txn| t.commit() > 1) }
 "#,
             &[
-                "E1362 'Txn' cannot be a value of a `Map`, because it has one owner",
+                "E1362 'Txn' cannot be a value of a `Map`, because it must be ended",
                 "E1328 'any' copies values of its type parameter 'T', but a value of type 'Txn' has a single owner",
             ],
         ),

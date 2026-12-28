@@ -689,6 +689,10 @@
     "book": {"overflow": "of 1"},
     "main": {"index": "of 4", "overflow": "of 1"}
   },
+  "examples/data/maps_in_maps.aic": {
+    "example.data.maps_in_maps::add_call": {"index": "of 1", "overflow": "of 1"},
+    "example.data.maps_in_maps::main": {"index": "of 4", "overflow": "of 1"}
+  },
   "examples/data/math_functions.aic": {
     "examples.data.math_functions::digits": {"overflow": "of 1"}
   },

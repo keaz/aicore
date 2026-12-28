@@ -55,6 +55,7 @@ mod drop_effects;
 mod intrinsics;
 mod loans;
 mod lost_changes;
+mod map_values;
 mod modes;
 mod must_end;
 mod no_share;
@@ -339,8 +340,9 @@ pub struct FnOwnership {
     /// The result refers to a value that something else keeps, such as the
     /// value inside an `Arc`.
     pub borrowed_result: bool,
-    /// On some path the result belongs to the caller, and does not come from a parameter.
-    new_result: bool,
+    /// Whether the result can belong to the caller although it is a name for a kept value
+    /// on another path. A result that comes from a parameter does not count.
+    result_may_own: MayOwn,
     /// Type parameters whose values the body copies, with the reason.
     copied_type_params: BTreeMap<String, CopyReason>,
 }
@@ -407,7 +409,7 @@ impl FnOwnership {
                 .extend(paths.iter().map(shorten));
         }
         self.borrowed_result |= other.borrowed_result;
-        self.new_result |= other.new_result;
+        self.result_may_own.join(other.result_may_own);
         for (name, reason) in &other.copied_type_params {
             self.copied_type_params
                 .entry(name.clone())
@@ -435,10 +437,11 @@ pub fn check(
 ) -> Vec<Diagnostic> {
     let mut analysis = Analysis::new(program, checked, file, item_modules, module_files);
     analysis.sources = Some(sources);
+    let changes = analysis.find_changes(program);
     analysis.solve_summaries();
     analysis.solve_duties();
     let (mut diagnostics, moves) = analysis.report();
-    diagnostics.extend(analysis.solve_changes(program));
+    diagnostics.extend(analysis.report_changes(program, changes));
     let captures_references = analysis.captures_references.get();
     diagnostics.extend(analysis.check_core_impls());
     program.ownership = Ownership {
@@ -663,6 +666,9 @@ enum MovedHow {
     /// The binding referred to a value of this owner, which is gone. When a
     /// call took the owner over, the second part tells which one.
     OwnerGone(String, Option<Taker>),
+    /// The binding referred to a value in a map of this owner, and a call changed the
+    /// map. See `map_values.rs`.
+    MapChanged(String),
 }
 
 /// A call that takes an argument over.
@@ -731,6 +737,32 @@ struct Carried {
     path: Vec<String>,
 }
 
+/// Why the generated code can have an owner in a place that is a name for a kept value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct MayOwn {
+    /// On some path nobody else owns the value, or a part of it.
+    alone: bool,
+    /// The value comes out of a map. When another thread can remove the entry, the place
+    /// is a second owner, and the last one closes the value.
+    counted: bool,
+}
+
+impl MayOwn {
+    const ALONE: MayOwn = MayOwn {
+        alone: true,
+        counted: false,
+    };
+
+    fn any(self) -> bool {
+        self.alone || self.counted
+    }
+
+    fn join(&mut self, other: MayOwn) {
+        self.alone |= other.alone;
+        self.counted |= other.counted;
+    }
+}
+
 /// What the analysis knows about the value of an expression that can hold a
 /// handle. All parts can be present at once: they are the possibilities of
 /// different branches, or the parts of one new value.
@@ -740,9 +772,9 @@ struct Flow {
     places: Places,
     /// Belongs to the expression itself.
     owned: bool,
-    /// Whether the value, or a part of it, really has no other owner on some path.
+    /// Whether the value, or a part of it, really has an owner here on some path.
     /// `owned` says less: it is also set for the result of a call that gives a view.
-    may_own: bool,
+    may_own: MayOwn,
     /// Where the value of the path without another owner comes from.
     own_at: Option<Span>,
     /// Belongs to these owners; the value cannot be kept past them.
@@ -762,14 +794,14 @@ impl Flow {
     fn owned() -> Self {
         Flow {
             owned: true,
-            may_own: true,
+            may_own: MayOwn::ALONE,
             ..Flow::default()
         }
     }
 
     /// The value of the expression at `span`, which a binding or a branch gets.
     fn of_new_value(mut self, span: Span) -> Self {
-        if self.views.is_empty() && self.may_own {
+        if self.views.is_empty() && self.may_own.alone {
             self.own_at = self.own_at.or(Some(span));
         }
         self
@@ -784,7 +816,7 @@ impl Flow {
             self.places.entry(place).or_default().extend(sources);
         }
         self.owned |= other.owned;
-        self.may_own |= other.may_own;
+        self.may_own.join(other.may_own);
         self.own_at = self.own_at.or(other.own_at);
         join_views(&mut self.views, other.views);
         self.carried.extend(other.carried);
@@ -801,8 +833,8 @@ struct State {
     used_up: BTreeMap<Place, Moved>,
     /// Bindings that refer to a value of another owner.
     views: BTreeMap<RootId, Views>,
-    /// Those of them that own their value on another path.
-    may_own: BTreeSet<RootId>,
+    /// Those of them that can own their value.
+    may_own: BTreeMap<RootId, MayOwn>,
     /// Where bindings got a value of their own.
     own_at: BTreeMap<RootId, Span>,
     carried: BTreeMap<RootId, BTreeSet<Carried>>,
@@ -827,14 +859,7 @@ impl State {
             *self = other;
             return;
         }
-        // Without a view, the binding owns its value on that path.
-        let names = self.views.keys().chain(other.views.keys());
-        let mixed =
-            names.filter(|root| self.views.contains_key(root) != other.views.contains_key(root));
-        let mixed: Vec<RootId> = mixed.copied().collect();
-        self.may_own.extend(mixed);
-        self.may_own.extend(&other.may_own);
-        // The same for the value of a parameter: it is a new one without a view.
+        // The value of a parameter on one path is a new one on the other, without a view.
         let is_new = |state: &State, root: &RootId| {
             !state.carried.contains_key(root) && !state.views.contains_key(root)
         };
@@ -843,6 +868,15 @@ impl State {
         let new: Vec<RootId> = new.copied().collect();
         self.new_on_a_path.extend(new);
         self.new_on_a_path.extend(&other.new_on_a_path);
+        // Without a view, the binding owns its value on that path.
+        let names = self.views.keys().chain(other.views.keys());
+        let mixed =
+            names.filter(|root| self.views.contains_key(root) != other.views.contains_key(root));
+        let mixed: Vec<RootId> = mixed.copied().collect();
+        let mixed = mixed.into_iter().map(|root| (root, MayOwn::ALONE));
+        for (root, may_own) in mixed.chain(other.may_own) {
+            self.may_own.entry(root).or_default().join(may_own);
+        }
         for (root, span) in other.own_at {
             self.own_at.entry(root).or_insert(span);
         }
@@ -961,6 +995,9 @@ struct Analysis<'a> {
     overlaps: BTreeSet<ir::NodeId>,
     /// See [`Ownership::names`].
     names: BTreeMap<BindingKey, NameFor>,
+    /// The maps in the parameters of each function that it changes, from `changes.rs`.
+    /// `solve_summaries` puts them into the summaries.
+    changed_maps: BTreeMap<ir::SymbolId, BTreeSet<(usize, Vec<String>)>>,
     /// Answers of `holds`, by the type parameters in scope and the type.
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
     /// Answers of `can_be_used_up`.
@@ -1038,6 +1075,7 @@ impl<'a> Analysis<'a> {
             shares: BTreeMap::new(),
             overlaps: BTreeSet::new(),
             names: BTreeMap::new(),
+            changed_maps: BTreeMap::new(),
             known_holds: RefCell::default(),
             known_used_up: RefCell::default(),
             sources: None,
@@ -1266,6 +1304,9 @@ impl<'a> Analysis<'a> {
             let is_tracked = self.touches_handles(func) || self.touches_references(func);
             if !func.is_intrinsic && !func.is_extern && is_tracked {
                 self.tracked.push(symbol);
+            }
+            for (param, part) in self.changed_maps.remove(&symbol).unwrap_or_default() {
+                summary.change(param, part);
             }
             if let Some(known) = known_summary(&func.name) {
                 summary.join(&known);
@@ -1868,7 +1909,7 @@ impl<'a> Analysis<'a> {
             KeptHow::Moved(MovedHow::List) => {
                 format!("'{function}' puts '{param}' into a list here")
             }
-            KeptHow::Moved(MovedHow::Value | MovedHow::OwnerGone(..)) => {
+            KeptHow::Moved(MovedHow::Value | MovedHow::OwnerGone(..) | MovedHow::MapChanged(_)) => {
                 format!("'{function}' keeps '{param}' here")
             }
         };
@@ -2397,18 +2438,30 @@ impl<'w, 'a> Walker<'w, 'a> {
         }) || !self.views_of(place).is_empty()
     }
 
-    /// Whether the value in `place` has no other owner on some path. A place with
+    /// Whether the value in `place` has an owner there on some path. A place with
     /// [`Walker::views_of`] is a name for a kept value on the others.
-    fn may_own(&self, place: &Place) -> bool {
-        let mut roots = self.with_origins(place).into_iter().map(|it| it.root);
-        self.views_of(place).is_empty() || roots.any(|root| self.state.may_own.contains(&root))
+    fn may_own(&self, place: &Place) -> MayOwn {
+        if self.views_of(place).is_empty() {
+            return MayOwn::ALONE;
+        }
+        let mut found = MayOwn::default();
+        for origin in self.with_origins(place) {
+            found.join(
+                self.state
+                    .may_own
+                    .get(&origin.root)
+                    .copied()
+                    .unwrap_or_default(),
+            );
+        }
+        found
     }
 
     /// The callee returns the value in `flow`, or the parts `paths` of it, and the value
     /// stays in its variable. See [`Ownership::shares`].
     fn share_argument(&mut self, flow: &Flow, paths: &MovedParts, operand: &ir::Expr) {
         for (place, sources) in &flow.places {
-            if self.views_of(place).is_empty() || !self.may_own(place) {
+            if self.views_of(place).is_empty() || !self.may_own(place).any() {
                 continue;
             }
             for source in sources.iter().filter(|source| source.is_argument) {
@@ -2567,6 +2620,13 @@ impl<'w, 'a> Walker<'w, 'a> {
             (MovedHow::OwnerGone(owner, _), _) => {
                 format!("use of moved value '{name}': its owner '{owner}' no longer holds it")
             }
+            (MovedHow::MapChanged(owner), _) => {
+                let name = match self.roots[place.root].kind {
+                    RootKind::Temporary => "this value".to_string(),
+                    _ => format!("'{name}'"),
+                };
+                format!("{name} is a value of a map in '{owner}', which changed since the read")
+            }
             (_, true) if moved_name != name => {
                 format!("use of moved value '{name}': '{moved_name}' was moved out of it")
             }
@@ -2636,6 +2696,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::OwnerGone(owner, _) => {
                 format!("finish using '{name}' before '{owner}' is moved, assigned or goes out of scope")
             }
+            MovedHow::MapChanged(_) => {
+                "a change of the map can end its values: use the value before the change, or read it again after it".to_string()
+            }
             MovedHow::Value => or_share(format!(
                 "{unique} has one owner: use the new owner, or assign a new value to '{moved_name}' before using it again"
             )),
@@ -2646,6 +2709,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::Loop => "value moved here, into the `for` loop".to_string(),
             MovedHow::List => "value moved here, into the list".to_string(),
             MovedHow::OwnerGone(owner, _) => format!("'{owner}' gives up the value here"),
+            MovedHow::MapChanged(owner) => format!("'{owner}' changes here"),
             MovedHow::Value => "value moved here".to_string(),
         };
         if why.span.start >= span.start && !self.loops.is_empty() {
@@ -2883,7 +2947,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let Owner::Place(place) = owner else {
             return false;
         };
-        let is_mixed = self.state.views.contains_key(&place.root) && self.may_own(place);
+        let is_mixed = self.state.views.contains_key(&place.root) && self.may_own(place).alone;
         let Some(own_at) = self.state.own_at.get(&place.root).filter(|_| is_mixed) else {
             return false;
         };
@@ -2915,9 +2979,24 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// The value in `place` goes away, into the call `taker` if there is one:
     /// bindings that refer to it are stale.
     fn lose_owner(&self, place: &Place, state: &mut State, span: Span, taker: Option<&Taker>) {
+        self.lose_owner_of(place, state, span, taker, None);
+    }
+
+    /// As [`Walker::lose_owner`]. With `values`, only names that can refer to a value of
+    /// one of these types.
+    fn lose_owner_of(
+        &self,
+        place: &Place,
+        state: &mut State,
+        span: Span,
+        taker: Option<&Taker>,
+        values: Option<&BTreeSet<String>>,
+    ) {
         let mut stale = Vec::new();
         for (root, owners) in &state.views {
-            if *root == place.root {
+            let is_other =
+                || values.is_some_and(|values| !self.can_name(&self.roots[*root].ty, values));
+            if *root == place.root || is_other() {
                 continue;
             }
             let lost = owners
@@ -2930,7 +3009,10 @@ impl<'w, 'a> Walker<'w, 'a> {
         for (root, only_if) in stale {
             state.moved.entry(Place::root(root)).or_insert(Moved {
                 span,
-                how: MovedHow::OwnerGone(self.describe(place), taker.cloned()),
+                how: match values {
+                    Some(_) => MovedHow::MapChanged(self.describe(place)),
+                    None => MovedHow::OwnerGone(self.describe(place), taker.cloned()),
+                },
                 only_if,
             });
         }
@@ -2939,16 +3021,23 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// `place` can have another value from now on: who refers to the old one
     /// has lost it.
     fn lose_names(&mut self, place: &Place, span: Span) {
+        self.lose_names_of(place, span, None);
+    }
+
+    /// As [`Walker::lose_names`]. With `values`, only names that can refer to a value of
+    /// one of these types.
+    fn lose_names_of(&mut self, place: &Place, span: Span, values: Option<&BTreeSet<String>>) {
         let replaced = self.reached(place).0;
         let mut state = std::mem::take(&mut self.state);
         for place in &replaced {
-            self.lose_owner(place, &mut state, span, None);
+            self.lose_owner_of(place, &mut state, span, None, values);
         }
         // The names of a pattern on the old value.
         let names = self.scopes.iter().flat_map(|scope| scope.values().copied());
         let names = names.filter(|name| {
             let mut origins = self.roots[*name].origins.keys();
             *name != place.root
+                && values.is_none_or(|values| self.can_name(&self.roots[*name].ty, values))
                 && origins.any(|origin| replaced.iter().any(|place| origin.overlaps(place)))
         });
         for name in names.collect::<Vec<RootId>>() {
@@ -2957,7 +3046,10 @@ impl<'w, 'a> Walker<'w, 'a> {
             };
             state.moved.entry(Place::root(name)).or_insert(Moved {
                 span,
-                how: MovedHow::OwnerGone(self.describe(place), None),
+                how: match values {
+                    Some(_) => MovedHow::MapChanged(self.describe(place)),
+                    None => MovedHow::OwnerGone(self.describe(place), None),
+                },
                 only_if,
             });
             self.roots[name].origins.clear();
@@ -2982,7 +3074,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         for (place, sources) in &flow.places {
             taken.carried.extend(self.carried_by(place));
             taken.new_on_a_path |= self.state.new_on_a_path.contains(&place.root);
-            taken.may_own |= self.may_own(place);
+            taken.may_own.join(self.may_own(place));
             join_views(&mut taken.views, self.views_of(place));
             let owed = self.move_place(place, sources, span, how);
             // The result of a call has the duties of its type already.
@@ -3119,14 +3211,14 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn owns_value(&self, place: &Place) -> bool {
         let carried = self.carried_by(place);
         if carried.is_empty() || self.state.new_on_a_path.contains(&place.root) {
-            return self.may_own(place);
+            return self.may_own(place).alone;
         }
         // Only the end of the function tells whether it takes the parameter over. Then the
         // analysis comes back to it.
         let symbol = self.info.func.symbol;
         self.analysis.summaries_read.borrow_mut().insert(symbol);
         let known = &self.analysis.summaries[&symbol];
-        self.may_own(place) && carried.iter().any(|carried| known.takes(carried.param))
+        self.may_own(place).alone && carried.iter().any(|carried| known.takes(carried.param))
     }
 
     /// `place` gets a value of type `ty` that its old value keeps, as in `r = r.parts[0];`.
@@ -3159,14 +3251,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         *known = name_for.max(*known);
     }
 
-    fn store_views(&mut self, root: RootId, views: Views, may_own: bool) {
+    fn store_views(&mut self, root: RootId, views: Views, may_own: MayOwn) {
         if views.is_empty() {
             return;
         }
         self.note_name(root, NameFor::KeptValue);
         self.state.views.insert(root, views);
-        if may_own {
-            self.state.may_own.insert(root);
+        if may_own.any() {
+            self.state.may_own.insert(root, may_own);
         }
     }
 
@@ -3409,7 +3501,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         } else {
             if !taken.views.is_empty() {
                 // The parts around the assigned one keep their owner.
-                self.state.may_own.insert(root);
+                let may_own = self.state.may_own.entry(root).or_default();
+                may_own.join(MayOwn::ALONE);
                 self.note_name(root, NameFor::KeptValue);
                 join_views(self.state.views.entry(root).or_default(), taken.views);
             }
@@ -3494,9 +3587,11 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         // A parameter that comes back is in `returned`.
         let is_param = |place: &Place| matches!(self.roots[place.root].kind, RootKind::Param(_));
-        let is_new = flow.may_own
-            || (flow.places.keys()).any(|place| !is_param(place) && self.may_own(place));
-        self.summary.new_result |= is_new;
+        let mut may_own = flow.may_own;
+        for place in flow.places.keys().filter(|place| !is_param(place)) {
+            may_own.join(self.may_own(place));
+        }
+        self.summary.result_may_own.join(may_own);
         let taken = self.take(flow, span, &MovedHow::Value);
         for carried in &taken.carried {
             let paths = self.summary.returned.entry(carried.param).or_default();
@@ -3908,7 +4003,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         self.in_flight.truncate(in_flight);
         // A literal around the number of a handle has no field with an owner.
-        result.may_own |= result.views.is_empty();
+        if result.views.is_empty() {
+            result.may_own.join(MayOwn::ALONE);
+        }
         self.finish_new_value(result, &ty, name, expr.span)
     }
 
@@ -4564,9 +4661,11 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.read_by_invariants(&receiver, expr.span);
             }
         }
+        self.lose_names_in_changed_maps(callee, operands, &flows, &types, expr.span);
         self.refuse_overlap(&held, operands);
         self.use_held(held, expr.span);
         self.check_copied_type_params(expr, callee, &types);
+        self.copy_map_values(callee, &types, expr.span);
         self.refuse_changes_in_boxes(callee, &types, &result_ty, expr.span);
         if self.refuse_lost_arguments(expr, callee, &types, &duties) {
             self.forget_duties(&flows);
@@ -4672,12 +4771,12 @@ impl<'w, 'a> Walker<'w, 'a> {
         let only_if = self.holds(ty).only_if().unwrap_or_default();
         let mut result = Flow {
             owned: true,
-            may_own: summary.new_result,
+            may_own: summary.result_may_own,
             ..Flow::default()
         };
         for (index, paths) in &summary.returned {
             if summary.takes(*index) {
-                result.may_own = true;
+                result.may_own.join(MayOwn::ALONE);
                 continue;
             }
             let Some(flow) = flows.get(*index) else {
@@ -4689,7 +4788,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let argument_sources: Vec<_> = argument_sources.cloned().collect();
                 if self.is_kept(place) {
                     // The result names a value that its owner keeps.
-                    result.may_own |= self.may_own(place);
+                    result.may_own.join(self.may_own(place));
                     let owners = self.owners_of(place).into_iter();
                     let owners = owners.map(|owner| (owner, only_if.clone()));
                     join_views(&mut result.views, owners);
@@ -4716,8 +4815,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             };
             for place in flow.places.keys() {
                 let mut owners = self.owners_of(place);
-                if self.may_own(place) {
-                    // On one path nobody else has the container.
+                if self.may_own(place).any() {
+                    // On one path nobody else has the container. Or it comes from a map, and
+                    // another thread can remove it there.
                     owners.insert(Owner::Place(place.clone()));
                 }
                 let owners = owners.into_iter().map(|owner| (owner, only_if.clone()));
@@ -4735,7 +4835,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             let owner = Owner::Other("the shared value".to_string());
             join_views(&mut result.views, [(owner, only_if)]);
         }
-        result.may_own |= result.views.is_empty();
+        if result.views.is_empty() {
+            result.may_own.join(MayOwn::ALONE);
+        }
         if result.views.is_empty() && !self.makes_no_value(callee) {
             result.owes = self.duties_of(ty);
         }

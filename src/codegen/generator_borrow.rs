@@ -689,6 +689,13 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let map = self.gen_expr(operands[0], fctx)?;
+        let types = self.map_types(&map.ty, "get", operands[0].span)?;
+        if self.type_is_unique(&types.value) {
+            // The value is an alias, or a counted owner when another thread can reach the map.
+            let key = operands[1];
+            let option = self.gen_map_find(&map, operands[0].span, key, span, fctx)?;
+            return Some(self.temp_value(option, fctx));
+        }
         let found = self.gen_map_peek(node, &map, operands[0].span, operands[1], fctx)?;
         let option_ty = format!("Option[{}]", render_type(&found.value.ty));
         let option_ty = self.parse_type_repr(&option_ty, span)?;

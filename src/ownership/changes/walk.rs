@@ -536,12 +536,11 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
         if let Some((collection, index)) = ir::element_read(expr) {
             let value = self.eval(collection);
             self.eval(index);
-            // `m[key]` of a map is a value that nothing can change.
-            let ty = self.analysis.expand(&self.expr_type(collection));
-            return match short_name(&ty) == "Map" {
-                true => Value::new(),
-                false => self.part(project(&value, ELEMENT_STEP), expr),
-            };
+            let element = vec![ELEMENT_STEP.to_string()];
+            if self.is_data_in_map(&self.expr_type(collection), &element) {
+                return Value::new();
+            }
+            return self.part(project(&value, ELEMENT_STEP), expr);
         }
         match &expr.kind {
             ir::ExprKind::Int(..)
@@ -955,13 +954,36 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 self.call_function(&called, &ty, operand.span, name);
             }
             for (at, param, path) in &flows.results {
-                if let Some(value) = values.get(*param) {
+                let (Some(operand), Some(value)) = (operands.get(*param), values.get(*param))
+                else {
+                    continue;
+                };
+                if !self.is_data_in_map(&self.type_with_effects(operand), path) {
                     let part = put_at(at, project_all(value, path));
                     join_values(&mut result, part);
                 }
             }
         }
         self.part(result, expr)
+    }
+
+    /// Whether the part `path` of a value of type `ty` is a value of a map that is data.
+    /// Nothing can change it there: a program has only copies of it.
+    fn is_data_in_map(&self, ty: &str, path: &[String]) -> bool {
+        let mut ty = ty.to_string();
+        for step in path {
+            let expanded = self.analysis.expand(&ty);
+            if step == ELEMENT_STEP && short_name(&expanded) == "Map" {
+                ty = type_args(&expanded).pop().unwrap_or_default();
+                if !self.analysis.holds(&ty, &self.generics).any() {
+                    return true;
+                }
+            } else {
+                let part = self.search.part_with_effects(&ty, step);
+                ty = part.unwrap_or_default();
+            }
+        }
+        false
     }
 
     /// A call gets the operand. With a `RefMut` it can change what is behind it.

@@ -127,6 +127,12 @@ struct ChangedAt {
     by: Changer,
 }
 
+/// What [`Search::solve`] found.
+pub(super) struct FoundChanges {
+    flows: BTreeMap<ir::SymbolId, Flows>,
+    first_changes: BTreeMap<ParamOf, ChangedAt>,
+}
+
 /// What a call runs.
 enum Called<'e> {
     /// A function value, such as a closure.
@@ -198,21 +204,33 @@ fn has_closure(func: &ir::Function) -> bool {
 }
 
 impl Analysis<'_> {
-    /// Notes in the summaries which parameters a function changes, and reports the
-    /// changes that its signature does not show.
-    pub(super) fn solve_changes(&mut self, program: &ir::Program) -> Vec<Diagnostic> {
+    /// Finds the maps in parameters that each function changes. The summaries need them
+    /// from the start, and [`Analysis::report_changes`] needs the summaries.
+    pub(super) fn find_changes(&mut self, program: &ir::Program) -> FoundChanges {
         let mut search = Search::new(self, program, self.checked);
         search.solve();
-        let diagnostics = search.report();
-        let flows = search.flows;
-        for (symbol, flows) in flows {
-            if let Some(summary) = self.summaries.get_mut(&symbol) {
-                for (param, part) in flows.changes {
-                    summary.change(param, part);
-                }
-            }
-        }
-        diagnostics
+        let found = FoundChanges {
+            flows: search.flows,
+            first_changes: search.first_changes,
+        };
+        let changed = found.flows.iter();
+        let changed = changed.filter(|(_, flows)| !flows.changes.is_empty());
+        self.changed_maps = changed
+            .map(|(symbol, flows)| (*symbol, flows.changes.clone()))
+            .collect();
+        found
+    }
+
+    /// Reports the changes that the signature of their function does not show.
+    pub(super) fn report_changes(
+        &self,
+        program: &ir::Program,
+        found: FoundChanges,
+    ) -> Vec<Diagnostic> {
+        let mut search = Search::new(self, program, self.checked);
+        search.flows = found.flows;
+        search.first_changes = found.first_changes;
+        search.report()
     }
 }
 

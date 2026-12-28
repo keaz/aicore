@@ -1,0 +1,80 @@
+// A map can own values with one owner: another map, a set, or a type with a `drop` method.
+// `m[key]` is a name for the value in the map, so a change through it stays in the map.
+module example.data.maps_in_maps;
+
+import std.io;
+import std.map;
+import std.set;
+import std.string;
+import std.vec;
+
+// How often each function calls each other function.
+fn add_call(
+    calls: RefMut[Map[String, Map[String, Int]]],
+    from: String,
+    to: String,
+) -> () {
+    if !map.contains_key(*calls, from) {
+        map.insert(*calls, from, map.new_map());
+    };
+    let inner = (*calls)[from];
+    map.update(inner, to, 0, |n| n + 1);
+}
+
+// The words by their first letter, each word once. `update` makes the set for a new letter.
+fn by_letter(text: String) -> Map[String, Set[String]] {
+    let mut words: Map[String, Set[String]] = map.new_map();
+    for word in string.split(text, " ") {
+        let letter = string.substring(word, 0, 1);
+        words = map.update(
+            words,
+            letter,
+            set.new_set(),
+            |found: Set[String]| -> Set[String] {
+                set.add(found, word)
+            },
+        );
+    };
+    words
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Door {
+    name: String,
+}
+
+impl Drop[Door] {
+    fn drop(self: Door) -> () effects { io } capabilities { io } {
+        println_str(f"{self.name} closes");
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut calls: Map[String, Map[String, Int]] = map.new_map();
+    add_call(&mut calls, "main", "parse");
+    add_call(&mut calls, "main", "check");
+    add_call(&mut calls, "main", "parse");
+    add_call(&mut calls, "check", "resolve");
+    // `map.values` would copy the inner maps, so the loop goes through the keys.
+    for from in map.keys(calls) {
+        for call in calls[from] {
+            println_str(f"{from} calls {call.key} {call.value} times");
+        };
+    };
+
+    let words = by_letter("a map of maps and a map of sets");
+    println_int(set.set_size(words["a"]) + set.set_size(words["m"]));
+
+    // A value ends with its entry.
+    let mut doors: Map[Int, Door] = map.new_map();
+    doors = map.insert(doors, 1, Door {name: "front door"});
+    doors = map.insert(doors, 2, Door {name: "back door"});
+    doors = map.insert(doors, 1, Door {name: "new front door"});
+    println_int(map.size(doors));
+    doors = map.remove(doors, 2);
+    println_str(doors[1].name);
+    0
+}
