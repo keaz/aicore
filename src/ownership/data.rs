@@ -646,7 +646,6 @@ impl<'a> DataAnalysis<'a> {
             return None;
         }
         let ir::ExprKind::Call {
-            args,
             symbol: Some(callee),
             ..
         } = &func.body.tail.as_ref()?.kind
@@ -655,14 +654,25 @@ impl<'a> DataAnalysis<'a> {
         };
         match self.result_view(*callee, depth + 1)? {
             ResultView::Shared => Some(ResultView::Shared),
-            ResultView::Element(read) => {
-                let passes_on = |(arg, param): (&ir::Expr, &ir::Param)| matches!(&arg.kind, ir::ExprKind::Var(name) if *name == param.name);
-                let passes_all =
-                    args.len() == func.params.len() && args.iter().zip(&func.params).all(passes_on);
-                passes_all.then_some(ResultView::Element(read))
-            }
+            ResultView::Element(read) => passed_on(func).map(|_| ResultView::Element(read)),
         }
     }
+}
+
+/// The function that gets all parameters of `func` and gives its result, when that call can
+/// stand in the place of a call of `func`. A clause is checked around the call.
+fn passed_on(func: &ir::Function) -> Option<ir::SymbolId> {
+    let has_clause = func.requires.is_some() || func.ensures.is_some();
+    if func.is_async || has_clause || !func.body.stmts.is_empty() {
+        return None;
+    }
+    let ir::ExprKind::Call { args, symbol, .. } = &func.body.tail.as_ref()?.kind else {
+        return None;
+    };
+    let passes_on = |(arg, param): (&ir::Expr, &ir::Param)| matches!(&arg.kind, ir::ExprKind::Var(name) if *name == param.name);
+    let passes_all =
+        args.len() == func.params.len() && args.iter().zip(&func.params).all(passes_on);
+    symbol.filter(|_| passes_all)
 }
 
 fn generics_of(func: &ir::Function) -> BTreeSet<String> {
