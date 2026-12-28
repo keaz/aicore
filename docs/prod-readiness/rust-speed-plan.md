@@ -134,6 +134,52 @@ Step D came later. These are 60 rounds in turn on a Mac with little other work (
 | `bodies` (15 rounds) | 140 to 140 | 152 to 150 | 743 to 783 |
 | `updates`, `words` (15 rounds) | no difference | no difference | no difference |
 
+### Filling and changing a list
+
+[The 11 pairs of an old comparison](../verification-quality/rust-comparison.md#the-pairs-of-an-old-comparison) needed 1.37 times the instructions of Rust with the same checks for overflow. The worst ones fill a list (`push`, `preone`, `one`) or write to it in a loop (`verify_updates`, `compound`). [#713] looked for the causes, with one small program for each phase in the life of a list, in million instructions. The cycles are factors, as the median and the middle half of 15 rounds in turn. Other programs used the Mac at the same time (load about 40 on 14 cores), so the instructions are the main result.
+
+| Phase | Before | Now | Rust | Cycles, now / before | Cycles, now / Rust |
+|---|---|---|---|---|---|
+| Fill a list, with its size known | 822 | 621 | 383 | 0.58 (0.49 to 0.65) | 0.59 (0.47 to 0.69) |
+| Fill it, and let it grow | 832 | 631 | 396 | 0.53 (0.49 to 0.54) | 0.56 (0.51 to 0.65) |
+| Many lists with a few elements | 654 | 611 | 1092 | 0.83 (0.79 to 0.86) | 0.60 (0.53 to 0.66) |
+| Take a snapshot, and drop it | 187 | 181 | 909 | 0.92 (0.88 to 1.02) | 0.23 (0.21 to 0.24) |
+| First write while a snapshot is alive | 466 | 464 | 439 | 1.06 (0.97 to 1.16) | 0.98 (0.91 to 1.03) |
+| `v[i] = v[i] + 1` in a loop | 498 | 437 | 439 | 0.80 (0.74 to 0.85) | 0.96 (0.92 to 0.98) |
+| `v[i] += 1` in a loop | 499 | 438 | 438 | 0.83 (0.79 to 0.91) | 1.03 (0.99 to 1.08) |
+| Fill a list, and keep a snapshot every 1,000 elements | 726 | 512 | 166 | 0.74 (0.72 to 0.84) | 2.02 (1.73 to 2.20) |
+
+Rust has `opt-level=2` here. With `opt-level=3` it needs the same instructions, with a difference of 1 % at most. The cycles show no clear difference between before and now for the snapshot and for the first write behind it.
+
+**Causes that are gone:**
+
+- **Each push asked for the one owner and for the end of the buffer.** A push with room needed 21 instructions. A local list now remembers the answer from one push to the next, as it does for writes ([#622]). It needs 14, and 8 in Rust.
+- **LLVM did not know the length of a list after a push**, because the runtime gave it back. So a later loop over all elements kept its check of the index. Now the generated code adds one itself, and the loop of `verify_updates` needs 7 instructions for an element and not 9, the same as Rust.
+- **A push behind a snapshot in the same buffer** took a new reference and gave the old one back. The last program did this 2.95 million times, and now 3,800 times.
+
+**What is no cause:** `v[i] = v[i] + 1` and `v[i] += 1` need the same instructions. A snapshot costs AICore a counter, and Rust a copy. The first write behind a snapshot copies the list in both languages, for nearly the same price.
+
+**What is left:** a push needs 14 instructions and 8 in Rust. Four of them handle the elements that were removed at the front, which the list counts in the word with its capacity. Two store the new end in the buffer, so that values with different lengths can share it. Two are for the mark. Rust stores its length and loads its capacity instead. Changing this means another form of the list. A push behind a snapshot still goes to the runtime each time, and the program for it needs two times the cycles of Rust, with less than half of the memory.
+
+The pairs, AICore / Rust, with 33 rounds in 3 batches, before and now in turn. The time is the processor time, as the median and the middle half:
+
+| Program | Instructions, before | Now | Time, before | Time, now | Peak memory, before | Now |
+|---|---|---|---|---|---|---|
+| `push` | 1.98 | 1.40 | 1.17 (1.05 to 1.34) | 0.63 (0.58 to 0.72) | 0.71 | 0.70 |
+| `one` | 1.72 | 1.32 | 1.73 (1.61 to 1.78) | 1.13 (1.01 to 1.19) | 0.97 | 0.97 |
+| `two` | 1.50 | 1.22 | 1.52 (1.44 to 1.58) | 1.10 (1.02 to 1.16) | 0.98 | 0.98 |
+| `preone` | 1.77 | 1.33 | 1.79 (1.72 to 1.89) | 1.16 (1.12 to 1.22) | 0.99 | 0.99 |
+| `pretwo` | 1.52 | 1.21 | 1.58 (1.54 to 1.63) | 1.14 (1.08 to 1.17) | 1.00 | 1.00 |
+| `verify_updates` | 1.28 | 1.00 | 1.14 (1.09 to 1.21) | 0.99 (0.97 to 0.99) | 0.94 | 0.94 |
+| `compound` | 1.28 | 1.00 | 1.15 (1.11 to 1.20) | 0.99 (0.97 to 1.01) | 0.95 | 0.94 |
+| `change_element` | 1.21 | 0.99 | 1.14 (1.08 to 1.21) | 0.98 (0.92 to 1.04) | 0.94 | 0.95 |
+| `for_in` | 0.93 | 0.93 | 0.94 (0.90 to 0.99) | 0.97 (0.92 to 0.99) | 0.93 | 0.93 |
+| `read_fields` | 1.07 | 1.06 | 1.15 (1.08 to 1.19) | 1.15 (1.08 to 1.18) | 1.01 | 1.00 |
+| `pass_string` | 1.08 | 1.08 | 1.00 (0.96 to 1.04) | 1.04 (0.97 to 1.06) | 0.90 | 0.90 |
+| average | 1.36 | 1.13 | 1.27 | 1.01 | 0.93 | 0.93 |
+
+The time shows no clear difference for `for_in`, `read_fields` and `pass_string`, and their instructions did not change. All other pairs are faster. The lists allocate, copy and share as often as before: the counts of `--count-memory` are the same for the 11 pairs. In [`make program-speed`](../verification-quality/program-speed.md), `sieve` needs 36 % fewer instructions, `updates` 10 %, `bodies` 8 % and `closures` 6 %. No program needs 0.5 % more, and the size of the programs is the same.
+
 ### What changed for programs
 
 - **A. Sort.** Equal items keep their order. A comparison that gives broken answers, such as `<=`, still ends and loses no item: a test tries each length up to 100. A list that is sorted already needs about the same cycles as before, and a list of 200,000 texts 15 % fewer. A comparison function with effects runs in another order than before, and `std` never promised one.
@@ -349,6 +395,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#655]: https://github.com/keaz/aicore/issues/655
 [#704]: https://github.com/keaz/aicore/issues/704
 [#707]: https://github.com/keaz/aicore/issues/707
+[#713]: https://github.com/keaz/aicore/issues/713
 [#585]: https://github.com/keaz/aicore/issues/585
 [#596]: https://github.com/keaz/aicore/issues/596
 [#610]: https://github.com/keaz/aicore/issues/610

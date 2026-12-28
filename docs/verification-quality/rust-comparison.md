@@ -118,7 +118,7 @@ Two runs with these commands in a clean checkout, one after the other, on an App
 | `pretwo` | 1.57 | 1.00 | 1.59 | 1.54 |
 | average | 1.37 | 0.95 | 1.25 | 1.25 |
 
-Most of these times have the mark for noise, and the time of a single short program such as `change_element` can move by a third. The instructions and the memory do not.
+Most of these times have the mark for noise, and the time of a single short program such as `change_element` can move by a third. The instructions and the memory do not. These are the numbers before the work of #713. [The plan for the speed](../prod-readiness/rust-speed-plan.md#filling-and-changing-a-list) has the later ones.
 
 ## Before and after
 
