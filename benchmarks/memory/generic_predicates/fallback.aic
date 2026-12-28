@@ -1,0 +1,56 @@
+// No ownership plan in this control is eligible for the measured split.
+module fallback;
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+extern "C" fn labs(value: Int) -> Int effects { };
+
+struct Packet { tx: Sender[Int], name: String }
+struct Marker { id: Int }
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+impl Drop[Marker] {
+    fn drop(self: Marker) -> () effects { io } capabilities { io } {
+        println_int(self.id);
+    }
+}
+
+fn has(s: String) -> Bool { s.len() == 3 }
+fn ready(packet: Packet) -> Bool { has(packet.name) }
+
+fn unknown[T](xs: Vec[T], test: Fn(T) -> Bool) -> Bool {
+    test(xs[0])
+}
+
+fn foreign[T](xs: Vec[T], test: Fn(T) -> Bool) -> Bool {
+    let three = unsafe { labs(-3) };
+    three == 3 && test(xs[0])
+}
+
+async fn later[T](xs: Vec[T], test: Fn(T) -> Bool) -> Bool {
+    test(xs[0])
+}
+
+fn observed[T](xs: Vec[T], test: Fn(T) -> Bool) -> Bool effects { io } capabilities { io } {
+    let marker = Marker { id: 7 };
+    marker.id > 0 && test(xs[0])
+}
+
+async fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok((tx, _rx)) = concurrent.try_channel::[Int]() else { return 1; };
+    let owners = [Packet { tx: tx, name: "abc" }];
+    let words = [f"a{42}"];
+    let width = 3;
+    let predicate = |text: String| -> Bool { text.len() == width };
+    if !unknown(words, predicate) || !unknown(owners, ready) { return 2; };
+    if !foreign(words, has) || !foreign(owners, ready) { return 3; };
+    let text_ok = await later(words, has);
+    let owner_ok = await later(owners, ready);
+    if !text_ok || !owner_ok { return 4; };
+    if !observed(words, has) || !observed(owners, ready) { return 5; };
+    println_int(42);
+    0
+}

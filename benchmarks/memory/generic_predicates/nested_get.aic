@@ -1,0 +1,42 @@
+module nesting;
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+extern "C" fn labs(value: Int) -> Int effects { };
+struct Packet { tx: Sender[Int], name: String }
+
+fn get[T](values: Vec[T]) -> Int {
+    let observed = unsafe { labs(-3) };
+    values.len() + observed - 3
+}
+fn before[T](values: Vec[T], pred: Fn(T) -> Bool) -> Bool {
+    let n = get(values);
+    n == 1 && pred(values[0])
+}
+fn after[T](values: Vec[T], pred: Fn(T) -> Bool) -> Bool {
+    pred(values[0]) && get(values) == 1
+}
+fn plain(s: String) -> Bool { s.len() == 3 }
+fn ready(p: Packet) -> Bool { p.name.len() == 3 }
+
+fn saved[T](values: Vec[T], retain: Fn(T) -> T) -> T {
+    retain(values[0])
+}
+fn keep(s: String) -> String { s }
+fn unrelated(words: Vec[String]) -> String { saved(words, keep) }
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let Ok((tx, rx)) = concurrent.try_channel::[Int]() else { return 1; };
+    let words = [f"a{42}"];
+    let packets = [Packet { tx: tx, name: "abc" }];
+    if !before(words, plain) || !after(words, plain) { return 2; };
+    if !before(packets, ready) || !after(packets, ready) { return 3; };
+    if unrelated(words) != "a42" { return 4; };
+    if packets[0].name != "abc" { return 5; };
+    let closed = match concurrent.try_recv(rx) { Err(Closed) => true, _ => false };
+    if closed { return 6; };
+    println_int(42);
+    0
+}
