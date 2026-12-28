@@ -216,6 +216,11 @@ intrinsic fn aic_conc_send_value_intrinsic[T](channel: Int, value: T, timeout_ms
 /// The runtime part of all functions that take a value out of a channel. With the time 0 it does not
 /// wait: an empty channel is `Empty` then. `marker` gives the type of the value.
 intrinsic fn aic_conc_recv_value_intrinsic[T](channel: Int, timeout_ms: Int, marker: Option[T]) -> Result[T, ChannelError] effects { concurrency };
+/// Waits for a value or close on either channel, without taking a value.
+/// A zero status means to check both channels again, also at the deadline.
+intrinsic fn aic_conc_wait_pair_intrinsic(first: Int, second: Int, deadline: Int) -> Int effects { concurrency };
+/// Waits on all the receivers, with the same result as `aic_conc_wait_pair_intrinsic`.
+intrinsic fn aic_conc_wait_any_intrinsic[T](receivers: Vec[Receiver[T]], deadline: Int) -> Int effects { concurrency };
 /// The runtime part of `close_sender` and `close_receiver`.
 intrinsic fn aic_conc_close_channel_intrinsic(channel: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// The runtime part of `select2` and `select_any`.
@@ -1440,7 +1445,7 @@ fn cancel_value_task[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects
 
 /// Takes the next value from one of two receivers, which can have different types. It waits at most
 /// `timeout_ms` milliseconds, and with 0 it only looks. When both have a value, the first one wins
-/// at the start; while it waits, it changes the order each time.
+/// at the start. A value or a close on either channel wakes it, and it changes the order.
 ///
 /// `Closed` when both channels are closed and empty, and for a negative time.
 ///
@@ -1463,34 +1468,30 @@ fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectR
     // other one.
     let mut starts_with_second = false;
     loop {
-        let mut is_first_open = false;
-        let mut is_second_open = false;
+        let mut open = false;
         for step in 0..2 {
             if (step == 0) != starts_with_second {
                 match try_recv(rx1) {
                     Ok(value) => return First(value),
                     Err(Closed) => (),
-                    Err(_) => { is_first_open = true; },
+                    Err(_) => { open = true; },
                 };
             } else {
                 match try_recv(rx2) {
                     Ok(value) => return Second(value),
                     Err(Closed) => (),
-                    Err(_) => { is_second_open = true; },
+                    Err(_) => { open = true; },
                 };
             };
         };
-        if !is_first_open && !is_second_open {
+        if !open {
             return select_closed();
         };
         if aic_conc_clock_ms_intrinsic() >= deadline {
             return select_timeout();
         };
-        // Wait a short time for the receiver that is next.
-        if is_first_open && (!starts_with_second || !is_second_open) {
-            match recv_timeout(rx1, 1) { Ok(value) => return First(value), Err(_) => () };
-        } else {
-            match recv_timeout(rx2, 1) { Ok(value) => return Second(value), Err(_) => () };
+        if aic_conc_wait_pair_intrinsic(rx1.handle, rx2.handle, deadline) != 0 {
+            return select_timeout();
         };
         starts_with_second = !starts_with_second;
     }
@@ -1498,7 +1499,8 @@ fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectR
 
 /// Takes the next value from any of the receivers, and gives it with the index of its receiver. It
 /// waits at most `timeout_ms` milliseconds, also when some of the channels are closed. With 0 it
-/// only looks.
+/// only looks. The first ready index wins at the start. A value or a close on any receiver
+/// wakes it, and the next round starts after the first open receiver of the last one.
 ///
 /// `Timeout` when no value came in time, and for a negative time. `Closed` when all channels are
 /// closed and empty, or there is no receiver.
@@ -1536,10 +1538,8 @@ fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T
         if aic_conc_clock_ms_intrinsic() >= deadline {
             return Err(channel_timeout());
         };
-        let Some(rx) = aic_vec_get_intrinsic(receivers, waiting) else { return Err(channel_closed()) };
-        match recv_timeout(rx, 1) {
-            Ok(value) => return Ok((waiting, value)),
-            Err(_) => (),
+        if aic_conc_wait_any_intrinsic(receivers, deadline) != 0 {
+            return Err(channel_timeout());
         };
         turn = (waiting + 1) % count;
     }

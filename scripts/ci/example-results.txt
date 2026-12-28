@@ -490,6 +490,7 @@ examples/io/raii_file_cleanup.aic prints 42
 examples/io/run_program.aic prints name: converting photo.png; echo INJECTED (status 0)
 examples/io/scoped_directory.aic fmt
 examples/io/scoped_directory.aic prints 42
+examples/io/select_many_receivers.aic prints 1024
 examples/io/select_multi_channel.aic prints 42
 examples/io/shared_connection.aic prints 3
 examples/io/shared_listener.aic prints 1

@@ -412,6 +412,23 @@ timeout true
 }
 
 #[test]
+fn select_any_duplicates_cancel_and_drain_exactly_one_value() {
+    let expected = "closed
+timeout
+0 first
+1 second
+timeout
+true
+late
+cancelled
+timeout
+1 last
+closed
+";
+    assert_eq!(output_without_leaks("channel_select_any.aic"), expected);
+}
+
+#[test]
 fn select2_ends_at_its_time_limit_in_a_sandbox_without_a_clock() {
     let dir = tempfile::tempdir().expect("tempdir");
     let binary = dir.path().join("select");

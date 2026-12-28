@@ -119,6 +119,7 @@ elapsed nor CPU time decides the result.
   - `examples/io/worker_pool.aic`
   - `examples/io/structured_concurrency.aic`
   - `examples/io/generic_channel_types.aic`
+  - `examples/io/select_many_receivers.aic`
   - `examples/io/many_senders_and_receivers.aic`
 - Artifacts:
   - `target/e8/concurrency-stress-report.json`

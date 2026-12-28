@@ -4306,6 +4306,7 @@ typedef struct {
     _Atomic int64_t senders;
     _Atomic int64_t receivers;
     AicConcSignal not_empty;
+    struct AicConcWatch* selectors; /* read with not_empty.waiting under mutex */
     AicConcSignal not_full;
 } AicConcChannelSlot;
 
@@ -5791,6 +5792,193 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
     return 0;
 }
 
+/*
+ * A select waits on one condition for all its receivers. Each link pins its
+ * channel slot. Its list belongs to the channel mutex, including when the
+ * same receiver occurs twice. The selector never takes a channel mutex while
+ * holding its own mutex. A sender can therefore safely take them in that order.
+ */
+typedef struct AicConcSelect AicConcSelect;
+typedef struct AicConcWatch {
+    AicConcChannelSlot* channel;
+    AicConcSelect* select;
+    struct AicConcWatch* next;
+    struct AicConcWatch** previous;
+} AicConcWatch;
+
+struct AicConcSelect {
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    int notified;
+    AicConcWatch* links;
+    int64_t linked;
+    AicConcWatch local[8];
+};
+
+/* The caller has the channel mutex. Wake every interested select, since
+ * another receiver can take this value or a select can choose another one.
+ * Only the usual receive operation ever takes a message. */
+static void aic_rt_conc_notify_selectors(AicConcChannelSlot* channel) {
+    for (AicConcWatch* link = channel->selectors; link != NULL; link = link->next) {
+        AicConcSelect* wait = link->select;
+        pthread_mutex_lock(&wait->mutex);
+        if (!wait->notified) {
+            wait->notified = 1;
+            pthread_cond_signal(&wait->cond);
+        }
+        pthread_mutex_unlock(&wait->mutex);
+    }
+}
+
+static int aic_rt_conc_select_cond(pthread_cond_t* cond) {
+#if defined(__APPLE__) || defined(_WIN32)
+    return pthread_cond_init(cond, NULL); /* relative waits below */
+#else
+    pthread_condattr_t attr;
+    int error = pthread_condattr_init(&attr);
+    if (error != 0) {
+        return error;
+    }
+    error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (error == 0) {
+        error = pthread_cond_init(cond, &attr);
+    }
+    pthread_condattr_destroy(&attr);
+    return error;
+#endif
+}
+
+/* A very large timeout must also fit the platform's clock. Each wake uses
+ * the same monotonic deadline, including a spurious wake or a partial close. */
+static int aic_rt_conc_select_sleep(AicConcSelect* wait, int64_t now, int64_t deadline) {
+    int64_t ms = deadline - now;
+    if (ms > INT32_MAX) {
+        ms = INT32_MAX;
+    }
+#ifdef _WIN32
+    if (SleepConditionVariableSRW(&wait->cond, &wait->mutex, (DWORD)ms, 0)) {
+        return 0;
+    }
+    return GetLastError() == ERROR_TIMEOUT ? ETIMEDOUT : EINVAL;
+#else
+#ifndef __APPLE__
+    ms += now;
+#endif
+    struct timespec limit = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+#ifdef __APPLE__
+    return pthread_cond_timedwait_relative_np(&wait->cond, &wait->mutex, &limit);
+#else
+    return pthread_cond_timedwait(&wait->cond, &wait->mutex, &limit);
+#endif
+#endif
+}
+
+/* Called with the select mutex, also on POSIX thread cancellation. Removing
+ * a link excludes all concurrent notifiers of that link before we go on. */
+static void aic_rt_conc_select_end(void* raw) {
+    AicConcSelect* wait = (AicConcSelect*)raw;
+    pthread_mutex_unlock(&wait->mutex);
+    while (wait->linked > 0) {
+        AicConcWatch* link = &wait->links[--wait->linked];
+        AicConcChannelSlot* slot = link->channel;
+        pthread_mutex_lock(&slot->mutex);
+        *link->previous = link->next;
+        if (link->next != NULL) {
+            link->next->previous = link->previous;
+        }
+        aic_rt_conc_channel_leave(slot);
+    }
+    pthread_cond_destroy(&wait->cond);
+    pthread_mutex_destroy(&wait->mutex);
+    if (wait->links != wait->local) {
+        free(wait->links);
+    }
+}
+
+/* Borrow the ids of the receivers. Return 0 to look again, including at the
+ * deadline. std.concurrent owns the probe order and the result of the call. */
+int64_t aic_rt_conc_wait_any(const int64_t* ids, int64_t count, int64_t deadline) {
+    if (ids == NULL || count <= 0 || (uint64_t)count > SIZE_MAX / sizeof(AicConcWatch)) {
+        return 4;
+    }
+    AicConcSelect wait = {0};
+    int error = pthread_mutex_init(&wait.mutex, NULL);
+    if (error != 0) {
+        return aic_rt_conc_map_errno(error);
+    }
+    error = aic_rt_conc_select_cond(&wait.cond);
+    if (error != 0) {
+        pthread_mutex_destroy(&wait.mutex);
+        return aic_rt_conc_map_errno(error);
+    }
+    wait.links = (size_t)count <= sizeof(wait.local) / sizeof(wait.local[0])
+        ? wait.local
+        : (AicConcWatch*)malloc((size_t)count * sizeof(AicConcWatch));
+    int ready = 0;
+    for (int64_t i = 0; i < count; ++i) {
+        int64_t status = 0;
+        /* A borrowed vector can contain a second name for an owner. */
+        int64_t id = ids[i] & ~AIC_RT_HANDLE_ALIAS;
+        AicConcChannelSlot* slot = aic_rt_conc_channel_enter(id, &status);
+        if (slot == NULL) {
+            continue;
+        }
+        /* Recheck under the same lock as send and close, before publishing the
+         * link. A message between the probe and registration is already here. */
+        if (aic_rt_conc_messages_len(&slot->messages) > 0) {
+            ready = 1;
+            aic_rt_conc_channel_leave(slot);
+            break;
+        }
+        if (aic_rt_conc_channel_is_closed(slot)) {
+            aic_rt_conc_channel_leave(slot);
+            continue;
+        }
+        AicConcWatch* link = &wait.links[wait.linked++];
+        *link = (AicConcWatch){slot, &wait, slot->selectors, &slot->selectors};
+        if (link->next != NULL) {
+            link->next->previous = &link->next;
+        }
+        slot->selectors = link;
+        pthread_mutex_unlock(&slot->mutex); /* stay entered until select_end */
+    }
+
+    int64_t status = 0;
+    pthread_mutex_lock(&wait.mutex);
+#ifndef _WIN32
+    pthread_cleanup_push(aic_rt_conc_select_end, &wait);
+#ifdef __APPLE__
+    pthread_testcancel();
+#endif
+#endif
+    while (!ready && wait.linked > 0 && !wait.notified) {
+        int64_t now = aic_rt_clock_monotonic_ms();
+        if (now >= deadline) {
+            break;
+        }
+        int error = aic_rt_conc_select_sleep(&wait, now, deadline);
+#ifdef __APPLE__
+        /* The relative wait itself is not a POSIX cancellation point. */
+        pthread_testcancel();
+#endif
+        if (error != 0 && error != ETIMEDOUT && error != EINTR) {
+            status = aic_rt_conc_map_errno(error);
+            break;
+        }
+    }
+#ifdef _WIN32
+    aic_rt_conc_select_end(&wait);
+#else
+    pthread_cleanup_pop(1);
+#endif
+    return status;
+}
+
+int64_t aic_rt_conc_wait_pair(int64_t first, int64_t second, int64_t deadline) {
+    const int64_t ids[] = {first, second};
+    return aic_rt_conc_wait_any(ids, 2, deadline);
+}
+
 /* Puts a message into the channel, whose slot is locked and has room. `place` has the
  * value, or the pointer to its box. Returns 0, or 4 for a value of another type. */
 static int64_t aic_rt_conc_channel_put(
@@ -5821,6 +6009,7 @@ static int64_t aic_rt_conc_channel_put(
     }
     atomic_store_explicit(&messages->len, len + 1, memory_order_relaxed);
     aic_rt_conc_wake_one(&slot->not_empty);
+    aic_rt_conc_notify_selectors(slot);
     return 0;
 }
 
@@ -5930,6 +6119,7 @@ int64_t aic_rt_conc_clock_ms(void) {
 static void aic_rt_conc_channel_set_closed(AicConcChannelSlot* slot) {
     slot->closed = 1;
     aic_rt_conc_wake_all(&slot->not_empty);
+    aic_rt_conc_notify_selectors(slot);
     aic_rt_conc_wake_all(&slot->not_full);
 }
 

@@ -108,3 +108,17 @@ fn regex_scans_release_every_match_and_the_engine() {
     }
     assert_prints("regex_scan", &[], &[(&[], "one scan\n")]);
 }
+
+/// #731. Exercise both the POSIX cancellation path and normal teardown.
+#[cfg(unix)]
+#[test]
+fn selections_unregister_after_send_close_timeout_and_cancellation() {
+    let runs: &[(&[&str], &str)] = &[(&[], "all registrations removed\n")];
+    assert_prints(
+        "select_channels",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        runs,
+    );
+    assert_prints("select_channels", &["-fsanitize=thread"], runs);
+    assert_prints("select_channels", &["-DAIC_RT_CHECK_LEAKS=1"], runs);
+}

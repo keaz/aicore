@@ -1,0 +1,74 @@
+// Results and cancellation of a selection over a list. A send in the other
+// thread can race with the first probe or arrive after registration.
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn shown(result: Result[(Int, String), ChannelError]) -> String {
+    match result {
+        Ok(index, text) => f"{index} {text}",
+        Err(Closed) => "closed",
+        Err(Timeout) => "timeout",
+        Err(_) => "unexpected",
+    }
+}
+
+fn main() -> Int effects { concurrency, env, io } capabilities { concurrency, env, io } {
+    let empty: Vec[Receiver[String]] = [];
+    println_str(shown(select_any(empty, 0)));
+    let Ok(a, left) = try_channel::[String]() else {
+        return 1;
+    };
+    let Ok(b, right) = try_channel::[String]() else {
+        return 1;
+    };
+    let inputs = [left, right, right];
+    let _ = send(b, "second");
+    let _ = send(a, "first");
+    println_str(shown(select_any(inputs, -1)));
+    println_str(shown(select_any(inputs, 0)));
+    println_str(shown(select_any(inputs, 0)));
+    println_str(shown(select_any(inputs, 0)));
+
+    // The running task keeps waiting after cancellation and consumes one
+    // value, even though two entries refer to the same receiver.
+    let Ok(out, results) = try_channel::[String]() else {
+        return 1;
+    };
+    let Ok(started, ready) = try_channel::[Bool]() else {
+        return 1;
+    };
+    let Ok(task) = try_spawn(|| -> Int {
+        let _ = send(started, true);
+        let picked = match select_any(inputs, 9223372036854775807) {
+            Ok(i, text) => if i == 1 || i == 2 {
+                text
+            } else {
+                "wrong index"
+            },
+            Err(_) => "no value",
+        };
+        let _ = send(out, picked);
+        0
+    }) else {
+        return 1;
+    };
+    if !recv_timeout(ready, 10000).unwrap_or(false) {
+        return 2;
+    };
+    println_bool(cancel_value_task(task).unwrap_or(false));
+    let _ = close_sender(a);
+    let _ = send(b, "late");
+    println_str(recv_timeout(results, 10000).unwrap_or("missing"));
+    println_str(match concurrent.join(task) {
+        Err(Cancelled) => "cancelled",
+        _ => "another result",
+    });
+    println_str(shown(select_any(inputs, 5)));
+
+    let _ = send(b, "last");
+    let _ = close_sender(b);
+    println_str(shown(select_any(inputs, 0)));
+    println_str(shown(select_any(inputs, 10000)));
+    0
+}

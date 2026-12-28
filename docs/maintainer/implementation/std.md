@@ -132,6 +132,7 @@ fn demo() -> Int {
 - Modules that left `std`: `REMOVED_MODULES` has the package or a sentence for each. `resolve_import` in `src/package_loader.rs` takes the text and the help of `E2100` from it when no file has the module, so a project can still have a module with the old name. This table is the only place of the compiler that names a package.
 - Functions and types that left a module that is still in `std`: `REMOVED_ITEMS` in `src/std_policy.rs` has a sentence for each. `src/typecheck/removed_items.rs` adds it as the help of `E1208`, `E1218`, `E1224` and `E1228`, for `name` with an import of the module and for `module.name`. `tests/installed_std_tests.rs` checks every row. Fields that left a type have rows in `REMOVED_FIELDS`, for `E1225` and `E1228`.
 - The channel intrinsics (`aic_conc_channel_int_intrinsic`, `aic_conc_send_value_intrinsic`, `aic_conc_recv_value_intrinsic`, `aic_conc_close_channel_intrinsic`) take the id of a channel as an `Int`, so they do not own the channel. `Sender` and `Receiver` of `std.concurrent` do. The message itself goes into the channel, see [Values Between Threads](runtime.md#values-between-threads-trait-t8).
+- Selection uses two private waits. `aic_conc_wait_pair_intrinsic` takes two channel ids. `aic_conc_wait_any_intrinsic` borrows a vector of receivers. Both keep the deadline of the caller and leave the payload in the channel for the next probe. See [Channel selection](runtime.md#values-between-threads-trait-t8).
 - Compatibility baseline:
   - `docs/std-api-baseline.json`
 - Policy lint command:

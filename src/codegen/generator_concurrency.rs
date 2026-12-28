@@ -48,6 +48,7 @@ impl<'a> Generator<'a> {
             "aic_conc_channel_int_intrinsic" => "channel_int",
             "aic_conc_send_value_intrinsic" => "send_value",
             "aic_conc_recv_value_intrinsic" => "recv_value",
+            "aic_conc_wait_pair_intrinsic" | "aic_conc_wait_any_intrinsic" => "channel_wait",
             "aic_conc_close_channel_intrinsic" => "close_channel",
             "mutex_int" | "aic_conc_mutex_int_intrinsic" => "mutex_int",
             "lock_int" | "aic_conc_mutex_lock_intrinsic" => "lock_int",
@@ -158,6 +159,7 @@ impl<'a> Generator<'a> {
             }
             "send_value" => Some(self.gen_channel_send_call(name, args, span, fctx)),
             "recv_value" => Some(self.gen_channel_recv_call(name, args, span, fctx)),
+            "channel_wait" => Some(self.gen_channel_wait_call(name, args, span, fctx)),
             "close_channel"
                 if self.sig_matches_shape(name, &["Int"], "Result[Bool, ConcurrencyError]") =>
             {
@@ -1697,6 +1699,61 @@ impl<'a> Generator<'a> {
         let (value, err) = self.emit_value_from_runtime(ty, &call, fctx);
         let result_ty = self.parse_type_repr(&format!("Result[{ty_name}, ChannelError]"), span)?;
         self.wrap_channel_result(&result_ty, value, &err, span, fctx)
+    }
+
+    /// Wait on two channel ids, or borrow the ids already stored in a receiver vector.
+    /// Neither form takes a payload. The normal receive handles the selected type.
+    fn gen_channel_wait_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let call = match (name, args) {
+            ("aic_conc_wait_pair_intrinsic", [first, second, deadline]) => {
+                let first = self.gen_channel_id(first, name, fctx)?;
+                let second = self.gen_channel_id(second, name, fctx)?;
+                let deadline = self.gen_channel_timeout(deadline, name, fctx)?;
+                self.declare_runtime("declare i64 @aic_rt_conc_wait_pair(i64, i64, i64)");
+                format!("@aic_rt_conc_wait_pair(i64 {first}, i64 {second}, i64 {deadline})")
+            }
+            ("aic_conc_wait_any_intrinsic", [receivers, deadline]) => {
+                let values = self.gen_expr(receivers, fctx)?;
+                let (elem, repr) = self.vec_element_info(&values.ty, name, receivers.span)?;
+                // A counted handle has exactly one Int field and no drop flag.
+                if base_type_name(&repr).rsplit('.').next() != Some("Receiver")
+                    || generator_shared_objects::counted_handle(&elem).is_none()
+                {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E5011",
+                        format!("{name} expects Vec[Receiver[T]]"),
+                        self.file,
+                        receivers.span,
+                    ));
+                    return None;
+                }
+                let (ptr, len, _) = self.vec_ptr_len_cap_i8(&values, receivers.span, fctx)?;
+                let deadline = self.gen_channel_timeout(deadline, name, fctx)?;
+                self.declare_runtime("declare i64 @aic_rt_conc_wait_any(i8*, i64, i64)");
+                format!("@aic_rt_conc_wait_any(i8* {ptr}, i64 {len}, i64 {deadline})")
+            }
+            _ => {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5010",
+                    format!("{name} expects receivers and a deadline"),
+                    self.file,
+                    span,
+                ));
+                return None;
+            }
+        };
+        let status = self.new_temp();
+        fctx.lines.push(format!("  {status} = call i64 {call}"));
+        Some(Value {
+            ty: LType::Int,
+            repr: Some(status),
+        })
     }
 
     pub(super) fn gen_concurrency_close_channel_call(

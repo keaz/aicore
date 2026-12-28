@@ -224,8 +224,15 @@ A block that the value holds more than once gets one copy (`aic_rt_walk_find_cop
 - A value above 64 bytes (`AIC_RT_CONC_VALUE_BYTES`) has a block of its own, and its place has the pointer. So nobody copies a large value while the channel is locked.
 - `aic_rt_conc_send_value` owns the value, whatever the result is. It hands the value over before it locks the channel, because `AIC_RT_SEND` can copy blocks. A value that did not get in ends after the unlock, because its `drop` method can use the channel.
 - `aic_rt_conc_recv_value` copies the value out under the lock. The rest of its work comes after the unlock.
-- With the time 0 both do not wait, and return the statuses of `Full` and `Empty`. They read `len` and `closed` without the lock first, because a loop that polls would have the lock nearly all the time, and the other side would sleep for it. So these two fields are atomic, and only a thread with the lock changes them. So `std` needs only two intrinsics, and `select2` and `select_any` are written in `std`.
+- With the time 0 both do not wait, and return the statuses of `Full` and `Empty`. They read `len` and `closed` without the lock first, because a loop that polls would have the lock nearly all the time, and the other side would sleep for it. So these two fields are atomic, and only a thread with the lock changes them.
 - When a channel ends, `aic_rt_conc_messages_left_drop` takes each message out of the ring before it runs `drop`. After a panic there, the way out ends the other ones.
+
+**Channel selection (#731).** `select2` and `select_any` choose the probe order in `std.concurrent` and receive through the ordinary typed path. Once the probes find nothing, `aic_rt_conc_wait_pair` passes two ids on the stack and `aic_rt_conc_wait_any` borrows the contiguous handles of the receiver vector. The code generator checks the single-field layout.
+
+- Each open channel has a list of interested selectors under its mutex. Registration checks the queue again under this lock, including queued values on closed channels. A send before registration is visible in the queue. A later send or close sets the selector's notification flag under its own mutex, even if the thread has yet to sleep.
+- Each registration holds an entry in the channel slot until unlinking. Duplicates are separate links. A selector never holds its mutex while taking a channel lock. It unlinks all registrations before destroying its condition. Multiple readers can wake for one message, so each probes again and only a successful receive moves the payload.
+- The deadline stays on the monotonic clock. Linux uses a condition with this clock. macOS and Windows take a relative time from it. AICore cancellation is cooperative. The POSIX wait also cleans up registrations if its host thread is cancelled.
+- `tests/runtime/select_channels.c` arranges sends on both sides of registration and checks the lists on exit. `tests/runtime/channel_select_any.aic` checks the public results and cancellation. Replay the worker example with `AIC_CONC_STRESS_REPLAY='2717908993:0:select_many_receivers' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget`.
 
 **Guards.** See [Channels and Locks](#channels-and-locks-mem-t16).
 

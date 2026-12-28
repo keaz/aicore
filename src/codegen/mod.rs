@@ -284,6 +284,22 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_wait_pair_intrinsic",
+        runtime_symbol: "aic_rt_conc_wait_pair",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Int", "Int"],
+            ret: "Int",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_wait_any_intrinsic",
+        runtime_symbol: "aic_rt_conc_wait_any",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Vec[Receiver[T]]", "Int"],
+            ret: "Int",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_conc_clock_ms_intrinsic",
         runtime_symbol: "aic_rt_conc_clock_ms",
         signatures: &[IntrinsicSignatureShape {

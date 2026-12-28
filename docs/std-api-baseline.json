@@ -1450,6 +1450,16 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_wait_any_intrinsic[T](receivers: Vec[Receiver[T]], deadline: Int) -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_wait_pair_intrinsic(first: Int, second: Int, deadline: Int) -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency }",
       "modes": {
         "a": "borrows"

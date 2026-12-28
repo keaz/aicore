@@ -494,10 +494,12 @@ These parts are not in `std` any more. A program that uses one gets an error wit
     - `Timeout`: timeout.
     - `Closed`: both channels are closed and empty, or the time was negative.
   - `select2` alternates the order in which it looks at the two channels, to reduce starvation. When both have a value at the start, the first one wins.
-  - While `select2` and `select_any` wait, they wait at one channel after the other, for a millisecond each. So a value comes at once or up to a millisecond later for each other channel. Cancelling the task does not end the wait.
+  - Both functions try the receivers before waiting. With a zero timeout they only do this first check. Otherwise a send or close on any open channel wakes the waiting thread. It checks the receivers again because another reader may have taken the value. Every round uses the original monotonic deadline.
+  - Cancelling a running task does not interrupt the wait. It can still take a value before it ends. No extra thread is started for selection.
   - `select_any(receivers, timeout_ms)` supports fan-in for `N` same-typed receivers and returns `(receiver_index, value)` (`effects { concurrency, env }`).
   - `select_any_u32(receivers, timeout_ms)` is the phase-1 fixed-width wrapper that returns `ConcurrencyIndexU32` indices.
-  - `select_any` tries the receivers in turn, so a full channel does not hide the others. It waits for the whole time limit as long as one channel is open, and returns `Closed` when all are closed and empty.
+  - `select_any` starts at index zero and rotates its starting index after each wait. A duplicate receiver can win at either index, but only one value is taken. An empty list or all channels closed and drained gives `Closed`. A negative time gives `Timeout`.
+  - [Selecting among workers](../examples/io/select_many_receivers.aic) checks each worker's sequence using the returned index.
 - Fixed-width phase-1 wrappers:
   - `*_u32` capacity wrappers migrate non-negative queue/capacity arguments to `ConcurrencyCapacityU32`.
   - `select_any_u32` migrates the selection index to `ConcurrencyIndexU32`.

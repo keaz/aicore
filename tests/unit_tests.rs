@@ -7401,6 +7401,8 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_conc_channel_int_intrinsic", 1usize),
         ("aic_conc_send_value_intrinsic", 3usize),
         ("aic_conc_recv_value_intrinsic", 3usize),
+        ("aic_conc_wait_pair_intrinsic", 3usize),
+        ("aic_conc_wait_any_intrinsic", 2usize),
         ("aic_conc_close_channel_intrinsic", 1usize),
         ("aic_conc_arc_new_intrinsic", 1usize),
         ("aic_conc_arc_clone_intrinsic", 1usize),

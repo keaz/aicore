@@ -85,6 +85,7 @@ const BORROWING: &[&str] = &[
     "aic_conc_scope_cancel_intrinsic",
     "aic_conc_scope_close_intrinsic",
     "aic_conc_scope_join_all_intrinsic",
+    "aic_conc_wait_any_intrinsic",
     "aic_crypto_base64_decode_intrinsic",
     "aic_crypto_base64_encode_intrinsic",
     "aic_crypto_hex_decode_intrinsic",
