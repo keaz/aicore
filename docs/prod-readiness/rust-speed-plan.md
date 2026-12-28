@@ -24,7 +24,7 @@ After the first plan, five programs were faster than Rust, and seven more needed
 1. **Two of the nine had a cause that was easy to remove.** `sort` (4.8 times) was a merge sort with a branch that the processor often guesses wrong. `files` (3.7 times) took a lock for each character that it reads. Now `sort` needs about 1.9 times the cycles of Rust, and `files` 1.8 times.
 2. **A condition with `n += 1` cost too much.** The check for overflow keeps LLVM from code without a branch. The compiler and `std` write it without one now, which helps `closures` and `sieve`.
 3. **Two are a decision of the language:** `collatz` and `updates` pay only for the check for overflow. Rust with the same check needs nearly the same cycles. The lists between the steps of `closures` are a decision too.
-4. **`bodies` has no fault.** Rust sees that the list has five items and unrolls the loop. When Rust cannot see it, both need the same.
+4. **`bodies` differs only with `opt-level=3`.** Rust then sees that the list has five items and unrolls the loops. When Rust cannot see it, both need the same. With `clang` 21 and 22, AICore had a fault of its own here, and [step H](#what-changed-for-programs) removed it.
 
 ## How It Was Measured
 
@@ -82,7 +82,7 @@ Also this table is from before the steps A, B and C. Each number is million cycl
 | `closures` | 69 | **A count with a branch** in `vec.count`: `if predicate(value) { total + 1 }`. The processor guesses many of them wrong. LLVM would add 0 or 1 instead, but the check for overflow is in the way. `count` that adds 0 or 1 brings the program to 53. **Lists between the steps** are the rest: the part with `filter_vec`, `map_vec` and `fold_vec` needs 36, and Rust without lists 14, or 29 with overflow checks. | 26; 45 with overflow checks |
 | `tasks` | 1,136 | **Tasks sleep and wake up.** 60 % of the time is in the system. Rust with a channel of the same design (one lock and two conditions, all receivers wait at the condition) needs 672 instead of 504. Each value also goes through a table of its own next to the channel, and that costs another 265 in the Rust copy. Waiting in a loop for a moment before a task sleeps made it slower: 1,718 to 1,851. | 504 |
 | `groups` | 221 | **The key is searched twice**, once by `map.get` and once by `map.insert`. A map has no function that changes a value in place. The Rust program uses `entry` and searches once. Written with a search for each part, it needs 202. The list also has two owners between `get` and `insert`. Without the questions about that, it needs 188. | 164 |
-| `bodies` | 141 | **Rust knows the length.** It sees that the list has five items and unrolls the loops. When its `step` cannot see the length, Rust needs 142. No check matters: without index checks AICore needs the same. | 96 |
+| `bodies` | 141 | **Rust knows the length.** It sees that the list has five items and unrolls the loops. When its `step` cannot see the length, Rust needs 142. No check matters with `clang` 23: without index checks AICore needs the same. With `clang` 21 the program needed 284, see [step H](#what-changed-for-programs). | 96 |
 | `collatz` | 1,903 | **The check for overflow**, and nothing else: without it 1,336. Rust with overflow checks needs 1,911. Two cheaper forms of the check brought nothing. | 1,337 |
 | `sieve` | 56 | Three parts. **`count += 1` in a condition**, as in `closures`: 49 without the branch. **One owner:** the loop that writes asks its mark at each write, 13 instructions instead of 7: 47 without the question. **The check for overflow** in all three loops: 45 without it. Rust with overflow checks needs the same as without, so none of this is a decision. | 42 |
 | `updates` | 54 | **The check for overflow**, and nothing else: without it 40. | 40; 51 with overflow checks |
@@ -105,6 +105,7 @@ The gain is the change of the average over all 21 programs, in cycles on macOS. 
 | F | Values go through a channel without a second table ([#655]) | done, in the form "direct" | M, in the compiler, `std` and the runtime | −0.3 %, measured | `tasks` 5 to 6 % fewer cycles |
 | G | A loop over `string.split` makes one part at a time ([#704]) | done | M, one pass of the analysis, the code generator and 1 function of the runtime | not measured for all 21; `files` −9 %, `words` −10 %, `strings` −6 % of the processor time | `files` 1.56 to 1.43, `words` 1.10 to 1.00, both in processor time |
 | H | `sort` needs room for half of a long list ([#707]) | done | M, about 90 lines in `std/vec.aic` | none for the time: it saves memory | `sort` 1.67 to 1.63 in processor time, no clear difference; its peak memory goes from 25.9 to 14.4 MiB, and Rust needs 19.4 |
+| I | `list[i].x += e` looks for the item once, and small functions of the runtime go into the program with `clang` 23 on macOS too ([#705]) | done | M, in the code generator and in the options of `clang` | 6 % fewer instructions for 17 programs with `clang` 23 | `bodies` 1.9 to 0.9 with `clang` 21, against `opt-level=2` |
 
 A, B and C together: 1.28 to about 1.16. With D: about 1.15. With E: about 1.14.
 
@@ -142,6 +143,7 @@ Step D came later. These are 60 rounds in turn on a Mac with little other work (
 - **E. Maps.** `map.update(m, key, first, change)` is new. `get` and `insert` do the same as before. The program `groups` uses `update` now, because the Rust program beside it uses `entry`. [The rules](../reference/maps-and-sets.md#change-a-value-in-its-place) say what happens when `change` panics, and in a map that threads share.
 - **G. Loops over parts.** `for line in string.split(whole, "\n")` makes one line in each turn, because no other code can see the list ([rules](../reference/memory.md#value-semantics-of-collections)). The parts are the same as those of the list, and each is still a text of its own.
 - **H. Sort in less memory.** A list of more than 512 elements needs room for half of them, and not for two more lists. A list that nothing else uses is sorted in its own memory, and a list in order comes back as it is ([rules](../reference/memory.md#value-semantics-of-collections)). The result and the order of equal elements are the same.
+- **I. Changes of an item.** `list[i].x += e` still computes `e` first and then looks for the item, so a panic comes at the same place. LLVM writes two numbers next to each other with one instruction now. Before, `clang` 21 wrote one of them alone and then read both, and the processor waited each time. No operation with floats has another order.
 
 Step G in numbers, from a quiet Mac: 11 rounds in turn after one for the warmup. The time is user and system time of the processor. A factor is the median of the factors of the rounds.
 
@@ -178,6 +180,28 @@ Step H in numbers. The program before had the list and two more of the same size
 - **The time is about the same for a list that is not in order.** For `sort`, the quartiles are on both sides of 1, so this shows no clear difference. In a second program with numbers, the sort of a list that stays in use needed 2 % more time. Records out of use needed 9 % less. A list in order needs about half of the time.
 - **1,000,000 numbers ask for 4 MB** beside the list, and 16 MB before. With the old list still in use they ask for 12.4 MB.
 - **Short lists pay a little.** Each step is a call now. Lists of 2 to 50 numbers need up to 34 % more instructions when the program uses the old list again, which is 80 for a sort of 4 numbers and 260 for one of 8. Out of use, the old list is the second one, and lists of texts from 5 elements on need fewer instructions than before.
+
+Step I in numbers, for the 17 programs of `make program-speed` in turn, as an average of all of them. Every program prints the same as before, and needs the same memory.
+
+| `clang` | Rounds | Cycles, best, now / before | Instructions, now / before | `bodies`, million cycles, best | `bodies`, million instructions |
+|---|---|---|---|---|---|
+| 21 (Apple) | 9 | 0.95 | 0.98 | 284 to 139 | 701 to 602 |
+| 23 | 15 | 0.98 | 0.94 | 143 to 141 | 787 to 535 |
+
+The 15 rounds had more noise: single programs change by up to 8 % between two runs of the same code. So trust only the instructions of the second line. In 11 more rounds on a busy Mac, only `bodies` and `words` had clearly fewer cycles, by 9 and 11 %. The programs with the largest change of the instructions are `bodies` (−32 %), `groups` (−15 %), `strings` (−10 %) and `words` (−7 %).
+
+`bodies` with another number of bodies, given as an argument, so that neither compiler knows it (7 rounds, million cycles, best):
+
+| Bodies | `clang` 21, before and now | `clang` 23, before and now | Rust, `opt-level=2` | Rust, `opt-level=3` |
+|---|---|---|---|---|
+| 1 | 266 to 106 | 269 to 106 | 287 | 85 |
+| 2 | 569 to 555 | 572 to 558 | 682 | 607 |
+| 3 | 425 to 294 | 297 to 295 | 311 | 292 |
+| 5 | 283 to 148 | 141 to 142 | 152 | 141 |
+| 8 | 193 to 105 | 114 to 107 | 112 | 99 |
+| 50 | 447 to 124 | 133 to 137 | 128 | 121 |
+
+So with a length that nobody knows, AICore needs at most 1.25 times the cycles of the faster Rust. The numbers of the bodies agree with those of Rust in each bit after each turn.
 
 ### Risks and acceptance
 
@@ -262,7 +286,7 @@ Cycles for one message with 32 bytes, now measured in programs with AICore code 
 
 - **Leaving out proved checks does not change the first line.** A proved step has no overflow check ([#653]), but the slow steps of these two programs have no proof: nobody can prove that `3 * n + 1` stays in range in `collatz`, and the compiler does not know a limit for the numbers in the list of `updates`. So both stay at 1.4, as long as overflow stops the program. It helps loops with counters, such as `sieve`. That is less than the first plan said.
 - **`sort` stays at about 2.** Rust uses years of work with `unsafe` code, and finds parts that are sorted already.
-- **`bodies` stays at 1.5.** I know no change that is worth it for a list with a fixed length.
+- **`bodies` stays at 1.5 against `opt-level=3`.** Since step I, LLVM knows the length of a list from a literal inside of one function. In `bodies` the list goes to another function that is not small enough to become a part of its caller. I know no change that is worth it for a list with a fixed length.
 
 ## What Is Faster Than Rust
 
@@ -293,7 +317,7 @@ The first plan. The gain is what its trial had measured before the work. Cycles 
 Two decisions belong to these steps:
 
 - **A write to a file waits in a buffer** until `file_close`, `file_flush` or the end of the program ([rules](../io-filesystem.md#when-a-write-reaches-the-file)). Before, each write reached the system at once.
-- **`sqrt` stays a call.** As an instruction it makes `bodies` two times slower on arm64: LLVM then loads two fields with one instruction right after one of them was stored, and the processor waits.
+- **`sqrt` stayed a call** until step I. As an instruction it made `bodies` two times slower on arm64: LLVM then loaded two fields with one instruction right after one of them was stored, and the processor waited. With step H these two writes are one, so the instruction costs nothing.
 
 Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimizations.md#decisions). *Candidate 11* kept a few free blocks and made `trees` slower. The allocator of step 5 does not call the one of the system for small blocks at all. *Candidate 10* expected only a small gain, because the check is one load and one compare. But the slow path behind it stayed in the loop, so LLVM had to load everything again after each write.
 
@@ -335,3 +359,4 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 [#621]: https://github.com/keaz/aicore/issues/621
 [#622]: https://github.com/keaz/aicore/issues/622
 [#653]: https://github.com/keaz/aicore/issues/653
+[#705]: https://github.com/keaz/aicore/issues/705
