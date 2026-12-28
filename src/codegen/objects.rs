@@ -101,6 +101,10 @@ impl<'a> Source<'a> {
 /// `clang` then writes a file that can be joined with a program. It does this itself, so it
 /// needs no linker that can optimize.
 pub(super) const AS_BITCODE: &str = "-emit-llvm";
+/// For the C runtime that is joined with a program, and for the step that joins them.
+/// `clang` 23 tunes C code on macOS for a newer processor than a program in LLVM IR, and
+/// then it puts no function of one into the other.
+pub(super) const NO_TUNING: [&str; 4] = ["-Xclang", "-tune-cpu", "-Xclang", ""];
 /// The start of an entry of the cache that has the keys of the parts, one in each line.
 const LIST_OF_PARTS: &[u8] = b"aicore parts\n";
 /// Older versions of `clang` ignore the option for a program in LLVM IR.
@@ -319,12 +323,13 @@ impl<'a> Objects<'a> {
             self.compile(source, &["-flto=full".as_ref()], &program, &optimized)?;
             program = optimized;
         }
-        let join = [
+        let mut join = NO_TUNING.map(OsStr::new).to_vec();
+        join.extend([
             "-Xclang".as_ref(),
             "-mlink-builtin-bitcode".as_ref(),
             "-Xclang".as_ref(),
             runtime.as_os_str(),
-        ];
+        ]);
         let number = self.number_of_parts(source);
         if number == 1 {
             self.compile(source, &join, &program, object)?;
@@ -430,6 +435,8 @@ impl<'a> Objects<'a> {
         if let Some(runtime) = runtime {
             key.add(runtime?);
             key.add(self.number_of_parts(source).to_string());
+            // The step that joins them has these too, and `surroundings_of` does not see it.
+            key.add(NO_TUNING.join(" "));
         }
         Some(key.finish())
     }

@@ -40,7 +40,7 @@ pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, Fit, OverflowOperand};
 pub(crate) use self::generator_box::{BOX_OWN, PANIC_IF_EMPTY, PANIC_OF_EMPTY_PLACE};
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
-use self::objects::{name_of_part, Objects, Source, AS_BITCODE, FIRST_CLANG_THAT_JOINS};
+use self::objects::{name_of_part, Objects, Source, AS_BITCODE, FIRST_CLANG_THAT_JOINS, NO_TUNING};
 use self::panic_place::{modules_of_contracts, Callers, PanicPlace, SourceFiles};
 use self::type_names::TypeText;
 
@@ -2983,7 +2983,10 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         let mut flags = general_flags.clone();
         flags.extend(tls_flags.cflags.iter().cloned());
         flags.push(tls_flags.define_flag.clone());
-        flags.extend(is_joined.then(|| AS_BITCODE.to_string()));
+        if is_joined {
+            flags.push(AS_BITCODE.to_string());
+            flags.extend(NO_TUNING.map(str::to_string));
+        }
         let runtime = Source::new(
             "runtime.c",
             flags,

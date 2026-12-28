@@ -485,3 +485,25 @@ fn main() -> Int { 0 }
     assert_eq!(output.status.code(), Some(1), "{output:#?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("error[E5037]"));
 }
+
+/// `clang` puts a function only into a caller with the same settings for the processor. The
+/// two texts that it joins must have the same ones, or no function of the runtime moves.
+#[test]
+fn a_release_build_puts_small_functions_of_the_runtime_into_their_callers() {
+    let main = r#"
+import std.env;
+import std.io;
+import std.math;
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    print_float(sqrt(env.arg_count().to_f64()));
+    0
+}
+"#;
+    let project = Project::new(&[("main.aic", main)]);
+    project.succeeds(&["build", "main.aic", "-O1", "-o", "called"]);
+    project.succeeds(&["build", "main.aic", "--release", "-o", "joined"]);
+    assert!(project.symbols("called").contains("aic_rt_math_sqrt"));
+    let symbols = project.symbols("joined");
+    assert!(!symbols.contains("aic_rt_math_sqrt"), "{symbols}");
+}

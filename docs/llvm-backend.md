@@ -329,6 +329,8 @@ With `--release`, `-O2` or `-O3`, LLVM sees the program and the C runtime togeth
 2. `clang` optimizes the program by itself. A program with 1 MB of LLVM IR or more goes to the next step at once, because this one takes a sixth of the time there.
 3. `clang` adds the functions of the runtime that the program needs (`-mlink-builtin-bitcode`), optimizes again, and writes one object. For a large program it writes [several](#large-programs-in-parts). The linker does nothing special, so this works with each linker.
 
+`clang` puts a function only into a caller with the same settings for the processor. On macOS, `clang` 23 tunes C code for a newer processor than a program in LLVM IR. So steps 1 and 3 have the option `-tune-cpu` with an empty value, and both texts have the same settings.
+
 A build after a change starts `clang` once more for this, which takes 0.1 to 0.3 s for a small program and nothing for a large one. A build without a change takes the object from [the build cache](cli-contract.md#the-build-cache).
 
 The runtime stays an object of its own in these cases:
