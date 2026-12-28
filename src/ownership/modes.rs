@@ -6,8 +6,6 @@
 //! rules of the language, not the calling convention of generated code, see
 //! `calls.rs`.
 
-use std::borrow::Cow;
-
 use serde::{Deserialize, Serialize};
 
 use super::data::DataAnalysis;
@@ -159,7 +157,19 @@ fn modes_with(
     known: Option<&CallModes>,
 ) -> BTreeMap<ir::SymbolId, Vec<ParameterMode>> {
     let analysis = Analysis::new(program, checked, "", None, None);
-    let data = DataAnalysis::new(&analysis, program, checked, None);
+    let mut data = DataAnalysis::new(&analysis, program, None);
+    if known.is_none() {
+        data.solve();
+    }
+    of_data(program, &analysis, &data, known.unwrap_or(&data.params))
+}
+
+pub(super) fn of_data(
+    program: &ir::Program,
+    analysis: &Analysis,
+    data: &DataAnalysis,
+    data_modes: &CallModes,
+) -> BTreeMap<ir::SymbolId, Vec<ParameterMode>> {
     let mut functions = Vec::new();
     for item in &program.items {
         match item {
@@ -185,10 +195,6 @@ fn modes_with(
             func.params.iter().map(kind_of).collect()
         })
         .collect();
-    let data_modes = match known {
-        Some(known) => Cow::Borrowed(known),
-        None => Cow::Owned(data.call_plan().0),
-    };
 
     let mut found = BTreeMap::new();
     for ((func, is_declaration), kinds) in functions.into_iter().zip(kinds) {

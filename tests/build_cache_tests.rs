@@ -890,3 +890,63 @@ fn builds_in_parts_at_the_same_time_share_the_cache() {
         }
     }
 }
+
+/// Reports may reuse the summary of a checked promise. Each actual plan
+/// and contract lowering belongs to a single lowering event.
+#[test]
+fn each_report_plan_has_a_single_parent_lowering() {
+    for promise in ["", "#[no_alloc]"] {
+        let project = Project::new();
+        let source = format!(
+            "{promise}\nfn price(n: Int) -> Int {{ n }}\nfn main() -> Int {{ price(42) }}\n"
+        );
+        project.write("main.aic", &source);
+        for profile in ["program", "library"] {
+            let path = project.path(profile);
+            let output = project
+                .command(&[
+                    "check",
+                    "main.aic",
+                    "--report-ownership=full",
+                    "--profile",
+                    profile,
+                    "--json",
+                ])
+                .env("AIC_COMPILER_WORK_PATH", &path)
+                .output()
+                .expect("run aic");
+            assert!(output.status.success(), "{output:?}");
+            let log = fs::read_to_string(path).expect("compiler work");
+            let events: Vec<serde_json::Value> = log
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("a work event"))
+                .collect();
+            let phase = |name: &str| {
+                events
+                    .iter()
+                    .filter(|e| e["phase"] == name)
+                    .collect::<Vec<_>>()
+            };
+            let lowerings = phase("lowering");
+            // A program promise already has program costs. A library report
+            // needs a second lowering with different exported roots.
+            let expected = if !promise.is_empty() && profile == "library" {
+                2
+            } else {
+                1
+            };
+            assert_eq!(lowerings.len(), expected, "{profile} {promise}: {log}");
+            for name in ["call_plan", "contracts"] {
+                let parts = phase(name);
+                assert_eq!(parts.len(), expected, "{profile} {promise}: {log}");
+                for parent in &lowerings {
+                    assert_eq!(
+                        parts.iter().filter(|p| p["parent"] == parent["id"]).count(),
+                        1,
+                        "{log}"
+                    );
+                }
+            }
+        }
+    }
+}
