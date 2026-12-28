@@ -1,0 +1,12 @@
+// Unknown code needs a reason in the report, even when main uses only the foreign call.
+extern "C" fn labs(value: Int) -> Int effects { };
+
+fn defer(f: Fn(Int) -> Int, x: Int) -> Int {
+    f(x)
+}
+
+fn main() -> Int {
+    unsafe {
+        labs(0)
+    }
+}

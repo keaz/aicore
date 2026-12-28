@@ -95,6 +95,13 @@ The operations that a program costs, their places and the answers "absent", "pos
 
 When a change of the generated code is on purpose, write the expected files again with `AIC_BLESS=1 cargo test --test cost_model_tests` and read the difference: a new `allocate`, `copy` or `retain` is a cost for each program. The numbers of the ADR come from `cargo test --test cost_model_tests -- --ignored --nocapture`.
 
+The [emission experiment](../../../benchmarks/comparison/cost-emission/README.md)
+compares typed facts at the final write with the LLVM reader for cost and
+panic reports. The compiler keeps the reader. Collecting the module during
+emission overlaps it with live generator buffers, and value-flow analysis
+still needs the text. Repeat the comparison after changing the form of
+generated calls, cleanup blocks or debug locations.
+
 ## Borrowed Parameters (MEM-T9)
 
 A direct call passes a borrowed argument without a count, and the callee does not release it. The rule that keeps this safe: caller and callee read the same modes, `ir::Program::ownership.calls`, and a function without an entry takes everything.

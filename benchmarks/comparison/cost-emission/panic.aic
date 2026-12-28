@@ -1,0 +1,9 @@
+// An unknown divisor can panic. The report must keep the failing promise.
+#[no_panic]
+fn divide(value: Int) -> Int {
+    48 / value
+}
+
+fn main() -> Int {
+    divide(2)
+}
