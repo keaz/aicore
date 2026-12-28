@@ -224,6 +224,7 @@
         "src/selfhost_mode.rs",
         "src/std_policy.rs",
         "src/telemetry.rs",
+        "src/telemetry/**/*.rs",
         "src/toolchain.rs",
         "src/work_dir.rs"
       ],
