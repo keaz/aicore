@@ -1,0 +1,154 @@
+import std.deque;
+import std.env;
+import std.io;
+import std.option;
+
+// Fill at one end, then alternate ends, or keep the length fixed for two view offset cycles.
+// Each run checks the item order, length and final sum.
+// Argument: `back4k`, `back8k`, `back16k`, `front4k`, `front8k`, `front16k`,
+// `fifo`, `stack`, `queue`, `back32steady`, `back4096steady`, `back65536steady`,
+// `front32steady`, `front4096steady`, `front65536steady`.
+
+fn fill(n: Int, from_front: Bool) -> Deque[Int] {
+    let mut q: Deque[Int] = deque.new_deque();
+    for i in 0..n {
+        q = if from_front {
+            deque.push_front(q, i)
+        } else {
+            deque.push_back(q, i)
+        };
+    };
+    q
+}
+
+fn drain(n: Int, from_front: Bool, mode: Int) -> Int {
+    let mut q = fill(n, from_front);
+    let mut low = 0;
+    let mut high = n;
+    let mut sum = 0;
+    for i in 0..n {
+        let fifo = mode == 1 || (mode == 0 && i % 2 == 0);
+        let (item, rest) = if fifo != from_front {
+            deque.pop_front(q)
+        } else {
+            deque.pop_back(q)
+        };
+        q = rest;
+        let expected = if fifo {
+            low
+        } else {
+            high - 1
+        };
+        if item != Some(expected) || deque.deque_len(q) != n - i - 1 {
+            return -1;
+        };
+        if fifo {
+            low += 1;
+        } else {
+            high -= 1;
+        };
+        sum += item.unwrap_or(-1);
+    };
+    let (end, rest) = deque.pop_front(q);
+    let (last, left) = deque.pop_back(rest);
+    if end != None || last != None || deque.deque_len(left) != 0 {
+        return -2;
+    };
+    sum
+}
+
+fn churn(n: Int, from_front: Bool, cycles: Int) -> Int {
+    let mut q = fill(n, from_front);
+    let mut sum = 0;
+    for i in 0..cycles {
+        let (item, rest) = if from_front {
+            deque.pop_back(q)
+        } else {
+            deque.pop_front(q)
+        };
+        if item != Some(i) {
+            return -3;
+        };
+        q = if from_front {
+            deque.push_front(rest, i + n)
+        } else {
+            deque.push_back(rest, i + n)
+        };
+        if deque.deque_len(q) != n {
+            return -4;
+        };
+        sum += item.unwrap_or(-1);
+    };
+    for j in 0..n {
+        let (item, rest) = if from_front {
+            deque.pop_back(q)
+        } else {
+            deque.pop_front(q)
+        };
+        if item != Some(cycles + j) {
+            return -5;
+        };
+        q = rest;
+        sum += item.unwrap_or(-1);
+    };
+    sum
+}
+
+fn fifo(n: Int) -> Int {
+    let mut q: Queue[Int] = deque.new_queue();
+    for i in 0..n {
+        q = deque.enqueue(q, i);
+    };
+    let mut sum = 0;
+    for j in 0..n {
+        let (item, rest) = deque.dequeue(q);
+        if item != Some(j) {
+            return -6;
+        };
+        q = rest;
+        sum += item.unwrap_or(-1);
+    };
+    if deque.queue_len(q) == 0 {
+        sum
+    } else {
+        -7
+    }
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let (n, from_front, mode) = match env.arg_at(1).unwrap_or("") {
+        "back4k" => (4000, false, 0),
+        "back8k" => (8000, false, 0),
+        "back16k" => (16000, false, 0),
+        "front4k" => (4000, true, 0),
+        "front8k" => (8000, true, 0),
+        "front16k" => (16000, true, 0),
+        "fifo" => (16000, false, 1),
+        "stack" => (16000, false, 2),
+        "queue" => (16000, false, 4),
+        "back32steady" => (32, false, 3),
+        "back4096steady" => (4096, false, 3),
+        "back65536steady" => (65536, false, 3),
+        "front32steady" => (32, true, 3),
+        "front4096steady" => (4096, true, 3),
+        "front65536steady" => (65536, true, 3),
+        _ => return 2,
+    };
+    let cycles = if mode == 3 {
+        8388611
+    } else {
+        0
+    };
+    let sum = match mode {
+        3 => churn(n, from_front, cycles),
+        4 => fifo(n),
+        _ => drain(n, from_front, mode),
+    };
+    let size = n + cycles;
+    println_int(sum);
+    if sum == size * (size - 1) / 2 {
+        0
+    } else {
+        1
+    }
+}

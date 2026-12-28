@@ -18,9 +18,8 @@ module std.deque;
 import std.option;
 import std.vec;
 
-/// A list with two ends. Each call at an end costs the same on average, whatever the length, when
-/// most of the items leave at one end. A program that takes items at both ends in turn, from a list
-/// that it filled at one end, can pay for the whole length several times.
+/// A list with two ends. With one owner, adding or taking an item at either end costs constant
+/// time on average, even when each call takes from the other end.
 ///
 /// `front` and `back` are the parts that the functions work with: do not change them.
 struct Deque[T] {
@@ -91,6 +90,31 @@ fn push_back[T](d: Deque[T], value: T) -> Deque[T] {
     }
 }
 
+/// Below twice the range of the 22-bit vector offset, at most two resets can occur on a drain.
+pub(crate) fn needs_deque_split(length: Int) -> Bool {
+    length >= 8388608
+}
+
+/// Split a very large side and return its first item, the requested side and the other side.
+pub(crate) fn split_deque_side[T](full: Vec[T], empty: Vec[T]) -> (Option[T], Vec[T], Vec[T]) {
+    // Either end now has about half the items, so at least that many pops pay for each split.
+    // Move from the end to avoid advancing the offset during the split itself.
+    let half = full.len / 2;
+    let mut near = full;
+    let mut far = aic_vec_reserve_intrinsic(empty, half);
+    for _i in 0..half {
+        let last = near.len - 1;
+        let (item, rest) = aic_vec_take_intrinsic(near, last);
+        near = rest;
+        far = match item {
+            Some(x) => aic_vec_push_intrinsic(far, x),
+            None => far,
+        };
+    };
+    let (first, left) = vec.take_at(near, 0);
+    (first, aic_vec_reverse_intrinsic(left), aic_vec_reverse_intrinsic(far))
+}
+
 /// The first item, and the deque without it. For an empty deque, `None` and the empty deque.
 ///
 /// ## Example
@@ -112,16 +136,13 @@ fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
             },
         )
     } else {
-        if d.back.len > 0 {
-            // `d.front` is empty, so it is the new back.
-            let rebalanced = Deque {
-                front: aic_vec_reverse_intrinsic(d.back),
-                back: d.front,
-            };
-            pop_front(rebalanced)
-        } else {
-            (None(), d)
-        }
+        if needs_deque_split(d.back.len) {
+            let (item, near, far) = split_deque_side(d.back, d.front);
+            return (item, Deque {front: near, back: far});
+        };
+        // The first item of the other side is at this end.
+        let (item, rest) = vec.take_at(d.back, 0);
+        (item, Deque {front: d.front, back: rest})
     }
 }
 
@@ -146,16 +167,13 @@ fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
             },
         )
     } else {
-        if d.front.len > 0 {
-            // `d.back` is empty, so it is the new front.
-            let rebalanced = Deque {
-                front: d.back,
-                back: aic_vec_reverse_intrinsic(d.front),
-            };
-            pop_back(rebalanced)
-        } else {
-            (None(), d)
-        }
+        if needs_deque_split(d.front.len) {
+            let (item, near, far) = split_deque_side(d.front, d.back);
+            return (item, Deque {front: far, back: near});
+        };
+        // The first item of the other side is at this end.
+        let (item, rest) = vec.take_at(d.front, 0);
+        (item, Deque {back: d.back, front: rest})
     }
 }
 

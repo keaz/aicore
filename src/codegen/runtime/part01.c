@@ -5718,6 +5718,23 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
         return;
     }
     if (base != NULL && aic_rt_own(base)) {
+        /* A queue can have enough room before the view. Reuse it only after
+         * skipping at least half as many slots as we move, so repeated pushes
+         * cost constant time on average. A skipped slot can still hold an
+         * element if the buffer used to be shared. Leave observable releases,
+         * marks and elements behind the view to the ordinary path. */
+        if (need > value->cap && need <= value->offset + value->cap &&
+            value->offset >= (value->len + 1) / 2 && (ops == NULL || !ops->ordered) &&
+            aic_rt_block_of(base)->meta.committed == (int64_t)(value->offset + value->len)) {
+            aic_rt_vec_elems_release(ops, base, (int64_t)value->offset, value->elem);
+            memmove(value->base, value->ptr, value->len * value->elem);
+            aic_rt_count_copy(value->len * value->elem);
+            value->ptr = base;
+            value->cap += value->offset;
+            value->offset = 0;
+            aic_rt_block_of(base)->meta.committed = (int64_t)need;
+            return;
+        }
         size_t min_cap =
             need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
         aic_rt_growth_starts(value);
@@ -6329,7 +6346,7 @@ void aic_rt_vec_remove_at(
 /* Takes element `index` out of the Vec. The element moves to `out_value`, or a
  * copy of it goes there when another value still reads the buffer. Returns 0,
  * with a zeroed `out_value`, when the index is out of bounds. */
-int64_t aic_rt_vec_take_at(
+static AIC_RT_NOINLINE int64_t aic_rt_vec_take_slow(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -6366,6 +6383,34 @@ int64_t aic_rt_vec_take_at(
     aic_rt_vec_end_removal(&value, ops);
     taken.ops = NULL;
     return 1;
+}
+
+/* A deque often takes the first element. Let clang inline just the view
+ * for plain elements, even when the index becomes known only after inlining
+ * vec.take_at. Neither this value nor another one needs to clear the slot.
+ * At a quarter of the buffer the ordinary path decides whether to shrink. */
+__attribute__((always_inline)) int64_t aic_rt_vec_take_at(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t index,
+    int64_t elem_size,
+    unsigned char* out_value,
+    const AicRtElemOps* ops
+) {
+    if (ops == NULL && index == 0) {
+        AicVecParts value;
+        if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+            return 0;
+        }
+        if (value.len > (value.offset + value.cap) / 4 && value.offset < AIC_RT_VEC_MAX_OFFSET) {
+            aic_rt_copy_value(out_value, value.ptr, value.elem);
+            aic_rt_vec_skip_first(&value);
+            aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+            return 1;
+        }
+    }
+    return aic_rt_vec_take_slow(io_ptr, io_len, io_cap, index, elem_size, out_value, ops);
 }
 
 /* Like aic_rt_vec_take_at, but the last element moves to the free place, so

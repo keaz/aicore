@@ -8073,6 +8073,60 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_deque_ends_keep_order_and_snapshots() {
+    let src = r#"
+import std.deque;
+import std.testing;
+import std.vec;
+
+fn drain(n: Int, from_front: Bool) -> () effects { panic } {
+    let mut d: Deque[Int] = deque.new_deque();
+    for i in 0..n {
+        d = if from_front { deque.push_front(d, i) } else { deque.push_back(d, i) };
+    };
+    let snapshot = d;
+    for i in 0..n {
+        let oldest = i % 2 == 0;
+        let (item, rest) = if from_front != oldest { deque.pop_front(d) } else { deque.pop_back(d) };
+        let expected = if oldest { i / 2 } else { n - 1 - i / 2 };
+        assert(item == Some(expected));
+        assert_eq(deque.deque_len(rest), n - i - 1);
+        d = rest;
+    };
+    let (a, left) = deque.pop_front(d);
+    let (b, right) = deque.pop_back(left);
+    assert(a == None() && b == None() && deque.deque_len(right) == 0);
+    let mut saved = snapshot;
+    for j in 0..n {
+        let (item, rest) = if from_front { deque.pop_back(saved) } else { deque.pop_front(saved) };
+        assert(item == Some(j));
+        saved = rest;
+    };
+}
+
+fn main() -> Int effects { panic } {
+    for n in 0..65 { drain(n, false); drain(n, true); };
+    // Three skipped slots can make room for another three. An alias keeps them live.
+    let values = [1, 2, 3, 4, 5, 6];
+    let (_, a) = vec.take_at(values, 0);
+    let (_, b) = vec.take_at(a, 0);
+    let (_, c) = vec.take_at(b, 0);
+    let fresh = vec.append(c, [7, 8, 9]);
+    assert(fresh == [4, 5, 6, 7, 8, 9]);
+    assert(values == [1, 2, 3, 4, 5, 6]);
+    // These slots overlap. The move must leave both of the middle items in order.
+    let (_, x) = vec.take_at([0, 1, 2, 3, 4, 5], 0);
+    let (_, y) = vec.take_at(x, 0);
+    let z = vec.append(y, [6, 7]);
+    assert(z == [2, 3, 4, 5, 6, 7]);
+    0
+}
+"#;
+    let (code, _, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+}
+
+#[test]
 fn exec_vec_algorithms_are_stable_and_deterministic() {
     let src = r#"
 import std.io;

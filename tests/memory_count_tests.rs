@@ -682,6 +682,133 @@ fn a_refused_growth_is_a_failure_and_changes_nothing() {
     );
 }
 
+/// A reversal needs an extra ownership check at every change of direction.
+/// The first element of a plain view needs none until the buffer can shrink.
+#[test]
+fn alternating_deque_pops_do_not_reverse_the_remainder() {
+    for n in [1024_u64, 2048, 4096] {
+        let body = format!(
+            "import std.deque;
+            fn main() -> Int {{
+                let mut d: Deque[Int] = deque.new_deque();
+                for i in 0..{n} {{ d = deque.push_back(d, i); }};
+                for j in 0..{n} {{
+                    let (item, rest) = if j % 2 == 0 {{ deque.pop_front(d) }} else {{ deque.pop_back(d) }};
+                    let expected = if j % 2 == 0 {{ j / 2 }} else {{ {n} - 1 - j / 2 }};
+                    if item != Some(expected) {{ return 1; }};
+                    d = rest;
+                }};
+                deque.deque_len(d)
+            }}"
+        );
+        let counted = count_with(&body, &[], &[]);
+        assert_eq!(
+            counted.output.status.code(),
+            Some(0),
+            "{}",
+            counted.stderr()
+        );
+        assert!(counted.is_balanced());
+        assert!(
+            counted.number("check_unique.count") < 3 * n,
+            "{:#}",
+            counted.report
+        );
+        assert_eq!(counted.number("copy.bytes"), 0);
+    }
+}
+
+/// The 32nd push after the first removal can reuse all the slots before the view.
+/// Each subsequent turn of 31 items costs one move of 31 numbers and no allocation.
+#[test]
+fn a_steady_deque_reuses_the_front_of_its_buffer() {
+    let body = "import std.deque;
+    fn main() -> Int {
+        let mut d: Deque[Int] = deque.new_deque();
+        for n in 0..32 { d = deque.push_back(d, n); };
+        for i in 0..3101 {
+            let (item, rest) = deque.pop_front(d);
+            if item != Some(i) { return 1; };
+            d = deque.push_back(rest, i + 32);
+        };
+        deque.deque_len(d) - 32
+    }";
+    for options in [&[][..], &["--release"]] {
+        let counted = count_with(body, options, &[]);
+        assert_eq!(
+            counted.output.status.code(),
+            Some(0),
+            "{}",
+            counted.stderr()
+        );
+        assert!(counted.is_balanced());
+        // Room for 4, 8, 16, 32, then 62 after the first removal.
+        let growth = &counted.report["vector_growth"];
+        assert_eq!(growth["requests"]["count"], 5, "{growth:#}");
+        assert_eq!(growth["requests"]["capacity"], 4 + 8 + 16 + 32 + 62);
+        assert_eq!(counted.number("copy.bytes"), 100 * 31 * 8);
+    }
+}
+
+/// One full turn past the largest packed offset. Keep more than a quarter of the
+/// buffer so that it does not shrink before the offset runs out.
+#[test]
+fn a_deque_can_take_past_the_last_view_offset() {
+    let body = "import std.deque;
+    fn main() -> Int {
+        let mut d: Deque[UInt8] = deque.new_deque();
+        for i in 0..6291460 { d = deque.push_back(d, i.wrapping_to_u8()); };
+        for i in 0..4194306 {
+            let (item, rest) = deque.pop_front(d);
+            if item != Some(i.wrapping_to_u8()) { return 1; };
+            d = rest;
+        };
+        let (last, left) = deque.pop_back(d);
+        if last != Some(3u8) { return 2; };
+        deque.deque_len(left) - 2097153
+    }";
+    let counted = count_with(body, &["--release"], &[]);
+    assert_eq!(
+        counted.output.status.code(),
+        Some(0),
+        "{}",
+        counted.stderr()
+    );
+    assert!(counted.is_balanced());
+}
+
+/// A longer drain could otherwise copy the remainder on each overflow of the view offset.
+#[test]
+fn a_large_deque_splits_once_for_alternating_ends() {
+    let body = r#"
+import std.deque;
+fn drain(n: Int, from_front: Bool) -> Int {
+    let mut d: Deque[UInt8] = deque.new_deque();
+    for i in 0..n {
+        d = if from_front { deque.push_front(d, i.wrapping_to_u8()) } else { deque.push_back(d, i.wrapping_to_u8()) };
+    };
+    for i in 0..n {
+        let oldest = i % 2 == 0;
+        let (item, rest) = if from_front != oldest { deque.pop_front(d) } else { deque.pop_back(d) };
+        let expected = if oldest { i / 2 } else { n - 1 - i / 2 };
+        if item != Some(expected.wrapping_to_u8()) { return 1; };
+        if i == 0 && (rest.front.len == 0 || rest.back.len == 0) { return 2; };
+        d = rest;
+    };
+    deque.deque_len(d)
+}
+fn main() -> Int { drain(8388608, false) + drain(8388609, true) }
+"#;
+    let counted = count_with(body, &["--release"], &[]);
+    assert_eq!(
+        counted.output.status.code(),
+        Some(0),
+        "{}",
+        counted.stderr()
+    );
+    assert!(counted.is_balanced());
+}
+
 #[test]
 fn a_growth_belongs_to_its_place() {
     let counted = count_with(
