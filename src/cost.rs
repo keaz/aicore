@@ -134,6 +134,15 @@ pub fn analyze_with_sources(
 ) -> Result<Summaries, Vec<Diagnostic>> {
     let with_code = front.package_functions();
     let lowered = front.lowered_for_analysis(settings.artifact, settings.link, with_code);
+    analyze_lowered(front, settings, sources, lowered)
+}
+
+fn analyze_lowered(
+    front: &FrontendOutput,
+    settings: &Settings,
+    sources: &Sources,
+    lowered: crate::ir::Program,
+) -> Result<Summaries, Vec<Diagnostic>> {
     let options = CodegenOptions {
         debug_info: true,
         enums: EnumStorage::FieldPerVariant,
