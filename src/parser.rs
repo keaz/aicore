@@ -2270,7 +2270,7 @@ impl<'a> Parser<'a> {
                 name: field_name,
                 visibility: field_visibility,
                 attrs: field_attrs,
-                ty: ty.clone(),
+                ty,
                 default_value,
                 span: Span::new(field_start, field_end),
             });
@@ -3549,14 +3549,15 @@ impl<'a> Parser<'a> {
                     self.parse_type()?
                 }
             };
+            let end = ty.span.end;
             params.push(Param {
                 name,
                 attrs,
-                ty: ty.clone(),
+                ty,
                 mutable_receiver: false,
-                span: Span::new(start, ty.span.end),
+                span: Span::new(start, end),
             });
-            if !self.param_separator(ty.span.end) {
+            if !self.param_separator(end) {
                 break;
             }
         }
@@ -3652,12 +3653,16 @@ impl<'a> Parser<'a> {
     /// module in front of `Type::name` or `Type { .. }`. Everything else with dots
     /// can also be the field of a value, and `type_names` decides what it is.
     fn at_module_path(&self, name: &str) -> bool {
+        if !matches!(self.kind_after(0), Some(TokenKind::Dot)) {
+            return false;
+        }
         let mut offset = 0;
         let mut path = name.to_string();
         while let (Some(TokenKind::Dot), Some(TokenKind::Ident(segment))) =
             (self.kind_after(offset), self.kind_after(offset + 1))
         {
-            path = format!("{path}.{segment}");
+            path.push('.');
+            path.push_str(segment);
             offset += 2;
         }
         offset > 0
@@ -3793,7 +3798,10 @@ impl<'a> Parser<'a> {
         let mut full_name = name;
         let mut end = self.parse_module_path(&mut full_name, first_span.end)?;
         if full_name != "Float" && !self.keeps_names {
-            full_name = canonical_primitive_type_name(&full_name).to_string();
+            let canonical = canonical_primitive_type_name(&full_name);
+            if canonical != full_name {
+                full_name = canonical.to_owned();
+            }
         }
 
         if full_name == "Fn" && self.at_kind(|k| matches!(k, TokenKind::LParen)) {
@@ -4443,15 +4451,16 @@ impl<'a> Parser<'a> {
             return out;
         }
         let temp_name = self.next_tuple_let_name();
+        let expr_span = expr.span;
         let mut out = vec![Stmt::Let {
             name: temp_name.clone(),
             mutable: false,
             ty,
             pattern: None,
-            expr: expr.clone(),
+            expr,
             span,
         }];
-        let source = Expr::var(temp_name, expr.span);
+        let source = Expr::var(temp_name, expr_span);
         self.expand_tuple_let_pattern(pattern, source, span, &mut out);
         out
     }
@@ -5202,12 +5211,13 @@ impl<'a> Parser<'a> {
                 let mut saw_named = false;
                 while !self.at_kind(|k| matches!(k, TokenKind::RParen)) {
                     let mut parsed_named = false;
-                    if let TokenKind::Ident(name) = self.current().kind.clone() {
+                    if let TokenKind::Ident(name) = &self.current().kind {
                         if self
                             .peek(1)
                             .map(|tok| matches!(tok.kind, TokenKind::Colon))
                             .unwrap_or(false)
                         {
+                            let name = name.clone();
                             self.bump();
                             self.bump();
                             let value = self.parse_nested_expr()?;
@@ -5369,11 +5379,36 @@ impl<'a> Parser<'a> {
         Some(expr)
     }
 
+    // Only take text that parse_primary immediately consumes. Keep the span
+    // and token kind for diagnostics and leave other grammar forms intact.
+    fn primary_token(&mut self) -> Token {
+        let index = self.current_index();
+        let token = &mut self.tokens[index];
+        let kind = match &mut token.kind {
+            TokenKind::Ident(text) => TokenKind::Ident(std::mem::take(text)),
+            TokenKind::String(text) => TokenKind::String(std::mem::take(text)),
+            TokenKind::Template(text) => TokenKind::Template(std::mem::take(text)),
+            TokenKind::Int(literal) => TokenKind::Int(IntLiteralToken {
+                raw_text: std::mem::take(&mut literal.raw_text),
+                ..*literal
+            }),
+            TokenKind::Float(literal) => TokenKind::Float(crate::lexer::FloatLiteralToken {
+                raw_text: std::mem::take(&mut literal.raw_text),
+                ..*literal
+            }),
+            kind => kind.clone(),
+        };
+        Token {
+            kind,
+            span: token.span,
+        }
+    }
+
     fn parse_primary(&mut self) -> Option<Expr> {
         if let Some(word) = self.at_quantifier() {
             return self.parse_quantifier(word);
         }
-        let token = self.current().clone();
+        let token = self.primary_token();
         match token.kind {
             TokenKind::Int(literal) => {
                 self.bump();
@@ -5487,7 +5522,10 @@ impl<'a> Parser<'a> {
                     let fields = items
                         .into_iter()
                         .enumerate()
-                        .map(|(idx, item)| (idx.to_string(), item.clone(), item.span))
+                        .map(|(idx, item)| {
+                            let span = item.span;
+                            (idx.to_string(), item, span)
+                        })
                         .collect::<Vec<_>>();
                     return Some(Expr {
                         kind: ExprKind::StructInit {
@@ -5605,7 +5643,8 @@ impl<'a> Parser<'a> {
                             "expected ':' after field name",
                         )?;
                         let value = self.parse_nested_expr()?;
-                        fields.push((field_name, value.clone(), field_span.join(value.span)));
+                        let span = field_span.join(value.span);
+                        fields.push((field_name, value, span));
                         if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
                             self.bump();
                         } else {
@@ -6517,12 +6556,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn for_body_to_stmts(&self, body: &Block) -> Vec<Stmt> {
-        let mut stmts = body.stmts.clone();
-        if let Some(tail) = &body.tail {
+    fn for_body_to_stmts(&self, body: Block) -> Vec<Stmt> {
+        let mut stmts = body.stmts;
+        if let Some(tail) = body.tail {
             stmts.push(Stmt::Expr {
-                expr: (**tail).clone(),
                 span: tail.span,
+                expr: *tail,
             });
         }
         stmts
@@ -6587,12 +6626,13 @@ impl<'a> Parser<'a> {
         } else {
             binding
         };
-        some_body_stmts.extend(self.for_body_to_stmts(&body));
+        let body_span = body.span;
+        some_body_stmts.extend(self.for_body_to_stmts(body));
 
         let some_arm_then = Block {
             stmts: some_body_stmts,
             tail: None,
-            span: body.span,
+            span: body_span,
         };
 
         let some_arm = MatchArm {
@@ -6785,7 +6825,8 @@ impl<'a> Parser<'a> {
             },
             advance,
         ];
-        range_then_stmts.extend(self.for_body_to_stmts(&body));
+        let body_span = body.span;
+        range_then_stmts.extend(self.for_body_to_stmts(body));
 
         let in_range = Expr {
             kind: ExprKind::Binary {
@@ -6821,7 +6862,7 @@ impl<'a> Parser<'a> {
                 then_block: Block {
                     stmts: range_then_stmts,
                     tail: None,
-                    span: body.span,
+                    span: body_span,
                 },
                 else_block: Block {
                     stmts: Vec::new(),
@@ -7381,12 +7422,12 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_path(&mut self) -> Option<(Vec<String>, Span)> {
-        let (first, first_span) = self.expect_ident("E1049", "expected path segment")?;
+        let (first, first_span) = self.read_ident("E1049", "expected path segment", true)?;
         let mut path = vec![first];
         let mut end = first_span.end;
         while self.at_kind(|k| matches!(k, TokenKind::Dot)) {
             self.bump();
-            let (segment, span) = self.expect_ident("E1050", "expected path segment")?;
+            let (segment, span) = self.read_ident("E1050", "expected path segment", true)?;
             path.push(segment);
             end = span.end;
         }
@@ -7945,18 +7986,29 @@ impl<'a> Parser<'a> {
     }
 
     fn expect_ident(&mut self, code: &str, message: &str) -> Option<(String, Span)> {
-        let token = self.current().clone();
-        match token.kind {
-            TokenKind::Ident(name) => {
-                self.bump();
-                Some((name, token.span))
-            }
-            _ => {
-                self.diagnostics
-                    .push(Diagnostic::error(code, message, self.file, token.span));
-                None
-            }
-        }
+        self.read_ident(code, message, false)
+    }
+
+    // The parser does not rewind. A later macro diagnostic can still look for
+    // an earlier function by name, and a declaration scan can replay its paths.
+    // Failed reads leave the token intact for recovery.
+    fn read_ident(&mut self, code: &str, message: &str, keep_path: bool) -> Option<(String, Span)> {
+        let index = self.current_index();
+        let follows_fn = index > 0 && self.tokens[index - 1].kind == TokenKind::KwFn;
+        let token = &mut self.tokens[index];
+        let span = token.span;
+        let TokenKind::Ident(name) = &mut token.kind else {
+            self.diagnostics
+                .push(Diagnostic::error(code, message, self.file, span));
+            return None;
+        };
+        let name = if keep_path || follows_fn {
+            name.clone()
+        } else {
+            std::mem::take(name)
+        };
+        self.bump();
+        Some((name, span))
     }
 
     fn expect(
@@ -8037,6 +8089,11 @@ impl<'a> Parser<'a> {
     }
 
     fn current(&self) -> &Token {
+        &self.tokens[self.current_index()]
+    }
+
+    // Reads that take ownership must charge the same step as current().
+    fn current_index(&self) -> usize {
         let last = self.tokens.len().saturating_sub(1);
         let steps = self.steps.get().saturating_add(1);
         self.steps.set(steps);
@@ -8044,9 +8101,9 @@ impl<'a> Parser<'a> {
             self.stuck_at.set(self.index.min(last));
         }
         if self.budget_exhausted() {
-            return &self.tokens[last];
+            return last;
         }
-        &self.tokens[self.index.min(last)]
+        self.index.min(last)
     }
 
     fn peek(&self, n: usize) -> Option<&Token> {
@@ -8141,6 +8198,57 @@ mod tests {
         BinOp, Expr, ExprKind, FloatLiteralSuffix, FloatLiteralWidth, IntLiteralSignedness,
         IntLiteralSuffix, IntLiteralWidth, Item, PatternKind, Stmt, TypeKind,
     };
+
+    #[test]
+    fn consumed_local_names_move_but_headers_are_replayable() {
+        use crate::lexer::{lex, TokenKind};
+
+        let source = "module app.main; import a.b; // λ\nfn f(value: Int) -> Int { value }";
+        let (tokens, errors) = lex(source, "test.aic");
+        assert!(errors.is_empty());
+        let names = tokens
+            .iter()
+            .filter_map(|it| match &it.kind {
+                TokenKind::Ident(text) if text == "value" => Some(text.as_ptr()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut parser = super::Parser::new("test.aic", tokens);
+        parser.source = source;
+        let program = parser.parse_program().expect("program");
+        assert!(parser.diagnostics.is_empty());
+        let Item::Function(f) = &program.items[0] else {
+            panic!("expected function")
+        };
+        let tail = f.body.tail.as_ref().expect("tail");
+        let ExprKind::Var(value) = &tail.kind else {
+            panic!("expected variable")
+        };
+        assert_eq!(names, [f.params[0].name.as_ptr(), value.as_ptr()]);
+        assert_eq!(&source[tail.span.start..tail.span.end], value);
+        let kept = parser
+            .tokens
+            .iter()
+            .filter_map(|token| match &token.kind {
+                TokenKind::Ident(text) if !text.is_empty() => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(kept, ["app", "main", "a", "b", "f"]);
+    }
+
+    #[test]
+    fn failed_name_reads_leave_literals_and_the_step_budget_intact() {
+        let (tokens, _) = crate::lexer::lex("12_345u64", "test.aic");
+        let mut parser = super::Parser::new("test.aic", tokens.clone());
+        assert!(parser.expect_ident("E1049", "expected name").is_none());
+        assert_eq!(parser.tokens, tokens);
+        assert_eq!(parser.stats().steps, 1);
+        parser.step_budget = 1;
+        assert!(matches!(parser.primary_token().kind, super::TokenKind::Eof));
+        assert_eq!(parser.tokens, tokens);
+        assert!(parser.stats().budget_exhausted);
+    }
 
     fn body_stmts(src: &str) -> Vec<Stmt> {
         let (program, diagnostics) = parse(src, "test.aic");

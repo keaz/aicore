@@ -6,7 +6,7 @@ Lexer, parser, formatter, statements, expressions and patterns. The [index](../a
 
 ## Source Formatter Trivia (`aic fmt`)
 
-- `lexer::lex_with_comments` returns `Comment { text, span }` for every `//` and `/* */` comment; `lexer::lex` drops them, so the parser is unaffected.
+- `lexer::lex_with_comments` returns `Comment { text, span }` for every `//` and `/* */` comment. Plain `lexer::lex` scans the same bytes and reports the same errors without allocating comment text.
 - `formatter::format_source(source, file)` is the only entry point for formatting a file a person wrote. It prints from the IR and threads a `SourceContext` (source text, tokens, comment cursor) through the printer:
   - comments are flushed before each item, attribute, statement, block tail, struct field, enum variant, trait/impl method, match arm, item of a list, and closing `}`; a comment on the same line after an element is appended to that line;
   - comments inside a part that has no line of its own are flushed above the element or the list item around it (`first_nested_region` finds where the element's own comment slots start);
@@ -20,6 +20,26 @@ Lexer, parser, formatter, statements, expressions and patterns. The [index](../a
 - `formatter::format_program(&ir)` remains the trivia-free printer for generated code (synthesize, scaffold, differential, fuzzing).
 - When adding syntax that the parser lowers, extend the printer to re-sugar it; `tests/formatter_tests.rs` formats every checked-in `.aic` file and fails on a guard trip, a changed comment, or a non-idempotent result.
 - User guide: [`docs/agent-tooling/commands/aic-fmt.md`](../../agent-tooling/commands/aic-fmt.md).
+
+## Text ownership during parsing and IR construction
+
+- The parser owns its token vector. Once it consumes an identifier or a literal, it can move the string into the AST. The token keeps its kind and byte span. A failed identifier read leaves the token intact. Reading by index charges the same step budget as reading by reference.
+- Keep names after `fn` available for the macro fix in `parser/macros.rs`. Keep module and import path segments available when recovery replays a header. A retry of the full parser for a foreign form starts with fresh tokens.
+- Desugaring a tuple or a loop moves the expressions into the generated statements. Capture the original span before moving the expression. Generated names and shadowing still follow source order.
+- The loader keeps its item-to-module table. The IR builder prepares a separate table of generated names only for programs with an `impl`, a trait default or a trait contract. Struct defaults and refinement constructors still use their declaring module.
+- The IR builder borrows simple type names for lookup. The existing per-program type table owns each new spelling, including the canonical spelling for a primitive type. Source tools keep the written spelling. Neither a name nor a type ID keeps an old source revision alive.
+
+This program shadows `value` in a tuple binding and returns zero. The original `value` is still in scope on the right-hand side.
+
+```aic
+// Keep λ in the original byte positions.
+fn main() -> Int {
+    let value = 41;
+    let (value, delta) = (value, 1);
+    let text = f"λ={value + delta}";
+    if text == "λ=42" { 0 } else { 1 }
+}
+```
 
 ## Limits for Levels (`E1381`)
 
