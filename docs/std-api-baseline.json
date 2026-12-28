@@ -7476,6 +7476,11 @@
     {
       "module": "std.regex",
       "kind": "fn",
+      "signature": "aic_regex_find_all_intrinsic(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError]"
+    },
+    {
+      "module": "std.regex",
+      "kind": "fn",
       "signature": "aic_regex_find_intrinsic(regex: Regex, text: String) -> Result[String, RegexError]"
     },
     {

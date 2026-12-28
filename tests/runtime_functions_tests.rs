@@ -78,3 +78,24 @@ fn small_blocks_have_one_owner_and_go_back() {
         runs,
     );
 }
+
+/// Both POSIX search variants and the fallback for a host without POSIX regex.
+#[test]
+#[cfg(unix)]
+fn regex_scans_release_every_match_and_the_engine() {
+    for (option, expected) in [
+        ("-DTEST_WITHOUT_STARTEND", "one scan\n"),
+        ("-DAIC_RT_REGEX_NO_POSIX", "unsupported\n"),
+    ] {
+        assert_prints(
+            "regex_scan",
+            &[
+                "-fno-sanitize-recover=all",
+                "-fsanitize=address,undefined",
+                option,
+            ],
+            &[(&[], expected)],
+        );
+    }
+    assert_prints("regex_scan", &[], &[(&[], "one scan\n")]);
+}

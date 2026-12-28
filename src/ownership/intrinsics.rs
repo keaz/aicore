@@ -218,6 +218,7 @@ const BORROWING: &[&str] = &[
     "aic_proc_spawn_program_intrinsic",
     "aic_regex_captures_after_intrinsic",
     "aic_regex_captures_intrinsic",
+    "aic_regex_find_all_intrinsic",
     "aic_regex_find_intrinsic",
     "aic_regex_is_match_intrinsic",
     "aic_regex_replace_intrinsic",

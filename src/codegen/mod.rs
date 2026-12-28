@@ -2000,6 +2000,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_regex_captures_after_intrinsic",
     "aic_regex_captures_intrinsic",
     "aic_regex_compile_intrinsic",
+    "aic_regex_find_all_intrinsic",
     "aic_regex_find_intrinsic",
     "aic_regex_is_match_intrinsic",
     "aic_regex_replace_intrinsic",

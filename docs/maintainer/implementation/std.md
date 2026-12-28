@@ -65,6 +65,7 @@ Notes:
   - `examples/io/log_tee.aic`
   - `examples/io/env_config.aic`
   - `examples/io/subprocess_pipeline.aic`
+- In `std.regex`, `find_all` uses a single runtime call (#718). Only the C runtime can keep the POSIX engine, the NUL-terminated string and the offsets together through the search. `aic_rt_regex_next` in `src/codegen/runtime/part05.c` also serves `captures`. The generator checks the field order of `RegexMatch`, supplies the element operations and takes over the result vector. The runtime adopts each group vector before the push, so a later search error can release all earlier matches. `tests/runtime/regex_scan.c` checks the two POSIX paths, a failure during a scan and the fallback without POSIX.
 - Data/text/regex/datetime contracts and examples:
   - `docs/data-text/README.md`
   - `docs/data-text/cookbook.md`

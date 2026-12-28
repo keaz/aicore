@@ -439,6 +439,35 @@ fn texts_and_growing_vectors_count_their_bytes() {
     );
 }
 
+/// One pattern, one input copy and one array of offsets per scan. Each result
+/// owns its full text, a vector and the two group texts. Only the first group
+/// participates. The input is static so making it adds no traffic.
+#[test]
+fn regex_find_all_sets_up_once_even_for_dense_matches() {
+    let pattern = "([0-9]+)(a)?";
+    for (text, matches) in [
+        ("1 ".repeat(256), 256),
+        (format!("1{}1 ", " ".repeat(509)), 2),
+        (" ".repeat(512), 0),
+    ] {
+        let body = format!(
+            r#"import std.regex;
+            fn main() -> Int {{
+                let re = Regex {{ pattern: "{pattern}", flags: 0 }};
+                let Ok(items) = regex.find_all(re, "{text}") else {{ return 1 }};
+                items.len - {matches}
+            }}"#
+        );
+        let run = count_with(&body, &["--release"], &[]);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+        assert!(run.is_balanced());
+        let setup = (pattern.len() + text.len()) as u64;
+        assert_eq!(run.number("copy.bytes"), setup + 2 * matches);
+        // The first push makes the result vector. Further growth is a resize.
+        assert_eq!(run.blocks(), 3 + u64::from(matches > 0) + 4 * matches);
+    }
+}
+
 /// What `vector_growth` says about `body`, without the part that depends on the allocator.
 /// It is the same with and without the optimizer, and in a second run.
 fn growth_of(body: &str) -> String {

@@ -6899,6 +6899,46 @@ fn unit_std_rand_public_apis_delegate_to_runtime_intrinsics() {
 }
 
 #[test]
+fn unit_regex_find_all_refuses_a_different_match_layout() {
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+    fs::create_dir(root.join("std")).expect("make std");
+    let regex =
+        include_str!("../std/regex.aic").replace("    start: Int,", "    other_start: Int,");
+    fs::write(root.join("std/regex.aic"), regex).expect("write changed regex module");
+    fs::write(
+        root.join("main.aic"),
+        r#"module probe.layouts;
+import std.regex;
+import std.vec;
+
+fn main() -> Int {
+    let re = Regex { pattern: "x", flags: 0 };
+    let Ok(items) = regex.find_all(re, "x") else { return 1 };
+    items.len - 1
+}
+"#,
+    )
+    .expect("write main");
+
+    let output = std::process::Command::new(support::aic())
+        .arg("build")
+        .arg(root.join("main.aic"))
+        .arg("-o")
+        .arg(root.join("main"))
+        .env(ENV_AIC_STD_ROOT, root.join("std"))
+        .output()
+        .expect("run aic build");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stdout} {stderr}");
+    assert!(
+        stdout.contains("E5011") && stdout.contains("RegexMatch layout"),
+        "{stdout} {stderr}"
+    );
+}
+
+#[test]
 fn unit_std_regex_public_apis_delegate_to_runtime_intrinsics() {
     let regex_source = fs::read_to_string("std/regex.aic").expect("read std/regex.aic");
 
@@ -6928,6 +6968,13 @@ fn unit_std_regex_public_apis_delegate_to_runtime_intrinsics() {
         "std/regex.aic",
         "captures",
         "aic_regex_captures_intrinsic",
+        2,
+    );
+    assert_delegate_call(
+        &regex_source,
+        "std/regex.aic",
+        "find_all",
+        "aic_regex_find_all_intrinsic",
         2,
     );
     assert_delegate_call(

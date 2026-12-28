@@ -78,6 +78,7 @@ Behavior notes:
 - `find` returns the first matched substring or `Err(NoMatch)`.
 - `captures` returns first match details as `Ok(Some(RegexMatch { full, groups, start, end }))`; `groups` is ordered by capture index and excludes the full match; no-match is `Ok(None())`.
 - `find_all` returns all matches in the order of the text; no-match is `Ok(Vec[])`. `^` matches at the start of the text, or of a line with `flag_multiline`, and not again after each match. An empty match counts, except directly after another match.
+- Each `find_all` call prepares the pattern and a C string for the input once. It reuses the capture offsets until the search ends. The returned matches own their text and groups, so keeping a match keeps no copy of the whole input. A later call starts a new search.
 - `start` and `end` of a `RegexMatch` are byte indexes, like the result of `string.index_of`. Use them with `byte_substring` of `std.bytes`, because `string.substring` counts characters.
 - `replace` replaces only the first match; if no match, original text is returned.
 

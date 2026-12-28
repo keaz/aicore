@@ -1932,7 +1932,7 @@ static int64_t aic_rt_regex_validate_flags(int64_t flags) {
     return 0;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(AIC_RT_REGEX_NO_POSIX)
 int64_t aic_rt_regex_compile(const char* pattern_ptr, int64_t pattern_len, int64_t pattern_cap, int64_t flags) {
     (void)pattern_ptr;
     (void)pattern_len;
@@ -2038,6 +2038,27 @@ int64_t aic_rt_regex_captures(
         *out_found = 0;
     }
     return 4;
+}
+
+int64_t aic_rt_regex_find_all(
+    const char* pattern_ptr,
+    int64_t pattern_len,
+    int64_t pattern_cap,
+    int64_t flags,
+    const char* text_ptr,
+    int64_t text_len,
+    int64_t text_cap,
+    const AicRtElemOps* ops,
+    unsigned char** out_ptr,
+    int64_t* out_len,
+    int64_t* out_cap
+) {
+    (void)text_ptr;
+    (void)text_len;
+    (void)text_cap;
+    (void)ops;
+    aic_rt_vec_set_empty(out_ptr, out_len, out_cap);
+    return aic_rt_regex_compile(pattern_ptr, pattern_len, pattern_cap, flags);
 }
 
 int64_t aic_rt_regex_replace(
@@ -2341,6 +2362,127 @@ static int aic_rt_regex_search(
 #endif
 }
 
+/* Only one call owns a scan. Its offsets can be overwritten after every result,
+ * because the result owns its full text and every group. */
+typedef struct {
+    regex_t compiled;
+    int64_t flags;
+    char* text;
+    size_t len;
+    size_t count;
+    regmatch_t* matches;
+} AicRtRegexScan;
+
+/* The layout of RegexMatch in std.regex, checked by gen_regex_find_all_call.
+ * Vec[String] has three Int fields, including the address of its buffer. */
+typedef struct {
+    AicString full;
+    int64_t groups_ptr;
+    int64_t group_count;
+    int64_t group_cap;
+    int64_t start;
+    int64_t end;
+} AicRtRegexMatch;
+
+static void aic_rt_regex_close(AicRtRegexScan* scan) {
+    free(scan->matches);
+    free(scan->text);
+    regfree(&scan->compiled);
+}
+
+static int64_t aic_rt_regex_open(
+    AicRtRegexScan* scan,
+    const char* pattern_ptr,
+    int64_t pattern_len,
+    int64_t pattern_cap,
+    int64_t flags,
+    const char* text_ptr,
+    int64_t text_len
+) {
+    if (text_len < 0 || (text_len > 0 && text_ptr == NULL)) {
+        return 2;
+    }
+    int64_t err = aic_rt_regex_compile_pattern(
+        pattern_ptr, pattern_len, pattern_cap, flags, &scan->compiled);
+    if (err != 0) {
+        return err;
+    }
+    scan->matches = NULL;
+    scan->text = aic_rt_regex_copy(text_ptr, text_len);
+    if (scan->text == NULL) {
+        aic_rt_regex_close(scan);
+        return 2;
+    }
+    scan->flags = flags;
+    scan->len = (size_t)text_len;
+    scan->count = (size_t)scan->compiled.re_nsub + 1;
+    if ((int64_t)(regoff_t)text_len != text_len || scan->count == 0 ||
+        !aic_rt_vec_capacity_exists(scan->count - 1, sizeof(AicString)) ||
+        scan->count > (size_t)PTRDIFF_MAX / sizeof(regmatch_t)) {
+        aic_rt_regex_close(scan);
+        return 5;
+    }
+    scan->matches = (regmatch_t*)calloc(scan->count, sizeof(regmatch_t));
+    return 0;
+}
+
+/* Return 3 (NoMatch) at the end. The first search has after = -1. */
+static int64_t aic_rt_regex_next(AicRtRegexScan* scan, int64_t after, AicRtRegexMatch* out) {
+    size_t start = after > 0 ? (size_t)after : 0;
+    regmatch_t* matches = scan->matches;
+    const char* text = scan->text;
+    int rc = aic_rt_regex_search(
+        &scan->compiled, scan->flags, text, scan->len, start, scan->count, matches);
+    if (rc == 0 && matches[0].rm_so == matches[0].rm_eo && (int64_t)matches[0].rm_eo == after) {
+        /* An empty match directly after the last match is not a match of its own. */
+        if (start == scan->len) {
+            return 3;
+        }
+        start += aic_rt_string_char_width((const unsigned char*)(text + start), scan->len - start);
+        rc = aic_rt_regex_search(
+            &scan->compiled, scan->flags, text, scan->len, start, scan->count, matches);
+    }
+    if (rc != 0) {
+        return aic_rt_regex_map_exec_error(rc);
+    }
+    if (matches[0].rm_so < 0 || (size_t)matches[0].rm_so < start ||
+        matches[0].rm_eo < matches[0].rm_so || (size_t)matches[0].rm_eo > scan->len) {
+        return 6;
+    }
+
+    size_t full_start = (size_t)matches[0].rm_so;
+    size_t full_end = (size_t)matches[0].rm_eo;
+    size_t group_count = scan->count - 1;
+    AicString* groups = NULL;
+    if (group_count > 0) {
+        groups = (AicString*)calloc(group_count, sizeof(AicString));
+    }
+    for (size_t i = 0; i < group_count; ++i) {
+        regmatch_t group = matches[i + 1];
+        size_t part_start = 0;
+        size_t part_end = 0;
+        if (group.rm_so >= 0 && group.rm_eo >= group.rm_so) {
+            part_start = (size_t)group.rm_so;
+            part_end = (size_t)group.rm_eo;
+            if (part_end > scan->len) {
+                aic_rt_string_free_parts(groups, i);
+                return 6;
+            }
+        }
+        char* part = aic_rt_copy_bytes(text + part_start, part_end - part_start);
+        groups[i].ptr = part;
+        groups[i].len = (int64_t)(part_end - part_start);
+        groups[i].cap = (int64_t)(part_end - part_start);
+    }
+    out->full.ptr = aic_rt_copy_bytes(text + full_start, full_end - full_start);
+    out->full.len = out->full.cap = (int64_t)(full_end - full_start);
+    out->groups_ptr = (int64_t)(uintptr_t)groups;
+    out->group_count = out->group_cap = (int64_t)group_count;
+    out->start = (int64_t)full_start;
+    out->end = (int64_t)full_end;
+    return 0;
+}
+
 /* The first match, or with `after` >= 0 the next one after a match that ended at this byte. */
 int64_t aic_rt_regex_captures(
     const char* pattern_ptr,
@@ -2360,144 +2502,85 @@ int64_t aic_rt_regex_captures(
     int64_t* out_found
 ) {
     (void)text_cap;
+    AicRtRegexMatch item = {0};
+    AicRtRegexScan scan;
+    int64_t err = after > text_len ? 2 : aic_rt_regex_open(
+        &scan, pattern_ptr, pattern_len, pattern_cap, flags, text_ptr, text_len);
+    if (err == 0) {
+        err = aic_rt_regex_next(&scan, after, &item);
+        aic_rt_regex_close(&scan);
+    }
     if (out_full_ptr != NULL) {
-        *out_full_ptr = NULL;
+        *out_full_ptr = (char*)item.full.ptr;
+    } else {
+        free((void*)item.full.ptr);
     }
     if (out_full_len != NULL) {
-        *out_full_len = 0;
+        *out_full_len = item.full.len;
     }
     if (out_groups_ptr != NULL) {
-        *out_groups_ptr = NULL;
+        *out_groups_ptr = (char*)(uintptr_t)item.groups_ptr;
+    } else {
+        aic_rt_string_free_parts((AicString*)(uintptr_t)item.groups_ptr, (size_t)item.group_count);
     }
     if (out_group_count != NULL) {
-        *out_group_count = 0;
+        *out_group_count = item.group_count;
     }
     if (out_start != NULL) {
-        *out_start = 0;
+        *out_start = item.start;
     }
     if (out_end != NULL) {
-        *out_end = 0;
+        *out_end = item.end;
     }
     if (out_found != NULL) {
-        *out_found = 0;
+        *out_found = err == 0;
     }
-    if (text_len < 0 || (text_len > 0 && text_ptr == NULL) || after > text_len) {
-        return 2;
-    }
+    return err == 3 ? 0 : err;
+}
 
-    regex_t compiled;
-    int64_t err = aic_rt_regex_compile_pattern(pattern_ptr, pattern_len, pattern_cap, flags, &compiled);
+int64_t aic_rt_regex_find_all(
+    const char* pattern_ptr,
+    int64_t pattern_len,
+    int64_t pattern_cap,
+    int64_t flags,
+    const char* text_ptr,
+    int64_t text_len,
+    int64_t text_cap,
+    const AicRtElemOps* ops,
+    unsigned char** out_ptr,
+    int64_t* out_len,
+    int64_t* out_cap
+) {
+    (void)text_cap;
+    aic_rt_vec_set_empty(out_ptr, out_len, out_cap);
+    AicRtRegexScan scan;
+    int64_t err = aic_rt_regex_open(
+        &scan, pattern_ptr, pattern_len, pattern_cap, flags, text_ptr, text_len);
     if (err != 0) {
         return err;
     }
 
-    char* text = aic_rt_regex_copy(text_ptr, text_len);
-    if (text == NULL) {
-        regfree(&compiled);
-        return 2;
-    }
-
-    size_t raw_match_count = (size_t)compiled.re_nsub + 1;
-    if (raw_match_count == 0 || raw_match_count > (size_t)INT64_MAX) {
-        free(text);
-        regfree(&compiled);
-        return 5;
-    }
-    regmatch_t* matches = (regmatch_t*)calloc(raw_match_count, sizeof(regmatch_t));
-
-    size_t start = after > 0 ? (size_t)after : 0;
-    int rc = aic_rt_regex_search(
-        &compiled, flags, text, (size_t)text_len, start, raw_match_count, matches);
-    if (rc == 0 && matches[0].rm_so == matches[0].rm_eo && (int64_t)matches[0].rm_eo == after) {
-        /* An empty match directly after the last match is not a match of its own. */
-        rc = REG_NOMATCH;
-        if (start < (size_t)text_len) {
-            start += aic_rt_string_char_width(
-                (const unsigned char*)(text + start), (size_t)text_len - start);
-            rc = aic_rt_regex_search(
-                &compiled, flags, text, (size_t)text_len, start, raw_match_count, matches);
+    int64_t after = -1;
+    AicVec items = {0};
+    while (after < text_len) {
+        AicRtRegexMatch item;
+        err = aic_rt_regex_next(&scan, after, &item);
+        if (err != 0) {
+            break;
         }
+        aic_rt_vec_adopt((unsigned char*)(uintptr_t)item.groups_ptr, item.group_count);
+        aic_rt_vec_push_counted(
+            &items.ptr, &items.len, &items.cap, sizeof(item), (const unsigned char*)&item, ops);
+        after = item.end;
     }
-#ifdef REG_NOMATCH
-    if (rc == REG_NOMATCH) {
-        free(matches);
-        free(text);
-        regfree(&compiled);
-        return 0;
+    aic_rt_regex_close(&scan);
+    if (err != 0 && err != 3) {
+        aic_rt_vec_release(items.ptr, items.cap, sizeof(AicRtRegexMatch), ops);
+        return err;
     }
-#endif
-    if (rc != 0) {
-        free(matches);
-        free(text);
-        regfree(&compiled);
-        return aic_rt_regex_map_exec_error(rc);
-    }
-    if (matches[0].rm_so < 0 || matches[0].rm_eo < matches[0].rm_so) {
-        free(matches);
-        free(text);
-        regfree(&compiled);
-        return 6;
-    }
-
-    size_t full_start = (size_t)matches[0].rm_so;
-    size_t full_end = (size_t)matches[0].rm_eo;
-    char* full = aic_rt_copy_bytes(text + full_start, full_end - full_start);
-
-    size_t group_count = raw_match_count - 1;
-    if (group_count > (size_t)INT64_MAX) {
-        free(full);
-        free(matches);
-        free(text);
-        regfree(&compiled);
-        return 5;
-    }
-    AicString* groups = NULL;
-    if (group_count > 0) {
-        groups = (AicString*)calloc(group_count, sizeof(AicString));
-    }
-
-    for (size_t i = 0; i < group_count; ++i) {
-        regmatch_t group = matches[i + 1];
-        size_t part_start = 0;
-        size_t part_end = 0;
-        if (group.rm_so >= 0 && group.rm_eo >= group.rm_so) {
-            part_start = (size_t)group.rm_so;
-            part_end = (size_t)group.rm_eo;
-        }
-        char* part = aic_rt_copy_bytes(text + part_start, part_end - part_start);
-        groups[i].ptr = part;
-        groups[i].len = (int64_t)(part_end - part_start);
-        groups[i].cap = (int64_t)(part_end - part_start);
-    }
-
-    free(matches);
-    free(text);
-    regfree(&compiled);
-    if (out_full_ptr != NULL) {
-        *out_full_ptr = full;
-    } else {
-        free(full);
-    }
-    if (out_full_len != NULL) {
-        *out_full_len = (int64_t)(full_end - full_start);
-    }
-    if (out_groups_ptr != NULL) {
-        *out_groups_ptr = (char*)groups;
-    } else {
-        aic_rt_string_free_parts(groups, group_count);
-    }
-    if (out_group_count != NULL) {
-        *out_group_count = (int64_t)group_count;
-    }
-    if (out_start != NULL) {
-        *out_start = (int64_t)full_start;
-    }
-    if (out_end != NULL) {
-        *out_end = (int64_t)full_end;
-    }
-    if (out_found != NULL) {
-        *out_found = 1;
-    }
+    *out_ptr = items.ptr;
+    *out_len = items.len;
+    *out_cap = items.cap;
     return 0;
 }
 

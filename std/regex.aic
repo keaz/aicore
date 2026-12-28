@@ -8,7 +8,7 @@
 ///
 /// In a text of AICore a `\` is `\\`, so the pattern for a point is `"\\."`.
 ///
-/// Each call reads the pattern again. A pattern from outside can need very much time and memory.
+/// Each call reads the pattern once. A pattern from outside can need very much time and memory.
 ///
 /// ## Example
 /// ```aic
@@ -87,8 +87,11 @@ intrinsic fn aic_regex_replace_intrinsic(regex: Regex, text: String, replacement
 /// The runtime part of `captures`.
 intrinsic fn aic_regex_captures_intrinsic(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError];
 
-/// The runtime part of `find_all`.
+/// The first match after an earlier one that ended at the byte `after`.
 intrinsic fn aic_regex_captures_after_intrinsic(regex: Regex, text: String, after: Int) -> Result[Option[RegexMatch], RegexError];
+
+/// The runtime part of `find_all`. The POSIX pattern and offsets stay inside this call.
+intrinsic fn aic_regex_find_all_intrinsic(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError];
 
 /// The flags of `compile`: none.
 ///
@@ -223,7 +226,8 @@ fn captures(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError
 }
 
 /// All matches, in the order of the text. No two of them have a character in common, and the vector
-/// is empty when there is no match.
+/// is empty when there is no match. One search prepares the pattern and text once. The matches
+/// own their text and groups, so they can outlive the input.
 ///
 /// `^` matches only at the start of the text, or of a line with `flag_multiline`, and not after
 /// each match. An empty match counts, except directly after another match: in `abba`, `b*` has the
@@ -241,19 +245,5 @@ fn captures(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError
 /// assert_eq(found[1].start, 5);
 /// ```
 fn find_all(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError] {
-    let mut found: Vec[RegexMatch] = vec.new_vec();
-    let mut after = -1;
-    loop {
-        match aic_regex_captures_after_intrinsic(regex, text, after) {
-            Ok(next) => match next {
-                Some(m) => {
-                    after = m.end;
-                    found = vec.push(found, m);
-                },
-                None => break,
-            },
-            Err(err) => return Err(err),
-        }
-    };
-    Ok(found)
+    aic_regex_find_all_intrinsic(regex, text)
 }
