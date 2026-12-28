@@ -214,3 +214,26 @@ fn header_paths_and_ranges_use_the_parser_even_with_comments() {
     }
     assert!(parser::declarations("module bad.;").is_none());
 }
+
+#[test]
+fn the_last_entry_releases_the_trees_before_merging() {
+    for entries in [1, 11] {
+        let project = app(entries, 5, 2);
+        let mut request = LoadRequest::new(&ON_DISK);
+        let mut seen = 0;
+        crate::package_check::check_package_entries(project.path(), &ON_DISK, |file, last| {
+            seen += 1;
+            assert_eq!(last, seen == entries);
+            if last {
+                request.last_entry();
+            }
+            let result = request.load_entry(file, LoadOptions::default())?;
+            assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+            assert_eq!(request.shared.as_ref().unwrap().is_empty(), last);
+            assert_eq!(result.module_files.len(), 3);
+            Ok(result.module_files)
+        })
+        .unwrap();
+        assert_eq!(seen, entries);
+    }
+}

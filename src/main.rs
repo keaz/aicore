@@ -54,7 +54,7 @@ use aicore::machine_paths::canonical_machine_path;
 use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
 use aicore::ownership::{render_share_report, ShareEntry};
-use aicore::package_check::{check_package, packages_of};
+use aicore::package_check::{check_package_entries, packages_of};
 use aicore::package_loader::{check_input, ON_DISK};
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
@@ -5757,7 +5757,10 @@ fn collect_check_data_unpositioned(
     let mut all = CheckData::default();
     let mut reported = checks::Reported::default();
     let mut request = aicore::package_loader::LoadRequest::for_input(input, &ON_DISK);
-    let mut check = |file: &Path| {
+    let mut check = |file: &Path, last: bool| {
+        if last {
+            request.last_entry();
+        }
         let front = match options.report_ownership {
             Some(_) => request.frontend_for_costs(file, frontend)?,
             None if options.show_holes => request.frontend(file, frontend)?,
@@ -5772,13 +5775,15 @@ fn collect_check_data_unpositioned(
         Ok(files)
     };
     if !input.is_dir() {
-        check(input)?;
+        check(input, true)?;
         return Ok(all);
     }
     match packages_of(input) {
         Ok(packages) => {
-            for package in packages {
-                check_package(&package, &ON_DISK, &mut check)?;
+            for (i, package) in packages.iter().enumerate() {
+                check_package_entries(package, &ON_DISK, |file, last| {
+                    check(file, last && i + 1 == packages.len())
+                })?;
             }
         }
         Err(diag) => all.diagnostics.push(diag),

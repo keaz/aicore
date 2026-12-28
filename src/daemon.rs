@@ -20,7 +20,7 @@ use crate::driver::{
     has_errors, run_frontend_without_tests, sort_diagnostics, FrontendOptions, FrontendOutput,
 };
 use crate::machine_paths;
-use crate::package_check::check_package;
+use crate::package_check::check_package_entries;
 use crate::package_loader::ON_DISK;
 use crate::package_workflow::{
     compute_package_checksum_for_path, lockfile_path, native_link_config,
@@ -339,7 +339,10 @@ impl DaemonState {
         let mut diagnostics = Vec::new();
         let mut cache_hit = true;
         let mut request = crate::package_loader::LoadRequest::for_input(&input, &ON_DISK);
-        let mut check = |file: &Path| {
+        let mut check = |file: &Path, last: bool| {
+            if last {
+                request.last_entry();
+            }
             let (front, is_hit) =
                 self.frontend_output(file, offline, &fingerprint, Some(&mut request))?;
             diagnostics.extend(front.diagnostics.iter().cloned());
@@ -348,10 +351,10 @@ impl DaemonState {
             Ok(front.module_files.clone())
         };
         if input.is_dir() {
-            check_package(&input, &ON_DISK, check)?;
+            check_package_entries(&input, &ON_DISK, check)?;
             dedup_diagnostics(&mut diagnostics);
         } else {
-            check(&input)?;
+            check(&input, true)?;
         }
         sort_diagnostics(&mut diagnostics);
         let ok = !has_errors(&diagnostics);

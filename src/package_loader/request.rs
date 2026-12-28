@@ -16,6 +16,7 @@ pub struct LoadRequest<'a> {
     pub(crate) sources: &'a Sources,
     contexts: BTreeMap<(PathBuf, bool), Context>,
     shared: Option<ParsedFiles>,
+    last_entry: bool,
 }
 
 pub(super) type ParsedFiles = BTreeMap<PathBuf, Rc<ParsedModule>>;
@@ -38,6 +39,7 @@ impl<'a> LoadRequest<'a> {
             sources,
             contexts: BTreeMap::new(),
             shared: Some(BTreeMap::new()),
+            last_entry: false,
         }
     }
 
@@ -48,6 +50,12 @@ impl<'a> LoadRequest<'a> {
         } else {
             Self::single(sources)
         }
+    }
+
+    /// Release shared trees after loading the next entry but before it
+    /// merges the items. This also covers the common one-entry directory.
+    pub fn last_entry(&mut self) {
+        self.last_entry = true;
     }
 
     pub(crate) fn single(sources: &'a Sources) -> Self {
@@ -118,6 +126,11 @@ impl<'a> LoadRequest<'a> {
         loader.is_incomplete = context.resolved.is_incomplete;
         loader.visit_entry()?;
         loader.check_std();
+        if std::mem::take(&mut self.last_entry) {
+            if let Some(shared) = loader.shared.take() {
+                shared.clear();
+            }
+        }
         Ok(loader.finish())
     }
 }
