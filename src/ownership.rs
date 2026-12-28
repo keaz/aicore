@@ -709,6 +709,8 @@ struct Flow {
     /// Whether the value, or a part of it, really has no other owner on some path.
     /// `owned` says less: it is also set for the result of a call that gives a view.
     may_own: bool,
+    /// Where the value of the path without another owner comes from.
+    own_at: Option<Span>,
     /// Belongs to these owners; the value cannot be kept past them.
     views: Views,
     /// Handles of parameters inside an owned value.
@@ -729,12 +731,21 @@ impl Flow {
         }
     }
 
+    /// The value of the expression at `span`, which a binding or a branch gets.
+    fn of_new_value(mut self, span: Span) -> Self {
+        if self.views.is_empty() && self.may_own {
+            self.own_at = self.own_at.or(Some(span));
+        }
+        self
+    }
+
     fn join(&mut self, other: Flow) {
         for (place, sources) in other.places {
             self.places.entry(place).or_default().extend(sources);
         }
         self.owned |= other.owned;
         self.may_own |= other.may_own;
+        self.own_at = self.own_at.or(other.own_at);
         join_views(&mut self.views, other.views);
         self.carried.extend(other.carried);
         join_loans(&mut self.borrows, other.borrows);
@@ -752,6 +763,8 @@ struct State {
     views: BTreeMap<RootId, Views>,
     /// Those of them that own their value on another path.
     may_own: BTreeSet<RootId>,
+    /// Where bindings got a value of their own.
+    own_at: BTreeMap<RootId, Span>,
     carried: BTreeMap<RootId, BTreeSet<Carried>>,
     /// What the references refer to.
     loans: BTreeMap<RootId, Loans>,
@@ -779,6 +792,9 @@ impl State {
         let mixed: Vec<RootId> = mixed.copied().collect();
         self.may_own.extend(mixed);
         self.may_own.extend(&other.may_own);
+        for (root, span) in other.own_at {
+            self.own_at.entry(root).or_insert(span);
+        }
         for (place, moved) in other.moved {
             self.moved.entry(place).or_insert(moved);
         }
@@ -808,6 +824,7 @@ impl State {
         self.used_up.retain(|place, _| place.root != root);
         self.views.remove(&root);
         self.may_own.remove(&root);
+        self.own_at.remove(&root);
         self.carried.remove(&root);
         self.loans.remove(&root);
         self.broken.remove(&root);
@@ -2761,6 +2778,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         } else {
             format!("'{name}'")
         };
+        if self.report_kept_on_one_path(&what, ty, owner, span) {
+            return;
+        }
         let is_vec = matches!(owner, Owner::Place(place)
             if self.place_type(place).is_some_and(|ty| short_name(&ty) == "Vec"));
         let owner = self.describe_owner(owner);
@@ -2771,6 +2791,29 @@ impl<'w, 'a> Walker<'w, 'a> {
             format!("use the value while {owner} holds it, or move {owner} as a whole")
         };
         self.unique_error("E1327", message, span, help, ty);
+    }
+
+    /// The case of [`Walker::report_kept`] where `owner` has its value for itself on one
+    /// path only, as `p` in `let p = if c { all[0] } else { [open()] };`. Returns whether it
+    /// is this case.
+    fn report_kept_on_one_path(&mut self, what: &str, ty: &str, owner: &Owner, span: Span) -> bool {
+        let Owner::Place(place) = owner else {
+            return false;
+        };
+        let is_mixed = self.state.views.contains_key(&place.root) && self.may_own(place);
+        let Some(own_at) = self.state.own_at.get(&place.root).filter(|_| is_mixed) else {
+            return false;
+        };
+        let own_at = *own_at;
+        let name = self.describe(place);
+        let message =
+            format!("cannot move {what}: on one path only '{name}' has it, and '{name}' keeps it");
+        let help = format!("use the value while '{name}' is there: declare '{name}' in an outer scope, or let the function return '{name}' and read the value afterwards");
+        let file = self.info.file.clone();
+        let diagnostic = self.unique_error("E1327", message, span, help, ty);
+        let label = format!("on this path, '{name}' owns the value");
+        Self::note(diagnostic, &file, own_at, label);
+        true
     }
 
     fn describe_owner(&self, owner: &Owner) -> String {
@@ -2845,6 +2888,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let mut taken = Flow {
             owned: flow.owned,
             may_own: flow.may_own,
+            own_at: flow.own_at,
             views: flow.views,
             carried: flow.carried,
             borrows: flow.borrows,
@@ -2928,7 +2972,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.refuse_lost_views(&flow, &expr_ty, *span);
                 let root = self.bind((1, symbol.0), name, binding_ty, RootKind::Local);
                 self.owe(&Place::root(root), &flow.owes, *span);
-                self.store_flow(root, flow);
+                self.store_flow(root, flow.of_new_value(expr.span));
             }
             ir::Stmt::Assign {
                 target,
@@ -3004,6 +3048,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         if !self.holds(&self.roots[root].ty).any() {
             return;
+        }
+        if let Some(span) = flow.own_at {
+            self.state.own_at.insert(root, span);
         }
         self.store_views(root, flow.views, flow.may_own);
         if !flow.carried.is_empty() {
@@ -3216,12 +3263,13 @@ impl<'w, 'a> Walker<'w, 'a> {
         if path.is_empty() {
             self.state.views.remove(&root);
             self.state.may_own.remove(&root);
+            self.state.own_at.remove(&root);
             self.state.carried.remove(&root);
             self.store_flow(
                 root,
                 Flow {
                     borrows: Loans::new(),
-                    ..taken
+                    ..taken.of_new_value(expr.span)
                 },
             );
         } else {
@@ -3420,7 +3468,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                 ..Flow::default()
             };
         }
-        self.take(flow, value.span, &MovedHow::Value)
+        let taken = self.take(flow, value.span, &MovedHow::Value);
+        taken.of_new_value(value.span)
     }
 
     /// The place an expression names, without reading it.
@@ -4042,6 +4091,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             places,
             owned: false,
             may_own: flow.may_own,
+            own_at: flow.own_at,
             views: flow.views,
             carried: BTreeSet::new(),
             borrows: flow.borrows,
@@ -4522,8 +4572,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 continue;
             };
             for place in flow.places.keys() {
-                let owners = self.owners_of(place).into_iter();
-                let owners = owners.map(|owner| (owner, only_if.clone()));
+                let mut owners = self.owners_of(place);
+                if self.may_own(place) {
+                    // On one path nobody else has the container.
+                    owners.insert(Owner::Place(place.clone()));
+                }
+                let owners = owners.into_iter().map(|owner| (owner, only_if.clone()));
                 join_views(&mut result.views, owners);
             }
             // The result is behind the reference in the argument.

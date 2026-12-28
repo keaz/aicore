@@ -197,6 +197,7 @@ error[E1277]: use of moved value 'scores'
 - a type with a `drop` method, because `drop` needs the whole value
 - `self` in a `&mut self` method, unless the method assigns the part again before it returns
 - a `Vec` element read with `vec.get`, `first` or `last` (use it in place, or take it out with [`vec.take_at` or `vec.swap_remove`](#taking-values-out-of-a-vec))
+- an element of a `Vec` that a variable owns on one path only. After `let p = if known { all[0] } else { [open()] };`, `p` is a name for a vector of `all` on one path, and owns a new vector on the other one. So `p[0]` cannot outlive `p`, as if `p` always owned the vector. Declare `p` in an outer scope, or let the function return `p` and read the element afterwards. After `p = [open()];`, the use of an element from before is `E1277`.
 - the value inside an `Arc` or thread-local
 - a variable that a closure captured, because the closure can run again
 

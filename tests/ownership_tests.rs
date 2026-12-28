@@ -464,6 +464,89 @@ fn parts_move_on_their_own() {
     ]);
 }
 
+/// `p` is a name for a vector of `v` on one path, and owns a new vector on the other one. An
+/// element of the new vector ends with `p`.
+#[test]
+fn an_element_of_a_vector_with_an_owner_on_one_path_ends_with_it() {
+    const KEPT: &str =
+        "E1327 cannot move this value: on one path only 'p' has it, and 'p' keeps it";
+    check_all(&[
+        (
+            "the element outlives the vector",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let o = { let p = if c { v[0] } else { [open()] }; p[0] }; map.size(o) }",
+            &[&format!("{KEPT} [[open()]: on this path, 'p' owns the value]")],
+        ),
+        (
+            "the place of the new vector",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let o = { let mut p = v[0]; if c { p = [open()]; }; p[0] }; map.size(o) }",
+            &[KEPT],
+        ),
+        (
+            "a `match`",
+            "fn f(c: Option[Int]) -> Int { let v = [[open()]]; let o = { let p = match c { Some(at) => v[at], None => [open()] }; p[0] }; map.size(o) }",
+            &[KEPT],
+        ),
+        (
+            "through a function",
+            "fn head(v: Vec[Map[String, Int]]) -> Map[String, Int] { v[0] } fn f(c: Bool) -> Int { let v = [[open()]]; let o = { let p = if c { v[0] } else { [open()] }; head(p) }; map.size(o) }",
+            &[KEPT],
+        ),
+        (
+            "the result of the function",
+            "fn f(v: Vec[Vec[Map[String, Int]]], c: Bool) -> Map[String, Int] { let p = if c { v[0] } else { [open()] }; p[0] }",
+            &[KEPT],
+        ),
+        (
+            "a type with `drop`",
+            "struct Lease { id: Int } impl Drop[Lease] { fn drop(self) -> () { () } } fn f(c: Bool) -> Int { let v = [[Lease { id: 1 }]]; let o = { let p = if c { v[0] } else { [Lease { id: 2 }] }; p[0] }; o.id }",
+            &[KEPT],
+        ),
+        (
+            "the vector gets a new value",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let mut p = if c { v[0] } else { [open()] }; let o = p[0]; p = [open()]; map.size(o) }",
+            &["E1277 "],
+        ),
+        (
+            "the element is used while the vector is there",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let p = if c { v[0] } else { [open()] }; let o = p[0]; map.size(o) }",
+            &[],
+        ),
+        (
+            "a variable with the new vector moves into `p`",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let new = [open()]; let o = { let p = if c { v[0] } else { new }; p[0] }; map.size(o) }",
+            &[KEPT],
+        ),
+        (
+            "the variable is in an outer scope",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let p = if c { v[0] } else { [open()] }; let o = { let n = 0; p[n] }; map.size(o) }",
+            &[],
+        ),
+        (
+            "the function returns the vector",
+            "fn pick(v: Vec[Vec[Map[String, Int]]], c: Bool) -> Vec[Map[String, Int]] { let p = if c { v[0] } else { [open()] }; p } fn f(c: Bool) -> Int { let v = [[open()]]; let p = pick(v, c); map.size(p[0]) }",
+            &[],
+        ),
+        (
+            "both paths name a kept vector",
+            "fn f(c: Bool) -> Int { let v = [[open()], [open()]]; let o = { let p = if c { v[0] } else { v[1] }; p[0] }; map.size(o) }",
+            &[],
+        ),
+        (
+            "the vector has another vector again",
+            "fn f(c: Bool) -> Int { let v = [[open()]]; let o = { let mut p = if c { v[0] } else { [open()] }; p = v[0]; p[0] }; map.size(o) }",
+            &[],
+        ),
+        (
+            "data has no such rule",
+            r#"struct Row { name: String, cells: Vec[Int] }
+fn text(c: Bool) -> Int { let v = [["a"]]; let o = { let p = if c { v[0] } else { ["b"] }; p[0] }; o.len() }
+fn list(c: Bool) -> Int { let v = [[[1]]]; let o = { let p = if c { v[0] } else { [[2, 3]] }; p[0] }; o.len }
+fn row(c: Bool) -> Int { let v = [[Row { name: "a", cells: [1] }]]; let o = { let p = if c { v[0] } else { [Row { name: "b", cells: [1, 2] }] }; p[0] }; o.cells.len }"#,
+            &[],
+        ),
+    ]);
+}
+
 #[test]
 fn generic_functions_state_what_they_copy() {
     check_all(&[
