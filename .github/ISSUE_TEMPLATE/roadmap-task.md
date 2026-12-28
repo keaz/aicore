@@ -27,7 +27,7 @@ Roadmap: #420
 
 Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit (`docs/selfhost/port-plan.md`). Until the ledger exists (#664), no file is `equal`.
 
-The compiler in `compiler/aic/` is frozen and does not get the feature. Keep `make selfhost-frozen-check`, `make test-selfhost` and `make selfhost-retirement-audit` green.
+The compiler in `compiler/aic/` is frozen (`docs/selfhost/scope-decision.md`) and does not get the feature. Keep `make selfhost-frozen-check`, `make test-selfhost` and `make selfhost-retirement-audit` green.
 
 ## Definition of Done (repository policy, see AGENTS.md)
 

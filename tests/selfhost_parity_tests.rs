@@ -4987,6 +4987,22 @@ fn selfhost_scope_decision_is_recorded_and_enforced() {
         );
     }
 
+    // The plan completes the decision, and each issue follows its rule for two compilers.
+    let plan = fs::read_to_string(root.join("docs/selfhost/port-plan.md")).expect("read the plan");
+    for needle in [
+        "Status: Accepted",
+        "(port-decision.md)",
+        "## Numbers Of The Gates",
+        "## A Change That Touches Both Compilers",
+    ] {
+        assert!(plan.contains(needle), "the plan misses {needle:?}");
+    }
+    assert!(decision.contains("(port-plan.md)"), "{decision}");
+    for page in ["AGENTS.md", ".github/ISSUE_TEMPLATE/roadmap-task.md"] {
+        let text = fs::read_to_string(root.join(page)).expect("read page");
+        assert!(text.contains("docs/selfhost/port-plan.md"), "{page}");
+    }
+
     // Issues, code comments and gates name the page of the older decision.
     let older = fs::read_to_string(root.join("docs/selfhost/scope-decision.md"))
         .expect("read the page of the older decision");
