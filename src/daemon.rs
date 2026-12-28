@@ -24,8 +24,8 @@ use crate::machine_paths;
 use crate::package_check::check_package;
 use crate::package_loader::ON_DISK;
 use crate::package_workflow::{
-    compute_package_checksum_for_path, native_link_config, resolve_dependency_context,
-    NativeLinkConfig, PackageOptions,
+    compute_package_checksum_for_path, lockfile_path, native_link_config,
+    resolve_dependency_context, NativeLinkConfig, PackageOptions,
 };
 use crate::parser;
 use crate::project_root::find_project_root;
@@ -53,6 +53,7 @@ struct BuildCacheEntry {
     fingerprint: String,
     output: PathBuf,
     output_sha256: String,
+    diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -408,7 +409,10 @@ impl DaemonState {
                 let now = sha256_file(&existing.output);
                 now.is_ok_and(|now| now == existing.output_sha256)
             };
-            if existing.fingerprint == fingerprint && is_same_file() {
+            if !output_fingerprint.is_empty()
+                && existing.fingerprint == fingerprint
+                && is_same_file()
+            {
                 self.stats.build_cache_hits += 1;
                 return Ok(json!({
                     "protocol_version": DAEMON_PROTOCOL_VERSION,
@@ -421,7 +425,7 @@ impl DaemonState {
                     "frontend_cache_hit": true,
                     "fingerprint": fingerprint,
                     "has_errors": false,
-                    "diagnostics": [],
+                    "diagnostics": existing.diagnostics,
                     "output_sha256": existing.output_sha256,
                     "duration_ms": started.elapsed().as_millis(),
                 }));
@@ -504,14 +508,17 @@ impl DaemonState {
         }
 
         let output_sha256 = sha256_file(&output)?;
-        self.build_cache.insert(
-            build_key,
-            BuildCacheEntry {
-                fingerprint: fingerprint.clone(),
-                output: output.clone(),
-                output_sha256: output_sha256.clone(),
-            },
-        );
+        if !output_fingerprint.is_empty() {
+            self.build_cache.insert(
+                build_key,
+                BuildCacheEntry {
+                    fingerprint: fingerprint.clone(),
+                    output: output.clone(),
+                    output_sha256: output_sha256.clone(),
+                    diagnostics: diagnostics.clone(),
+                },
+            );
+        }
 
         Ok(json!({
             "protocol_version": DAEMON_PROTOCOL_VERSION,
@@ -524,7 +531,7 @@ impl DaemonState {
             "frontend_cache_hit": frontend_cache_hit,
             "fingerprint": fingerprint,
             "has_errors": false,
-            "diagnostics": Vec::<Diagnostic>::new(),
+            "diagnostics": diagnostics,
             "output_sha256": output_sha256,
             "duration_ms": started.elapsed().as_millis(),
         }))
@@ -614,7 +621,8 @@ impl DaemonState {
         let found = [is_build, !is_build].into_iter().find_map(|of_build| {
             let entry = self.frontend_cache.get(&key(of_build))?;
             let is_right = of_build == is_build || !entry.output.has_tests;
-            (entry.fingerprint == fingerprint && is_right).then(|| Arc::clone(&entry.output))
+            (!fingerprint.is_empty() && entry.fingerprint == fingerprint && is_right)
+                .then(|| Arc::clone(&entry.output))
         });
         if let Some(output) = found {
             self.stats.frontend_cache_hits += 1;
@@ -631,13 +639,15 @@ impl DaemonState {
             output.check_panic_setting(&ON_DISK);
         }
         let output = Arc::new(output);
-        self.frontend_cache.insert(
-            key(is_build),
-            FrontendCacheEntry {
-                fingerprint: fingerprint.to_string(),
-                output: Arc::clone(&output),
-            },
-        );
+        if !fingerprint.is_empty() {
+            self.frontend_cache.insert(
+                key(is_build),
+                FrontendCacheEntry {
+                    fingerprint: fingerprint.to_string(),
+                    output: Arc::clone(&output),
+                },
+            );
+        }
         Ok((output, false))
     }
 
@@ -723,6 +733,8 @@ fn optional_u64(params: &Value, key: &str) -> anyhow::Result<Option<u64>> {
 }
 
 /// Identifies the state of everything that a check of `input` depends on.
+/// An empty fingerprint means that neither cache can validate this request.
+/// The frontend still runs and reports its own source diagnostics.
 pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<String> {
     let canonical_input = canonical_or_self(input.to_path_buf());
     let project_root = canonical_or_self(find_project_root(input));
@@ -738,8 +750,19 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
         format!("lockfile_used={}", dep_context.lockfile_used),
     ];
 
+    if dep_context.lockfile_used {
+        lines.push(format!(
+            "lock={}",
+            sha256_file(&lockfile_path(&project_root))?
+        ));
+    }
+    // Offline builds may load a locked copy instead of the source directory.
+    let mut roots = dep_context.source_roots;
+    roots.extend(dep_context.roots);
+    roots.sort();
+    roots.dedup();
     let mut dep_lines = Vec::new();
-    for root in dep_context.source_roots {
+    for root in roots {
         let canonical = canonical_or_self(root);
         if canonical == project_root || !canonical.exists() {
             continue;
@@ -759,6 +782,10 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
     diag_lines.sort();
     lines.extend(diag_lines);
 
+    let Ok(std) = crate::toolchain::std_fingerprint() else {
+        return Ok(String::new());
+    };
+    lines.push(format!("std={std}"));
     Ok(lines.join("\n"))
 }
 

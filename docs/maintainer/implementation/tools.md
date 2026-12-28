@@ -285,8 +285,9 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - frontend cache keyed by canonical input + `offline` + content fingerprint
   - build cache keyed by canonical input + output + artifact + `debug_info` + content fingerprint
 - Invalidation:
-  - fingerprints include package checksum + resolved dependency checksums + dependency-context markers
-  - dependency edits force deterministic cache misses
+  - `compute_input_fingerprint` covers the package, lockfile, dependency sources, resolved offline copies and dependency diagnostics.
+  - `toolchain::std_fingerprint` hashes the compiler's std version and the ordered roots used by the loader, including fallback modules and files that affect the version in E2127. An unvalidated library bypasses both caches.
+  - Build hits verify the artifact digest and return the same warnings as a fresh build. See the external std, offline edit and trust tests in `tests/e7_cli_tests.rs` (#716).
 - Determinism verification:
   - build responses include `output_sha256`
   - warm/cold parity tests compare artifact digests

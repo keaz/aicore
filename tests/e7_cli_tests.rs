@@ -7592,6 +7592,234 @@ fn daemon_builds_again_when_the_c_code_of_a_program_changes() {
     daemon.shutdown();
 }
 
+/// A project, a dependency and a private standard library in three separate directories.
+struct StdDaemon {
+    dir: tempfile::TempDir,
+    daemon: DaemonHarness,
+    id: u32,
+}
+
+impl StdDaemon {
+    fn new() -> Self {
+        let dir = tempdir().expect("test project");
+        write_incremental_daemon_demo(dir.path());
+        let app = dir.path().join("app");
+        fs::write(
+            app.join("src/main.aic"),
+            "module inc_app.main;\nimport std.math;\nimport inc_dep.main;\nfn main() -> Int { math.abs(-3) + inc_dep.main.base() }\n",
+        )
+        .expect("write main");
+        let lock = run_aic_in_dir(&app, &["lock"]);
+        assert!(lock.status.success(), "{lock:?}");
+        let root = dir.path().join("std");
+        copy_dir_recursive(&repo_root().join("std"), &root);
+        let daemon =
+            DaemonHarness::spawn_with_env(&app, &[("AIC_STD_ROOT", root.to_str().unwrap())]);
+        Self { dir, daemon, id: 0 }
+    }
+
+    fn request(&mut self, method: &str, offline: bool) -> Value {
+        self.id += 1;
+        let reply = self.daemon.request(&json!({
+            "jsonrpc": "2.0", "id": self.id, "method": method,
+            "params": {"input": "src/main.aic", "output": "warm", "offline": offline}
+        }));
+        assert!(reply.get("error").is_none(), "{reply:#}");
+        reply["result"].clone()
+    }
+
+    fn fresh(&self, method: &str, offline: bool) -> std::process::Output {
+        let root = self.dir.path().join("std");
+        let mut args = vec![method, "src/main.aic"];
+        if method == "check" {
+            args.push("--json");
+        } else {
+            args.extend(["-o", "cold"]);
+        }
+        if offline {
+            args.push("--offline");
+        }
+        run_aic_in_dir_with_env(
+            &self.dir.path().join("app"),
+            &args,
+            &[("AIC_STD_ROOT", root.to_str().unwrap())],
+        )
+    }
+
+    /// Check the full diagnostic, including the library version, file name and byte spans.
+    fn compare(&mut self, hit: bool, offline: bool) -> Value {
+        let warm = self.request("check", offline);
+        let cold = self.fresh("check", offline);
+        let expected: Value = serde_json::from_slice(&cold.stdout).expect("diagnostics");
+        assert_eq!(
+            warm["ok"],
+            cold.status.success(),
+            "{warm:#} vs {expected:#}"
+        );
+        assert_eq!(warm["diagnostics"], expected, "{warm:#}");
+        assert_eq!(warm["cache_hit"], hit, "{warm:#}");
+        warm
+    }
+
+    fn build(&mut self, expected: Option<i32>, hit: bool) -> Value {
+        // Ask for the build first so that a check cannot hide a stale build.
+        let warm = self.request("build", true);
+        let cold = self.fresh("build", true);
+        assert_eq!(cold.status.success(), expected.is_some(), "{cold:?}");
+        assert_eq!(warm["ok"], cold.status.success(), "{warm:#}");
+        assert_eq!(warm["cache_hit"], hit, "{warm:#}");
+        let check = self.fresh("check", true);
+        let diagnostics: Value = serde_json::from_slice(&check.stdout).expect("check");
+        assert_eq!(warm["diagnostics"], diagnostics, "{warm:#}");
+        if let Some(code) = expected {
+            for program in ["cold", "warm"] {
+                let run = Command::new(self.dir.path().join("app").join(program))
+                    .output()
+                    .expect("run the built program");
+                assert_eq!(run.status.code(), Some(code), "{program} {warm:#}");
+            }
+            assert!(warm["output_sha256"].is_string());
+        } else {
+            assert!(warm["output_sha256"].is_null(), "{warm:#}");
+        }
+        warm
+    }
+}
+
+#[test]
+fn daemon_rechecks_an_external_std_after_a_syntax_error_and_recovery() {
+    let mut test = StdDaemon::new();
+    let math = test.dir.path().join("std/math.aic");
+    let original = fs::read_to_string(&math).unwrap();
+    let first = test.compare(false, false);
+    assert_eq!(first["diagnostics"], json!([]));
+    test.compare(true, false);
+    fs::write(&math, format!("{original}\nfn unfinished(")).unwrap();
+    let failed = test.compare(false, false);
+    let codes: Vec<_> = failed["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["code"])
+        .collect();
+    for code in ["E1022", "E2127"] {
+        assert!(codes.iter().any(|found| **found == code), "{failed:#}");
+    }
+    assert_ne!(failed["fingerprint"], first["fingerprint"]);
+    test.compare(true, false);
+    test.compare(false, true);
+    // A change to another module changes the version in E2127.
+    fs::write(test.dir.path().join("std/extra.aic"), "module std.extra;\n").unwrap();
+    let changed = test.compare(false, true);
+    assert_ne!(changed["diagnostics"], failed["diagnostics"]);
+    fs::remove_file(test.dir.path().join("std/extra.aic")).unwrap();
+    fs::write(&math, original).unwrap();
+    assert_eq!(
+        test.compare(false, false)["fingerprint"],
+        first["fingerprint"]
+    );
+    test.compare(true, false);
+    test.daemon.shutdown();
+}
+
+#[test]
+fn daemon_rebuilds_after_same_length_std_edits_fallback_and_restoration() {
+    let mut test = StdDaemon::new();
+    let math = test.dir.path().join("std/math.aic");
+    let write = |n| {
+        fs::write(
+            &math,
+            format!("module std.math;\nfn abs(x: Int) -> Int {{ x + {n} }}\n"),
+        )
+        .unwrap()
+    };
+    let first = test.build(Some(43), false);
+    test.build(Some(43), true);
+    write(8);
+    let edited = test.build(Some(45), false);
+    assert_ne!(first["output_sha256"], edited["output_sha256"]);
+    write(9);
+    test.build(Some(46), false);
+    test.build(Some(46), true);
+    fs::write(&math, "module std.math;\nfn unfinished(").unwrap();
+    test.build(None, false);
+    fs::remove_file(&math).unwrap();
+    test.build(Some(43), false);
+    write(8);
+    test.build(Some(45), false);
+    fs::write(
+        test.dir.path().join("dep/src/main.aic"),
+        "module inc_dep.main;\npub fn base() -> Int { 41 }\n",
+    )
+    .unwrap();
+    // An offline build uses the locked copy until the new dependency is locked.
+    test.build(Some(45), false);
+    assert_eq!(test.compare(false, false)["ok"], false);
+    let lock = run_aic_in_dir(&test.dir.path().join("app"), &["lock"]);
+    assert!(lock.status.success(), "{lock:?}");
+    test.build(Some(46), false);
+    test.build(Some(46), true);
+    test.daemon.shutdown();
+}
+
+#[test]
+fn daemon_detects_new_and_removed_nested_std_modules() {
+    let mut test = StdDaemon::new();
+    let app = test.dir.path().join("app/src/main.aic");
+    fs::write(
+        app,
+        "module inc_app.main;\nimport std.extra.value;\nfn main() -> Int { value.read() }\n",
+    )
+    .unwrap();
+    let missing = test.compare(false, false);
+    assert_eq!(missing["ok"], false);
+    test.compare(true, false);
+    let extra = test.dir.path().join("std/extra");
+    fs::create_dir(&extra).unwrap();
+    let file = extra.join("value.aic");
+    fs::write(&file, "module std.extra.value;\nfn read() -> Int { 1 }\n").unwrap();
+    assert_eq!(test.compare(false, false)["ok"], true);
+    test.compare(true, false);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(
+        test.compare(false, false)["diagnostics"],
+        missing["diagnostics"]
+    );
+    test.daemon.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_checks_the_selected_std_identity_and_trust_boundary() {
+    use std::os::unix::fs::symlink;
+    let mut test = StdDaemon::new();
+    let root = test.dir.path().join("std");
+    let other = test.dir.path().join("another");
+    let original = test.compare(false, false);
+    fs::rename(&root, &other).unwrap();
+    symlink(&other, &root).unwrap();
+    let linked = test.compare(false, false);
+    assert_ne!(linked["fingerprint"], original["fingerprint"]);
+    test.compare(true, false);
+    let file = root.join("math.aic");
+    let outside = test.dir.path().join("outside.aic");
+    fs::rename(&file, &outside).unwrap();
+    symlink(&outside, &file).unwrap();
+    let untrusted = test.compare(false, false);
+    assert!(untrusted["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["code"] == "E1314"));
+    assert_eq!(untrusted["fingerprint"], "");
+    test.compare(false, false);
+    fs::remove_file(&file).unwrap();
+    fs::rename(&outside, &file).unwrap();
+    // Only the original, validated result may be reused.
+    assert_eq!(test.compare(true, false)["ok"], true);
+    test.daemon.shutdown();
+}
+
 #[test]
 fn daemon_cache_invalidation_tracks_dependency_content_hashes() {
     let demo = tempdir().expect("demo");
