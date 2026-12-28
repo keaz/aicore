@@ -676,7 +676,43 @@ static void test_json_number(const char* bytes, size_t len) {
     test_free(text);
 }
 
+/* Finding or replacing "x" must still check the rest of the object. An error
+ * in the new value belongs to that text, even when the object also repeats a key. */
+static void test_object_error_location(void) {
+    const char object[] = "{\"x\":1,\n\"b\":}";
+    TestText bad = test_text(object, sizeof(object) - 1);
+    char* out;
+    int64_t len, kind, found;
+    int64_t rc = aic_rt_json_object_get(
+        bad.ptr, bad.len, bad.len, "x", 1, 1, &out, &len, &kind, &found);
+    if (rc != AIC_RT_JSON_ERR_INVALID_JSON || out != NULL || found != 0 ||
+        aic_rt_json_last_error_offset != (int64_t)bad.len - 1 ||
+        aic_rt_json_last_error_line != 2 || aic_rt_json_last_error_column != 5) {
+        test_fail("a JSON error after the key", bad);
+    }
+    rc = aic_rt_json_object_set(
+        bad.ptr, bad.len, bad.len, "x", 1, 1, "0", 1, 1, &out, &len, &kind);
+    if (rc != AIC_RT_JSON_ERR_INVALID_JSON || out != NULL ||
+        aic_rt_json_last_error_offset != (int64_t)bad.len - 1 ||
+        aic_rt_json_last_error_line != 2 || aic_rt_json_last_error_column != 5) {
+        test_fail("a JSON error after the replaced key", bad);
+    }
+    test_free(bad);
+    const char repeated[] = "{\"x\":0,\"x\":1}";
+    bad = test_text("[1,\n ]", 6);
+    rc = aic_rt_json_object_set(
+        repeated, sizeof(repeated) - 1, 0, "x", 1, 1,
+        bad.ptr, bad.len, bad.len, &out, &len, &kind);
+    if (rc != AIC_RT_JSON_ERR_INVALID_JSON || out != NULL ||
+        aic_rt_json_last_error_offset != 5 ||
+        aic_rt_json_last_error_line != 2 || aic_rt_json_last_error_column != 2) {
+        test_fail("a JSON error in the new value", bad);
+    }
+    test_free(bad);
+}
+
 static void test_json_texts(void) {
+    test_object_error_location();
     /* Strings: random bytes, and pieces that are right or wrong. */
     static const char* const pieces[] = {
         "\\n", "\\\"", "\\\\", "\\/", "\\u0041", "\\u00e9", "\\u20AC", "\\ud83d\\ude00", "\\ud83d",

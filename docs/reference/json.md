@@ -45,6 +45,32 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Both write the same text for a type. `import std.json;` is needed for the calls, the bounds and an `impl`, and not for the derive. For a type with type arguments, write `Deserialize::from_json::[Page[Int]](json)` or call it through a type alias.
 
+## Many keys in one object
+
+Use `object_get` for one lookup and `object_set` for one change. Both check the whole object for repeated keys. Each `object_set` also writes a new object. When the next step needs many keys, use a `Map[String, JsonValue]` to read the object once.
+
+```aic
+import std.json;
+import std.map;
+
+fn update(doc: JsonValue) -> Result[JsonValue, JsonError] {
+    let marker: Option[Map[String, JsonValue]] = None;
+    let mut fields = json.decode_with(doc, marker)?;
+    let old = map.get(fields, "port").unwrap_or(json.encode_int(80));
+    fields = map.insert(fields, "previous", old);
+    fields = map.insert(fields, "port", json.encode_int(8080));
+    json.encode(fields)
+}
+```
+
+- To start from an empty object, use `let mut fields: Map[String, JsonValue] = map.new_map();`. Each `map.insert` updates the map. The last value for a key wins. `json.encode` writes one object with the keys in sorted order.
+- `decode_with` refuses a repeated key in the input object, even if a different spelling uses a JSON escape. `map.get` returns `None` for a missing key. A JSON `null` is a value of its own. The original object and values already read stay as they were.
+- Prefer the `encode_` functions for new values. When a value comes from text, use `parse` before inserting it if every input must be valid. `encode` checks the values left in the map, including their JSON text. A value replaced before then is gone. Use `object_set` when each intermediate object or its error matters.
+- For matching bytes, use values without spaces around their JSON tokens. A map writes the raw value as supplied. A later `object_set` reads the previous value back without those outer spaces.
+- A map stores the decoded keys and the values for later lookups. If you only need to visit every value once in the order of the text, use `object_values`.
+
+[Count events whose names come from the input](../../examples/data/json_dynamic_fields.aic) shows repeated lookups and changes in one map.
+
 ## The forms
 
 | Type | JSON |

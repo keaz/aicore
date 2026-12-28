@@ -1380,6 +1380,67 @@ fn counting_needs_a_program_with_its_runtime() {
     }
 }
 
+/// A lookup copies only the result. Updating a different field writes the
+/// large string once, into the new object. Neither operation copies the input.
+#[test]
+fn json_plain_keys_and_values_are_borrowed_until_the_result_is_ready() {
+    let body = r#"import std.json;
+fn main() -> Int {
+    let original = JsonValue { raw: "{\"a\":\"FILL\",\"b\":2,\"c\":3,\"x\":4}", kind: ObjectValue };
+    let Ok(Some(previous)) = json.object_get(original, "x") else { return 1 };
+    let Ok(changed) = json.object_set(original, "x", json.encode_int(42)) else { return 2 };
+    if previous.raw != "4" || changed.raw != "{\"a\":\"FILL\",\"b\":2,\"c\":3,\"x\":42}" { return 3 };
+    0
+}
+"#;
+    let run = count_with(
+        &body.replace("FILL", &"t".repeat(4096)),
+        &["--release"],
+        &[],
+    );
+    assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+    assert!(run.is_balanced());
+    // Two arrays of entries, the old number, the new number and the result.
+    assert!(run.blocks() <= 5, "{:#}", run.report);
+    assert!(run.number("copy.bytes") <= 4096 + 64, "{:#}", run.report);
+}
+
+/// Construct, overwrite, encode, count the keys and read every value by key.
+/// A whole-object call inside either loop would exceed the per-field limits.
+#[test]
+fn json_dynamic_batches_keep_memory_traffic_linear() {
+    let body = r#"import std.json;
+fn main() -> Int {
+    let mut fields: Map[String, JsonValue] = map.new_map();
+    for i in 0..FIELDS {
+        fields = map.insert(fields, f"field{i}", json.encode_int(i));
+    };
+    for i in 0..FIELDS {
+        fields = map.insert(fields, f"field{i}", json.encode_int(FIELDS + i));
+    };
+    let Ok(doc) = json.encode(fields) else { return 1 };
+    let Ok(names) = json.object_keys(doc) else { return 2 };
+    if names.len != FIELDS { return 3 };
+    let marker: Option[Map[String, JsonValue]] = None;
+    let Ok(index) = json.decode_with(doc, marker) else { return 4 };
+    for i in 0..FIELDS {
+        let Some(value) = map.get(index, f"field{i}") else { return 5 };
+        let Ok(number) = json.decode_int(value) else { return 6 };
+        if number != FIELDS + i { return 7 };
+    };
+    0
+}
+"#;
+    for fields in [100, 200, 400, 800] {
+        let program = body.replace("FIELDS", &fields.to_string());
+        let run = count_with(&program, &["--release"], &[]);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+        assert!(run.is_balanced());
+        assert!(run.blocks() <= 10 * fields, "{:#}", run.report);
+        assert!(run.number("copy.bytes") <= 96 * fields, "{:#}", run.report);
+    }
+}
+
 /// An error of `std.json` has a path (#570). A text without an error must not pay for it:
 /// 64 allocations and 28 larger blocks for each round are the numbers from before.
 #[test]

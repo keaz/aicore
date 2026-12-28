@@ -66,6 +66,7 @@ Notes:
   - `examples/io/env_config.aic`
   - `examples/io/subprocess_pipeline.aic`
 - In `std.regex`, `find_all` uses a single runtime call (#718). Only the C runtime can keep the POSIX engine, the NUL-terminated string and the offsets together through the search. `aic_rt_regex_next` in `src/codegen/runtime/part05.c` also serves `captures`. The generator checks the field order of `RegexMatch`, supplies the element operations and takes over the result vector. The runtime adopts each group vector before the push, so a later search error can release all earlier matches. `tests/runtime/regex_scan.c` checks the two POSIX paths, a failure during a scan and the fallback without POSIX.
+- Dynamic JSON (#719) uses the existing `Map[String, JsonValue]` reader and writer for many operations. The reader checks the final entry count against the map size so a repeated decoded key cannot disappear during insertion. The writer uses entries in key order. In `src/codegen/runtime/part05.c`, the individual object operations borrow the input until the result owns its bytes. `AicJsonObjectEntry.decoded_key` is the only key buffer they own. An ordered object needs only an adjacent key comparison to check uniqueness. `tests/json_types_tests.rs` compares the map and individual operations, and `tests/memory_count_tests.rs` bounds the number of allocations and copied bytes per field.
 - Data/text/regex/datetime contracts and examples:
   - `docs/data-text/README.md`
   - `docs/data-text/cookbook.md`
@@ -77,6 +78,7 @@ Notes:
   - `examples/data/json_checked_decoding.aic`
   - `examples/data/json_derive.aic`
   - `examples/data/json_derive_invalid.aic`
+  - `examples/data/json_dynamic_fields.aic`
   - `examples/data/json_field_names.aic`
   - `examples/data/json_field_names_invalid.aic`
   - `examples/data/json_handles_invalid.aic`

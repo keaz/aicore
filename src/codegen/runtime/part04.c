@@ -7010,13 +7010,15 @@ int64_t aic_rt_async_poll_string(int64_t op_handle, char** out_ptr, int64_t* out
 #define AIC_RT_JSON_KIND_ARRAY 4L
 #define AIC_RT_JSON_KIND_OBJECT 5L
 
+/* Values and plain keys point into the input. Only a key that needed
+ * decoding has a buffer of its own. */
 typedef struct {
-    char* key;
+    const char* key;
     size_t key_len;
     const char* value_ptr;
     size_t value_len;
     int64_t value_kind;
-    int value_owned;
+    char* decoded_key;
 } AicJsonObjectEntry;
 
 static AIC_RT_INLINE int aic_rt_json_is_space(char ch) {

@@ -336,6 +336,8 @@ examples/data/json_checked_decoding.aic prints 42
 examples/data/json_derive.aic formatted
 examples/data/json_derive.aic prints 42
 examples/data/json_derive_invalid.aic formatted
+examples/data/json_dynamic_fields.aic formatted
+examples/data/json_dynamic_fields.aic prints 42
 examples/data/json_field_names.aic formatted
 examples/data/json_field_names.aic prints 42
 examples/data/json_handles_invalid.aic formatted

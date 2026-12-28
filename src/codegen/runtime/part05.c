@@ -653,10 +653,7 @@ static void aic_rt_json_free_entries(AicJsonObjectEntry* entries, size_t count) 
         return;
     }
     for (size_t i = 0; i < count; ++i) {
-        free(entries[i].key);
-        if (entries[i].value_owned && entries[i].value_ptr != NULL) {
-            free((void*)entries[i].value_ptr);
-        }
+        free(entries[i].decoded_key);
     }
     free(entries);
 }
@@ -679,9 +676,20 @@ static int aic_rt_json_entry_ptr_cmp(const void* left, const void* right) {
     );
 }
 
+/* A previous object_set or a map writes the keys in strictly increasing order.
+ * In that case checking adjacent entries proves uniqueness without a sort. */
+static int aic_rt_json_keys_in_order(const AicJsonObjectEntry* entries, size_t count) {
+    for (size_t i = 1; i < count; ++i) {
+        if (aic_rt_json_entry_cmp(&entries[i - 1], &entries[i]) >= 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Whether two of the entries have the same key. */
 static int aic_rt_json_has_repeated_key(const AicJsonObjectEntry* entries, size_t count) {
-    if (count < 2) {
+    if (aic_rt_json_keys_in_order(entries, count)) {
         return 0;
     }
     const AicJsonObjectEntry** sorted =
@@ -706,7 +714,8 @@ static AicJsonObjectEntry* aic_rt_json_find_entry(
     size_t key_len
 ) {
     for (size_t i = 0; i < count; ++i) {
-        if (entries[i].key_len == key_len && memcmp(entries[i].key, key, key_len) == 0) {
+        if (entries[i].key_len == key_len &&
+            (key_len == 0 || memcmp(entries[i].key, key, key_len) == 0)) {
             return &entries[i];
         }
     }
@@ -774,17 +783,25 @@ static int64_t aic_rt_json_collect_object_entries(
     }
 
     while (pos < len) {
-        char* key = NULL;
-        size_t key_len = 0;
-        int64_t key_rc = aic_rt_json_decode_string_token(text, len, &pos, &key, &key_len);
-        if (key_rc != 0) {
-            free(key);
-            aic_rt_json_free_entries(entries, count);
-            return key_rc;
+        const char* key;
+        size_t key_len;
+        char* decoded = NULL;
+        size_t end = aic_rt_json_plain_end(text, len, pos + 1, 1);
+        if (text[pos] == '"' && end < len && text[end] == '"') {
+            key = text + pos + 1;
+            key_len = end - pos - 1;
+            pos = end + 1;
+        } else {
+            int64_t key_rc = aic_rt_json_decode_string_token(text, len, &pos, &decoded, &key_len);
+            if (key_rc != 0) {
+                aic_rt_json_free_entries(entries, count);
+                return key_rc;
+            }
+            key = decoded;
         }
         aic_rt_json_skip_ws(text, len, &pos);
         if (pos >= len || text[pos] != ':') {
-            free(key);
+            free(decoded);
             aic_rt_json_free_entries(entries, count);
             return 1;
         }
@@ -795,14 +812,14 @@ static int64_t aic_rt_json_collect_object_entries(
         int64_t value_kind = 0;
         int64_t value_rc = aic_rt_json_parse_value(text, len, &pos, &value_kind, 1);
         if (value_rc != 0) {
-            free(key);
+            free(decoded);
             aic_rt_json_free_entries(entries, count);
             return value_rc;
         }
         size_t value_end = pos;
 
         AicJsonObjectEntry entry = {
-            key, key_len, text + value_start, value_end - value_start, value_kind, 0
+            key, key_len, text + value_start, value_end - value_start, value_kind, decoded
         };
         aic_rt_json_push_entry(&entries, &count, &cap, entry);
 
@@ -1278,59 +1295,40 @@ int64_t aic_rt_json_object_set(
         return value_rc;
     }
 
-    char* object_copy = aic_rt_copy_bytes(object_ptr, (size_t)object_len);
-    char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)key_len);
-    char* value_copy = aic_rt_copy_bytes(value_ptr, (size_t)value_len);
-
+    /* The caller keeps both texts alive until the result has its own bytes.
+     * Only the decoded keys belong to the entries. */
     AicJsonObjectEntry* entries = NULL;
     size_t count = 0;
     int64_t collect_rc =
-        aic_rt_json_collect_object_entries(object_copy, (size_t)object_len, &entries, &count);
+        aic_rt_json_collect_object_entries(object_ptr, (size_t)object_len, &entries, &count);
     if (collect_rc != 0) {
-        free(object_copy);
-        free(key_copy);
-        free(value_copy);
-        aic_rt_json_free_entries(entries, count);
         return collect_rc;
     }
 
-    size_t cap = count;
-    AicJsonObjectEntry entry = {
-        key_copy, (size_t)key_len, value_copy, (size_t)value_len, value_kind, 1
-    };
     AicJsonObjectEntry* existing =
-        aic_rt_json_find_entry(entries, count, key_copy, (size_t)key_len);
+        aic_rt_json_find_entry(entries, count, key_ptr, (size_t)key_len);
     if (existing != NULL) {
-        /* Its value is a part of `object_copy`. */
-        free(existing->key);
-        *existing = entry;
+        existing->value_ptr = value_ptr;
+        existing->value_len = (size_t)value_len;
+        existing->value_kind = value_kind;
     } else {
+        size_t cap = count;
+        AicJsonObjectEntry entry = {
+            key_ptr == NULL ? "" : key_ptr, (size_t)key_len,
+            value_ptr, (size_t)value_len, value_kind, NULL
+        };
         aic_rt_json_push_entry(&entries, &count, &cap, entry);
     }
 
-    qsort(entries, count, sizeof(AicJsonObjectEntry), aic_rt_json_entry_cmp);
-
-    char** key_json = NULL;
-    int64_t* key_json_len = NULL;
-    if (count > 0) {
-        key_json = (char**)calloc(count, sizeof(char*));
-        key_json_len = (int64_t*)calloc(count, sizeof(int64_t));
+    if (!aic_rt_json_keys_in_order(entries, count)) {
+        qsort(entries, count, sizeof(AicJsonObjectEntry), aic_rt_json_entry_cmp);
     }
 
+    /* Measure escaped keys first, then write them straight into the result. */
     size_t total_len = 2;
     for (size_t i = 0; i < count; ++i) {
-        aic_rt_json_escape_string(
-            entries[i].key,
-            entries[i].key_len,
-            &key_json[i],
-            &key_json_len[i]
-        );
-        if (count > 0) {
-            total_len += (size_t)key_json_len[i] + 1 + entries[i].value_len;
-            if (i + 1 < count) {
-                total_len += 1;
-            }
-        }
+        size_t quoted = aic_rt_json_write_string(entries[i].key, entries[i].key_len, NULL);
+        total_len += quoted + 1 + entries[i].value_len + (i > 0);
     }
 
     char* out = (char*)malloc(total_len + 1);
@@ -1341,8 +1339,7 @@ int64_t aic_rt_json_object_set(
         if (i > 0) {
             out[pos++] = ',';
         }
-        memcpy(out + pos, key_json[i], (size_t)key_json_len[i]);
-        pos += (size_t)key_json_len[i];
+        pos += aic_rt_json_write_string(entries[i].key, entries[i].key_len, out + pos);
         out[pos++] = ':';
         if (entries[i].value_len > 0) {
             memcpy(out + pos, entries[i].value_ptr, entries[i].value_len);
@@ -1364,12 +1361,6 @@ int64_t aic_rt_json_object_set(
         *out_kind = AIC_RT_JSON_KIND_OBJECT;
     }
 
-    free(object_copy);
-    for (size_t i = 0; i < count; ++i) {
-        free(key_json[i]);
-    }
-    free(key_json);
-    free(key_json_len);
     aic_rt_json_free_entries(entries, count);
     return 0;
 }
@@ -1414,22 +1405,16 @@ int64_t aic_rt_json_object_get(
         return 2;
     }
 
-    char* object_copy = aic_rt_copy_bytes(object_ptr, (size_t)object_len);
-    char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)key_len);
-
     AicJsonObjectEntry* entries = NULL;
     size_t count = 0;
     int64_t collect_rc =
-        aic_rt_json_collect_object_entries(object_copy, (size_t)object_len, &entries, &count);
+        aic_rt_json_collect_object_entries(object_ptr, (size_t)object_len, &entries, &count);
     if (collect_rc != 0) {
-        free(object_copy);
-        free(key_copy);
-        aic_rt_json_free_entries(entries, count);
         return collect_rc;
     }
 
     AicJsonObjectEntry* entry =
-        aic_rt_json_find_entry(entries, count, key_copy, (size_t)key_len);
+        aic_rt_json_find_entry(entries, count, key_ptr, (size_t)key_len);
     if (entry != NULL) {
         char* out = aic_rt_copy_bytes(entry->value_ptr, entry->value_len);
         if (out_ptr != NULL) {
@@ -1448,8 +1433,6 @@ int64_t aic_rt_json_object_get(
         }
     }
 
-    free(object_copy);
-    free(key_copy);
     aic_rt_json_free_entries(entries, count);
     return 0;
 }
@@ -1490,9 +1473,11 @@ static int64_t aic_rt_json_object_parts(
                 items[i].ptr = aic_rt_copy_bytes(entry->value_ptr, entry->value_len);
                 items[i].len = (int64_t)entry->value_len;
             } else {
-                items[i].ptr = entry->key;
+                items[i].ptr = entry->decoded_key != NULL
+                    ? entry->decoded_key
+                    : aic_rt_copy_bytes(entry->key, entry->key_len);
                 items[i].len = (int64_t)entry->key_len;
-                entry->key = NULL;
+                entry->decoded_key = NULL;
             }
             items[i].cap = items[i].len;
         }
