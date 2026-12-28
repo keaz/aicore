@@ -175,8 +175,39 @@ static void payloads(int64_t size) {
     end(a);
 }
 
+/* Reproduce the point after the last receiver has counted down and before
+ * it enters the channel. Leaving that channel can release a queued value,
+ * including while a selector still has links in other channels. */
+static void fail_on_drop(void* value) {
+    (void)value;
+    aic_rt_panic("queued", 6, 6, 0, 0, NULL);
+}
+
+static void wait_for_drop(void* ids) {
+    (void)aic_rt_conc_wait_any(ids, COPIES, INT64_MAX);
+}
+
+static void panic_during_registration(void) {
+    int64_t a = channel(), b = channel(), payload = 7;
+    AicRtBoxOps ops = {.release = fail_on_drop, .size = sizeof(payload), .ordered = 1};
+    assert(aic_rt_conc_send_value(b, &payload, sizeof(payload), &ops, 0) == 0);
+    aic_rt_conc_sender_end(b);
+    AicConcChannelSlot* slot = aic_rt_conc_owned_channel(b);
+    assert(slot && atomic_fetch_sub(&slot->receivers, 1) == 1);
+    int64_t ids[COPIES];
+    for (int i = 0; i < COPIES; ++i) {
+        ids[i] = i == COPIES - 1 ? b : a;
+    }
+    assert(aic_rt_catch(wait_for_drop, ids) == 1);
+    assert(watchers(a) == 0);
+    send_int(a, 17);
+    take(a, 17);
+    end(a);
+}
+
 int main(void) {
     ordering();
+    panic_during_registration();
     payloads(8);
     payloads(128);
 #ifdef AIC_RT_CHECK_LEAKS

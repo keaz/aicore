@@ -239,6 +239,8 @@ const RUNS_CODE: &[&str] = &[
     "conc_tl_end",
     "conc_tl_new",
     "conc_tl_set",
+    "conc_wait_any",
+    "conc_wait_pair",
     "env_set_args",
     "handle_detach",
     "handle_release",

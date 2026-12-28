@@ -5873,11 +5873,13 @@ static int aic_rt_conc_select_sleep(AicConcSelect* wait, int64_t now, int64_t de
 #endif
 }
 
-/* Called with the select mutex, also on POSIX thread cancellation. Removing
- * a link excludes all concurrent notifiers of that link before we go on. */
-static void aic_rt_conc_select_end(void* raw) {
-    AicConcSelect* wait = (AicConcSelect*)raw;
-    pthread_mutex_unlock(&wait->mutex);
+/* Leaving a channel can run a queued value's drop method. A panic while
+ * registering, or halfway through removal, must leave no links behind.
+ * Decrement linked before leaving, so cleanup resumes at the next link. */
+static void aic_rt_conc_select_clear(AicConcSelect* wait) {
+    if (wait->links == NULL) {
+        return;
+    }
     while (wait->linked > 0) {
         AicConcWatch* link = &wait->links[--wait->linked];
         AicConcChannelSlot* slot = link->channel;
@@ -5893,6 +5895,14 @@ static void aic_rt_conc_select_end(void* raw) {
     if (wait->links != wait->local) {
         free(wait->links);
     }
+    wait->links = NULL;
+}
+
+/* Called with the select mutex, also on POSIX thread cancellation. */
+static void aic_rt_conc_select_end(void* raw) {
+    AicConcSelect* wait = (AicConcSelect*)raw;
+    pthread_mutex_unlock(&wait->mutex);
+    aic_rt_conc_select_clear(wait);
 }
 
 /* Borrow the ids of the receivers. Return 0 to look again, including at the
@@ -5901,7 +5911,7 @@ int64_t aic_rt_conc_wait_any(const int64_t* ids, int64_t count, int64_t deadline
     if (ids == NULL || count <= 0 || (uint64_t)count > SIZE_MAX / sizeof(AicConcWatch)) {
         return 4;
     }
-    AicConcSelect wait = {0};
+    AicConcSelect wait AIC_RT_ON_EXIT(aic_rt_conc_select_clear) = {0};
     int error = pthread_mutex_init(&wait.mutex, NULL);
     if (error != 0) {
         return aic_rt_conc_map_errno(error);
