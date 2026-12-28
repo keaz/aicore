@@ -5456,3 +5456,73 @@ fn main() -> Int { 0 }
     assert_eq!(checks("literal"), without);
     assert!(checks("too_short") > without);
 }
+
+/// `list[i].x += e` looks for the item once: it reads and writes at the same address (#705).
+#[test]
+fn a_change_with_an_operator_looks_for_the_item_once() {
+    let source = r#"
+import std.vec;
+
+struct Point { x: Int, y: Float }
+struct Row { cells: Vec[Int], at: Point }
+
+fn number(from: Vec[Int], i: Int) -> Vec[Int] { let mut list = from; list[i] += 2; list }
+fn field(from: Vec[Point], i: Int) -> Vec[Point] { let mut list = from; list[i].y *= 2.0; list }
+fn deep(from: Vec[Row], i: Int) -> Vec[Row] { let mut list = from; list[i].cells[i] %= 3; list }
+fn bits(from: Vec[UInt8], i: Int) -> Vec[UInt8] { let mut list = from; list[i] <<= 1; list }
+fn main() -> Int { 0 }
+"#;
+    let llvm = emit_checked(source);
+    for (name, lists) in [("number", 1), ("field", 1), ("deep", 2), ("bits", 1)] {
+        let body = function_body(&llvm, &format!("aic_{name}"));
+        let calls = |part: &str| body.matches(&format!("@aic_mem_vec_{part}_")).count();
+        assert_eq!(calls("read"), 0, "{name}: {body}");
+        assert_eq!(calls("own") + calls("marked"), lists, "{name}: {body}");
+    }
+}
+
+/// A write to an item keeps the length of the list, also when the list gets a buffer of its own.
+/// So the index of a `for` loop needs no check, and the writes to two fields next to each other
+/// become one. A single write in front of a load of both made a loop two times slower (#705).
+#[test]
+fn clang_sees_that_a_write_keeps_the_length() {
+    let source = r#"
+import std.vec;
+
+struct Body { x: Float, y: Float, vx: Float, vy: Float }
+
+fn moved(from: Vec[Body], dx: Float, dy: Float) -> Vec[Body] {
+    let mut list = from;
+    for i in 0..list.len { list[i].vx -= dx; list[i].vy -= dy; };
+    list
+}
+fn main() -> Int { 0 }
+"#;
+    let optimized = optimize(&emit_checked(source));
+    let body = function_body(&optimized, "aic_moved");
+    assert!(!body.contains("@aic_rt_panic("), "{body}");
+    // Only the first turn, which asks for the owner, can write one field at a time.
+    assert!(body.contains("store <2 x double> "), "{body}");
+    assert!(body.matches("store double ").count() <= 2, "{body}");
+}
+
+/// A literal has as many items as its text, and a write keeps the length. So LLVM can see how
+/// often a loop over a small list turns (#705).
+#[test]
+fn clang_knows_the_length_of_a_list_from_a_literal() {
+    let source = r#"
+import std.vec;
+
+fn one(a: Int) -> Int { let list = [a]; list.len }
+fn many(a: Int) -> Int { let list = [a, a, a, a, a, a, a]; list.len }
+fn texts(a: Int) -> Int { let list = [f"{a}", "b", f"c{a}"]; list.len }
+fn changed(a: Int) -> Int { let mut list = [a, 2, 3]; list[a] += 7; list[a] = 1; list.len }
+fn main() -> Int { 0 }
+"#;
+    let optimized = optimize(&emit_checked(source));
+    for (name, len) in [("one", 1), ("many", 7), ("texts", 3), ("changed", 3)] {
+        let body = function_body(&optimized, &format!("aic_{name}"));
+        let result = body.lines().find(|line| line.starts_with("  ret "));
+        assert_eq!(result, Some(&*format!("  ret i64 {len}")), "{body}");
+    }
+}

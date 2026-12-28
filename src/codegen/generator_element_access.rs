@@ -493,8 +493,11 @@ impl Generator<'_> {
             "set:".to_string(),
             "  store i1 true, i1* %mark".to_string(),
             "  br label %own".to_string(),
+            // All ways compute the address here, so LLVM sees which writes are next to each
+            // other. It makes one of them, and a read of both does not wait for two.
             "own:".to_string(),
-            format!("  %start = bitcast i8* %ptr to {llvm_ty}*"),
+            "  %list = phi i8* [ %ptr, %read ], [ %ptr, %set ], [ %ptr_new, %call ]".to_string(),
+            format!("  %start = bitcast i8* %list to {llvm_ty}*"),
             format!("  %item = getelementptr inbounds {llvm_ty}, {llvm_ty}* %start, i64 %index"),
             // A list with items has a buffer, so the caller does not have to look again.
             format!("  %is_item = icmp ne {llvm_ty}* %item, null"),
@@ -515,20 +518,32 @@ impl Generator<'_> {
             ),
         ]);
         lines.extend(slow.after);
+        lines.push("  %is_found = icmp ne i8* %element, null".to_string());
         if ops == "null" {
             // The runtime makes each buffer ready, as long as the index is right. So LLVM
             // sees that the mark stays after the first write of a loop.
-            lines.push("  %is_marked = icmp ne i8* %element, null".to_string());
+            lines.extend(
+                [
+                    "  store i1 %is_found, i1* %mark",
+                    "  %is_outside = icmp uge i64 %index, %len_old",
+                    "  %is_right = or i1 %is_found, %is_outside",
+                    "  call void @llvm.assume(i1 %is_right)",
+                ]
+                .map(str::to_string),
+            );
         } else {
-            lines.extend([
-                "  %mark_byte = load i8, i8* %mark_copy".to_string(),
-                "  %is_marked = icmp ne i8 %mark_byte, 0".to_string(),
-            ]);
+            lines.extend(
+                [
+                    "  %ptr_new = load i8*, i8** %ptr_slot",
+                    "  %mark_byte = load i8, i8* %mark_copy",
+                    "  %is_marked = icmp ne i8 %mark_byte, 0",
+                    "  store i1 %is_marked, i1* %mark",
+                ]
+                .map(str::to_string),
+            );
         }
         lines.extend([
-            "  store i1 %is_marked, i1* %mark".to_string(),
-            format!("  %typed = bitcast i8* %element to {llvm_ty}*"),
-            format!("  ret {llvm_ty}* %typed"),
+            "  br i1 %is_found, label %own, label %missing".to_string(),
             "}".to_string(),
         ]);
         self.deferred_fn_defs.push(lines);

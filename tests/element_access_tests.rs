@@ -586,3 +586,135 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// `list[i].f op= e` finds the item once, and a write keeps the length of the list (#705).
+/// `short` changes a list with `op=` and `long` without it. They agree after each step, for
+/// each length, with another owner of the list and without one.
+#[test]
+fn a_change_with_an_operator_agrees_with_the_long_form() {
+    assert_prints(
+        r#"
+struct Part { place: Float, speed: Float, turns: Int, small: UInt8, name: String }
+struct Group { parts: Vec[Part], sums: Vec[Vec[Int]] }
+
+fn part(i: Int) -> Part {
+    Part { place: i.to_f64() * 1.5, speed: 1.0 / (i + 1).to_f64(), turns: i, small: 3, name: f"p{i}" }
+}
+
+fn short(from: Vec[Part], by: Float) -> Vec[Part] {
+    let mut list = from;
+    for i in 0..list.len {
+        for j in i + 1..list.len {
+            let far = list[i].place - list[j].place;
+            list[i].speed -= far * by;
+            list[i].place += list[i].speed * by;
+            list[j].speed += far * by;
+            list[j].turns *= 3;
+            list[j].turns %= 1009;
+        };
+        list[i].small <<= 1;
+        list[i].small ^= 5;
+        list[i].name += "+";
+    };
+    list
+}
+
+fn long(from: Vec[Part], by: Float) -> Vec[Part] {
+    let mut list = from;
+    for i in 0..list.len {
+        for j in i + 1..list.len {
+            let far = list[i].place - list[j].place;
+            list[i].speed = list[i].speed - far * by;
+            list[i].place = list[i].place + list[i].speed * by;
+            list[j].speed = list[j].speed + far * by;
+            list[j].turns = list[j].turns * 3;
+            list[j].turns = list[j].turns % 1009;
+        };
+        list[i].small = list[i].small << 1;
+        list[i].small = list[i].small ^ 5;
+        list[i].name = f"{list[i].name}+";
+    };
+    list
+}
+
+fn shown(list: Vec[Part]) -> String {
+    let mut all = f"{list.len}:";
+    for it in list { all += f" {it.place} {it.speed} {it.turns} {it.small} {it.name}"; };
+    all
+}
+
+fn differs(len: Int) -> Int {
+    let mut start: Vec[Part] = [];
+    for i in 0..len { start = start.push(part(i)); };
+    let before = shown(start);
+    let mut one = start;
+    let mut other = start;
+    let mut wrong = 0;
+    for turn in 0..12 {
+        // Another owner in each third turn, more room and another item in others.
+        let none: Vec[Part] = [];
+        let kept = if turn % 3 == 0 { one } else { none };
+        let seen = shown(kept);
+        one = short(one, 0.01);
+        other = long(other, 0.01);
+        if shown(one) != shown(other) { wrong += 1; };
+        if shown(kept) != seen { wrong += 1; };
+        if turn % 4 == 1 { one = one.push(part(turn)); other = other.push(part(turn)); };
+        if turn % 4 == 2 { one[0] = part(turn + 1); other[0] = part(turn + 1); };
+        if turn % 4 == 3 { one = vec.pop(one); other = vec.pop(other); };
+    };
+    if shown(start) != before { wrong += 1; };
+    wrong
+}
+
+fn deep(from: Group, i: Int) -> Group {
+    let mut group = from;
+    group.sums[i][i] += 5;
+    group.sums[i][i] -= group.sums[0][0];
+    group.parts[i].turns += group.sums[i].len;
+    group
+}
+
+fn change(from: Vec[Int], at: Int, by: Int) -> Vec[Int] {
+    let mut list = from;
+    list[at] += by;
+    list
+}
+
+fn check(list: Vec[Int], at: Int, by: Int) -> () effects { io, panic } capabilities { io } {
+    match panic.catch(|| -> Int { let changed = change(list, at, by); changed[at] + changed.len * 100 }) {
+        Ok(value) => println_str(f"ok {value}"),
+        Err(info) => println_str(f"{info.line}:{info.column} {info.message}"),
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    for len in 0..8 { print_str(f"{differs(len)} "); };
+    println_str("wrong");
+
+    let group = Group { parts: [part(0), part(1)], sums: [[1, 2], [3, 4]] };
+    let changed = deep(deep(group, 1), 0);
+    println_str(f"{changed.sums[0][0]} {changed.sums[1][1]} {changed.parts[1].turns}; {group.sums[0][0]} {group.sums[1][1]} {group.parts[1].turns}");
+
+    let numbers = [1, 9223372036854775807];
+    check(numbers, 0, 4);
+    check(numbers, 1, 1);
+    check(numbers, 2, 1);
+    check(numbers, -1, 1);
+    check([], 0, 1);
+    println_str(f"{numbers[0]} {numbers[1]} {numbers.len}");
+    0
+}
+"#,
+        &[
+            "0 0 0 0 0 0 0 0 wrong",
+            "0 8 3; 1 4 1",
+            "ok 205",
+            "108:5 integer_overflow{op:add,type:Int}: Int addition overflows",
+            "108:9 index_out_of_bounds{op:assign,type:Vec}: Vec index is out of bounds in assignment",
+            "108:9 index_out_of_bounds{op:assign,type:Vec}: Vec index is out of bounds in assignment",
+            "108:9 index_out_of_bounds{op:assign,type:Vec}: Vec index is out of bounds in assignment",
+            "1 9223372036854775807 2",
+        ],
+    );
+}

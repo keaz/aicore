@@ -942,8 +942,12 @@ impl<'a> Generator<'a> {
             return None;
         }
         // The outermost step of a list literal asks for room for all of its elements.
-        if fctx.mem.list_len.is_none() {
-            fctx.mem.list_len = list_literal_len(args, span);
+        let literal_len = match fctx.mem.list_len {
+            Some(_) => None,
+            None => list_literal_len(args, span),
+        };
+        if literal_len.is_some() {
+            fctx.mem.list_len = literal_len;
         }
         // `[Dog { .. }]` for a `Vec[dyn Speak]`: the elements do not tell the
         // type of the Vec.
@@ -976,6 +980,11 @@ impl<'a> Generator<'a> {
         let call = self.vec_push_call([&ptr_slot, &len_slot, &cap_slot], &elem_ty, &value);
         let slots = [&ptr_slot, &cap_slot];
         self.push_vec_change(call, slots, &elem_size, &elem_ops, fctx);
+        if let Some(len) = literal_len {
+            // A constant, so LLVM can see how often a loop over a small list turns.
+            fctx.lines
+                .push(format!("  store i64 {len}, i64* {len_slot}"));
+        }
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
 

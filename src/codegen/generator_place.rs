@@ -81,6 +81,16 @@ enum PlaceChange<'v> {
     Replace(&'v Value),
     /// The bytes of this text go behind those of the text in the place.
     Append(&'v Value),
+    /// The number in the place changes to `place op value`.
+    Combine(&'v Value, Combination),
+}
+
+/// The operator of `place op= value` and what is known about it.
+#[derive(Clone, Copy)]
+struct Combination {
+    op: BinOp,
+    divisor: DivisorFact,
+    fit: Fit,
 }
 
 impl<'a> Generator<'a> {
@@ -530,16 +540,6 @@ impl<'a> Generator<'a> {
             Some(op) => {
                 // `place op= expr`: the right-hand side is evaluated first,
                 // then the place is read and combined with it.
-                let Some(current) = self.read_place(&local, path, fctx) else {
-                    return;
-                };
-                if current.ty == LType::String && value.ty == LType::String {
-                    // `+=` is the only one for texts. The text grows where it is.
-                    let ptr = self.local_ptr(&local, fctx);
-                    let change = PlaceChange::Append(&value);
-                    self.change_at(&ptr, &local.ty, path, &change, span, fctx);
-                    return;
-                }
                 let divisor = if matches!(op, BinOp::Div | BinOp::Mod) {
                     self.divisor_fact(expr, fctx)
                 } else {
@@ -550,13 +550,33 @@ impl<'a> Generator<'a> {
                 } else {
                     OverflowOperand::Unknown
                 };
-                let fit = match current.ty == value.ty {
+                let fit = match place_ty == value.ty {
                     true => {
                         let operation = Operation::Change(expr.node);
-                        self.fit_of(operation, op, (lhs, expr), &current.ty, fctx)
+                        self.fit_of(operation, op, (lhs, expr), &place_ty, fctx)
                     }
                     false => Fit::Unknown,
                 };
+                // `+=` is the only one for texts. The text grows where it is.
+                let is_text = place_ty == LType::String && value.ty == LType::String;
+                if self.changes_in_list(&local.ty, path, &place_ty) {
+                    let ptr = self.local_ptr(&local, fctx);
+                    let change = match is_text {
+                        true => PlaceChange::Append(&value),
+                        false => PlaceChange::Combine(&value, Combination { op, divisor, fit }),
+                    };
+                    self.change_at(&ptr, &local.ty, path, &change, span, fctx);
+                    return;
+                }
+                let Some(current) = self.read_place(&local, path, fctx) else {
+                    return;
+                };
+                if is_text {
+                    let ptr = self.local_ptr(&local, fctx);
+                    let change = PlaceChange::Append(&value);
+                    self.change_at(&ptr, &local.ty, path, &change, span, fctx);
+                    return;
+                }
                 let Some(combined) = self.gen_binary(op, current, value, divisor, fit, fctx, span)
                 else {
                     return;
@@ -595,6 +615,32 @@ impl<'a> Generator<'a> {
         let change = PlaceChange::Replace(&value);
         self.change_at(&ptr, &local.ty, path, &change, span, fctx);
         fctx.mem.empty_slots.remove(&local.ptr);
+    }
+
+    /// Whether `place op= value` can read the place at the address of the write, so that
+    /// the program looks for an item of a list only once. The place is a number or a text
+    /// in a list. What opens a box or changes a handle needs more than an address.
+    fn changes_in_list(
+        &mut self,
+        root_ty: &LType,
+        path: &[ir::PlaceProjection],
+        place_ty: &LType,
+    ) -> bool {
+        use ir::PlaceProjection::{Field, Index};
+        let is_plain =
+            is_integral_type(place_ty) || is_float_type(place_ty) || *place_ty == LType::String;
+        let in_list = path.iter().any(|step| matches!(step, Index { .. }));
+        let opens_box = |step: &_| matches!(step, Field { name, .. } if name == DEREF_FIELD);
+        if !is_plain || !in_list || path.iter().any(opens_box) {
+            return false;
+        }
+        match path.split_last() {
+            Some((Field { .. }, around)) => {
+                let around = self.place_ltype(root_ty, around, "place");
+                around.is_some_and(|ty| handle_index(&ty).is_none())
+            }
+            _ => true,
+        }
     }
 
     /// Current value of the place `local.path`.
@@ -775,10 +821,29 @@ impl<'a> Generator<'a> {
                     self.emit_replace(ptr, value, ty, fctx);
                 }
                 PlaceChange::Append(text) => self.append_to_slot(ptr, text, fctx),
+                PlaceChange::Combine(value, Combination { op, divisor, fit }) => {
+                    let llvm_ty = llvm_type(ty);
+                    let current = self.new_temp();
+                    fctx.lines
+                        .push(format!("  {current} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+                    let current = Value {
+                        ty: ty.clone(),
+                        repr: Some(current),
+                    };
+                    let value = (*value).clone();
+                    let combined =
+                        self.gen_binary(*op, current, value, *divisor, *fit, fctx, span)?;
+                    let combined = self.coerce_value_to_expected(combined, ty, span, fctx)?;
+                    let combined = coerce_repr(&combined, ty);
+                    fctx.lines
+                        .push(format!("  store {llvm_ty} {combined}, {llvm_ty}* {ptr}"));
+                }
             }
             return Some(());
         };
-        let (PlaceChange::Replace(value) | PlaceChange::Append(value)) = change;
+        let (PlaceChange::Replace(value)
+        | PlaceChange::Append(value)
+        | PlaceChange::Combine(value, _)) = change;
         let llvm_ty = llvm_type(ty);
         match first {
             ir::PlaceProjection::Field {
