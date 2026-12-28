@@ -167,7 +167,10 @@ fn racy() -> () { unsafe { touch() } }
         .args(build)
         .env("AIC_TSAN", "1"));
     let program = path("program");
-    let output = Command::new(program).output().expect("run program");
+    let output = Command::new(program)
+        .env("AIC_BACKTRACE", "0")
+        .output()
+        .expect("run program");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "caught\n");
     let report = String::from_utf8_lossy(&output.stderr);
     assert_eq!(report.matches("data race").count(), 2, "{report}");
