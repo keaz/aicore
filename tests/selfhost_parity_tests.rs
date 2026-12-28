@@ -4777,8 +4777,8 @@ fn selfhost_parity_reports_candidate_mismatch() {
         .contains("--- reference stdout"));
 }
 
-#[test]
-fn selfhost_parity_reports_timeout() {
+/// The parity script must report a timeout for this reference compiler.
+fn check_timeout_report(reference_text: &str, timeout: &str) {
     let tmp = tempdir().expect("tempdir");
     fs::write(tmp.path().join("pass.aic"), "fn main() -> Int { 0 }\n").expect("write pass");
     let manifest = tmp.path().join("manifest.json");
@@ -4800,14 +4800,7 @@ fn selfhost_parity_reports_timeout() {
     )
     .expect("write manifest");
     let reference = tmp.path().join("sleeping.py");
-    fs::write(
-        &reference,
-        r#"#!/usr/bin/env python3
-import time
-time.sleep(20)
-"#,
-    )
-    .expect("write sleeping compiler");
+    fs::write(&reference, reference_text).expect("write sleeping compiler");
     let candidate = tmp.path().join("candidate.py");
     write_fake_compiler(&candidate, "candidate");
     let report = tmp.path().join("timeout-report.json");
@@ -4824,7 +4817,7 @@ time.sleep(20)
         "--report".into(),
         report.to_string_lossy().to_string(),
         "--timeout".into(),
-        "0.2".into(),
+        timeout.into(),
     ]);
 
     assert!(
@@ -4837,6 +4830,20 @@ time.sleep(20)
         serde_json::from_str(&fs::read_to_string(report).expect("read report")).expect("json");
     assert_eq!(report_json["ok"], false);
     assert_eq!(report_json["results"][0]["reason"], "timeout");
+}
+
+#[test]
+fn selfhost_parity_reports_timeout() {
+    check_timeout_report("import time\ntime.sleep(20)\n", "0.2");
+}
+
+/// The compiler itself has ended when the time is over, but its output is still open.
+#[test]
+fn selfhost_parity_reports_timeout_of_an_ended_compiler() {
+    check_timeout_report(
+        "import subprocess\nsubprocess.Popen(['sleep', '3'], start_new_session=True)\n",
+        "1",
+    );
 }
 
 #[test]

@@ -350,6 +350,10 @@ def kill_process_tree(process: subprocess.Popen[str]) -> None:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         return
+    except PermissionError:
+        # macOS says this for a program that has just ended.
+        if process.poll() is None:
+            raise
 
 
 def decode_timeout_output(value: str | bytes | None) -> str:
