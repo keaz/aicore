@@ -1538,6 +1538,8 @@ fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T
         if aic_conc_clock_ms_intrinsic() >= deadline {
             return Err(channel_timeout());
         };
+        // Keep the bounds proof for the rotation across the wait.
+        let Some(_) = aic_vec_get_intrinsic(receivers, waiting) else { return Err(channel_closed()) };
         if aic_conc_wait_any_intrinsic(receivers, deadline) != 0 {
             return Err(channel_timeout());
         };
