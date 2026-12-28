@@ -371,13 +371,14 @@ class Comparison(unittest.TestCase):
         self.assertIn("not compared, no number before: Linux test does not count them", output)
 
     def fixed(self, *arguments: str) -> dict:
-        """A report with the same times on each machine. A real program of these tests can
-        end before the clock has moved."""
+        """A report with the same times and memory on each machine. A real program of these
+        tests can end before the clock has moved, and Linux need not know its peak memory."""
         report = self.run_set(*arguments)[1]
         same = {"aic": 0.004, "rust": 0.004, "ratio": 1.0, "spread": {"aic": 0.0, "rust": 0.0}, "noisy": False}
         for pair in report["pairs"].values():
             if "metrics" in pair:
                 pair["metrics"].update({it: copy.deepcopy(same) for it in ("user_cpu", "system_cpu", "elapsed")})
+                pair["metrics"]["peak_rss"] = {**copy.deepcopy(same), "aic": 2_000_000, "rust": 2_000_000}
         return report
 
     @staticmethod
