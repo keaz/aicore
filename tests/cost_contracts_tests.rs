@@ -532,6 +532,24 @@ fn the_attribute_stands_once_before_a_body() {
     }
 }
 
+/// The runtime checks the mark of a list only with `--check-leaks`. Without it, a loop that writes
+/// or pushes calls nothing that the compiler does not know.
+#[test]
+fn a_loop_that_changes_a_list_has_no_unknown_work() {
+    let text = r#"import std.vec;
+#[no_copy]
+fn writes(list: Vec[Int], n: Int) -> Int { let mut v = list; for i in 0..n { v[0] = i; }; v.len }
+#[no_copy]
+fn pushes(list: Vec[Int], n: Int) -> Int { let mut v = list; for i in 0..n { v = v.push(i); }; v.len }
+fn main() -> Int { writes([1], 2) + pushes([1], 2) }
+"#;
+    let found = found(text);
+    for line in ["E1383 3:", "E1383 5:"] {
+        assert!(found.iter().any(|it| it.starts_with(line)), "{found:#?}");
+    }
+    assert!(found.iter().all(|it| it.starts_with("E1383")), "{found:#?}");
+}
+
 /// In a library, a function owns its parameters and gives them back.
 #[test]
 fn a_build_of_a_library_judges_the_function_again() {

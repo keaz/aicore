@@ -6181,16 +6181,19 @@ static int aic_rt_vec_is_ready(const AicVecParts* value, const AicRtElemOps* ops
         (ops == NULL || aic_rt_vec_is_at_end(value));
 }
 
+#ifdef AIC_RT_CHECK_LEAKS
 static void aic_rt_wrong_owner_mark(void) {
     fflush(stdout);
     fputs("{\"code\":\"memory_error_detected\",\"kind\":\"wrong_owner_mark\"}\n", stderr);
     abort();
 }
+#endif
 
 /* aic_rt_vec_element_mut for a local that remembers an earlier answer (`owner_marks.rs`).
  * `*io_mark` tells whether the last write found the buffer ready and nothing changed
  * that since, and then whether the next write can rely on it. Generated code comes here
- * with a mark only in a build that checks, so a wrong mark ends the program. */
+ * with a mark only in a build that counts or checks memory. With --check-leaks, a wrong mark
+ * ends the program. The table of the costs leaves that part out, see `LEFT_OUT`. */
 unsigned char* aic_rt_vec_element_marked(
     unsigned char** io_ptr,
     int64_t* io_len,
@@ -6213,9 +6216,11 @@ unsigned char* aic_rt_vec_element_marked(
         (size_t)index >= value.len) {
         return NULL;
     }
+#ifdef AIC_RT_CHECK_LEAKS
     if (!aic_rt_vec_is_ready(&value, ops)) {
         aic_rt_wrong_owner_mark();
     }
+#endif
     return value.ptr + (size_t)index * value.elem;
 }
 
