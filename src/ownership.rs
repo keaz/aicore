@@ -63,6 +63,8 @@ mod report;
 mod used_up;
 
 pub use calls::{call_plan, CallModes};
+pub(crate) use data::ReportInputs;
+pub(crate) type CallPlan = (CallModes, Borrows, BTreeSet<ir::SymbolId>);
 pub use changes::{
     captures_a_variable, changing_closures, lend_changed_parameters, CapturedChange,
     ChangingClosures, Edit, HiddenChange, Limits, Obstacle, Repair,
@@ -963,6 +965,9 @@ struct EnumFacts {
 }
 
 struct Analysis<'a> {
+    /// Derived from this immutable typed program alone. No root sets,
+    /// modes, solver state or costs are in this index.
+    data_inputs: std::cell::OnceCell<data::Indexes>,
     checked: &'a TypecheckOutput,
     types: BTreeMap<ir::TypeId, String>,
     structs: BTreeMap<String, Vec<StructFacts>>,
@@ -1059,6 +1064,7 @@ impl<'a> Analysis<'a> {
             .map(|def| (def.id, def.repr.clone()))
             .collect();
         let mut analysis = Analysis {
+            data_inputs: Default::default(),
             checked,
             types,
             structs: BTreeMap::new(),

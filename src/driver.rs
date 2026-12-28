@@ -155,10 +155,47 @@ impl FrontendOutput {
         Vec<ownership::ShareEntry>,
         BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>,
     ) {
-        self.analyze_data();
-        let shares = ownership::all_shares(&self.ir);
-        let modes = ownership::parameter_modes_after_analysis(&self.ir, &self.typecheck);
+        let (shares, modes, ()) = self.with_report_inputs(|_| ());
         (shares, modes)
+    }
+
+    /// Keep the indexes alive across the two independent analyses in a
+    /// report, but release them before lowering and building the trace.
+    fn with_report_inputs<T>(
+        &mut self,
+        further: impl FnOnce(&ownership::ReportInputs<'_>) -> T,
+    ) -> (
+        Vec<ownership::ShareEntry>,
+        BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>,
+        T,
+    ) {
+        let new = || {
+            ownership::ReportInputs::new(
+                &self.ir,
+                &self.typecheck,
+                &self.file,
+                &self.item_modules,
+                &self.module_files,
+            )
+        };
+        let (inputs, fresh, modes) = if self.has_data_analysis {
+            let inputs = new();
+            let modes = inputs.modes_after_analysis();
+            (inputs, None, modes)
+        } else {
+            telemetry::timed("ownership", "analyze_data", || {
+                let inputs = new();
+                let (data, modes) = inputs.all_functions();
+                (inputs, Some(data), modes)
+            })
+        };
+        let result = further(&inputs);
+        drop(inputs);
+        if let Some(data) = fresh {
+            self.ir.ownership.data = data;
+            self.has_data_analysis = true;
+        }
+        (ownership::all_shares(&self.ir), modes, result)
     }
 
     /// Once for each program: the shares and the modes of the parameters need the same
@@ -348,6 +385,35 @@ impl FrontendOutput {
         self.lowered_with(artifact, link, with_code, Checks::All)
     }
 
+    /// The two analyses of an ownership report have different roots.
+    /// Borrow their shared indexes only until both solves have finished.
+    pub(crate) fn lowered_for_report(
+        &mut self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+    ) -> (
+        Vec<ownership::ShareEntry>,
+        BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>,
+        ir::Program,
+    ) {
+        let _lower = telemetry::work::phase("lowering");
+        let with_code = self.package_functions();
+        let exported = self.exported(artifact, link);
+        let (shares, modes, plan) = self.with_report_inputs(|inputs| {
+            telemetry::timed("lowering", "call_plan", || {
+                inputs.call_plan(&exported, &with_code)
+            })
+        });
+        let lowered = telemetry::timed("lowering", "contracts", || {
+            lower_with_proofs(&self.ir, None)
+        });
+        (
+            shares,
+            modes,
+            self.apply_plan(lowered, exported, with_code, false, plan),
+        )
+    }
+
     fn lowered_with(
         &self,
         artifact: ArtifactKind,
@@ -358,14 +424,25 @@ impl FrontendOutput {
         let _lower = telemetry::work::phase("lowering");
         let exported = self.exported(artifact, link);
         let leaves_out = matches!(checks, Checks::WithoutProved(_));
-        let mut lowered = telemetry::timed("lowering", "contracts", || match checks {
+        let lowered = telemetry::timed("lowering", "contracts", || match checks {
             Checks::WithoutProved(Some(verified)) => contracts::lower_verified(&self.ir, verified),
             Checks::Marked(proofs) => lower_with_proofs(&self.ir, Some(proofs)),
             Checks::WithoutProved(None) | Checks::All => lower_with_proofs(&self.ir, None),
         });
-        let (calls, borrows, reached) = telemetry::timed("lowering", "call_plan", || {
+        let plan = telemetry::timed("lowering", "call_plan", || {
             ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code)
         });
+        self.apply_plan(lowered, exported, with_code, leaves_out, plan)
+    }
+
+    fn apply_plan(
+        &self,
+        mut lowered: ir::Program,
+        exported: BTreeSet<ir::SymbolId>,
+        with_code: BTreeSet<ir::SymbolId>,
+        leaves_out: bool,
+        (calls, borrows, reached): ownership::CallPlan,
+    ) -> ir::Program {
         lowered.ownership.calls = calls;
         lowered.ownership.borrows = borrows;
         if leaves_out {

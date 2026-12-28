@@ -151,7 +151,7 @@ pub fn analyze_data(
     module_files: Option<&BTreeMap<String, String>>,
 ) {
     let analysis = Analysis::new(program, checked, file, item_modules, module_files);
-    let mut data = DataAnalysis::new(&analysis, program, checked, None);
+    let mut data = DataAnalysis::new(&analysis, program, None);
     data.solve();
     let (params, kept) = data.modes_and_kept_values();
     program.ownership.data = DataOwnership { params, kept };
@@ -173,7 +173,7 @@ pub fn check_captured_references(
         return Vec::new();
     }
     let analysis = Analysis::new(program, checked, file, item_modules, module_files);
-    let mut data = DataAnalysis::new(&analysis, program, checked, None);
+    let mut data = DataAnalysis::new(&analysis, program, None);
     data.solve();
     let mut found = BTreeMap::new();
     for (symbol, info) in &analysis.functions {
@@ -297,6 +297,135 @@ impl Analysis<'_> {
         }
         is_known.then_some(parts)
     }
+
+    /// Whether the type has a closure or a `dyn` value in it, which can hold
+    /// anything, or a value that may be the last one to keep a channel or a lock
+    /// open. The end of such a value can be seen, so it does not come early.
+    fn can_hide_handle(&self, ty: &str, open: &mut Vec<String>) -> bool {
+        let ty = ty.trim();
+        let short = short_name(ty);
+        let category = self.category_of_name(short);
+        let is_counted = COUNTED_TYPES.contains(&short) && category.is_some();
+        if short == "Fn" || ty.starts_with("dyn ") || is_counted {
+            return true;
+        }
+        let args = type_args(ty);
+        if matches!(short, "Tuple" | "Option" | "Result" | "Vec") {
+            return args.iter().any(|arg| self.can_hide_handle(arg, open));
+        }
+        if category.is_some() || open.iter().any(|seen| seen == ty) || open.len() > 24 {
+            return false;
+        }
+        open.push(ty.to_string());
+        let parts = self.parts_of(short, &args).unwrap_or_default();
+        let found = parts.iter().any(|part| self.can_hide_handle(part, open));
+        open.pop();
+        found
+    }
+
+    fn visible_ends(&self) -> BTreeMap<ir::SymbolId, BTreeSet<String>> {
+        let mut visible: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for instance in &self.checked.generic_instantiations {
+            let is_visible: Vec<bool> = instance
+                .type_args
+                .iter()
+                .map(|ty| {
+                    self.holds(ty, &BTreeSet::new()).any()
+                        || self.can_hide_handle(ty, &mut Vec::new())
+                })
+                .collect();
+            if !is_visible.contains(&true) {
+                continue;
+            }
+            let symbols = match instance.symbol {
+                Some(symbol) => vec![symbol],
+                None => self.function_named(&instance.name).to_vec(),
+            };
+            for symbol in symbols {
+                let Some(info) = self.functions.get(&symbol) else {
+                    continue;
+                };
+                let names = info.func.generics.iter().map(|param| &param.name);
+                let is_same = names.len() == is_visible.len();
+                let names = names
+                    .enumerate()
+                    .filter(|(index, _)| !is_same || is_visible[*index]);
+                let ends = visible.entry(symbol).or_default();
+                ends.extend(names.map(|(_, name)| name.clone()));
+            }
+        }
+        visible
+    }
+}
+
+pub(super) struct Indexes {
+    order: CallOrder,
+    /// The type parameters of each function that an instance binds to a type whose values have
+    /// an end that a program can see, see `lends`.
+    visible_ends: BTreeMap<ir::SymbolId, BTreeSet<String>>,
+    plain_types: HashMap<ir::NodeId, &'static str>,
+}
+
+/// A single report borrows a single immutable program and its checker
+/// output. There is no key to validate across edits and no stored solution.
+pub(crate) struct ReportInputs<'a> {
+    program: &'a ir::Program,
+    analysis: Analysis<'a>,
+}
+
+impl<'a> ReportInputs<'a> {
+    pub(crate) fn new(
+        program: &'a ir::Program,
+        checked: &'a TypecheckOutput,
+        file: &str,
+        item_modules: &[Option<Vec<String>>],
+        module_files: &BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            program,
+            analysis: Analysis::new(
+                program,
+                checked,
+                file,
+                Some(item_modules),
+                Some(module_files),
+            ),
+        }
+    }
+
+    pub(crate) fn all_functions(
+        &self,
+    ) -> (DataOwnership, BTreeMap<ir::SymbolId, Vec<ParameterMode>>) {
+        let mut data = DataAnalysis::new(&self.analysis, self.program, None);
+        data.solve();
+        let modes = modes::of_data(self.program, &self.analysis, &data, &data.params);
+        let (params, kept) = data.modes_and_kept_values();
+        (DataOwnership { params, kept }, modes)
+    }
+
+    /// The all-function solve already belongs to this checked program.
+    pub(crate) fn modes_after_analysis(&self) -> BTreeMap<ir::SymbolId, Vec<ParameterMode>> {
+        let data = DataAnalysis::new(&self.analysis, self.program, None);
+        modes::of_data(
+            self.program,
+            &self.analysis,
+            &data,
+            &self.program.ownership.data.params,
+        )
+    }
+
+    /// A separate fixed point even when every body happens to be reachable.
+    pub(crate) fn call_plan(
+        &self,
+        exported: &BTreeSet<ir::SymbolId>,
+        with_code: &BTreeSet<ir::SymbolId>,
+    ) -> CallPlan {
+        let roots = calls::Roots {
+            exported,
+            with_code,
+        };
+        DataAnalysis::new(&self.analysis, self.program, Some(roots)).call_plan()
+    }
 }
 
 pub(super) struct DataAnalysis<'a> {
@@ -312,11 +441,11 @@ pub(super) struct DataAnalysis<'a> {
     /// The types of the values that a closure of the program can change through a `RefMut`
     /// which it captured, see `map_reads.rs`.
     in_closures: BTreeSet<String>,
-    order: CallOrder,
-    /// The types of the expressions that `TypecheckOutput::expr_types` leaves
-    /// out.
-    plain_types: HashMap<ir::NodeId, &'static str>,
-    params: BTreeMap<ir::SymbolId, Vec<ParamMode>>,
+    order: &'a CallOrder,
+    visible_ends: &'a BTreeMap<ir::SymbolId, BTreeSet<String>>,
+    /// The types of the expressions that `TypecheckOutput::expr_types` leaves out.
+    plain_types: &'a HashMap<ir::NodeId, &'static str>,
+    pub(super) params: CallModes,
     /// The parameters of each function that `panic.catch` runs.
     caught_params: BTreeMap<ir::SymbolId, BTreeSet<usize>>,
     /// Set when the modes are for generated code, see `calls.rs`: the functions
@@ -332,9 +461,6 @@ pub(super) struct DataAnalysis<'a> {
     /// What each function keeps, when the modes are not for generated code.
     kept: BTreeMap<ir::SymbolId, Vec<KeptValue>>,
     known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
-    /// The type parameters of each function that an instance binds to a type whose values have
-    /// an end that a program can see, see `lends`.
-    visible_ends: BTreeMap<ir::SymbolId, BTreeSet<String>>,
 }
 
 /// What the result of a call refers to, when it is not a new value.
@@ -350,14 +476,18 @@ impl<'a> DataAnalysis<'a> {
     pub(super) fn new(
         analysis: &'a Analysis<'a>,
         program: &'a ir::Program,
-        checked: &TypecheckOutput,
         roots: Option<calls::Roots<'a>>,
     ) -> Self {
-        let order = analysis.call_order();
-        let mut data = DataAnalysis {
-            reached: roots.map(|roots| calls::reached_functions(analysis, &order, roots)),
-            order,
+        let checked = analysis.checked;
+        let index = analysis.data_inputs.get_or_init(|| Indexes {
+            order: analysis.call_order(),
+            visible_ends: analysis.visible_ends(),
             plain_types: checked.plain_expr_types.iter().copied().collect(),
+        });
+        let mut data = DataAnalysis {
+            reached: roots.map(|roots| calls::reached_functions(analysis, &index.order, roots)),
+            order: &index.order,
+            plain_types: &index.plain_types,
             analysis,
             handles: &program.ownership.functions,
             moves: &program.ownership.moves,
@@ -371,9 +501,9 @@ impl<'a> DataAnalysis<'a> {
             owning: roots.map(|roots| roots.exported),
             params_read: RefCell::default(),
             known_categories: RefCell::default(),
-            visible_ends: BTreeMap::new(),
+            visible_ends: &index.visible_ends,
         };
-        data.find_visible_ends(&checked.generic_instantiations);
+        // Map reads depend on the functions reached from these roots.
         data.find_thread_locals(&checked.generic_instantiations);
         data.find_changing_closures(checked);
         data
@@ -397,7 +527,7 @@ impl<'a> DataAnalysis<'a> {
 
     /// Computes the modes of all functions, callees first. They only change
     /// from "use" to "take", so this ends.
-    fn solve(&mut self) {
+    pub(super) fn solve(&mut self) {
         let mut pending = BTreeSet::new();
         for (symbol, info) in &self.analysis.functions {
             let func = info.func;
@@ -561,31 +691,6 @@ impl<'a> DataAnalysis<'a> {
         category
     }
 
-    /// Whether the type has a closure or a `dyn` value in it, which can hold
-    /// anything, or a value that may be the last one to keep a channel or a lock
-    /// open. The end of such a value can be seen, so it does not come early.
-    fn can_hide_handle(&self, ty: &str, open: &mut Vec<String>) -> bool {
-        let ty = ty.trim();
-        let short = short_name(ty);
-        let category = self.analysis.category_of_name(short);
-        let is_counted = COUNTED_TYPES.contains(&short) && category.is_some();
-        if short == "Fn" || ty.starts_with("dyn ") || is_counted {
-            return true;
-        }
-        let args = type_args(ty);
-        if matches!(short, "Tuple" | "Option" | "Result" | "Vec") {
-            return args.iter().any(|arg| self.can_hide_handle(arg, open));
-        }
-        if category.is_some() || open.iter().any(|seen| seen == ty) || open.len() > 24 {
-            return false;
-        }
-        open.push(ty.to_string());
-        let parts = self.analysis.parts_of(short, &args).unwrap_or_default();
-        let found = parts.iter().any(|part| self.can_hide_handle(part, open));
-        open.pop();
-        found
-    }
-
     /// Whether a function value in `symbol` borrows an argument of type `ty` when its result
     /// has no storage. A value whose end a program can see goes over: one with a single owner,
     /// and one with a channel, a lock, a closure or a `dyn` value in it. All instances of a
@@ -604,40 +709,7 @@ impl<'a> DataAnalysis<'a> {
         };
         self.category(ty, generics) == ValueCategory::Data
             && !is_visible
-            && !self.can_hide_handle(ty, &mut Vec::new())
-    }
-
-    /// See the field `visible_ends`.
-    fn find_visible_ends(&mut self, instances: &[ir::GenericInstantiation]) {
-        for instance in instances {
-            let is_visible: Vec<bool> = instance
-                .type_args
-                .iter()
-                .map(|ty| {
-                    self.analysis.holds(ty, &BTreeSet::new()).any()
-                        || self.can_hide_handle(ty, &mut Vec::new())
-                })
-                .collect();
-            if !is_visible.contains(&true) {
-                continue;
-            }
-            let symbols = match instance.symbol {
-                Some(symbol) => vec![symbol],
-                None => self.analysis.function_named(&instance.name).to_vec(),
-            };
-            for symbol in symbols {
-                let Some(info) = self.analysis.functions.get(&symbol) else {
-                    continue;
-                };
-                let names = info.func.generics.iter().map(|param| &param.name);
-                let is_same = names.len() == is_visible.len();
-                let names = names
-                    .enumerate()
-                    .filter(|(index, _)| !is_same || is_visible[*index]);
-                let ends = self.visible_ends.entry(symbol).or_default();
-                ends.extend(names.map(|(_, name)| name.clone()));
-            }
-        }
+            && !self.analysis.can_hide_handle(ty, &mut Vec::new())
     }
 
     /// What the result of `symbol` refers to: the element reads of `std.vec`,
@@ -1141,7 +1213,10 @@ impl<'l> Lowering<'l> {
                 keeper: keep.keeper.clone(),
                 in_loop,
                 share: share.or_else(|| {
-                    let stays = self.data.can_hide_handle(&keep.ty, &mut Vec::new());
+                    let stays = self
+                        .data
+                        .analysis
+                        .can_hide_handle(&keep.ty, &mut Vec::new());
                     stays.then_some(Share {
                         reason: ShareReason::ScopeEnd,
                         later_use: None,
@@ -2822,7 +2897,7 @@ impl<'l> Lowering<'l> {
         args: &[&ir::Expr],
         values: &[Value],
     ) {
-        let order = &self.data.order;
+        let order = self.data.order;
         let is_recursive = order.group_of(target) == order.group_of(self.symbol);
         let (caller, called) = (self.info.func, self.data.analysis.functions[&target].func);
         let types = |func: &ir::Function| {
@@ -3611,7 +3686,7 @@ mod tests {
     fn the_last_result_for_each_function_has_the_final_modes() {
         let front = checked(CIRCLES);
         let analysis = Analysis::new(&front.ir, &front.typecheck, "", None, None);
-        let mut data = DataAnalysis::new(&analysis, &front.ir, &front.typecheck, None);
+        let mut data = DataAnalysis::new(&analysis, &front.ir, None);
         data.solve();
         for (symbol, info) in &analysis.functions {
             let kept = data.kept.get(symbol).cloned().unwrap_or_default();
@@ -3629,12 +3704,123 @@ mod tests {
     }
 
     #[test]
+    fn only_a_resolved_function_value_can_ignore_another_declaration_with_the_same_name() {
+        let mut front = checked(
+            "fn add(n: Int) -> Int { n + 1 }\n\
+             fn other(n: Int) -> Int { n - 1 }\n\
+             fn main() -> Int { let f = add; f(0) }\n",
+        );
+        let inspect = |checked: &TypecheckOutput, resolved: bool| {
+            let mut analysis = Analysis::new(&front.ir, checked, "", None, None);
+            let add = analysis.function_named("add")[0];
+            let other = analysis.function_named("other")[0];
+            // Simulate a second module's declaration in the unqualified lookup.
+            analysis.by_name.get_mut("add").unwrap().push(other);
+            let empty = BTreeSet::new();
+            let roots = calls::Roots {
+                exported: &empty,
+                with_code: &empty,
+            };
+            let reachable = calls::reached_functions(&analysis, &analysis.call_order(), roots);
+            assert!(reachable.contains(&add));
+            assert_eq!(reachable.contains(&other), !resolved);
+        };
+        inspect(&front.typecheck, true);
+        front.typecheck.value_symbols.clear();
+        inspect(&front.typecheck, false);
+    }
+
+    #[test]
+    fn reports_share_one_index_but_solve_each_root_set_independently() {
+        let front = checked(CIRCLES);
+        let empty = BTreeSet::new();
+        let inputs = ReportInputs::new(
+            &front.ir,
+            &front.typecheck,
+            &front.file,
+            &front.item_modules,
+            &front.module_files,
+        );
+        let relay = inputs.analysis.function_named("relay")[0];
+        let public = BTreeSet::from([relay]);
+        assert!(inputs.analysis.data_inputs.get().is_none());
+        let (data, modes) = inputs.all_functions();
+        let index = inputs.analysis.data_inputs.get().unwrap();
+        let mut clean = front.ir.clone();
+        analyze_data(
+            &mut clean,
+            &front.typecheck,
+            &front.file,
+            Some(&front.item_modules),
+            Some(&front.module_files),
+        );
+        assert_eq!(data, clean.ownership.data);
+        assert_eq!(modes, parameter_modes(&clean, &front.typecheck));
+        for (exports, forced) in [
+            (&empty, &empty),
+            (&public, &empty),
+            (&empty, &public),
+            (&public, &public),
+            (&empty, &empty),
+        ] {
+            let expected = call_plan(&front.ir, &front.typecheck, exports, forced);
+            let actual = inputs.call_plan(exports, forced);
+            assert_eq!(actual, expected);
+            assert!(std::ptr::eq(
+                index,
+                inputs.analysis.data_inputs.get().unwrap()
+            ));
+        }
+        assert_eq!(inputs.all_functions(), (data, modes));
+    }
+
+    #[test]
+    fn a_new_revision_builds_fresh_uses_and_a_separate_export_solution() {
+        let source = r#"
+import std.string;
+fn len_of(text: String) -> Int { text.len() }
+fn forwarded[T](value: T) -> T { value }
+fn main() -> Int { 0 }
+"#;
+        for text in [
+            source.to_owned(),
+            source.replace("0 }", "len_of(forwarded(\"abc\")) }"),
+        ] {
+            let front = checked(&text);
+            let inputs = ReportInputs::new(
+                &front.ir,
+                &front.typecheck,
+                &front.file,
+                &front.item_modules,
+                &front.module_files,
+            );
+            let symbol = inputs.analysis.function_named("len_of")[0];
+            let root = BTreeSet::from([symbol]);
+            let empty = BTreeSet::new();
+            let main = inputs.call_plan(&empty, &empty);
+            let library = inputs.call_plan(&root, &empty);
+            let forced = inputs.call_plan(&empty, &root);
+            assert_eq!(main.2.contains(&symbol), text != source);
+            assert!(library.2.contains(&symbol) && forced.2.contains(&symbol));
+            assert_eq!(library.0[&symbol], [ParamMode::Take]);
+            assert_eq!(forced.0[&symbol], [ParamMode::Use]);
+            assert_eq!(main, inputs.call_plan(&empty, &empty));
+            assert_eq!(
+                library,
+                call_plan(&front.ir, &front.typecheck, &root, &empty)
+            );
+        }
+    }
+
+    #[test]
     fn one_analysis_has_the_answers_of_two() {
         let mut front = checked(CIRCLES);
         let alone = front.parameter_modes().expect("a program without errors");
         let (shares, modes) = front.all_shares_and_modes();
         assert_eq!(modes, alone);
-        assert_eq!(shares, front.all_shares_and_modes().0);
+        let (again, known) = front.all_shares_and_modes();
+        assert_eq!(shares, again);
+        assert_eq!(modes, known);
         assert!(shares.iter().any(|share| share.function == "relay"));
     }
 }

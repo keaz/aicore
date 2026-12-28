@@ -50,14 +50,14 @@ pub fn call_plan(
         exported,
         with_code,
     };
-    DataAnalysis::new(&analysis, program, checked, Some(roots)).call_plan()
+    DataAnalysis::new(&analysis, program, Some(roots)).call_plan()
 }
 
 /// The functions that generated code has without a call in the program.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Roots<'a> {
     pub(super) exported: &'a BTreeSet<ir::SymbolId>,
-    with_code: &'a BTreeSet<ir::SymbolId>,
+    pub(super) with_code: &'a BTreeSet<ir::SymbolId>,
 }
 
 /// The functions that the program can call, as far as names tell. A function
@@ -88,7 +88,21 @@ pub(super) fn reached_functions(
         visit_block(&info.func.body, &mut |expr| {
             // A function that is used as a value has no call.
             if let ir::ExprKind::Var(name) = &expr.kind {
-                pending.extend(analysis.function_named(name));
+                // A resolved function value names one concrete declaration.
+                // Leave unresolved names, implicit calls and trait dispatch on
+                // the conservative path, including partial checker output.
+                let resolved = analysis.checked.value_symbols.get(&expr.node);
+                if let Some(&id) = resolved.filter(|id| {
+                    analysis
+                        .functions
+                        .get(id)
+                        .is_some_and(|info| info.func.name == *name)
+                        && !analysis.trait_methods.contains_key(id)
+                }) {
+                    pending.push(id);
+                } else {
+                    pending.extend(analysis.function_named(name));
+                }
             }
         });
     }
