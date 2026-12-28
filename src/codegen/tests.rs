@@ -4952,6 +4952,76 @@ fn main() -> Int {
 /// The debug information has the size of each type and the offset of each part as a
 /// number. clang says what the numbers are, also for the processor of another machine.
 #[test]
+fn debug_records_place_each_member_once_for_each_alignment() {
+    let fields = (0..1024)
+        .map(|i| format!("f{i}: Int"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!(
+        "struct Record {{ {fields} }}
+        fn inspect(a: Record, b: Record) -> Int {{ a.f1023 + b.f0 }}
+        fn main() -> Int {{ 0 }}"
+    );
+    super::debug_types::FIELD_PLACEMENTS.set(0);
+    let plain = emit_checked(&source);
+    assert!(!plain.contains("!DICompositeType"));
+    assert_eq!(super::debug_types::FIELD_PLACEMENTS.get(), 0);
+    let llvm = emit_checked_with(
+        &source,
+        CodegenOptions {
+            debug_info: true,
+            debug_variables: true,
+            ..ALL_FUNCTIONS
+        },
+    );
+    assert_eq!(super::debug_types::FIELD_PLACEMENTS.get(), 2 * 1024);
+    let members: Vec<_> = llvm
+        .lines()
+        .filter(|line| line.contains("DW_TAG_member"))
+        .collect();
+    assert_eq!(members.len(), 1024);
+    for (index, member) in members.into_iter().enumerate() {
+        assert!(member.contains(&format!("name: \"f{index}\"")));
+        assert!(member.ends_with(&format!("size: 64, offset: {})", 64 * index)));
+    }
+    assert!(llvm.contains("name: \"Record\", size: 65536,"));
+}
+
+#[test]
+fn debug_records_distinguish_concrete_types_and_both_i128_alignments() {
+    let llvm = emit_checked_with(
+        r#"
+struct Empty {}
+struct Inner[T] { a: Int8, b: T, c: Char }
+struct Outer { first: Inner[Int128], next: Inner[Int128], short: Inner[Int8] }
+fn inspect(pair: Outer, empty: Empty) -> Int { 0 }
+fn main() -> Int { 0 }
+"#,
+        CodegenOptions {
+            debug_info: true,
+            debug_variables: true,
+            ..ALL_FUNCTIONS
+        },
+    );
+    let old = super::debug_types::with_old_layout(&llvm);
+    for (text, stride, size) in [(&llvm, 384, 896), (&old, 256, 576)] {
+        assert!(text.contains("name: \"Empty\", size: 8, elements: !{}"));
+        assert!(text.contains("name: \"Inner[Int8]\", size: 64,"));
+        assert!(text.contains(&format!("name: \"Inner[Int128]\", size: {stride},")));
+        assert!(text.contains(&format!("name: \"Outer\", size: {size},")));
+        let next = text
+            .lines()
+            .find(|line| line.contains("name: \"next\", baseType:"))
+            .unwrap();
+        assert!(next
+            .split(" ; ")
+            .next()
+            .unwrap()
+            .ends_with(&format!("size: {stride}, offset: {stride})")));
+    }
+}
+
+#[test]
 fn debug_information_has_the_layout_of_clang() {
     // The parts of a struct in LLVM and the members in the debug information are the same
     // list. Only the flag for `drop` has no member. A payload with a 128-bit integer has a

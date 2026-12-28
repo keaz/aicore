@@ -262,19 +262,30 @@ fn measure(ty: &str, int128_align: u64) -> Option<(u64, u64, Vec<u64>)> {
             if let Some(size) = padding(ty) {
                 return Some((size, 1, Vec::new()));
             }
-            let (mut end, mut align) = (0u64, 1);
-            let mut offsets = Vec::new();
-            for field in fields_of(ty)? {
-                let (size, field_align, _) = measure(&field, int128_align)?;
-                let start = end.next_multiple_of(field_align);
-                offsets.push(start);
-                end = start + size;
-                align = align.max(field_align);
-            }
-            return Some((end.next_multiple_of(align), align, offsets));
+            let fields = fields_of(ty)?;
+            let mut offsets = Vec::with_capacity(fields.len());
+            let (size, align) =
+                measure_fields(&fields, int128_align, |offset, _| offsets.push(offset))?;
+            return Some((size, align, offsets));
         }
     };
     Some((number, number, Vec::new()))
+}
+
+fn measure_fields(
+    fields: &[String],
+    int128_align: u64,
+    mut record: impl FnMut(u64, u64),
+) -> Option<(u64, u64)> {
+    let (mut end, mut align) = (0u64, 1);
+    for field in fields {
+        let (size, field_align, _) = measure(field, int128_align)?;
+        let offset = end.next_multiple_of(field_align);
+        record(offset, size);
+        end = offset + size;
+        align = align.max(field_align);
+    }
+    Some((end.next_multiple_of(align), align))
 }
 
 /// The size of `[3 x i8]`, which is only in an area.
@@ -299,29 +310,42 @@ pub(super) fn size_and_align(ty: &str, int128_align: u64) -> (u64, u64) {
     (size, align)
 }
 
-/// The offset and the size of what shows the variant (`index` is 0), of the payload of the
-/// variant `index - 1` or of the drop flag. `None` when the enum does not store it.
-pub(super) fn place_of_field(
-    ty_of_enum: &str,
-    index: usize,
-    int128_align: u64,
-) -> Option<(u64, u64)> {
-    let layout = enum_with_name(ty_of_enum)?;
-    let (_, _, offsets) = measure(ty_of_enum, int128_align)?;
-    let size = |ty: &str| Some(measure(ty, int128_align)?.0);
-    let Some(payload) = index.checked_sub(1) else {
-        return match &layout.number {
-            Number::Field(ty) => Some((0, size(ty)?)),
-            Number::Address { path, ty, .. } => {
-                let (_, _, offsets) = measure(&fields_of(ty_of_enum)?[path[0]], int128_align)?;
-                Some((offsets[path[1]], size(ty)?))
-            }
-        };
+pub(super) struct DebugLayout {
+    pub(super) size: u64,
+    pub(super) align: u64,
+    /// The discriminator, payloads in source order, then the optional drop flag.
+    pub(super) places: Vec<(u64, u64)>,
+}
+
+/// Measure the physical fields once for a target, even when many variants
+/// have the same place or use the same payload area.
+pub(super) fn debug_layout(ty: &str, int128_align: u64) -> DebugLayout {
+    let layout = enum_with_name(ty).expect("the layout of an enum");
+    let fields = fields_of(ty).expect("the fields of an enum");
+    let mut physical = Vec::with_capacity(fields.len());
+    let (size, align) = measure_fields(&fields, int128_align, |offset, size| {
+        physical.push((offset, size))
+    })
+    .expect("enum field layout");
+    let size_of = |ty| measure(ty, int128_align).expect("enum payload layout").0;
+    let tag = match &layout.number {
+        Number::Field(_) => physical[0],
+        Number::Address { path, ty, .. } => {
+            let (_, _, offsets) = measure(&fields[path[0]], int128_align).expect("address field");
+            (offsets[path[1]], size_of(ty))
+        }
     };
-    match &layout.places[payload] {
-        Place::Field(field) => Some((offsets[*field], size(&fields_of(ty_of_enum)?[*field])?)),
-        Place::Words { ty, .. } => Some((offsets[AREA], size(ty)?)),
-        Place::Nowhere => None,
+    let mut places = Vec::with_capacity(layout.places.len() + 1);
+    places.push(tag);
+    places.extend(layout.places.iter().map(|place| match place {
+        Place::Field(field) => physical[*field],
+        Place::Words { ty, .. } => (physical[AREA].0, size_of(ty)),
+        Place::Nowhere => (0, 1), // A unit payload has no storage.
+    }));
+    DebugLayout {
+        size,
+        align,
+        places,
     }
 }
 
