@@ -55,6 +55,9 @@ pub struct FrontendOutput {
     pub timings: FrontendTimings,
     /// Only from [`run_frontend_for_costs`]. What changes the program has to remove them.
     pub(crate) known_costs: Option<cost::KnownCosts>,
+    /// `ir` has the answers of [`ownership::analyze_data`], so nothing has to ask again. What
+    /// changes the program has to take this back.
+    has_data_analysis: bool,
 }
 
 impl FrontendOutput {
@@ -124,8 +127,15 @@ impl FrontendOutput {
     /// What each function does with its parameters, or `None` when the program
     /// has errors.
     pub fn parameter_modes(&self) -> Option<BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>> {
-        (!has_errors(&self.diagnostics))
-            .then(|| ownership::parameter_modes(&self.ir, &self.typecheck))
+        if has_errors(&self.diagnostics) {
+            return None;
+        }
+        Some(match self.has_data_analysis {
+            true => ownership::parameter_modes_after_analysis(&self.ir, &self.typecheck),
+            false => telemetry::timed("ownership", "analyze_data", || {
+                ownership::parameter_modes(&self.ir, &self.typecheck)
+            }),
+        })
     }
 
     /// Finds the values of data types that get a second owner (`aic check
@@ -150,7 +160,12 @@ impl FrontendOutput {
         (shares, modes)
     }
 
+    /// Once for each program: the shares and the modes of the parameters need the same
+    /// analysis of all functions.
     fn analyze_data(&mut self) {
+        if self.has_data_analysis {
+            return;
+        }
         telemetry::timed("ownership", "analyze_data", || {
             ownership::analyze_data(
                 &mut self.ir,
@@ -160,6 +175,7 @@ impl FrontendOutput {
                 Some(&self.module_files),
             );
         });
+        self.has_data_analysis = true;
     }
 
     /// The diagnostics of a build: those of the check, the promises about costs that do
@@ -459,11 +475,13 @@ enum Recovery {
 /// Like [`run_frontend_with_options`], for a report about the costs of the program
 /// ([`cost::report`]). The check of a promise such as `#[no_alloc]` needs the costs of all
 /// functions too. This keeps them, so that the report does not have to find them again.
+/// `sources` is that of [`run_frontend_with_sources`].
 pub fn run_frontend_for_costs(
     path: &Path,
     options: FrontendOptions,
+    sources: &Sources,
 ) -> anyhow::Result<FrontendOutput> {
-    LoadRequest::single(&ON_DISK).frontend_for_costs(path, options)
+    LoadRequest::single(sources).frontend_for_costs(path, options)
 }
 
 impl LoadRequest<'_> {
@@ -680,7 +698,7 @@ fn run_frontend_and_keep_costs(
         let build = cost::Settings::of_program(&link);
         let (mut found, costs) = cost::contracts::check_and_keep(&front, &build, sources);
         if let Some(costs) = costs {
-            keep(cost::KnownCosts::new(&build, costs));
+            keep(cost::KnownCosts::new(&build, sources, costs));
         }
         // Without its tests, a program can have no code for a function that only they use.
         found.retain(|found| tests == Tests::Checked || found.is_error());
@@ -803,6 +821,7 @@ fn run_frontend_passes(
             file,
             timings,
             known_costs: None,
+            has_data_analysis: false,
         });
     };
     let mut item_modules = load.item_modules.clone();
@@ -899,6 +918,7 @@ fn run_frontend_passes(
             file,
             timings,
             known_costs: None,
+            has_data_analysis: false,
         });
     }
     let around = typecheck::drop_effects::Surroundings {
@@ -1089,6 +1109,7 @@ fn run_frontend_passes(
         file,
         timings,
         known_costs: None,
+        has_data_analysis: false,
     })
 }
 

@@ -8,7 +8,9 @@ use serde::Serialize;
 use crate::ast;
 use crate::cli_contract::CLI_JSON_PROTOCOL_DEFAULT_VERSION;
 use crate::cost::evidence::{self, Basis, Detail, Evidence, EvidenceIndex, Status};
-use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
+use crate::driver::{
+    run_frontend_for_costs, run_frontend_with_options, FrontendOptions, FrontendOutput,
+};
 use crate::effect_docs::{effects_at, EffectDoc};
 use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
@@ -214,15 +216,20 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
         true => project,
         false => project_root,
     };
-    let front = run_frontend_with_options(entry, FrontendOptions::default())
+    let asked = target_symbol.kind == SymbolKind::Function;
+    let asked = (ownership && asked).then(|| target_symbol.declaration());
+    let options = FrontendOptions::default();
+    let front = match asked {
+        Some(_) => run_frontend_for_costs(entry, options, &ON_DISK),
+        None => run_frontend_with_options(entry, options),
+    };
+    let front = front
         .with_context(|| format!("cannot load the program `{}`", entry.display()))
         .and_then(|front| match front.package_error() {
             Some(error) => Err(error.into()),
             None => Ok(front),
         });
     let mut declared_effects = None;
-    let asked = target_symbol.kind == SymbolKind::Function;
-    let asked = (ownership && asked).then(|| target_symbol.declaration());
     let mut evidence = EvidenceIndex::new(asked.clone(), Detail::Places, &ON_DISK);
     let mut files: BTreeSet<PathBuf> = package_files(project_root).into_iter().collect();
     match front {
@@ -230,9 +237,10 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
             files.extend(front.module_files.values().map(PathBuf::from));
             files.insert(PathBuf::from(&front.file));
             declared_effects = declared_effects_of(&front, &target_symbol);
-            modes.add(&front);
             call_graph.add_program(&front);
+            // The modes come second: they need no analysis when the costs did one.
             evidence.add(&mut front, entry);
+            modes.add(&front);
         }
         // A folder of files without a program and a function of `std` have a
         // context too: the files say which functions they call.

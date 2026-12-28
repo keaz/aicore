@@ -358,7 +358,8 @@ pub fn fill_parameter_modes(entry_path: &Path, symbols: &mut [SymbolRecord]) {
         // A folder without a project is no program: its files are compiled one
         // by one.
         index.add_program(&symbol_index_root(entry_path));
-        if entry_path.is_file() {
+        let is_other = entry_path.is_file() && !index.has_program(entry_path);
+        if is_other && lacks_modes(&index, symbols) {
             index.add_program(entry_path);
         }
         complete_parameter_modes(&mut index, symbols);
@@ -375,7 +376,9 @@ fn fill_ownership_and_modes(entry_path: &Path, symbols: &mut [SymbolRecord]) {
     if !functions.is_empty() {
         let mut evidence = EvidenceIndex::new(functions, Detail::Short, &ON_DISK);
         evidence.add_program(&symbol_index_root(entry_path), &mut modes);
-        if entry_path.is_file() {
+        // A function keeps its first answer, so another program matters only without one.
+        let is_other = entry_path.is_file() && !modes.has_program(entry_path);
+        if is_other && (evidence.is_open() || lacks_modes(&modes, symbols)) {
             evidence.add_program(entry_path, &mut modes);
         }
         evidence.complete(&mut modes);
@@ -390,10 +393,6 @@ fn fill_ownership_and_modes(entry_path: &Path, symbols: &mut [SymbolRecord]) {
 
 /// Like [`fill_parameter_modes`], with the programs that `index` has.
 pub fn complete_parameter_modes(index: &mut ModeIndex, symbols: &mut [SymbolRecord]) {
-    fn place(symbol: &SymbolRecord) -> (&str, usize, &str) {
-        let location = &symbol.location;
-        (&location.file, location.span_start, &symbol.name)
-    }
     index.complete(
         symbols
             .iter()
@@ -406,6 +405,20 @@ pub fn complete_parameter_modes(index: &mut ModeIndex, symbols: &mut [SymbolReco
             symbol.parameters = index.get(file, start, name).cloned();
         }
     }
+}
+
+fn place(symbol: &SymbolRecord) -> (&str, usize, &str) {
+    let location = &symbol.location;
+    (&location.file, location.span_start, &symbol.name)
+}
+
+/// Whether `index` has no answer for one of the functions.
+fn lacks_modes(index: &ModeIndex, symbols: &[SymbolRecord]) -> bool {
+    let mut functions = symbols.iter().filter(|it| needs_parameter_modes(it));
+    functions.any(|function| {
+        let (file, start, name) = place(function);
+        index.get(file, start, name).is_none()
+    })
 }
 
 fn needs_parameter_modes(symbol: &SymbolRecord) -> bool {

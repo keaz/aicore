@@ -88,24 +88,27 @@ pub struct KnownCosts {
     artifact: ArtifactKind,
     link: LinkOptions,
     is_wasm: bool,
+    /// The text of the files that were not read from the disk.
+    sources: Sources,
     summaries: Summaries,
 }
 
 impl KnownCosts {
-    pub(crate) fn new(settings: &Settings, summaries: Summaries) -> Self {
+    pub(crate) fn new(settings: &Settings, sources: &Sources, summaries: Summaries) -> Self {
         Self {
             artifact: settings.artifact,
             link: settings.link.clone(),
             is_wasm: settings.is_wasm,
+            sources: sources.clone(),
             summaries,
         }
     }
 
-    /// The costs, when they are those of this build.
-    fn of_build(self, settings: &Settings) -> Option<Summaries> {
+    /// The costs, when they are those of this build with the same text in all files.
+    fn of_build(self, settings: &Settings, sources: &Sources) -> Option<Summaries> {
         let is_same = (self.artifact, &self.link, self.is_wasm)
             == (settings.artifact, settings.link, settings.is_wasm);
-        is_same.then_some(self.summaries)
+        (is_same && self.sources == *sources).then_some(self.summaries)
     }
 }
 
@@ -193,7 +196,7 @@ mod tests {
         std::fs::write(&path, PROMISES).expect("write the program");
         let work = || {
             let options = FrontendOptions::default();
-            let load = || run_frontend_for_costs(&path, options).expect("the front end");
+            let load = || run_frontend_for_costs(&path, options, &ON_DISK).expect("the front end");
             let new = || run_frontend(&path).expect("the front end");
             assert!(new().known_costs.is_none(), "only a report needs them");
 
@@ -216,9 +219,22 @@ mod tests {
                 ..LinkOptions::default()
             };
             let known = load().known_costs.expect("the costs of the check");
-            assert!(known.of_build(&Settings::of_program(&other)).is_none());
+            let of = |known: KnownCosts, link: &LinkOptions, sources: &Sources| {
+                known.of_build(&Settings::of_program(link), sources)
+            };
+            assert!(of(known, &other, &ON_DISK).is_none());
             let known = load().known_costs.expect("the costs of the check");
-            assert!(known.of_build(&Settings::of_program(&link)).is_some());
+            assert!(of(known, &link, &ON_DISK).is_some());
+            // An editor has another text for the file now.
+            let text = PROMISES.replace("fn main", "\n\nfn main");
+            let open = Sources::from([(path.clone(), text)]);
+            let known = load().known_costs.expect("the costs of the check");
+            assert!(of(known, &link, &open).is_none());
+            let edited = || run_frontend_for_costs(&path, options, &open).expect("the front end");
+            let known = edited().known_costs.expect("the costs of the check");
+            assert!(of(known, &link, &ON_DISK).is_none());
+            let known = edited().known_costs.expect("the costs of the check");
+            assert!(of(known, &link, &open).is_some());
         };
         run_on_compiler_stack("costs", work).expect("a thread");
     }

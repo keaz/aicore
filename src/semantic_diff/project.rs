@@ -22,8 +22,7 @@ pub(crate) type Place = (String, usize);
 impl Project {
     /// Adds what a compiled program says about ownership. The programs come before the files.
     pub(crate) fn add_program(&mut self, front: &mut FrontendOutput) {
-        self.0.modes.add(front);
-        self.0.add_shares(front);
+        self.0.add_ownership_of(front);
     }
 
     pub(crate) fn add_file(&mut self, file: &Path, module: &str, program: ast::Program) {

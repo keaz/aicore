@@ -82,14 +82,25 @@ impl ModeIndex {
 
     /// Compiles the program at `path`, a file or a project, and adds it. A
     /// program that cannot be loaded adds nothing.
-    pub fn add_program(&mut self, path: &Path) -> Option<FrontendOutput> {
+    pub fn add_program(&mut self, path: &Path) {
+        if let Some(front) = self.load(path) {
+            self.add(&front);
+        }
+    }
+
+    /// Compiles the program at `path` for [`Self::add`], or `None` when it cannot be loaded.
+    pub(crate) fn load(&mut self, path: &Path) -> Option<FrontendOutput> {
         self.entries
             .insert(machine_paths::canonical_machine_path(path));
-        let front = resolve_entry_path(path)
+        resolve_entry_path(path)
             .and_then(|file| run_frontend_with_options(&file, FrontendOptions::default()))
-            .ok()?;
-        self.add(&front);
-        Some(front)
+            .ok()
+    }
+
+    /// Whether the index has the program that starts in the file `path`.
+    pub fn has_program(&self, path: &Path) -> bool {
+        let path = machine_paths::canonical_machine_path(path);
+        self.entries.contains(&path)
     }
 
     /// The modes of a function that starts at `start` in `file`.

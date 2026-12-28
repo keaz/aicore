@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Measures `aic check` and its ownership reports, and compares compilers.
+"""Measures the commands that analyze ownership and costs, and compares compilers.
 
     report-times.py                              this compiler, both programs, 5 runs
     report-times.py --aic old=a/aic --aic new=b/aic    two compilers in turn
     report-times.py --input large --run full     only the full report of the large program
+    report-times.py --run review --state edited    `aic review` of the edited program
     report-times.py --phases                     how long each phase takes, and how often it runs
     report-times.py --json times.json            writes all runs to a file
+
+Without `--run`, it measures `aic check` and the two ownership reports. `context`, `query` and
+`review` are the requests of an agent, and the first two ask for `--ownership`.
 
 The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is
 written in AICore. The script changes copies of them. Each program is there with and without
@@ -40,14 +44,22 @@ from pathlib import Path
 import example_programs as examples
 
 RUNS = {
-    "check": [],
-    "short": ["--report-ownership", "--json"],
-    "full": ["--report-ownership=full", "--json"],
+    "check": ["check", "PROGRAM"],
+    "short": ["check", "PROGRAM", "--report-ownership", "--json"],
+    "full": ["check", "PROGRAM", "--report-ownership=full", "--json"],
+    "context": [
+        *["context", "--project", "PROGRAM", "--for", "function", "FUNCTION"],
+        *["--ownership", "--json"],
+    ],
+    "query": ["query", "--project", "PROGRAM", "--name", "FUNCTION", "--ownership", "--json"],
+    "review": ["review", "PROGRAM", "--base", "HEAD", "--json"],
 }
+REPORTS = ["check", "short", "full"]
 PROGRAMS = ["plain", "promise"]
 STATES = ["unchanged", "edited"]
 PROMISE = "\n#[no_alloc]\nfn with_a_promise(n: Int) -> Int {\n    n\n}\n"
 INSTRUCTIONS = re.compile(rb"(\d+)\s+instructions retired")
+REVISION = re.compile(rb'"revision": "[0-9a-f]+"')
 
 
 @dataclass
@@ -59,18 +71,20 @@ class Input:
     file: str
     text: str
     edited: str
+    function: str
 
 
 INPUTS = {
     "small": Input(
-        "benchmarks/speed", "orders.aic", "orders.aic", 'city: "Colombo"', 'city: "Colombo {n}"'
+        "benchmarks/speed", "orders.aic", "orders.aic", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
     ),
     "large": Input(
         "compiler/aic",
         "tools/aic_selfhost",
-        "libs/semantics/src/main.aic",
-        'if help == "" {',
-        'if help == "{n}" {',
+        "tools/aic_selfhost/src/main.aic",
+        'if import_path == "compiler.source" {',
+        'if import_path == "compiler.source{n}" {',
+        "concat2",
     ),
 }
 
@@ -108,10 +122,13 @@ def measured(compiler: Compiler, arguments: list[str], events: Path | None = Non
         output.seek(0)
         errors.seek(0)
         report, messages = output.read(), errors.read()
-    if process.returncode != 0:
+    # A review with findings, or with a check that has no answer, is a review too.
+    if process.returncode != 0 and not (arguments[0] == "review" and process.returncode in (1, 3)):
         text = (report + messages)[-2000:].decode("utf-8", "replace")
         raise SystemExit(f"report-times: {command} failed\n{text}")
     counted = INSTRUCTIONS.search(messages)
+    # The revision in an answer of `context` depends on the folder of `std`.
+    report = REVISION.sub(b"", report)
     run = {
         "seconds": seconds,
         "processor": usage.ru_utime + usage.ru_stime,
@@ -135,21 +152,40 @@ def phases_in(events: Path) -> dict[str, list[float]]:
     return dict(phases)
 
 
+def commit(folder: Path) -> None:
+    """Makes the files in `folder` the base of a review."""
+    options = ["user.name=t", "user.email=t@example.invalid", "commit.gpgsign=false"]
+    options = [part for option in options for part in ("-c", option)]
+    for command in [["init", "--quiet"], ["add", "."], ["commit", "--quiet", "-m", "base"]]:
+        subprocess.run(["git", *options, *command], cwd=folder, check=True)
+
+
 def measure(compilers: list[Compiler], name: str, options: argparse.Namespace) -> list[dict]:
     source = INPUTS[name]
     rows = []
     with tempfile.TemporaryDirectory(prefix="aic-report-times.") as folder:
         scratch = Path(folder)
         copy = scratch / "source"
-        shutil.copytree(examples.ROOT / source.folder, copy)
+        if source.target == source.file:
+            # A review needs a package.
+            copy.mkdir()
+            shutil.copy(examples.ROOT / source.folder / source.file, copy)
+            manifest = f'[package]\nname = "{name}"\nmain = "{source.file}"\n'
+            (copy / "aic.toml").write_text(manifest, encoding="utf-8")
+            target = str(copy)
+        else:
+            shutil.copytree(examples.ROOT / source.folder, copy)
+            target = str(copy / source.target)
         file = copy / source.file
         original = file.read_text(encoding="utf-8")
         if original.count(source.text) != 1:
             raise SystemExit(f"report-times: {source.file} does not have {source.text!r} once")
         for program in options.program or PROGRAMS:
             text = original + (PROMISE if program == "promise" else "")
+            file.write_text(text, encoding="utf-8")
+            commit(copy)
             for state in options.state or STATES:
-                for run in options.run or RUNS:
+                for run in options.run or REPORTS:
                     runs = {compiler.name: [] for compiler in compilers}
                     for number in range(options.runs + 1):
                         new = source.edited.replace("{n}", str(number))
@@ -157,7 +193,8 @@ def measure(compilers: list[Compiler], name: str, options: argparse.Namespace) -
                         now = text.replace(source.text, new) if is_edited else text
                         file.write_text(now, encoding="utf-8")
                         for compiler in compilers:
-                            arguments = ["check", str(copy / source.target), *RUNS[run]]
+                            names = {"PROGRAM": target, "FUNCTION": source.function}
+                            arguments = [names.get(part, part) for part in RUNS[run]]
                             events = scratch / "events.jsonl" if options.phases else None
                             result = measured(compiler, arguments, events)
                             if number > 0:

@@ -15,7 +15,7 @@ use super::contracts::{self, Promise};
 use super::report::{self, Declaration, Form, FunctionCosts, ProgramCosts, ShareSite, SiteEntry};
 use super::Profile;
 use crate::driver::{
-    resolve_native_link_options, run_frontend_with_sources, FrontendOptions, FrontendOutput,
+    resolve_native_link_options, run_frontend_for_costs, FrontendOptions, FrontendOutput,
 };
 use crate::ir;
 use crate::machine_paths::canonical_machine_path;
@@ -168,6 +168,11 @@ impl<'a> EvidenceIndex<'a> {
         }
     }
 
+    /// Whether another program can have a better answer for one of the functions.
+    pub fn is_open(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     /// The answer for a function that [`EvidenceIndex::new`] got.
     pub fn take(&mut self, function: &Declaration) -> Evidence {
         let found = self.found.remove(function);
@@ -252,9 +257,10 @@ impl<'a> EvidenceIndex<'a> {
     /// loaded adds nothing.
     pub fn add_program(&mut self, path: &Path, modes: &mut ModeIndex) {
         let options = FrontendOptions::default();
-        if let Ok(mut front) = run_frontend_with_sources(path, options, self.sources) {
-            modes.add(&front);
+        if let Ok(mut front) = run_frontend_for_costs(path, options, self.sources) {
+            // The modes come second: they need no analysis when the costs did one.
             self.add(&mut front, path);
+            modes.add(&front);
         }
     }
 

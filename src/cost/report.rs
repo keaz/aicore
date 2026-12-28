@@ -415,8 +415,8 @@ pub fn program_costs(
         is_wasm: false,
     };
     let sources = request.sources;
-    let known = front.known_costs.take().filter(|_| sources.is_empty());
-    let summaries = match known.and_then(|known| known.of_build(&settings)) {
+    let known = front.known_costs.take();
+    let summaries = match known.and_then(|known| known.of_build(&settings, sources)) {
         Some(summaries) => summaries,
         None => analyze_with_sources(front, &settings, sources)?,
     };

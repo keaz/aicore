@@ -418,6 +418,26 @@ each with its own `std`. "Promise" is the same program with one function that ha
 - `python3 scripts/ci/report-times.py --aic old=<path> --aic new=<path>` repeats the measurement, and says whether the
   compilers write the same report. With `--phases` it also shows how long each phase takes and how often it runs.
 
+### One request asks once
+
+`aic review`, and `aic context` and `aic query` with `--ownership`, asked for the parameter modes and for the second
+owners of a program one after the other, and each question did the same analysis ([#710]). With a promise, `context` and
+`query` also analyzed the costs twice: once for the check of the promise and once for the answer. Now each program has
+one analysis of each kind in a request. The base and the candidate of a review stay two programs, and nothing is kept
+for the next request ([decision 9](#9-nothing-is-kept-between-runs)).
+
+Measured like the table above, after a change of one body in the self-host compiler. "Before" has the change of [#703].
+
+| Request | Time, before | Time | Memory, before | Memory | Promise: time, before | Promise: time |
+|---|---:|---:|---:|---:|---:|---:|
+| `aic review` | 3.71 s | 2.97 s | 393 MB | 400 MB | 6.72 s | 5.99 s |
+| `aic context --ownership` | 3.34 s | 2.97 s | 444 MB | 445 MB | 4.85 s | 2.97 s |
+| `aic query --ownership` | 3.13 s | 2.75 s | 420 MB | 426 MB | 4.64 s | 2.76 s |
+
+- All of them run on one thread, so the processor time is the same as the time.
+- A review of a program with a promise needs the costs of both versions, and got them once each before too.
+- `aic check` and its reports take the same time as before.
+
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568
 [#575]: https://github.com/keaz/aicore/issues/575
@@ -432,3 +452,4 @@ each with its own `std`. "Promise" is the same program with one function that ha
 [#648]: https://github.com/keaz/aicore/issues/648
 [#653]: https://github.com/keaz/aicore/issues/653
 [#703]: https://github.com/keaz/aicore/issues/703
+[#710]: https://github.com/keaz/aicore/issues/710

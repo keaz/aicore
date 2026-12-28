@@ -87,13 +87,20 @@ pub(super) fn share_value(share: &ShareEntry) -> Value {
 impl Declarations {
     /// Compiles the program at `path`. One with errors has no modes and no shares.
     pub(super) fn add_ownership(&mut self, path: &Path) {
-        if let Some(mut front) = self.modes.add_program(path) {
-            self.add_shares(&mut front);
+        if let Some(mut front) = self.modes.load(path) {
+            self.add_ownership_of(&mut front);
         }
     }
 
+    /// The same for a compiled program. The modes come second: they need no new analysis
+    /// when the program has the one for the shares.
+    pub(super) fn add_ownership_of(&mut self, front: &mut FrontendOutput) {
+        self.add_shares(front);
+        self.modes.add(front);
+    }
+
     /// Adds the values of a compiled program that get a second owner.
-    pub(super) fn add_shares(&mut self, front: &mut FrontendOutput) {
+    fn add_shares(&mut self, front: &mut FrontendOutput) {
         if has_errors(&front.diagnostics) {
             return;
         }
