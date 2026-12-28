@@ -53,16 +53,15 @@ impl<'ir> Nodes<'ir> {
         Some(Origin { file, line })
     }
 
-    /// All that `functions` need. Each of them has the numbers of its nodes, in the order of
-    /// the numbers that the text of the function has. The text comes with the new numbers.
-    /// `name_of` gives the new name of a function.
-    pub(super) fn of_part<'n>(
+    /// Append each function directly to its part. Its node numbers refer to
+    /// entries in the function's list, which map to numbers local to the part.
+    pub(super) fn append<'n, 'f>(
         &self,
-        functions: &mut [(String, &[&'ir str])],
+        result: &mut String,
+        functions: impl Iterator<Item = (&'f str, &'f str, &'f [&'ir str])>,
         name_of: impl Fn(&'ir str) -> &'n str,
-    ) -> String
-    where
-        'ir: 'n,
+    ) where
+        'ir: 'n + 'f,
     {
         let mut numbers: HashMap<&'ir str, usize> = HashMap::new();
         let mut used: Vec<&'ir str> = Vec::new();
@@ -72,29 +71,39 @@ impl<'ir> Nodes<'ir> {
                 used.len() - 1
             })
         };
-        for (text, nodes) in functions.iter_mut().filter(|(_, nodes)| !nodes.is_empty()) {
+        for (prefix, text, nodes) in functions {
+            result.push_str(prefix);
+            if nodes.is_empty() {
+                result.push_str(text);
+                continue;
+            }
             let of_function: Vec<usize> = nodes.iter().map(|it| number_of(it, &mut used)).collect();
             let local = |number: &str| number.parse::<usize>().ok();
-            *text = with_numbers(text, |number| {
+            append_with_numbers(result, text, |number| {
                 local(number).map_or(0, |local| of_function[local])
             });
         }
-        let mut result = String::new();
         if used.is_empty() && !self.are_lists_for_all {
-            return result;
+            return;
         }
         for list in &self.lists {
-            result += &with_numbers(list, |node| number_of(node, &mut used));
+            append_with_numbers(result, list, |node| number_of(node, &mut used));
             result.push('\n');
         }
         let mut next = 0;
         while let Some(number) = used.get(next).copied() {
             let node = self.nodes.get(number).copied().unwrap_or("!{}");
-            let text = with_numbers(node, |node| number_of(node, &mut used));
-            let _ = writeln!(result, "!{next} = {}", with_new_name(text, node, &name_of));
+            let _ = write!(result, "!{next} = ");
+            if node.starts_with("distinct !DISubprogram(") {
+                let mut text = String::with_capacity(node.len());
+                append_with_numbers(&mut text, node, |node| number_of(node, &mut used));
+                result.push_str(&with_new_name(text, node, &name_of));
+            } else {
+                append_with_numbers(result, node, |node| number_of(node, &mut used));
+            }
+            result.push('\n');
             next += 1;
         }
-        result
     }
 }
 
@@ -111,9 +120,6 @@ fn with_new_name<'ir: 'n, 'n>(
     node: &'ir str,
     name_of: &impl Fn(&'ir str) -> &'n str,
 ) -> String {
-    if !node.starts_with("distinct !DISubprogram(") {
-        return text;
-    }
     let linkage = node.split_once(" linkageName: \"");
     let start = linkage.or_else(|| node.split_once("(name: \""));
     let Some(name) = start.and_then(|(_, rest)| rest.split('"').next()) else {
@@ -159,8 +165,11 @@ fn places_of_nodes(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 }
 
 /// `text` with another number for each node.
-fn with_numbers<'t>(text: &'t str, mut number_of: impl FnMut(&'t str) -> usize) -> String {
-    let mut result = String::with_capacity(text.len());
+fn append_with_numbers<'t>(
+    result: &mut String,
+    text: &'t str,
+    mut number_of: impl FnMut(&'t str) -> usize,
+) {
     let mut done = 0;
     for place in places_of_nodes(text) {
         result.push_str(&text[done..place.start]);
@@ -168,5 +177,4 @@ fn with_numbers<'t>(text: &'t str, mut number_of: impl FnMut(&'t str) -> usize) 
         done = place.end;
     }
     result.push_str(&text[done..]);
-    result
 }

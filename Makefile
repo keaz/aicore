@@ -387,6 +387,7 @@ cached-builds:
 	python3 scripts/ci/cached_builds_tests.py
 	python3 scripts/ci/cached-builds.py
 	python3 scripts/ci/cached-builds.py --option=--release
+	python3 scripts/ci/edit_builds_tests.py
 
 cached-builds-all:
 	python3 scripts/ci/cached-builds.py --all
