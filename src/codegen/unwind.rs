@@ -259,6 +259,7 @@ const RUNS_OPERANDS: &[&str] = &[
     "map_put_back",
     "map_remove",
     "map_take",
+    "regex_find_all",
     "release",
     "string_append",
     "string_append_format",
