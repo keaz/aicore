@@ -1,0 +1,65 @@
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+// A walk through a tree calls itself once for each level. A normal task has a stack of 8 MiB,
+// and the main thread has 64 MiB. When the depth comes from the data, that can be too little,
+// and the program ends with "stack overflow" and exit code 70.
+// `concurrent.try_spawn_with_stack` starts a task that has the room.
+struct Node {
+    weight: Int,
+    children: Vec[Int],
+}
+
+/// Each node has a leaf and the next node as its children, so the tree is as deep as it is long.
+fn deep_tree(levels: Int) -> Vec[Node] {
+    let mut nodes: Vec[Node] = [];
+    for level in 0..levels {
+        let next = level * 2 + 2;
+        nodes = vec.push(nodes, Node {weight: 1, children: [next - 1, next]});
+        nodes = vec.push(nodes, Node {weight: 2, children: []});
+    };
+    vec.push(nodes, Node {weight: 3, children: []})
+}
+
+/// The weight of a node and of everything below it, and the number of levels.
+fn measure(nodes: Vec[Node], at: Int) -> (Int, Int) {
+    let mut weight = nodes[at].weight;
+    let mut levels = 0;
+    for child in nodes[at].children {
+        let (below, depth) = measure(nodes, child);
+        weight = weight + below;
+        if depth > levels {
+            levels = depth;
+        };
+    };
+    (weight, levels + 1)
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let mib = 1024 * 1024;
+    let nodes = deep_tree(200000);
+    match concurrent.try_spawn_with_stack(256 * mib, || -> (Int, Int) {
+        measure(nodes, 0)
+    }) {
+        Ok(task) => match concurrent.join(task) {
+            Ok(weight, levels) => println_str(f"weight {weight}, {levels} levels"),
+            Err(_) => println_str("the task has no result"),
+        },
+        Err(_) => println_str("no thread"),
+    };
+
+    // A size that cannot work is an error, and the closure does not run.
+    for size in [0, 9000000000000000000] {
+        match concurrent.try_spawn_with_stack(size, || -> Int {
+            1
+        }) {
+            Ok(_) => println_str("unexpected"),
+            Err(InvalidInput) => println_str(f"{size} bytes: not a size"),
+            Err(_) => println_str(f"{size} bytes: the system refuses"),
+        };
+    };
+    print_int(42);
+    0
+}

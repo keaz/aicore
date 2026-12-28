@@ -1199,8 +1199,11 @@ static void aic_rt_sys_free(void* ptr) {
 static const char aic_rt_stack_overflow_message[] =
     "AICore runtime: stack overflow: the program has too many nested calls\n";
 
-/* The stack of a task, and the room below it that a large frame cannot skip. */
+/* The stack of a task, and the room below it that a large frame cannot skip. A size that the
+ * program gives goes up to the next step, so it is the same on each system. */
 #define AIC_RT_TASK_STACK_BYTES ((size_t)8 * 1024 * 1024)
+#define AIC_RT_STACK_STEP_BYTES ((size_t)64 * 1024)
+#define AIC_RT_STACK_MIN_BYTES ((size_t)256 * 1024)
 #define AIC_RT_STACK_GUARD_BYTES ((size_t)1024 * 1024)
 
 #if defined(__has_feature)
@@ -1210,6 +1213,69 @@ static const char aic_rt_stack_overflow_message[] =
 #if __has_feature(address_sanitizer)
 #include <sanitizer/asan_interface.h>
 #define AIC_RT_HAS_ADDRESS_SANITIZER 1
+#endif
+#if __has_feature(thread_sanitizer)
+#define AIC_RT_HAS_THREAD_SANITIZER 1
+#endif
+#endif
+
+#ifdef AIC_RT_HAS_THREAD_SANITIZER
+/*
+ * ThreadSanitizer writes each open call of a thread into a list with room for 65,536 calls,
+ * and does not look for its end. The deepest calls stay out of the list here: a report then
+ * shows the place itself and the calls further up. The compiler puts a call of the first
+ * function to the start of each function, and one of the second to its end.
+ *
+ * On Linux, the linker sends the calls here (`--wrap`). In a library that another build links,
+ * nothing does that, so the names behind it can be missing.
+ */
+#define AIC_RT_LISTED_CALLS 65000
+#define AIC_RT_NOT_WATCHED __attribute__((disable_sanitizer_instrumentation))
+
+static _Thread_local int64_t aic_rt_open_calls;
+
+#ifdef __APPLE__
+#include <dlfcn.h>
+static _Atomic(void*) aic_rt_tsan_enter;
+static _Atomic(void*) aic_rt_tsan_leave;
+
+/* The function of the sanitizer with the same name as the one that calls this. */
+AIC_RT_NOT_WATCHED static void* aic_rt_tsan_function(_Atomic(void*)* place, const char* name) {
+    void* function = atomic_load_explicit(place, memory_order_relaxed);
+    if (function == NULL) {
+        function = dlsym(RTLD_NEXT, name);
+        atomic_store_explicit(place, function, memory_order_relaxed);
+    }
+    return function;
+}
+
+AIC_RT_NOT_WATCHED void __tsan_func_entry(void* caller) {
+    if (aic_rt_open_calls++ < AIC_RT_LISTED_CALLS) {
+        void* enter = aic_rt_tsan_function(&aic_rt_tsan_enter, "__tsan_func_entry");
+        ((void (*)(void*))enter)(caller);
+    }
+}
+
+AIC_RT_NOT_WATCHED void __tsan_func_exit(void) {
+    if (--aic_rt_open_calls < AIC_RT_LISTED_CALLS) {
+        ((void (*)(void))aic_rt_tsan_function(&aic_rt_tsan_leave, "__tsan_func_exit"))();
+    }
+}
+#else
+__attribute__((weak)) void __real___tsan_func_entry(void* caller);
+__attribute__((weak)) void __real___tsan_func_exit(void);
+
+AIC_RT_NOT_WATCHED void __wrap___tsan_func_entry(void* caller) {
+    if (aic_rt_open_calls++ < AIC_RT_LISTED_CALLS) {
+        __real___tsan_func_entry(caller);
+    }
+}
+
+AIC_RT_NOT_WATCHED void __wrap___tsan_func_exit(void) {
+    if (--aic_rt_open_calls < AIC_RT_LISTED_CALLS) {
+        __real___tsan_func_exit();
+    }
+}
 #endif
 #endif
 
@@ -1301,10 +1367,18 @@ static void aic_rt_stack_overflow_watch(void) {
 }
 #endif
 
-/* Starts a thread that runs code of the program. Returns 0, or an error number
- * when there is no thread. */
-static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), void* arg) {
+/* Starts a thread that runs code of the program, with room for `stack_bytes` or for a normal
+ * task (0). Returns 0, or an error number when there is no thread. */
+static int aic_rt_task_thread_create(
+    pthread_t* thread,
+    void* (*run)(void*),
+    void* arg,
+    size_t stack_bytes
+) {
 #ifdef _WIN32
+    if (stack_bytes != 0) {
+        return ENOTSUP;
+    }
     return pthread_create(thread, NULL, run, arg);
 #else
     pthread_attr_t attributes;
@@ -1313,10 +1387,21 @@ static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), voi
         return error;
     }
     (void)pthread_attr_setguardsize(&attributes, AIC_RT_STACK_GUARD_BYTES);
-    (void)pthread_attr_setstacksize(
-        &attributes,
-        AIC_RT_TASK_STACK_BYTES + AIC_RT_STACK_GUARD_BYTES
-    );
+    size_t size = AIC_RT_TASK_STACK_BYTES + AIC_RT_STACK_GUARD_BYTES;
+    if (stack_bytes != 0) {
+        size_t room = stack_bytes < AIC_RT_STACK_MIN_BYTES ? AIC_RT_STACK_MIN_BYTES : stack_bytes;
+        size = (room + AIC_RT_STACK_STEP_BYTES - 1) / AIC_RT_STACK_STEP_BYTES * AIC_RT_STACK_STEP_BYTES
+            + AIC_RT_STACK_GUARD_BYTES;
+#ifdef AIC_RT_SIGNAL_STACK_BYTES
+        /* The stack for the handler is a part of it. */
+        size += AIC_RT_SIGNAL_STACK_BYTES;
+#endif
+    }
+    error = pthread_attr_setstacksize(&attributes, size);
+    if (error != 0 && stack_bytes != 0) {
+        (void)pthread_attr_destroy(&attributes);
+        return error;
+    }
 #ifdef AIC_RT_SIGNAL_STACK_BYTES
     AicTaskThread* task = (AicTaskThread*)aic_rt_sys_malloc(sizeof(AicTaskThread));
     task->run = run;
@@ -1367,6 +1452,9 @@ typedef struct AicRtBoundary {
 #ifdef AIC_RT_COUNT_MEMORY
     int32_t place; /* what made the boundary */
 #endif
+#ifdef AIC_RT_HAS_THREAD_SANITIZER
+    int64_t calls;
+#endif
 #ifndef _WIN32
     struct _Unwind_Exception exception;
 #endif
@@ -1389,11 +1477,17 @@ static AIC_RT_NOINLINE int aic_rt_catch_info(
 #ifdef AIC_RT_COUNT_MEMORY
     boundary.place = aic_rt_count_place();
 #endif
+#ifdef AIC_RT_HAS_THREAD_SANITIZER
+    boundary.calls = aic_rt_open_calls;
+#endif
 #ifndef _WIN32
     if (_setjmp(boundary.target) != 0) {
         aic_rt_boundary = boundary.outer;
 #ifdef AIC_RT_COUNT_MEMORY
         aic_rt_count_at(boundary.place);
+#endif
+#ifdef AIC_RT_HAS_THREAD_SANITIZER
+        aic_rt_open_calls = boundary.calls;
 #endif
         return 1;
     }

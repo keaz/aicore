@@ -17173,6 +17173,7 @@ impl<'a> Checker<'a> {
                 | "try_spawn"
                 | "spawn_named"
                 | "try_spawn_named"
+                | "try_spawn_with_stack"
                 | "scope_spawn"
                 | "try_scope_spawn"
         ) {

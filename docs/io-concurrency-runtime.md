@@ -89,13 +89,14 @@ struct IntRwLock { pub(crate) handle: Int }
 ## API
 
 Typechecker compatibility rule: `std.concurrent.spawn`, `spawn_named`, `scope_spawn`, `send`, and `try_send`
-enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures. The same holds for `try_spawn`, `try_spawn_named` and `try_scope_spawn`.
+enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures. The same holds for `try_spawn`, `try_spawn_named`, `try_spawn_with_stack` and `try_scope_spawn`.
 A task runs its closure later, so the effects of the closure count for the function that starts the task, except `panic`: `join` returns a panic as `Err(Panic)` ([Effect variables](reference/effects.md#effect-variables)).
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
 ```aic fragment
 fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
+fn try_spawn_with_stack[T, effect E](stack_bytes: Int, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn join_value[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn task_handle_u32[T](task: Task[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
@@ -176,8 +177,8 @@ fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { co
 
 The runtime can have no room for a new object, so each function that creates one
 returns a `Result`: `try_channel`, `try_buffered_channel`,
-`try_spawn`, `try_spawn_named`, `try_scoped`, `try_scope_spawn`, `try_arc_new`,
-`try_arc_clone`, `try_atomic_int`, `try_atomic_bool`, `try_thread_local`,
+`try_spawn`, `try_spawn_named`, `try_spawn_with_stack`, `try_scoped`,
+`try_scope_spawn`, `try_arc_new`, `try_arc_clone`, `try_atomic_int`, `try_atomic_bool`, `try_thread_local`,
 `try_new_mutex` and `try_new_rwlock`. `Io` means that there is no room. A value
 or closure that the function got is dropped then.
 
@@ -457,6 +458,7 @@ These parts are not in `std` any more. A program that uses one gets an error wit
   - `try_spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
   - `join(task)` / `join_value(task)` block until completion and return the result of the closure itself, without a copy.
   - `try_spawn_named(name, f)` behaves like `try_spawn`, additionally attaching best-effort OS thread names on supported platforms.
+  - `try_spawn_with_stack(stack_bytes, f)` behaves like `try_spawn`, for a recursion that needs more than the 8 MiB of a normal task ([sizes and errors](reference/memory.md#running-out-of-stack)).
 - Scoped threads:
   - `try_scoped(f)` creates a runtime scope, executes `f(scope)`, and always performs `scope_join_all` + scope close before returning.
   - `try_scope_spawn(scope, f)` ties child task lifecycle to the owning scope.
@@ -563,6 +565,7 @@ Codegen lowers to these runtime symbols:
 
 - `aic_rt_conc_spawn_fn`
 - `aic_rt_conc_spawn_fn_named`
+- `aic_rt_conc_spawn_fn_stack`
 - `aic_rt_conc_join`
 - `aic_rt_conc_join_value`
 - `aic_rt_conc_join_timeout`

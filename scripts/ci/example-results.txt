@@ -95,6 +95,8 @@ examples/core/costs_of_calls prints 42
 examples/core/costs_of_calls/src/main.aic fmt
 examples/core/costs_of_calls/src/text/label.aic fmt
 examples/core/cross_compile_targets.aic prints 42
+examples/core/deep_recursion.aic fmt
+examples/core/deep_recursion.aic prints 42
 examples/core/derive.aic fmt
 examples/core/derive.aic formatted
 examples/core/derive.aic prints 42

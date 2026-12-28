@@ -7344,6 +7344,7 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_conc_cancel_intrinsic", 1usize),
         ("aic_conc_spawn_fn_intrinsic", 1usize),
         ("aic_conc_spawn_fn_named_intrinsic", 2usize),
+        ("aic_conc_spawn_fn_stack_intrinsic", 2usize),
         ("aic_conc_join_value_intrinsic", 1usize),
         ("aic_conc_scope_new_intrinsic", 0usize),
         ("aic_conc_scope_spawn_fn_intrinsic", 2usize),
@@ -8457,6 +8458,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     for call in [
         "try_spawn(|| -> Fn() -> Int { || -> Int { 1 } })",
         "try_spawn_named(\"task\", || -> Fn() -> Int { || -> Int { 1 } })",
+        "try_spawn_with_stack(1000000, || -> Fn() -> Int { || -> Int { 1 } })",
         "try_scoped(|scope: Scope| -> Int { let _task = try_scope_spawn(scope, || -> Fn() -> Int { || -> Int { 1 } }); 0 })",
     ] {
         fs::write(

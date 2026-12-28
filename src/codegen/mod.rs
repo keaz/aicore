@@ -162,6 +162,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_spawn_fn_stack_intrinsic",
+        runtime_symbol: "aic_rt_conc_spawn_fn_stack",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Fn[T]"],
+            ret: "Result[Task[T], ConcurrencyError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_conc_join_value_intrinsic",
         runtime_symbol: "aic_rt_conc_join_value",
         signatures: &[IntrinsicSignatureShape {
@@ -2991,6 +2999,10 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 }
                 if target_is_linux(target_triple) {
                     command.arg("-Wl,-z,stack-size=67108864");
+                    if runtime.tsan {
+                        // See `AIC_RT_LISTED_CALLS` in the runtime.
+                        command.arg("-Wl,--wrap=__tsan_func_entry,--wrap=__tsan_func_exit");
+                    }
                 }
                 command.args(&tls_flags.link_flags);
                 if !wasm_target && cfg!(not(target_os = "windows")) {
@@ -3887,8 +3899,25 @@ fn rewrite_wasm_entry_wrapper(llvm_ir: &str) -> String {
     if let Some(line) = main {
         text = text.replacen(&line, &line.replacen("internal ", "", 1), 1);
     }
+    if text.contains(" call i64 @aic_rt_conc_spawn_fn_stack(") {
+        text = text.replacen(
+            "declare i64 @aic_rt_conc_spawn_fn_stack(i64, i64, i64, i64*)\n",
+            WASM_SPAWN_WITH_STACK,
+            1,
+        );
+    }
     text
 }
+
+/// WebAssembly has one stack, and the build fixes its size. So no host can start such a task,
+/// and the program does not ask for it: the closure ends, and 7 is `Io`.
+const WASM_SPAWN_WITH_STACK: &str = r"define internal i64 @aic_rt_conc_spawn_fn_stack(i64 %entry, i64 %env, i64 %stack_bytes, i64* %task) {
+  store i64 0, i64* %task
+  %closure = inttoptr i64 %env to i8*
+  call void @aic_rt_box_release(i8* %closure)
+  ret i64 7
+}
+";
 
 fn ensure_parent_dir(path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {

@@ -181,6 +181,11 @@
     "costs_of_calls.main::padding_of": {"overflow": "1* of 1"},
     "costs_of_calls.main::plus_two": {"overflow": "of 1"}
   },
+  "examples/core/deep_recursion.aic": {
+    "deep_tree": {"overflow": "1 2 3* of 3"},
+    "main": {"overflow": "1* 2* of 2"},
+    "measure": {"index": "2 of 2", "overflow": "of 2"}
+  },
   "examples/core/discard_bindings.aic": {
     "examples.core.discard_bindings::Counter::next": {"overflow": "1* of 1"},
     "examples.core.discard_bindings::main": {"overflow": "1* of 2"}

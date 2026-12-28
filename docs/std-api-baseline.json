@@ -1427,6 +1427,11 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_spawn_fn_stack_intrinsic[T, effect E](stack_bytes: Int, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "aic_conc_tl_get_intrinsic[T](handle: Int) -> Result[T, ConcurrencyError] effects { concurrency }"
     },
     {
@@ -2087,6 +2092,11 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_spawn_with_stack[T, effect E](stack_bytes: Int, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",

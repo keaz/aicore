@@ -1291,10 +1291,37 @@ As above, no `drop` method runs, nothing in the program can catch it, and `aic r
 
 | Thread | Stack |
 |---|---|
-| Main thread | 64 MiB, or less when the system does not allow it (`ulimit -Hs`) |
-| Task (`spawn`, `scope_spawn`, ...) | 8 MiB |
+| Main thread on macOS | 64 MiB. It is a part of the program file |
+| Main thread on Linux | 64 MiB, or more with `ulimit -s`. Less when the system does not allow it (`ulimit -Hs`) |
+| Task (`try_spawn`, `try_scope_spawn`, ...) | 8 MiB |
+| Task of `try_spawn_with_stack` | The size that the program gives |
 
 A small function needs about 30 to 50 bytes for each call, so the main thread has room for more than 1,000,000 nested calls and a task for more than 100,000. A function with many locals needs more, above all in a debug build. A [tail call](#tail-calls) needs none. For data that can be nested without a limit, use a loop with a `Vec` as the list of open work.
+
+**A larger stack.** `concurrent.try_spawn_with_stack(stack_bytes, f)` starts a task that has the room for a deeper recursion:
+
+```aic
+import std.concurrent;
+import std.io;
+
+fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    match concurrent.try_spawn_with_stack(256 * 1024 * 1024, || -> Int { depth(200000) }) {
+        Ok(task) => print_int(concurrent.join(task).unwrap_or(0)),
+        Err(_) => println_str("no thread with this stack"),
+    };
+    0
+}
+```
+
+- The size goes up to the next multiple of 64 KiB, and the smallest stack has 256 KiB.
+- A size of zero or less is `Err(InvalidInput)`. A size that the system refuses is `Err(Io)`, as when no other thread can start. What the closure captured is dropped then.
+- The system takes memory only for the part of the stack that the task uses. The stack goes away with the task, and no other task gets its thread.
+- Everything else is as for `try_spawn`: the result, a panic, a cancellation, and the message above with exit code 70 when this stack is too small, too.
+- On Windows and WebAssembly (`wasm32`) every size above zero is `Err(Io)`. A program for WebAssembly has one stack, and the build fixes its size.
+
+[`examples/core/deep_recursion.aic`](../../examples/core/deep_recursion.aic) walks through a tree with 200,000 levels.
 
 The message exists on Linux and macOS, on x86-64 and arm64. On Windows it is not tested. In other places, and for C code that uses the stack of a thread of its own, the system ends the program with a signal. In a run with `--asan` or `--tsan`, the sanitizer reports the overflow.
 
@@ -1306,7 +1333,7 @@ These limits belong to the model. No later version is planned to remove them.
 |---|---|
 | A channel or lock that holds a copy of itself is never closed. | Break the cycle by hand, see *Cycles* in [What is freed, and when](#what-is-freed-and-when). `--check-leaks` shows it. |
 | The program does not wait for its tasks. When `main` returns, a task that still runs ends in the middle of its work, and no `drop` runs for it. | Join every task whose work matters. |
-| Without memory or stack the program ends at once: no `drop` runs, no handle closes, and nothing in the program can catch it. Texts that wait for an open file are still written ([when](../io-filesystem.md#when-a-write-reaches-the-file)). | Set limits for sizes from outside and use `vec.try_reserve`, see [Running out of memory](#running-out-of-memory). Use a loop for data that can be nested without a limit, see [Running out of stack](#running-out-of-stack). |
+| Without memory or stack the program ends at once: no `drop` runs, no handle closes, and nothing in the program can catch it. Texts that wait for an open file are still written ([when](../io-filesystem.md#when-a-write-reaches-the-file)). | Set limits for sizes from outside and use `vec.try_reserve`, see [Running out of memory](#running-out-of-memory). For data that can be nested without a limit, use a loop or a task with a larger stack, see [Running out of stack](#running-out-of-stack). |
 | `exit` ends the program without cleanup, and the leak check does not run. | Return from `main` instead. |
 | On Windows and WebAssembly (`wasm32`) a panic ends the program: no `drop` runs, no handle closes, and `panic.catch` does not catch it. A better way is not planned at the moment (2026-12-24). | Use functions that return an `Option` or a `Result`, such as `vec.get` and `checked_add`. Run a server on Linux or macOS. |
 | A `Map` or `Set` cannot store a value with one owner (`E1362`). | Keep the values in a `Vec`, and store their indexes in the map. |

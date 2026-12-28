@@ -323,7 +323,8 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_conc_spawn_fn_intrinsic"
         | "aic_conc_tl_new_intrinsic"
         | "aic_regex_compile_intrinsic" => (&[0], &[], &[]),
-        "aic_conc_tl_set_intrinsic"
+        "aic_conc_spawn_fn_stack_intrinsic"
+        | "aic_conc_tl_set_intrinsic"
         | "aic_conc_scope_spawn_fn_intrinsic"
         | "aic_conc_send_value_intrinsic"
         | "aic_conc_spawn_fn_named_intrinsic" => (&[1], &[], &[]),

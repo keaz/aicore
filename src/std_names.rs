@@ -168,6 +168,12 @@ const NAMES: &[(&str, &str, Names, Names)] = &[
     ("regex", "compile", &["new"], &[]),
     ("box", "new_box", &["new", "make_unique"], &[]),
     ("concurrent", "try_spawn", &[], &["go", "thread", "spawn", "spawn_thread", "create_thread"]),
+    (
+        "concurrent",
+        "try_spawn_with_stack",
+        &["try_spawn_stack", "spawn_with_stack", "spawn_with_stack_size", "with_stack_size"],
+        &["stack_size"],
+    ),
     ("concurrent", "try_channel", &[], &["channel", "chan", "make_channel"]),
     ("testing", "assert_eq", &["assert_equal", "assert_equals"], &[]),
     ("testing", "assert_ne", &["assert_not_equal"], &[]),

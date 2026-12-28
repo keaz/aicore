@@ -38,6 +38,7 @@ impl<'a> Generator<'a> {
             "cancel_value_task" | "aic_conc_cancel_value_intrinsic" => "cancel_value_task",
             "aic_conc_spawn_fn_intrinsic" => "spawn_fn",
             "aic_conc_spawn_fn_named_intrinsic" => "spawn_fn_named",
+            "aic_conc_spawn_fn_stack_intrinsic" => "spawn_fn_stack",
             "aic_conc_join_value_intrinsic" => "join_value",
             "aic_conc_scope_new_intrinsic" => "scope_new",
             "aic_conc_scope_spawn_fn_intrinsic" => "scope_spawn_fn",
@@ -124,6 +125,9 @@ impl<'a> Generator<'a> {
             "spawn_fn" => Some(self.gen_concurrency_spawn_fn_call(name, args, span, fctx)),
             "spawn_fn_named" => {
                 Some(self.gen_concurrency_spawn_fn_named_call(name, args, span, fctx))
+            }
+            "spawn_fn_stack" => {
+                Some(self.gen_concurrency_spawn_fn_stack_call(name, args, span, fctx))
             }
             "join_value" => Some(self.gen_concurrency_join_value_call(name, args, span, fctx)),
             "scope_new" if self.sig_matches_shape(name, &[], "Result[Scope, ConcurrencyError]") => {
@@ -794,6 +798,60 @@ impl<'a> Generator<'a> {
         let handle = self.new_temp();
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", handle, handle_slot));
+        let result_ty = self.concurrency_spawn_fn_result_ty(name, fn_layout.ret.as_ref(), span)?;
+        let ok_payload =
+            self.build_concurrency_ok_handle_payload(&result_ty, "Task", &handle, span, fctx)?;
+        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    pub(super) fn gen_concurrency_spawn_fn_stack_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [stack_bytes, closure] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "spawn_with_stack expects two arguments",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let stack_bytes = self.gen_expr(stack_bytes, fctx)?;
+        let fn_value = self.gen_expr(closure, fctx)?;
+        let fn_layout = match &fn_value.ty {
+            LType::Fn(repr) if stack_bytes.ty == LType::Int => self.fn_layout(repr, span)?,
+            _ => {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5011",
+                    "spawn_with_stack expects (Int, Fn() -> T)",
+                    self.file,
+                    span,
+                ));
+                return None;
+            }
+        };
+        let (entry, env) = self.gen_thread_entry(
+            "__aic_spawn_entry_",
+            &fn_value,
+            &fn_layout,
+            HandOver::Send,
+            fctx,
+        );
+        let handle_slot = self.new_temp();
+        let err = self.new_temp();
+        let handle = self.new_temp();
+        let bytes = stack_bytes.repr.as_deref().unwrap_or("0");
+        fctx.lines.extend([
+            format!("  {handle_slot} = alloca i64"),
+            format!(
+                "  {err} = call i64 @aic_rt_conc_spawn_fn_stack(i64 {entry}, i64 {env}, i64 {bytes}, i64* {handle_slot})"
+            ),
+            format!("  {handle} = load i64, i64* {handle_slot}"),
+        ]);
         let result_ty = self.concurrency_spawn_fn_result_ty(name, fn_layout.ret.as_ref(), span)?;
         let ok_payload =
             self.build_concurrency_ok_handle_payload(&result_ty, "Task", &handle, span, fctx)?;

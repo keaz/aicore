@@ -17,6 +17,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/match_guard_assigns.aic` - guards that assign the matched variable, and what a guard may change in a value with a `drop` method
 - `core/take_from_vec.aic` - takes values with one owner out of a vector with `vec.take_at` and `vec.swap_remove`, and a queue that gives its room back
 - `core/try_reserve.aic` - asks for the room of a vector with a length from outside, and gets an error when there is no memory for it
+- `core/deep_recursion.aic` - a recursion through a tree with 200,000 levels, in a task with a stack of 256 MiB, and sizes that are an error
 - `core/reserve_before_loop.aic` - a loop that fills a list, without and with the statement that the ownership report writes for it
 - `core/names_keep_their_value.aic` - names whose source changes in a guard, a loop or an assignment while they are still used
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors

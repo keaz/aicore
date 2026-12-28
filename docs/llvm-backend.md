@@ -381,6 +381,7 @@ Behavioral notes:
 - pure programs (`fn main() -> Int { ... }`) compile to `.wasm` without `aic_rt_*` imports
 - IO/runtime-backed programs import runtime symbols (for example `aic_rt_print_str`) from the embedding host
 - `io.stdin_is_terminal()`, `io.stdout_is_terminal()` and `io.stderr_is_terminal()` import `aic_rt_io_is_terminal(stream: i64) -> i64`, with 0, 1 or 2 for the stream. WebAssembly has no terminal, so a host returns 0 unless it shows the stream in a terminal itself
+- `concurrent.try_spawn_with_stack` returns `Err(Io)` for every size above zero and imports nothing for the thread: a program has one stack, and the build fixes its size
 - `min`, `max`, `min_float` and `max_float` of `std.math` are instructions and need no import
 - calls in tail position use the WebAssembly tail-call feature (`-mtail-call`), so the host needs an engine that supports it
 

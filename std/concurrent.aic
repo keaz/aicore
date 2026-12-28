@@ -190,6 +190,8 @@ intrinsic fn aic_conc_cancel_intrinsic(task: Task[Int]) -> Result[Bool, Concurre
 intrinsic fn aic_conc_spawn_fn_intrinsic[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
 /// The runtime part of `try_spawn_named`.
 intrinsic fn aic_conc_spawn_fn_named_intrinsic[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
+/// The runtime part of `try_spawn_with_stack`.
+intrinsic fn aic_conc_spawn_fn_stack_intrinsic[T, effect E](stack_bytes: Int, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
 /// The runtime part of `join` and `join_value`.
 intrinsic fn aic_conc_join_value_intrinsic[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency };
 /// The runtime part of `poll_value_task`.
@@ -1178,6 +1180,34 @@ fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError
 /// ```
 fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
     aic_conc_spawn_fn_named_intrinsic(name, f)
+}
+
+/// The same as `try_spawn`, for a thread with a stack of at least `stack_bytes` bytes. Use it for
+/// a recursion that goes deeper than the 8 MiB of a normal task allow, such as a walk through a
+/// tree. The thread ends with the task, and the system gets its stack back.
+///
+/// The size goes up to the next multiple of 64 KiB, and the smallest stack has 256 KiB. The system
+/// takes memory only for the part that the task uses. A recursion that is too deep for this stack,
+/// too, ends the program with exit code 70.
+///
+/// The error is `InvalidInput` for a size of zero or less, and `Io` when the system refuses the
+/// size or no other thread can start. On Windows and on WebAssembly, where a program has one stack,
+/// it is `Io` for every size above zero.
+///
+/// ## Example
+/// ```aic
+/// fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }
+///
+/// let mib = 1024 * 1024;
+/// let Ok(task) = concurrent.try_spawn_with_stack(256 * mib, || -> Int { depth(200000) }) else { panic("no thread") };
+/// assert_eq(concurrent.join(task).unwrap_or(0), 200000);
+/// ```
+fn try_spawn_with_stack[T, effect E](stack_bytes: Int, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
+    if stack_bytes <= 0 {
+        Err(InvalidInput)
+    } else {
+        aic_conc_spawn_fn_stack_intrinsic(stack_bytes, f)
+    }
 }
 
 /// The same as `spawn`, for a thread with a name. Use `try_spawn_named` instead: when no thread can

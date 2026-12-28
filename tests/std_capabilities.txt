@@ -89,6 +89,7 @@ std.concurrent [concurrency]
   try_scoped
   try_spawn
   try_spawn_named
+  try_spawn_with_stack
   try_thread_local
 std.crypto [rand]
   random_bytes

@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
 
+#[cfg(unix)]
+#[path = "support/memory.rs"]
+mod memory;
 mod support;
 
 /// A program with `import std.probe;` can make a handle out of a number.
@@ -5403,34 +5406,6 @@ fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concu
     }
 }
 
-/// The most memory that a program had, in bytes.
-#[cfg(unix)]
-fn peak_memory(program: &Path) -> u64 {
-    /// `struct rusage`: two times of 16 bytes, and 14 numbers.
-    #[repr(C)]
-    struct Usage {
-        times: [i64; 4],
-        max_rss: i64,
-        others: [i64; 13],
-    }
-    extern "C" {
-        fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
-    }
-    let child = Command::new(program).spawn().expect("run program");
-    let pid = i32::try_from(child.id()).expect("a process id");
-    let mut status = -1;
-    let mut usage = Usage {
-        times: [0; 4],
-        max_rss: 0,
-        others: [0; 13],
-    };
-    // SAFETY: both pointers are valid for the call, and nobody else waits for the child.
-    let waited = unsafe { wait4(pid, &mut status, 0, &mut usage) };
-    assert_eq!((waited, status), (pid, 0));
-    let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
-    u64::try_from(usage.max_rss).expect("a size") * unit
-}
-
 /// One element after the last growth, the old and the new buffer had 64 MB together, and
 /// 96 MB on macOS, which keeps freed buffers in the process.
 #[cfg(all(unix, target_pointer_width = "64"))]
@@ -5448,7 +5423,7 @@ fn main() -> Int {
 "#;
     // ThreadSanitizer needs memory of its own.
     let program = build_program(dir.path(), "large", source, &[("AIC_TSAN", "0")]);
-    let peak = peak_memory(&program);
+    let peak = memory::peak_memory(&program);
     assert!(peak > 32 << 20, "{peak} bytes, but the elements need 32 MB");
     assert!(peak < 48 << 20, "{peak} bytes");
 }

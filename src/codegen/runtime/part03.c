@@ -4179,6 +4179,7 @@ typedef struct AicConcTaskSlot {
     int64_t result; /* a box */
     AicConcEntryFn entry_fn;
     void* entry_env;
+    size_t stack_bytes; /* 0 for the size of a normal task */
     char thread_name[64];
     pthread_t thread;
     pthread_mutex_t mutex;
@@ -5156,6 +5157,7 @@ static AicConcTaskSlot* aic_rt_conc_task_take(void) {
     slot->result = 0;
     slot->entry_fn = NULL;
     slot->entry_env = NULL;
+    slot->stack_bytes = 0;
     slot->thread_name[0] = '\0';
     return slot;
 }
@@ -5181,7 +5183,13 @@ static int64_t aic_rt_conc_task_start(
     int64_t handle = aic_rt_id_of_handle(slot_handle);
     AicConcTaskSlot* for_thread =
         (AicConcTaskSlot*)aic_rt_slot_enter(&aic_rt_conc_tasks, slot_handle);
-    if (aic_rt_task_thread_create(&new_task->thread, aic_rt_conc_task_main, for_thread) != 0) {
+    int error = aic_rt_task_thread_create(
+        &new_task->thread,
+        aic_rt_conc_task_main,
+        for_thread,
+        new_task->stack_bytes
+    );
+    if (error != 0) {
         (void)atomic_fetch_sub(&aic_rt_conc_thread_count, 1);
         (void)atomic_fetch_sub(&aic_rt_fs_async_count, new_task->is_fs_operation);
         (void)atomic_fetch_sub(&aic_rt_conc_task_count, 1);
@@ -5236,6 +5244,7 @@ static int64_t aic_rt_conc_start_thread(
     int64_t scope_id,
     const char* name_ptr,
     int64_t name_len,
+    int64_t stack_bytes,
     int64_t* out_handle
 ) {
     if (out_handle != NULL) {
@@ -5253,6 +5262,7 @@ static int64_t aic_rt_conc_start_thread(
     }
     slot->entry_fn = (AicConcEntryFn)(intptr_t)entry_fn;
     slot->entry_env = (void*)(intptr_t)entry_env;
+    slot->stack_bytes = (size_t)stack_bytes;
     aic_rt_conc_task_set_name(slot, name_ptr, name_len);
     return aic_rt_conc_task_start_in(slot, scope_id, out_handle);
 }
@@ -5265,10 +5275,18 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
     int64_t scope_id,
     const char* name_ptr,
     int64_t name_len,
+    int64_t stack_bytes,
     int64_t* out_handle
 ) {
-    int64_t rc =
-        aic_rt_conc_start_thread(entry_fn, entry_env, scope_id, name_ptr, name_len, out_handle);
+    int64_t rc = aic_rt_conc_start_thread(
+        entry_fn,
+        entry_env,
+        scope_id,
+        name_ptr,
+        name_len,
+        stack_bytes,
+        out_handle
+    );
     if (rc != 0) {
         aic_rt_box_release((void*)(intptr_t)entry_env);
     }
@@ -5276,7 +5294,25 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
 }
 
 int64_t aic_rt_conc_spawn_fn(int64_t entry_fn, int64_t entry_env, int64_t* out_handle) {
-    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, 0, NULL, 0, out_handle);
+    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, 0, NULL, 0, 0, out_handle);
+}
+
+/* `std` has checked that `stack_bytes` is above zero. */
+int64_t aic_rt_conc_spawn_fn_stack(
+    int64_t entry_fn,
+    int64_t entry_env,
+    int64_t stack_bytes,
+    int64_t* out_handle
+) {
+    return aic_rt_conc_spawn_fn_with_scope(
+        entry_fn,
+        entry_env,
+        0,
+        NULL,
+        0,
+        stack_bytes,
+        out_handle
+    );
 }
 
 int64_t aic_rt_conc_spawn_fn_named(
@@ -5288,7 +5324,15 @@ int64_t aic_rt_conc_spawn_fn_named(
     int64_t* out_handle
 ) {
     (void)name_cap;
-    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, 0, name_ptr, name_len, out_handle);
+    return aic_rt_conc_spawn_fn_with_scope(
+        entry_fn,
+        entry_env,
+        0,
+        name_ptr,
+        name_len,
+        0,
+        out_handle
+    );
 }
 
 int64_t aic_rt_conc_scope_new(int64_t* out_scope) {
@@ -5328,7 +5372,7 @@ int64_t aic_rt_conc_scope_spawn_fn(int64_t scope_id, int64_t entry_fn, int64_t e
         aic_rt_box_release((void*)(intptr_t)entry_env);
         return 4;
     }
-    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, scope_id, NULL, 0, out_handle);
+    return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, scope_id, NULL, 0, 0, out_handle);
 }
 
 /* What a join does with the result of the task, which is in a box. */
