@@ -6,13 +6,14 @@ Tracking epic: [#420]. Scope, phases and the full issue list: [language-producti
 
 This file is the work queue for the roadmap. It records the state the work starts from, the order of the remaining work, and the rules that keep parallel work mergeable.
 
-**Present state (2026-12-27):** Version 0.1.0 is tagged, and Waves 0 to 5 are done. The work that is left is:
+**Present state on 2026-12-28.** Version 0.1.0 is tagged. Use the [performance and memory queue](#performance-and-memory-queue) for the current priorities and dependencies.
 
-- the open issues of [Wave 6](#wave-6-before-version-10) (speed) and [Wave 7](#wave-7-programs-that-cannot-stop) (proofs)
-- the seven nightly runs for the memory, [#591](https://github.com/keaz/aicore/issues/591)
-- two issues about contributors: two weeks with a green `main` each day, [#604](https://github.com/keaz/aicore/issues/604), and the packages, [#606](https://github.com/keaz/aicore/issues/606)
+- Fix the stale daemon result in [#716] before expanding reuse across requests. The [compiler and standard library audit](#audit-results-and-parallel-work) gives the measurements and safe starting points.
+- Verify the remaining Linux comparison cases in [#702] and continue the seven paired nightly runs in [#591]. These are independent of [#716], the application baseline in [#643] and the advisory checks in [#645].
+- The first 22 items of [Wave 6](#wave-6-before-version-10) and all nine issues of [Wave 7](#wave-7-programs-that-cannot-stop) are closed. Use the open queue for follow-up work.
+- Contributor work continues on a green `main` each day for two weeks [#604] and on packages [#606].
 
-Windows waits ([#429]). The sections of Waves 0 to 5 are a record of finished work.
+Windows waits ([#429]). Waves 0 to 5 record earlier work, including the outstanding memory gate in 3.17.
 
 ## How to use this plan
 
@@ -443,7 +444,7 @@ Design: [ADR 0002](../adr/0002-ownership-memory-model.md) (accepted 2026-12-23: 
 | 3.14 | Out of memory and stack overflow stop with a message | MEM-T15, needs issue | M | 3.5 |
 | 3.15 | Owners for channels, locks, tasks and sockets; no fixed limits | MEM-T16, needs issue | L | 4.9 |
 | 3.16 | Take values out of containers; views of large buffers | MEM-T17, needs issue | S | 3.9 |
-| 3.17 | Production gate for memory management | MEM-T18, needs issue | M | 3.3 to 3.16, 4.7, 4.9 |
+| 3.17 | Production gate for memory management | [#591] | M | 3.3 to 3.16, 4.7, 4.9 |
 
 Notes:
 
@@ -484,7 +485,7 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 | 3.14 | MEM-T15, no issue yet | Done, on `main`. A program that has no memory or no stack left ends with a message, and `vec.try_reserve` returns an error for a size from outside. The tests for `NULL` that only a failed allocation made necessary are gone from `part03.c` to `part05.c` too. See the note below. |
 | 3.15 | MEM-T16, no issue yet | Done, on `main`. Channels, locks, tasks, atomics, thread-locals, pools, sockets, processes and routers close themselves, and none of them has a fixed limit; see the note below. |
 | 3.16 | MEM-T17, no issue yet | Done, on `main`. `vec.take_at` and `vec.swap_remove` take a value of any type out of a vector, and a vector that lost most of its items gives its memory back; see the note below. |
-| 3.17 | MEM-T18, no issue yet | In progress: the soak test, the speed gate, the test with AI agents (27 of 27 tasks right) and the limits in `docs/reference/memory.md` are done. The workflows run all gates on Linux, in a job of its own for each push, which passed for the first time on 2026-12-25. The speed gate has a baseline for Linux on x86-64 (#591). Open are seven full green runs of the nightly tests, on GitHub or on a local machine; see the status in the [ownership implementation plan](ownership-implementation-plan.md#317-mem-t18-production-gate). |
+| 3.17 | [#591] | In progress. The soak test, the Linux x86-64 baseline, agent trials (27 of 27 tasks correct) and documented limits are in place. Seven complete paired runs remain to be verified. See the [ownership implementation plan](ownership-implementation-plan.md#317-mem-t18-production-gate) and [current queue](#performance-and-memory-queue). |
 
 - **3.1** Heap memory is freed. `String`, `Bytes`, `Vec` buffers, closure environments, `dyn` boxes, and everything that contains them follow ADR 0001: a copy adds a reference, a change copies storage that another value still uses, and the last copy frees it. This covers locals, parameters, temporaries, expression statements, `let _`, overwritten bindings and fields, the parts that a destructuring `let` skips, `for` items, captures, collection elements, values stored in `Map`, `Set`, channels, mutexes, `RwLock`, `Arc` and thread-locals, async frames, and every early exit. A workload of 1,000,000 passes over strings and vectors peaks at the same heap size as one of 1,000 passes (about 1.5 KB). `Drop` of a type without handles runs once, for the last copy; types with handles keep the single-owner rule. `make examples-leak-check` (new, part of `make ci`, about 30 s) runs every example with leak, double-release and use-after-free detection.
   - *Defects fixed on the way:* `let k = { let z = f(); z };` dropped the value twice; an `async fn` dropped its locals twice and could close a map it still used; reassigning a `let mut` local or field did not drop the old value; `Mutex[Map[..]]` lost its map after `guard_set` and `unlock_guard`; `let` slots in a loop took new stack space on every pass; `let _ = g();` with a closure or `dyn` value `g` did not clean up its result; a refused HTTP request kept its header map.
@@ -801,6 +802,123 @@ After the memory steps, Waves 4 and 5 run in three lanes (decided on 2026-12-24)
 
 Goal: programs are fast, faults are easy to find, and a new version does not break a program without a warning. It starts after the first release (2.8). The reasons and the measurements are in [the readiness plan](production-readiness-plan.md).
 
+### Performance and memory queue
+
+**First fix the stale check in [#716].** A daemon returned success after an imported external `std.math` became invalid. A fresh check reported `E1022`. Check build invalidation separately. Block wider reuse across requests until this regression passes. Keep the existing work on CI and independent components moving.
+
+The [Linux Memory Gates failure](https://github.com/keaz/aicore/actions/runs/52201413153/job/161425179704) at [7f4563f4](https://github.com/keaz/aicore/commit/7f4563f45f7ce1a190080f6fa699909dfaca1c9b) stopped before the seven programs ran. The zero-reading guard reached main at [e6d94f79](https://github.com/keaz/aicore/commit/e6d94f794f5fd249e5c06d38cb3d19bdf39ad64e). Keep the remaining comparison tests and Linux verification in [#702].
+
+Use priority first within this queue. Step numbers are stable references. Start with an unclaimed, unblocked item. “Requires” and “after” apply to the named step. Coordination means that work may proceed in parallel with separate integration and measurements. Existing claims and the issue tracker determine status.
+
+#### P0 · Correctness and required checks
+
+| Priority | Step | Issue | Deliverable | Dependencies and evidence |
+|---|---|---|---|---|
+| P0 | 6.37 | [#716] | Invalidate stale daemon checks and builds | Start now. Match fresh diagnostics for changes to external std, including removal and restoration. Test changed build output separately. Blocks broader daemon reuse. |
+| P0 | 6.23 | [#702] | Compare reports with zero CPU time safely | The zero guard landed with [#656]. Finish invalid-number and skipped-pair tests and show a measured Linux result. |
+| P0 | 3.17 | [#591] | Seven complete paired memory runs in a row | The Linux baseline is in place. Affected runs need the fix in [#702] to reach measurement. Keep valid earlier evidence. |
+
+#### P1 · Measured costs and rollout
+
+| Priority | Step | Issue | Deliverable | Dependencies and evidence |
+|---|---|---|---|---|
+| P1 | COST-T13 | [#645] | Enable ownership and memory counts separately | [#640] and [#641] landed. Review each check's own findings and demonstrate a seeded failure and recovery before promotion. |
+| P1 | SPEED-T15 | [#643] | Require a Linux verdict for all 17 application pairs | [#655] landed. At one stable revision, review three independent reports against the fixed 20% boundary and require a verdict. |
+| P1 | 6.24 | [#703] | Locate the extra CPU and memory in full ownership reports | Compare plain, short and full checks. Isolate [#648] and [#653] against their parents before choosing a fix. |
+| P1 | 6.25 | [#704] | Bound extra storage for a single pass over split text | After [#650]. Separate whole-file splitting from line reads. Preserve owned results that escape. |
+| P1 | 6.26 | [#705] | Explain the fixed-length vector gap in `bodies` | After [#652] and [#653]. Compare fixed and dynamic lengths on both sides. Require a benefit beyond this one program. |
+| P1 | 6.38 | [#717] | Bound work and retained space for both deque ends | Start now. Compare view offsets and rebalancing with exact order checks, aliases, drops and sustained churn at bounded RSS. |
+| P1 | 6.39 | [#718] | Reuse one regex scan across all matches | Start now. Reuse pattern, input and scratch per scan. Cover captures, empty matches, anchors and Unicode offsets. |
+| P1 | 6.40 | [#719] | Build and query dynamic JSON with one validation and ordering pass | Start now. Separate repeated dynamic updates from the typed paths in [#571]. Preserve duplicate-key checks and canonical output. |
+| P1 | 6.41 | [#720] | Avoid repeated map and set snapshots during simple drains | Start now. Prefer the existing iterator when safe. Protect intermediate observations and mutation. Coordinate with [#654], [#666] and [#715] only on shared map internals. |
+| P1 | 6.42 | [#721] | Measure compiler work and flag scaling regressions | Start now. Integrate [#703] phase events and [#710] pass counts as they land. Keep [#694] separate. Test seeded regressions and recovery. |
+| P1 | 6.43 | [#722] | Avoid parsing unused dependencies for each package entry | Start within one request. Preserve error discovery and std trust. Coordinate module resolution with [#716]. |
+| P1 | 6.44 | [#723] | Eliminate name-order sensitivity in generic containment | Start now. Use reverse dependencies and test both naming directions, cycles and diagnostic stability. |
+| P1 | 6.45 | [#724] | Recheck affected bodies during text inference and recovery | Start now. Count rechecked bodies and compare CLI and editor recovery. Integrate separately from [#723] in the type checker. |
+| P1 | 6.46 | [#725] | Reuse validated source and frontend data across editor requests | Requires [#716] before reusing data across requests and [#722] for module invalidation. Include editor overlays, effects, capabilities and dependency edits. Keep [#710] request-local. |
+| P1 | 6.47 | [#726] | Avoid redundant work after all objects hit the cache | Profile key construction, link and sign after [#574] and [#657]. Coordinate with [#706]. Any change to daemon artifact reuse requires [#716]. |
+| P1 | 6.56 | [#735] | Avoid whole-program clones in lowering | Use [#703] phase separation. Coordinate IR ownership with [#734]. Keep [#706] responsible for downstream partition peaks. |
+
+#### P2 · Targeted optimization and reproducibility
+
+| Priority | Step | Issue | Deliverable | Dependencies and evidence |
+|---|---|---|---|---|
+| P2 | SPEED-T22 | [#654] | Finish the approved `map.update` change | Check snapshots, re-entry, panic cleanup and scalar overhead. Coordinate map internals with [#666], which covers borrowed reads and nested maps. |
+| P2 | 6.27 | [#706] | Lower peak memory of partitioned rebuilds | After [#657]. Verify an observable edit reaches the executable. Preserve object reuse, debugger results and edit latency. |
+| P2 | 6.28 | [#707] | Reduce temporary storage for stable sort | After [#649]. Measure live buffers with unique and retained input. Verify equal-key order and cleanup. |
+| P2 | 6.29 | [#708] | Measure bytes per live boxed tree node | After [#618] and [#620]. Separate headers, padding and pool occupancy. Preserve the CPU gain. |
+| P2 | 6.30 | [#709] | Move elements directly from a consumed vector | [Candidate 6](ownership-optimizations.md#6-a-loop-that-keeps-all-its-items) from [#585]. Match the indexed control and verify cleanup on every exit. |
+| P2 | 6.31 | [#710] | Avoid duplicate analysis within one agent request | After [#648]. Coordinate shared frontend changes with [#703]. Keep separate evidence for each revision and editor buffer. |
+| P2 | 6.32 | [#711] | Preserve the exact historical 11 program pairs | Recover sources now. Use [#702] for final comparison tests. Keep the reconstructed `lists` set intact. |
+| P2 | 6.34 | [#713] | Measure residual vector construction and update CPU | Requires [#711]. Use [#647] counters to distinguish filling, growth, snapshot copies and indexed writes. |
+| P2 | 6.48 | [#727] | Reserve safe known-length vector results | Recheck after [#713]. Test output capacity and callback effects in map, zip and enumerate. Require evidence beyond fewer growth requests. |
+| P2 | 6.49 | [#728] | Bound comparison work for byte sequences and long needles | Build on [#571]. Retain short-search performance and test binary data, prefixes and reverse search. Coordinate with [#704]. |
+| P2 | 6.50 | [#729] | Traverse UTF-8 once without a whole character vector | Start now. Compare indexed access, materialization and sequential UTF-8 scans. Check boundaries and early exits. |
+| P2 | 6.51 | [#730] | Reuse temporary input storage without delaying interactive reads | After [#617] and [#650], both landed. Check partial reads, flush, retained output and interactive latency. |
+| P2 | 6.52 | [#731] | Remove periodic polling from channel selection | After [#619] and [#655], both landed. Check registration races, timeout, cancellation, fairness and idle CPU. |
+| P2 | 6.53 | [#732] | Dispatch readiness to matching operations | Start now. Index socket readiness by generation. Preserve order and close semantics on Linux and macOS. |
+| P2 | 6.54 | [#733] | Bound async file and TLS worker overhead | File worker trials can start now. Readiness-based TLS integration needs [#732]. Measure pressure, starvation and live threads. |
+| P2 | 6.55 | [#734] | Limit per-name and syntax tree allocations | Profile names and retained bytes now. Coordinate AST ownership with [#722]. Preserve token positions and stable IR. |
+| P2 | 6.57 | [#736] | Remove repeated specialization searches | Start now. Preserve stable emission and ambiguity diagnostics. Coordinate shared codegen changes with [#705]. |
+| P2 | 6.58 | [#737] | Build debug record layouts once | Start now. Compute each alignment once per type and validate debugger values separately from [#706]. |
+| P2 | 6.59 | [#738] | Share ownership indexes across distinct root sets | Requires the [#703] and [#710] baseline. Share immutable graph data only. Keep root-specific solutions separate. |
+| P2 | 6.61 | [#740] | Avoid redundant contract proof work | Measure after [#703]. Coordinate with [#735]. Reuse only identical assumptions, preserving first failure and cleanup. |
+
+#### P3 · Experiments requiring safety or performance evidence
+
+| Priority | Step | Issue | Deliverable | Dependencies and evidence |
+|---|---|---|---|---|
+| P3 | 6.33 | [#712] | Transfer closures only when earlier cleanup is unobservable | [Candidate 5](ownership-optimizations.md#5-closures-that-move) after [#621]. Decide the lifetime rule first. Coordinate last-use changes with [#709]. |
+| P3 | 6.35 | [#714] | Explain the peak memory of nested vector rows | Use [#596] and [#647] as controls. Compare growing and reserved rows around allocation boundaries. |
+| P3 | 6.36 | [#715] | Account for map index bytes and rebuild peaks | Measure now. Rebase storage changes after [#654] and [#666] if they touch the same representation. |
+| P3 | 6.60 | [#739] | Evaluate structured cost evidence against LLVM | After [#703], [#721] and [#735]. Compare structured events to the existing LLVM reader. Require exact agreement on unknowns and verdicts. |
+| P3 | 6.62 | [#741] | Measure generic ownership precision | After [#738]. Coordinate specialization with [#736]. Require measured reference traffic and a code-size budget. |
+| P3 | 6.63 | [#742] | Measure eligible direct calls and temporary trait boxes | Measure escaping and local receivers separately. Review [#736] and [#741] before adoption. Preserve ABI, fallback and drop behavior. |
+| P3 | 6.64 | [#743] | Preserve prefix overflow in optimized reductions | After [#653], already landed. Coordinate with [#705] and [#713]. Prove prefix safety or replay scalar operations with exact panic behavior. |
+
+#### Audit results and parallel work
+
+The 2026-12-28 audit used the Rust reference compiler at `e6d94f79`, a separate local integration snapshot at `f9f8ec56` and isolated std trials on macOS arm64. The machine was busy. These observations guide experiments and do not set CI limits.
+
+| Workstream | Evidence | Order and acceptance |
+|---|---|---|
+| Incremental check and build | A daemon hit took 170 ms and a comment edit took 1,379 ms on the large demonstrator. The external std defect reproduced on both builds. | Fix [#716] first. Start [#722] within a request. Use both before module reuse in [#725]. Keep the [cost-model rule on reuse](../adr/0004-cost-model.md#9-nothing-is-kept-between-runs). |
+| Standard library | Alternating 16,000 pops took 154.72 ms CPU on main and 4.76 ms in a private trial. A larger steady queue grew from 3.20 to 4.22 MiB peak RSS. | Run [#717], [#718], [#719] and [#720] independently. Verify order, aliases, retained space and cleanup. Integrate regex and JSON changes separately because both use the same runtime file. |
+| Cumulative work | A 16 KB regex input produced 128 MB of counted copies. At 400 fields dynamic JSON used 164,405 allocations. A 2,000-entry drain allocated 48 MB versus 54 KB with one snapshot. | Track copies, allocations and peak RSS separately. Double the input twice and check actual values and order. Normal map iteration already uses one snapshot. |
+| Compiler frontend | With 100 unused modules, load rose from 2.05 to 56.21 ms. Reversing generic names changed type checking from 59.35 to 3.77 ms. Interpolation with an inferred parameter raised it from 11.79 to 33.66 ms. | Start [#721], [#722], [#723] and [#724] together. Give each fixture a deterministic work count. Validate cold and edited diagnostics before accepting a speedup. |
+| Reports and files | Full-report CPU fell from 9.79 to 5.01 s on the integration snapshot. Only the program digest differed and both reports had unknown costs. File benchmark output matched while peak RSS fell from 23.41 to 5.81 MiB. | Verify [#703], [#704] and [#710] separately on landed revisions. Use the new report baseline for [#735], [#738] and [#740]. Keep the current reader as the reference for [#739]. |
+| Native backend | With all objects reused, the unchanged build still performed key, link and signing work. LLVM emission with 1,024 fields took 25.04 ms with debug data and 1.22 ms without. | Profile [#726] independently from [#706]. Run [#736] and [#737] with deterministic symbol and debugger checks. Recheck output after actual edits and preserve signing. |
+| Generated programs and runtime | Reserving a two-million-item map result halved vector growth requests without a measurable CPU gain. Networking and dispatch candidates have source evidence only. | Keep [#713] focused on checked loop cost and [#727] on result storage. Establish a workload benefit before changing scheduling, ownership specialization, dispatch or arithmetic. Preserve first-panic location and exact drops. |
+
+Use one warm-up, matched inputs and outputs, repeated medians and spread on quiet Linux and macOS hosts. Time release builds separately from instrumentation. Measure p50 and p95 for agent requests, and tail latency under load for concurrency. For each speculative change, publish the tested decision even when the existing implementation wins.
+
+#### Which results count
+
+- **Memory production gate** — Follow [the full-run rules](../verification-quality/memory-gates.md#what-a-full-run-is) for [#591]. Each pair needs the same commit on Linux and macOS, fresh seeds, complete soak and sanitizer evidence, and a measured pass on Linux x86-64. At least one pair must run on GitHub. A push job cannot add a night or reset the streak.
+- **Ownership and counts** — Update [the gate record](../verification-quality/memory-gate-record.md) for [#645]. Ownership needs 14 consecutive days without a false finding. Counts has its own promotion decision. Missing evidence cannot qualify either check. A local enforced pass alone does not enable CI enforcement.
+- **Application speed** — [#643] uses [the application gate](../verification-quality/program-speed.md) and its own baseline. Its result does not affect [#591]. The [Rust comparisons](../verification-quality/rust-comparison.md) support investigations. Keep checked and release Rust separate and aggregate only complete, matching sets.
+
+#### Measurement and integration
+
+The comparison of `bdbbed49` with `7f4563f4` used macOS arm64, Apple clang 21 and Rust 1.100.1 under variable load. The 17 core programs went from 1.262× to 1.032× Rust release CPU. The wider run excluded the TCP server, so it covers 20 of 21 programs. The historical 11 use checked Rust O2 and user CPU. For the wider comparison, each factor is the median of 11 paired total CPU ratios after warmup, then the geometric mean across programs. These observations guide triage. They do not change a CI limit.
+
+| Signal | Observation | Next decision |
+|---|---|---|
+| Full ownership report | CPU 5.31 → 9.35 s, peak 420 → 468 MiB | [#703] separates phases before attributing the increase. |
+| Debug-info body edit | Wall 22.78 → 7.52 s, peak 595 → 784 MiB | [#706] keeps the speedup while reducing storage. |
+| `files`, `sort`, `trees` | Peak 23.41, 25.88 and 8.09 MiB against Rust 5.97, 19.41 and 4.03 MiB | [#704], [#707] and [#708] measure live data and temporary space separately. |
+| `bodies` and `tasks` | 3.15× and 3.18× Rust release CPU. A second run gave 3.23× and 3.27×. | [#705] isolates code generation. [#655] separates scheduling from channel cost. |
+
+Repeat timings on a quiet host with matched inputs, output checks, raw samples and spread. The compiler figures use only three measured trials after warmup. Measure allocation and reference traffic in separate instrumented runs. Preserve checked arithmetic, alias behavior, panic locations and destruction order. Keep the checked Rust controls for `collatz`, `updates` and `closures` before attributing a gap to ownership.
+
+Work on different components can proceed in parallel. Integrate overlapping changes separately and repeat the affected measurements after each merge. The [speed plan](rust-speed-plan.md) records earlier trials. The future compiler's performance gate remains [#694] under [#659].
+
+### Completed Wave 6 work
+
+Items 6.1 to 6.22 are closed. The table and implementation notes below record their original order.
+
+The later channel payload change [#655] landed in [bf6a96a2](https://github.com/keaz/aicore/commit/bf6a96a2). Its successor [#731] covers waiting on multiple receivers. The [#643] baseline can proceed independently.
+
 | # | Item | Issue | Size | Needs |
 |---|---|---|---|---|
 | 6.1 | Speed test against the last version | [#564] | S-M | – |
@@ -872,7 +990,7 @@ Goal: a package can say that no overflow, no bad index and no broken contract st
 | 7.9 | `z3` gives input that breaks an operation, and proposes a clause | [#615] | M | 7.1 |
 
 - `aic init` does not switch the strict form on. This is decided again when agents have written ten programs in it.
-- A proof removes no check from a program. This is a decision of its own, after the proofs have run in CI for some months.
+- [#653] uses proved ranges to omit redundant overflow checks for addition and subtraction. Unproved operations retain their checks. The [speed plan](rust-speed-plan.md#what-did-not-work) records why the index-check experiment was dropped.
 
 ## Diagnostic code blocks
 
@@ -1092,3 +1210,64 @@ The roadmap's exit criteria and the waves that meet them:
 [#620]: https://github.com/keaz/aicore/issues/620
 [#621]: https://github.com/keaz/aicore/issues/621
 [#622]: https://github.com/keaz/aicore/issues/622
+[#591]: https://github.com/keaz/aicore/issues/591
+[#604]: https://github.com/keaz/aicore/issues/604
+[#640]: https://github.com/keaz/aicore/issues/640
+[#641]: https://github.com/keaz/aicore/issues/641
+[#643]: https://github.com/keaz/aicore/issues/643
+[#645]: https://github.com/keaz/aicore/issues/645
+[#647]: https://github.com/keaz/aicore/issues/647
+[#648]: https://github.com/keaz/aicore/issues/648
+[#649]: https://github.com/keaz/aicore/issues/649
+[#650]: https://github.com/keaz/aicore/issues/650
+[#652]: https://github.com/keaz/aicore/issues/652
+[#653]: https://github.com/keaz/aicore/issues/653
+[#654]: https://github.com/keaz/aicore/issues/654
+[#655]: https://github.com/keaz/aicore/issues/655
+[#656]: https://github.com/keaz/aicore/issues/656
+[#657]: https://github.com/keaz/aicore/issues/657
+[#659]: https://github.com/keaz/aicore/issues/659
+[#666]: https://github.com/keaz/aicore/issues/666
+[#694]: https://github.com/keaz/aicore/issues/694
+[#702]: https://github.com/keaz/aicore/issues/702
+[#703]: https://github.com/keaz/aicore/issues/703
+[#704]: https://github.com/keaz/aicore/issues/704
+[#705]: https://github.com/keaz/aicore/issues/705
+[#706]: https://github.com/keaz/aicore/issues/706
+[#707]: https://github.com/keaz/aicore/issues/707
+[#708]: https://github.com/keaz/aicore/issues/708
+[#709]: https://github.com/keaz/aicore/issues/709
+[#710]: https://github.com/keaz/aicore/issues/710
+[#711]: https://github.com/keaz/aicore/issues/711
+[#712]: https://github.com/keaz/aicore/issues/712
+[#713]: https://github.com/keaz/aicore/issues/713
+[#714]: https://github.com/keaz/aicore/issues/714
+[#715]: https://github.com/keaz/aicore/issues/715
+[#716]: https://github.com/keaz/aicore/issues/716
+[#717]: https://github.com/keaz/aicore/issues/717
+[#718]: https://github.com/keaz/aicore/issues/718
+[#719]: https://github.com/keaz/aicore/issues/719
+[#720]: https://github.com/keaz/aicore/issues/720
+[#721]: https://github.com/keaz/aicore/issues/721
+[#722]: https://github.com/keaz/aicore/issues/722
+[#723]: https://github.com/keaz/aicore/issues/723
+[#724]: https://github.com/keaz/aicore/issues/724
+[#725]: https://github.com/keaz/aicore/issues/725
+[#726]: https://github.com/keaz/aicore/issues/726
+[#727]: https://github.com/keaz/aicore/issues/727
+[#728]: https://github.com/keaz/aicore/issues/728
+[#729]: https://github.com/keaz/aicore/issues/729
+[#730]: https://github.com/keaz/aicore/issues/730
+[#731]: https://github.com/keaz/aicore/issues/731
+[#732]: https://github.com/keaz/aicore/issues/732
+[#733]: https://github.com/keaz/aicore/issues/733
+[#734]: https://github.com/keaz/aicore/issues/734
+[#735]: https://github.com/keaz/aicore/issues/735
+[#736]: https://github.com/keaz/aicore/issues/736
+[#737]: https://github.com/keaz/aicore/issues/737
+[#738]: https://github.com/keaz/aicore/issues/738
+[#739]: https://github.com/keaz/aicore/issues/739
+[#740]: https://github.com/keaz/aicore/issues/740
+[#741]: https://github.com/keaz/aicore/issues/741
+[#742]: https://github.com/keaz/aicore/issues/742
+[#743]: https://github.com/keaz/aicore/issues/743
