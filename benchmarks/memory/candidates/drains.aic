@@ -1,0 +1,136 @@
+import std.env;
+import std.io;
+import std.iterator;
+import std.map;
+import std.set;
+import std.string;
+
+// Direct next and a single snapshot with removals both leave the collection empty.
+// Ordinary iteration keeps every item. Check order, values, length and final checksum.
+// Argument: `map_next`, `map_iter`, `map_drain`, `set_next`, `set_iter`, `set_drain`.
+// An optional second argument gives the number of entries (default 2000).
+
+fn maps(n: Int, method: Int) -> Int {
+    let mut items: Map[Int, Int] = map.new_map();
+    for i in 0..n {
+        let k = n - 1 - i;
+        items = map.insert(items, k, k + 1);
+    };
+    let mut sum = 0;
+    let mut seen = 0;
+    if method == 0 {
+        loop {
+            let step = iterator.map_next(items);
+            items = step.iter;
+            let Some(entry) = step.item else {
+                break;
+            };
+            if entry.key != seen || entry.value != seen + 1 {
+                return -1;
+            };
+            sum += entry.value;
+            seen += 1;
+        };
+    } else {
+        if method == 1 {
+            for entry in items {
+                if entry.key != seen || entry.value != seen + 1 {
+                    return -2;
+                };
+                sum += entry.value;
+                seen += 1;
+            };
+        } else {
+            for entry in map.entries(items) {
+                items = map.remove(items, entry.key);
+                if entry.key != seen || entry.value != seen + 1 {
+                    return -3;
+                };
+                sum += entry.value;
+                seen += 1;
+            };
+        };
+    };
+    let remaining = if method == 1 {
+        n
+    } else {
+        0
+    };
+    if map.size(items) != remaining || seen != n {
+        return -4;
+    };
+    sum
+}
+
+fn sets(n: Int, method: Int) -> Int {
+    let mut items: Set[Int] = set.new_set();
+    for i in 0..n {
+        items = set.add(items, n - 1 - i);
+    };
+    let mut sum = 0;
+    let mut seen = 0;
+    if method == 0 {
+        loop {
+            let step = iterator.set_next(items);
+            items = step.iter;
+            let Some(item) = step.item else {
+                break;
+            };
+            if item != seen {
+                return -5;
+            };
+            sum += item + 1;
+            seen += 1;
+        };
+    } else {
+        if method == 1 {
+            for item in items {
+                if item != seen {
+                    return -6;
+                };
+                sum += item + 1;
+                seen += 1;
+            };
+        } else {
+            for item in set.to_vec(items) {
+                items = set.discard(items, item);
+                if item != seen {
+                    return -7;
+                };
+                sum += item + 1;
+                seen += 1;
+            };
+        };
+    };
+    let remaining = if method == 1 {
+        n
+    } else {
+        0
+    };
+    if set.set_size(items) != remaining || seen != n {
+        return -8;
+    };
+    sum
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let n = string.parse_int(env.arg_at(2).unwrap_or("2000")).unwrap_or(-1);
+    if n < 0 {
+        return 2;
+    };
+    let sum = match env.arg_at(1).unwrap_or("") {
+        "map_next" => maps(n, 0),
+        "map_iter" => maps(n, 1),
+        "map_drain" => maps(n, 2),
+        "set_next" => sets(n, 0),
+        "set_iter" => sets(n, 1),
+        "set_drain" => sets(n, 2),
+        _ => return 2,
+    };
+    println_int(sum);
+    if sum == n * (n + 1) / 2 {
+        0
+    } else {
+        1
+    }
+}

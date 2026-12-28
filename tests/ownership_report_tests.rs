@@ -66,6 +66,9 @@ fn function<'r>(report: &'r Value, key: &str) -> &'r Value {
 /// The report without the version of the compiler and without the hash, which also covers
 /// `std`. `AIC_BLESS=1` writes the expected file.
 fn compare(name: &str, mut report: Value) {
+    // Reports with no drain hints have the exact same fields as the 2.0 fixtures.
+    assert_eq!(report["schema_version"], "2.1");
+    report["schema_version"] = json!("2.0");
     report["compiler_version"] = json!("<version>");
     for program in report["programs"].as_array_mut().into_iter().flatten() {
         assert_eq!(program["digest"].as_str().map(str::len), Some(64));
@@ -998,4 +1001,223 @@ fn main() -> Int {
     // The short form has no places.
     let (short, _) = report(folder.path(), &["lists.aic", "--report-ownership"]);
     assert_eq!(function(&short, "lists::main").get("lists"), None);
+}
+
+#[test]
+fn a_drain_suggestion_runs_in_order_and_empties_the_collection() {
+    let source = r#"module drains;
+
+import std.io;
+import std.iterator;
+import std.map;
+import std.set;
+import std.vec;
+
+fn maps(n: Int) -> Int {
+    let mut items: Map[Int, Int] = map.new_map();
+    for i in 0..n { items = map.insert(items, n-i, n-i); };
+    let mut sum = 0;
+    /* Σ */ loop {
+        let step = iterator.map_next(items);
+        items = step.iter;
+        let Some(entry) = step.item else { break; };
+        // Keep the order visible.
+        sum = sum * 10 + entry.value;
+    };
+    if map.size(items) == 0 { sum } else { -1 }
+}
+
+fn sets(n: Int) -> Int {
+    let mut items: Set[Int] = set.new_set();
+    for i in 0..n { items = set.add(items, n-i); };
+    let mut sum = 0;
+    loop {
+        let next = iterator.set_next(items);
+        items = next.iter;
+        let Some(value) = next.item else { break };
+        sum = sum * 10;
+        sum += value;
+    };
+    if set.set_size(items) == 0 { sum } else { -1 }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for n in [0,1,7] { print_int(maps(n)); print_int(sets(n)); };
+    0
+}
+"#;
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path();
+    write(root, "drains.aic", source);
+    let args = &["drains.aic", "--report-ownership=full"];
+    let (full, exit) = report(root, args);
+    assert_eq!(exit, Some(0), "{:#}", full["diagnostics"]);
+    assert_eq!(full["schema_version"], "2.1");
+    let (short, _) = report(root, &["drains.aic", "--report-ownership"]);
+    assert!(functions(&short).iter().all(|f| f.get("drains").is_none()));
+    let offset = |line: &Value, column: &Value| {
+        let mut lines = source.split_inclusive('\n');
+        let start: usize = lines
+            .by_ref()
+            .take(line.as_u64().unwrap() as usize - 1)
+            .map(str::len)
+            .sum();
+        let line = lines.next().expect("a line");
+        start
+            + line
+                .chars()
+                .take(column.as_u64().unwrap() as usize - 1)
+                .map(char::len_utf8)
+                .sum::<usize>()
+    };
+    let shown = check(root, args);
+    let text = String::from_utf8(shown.stdout).expect("text");
+    assert!(
+        text.contains("repeated map_next") && text.contains("repeated set_next"),
+        "{text}"
+    );
+    let mut advised = source.to_string();
+    // Apply edits from the end of the file toward the start.
+    for (name, next, operation) in [
+        ("sets", "set_next", "items = std.set.discard(items, value);"),
+        (
+            "maps",
+            "map_next",
+            "items = std.map.remove(items, entry.key);",
+        ),
+    ] {
+        let hints = &function(&full, &format!("drains::{name}"))["drains"];
+        let [hint] = hints.as_array().expect("drains").as_slice() else {
+            panic!("{hints}")
+        };
+        assert_eq!(hint["next"], next);
+        assert_eq!(hint["collection"], "items");
+        let span = &hint["span"];
+        let start = offset(&span["line"], &span["column"]);
+        let end = offset(&span["end_line"], &span["end_column"]);
+        let original = &source[start..end];
+        assert!(original.starts_with("loop {") && original.ends_with('}'));
+        let replacement = hint["suggestion"].as_str().expect("the change");
+        assert!(replacement.contains(operation), "{replacement}");
+        advised.replace_range(start..end, replacement);
+    }
+    assert!(advised.contains("// Keep the order visible."));
+    let run = |text: &str| {
+        write(root, "drains.aic", text);
+        let out = Command::new(support::aic())
+            .args(["run", "--check-leaks", "drains.aic"])
+            .current_dir(root)
+            .output()
+            .expect("run");
+        assert!(
+            out.status.success(),
+            "{}\n{text}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("UTF-8")
+    };
+    assert_eq!(run(source), "0\n0\n1\n1\n1234567\n1234567\n");
+    assert_eq!(run(&advised), "0\n0\n1\n1\n1234567\n1234567\n");
+    let (fixed, exit) = report(root, args);
+    assert_eq!(exit, Some(0));
+    assert!(functions(&fixed).iter().all(|f| f.get("drains").is_none()));
+}
+
+#[test]
+fn a_drain_that_needs_its_next_step_has_no_suggestion() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut source = String::from(
+        r#"module unsafe_drains;
+import std.iterator;
+import std.map;
+import std.set;
+import std.vec;
+
+fn single() -> Int {
+    let mut values: Set[Int] = set.new_set();
+    values = set.add(values, 1);
+    let done = iterator.set_next(values);
+    set.set_size(done.iter)
+}
+
+fn ordinary() -> Int {
+    let mut values: Set[Int] = set.new_set();
+    values = set.add(values, 2);
+    values.iter().collect().len()
+}
+
+fn changes_set() -> Int {
+    let mut items: Set[Int] = set.new_set();
+    items = set.add(items, 1);
+    let mut sum = 0;
+    loop {
+        let step = iterator.set_next(items);
+        items = step.iter;
+        let Some(item) = step.item else { break; };
+        sum += item;
+        items = set.discard(items, 2);
+    };
+    sum
+}
+
+fn main() -> Int { single() + ordinary() - 1 }
+"#,
+    );
+    let template = r#"
+fn EXAMPLE() -> Int {
+    let mut items: Map[Int, Int] = map.new_map();
+    items = map.insert(items, 1, 42);
+    let mut sum = 0;
+    loop {
+        let step = iterator.map_next(items);
+        items = step.iter;
+        let Some(entry) = step.item else { break; };
+        sum += entry.key;
+    };
+    sum
+}
+"#;
+    for (name, original, changed) in [
+        (
+            "reads",
+            "sum += entry.key;",
+            "sum += map.size(items) + entry.key;",
+        ),
+        (
+            "changes",
+            "sum += entry.key;",
+            "items = map.insert(items, 7, 70); sum += entry.key;",
+        ),
+        (
+            "stops",
+            "sum += entry.key;",
+            "if entry.key == 1 { break; }; sum += entry.key;",
+        ),
+        ("returns", "sum += entry.key;", "return entry.key;"),
+        ("exit_value", "else { break; }", "else { sum += 1; break; }"),
+        (
+            "alias",
+            "let mut sum",
+            "let saved = items; items = saved; let mut sum",
+        ),
+        ("release", "Map[Int, Int]", "Map[Int, String]"),
+        ("shadow", "let mut sum", "let std = 0; let mut sum"),
+        (
+            "comment",
+            "let step =",
+            "// Why this step matters.\n        let step =",
+        ),
+    ] {
+        let mut example = template.replace("EXAMPLE", name).replace(original, changed);
+        if name == "release" {
+            example = example.replace("1, 42", "1, \"hello\"");
+        }
+        source.push_str(&example);
+    }
+    write(folder.path(), "main.aic", &source);
+    let (full, exit) = report(folder.path(), &["main.aic", "--report-ownership=full"]);
+    assert_eq!(exit, Some(0), "{:#}", full["diagnostics"]);
+    for entry in functions(&full) {
+        assert!(entry.get("drains").is_none(), "{entry:#}");
+    }
 }

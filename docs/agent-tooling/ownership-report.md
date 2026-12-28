@@ -21,6 +21,7 @@ A check without the option does no work for it.
 | What can this function do, together with all that it calls? Which call allocates? | `aic check --report-ownership` |
 | What does one function cost, next to its callers and what it calls? | `aic context --for function <name> --ownership`, see [the reference](../cli-contract.md#costs-in-aic-context-and-aic-query) |
 | Does a list grow in a loop although its length is known before? | `lists` in the full form of this report, see [below](#lists-that-a-loop-fills) |
+| Can a map or set be emptied with one snapshot? | [`drains`](#loops-that-empty-a-map-or-set) in the full form |
 | Does a function take or borrow its parameter? | `aic context --for function <name>`, `aic symbols --json`, and `parameters` in this report |
 | What did a change of the source do to the owners? | `aic diff --semantic`, see [its guide](commands/aic-diff.md#ownership) |
 | A function must never get a second owner of data | [`#[no_share]`](../reference/memory.md#no_share) |
@@ -151,6 +152,18 @@ With the statement, a program without enough memory ends before the first turn, 
 
 The report never changes the program, and the compiler never adds the statement itself. A loop in a closure belongs to the function around it.
 
+## Loops that empty a map or set
+
+Run `aic check --report-ownership=full --json`. A function can have a `drains` array. Each element identifies one loop where a single snapshot plus removals can replace repeated `iterator.map_next` or `iterator.set_next` calls. There is no field when no such change is known.
+
+- `collection` names the local map or set and `next` is `map_next` or `set_next`.
+- `span` covers the loop expression in the function's file. The start (`line`, `column`) and exclusive end (`end_line`, `end_column`) count characters from 1. The following semicolon stays outside the span.
+- `suggestion` is the complete replacement expression. Apply edits from the end of the file toward the start and check the program again.
+
+The compiler looks for a loop in the function body that takes a step, assigns `step.iter` back to the collection and breaks on an empty `step.item` with `let Some(item) = step.item else { break; };`. The collection must be a local `Map[Int, Int]` or `Set[Int]` created here and filled without giving it to another owner. The rest of the loop may update local integer totals. The replacement removes each item before those updates and leaves the collection empty.
+
+Calls that read or change the remaining collection, other exits, and values with cleanup can all make a rewrite unsafe. A single step and ordinary iteration get no hint. See [the efficient loops](../reference/maps-and-sets.md#empty-a-map-or-set-in-order).
+
 ## Compare two reports
 
 Two reports of the same source are equal, also from two folders: files have names from the folder of the check, functions are in the order of their keys, and there are no times. `digest` is the hash of all files of the program, with `std` and the other packages.
@@ -187,6 +200,7 @@ A tool that compares reports itself can only do it when these fields are equal i
 `aic contract --json` names the schema for the surface `cli.check --report-ownership --json`. It is [`ownership-report.schema.json`](schemas/ownership-report.schema.json).
 
 - `schema_version` is `<first>.<second>`. A new field, a new hint or a new reason raises the second number. A reader ignores fields that it does not know, and takes a new reason as "unknown". A change that breaks a reader raises the first number, and a reader has to refuse a number that it does not know.
+- Version `2.1` adds optional `drains` hints to full reports. Reports of version `2.0` remain comparable.
 - Version `2.0` changed the keys of closures and methods. A report of version `1` can have one entry for two closures on one line, or for two methods with one name, so `aic diff --ownership` refuses it. Make both reports again. It also has the reasons `count_too_large` and `name_taken`.
 - `model_version` is the version of the cost model. With another one, the same source can have other answers.
 

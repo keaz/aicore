@@ -1010,6 +1010,79 @@ fn a_loop_over_a_map_or_a_set_makes_one_list() {
     }
 }
 
+/// Run one binary for every size. The benchmark checks each item, its order,
+/// the checksum and the number of entries left after the loop.
+#[test]
+fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
+    let folder = tempdir().expect("a folder");
+    let binary = folder
+        .path()
+        .join(format!("drains{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(support::aic())
+        .args([
+            "build",
+            "benchmarks/memory/candidates/drains.aic",
+            "--release",
+            "--count-memory",
+            "-o",
+        ])
+        .arg(&binary)
+        .output()
+        .expect("build drains");
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = |kind: &str, method: &str, n: u64| {
+        let case = format!("{kind}_{method}");
+        let path = folder.path().join(format!("{case}-{n}.json"));
+        let output = Command::new(&binary)
+            .args([&case, &n.to_string()])
+            .env("AIC_COUNT_MEMORY_OUTPUT", &path)
+            .output()
+            .expect("run drains");
+        assert!(output.status.success(), "{case} {n}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            (n * (n + 1) / 2).to_string(),
+            "{case} {n}"
+        );
+        let report = read_report(&path);
+        assert_eq!(report["complete"], true);
+        let count = |op: &str| report["counts"][op]["count"].as_u64().expect("count");
+        assert_eq!(
+            count("allocate") - count("bookkeeping") + count("reallocate"),
+            count("free"),
+            "{case} {n}"
+        );
+        report["counts"]["allocate"]["bytes"]
+            .as_u64()
+            .expect("bytes")
+    };
+    for kind in ["map", "set"] {
+        let mut previous = None;
+        for n in [0, 1, 500, 1000, 2000, 4000] {
+            let [direct, ordinary, drain] =
+                ["next", "iter", "drain"].map(|method| run(kind, method, n));
+            if n >= 500 {
+                assert!(
+                    drain < direct && ordinary < direct,
+                    "{kind} {n}: {direct}, {ordinary}, {drain}"
+                );
+                if let Some((prev_iter, prev_drain)) = previous {
+                    // Doubling the number of items must cost less than another full snapshot per step.
+                    assert!(
+                        ordinary <= 3 * prev_iter && drain <= 3 * prev_drain,
+                        "{kind} {n}: {ordinary}, {drain}"
+                    );
+                }
+                previous = Some((ordinary, drain));
+            }
+        }
+    }
+}
+
 #[test]
 fn a_handle_counts_each_of_its_owners_once() {
     let counted = count_with(

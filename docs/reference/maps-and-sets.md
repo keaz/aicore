@@ -121,6 +121,33 @@ A generic function can use its type parameter as a key without a bound. Each cal
 
 A program that has no memory for a new entry [ends with a message](./memory.md#running-out-of-memory).
 
+## Empty a map or set in order
+
+A single `iterator.map_next(m)` or `iterator.set_next(s)` takes the first item and returns the remaining collection. Each call builds the whole list of remaining items. Emptying a collection of n items this way builds lists of n, n − 1, …, 1 items.
+
+When each turn processes one item and removes only that item, take the list once. Remove each item before processing it to leave the same remaining collection at that point. For example, this loop visits the two keys in order and leaves the map empty.
+
+```aic
+import std.iterator;
+import std.map;
+
+fn total() -> Int {
+    let mut counts: Map[Int, Int] = map.new_map();
+    counts = map.insert(counts, 2, 9);
+    counts = map.insert(counts, 1, 4);
+    let mut sum = 0;
+    for entry in map.entries(counts) {
+        counts = map.remove(counts, entry.key);
+        sum += entry.value;
+    };
+    sum
+}
+```
+
+For a set, use `for item in set.to_vec(items)` with `items = set.discard(items, item);`. [The iterator example](../../examples/core/iterator_trait_pipeline.aic) shows both. To keep the collection intact, use ordinary iteration or `.iter()`.
+
+A snapshot will miss entries added later. Keep individual steps when each turn must see those changes, or when retaining values until the snapshot ends would change when a resource closes. The [ownership report](../agent-tooling/ownership-report.md#loops-that-empty-a-map-or-set) suggests a change for simple loops over integers.
+
 ## Change A Value In Its Place
 
 `map.update` gives the value to a function and puts the result into the same entry. For a key that is not in the map, the function gets `first`:

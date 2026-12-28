@@ -23,7 +23,7 @@ impl Iterator[Counter] {
             }
         } else {
             IterStep {
-                item: None(),
+                item: None,
                 iter: self,
             }
         }
@@ -37,10 +37,15 @@ fn new_counter(limit: Int) -> Counter {
     }
 }
 
-fn gt_two(x: Int) -> Bool { x > 2 }
-fn double(x: Int) -> Int { x * 2 }
+fn gt_two(x: Int) -> Bool {
+    x > 2
+}
 
-fn main() -> Int effects { io, env } capabilities { io, env } {
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
     let mut from_counter = 0;
     for value in new_counter(5) {
         from_counter = from_counter + value;
@@ -73,6 +78,17 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     uniques = set.add(uniques, 8);
     for value in uniques {
         from_set = from_set + value;
+    };
+
+    // To leave each collection empty, take one snapshot and remove the items in order.
+    for entry in map.entries(counts) {
+        counts = map.remove(counts, entry.key);
+    };
+    for value in set.to_vec(uniques) {
+        uniques = set.discard(uniques, value);
+    };
+    if map.size(counts) != 0 || set.set_size(uniques) != 0 {
+        return 1;
     };
 
     print_int(from_counter + from_pipeline + from_map + from_set);
