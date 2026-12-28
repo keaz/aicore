@@ -2125,6 +2125,49 @@ fn recursive_types_and_boxes_check_and_build() {
 }
 
 #[test]
+fn recursive_paths_keep_their_order_and_locations_when_a_wrapper_is_renamed() {
+    for wrap in ["Carry", "Zed"] {
+        let source = format!(
+            "struct {wrap}[A, B] {{ kept: A, lost: B }}\n\
+             struct Left {{ a: Right, b: Pair }}\n\
+             struct Pair {{ next: {wrap}[Right, Left] }}\n\
+             struct Right {{ p: Left }}\n\
+             fn main() -> Int {{ 0 }}\n"
+        );
+        let (front, _, _dir) = aicore::driver::run_on_compiler_stack("recursive-names", || {
+            frontend_for_source(&source)
+        })
+        .expect("compiler thread");
+        assert_eq!(error_codes(&front), ["E1294", "E1294", "E1294"]);
+        let expected = [
+            (
+                "Left",
+                format!("Left.b: Pair -> Pair.next: {wrap}[Right, Left]"),
+            ),
+            (
+                "Pair",
+                format!("Pair.next: {wrap}[Right, Left] -> Left.b: Pair"),
+            ),
+            ("Right", "Right.p: Left -> Left.a: Right".to_string()),
+        ];
+        for (line, (name, path)) in expected.into_iter().enumerate() {
+            let diag = &front.diagnostics[line];
+            let span = &diag.spans[0];
+            assert_eq!(
+                &source[span.start..span.end],
+                source.lines().nth(line + 1).unwrap()
+            );
+            assert_eq!(
+                diag.message,
+                format!(
+                    "recursive type '{name}' has no finite size: it contains itself via {path}"
+                )
+            );
+        }
+    }
+}
+
+#[test]
 fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
     const PRELUDE: &str = "import std.concurrent;\nfn add(x: RefMut[Int]) -> Bool { true }\nfn see(x: Ref[Int]) -> Bool { true }\nfn done(tx: Sender[Int]) -> Bool effects { concurrency } capabilities { concurrency } { let _ = close_sender(tx); true }\n";
     let valid = [

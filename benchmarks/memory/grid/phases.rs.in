@@ -1,0 +1,80 @@
+// Only the storage probe calls into the allocator. References point into
+// live, non-empty vectors until the full measurement has been recorded.
+#[cfg(probe)]
+fn observe<T>(grid: Vec<Vec<T>>) {
+    extern "C" {
+        fn grid_begin(rows: usize, capacity: usize, storage: *const u8);
+        fn grid_row(len: usize, capacity: usize, storage: *const u8);
+        fn grid_before_drop();
+        fn grid_after_drop();
+    }
+    assert_eq!(std::mem::size_of::<T>(), 8);
+    assert_eq!(std::mem::size_of::<Vec<T>>(), 24);
+    assert!(!grid.is_empty() && grid.iter().all(|row| !row.is_empty()));
+    unsafe {
+        grid_begin(grid.len(), grid.capacity(), grid.as_ptr().cast());
+        for row in &grid {
+            grid_row(row.len(), row.capacity(), row.as_ptr().cast());
+        }
+        grid_before_drop();
+        drop(grid);
+        grid_after_drop();
+    }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next().unwrap();
+    match mode.as_str() {
+        "matrix" => {
+            let a = matrix(300, 3);
+            let b = matrix(300, 7);
+            let mut sum = 0.0;
+            for i in 0..a.len() {
+                for j in 0..a[i].len() {
+                    sum += a[i][j] + b[i][j];
+                }
+            }
+            println!("{sum:?}");
+            #[cfg(probe)]
+            {
+                observe(a);
+                observe(b);
+            }
+        }
+        "product" => {
+            let a = matrix(300, 3);
+            let b = matrix(300, 7);
+            let c = product(&a, &b);
+            #[cfg(probe)]
+            {
+                observe(a);
+                observe(b);
+            }
+            let trace: f64 = (0..c.len()).map(|i| c[i][i]).sum();
+            println!("{trace:?}");
+            #[cfg(probe)]
+            observe(c);
+        }
+        "small" => {
+            let a = args.next().unwrap();
+            let b = args.next().unwrap();
+            for row in distance(a.as_bytes(), b.as_bytes()) {
+                for value in row {
+                    println!("{value}");
+                }
+            }
+        }
+        _ => {
+            let width = mode.parse::<usize>().unwrap();
+            assert!((1..=2049).contains(&width));
+            let a = "the quick brown fox ".repeat(100);
+            let text = "a lazy dog jumps ".repeat(121);
+            let b = &text[..width - 1];
+            let grid = distance(a.as_bytes(), b.as_bytes());
+            println!("{}", grid[a.len()][b.len()]);
+            #[cfg(probe)]
+            observe(grid);
+        }
+    }
+}

@@ -5,7 +5,7 @@
 //! a multiple of its alignment, and the size is a multiple of the largest alignment. A
 //! test compares the numbers with those of clang.
 //!
-//! A change of `llvm_type` for a struct, `String` or `Vec` needs one here, in [`parts`] and
+//! A change of `llvm_type` for a struct, `String` or `Vec` needs one here, in [`Layout::push`] and
 //! in `Generator::debug_type`. `enum_layout` knows the places in an enum.
 
 use super::debug_info::{Place, Variable};
@@ -21,9 +21,14 @@ const DROP_FLAG_SIZE: u64 = 8;
 const OLD_X86_64: &str = " ; x86-64 before LLVM 18: ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Layout {
+pub(super) struct Layout {
     size: u64,
     align: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static FIELD_PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Layout {
@@ -38,38 +43,37 @@ impl Layout {
         }
     }
 
-    /// The layout of a value with these parts, and the offset of each part.
-    fn together(parts: &[Self]) -> (Self, Vec<u64>) {
-        let mut end = 0u64;
-        let mut align = 1;
-        let mut offsets = Vec::with_capacity(parts.len());
-        for part in parts {
-            let start = end.next_multiple_of(part.align);
-            offsets.push(start);
-            end = start + part.size;
-            align = align.max(part.align);
+    const EMPTY: Self = Self { size: 0, align: 1 };
+
+    /// Place fields in LLVM order. With no interior backtracking the current
+    /// end suffices. The member node consumes the offset immediately.
+    fn push(&mut self, part: Self) -> (u64, u64) {
+        #[cfg(test)]
+        FIELD_PLACEMENTS.set(FIELD_PLACEMENTS.get() + 1);
+        let offset = self.size.next_multiple_of(part.align);
+        self.size = offset + part.size;
+        self.align = self.align.max(part.align);
+        (offset, part.size)
+    }
+
+    fn finish(mut self, drop_flag: bool) -> Self {
+        if drop_flag {
+            self.push(Self::of(DROP_FLAG_SIZE));
         }
-        let size = end.next_multiple_of(align);
-        (Self { size, align }, offsets)
+        if self.size == 0 {
+            self.push(Self::of(1));
+        }
+        self.size = self.size.next_multiple_of(self.align);
+        self
     }
 }
 
-/// The parts of a struct in the order of `llvm_type`. Other types have none.
-fn parts(ty: &LType, int128_align: u64) -> Vec<Layout> {
-    let LType::Struct(layout) = ty else {
-        return Vec::new();
-    };
-    let fields = layout.fields.iter();
-    let mut parts: Vec<_> = fields
-        .map(|field| layout_of(&field.ty, int128_align))
-        .collect();
-    if layout.drop_flag {
-        parts.push(Layout::of(DROP_FLAG_SIZE));
-    }
-    if parts.is_empty() {
-        parts.push(Layout::of(1));
-    }
-    parts
+// Both target layouts are emitted together into the same module.
+const ALIGNMENTS: [u64; 2] = [16, 8];
+
+fn index_of(align: u64) -> usize {
+    debug_assert!(ALIGNMENTS.contains(&align));
+    usize::from(align == 8)
 }
 
 fn layout_of(ty: &LType, int128_align: u64) -> Layout {
@@ -90,7 +94,15 @@ fn layout_of(ty: &LType, int128_align: u64) -> Layout {
         },
         LType::Fn(_) | LType::DynTrait(_) => Layout::words(2),
         LType::String | LType::Async(_) => Layout::words(3),
-        LType::Struct(_) => Layout::together(&parts(ty, int128_align)).0,
+        LType::Struct(record) => {
+            // A recursive type can reach an unfinished container through a
+            // pointer. Here only its physical fields determine the size.
+            let mut result = Layout::EMPTY;
+            for field in &record.fields {
+                result.push(layout_of(&field.ty, int128_align));
+            }
+            result.finish(record.drop_flag)
+        }
         LType::Enum(_) => {
             let (size, align) = enum_layout::size_and_align(&llvm_type(ty), int128_align);
             Layout { size, align }
@@ -98,18 +110,7 @@ fn layout_of(ty: &LType, int128_align: u64) -> Layout {
     }
 }
 
-/// The offset and the size of the part `index` of a struct or an enum. An enum does not
-/// store a `()`.
-fn part_at(ty: &LType, index: usize, int128_align: u64) -> (u64, u64) {
-    if matches!(ty, LType::Enum(_)) {
-        let place = enum_layout::place_of_field(&llvm_type(ty), index, int128_align);
-        return place.unwrap_or((0, layout_of(&LType::Unit, int128_align).size));
-    }
-    let parts = parts(ty, int128_align);
-    (Layout::together(&parts).1[index], parts[index].size)
-}
-
-/// The same for a value that is made of addresses and lengths.
+/// The offset and size of an address or length.
 fn word(index: u64) -> (u64, u64) {
     (index * POINTER_SIZE, POINTER_SIZE)
 }
@@ -213,7 +214,7 @@ impl Generator<'_> {
         let id = debug.push(String::new());
         debug.types.insert(name.clone(), id);
         let shown = escape_llvm_string(&crate::type_names::written(&name));
-        let node = self.debug_type_node(ty, &shown);
+        let node = self.debug_type_node(ty, &shown, id);
         self.debug
             .as_mut()
             .expect("debug information")
@@ -221,11 +222,12 @@ impl Generator<'_> {
         id
     }
 
-    fn debug_type_node(&mut self, ty: &LType, name: &str) -> String {
+    fn debug_type_node(&mut self, ty: &LType, name: &str, id: usize) -> String {
         let number = |encoding: &str| {
             let bits = layout_of(ty, 16).size * 8;
             format!("!DIBasicType(name: \"{name}\", size: {bits}, encoding: {encoding})")
         };
+        let mut aggregate = None;
         let members = match ty {
             LType::Int
             | LType::ISize
@@ -265,6 +267,7 @@ impl Generator<'_> {
             LType::DynTrait(_) => self.addresses(&["value", "methods"]),
             LType::Async(_) => self.addresses(&["frame", "poll", "drop"]),
             LType::Struct(layout) => {
+                let mut layouts = [Layout::EMPTY; 2];
                 let contents = self.contents_of_container(ty);
                 let mut members = Vec::with_capacity(layout.fields.len());
                 for (index, field) in layout.fields.iter().enumerate() {
@@ -277,14 +280,29 @@ impl Generator<'_> {
                         }
                         _ => (field.name.as_str(), self.debug_type(&field.ty)),
                     };
-                    members.push(self.member(name, node, |align| part_at(ty, index, align)));
+                    let sizes = self
+                        .debug
+                        .as_ref()
+                        .and_then(|debug| debug.layouts.get(&node))
+                        .copied()
+                        .unwrap_or_else(|| ALIGNMENTS.map(|align| layout_of(&field.ty, align)));
+                    let places = [layouts[0].push(sizes[0]), layouts[1].push(sizes[1])];
+                    members.push(self.member(name, node, |align| places[index_of(align)]));
                 }
+                aggregate = Some(layouts.map(|value| value.finish(layout.drop_flag)));
                 members
             }
             LType::Enum(layout) => {
                 // The address in the only payload can stand for the number of the variant.
                 // Then only the other variant has a value with a name.
-                let empty = enum_layout::variant_without_address(&llvm_type(ty));
+                let llvm = llvm_type(ty);
+                let fields = ALIGNMENTS.map(|align| enum_layout::debug_layout(&llvm, align));
+                aggregate = Some(fields.each_ref().map(|layout| Layout {
+                    size: layout.size,
+                    align: layout.align,
+                }));
+                let place = |index: usize, align| fields[index_of(align)].places[index];
+                let empty = enum_layout::variant_without_address(&llvm);
                 let names = layout.variants.iter().enumerate();
                 let names = names.filter(|(index, _)| empty.is_none_or(|empty| *index == empty));
                 let names = names.map(|(index, variant)| {
@@ -293,7 +311,7 @@ impl Generator<'_> {
                     format!("!DIEnumerator(name: \"{name}\", value: {value})")
                 });
                 let names = names.collect::<Vec<_>>();
-                let bits = part_at(ty, 0, 16).1 * 8;
+                let bits = place(0, 16).1 * 8;
                 let number = match bits {
                     8 => LType::UInt8,
                     16 => LType::UInt16,
@@ -307,21 +325,29 @@ impl Generator<'_> {
                 let tag = self.debug_node(&format!("variant of {}", layout.repr), || {
                     format!("distinct !DICompositeType(tag: DW_TAG_enumeration_type, name: \"{name} variant\", size: {bits}, baseType: !{tag}, elements: {names})")
                 });
-                let mut members = vec![self.member("variant", tag, |align| part_at(ty, 0, align))];
+                let mut members = vec![self.member("variant", tag, |align| place(0, align))];
                 for (index, variant) in layout.variants.iter().enumerate() {
                     let Some(payload) = &variant.payload else {
                         continue;
                     };
                     let node = self.debug_type(payload);
-                    let place = |align| part_at(ty, index + 1, align);
-                    members.push(self.member(&variant.name, node, place));
+                    members.push(self.member(&variant.name, node, |align| place(index + 1, align)));
                 }
                 members
             }
         };
         let members = list(&members);
+        if let Some(layouts) = aggregate {
+            self.debug
+                .as_mut()
+                .expect("debug information")
+                .layouts
+                .insert(id, layouts);
+        }
         node_for_both(|align| {
-            let bits = layout_of(ty, align).size * 8;
+            let layout =
+                aggregate.map_or_else(|| layout_of(ty, align), |known| known[index_of(align)]);
+            let bits = layout.size * 8;
             format!("distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"{name}\", size: {bits}, elements: {members})")
         })
     }

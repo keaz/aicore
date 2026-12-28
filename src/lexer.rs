@@ -248,16 +248,26 @@ fn dedent_multiline(raw: &str) -> String {
 }
 
 pub fn lex(source: &str, file: &str) -> (Vec<Token>, Vec<Diagnostic>) {
-    let (tokens, _comments, diagnostics) = lex_with_comments(source, file);
-    (tokens, diagnostics)
+    let mut lexer = Lexer::new(source, file);
+    lexer.run();
+    (lexer.tokens, lexer.diagnostics)
 }
 
-/// Lexes `source` like [`lex`] and also returns every line comment, in source
+/// Lexes `source` like [`lex`] and also returns line and block comments in source
 /// order.
 pub fn lex_with_comments(source: &str, file: &str) -> (Vec<Token>, Vec<Comment>, Vec<Diagnostic>) {
     let mut lexer = Lexer::new(source, file);
+    lexer.keep_comments = true;
     lexer.run();
     (lexer.tokens, lexer.comments, lexer.diagnostics)
+}
+
+/// Stop at the first item. The lexer still handles comments, keywords and
+/// malformed tokens exactly as for the full parser.
+pub(crate) fn declarations(source: &str) -> Vec<Token> {
+    let mut lexer = Lexer::new(source, "");
+    lexer.scan::<true>();
+    lexer.tokens
 }
 
 struct Lexer<'a> {
@@ -266,6 +276,7 @@ struct Lexer<'a> {
     offset: usize,
     diagnostics: Vec<Diagnostic>,
     tokens: Vec<Token>,
+    keep_comments: bool,
     comments: Vec<Comment>,
     /// The source is an expression of an f-string, where a string can stand between `\"`.
     in_template: bool,
@@ -279,13 +290,20 @@ impl<'a> Lexer<'a> {
             offset: 0,
             diagnostics: Vec::new(),
             tokens: Vec::new(),
+            keep_comments: false,
             comments: Vec::new(),
             in_template: false,
         }
     }
 
     fn run(&mut self) {
+        self.scan::<false>();
+    }
+
+    fn scan<const DECLARATIONS: bool>(&mut self) {
+        let mut at_start = true;
         while let Some(c) = self.peek() {
+            let before = self.tokens.len();
             match c {
                 ' ' | '\n' | '\r' | '\t' => {
                     self.bump();
@@ -300,11 +318,13 @@ impl<'a> Lexer<'a> {
                         }
                         self.bump();
                     }
-                    let text = self.source[start..self.offset].trim_end();
-                    self.comments.push(Comment {
-                        text: text.to_string(),
-                        span: Span::new(start, start + text.len()),
-                    });
+                    if self.keep_comments {
+                        let text = self.source[start..self.offset].trim_end();
+                        self.comments.push(Comment {
+                            text: text.to_string(),
+                            span: Span::new(start, start + text.len()),
+                        });
+                    }
                 }
                 '/' if self.peek_next() == Some('*') => self.lex_block_comment(),
                 'f' | '$' if self.peek_next() == Some('"') || self.at_escaped_quote(1) => {
@@ -537,6 +557,24 @@ impl<'a> Lexer<'a> {
                     );
                 }
             }
+            if DECLARATIONS && self.tokens.len() > before {
+                let kind = &self.tokens[before].kind;
+                if (at_start && !matches!(kind, TokenKind::KwModule | TokenKind::KwImport))
+                    || matches!(
+                        kind,
+                        TokenKind::KwFn
+                            | TokenKind::KwPub
+                            | TokenKind::KwStruct
+                            | TokenKind::KwEnum
+                            | TokenKind::KwTrait
+                            | TokenKind::KwImpl
+                            | TokenKind::KwConst
+                    )
+                {
+                    break;
+                }
+                at_start = matches!(kind, TokenKind::Semi);
+            }
         }
         self.tokens.push(Token {
             kind: TokenKind::Eof,
@@ -633,10 +671,12 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        self.comments.push(Comment {
-            text: self.source[start..self.offset].to_string(),
-            span: Span::new(start, self.offset),
-        });
+        if self.keep_comments {
+            self.comments.push(Comment {
+                text: self.source[start..self.offset].to_string(),
+                span: Span::new(start, self.offset),
+            });
+        }
     }
 
     /// Consumes digits of `radix` and `_` separators. Returns false (after
@@ -1211,6 +1251,21 @@ mod tests {
         IntLiteralSuffixToken, TokenKind,
     };
     use crate::span::Span;
+
+    #[test]
+    fn plain_lexing_scans_comments_without_storing_their_text() {
+        let src = "// λ 🪶\n/* 雪 /* inner */ */ name /* unterminated";
+        let mut plain = super::Lexer::new(src, "test.aic");
+        plain.run();
+        assert_eq!(plain.comments.capacity(), 0);
+        let (tokens, comments, errors) = lex_with_comments(src, "test.aic");
+        assert_eq!(comments.len(), 2);
+        assert_eq!(errors[0].code, "E0002");
+        assert_eq!(plain.tokens, tokens);
+        assert_eq!(plain.diagnostics, errors);
+        let span = tokens[0].span;
+        assert_eq!(&src[span.start..span.end], "name");
+    }
 
     #[test]
     fn keeps_line_comments_as_trivia_with_spans() {

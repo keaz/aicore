@@ -1,0 +1,68 @@
+import std.env;
+import std.fs;
+import std.io;
+import std.string;
+
+// Redirect stdin or supply input.bin. Compare the copied bytes and the byte
+// count on stderr. Read lines separately to exercise retained, owned results.
+// Pass `stdin`, `file`, `lines`, `echo`, `retain` or `stderr`.
+
+fn copy(input: Reader, output: Writer) -> Int effects { io } capabilities { io } {
+    match io.stream_copy(input, output) {
+        Ok(total) => {
+            io.eprint_int(total);
+            0
+        },
+        Err(err) => {
+            io.eprint_str(io.io_error_name(err));
+            1
+        },
+    }
+}
+
+fn lines(echo: Bool) -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    while let Ok(line) = io.read_line() {
+        total += string.byte_length(line);
+        if echo {
+            io.println_str(line);
+            io.flush_stdout();
+        };
+    };
+    io.eprint_int(total);
+    0
+}
+
+fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
+    let mode = env.arg_at(1).unwrap_or("");
+    match mode {
+        "stdin" => copy(io.stdin_reader(), io.stdout_writer()),
+        "file" => {
+            let Ok(reader) = io.file_reader("input.bin") else {
+                return 2;
+            };
+            let Ok(writer) = io.file_writer("output.bin") else {
+                return 3;
+            };
+            copy(reader, writer)
+        },
+        "stderr" => match io.stream_copy(io.stdin_reader(), io.stderr_writer()) {
+            Ok(total) => {
+                io.println_int(total);
+                0
+            },
+            Err(_) => 1,
+        },
+        "retain" => {
+            let Ok(first) = io.read_line() else {
+                return 5;
+            };
+            let end = lines(false);
+            io.println_str(first);
+            end
+        },
+        "lines" => lines(false),
+        "echo" => lines(true),
+        _ => 4,
+    }
+}

@@ -8,6 +8,14 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BODY_CHECKS: Cell<usize> = const { Cell::new(0) };
+}
+
 /// A local name in one function: the function, the start of its `let` or of its pattern,
 /// and the name.
 type Binding = (Option<ir::SymbolId>, usize, String);
@@ -24,15 +32,245 @@ pub(crate) struct TypesOfUses {
 pub(super) struct TextTypes {
     /// Whether a text said the type of an open name.
     is_deciding: bool,
+    /// A probe runs just these bodies. The complete check makes sure that no
+    /// other body could have supplied a type to the silent pass.
+    probe: Option<BTreeSet<ir::SymbolId>>,
+    expected: Option<BTreeSet<ir::SymbolId>>,
+    missed: bool,
+    original: BTreeMap<String, FnSig>,
     /// Whether texts say nothing, to find what the other uses say.
     is_silent: bool,
     found: TypesOfUses,
     pub(super) known: TypesOfUses,
 }
 
-/// Runs the check that `new_checker` starts, and the ones after it when a text decides.
+/// The declarations that can change and the bodies that can say their types. The
+/// ordinary pass still checks every body once, in order. The two probes only find
+/// evidence for it. They never supply diagnostics, rewrites or effects.
+struct Probe {
+    bodies: BTreeSet<ir::SymbolId>,
+}
+
+impl Probe {
+    fn for_text(checker: &Checker<'_>) -> Option<Self> {
+        let functions = || {
+            checker
+                .program
+                .items
+                .iter()
+                .flat_map(ir::Item::functions_with_code)
+        };
+        let is_open = |ty: &ir::TypeId| {
+            checker
+                .types
+                .get(ty)
+                .is_none_or(|ty| contains_unresolved_type(ty))
+        };
+        let mut open = BTreeSet::new();
+        let mut bodies = BTreeSet::new();
+        let mut has_text = false;
+        if checker
+            .types
+            .values()
+            .any(|ty| contains_unresolved_type(ty))
+        {
+            for func in functions() {
+                if is_open(&func.ret_type) || func.params.iter().any(|p| is_open(&p.ty)) {
+                    if !open.insert(func.name.as_str()) {
+                        return None;
+                    }
+                    bodies.insert(func.symbol);
+                }
+            }
+        }
+        // A generic result such as None can leave a local open even when
+        // every signature in the program is closed.
+        let mut callers = BTreeMap::<String, Vec<_>>::new();
+        for func in functions() {
+            let mut shows_value = false;
+            // In a straight-line body with a closed signature and no open
+            // bindings, even a text cannot decide a type.
+            let mut can_bind = func.body.stmts.iter().any(|stmt| {
+                matches!(stmt, ir::Stmt::Let { ty, expr, .. }
+                    if ty.as_ref().is_none_or(is_open)
+                        && !matches!(expr.kind, ir::ExprKind::TemplateLiteral { .. }))
+            });
+            let mut visit = |expr: &ir::Expr| {
+                let name = match &expr.kind {
+                    ir::ExprKind::TemplateLiteral { args, .. } => {
+                        shows_value |= !args.is_empty();
+                        return;
+                    }
+                    ir::ExprKind::Match { .. }
+                    | ir::ExprKind::Closure { .. }
+                    | ir::ExprKind::If { .. }
+                    | ir::ExprKind::While { .. }
+                    | ir::ExprKind::Loop { .. }
+                    | ir::ExprKind::Block { .. }
+                    | ir::ExprKind::UnsafeBlock { .. } => {
+                        can_bind = true;
+                        return;
+                    }
+                    ir::ExprKind::Var(name) => name,
+                    ir::ExprKind::FieldAccess { field, .. } => field,
+                    _ => return,
+                };
+                // Include references to a function as a value, too. A shadowing
+                // local can only add a body to this set.
+                if !open.is_empty() && checker.functions.contains_key(name) {
+                    callers.entry(name.clone()).or_default().push(func);
+                }
+                if open.contains(name.as_str()) {
+                    bodies.insert(func.symbol);
+                }
+            };
+            crate::ownership::visit_block(&func.body, &mut visit);
+            for condition in func.requires.iter().chain(&func.ensures) {
+                crate::ownership::visit_expr(condition, &mut visit);
+            }
+            if shows_value && (can_bind || bodies.contains(&func.symbol)) {
+                has_text = true;
+                bodies.insert(func.symbol);
+            }
+        }
+        if !has_text || bodies.len() == functions().count() {
+            return None;
+        }
+
+        // A projection may rewrite even a signature with no written holes. In that
+        // case start each pass from the declarations as written.
+        if checker
+            .types
+            .values()
+            .any(|ty| projection::has_projection(ty))
+        {
+            return None;
+        }
+        // A caller with a closed signature cannot propagate the inference any
+        // farther. Still inspect its callers for a cycle back to an open function.
+        let mut pending = open.iter().copied().collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if seen.insert(name) {
+                for caller in callers.get(name).into_iter().flatten() {
+                    if open.contains(caller.name.as_str()) {
+                        return None;
+                    }
+                    pending.push(caller.name.as_str());
+                }
+            }
+        }
+        for name in open {
+            checker.functions.get(name)?;
+            if checker
+                .resolution
+                .function_modules
+                .get(name)
+                .is_some_and(|modules| modules.len() > 1)
+            {
+                return None;
+            }
+        }
+        Some(Self { bodies })
+    }
+}
+
+impl TextTypes {
+    /// Only probes return their tables, so only they need an undo log.
+    pub(super) fn before_inference(&mut self, name: &str, sig: &FnSig) {
+        if self.is_probe() {
+            self.original
+                .entry(name.to_owned())
+                .or_insert_with(|| sig.clone());
+        }
+    }
+
+    pub(super) fn note_open_binding(&mut self, symbol: Option<ir::SymbolId>) {
+        if let Some(expected) = &self.expected {
+            self.missed |= symbol.is_none_or(|s| !expected.contains(&s));
+        }
+    }
+
+    pub(super) fn skips(&self, symbol: ir::SymbolId) -> bool {
+        self.probe
+            .as_ref()
+            .is_some_and(|bodies| !bodies.contains(&symbol))
+    }
+
+    pub(super) fn is_probe(&self) -> bool {
+        self.probe.is_some()
+    }
+}
+
+impl Checker<'_> {
+    /// Reuse immutable indexes, restoring the signatures a body or call could
+    /// have changed. All per-pass inference and diagnostic state starts empty.
+    fn restart(mut self) -> Self {
+        self.functions.extend(self.text_types.original);
+        let around = drop_effects::Surroundings {
+            resolution: self.resolution,
+            file: self.entry_file,
+            item_modules: self.item_modules,
+            module_files: self.module_files,
+            sources: self.open_sources,
+        };
+        let tables = DeclarationTables {
+            types: self.types,
+            functions: self.functions,
+            module_functions: self.module_functions,
+            function_module_by_symbol: self.function_module_by_symbol,
+            generic_arity: self.generic_arity,
+            type_aliases: self.type_aliases,
+            separated_types: self.separated_types,
+            const_types: self.const_types,
+            total_fns: self.total_fns,
+            functions_without_effects: self.functions_without_effects,
+            function_names_by_symbol: self.function_names_by_symbol,
+            effect_index: self.effect_index,
+        };
+        Self::with_tables(self.program, around, tables)
+    }
+}
+
+/// Use the same default and silent rules as full inference. If the complete result
+/// has errors, the old choice depends on both error counts. Never compare a partial
+/// count with a complete one.
 pub(super) fn check<'a>(new_checker: impl Fn() -> Checker<'a>) -> TypecheckOutput {
     let mut checker = new_checker();
+    let Some(plan) = Probe::for_text(&checker) else {
+        return check_all(checker, new_checker);
+    };
+    checker.text_types.probe = Some(plan.bodies.clone());
+    checker.run();
+    let decides = checker.text_types.is_deciding && checker.diagnostics_at_stop.is_none();
+    let mut checker = checker.restart();
+    if !decides {
+        return check_all(checker, new_checker);
+    }
+    checker.text_types.probe = Some(plan.bodies.clone());
+    checker.text_types.is_silent = true;
+    checker.run();
+    if checker.diagnostics_at_stop.is_some() {
+        return check_all(checker.restart(), new_checker);
+    }
+    let known = checker.types_of_uses();
+    let mut checker = checker.restart();
+    checker.text_types.known = known;
+    checker.text_types.expected = Some(plan.bodies);
+    checker.run();
+    let missed = checker.text_types.missed;
+    let last = checker.finish();
+    if missed || last.is_stopped || last.diagnostics.iter().any(is_error) {
+        return check_all(new_checker(), new_checker);
+    }
+    last
+}
+
+/// Preserve the full comparison for recursive or ambiguous inputs.
+fn check_all<'a>(
+    mut checker: Checker<'a>,
+    new_checker: impl Fn() -> Checker<'a>,
+) -> TypecheckOutput {
     checker.run();
     let is_deciding = checker.text_types.is_deciding;
     let first = checker.finish();
@@ -114,13 +352,20 @@ impl Checker<'_> {
             let ty = locals.get(name);
             ty.is_some_and(|ty| !contains_unresolved_type(ty))
         };
-        self.text_types.is_deciding |= open_names.iter().any(is_closed);
+        if open_names.iter().any(is_closed) {
+            self.text_types.is_deciding = true;
+            self.text_types.note_open_binding(self.current_symbol);
+        }
     }
 
     /// The type of the new local `name` at `start`, with what its uses say about the holes
     /// in `ty`.
-    pub(super) fn type_from_uses(&self, start: usize, name: &str, ty: String) -> String {
-        if self.text_types.known.names.is_empty() || !contains_unresolved_type(&ty) {
+    pub(super) fn type_from_uses(&mut self, start: usize, name: &str, ty: String) -> String {
+        if !contains_unresolved_type(&ty) {
+            return ty;
+        }
+        self.text_types.note_open_binding(self.current_symbol);
+        if self.text_types.known.names.is_empty() {
             return ty;
         }
         let binding = (self.current_symbol, start, name.to_string());
@@ -179,13 +424,13 @@ impl Checker<'_> {
     }
 
     /// What the uses of all names say, after a check with silent texts.
-    fn types_of_uses(self) -> TypesOfUses {
-        let params = self.fn_param_inferred.into_iter();
+    fn types_of_uses(&mut self) -> TypesOfUses {
+        let params = std::mem::take(&mut self.fn_param_inferred).into_iter();
         TypesOfUses {
             params: params
                 .filter(|(_, ty)| !contains_unresolved_type(ty))
                 .collect(),
-            ..self.text_types.found
+            ..std::mem::take(&mut self.text_types.found)
         }
     }
 }

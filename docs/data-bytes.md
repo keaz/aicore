@@ -39,7 +39,7 @@ Indexing/slicing semantics:
 - `byte_at` returns `Err(InvalidInput)` for out-of-bounds indexes.
 - `byte_slice` uses half-open ranges `[start, end)` and returns `Err(InvalidInput)` for invalid ranges.
 - `from_byte_values` accepts `Vec[UInt8]`; byte-range validation is enforced by the element type.
-- `compare_bytes` is lexicographic (`-1`, `0`, `1`).
+- `compare_bytes` returns `-1`, `0` or `1` for less than, equal or greater than. The first differing byte decides, in unsigned order from 0 to 255. A shorter prefix comes first. Zero bytes count, and neither input needs to be valid UTF-8.
 - `concat` and `to_byte_values` copy the bytes in one step, and `find_byte` stops at the first byte that it finds. To work through many bytes, one of these is faster than a loop with `byte_at`.
 
 Boundary example:

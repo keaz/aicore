@@ -131,6 +131,7 @@ Coverage focus:
 - channels/generic channel lifecycle: `examples/io/generic_channel_types.aic`
 - mutex + task coordination: `examples/io/worker_pool.aic`
 - task race/select semantics: `examples/io/structured_concurrency.aic`
+- Selecting across 16 receivers checks each stream in order in `examples/io/select_many_receivers.aic`.
 - many threads that wait for one channel and one lock: `examples/io/many_senders_and_receivers.aic`
 
 Runtime budget and flaky policy:

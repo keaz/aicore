@@ -398,6 +398,32 @@ fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
 }
 
 #[test]
+fn bytes_order_and_string_search_use_no_scratch_blocks() {
+    let body = format!(
+        r#"import std.bytes;
+        fn main() -> Int {{
+            let text = "{}";
+            let needle = "{}ba";
+            let order = bytes.compare_bytes(bytes.from_string(text), bytes.from_string(needle));
+            if order == -1 && string.index_of(text, needle) == None()
+                && string.last_index_of(text, needle) == None() {{
+                0
+            }} else {{
+                1
+            }}
+        }}"#,
+        "a".repeat(2048),
+        "a".repeat(126)
+    );
+    let run = count_with(&body, &["--release", "--count-every-copy"], &[]);
+    assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+    assert_eq!(run.blocks(), 0);
+    assert_eq!(run.number("copy.bytes"), 0);
+    // Access to a literal need not retain its storage once for each byte.
+    assert!(run.number("static_data.retain") <= 16);
+}
+
+#[test]
 fn texts_and_growing_vectors_count_their_bytes() {
     // The two literals are static data. A text with one owner would grow in place, so `+`
     // asks for that.
@@ -437,6 +463,35 @@ fn texts_and_growing_vectors_count_their_bytes() {
          free.count=13 reallocate.bytes=131040 reallocate.count=12 release.last=1 \
          release.local=1",
     );
+}
+
+/// One pattern, one input copy and one array of offsets per scan. Each result
+/// owns its full text, a vector and the two group texts. Only the first group
+/// participates. The input is static so making it adds no traffic.
+#[test]
+fn regex_find_all_sets_up_once_even_for_dense_matches() {
+    let pattern = "([0-9]+)(a)?";
+    for (text, matches) in [
+        ("1 ".repeat(256), 256),
+        (format!("1{}1 ", " ".repeat(509)), 2),
+        (" ".repeat(512), 0),
+    ] {
+        let body = format!(
+            r#"import std.regex;
+            fn main() -> Int {{
+                let re = Regex {{ pattern: "{pattern}", flags: 0 }};
+                let Ok(items) = regex.find_all(re, "{text}") else {{ return 1 }};
+                items.len - {matches}
+            }}"#
+        );
+        let run = count_with(&body, &["--release"], &[]);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+        assert!(run.is_balanced());
+        let setup = (pattern.len() + text.len()) as u64;
+        assert_eq!(run.number("copy.bytes"), setup + 2 * matches);
+        // The first push makes the result vector. Further growth is a resize.
+        assert_eq!(run.blocks(), 3 + u64::from(matches > 0) + 4 * matches);
+    }
 }
 
 /// What `vector_growth` says about `body`, without the part that depends on the allocator.
@@ -682,6 +737,133 @@ fn a_refused_growth_is_a_failure_and_changes_nothing() {
     );
 }
 
+/// A reversal needs an extra ownership check at every change of direction.
+/// The first element of a plain view needs none until the buffer can shrink.
+#[test]
+fn alternating_deque_pops_do_not_reverse_the_remainder() {
+    for n in [1024_u64, 2048, 4096] {
+        let body = format!(
+            "import std.deque;
+            fn main() -> Int {{
+                let mut d: Deque[Int] = deque.new_deque();
+                for i in 0..{n} {{ d = deque.push_back(d, i); }};
+                for j in 0..{n} {{
+                    let (item, rest) = if j % 2 == 0 {{ deque.pop_front(d) }} else {{ deque.pop_back(d) }};
+                    let expected = if j % 2 == 0 {{ j / 2 }} else {{ {n} - 1 - j / 2 }};
+                    if item != Some(expected) {{ return 1; }};
+                    d = rest;
+                }};
+                deque.deque_len(d)
+            }}"
+        );
+        let counted = count_with(&body, &[], &[]);
+        assert_eq!(
+            counted.output.status.code(),
+            Some(0),
+            "{}",
+            counted.stderr()
+        );
+        assert!(counted.is_balanced());
+        assert!(
+            counted.number("check_unique.count") < 3 * n,
+            "{:#}",
+            counted.report
+        );
+        assert_eq!(counted.number("copy.bytes"), 0);
+    }
+}
+
+/// The 32nd push after the first removal can reuse all the slots before the view.
+/// Each subsequent turn of 31 items costs one move of 31 numbers and no allocation.
+#[test]
+fn a_steady_deque_reuses_the_front_of_its_buffer() {
+    let body = "import std.deque;
+    fn main() -> Int {
+        let mut d: Deque[Int] = deque.new_deque();
+        for n in 0..32 { d = deque.push_back(d, n); };
+        for i in 0..3101 {
+            let (item, rest) = deque.pop_front(d);
+            if item != Some(i) { return 1; };
+            d = deque.push_back(rest, i + 32);
+        };
+        deque.deque_len(d) - 32
+    }";
+    for options in [&[][..], &["--release"]] {
+        let counted = count_with(body, options, &[]);
+        assert_eq!(
+            counted.output.status.code(),
+            Some(0),
+            "{}",
+            counted.stderr()
+        );
+        assert!(counted.is_balanced());
+        // Room for 4, 8, 16, 32, then 62 after the first removal.
+        let growth = &counted.report["vector_growth"];
+        assert_eq!(growth["requests"]["count"], 5, "{growth:#}");
+        assert_eq!(growth["requests"]["capacity"], 4 + 8 + 16 + 32 + 62);
+        assert_eq!(counted.number("copy.bytes"), 100 * 31 * 8);
+    }
+}
+
+/// One full turn past the largest packed offset. Keep more than a quarter of the
+/// buffer so that it does not shrink before the offset runs out.
+#[test]
+fn a_deque_can_take_past_the_last_view_offset() {
+    let body = "import std.deque;
+    fn main() -> Int {
+        let mut d: Deque[UInt8] = deque.new_deque();
+        for i in 0..6291460 { d = deque.push_back(d, i.wrapping_to_u8()); };
+        for i in 0..4194306 {
+            let (item, rest) = deque.pop_front(d);
+            if item != Some(i.wrapping_to_u8()) { return 1; };
+            d = rest;
+        };
+        let (last, left) = deque.pop_back(d);
+        if last != Some(3u8) { return 2; };
+        deque.deque_len(left) - 2097153
+    }";
+    let counted = count_with(body, &["--release"], &[]);
+    assert_eq!(
+        counted.output.status.code(),
+        Some(0),
+        "{}",
+        counted.stderr()
+    );
+    assert!(counted.is_balanced());
+}
+
+/// A longer drain could otherwise copy the remainder on each overflow of the view offset.
+#[test]
+fn a_large_deque_splits_once_for_alternating_ends() {
+    let body = r#"
+import std.deque;
+fn drain(n: Int, from_front: Bool) -> Int {
+    let mut d: Deque[UInt8] = deque.new_deque();
+    for i in 0..n {
+        d = if from_front { deque.push_front(d, i.wrapping_to_u8()) } else { deque.push_back(d, i.wrapping_to_u8()) };
+    };
+    for i in 0..n {
+        let oldest = i % 2 == 0;
+        let (item, rest) = if from_front != oldest { deque.pop_front(d) } else { deque.pop_back(d) };
+        let expected = if oldest { i / 2 } else { n - 1 - i / 2 };
+        if item != Some(expected.wrapping_to_u8()) { return 1; };
+        if i == 0 && (rest.front.len == 0 || rest.back.len == 0) { return 2; };
+        d = rest;
+    };
+    deque.deque_len(d)
+}
+fn main() -> Int { drain(8388608, false) + drain(8388609, true) }
+"#;
+    let counted = count_with(body, &["--release"], &[]);
+    assert_eq!(
+        counted.output.status.code(),
+        Some(0),
+        "{}",
+        counted.stderr()
+    );
+    assert!(counted.is_balanced());
+}
+
 #[test]
 fn a_growth_belongs_to_its_place() {
     let counted = count_with(
@@ -851,6 +1033,79 @@ fn a_loop_over_a_map_or_a_set_makes_one_list() {
         let [small, large] = [10, 1000].map(|size| blocks(size, loops) - blocks(size, ""));
         assert_eq!(small, large, "{loops}");
         assert!(small <= 3, "{loops}: {small}");
+    }
+}
+
+/// Run one binary for every size. The benchmark checks each item, its order,
+/// the checksum and the number of entries left after the loop.
+#[test]
+fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
+    let folder = tempdir().expect("a folder");
+    let binary = folder
+        .path()
+        .join(format!("drains{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(support::aic())
+        .args([
+            "build",
+            "benchmarks/memory/candidates/drains.aic",
+            "--release",
+            "--count-memory",
+            "-o",
+        ])
+        .arg(&binary)
+        .output()
+        .expect("build drains");
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = |kind: &str, method: &str, n: u64| {
+        let case = format!("{kind}_{method}");
+        let path = folder.path().join(format!("{case}-{n}.json"));
+        let output = Command::new(&binary)
+            .args([&case, &n.to_string()])
+            .env("AIC_COUNT_MEMORY_OUTPUT", &path)
+            .output()
+            .expect("run drains");
+        assert!(output.status.success(), "{case} {n}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            (n * (n + 1) / 2).to_string(),
+            "{case} {n}"
+        );
+        let report = read_report(&path);
+        assert_eq!(report["complete"], true);
+        let count = |op: &str| report["counts"][op]["count"].as_u64().expect("count");
+        assert_eq!(
+            count("allocate") - count("bookkeeping") + count("reallocate"),
+            count("free"),
+            "{case} {n}"
+        );
+        report["counts"]["allocate"]["bytes"]
+            .as_u64()
+            .expect("bytes")
+    };
+    for kind in ["map", "set"] {
+        let mut previous = None;
+        for n in [0, 1, 500, 1000, 2000, 4000] {
+            let [direct, ordinary, drain] =
+                ["next", "iter", "drain"].map(|method| run(kind, method, n));
+            if n >= 500 {
+                assert!(
+                    drain < direct && ordinary < direct,
+                    "{kind} {n}: {direct}, {ordinary}, {drain}"
+                );
+                if let Some((prev_iter, prev_drain)) = previous {
+                    // Doubling the number of items must cost less than another full snapshot per step.
+                    assert!(
+                        ordinary <= 3 * prev_iter && drain <= 3 * prev_drain,
+                        "{kind} {n}: {ordinary}, {drain}"
+                    );
+                }
+                previous = Some((ordinary, drain));
+            }
+        }
     }
 }
 
@@ -1040,6 +1295,27 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
     assert!(names.all(|name| !name.starts_with('/')), "{files:?}");
 }
 
+#[test]
+fn a_character_loop_reads_the_text_without_a_list() {
+    for (body, expected) in [
+        ("for _ in char.chars(text) { n += 1; }; n - 1024", 0),
+        ("for _ in char.chars(text) { n += 1; break; }; n - 1", 0),
+        (
+            "let list = char.chars(text); for _ in list { n += 1; }; n - 1024",
+            1,
+        ),
+    ] {
+        let source = format!(
+            r#"fn main() -> Int {{ let text = "{}"; let mut n = 0; {body} }}"#,
+            "aé界🚀".repeat(256)
+        );
+        let run = count_with(&source, &["--release"], &[]);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+        assert_eq!(run.blocks(), expected, "{body}");
+        assert!(run.is_balanced());
+    }
+}
+
 /// A text of changed letters or of characters has a block of its own size, and is one
 /// copy.
 #[test]
@@ -1224,6 +1500,67 @@ fn counting_needs_a_program_with_its_runtime() {
     }
 }
 
+/// A lookup copies only the result. Updating a different field writes the
+/// large string once, into the new object. Neither operation copies the input.
+#[test]
+fn json_plain_keys_and_values_are_borrowed_until_the_result_is_ready() {
+    let body = r#"import std.json;
+fn main() -> Int {
+    let original = JsonValue { raw: "{\"a\":\"FILL\",\"b\":2,\"c\":3,\"x\":4}", kind: ObjectValue };
+    let Ok(Some(previous)) = json.object_get(original, "x") else { return 1 };
+    let Ok(changed) = json.object_set(original, "x", json.encode_int(42)) else { return 2 };
+    if previous.raw != "4" || changed.raw != "{\"a\":\"FILL\",\"b\":2,\"c\":3,\"x\":42}" { return 3 };
+    0
+}
+"#;
+    let run = count_with(
+        &body.replace("FILL", &"t".repeat(4096)),
+        &["--release"],
+        &[],
+    );
+    assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+    assert!(run.is_balanced());
+    // Two arrays of entries, the old number, the new number and the result.
+    assert!(run.blocks() <= 5, "{:#}", run.report);
+    assert!(run.number("copy.bytes") <= 4096 + 64, "{:#}", run.report);
+}
+
+/// Construct, overwrite, encode, count the keys and read every value by key.
+/// A whole-object call inside either loop would exceed the per-field limits.
+#[test]
+fn json_dynamic_batches_keep_memory_traffic_linear() {
+    let body = r#"import std.json;
+fn main() -> Int {
+    let mut fields: Map[String, JsonValue] = map.new_map();
+    for i in 0..FIELDS {
+        fields = map.insert(fields, f"field{i}", json.encode_int(i));
+    };
+    for i in 0..FIELDS {
+        fields = map.insert(fields, f"field{i}", json.encode_int(FIELDS + i));
+    };
+    let Ok(doc) = json.encode(fields) else { return 1 };
+    let Ok(names) = json.object_keys(doc) else { return 2 };
+    if names.len != FIELDS { return 3 };
+    let marker: Option[Map[String, JsonValue]] = None;
+    let Ok(index) = json.decode_with(doc, marker) else { return 4 };
+    for i in 0..FIELDS {
+        let Some(value) = map.get(index, f"field{i}") else { return 5 };
+        let Ok(number) = json.decode_int(value) else { return 6 };
+        if number != FIELDS + i { return 7 };
+    };
+    0
+}
+"#;
+    for fields in [100, 200, 400, 800] {
+        let program = body.replace("FIELDS", &fields.to_string());
+        let run = count_with(&program, &["--release"], &[]);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.stderr());
+        assert!(run.is_balanced());
+        assert!(run.blocks() <= 10 * fields, "{:#}", run.report);
+        assert!(run.number("copy.bytes") <= 96 * fields, "{:#}", run.report);
+    }
+}
+
 /// An error of `std.json` has a path (#570). A text without an error must not pay for it:
 /// 64 allocations and 28 larger blocks for each round are the numbers from before.
 #[test]
@@ -1368,4 +1705,75 @@ fn the_text_of_a_type_of_the_program_keeps_its_block() {
         "allocate.bytes=21 allocate.count=2 check_unique.count=1 check_unique.unique=1 \
          copy.bytes=6 copy.count=3 free.count=2 release.last=2 release.local=2",
     );
+}
+
+#[test]
+fn a_consuming_loop_asks_about_its_source_once() {
+    let body = r#"
+fn move_all(all: Vec[String]) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec_with_capacity(all.len());
+    for item in all { out = vec.push(out, item); };
+    out
+}
+fn main() -> Int {
+    let mut all: Vec[String] = vec.new_vec_with_capacity(32);
+    for i in 0..32 { all = vec.push(all, f"word {i}"); };
+    let copy = move_all(all);
+    if copy[31] == "word 31" { 0 } else { 1 }
+}
+"#;
+    for options in [&[][..], &["--release"]] {
+        let result = count_with(body, options, &[]);
+        assert!(result.output.status.success(), "{}", result.stderr());
+        assert!(result.is_balanced());
+        // Two times 32 pushes. The source needs one check for the entire loop.
+        assert_eq!(result.number("check_unique.count"), 65);
+        assert_eq!(result.number("retain.local"), 0);
+        assert_eq!(result.number("detach.count"), 0);
+
+        // Keep another owner alive through the same call and read it after.
+        let shared = body.replace("if copy[31]", "if all[0] == \"word 0\" && copy[31]");
+        let result = count_with(&shared, options, &[]);
+        assert!(result.output.status.success(), "{}", result.stderr());
+        assert!(result.is_balanced());
+        assert_eq!(result.number("check_unique.count"), 65);
+        assert_eq!(result.number("check_unique.unique"), 64);
+        assert_eq!(result.number("retain.local"), 33);
+        assert_eq!(result.number("detach.count"), 0);
+    }
+    let reference = count_with(body, &["--count-every-copy"], &[]);
+    assert!(reference.output.status.success(), "{}", reference.stderr());
+    assert!(reference.is_balanced());
+    assert!(reference.number("check_unique.count") > 65);
+}
+
+#[test]
+fn known_size_pairs_request_one_buffer_and_ignore_the_longer_tail() {
+    for (expr, len, cap) in [
+        ("vec.zip(small, large)", 5, 8),
+        ("vec.zip(large, small)", 5, 8),
+        ("vec.enumerate(large)", 9, 16),
+        ("vec.enumerate(empty)", 0, 0),
+        ("vec.zip(empty, large)", 0, 0),
+        ("vec.zip(large, empty)", 0, 0),
+    ] {
+        let source = format!(
+            "fn main() -> Int {{
+            let small = [1, 2, 3, 4, 5];
+            let large = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+            let empty: Vec[Int] = [];
+            let pairs = {expr};
+            pairs.len - {len}
+        }}"
+        );
+        let expected = if cap == 0 {
+            String::new()
+        } else {
+            format!(
+                "first_buffer.count=1 requests.bytes={} requests.capacity={cap} requests.count=1",
+                cap * 16
+            )
+        };
+        assert_eq!(growth_of(&source), expected, "{expr}");
+    }
 }

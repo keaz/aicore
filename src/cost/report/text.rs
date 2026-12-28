@@ -87,6 +87,13 @@ fn render_details(details: &Details, text: &mut String) {
     for list in &details.lists {
         render_list(list, text);
     }
+    for drain in &details.drains {
+        let _ = writeln!(
+            text,
+            "  {}:{} repeated {} on '{}' can use one snapshot\n  {}",
+            drain.span.line, drain.span.column, drain.next, drain.collection, drain.suggestion
+        );
+    }
     for (operation, way) in &details.witnesses {
         let _ = writeln!(text, "  {operation}: {}", way_text(way));
     }

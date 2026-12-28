@@ -81,9 +81,26 @@ fn round_robin_score() -> Int {
     }
 }
 
-fn main() -> Int effects { io } capabilities { io  } {
+fn both_ends() -> Bool {
+    let mut d: Deque[Int] = new_deque();
+    d = push_front(d, 10);
+    d = push_front(d, 20);
+    d = push_front(d, 30);
+    let (oldest, d1) = pop_back(d);
+    let (newest, d2) = pop_front(d1);
+    let (middle, d3) = pop_back(d2);
+    // The earlier value still has all three items.
+    let (again, _) = pop_front(d);
+    oldest == Some(10)
+        && newest == Some(30)
+        && middle == Some(20)
+        && deque_len(d3) == 0
+        && again == Some(30)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
     let score = bfs_queue_score() + sliding_window_score() + round_robin_score();
-    if score == 3 {
+    if score == 3 && both_ends() {
         print_int(42);
     } else {
         print_int(0);

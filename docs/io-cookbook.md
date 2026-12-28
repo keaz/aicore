@@ -47,7 +47,11 @@ References:
 
 ## 2b. Buffered Copy With `stream_copy`
 
-Use `std.io.stream_copy` when you want to move bytes between a reader and writer without hand-rolling the loop. It copies until the end of the input and returns the number of bytes. The bytes stay as they are, with their line ends. For a TCP reader the input ends when the other side closes the connection, or sends nothing for `timeout_ms`.
+`std.io.stream_copy` copies the bytes, including their line ends, flushes the writer at EOF and returns the count. A TCP read ends when the peer closes the connection or sends nothing for `timeout_ms`. An error can leave part of the data in the destination. After a failed flush the C library may also keep some bytes buffered in stdout or stderr. Retrying the whole copy can duplicate those bytes.
+
+Copies between files and standard streams use up to 64 KiB of private storage per call. A newline on stdin ends a chunk immediately. Output to a terminal can appear while the input is still open. Redirected stdout can stay buffered until the final flush. Cancellation is cooperative between chunks and cannot interrupt a blocked read. Use `io.read_line` to keep a line across later reads. Each successful read returns its own string without the line ending.
+
+On Linux and macOS the copy preserves NUL, CR and LF bytes. Files open in binary mode on Windows too. Windows stdin can translate CRLF in text mode. The runtime puts stdout and stderr in binary mode.
 
 ```aic
 import std.io;

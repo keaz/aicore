@@ -1,5 +1,5 @@
-//! A loop over the parts of a text, `for part in string.split(text, delimiter)` (#704).
-//! It makes one part in each turn and has no list of them, but a program sees the same.
+//! Direct loops over the parts of a text (#704) and its characters (#729).
+//! Each loop produces one item per turn. The result agrees with the materialized list.
 //!
 //! Each program runs without optimization under `--check-leaks`, which reports a text
 //! that is never released and stops at one that is released twice, then with `--release`,
@@ -38,9 +38,13 @@ fn aic(args: &[&str], parts: &str, file: &Path) -> Output {
 }
 
 fn assert_lines(source: &str, expected: &[&str]) {
+    assert_source_lines(&format!("{PRELUDE}{source}"), expected);
+}
+
+fn assert_source_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
-    std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
+    std::fs::write(&file, source).expect("write source");
     for (option, parts) in [("--check-leaks", "1"), ("--release", "1"), ("-O0", "16")] {
         let output = aic(&["run", option], parts, &file);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -295,5 +299,87 @@ fn main() -> Int effects { io } capabilities { io } {
             "[a][a][]a-a-b-b-",
             "[][-][-]a-a-b-b-",
         ],
+    );
+}
+
+#[test]
+fn a_character_loop_matches_the_list_and_indexed_access() {
+    assert_source_lines(
+        r#"
+import std.bytes;
+import std.char;
+import std.io;
+import std.result;
+import std.string;
+import std.testing;
+import std.vec;
+
+fn read_all(text: String) -> Vec[Char] {
+    let mut result: Vec[Char] = [];
+    for letter in char.chars(text) {
+        result = result.push(letter);
+    };
+    result
+}
+
+fn check(text: String) -> () effects { panic } {
+    let list = char.chars(text);
+    let streamed = read_all(text);
+    assert(streamed == list);
+    assert(string.char_at(text, -1) == None());
+    assert(string.char_at(text, list.len) == None());
+    assert(string.char_at(text, list.len + 1) == None());
+    let mut escaped: Vec[String] = [];
+    for i in 0..list.len {
+        let Some(value) = string.char_at(text, i) else { return assert(false) };
+        escaped = escaped.push(value);
+    };
+    for i in 0..streamed.len {
+        assert_eq(escaped[i], char.from_chars([streamed[i]]));
+    };
+}
+
+fn first_nonzero(text: String) -> Option[Char] {
+    for letter in char.chars(string.repeat(text, 2)) {
+        if letter == '\0' { continue };
+        return Some(letter)
+    };
+    None()
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    check("");
+    check("a\0ée\u{301}界😀");
+    let cut = bytes.byte_substring("😀", 1, 4);
+    check(cut);
+    assert(read_all(cut) == ['\u{fffd}', '\u{fffd}', '\u{fffd}']);
+    assert(first_nonzero("\0🚀") == Some('🚀'));
+    assert(first_nonzero("\0") == None());
+    let saved = string.char_at(string.repeat("é🚀", 2), 3);
+    assert(saved == Some("🚀"));
+    let mut seed = 8441;
+    for len in 0..128 {
+        let mut raw: Vec[UInt8] = [];
+        for _ in 0..len {
+            seed = seed * 48271 % 2147483647;
+            raw = raw.push(seed.wrapping_to_u8());
+        };
+        let data = bytes.from_byte_values(raw).unwrap_or(bytes.empty());
+        check(data.data);
+    };
+    let mut source = string.repeat("é🚀", 4);
+    let mut kept: Vec[Char] = [];
+    for letter in char.chars(source) {
+        source = "changed";
+        kept = kept.push(letter);
+        if kept.len == 3 { break };
+    };
+    assert_eq(source, "changed");
+    assert_eq(char.from_chars(kept), "é🚀é");
+    println_str("same");
+    0
+}
+"#,
+        &["same"],
     );
 }

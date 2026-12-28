@@ -655,12 +655,24 @@ impl<'a> Generator<'a> {
         let [source] = args.as_slice() else {
             return None;
         };
-        if matches!(mode, LoopMode::HandOver | LoopMode::Parts) {
-            // Without a text to go through, the general code gives the elements away.
+        if mode == LoopMode::Parts {
             return self.gen_text_loop_start(symbol, name, source, fctx);
         }
+        let drain = mode == LoopMode::HandOver;
+        if drain && self.program.ownership.counts_every_copy {
+            return None;
+        }
         let vec = self.gen_expr(source, fctx)?;
+        let element = if drain && is_vec_type(&vec.ty) {
+            let (ty, _) = self.vec_element_info(&vec.ty, "for", source.span)?;
+            Some(ty)
+        } else {
+            None
+        };
         if !is_vec_type(&vec.ty)
+            || element
+                .as_ref()
+                .is_some_and(|ty| self.release_order_is_visible(ty) != 0)
             || self.type_is_unique(&vec.ty)
             || !self.borrows_value(true, &vec.ty)
         {
@@ -696,6 +708,13 @@ impl<'a> Generator<'a> {
         };
         let slot = self.alloc_borrowed_slot(&value.ty, fctx);
         self.store_in_slot(&value, &slot, fctx);
+        // The owner stays at the original address for every exit, including
+        // unwinding. Only this hidden view advances. No code can obtain a new
+        // reference to the buffer through the view or through a moved item.
+        if let Some(ty) = element.filter(|ty| self.type_has_shared(ty)) {
+            let own = self.can_drain_vec(&value, &ty, source.span, fctx)?;
+            fctx.mem.vec_drains.insert(slot.clone(), own);
+        }
         let alias = Alias {
             owners,
             can_take: false,
@@ -731,7 +750,7 @@ impl<'a> Generator<'a> {
     }
 
     /// `aic_for_next_iter(iterator)` for a view of `gen_vec_loop_start`: the
-    /// next element, still in the `Vec`. `None` for other iterators.
+    /// next element, borrowed or handed over. `None` for other iterators.
     pub(super) fn gen_vec_loop_step(
         &mut self,
         callee: &ir::Expr,
@@ -786,7 +805,19 @@ impl<'a> Generator<'a> {
             format!("{item_label}:"),
             format!("  {address} = load i64, i64* {ptr_field}"),
             format!("  {first} = inttoptr i64 {address} to {elem_llvm}*"),
-            format!("  {item} = load {elem_llvm}, {elem_llvm}* {first}"),
+        ]);
+        let drain = fctx.mem.vec_drains.get(view_ptr).cloned();
+        let item = if let Some(own) = &drain {
+            // The slot is emptied before control reaches the loop body. On
+            // a shared buffer take_if retains one reference and never writes.
+            let taken = self.take_if(&first, &elem_ty, own, fctx);
+            coerce_repr(&taken, &elem_ty)
+        } else {
+            fctx.lines
+                .push(format!("  {item} = load {elem_llvm}, {elem_llvm}* {first}"));
+            item
+        };
+        fctx.lines.extend([
             format!("  store {elem_llvm} {item}, {elem_llvm}* {slot}"),
             format!("  {next} = getelementptr {elem_llvm}, {elem_llvm}* {first}, i64 1"),
             format!("  {next_address} = ptrtoint {elem_llvm}* {next} to i64"),
@@ -802,6 +833,11 @@ impl<'a> Generator<'a> {
             ty: elem_ty,
             repr: Some(element),
         };
+        if drain.is_some() {
+            let option = self.wrap_uncounted_option(&option_ty, element, &has_value, span, fctx)?;
+            let step = self.vec_loop_step(option, None, fctx);
+            return Some(self.temp_value(step, fctx));
+        }
         let owners = fctx.mem.aliases.get(&view.ptr).map(|a| a.owners.clone());
         let option =
             self.element_option(&option_ty, element, &has_value, owners.clone(), span, fctx)?;

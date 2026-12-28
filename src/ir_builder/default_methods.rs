@@ -259,7 +259,7 @@ impl Builder {
         let ret_type = self.type_with_names(declared.ret_type, &names);
         let own_types = method.own_generics.iter();
         let own_types: Vec<_> = own_types
-            .map(|own| self.type_id(names.get(own).unwrap_or(own).clone()))
+            .map(|own| self.type_id(names.get(own).unwrap_or(own).as_str()))
             .collect();
 
         let mut value = |kind| ir::Expr {
@@ -450,6 +450,23 @@ mod tests {
     fn named(names: &[(&str, DefaultMethod)]) -> Vec<(String, DefaultMethod)> {
         let owned = names.iter().map(|(name, role)| (name.to_string(), *role));
         owned.collect()
+    }
+
+    #[test]
+    fn a_trait_alone_still_gets_its_generated_function() {
+        let source = "trait Shape[T] { fn area(self: T) -> Int { 42 } }";
+        let (program, diagnostics) = parse(source, "test.aic");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let program = program.expect("program");
+        let modules = vec![Some(vec!["shapes".to_string()])];
+        let loaded = build_loaded(&program, &modules, &Default::default());
+        assert_eq!(
+            functions(&loaded),
+            named(&[
+                ("area", DefaultMethod::Declared),
+                ("Shape::area", DefaultMethod::Body),
+            ])
+        );
     }
 
     #[test]

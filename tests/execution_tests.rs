@@ -4403,9 +4403,12 @@ fn copy_connection() -> Result[Int, NetError] effects { concurrency, io, net } c
     let listener = net.tcp_listen("127.0.0.1:0")?;
     let client = net.tcp_connect(net.tcp_local_addr(listener)?, 1000)?;
     let server = net.tcp_accept(listener, 1000)?;
-    show(io.write_stream(io.tcp_writer(client), "first\nsecond\n"));
+    // A TCP writer still takes an owned chunk.
+    let _ = io.install_mock_reader(MockReader { lines: "first\nsecond\n" });
+    show(io.stream_copy(io.stdin_reader(), io.tcp_writer(client)));
     net.tcp_close(client)?;
-    show(io.stream_copy(io.tcp_reader(server, 4, 1000), io.stdout_writer()));
+    // A one-byte receive splits each line across many reads.
+    show(io.stream_copy(io.tcp_reader(server, 1, 1000), io.stdout_writer()));
     Ok(0)
 }
 
@@ -8070,6 +8073,60 @@ fn main() -> Int effects { io } capabilities { io  } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
+}
+
+#[test]
+fn exec_deque_ends_keep_order_and_snapshots() {
+    let src = r#"
+import std.deque;
+import std.testing;
+import std.vec;
+
+fn drain(n: Int, from_front: Bool) -> () effects { panic } {
+    let mut d: Deque[Int] = deque.new_deque();
+    for i in 0..n {
+        d = if from_front { deque.push_front(d, i) } else { deque.push_back(d, i) };
+    };
+    let snapshot = d;
+    for i in 0..n {
+        let oldest = i % 2 == 0;
+        let (item, rest) = if from_front != oldest { deque.pop_front(d) } else { deque.pop_back(d) };
+        let expected = if oldest { i / 2 } else { n - 1 - i / 2 };
+        assert(item == Some(expected));
+        assert_eq(deque.deque_len(rest), n - i - 1);
+        d = rest;
+    };
+    let (a, left) = deque.pop_front(d);
+    let (b, right) = deque.pop_back(left);
+    assert(a == None() && b == None() && deque.deque_len(right) == 0);
+    let mut saved = snapshot;
+    for j in 0..n {
+        let (item, rest) = if from_front { deque.pop_back(saved) } else { deque.pop_front(saved) };
+        assert(item == Some(j));
+        saved = rest;
+    };
+}
+
+fn main() -> Int effects { panic } {
+    for n in 0..65 { drain(n, false); drain(n, true); };
+    // Three skipped slots can make room for another three. An alias keeps them live.
+    let values = [1, 2, 3, 4, 5, 6];
+    let (_, a) = vec.take_at(values, 0);
+    let (_, b) = vec.take_at(a, 0);
+    let (_, c) = vec.take_at(b, 0);
+    let fresh = vec.append(c, [7, 8, 9]);
+    assert(fresh == [4, 5, 6, 7, 8, 9]);
+    assert(values == [1, 2, 3, 4, 5, 6]);
+    // These slots overlap. The move must leave both of the middle items in order.
+    let (_, x) = vec.take_at([0, 1, 2, 3, 4, 5], 0);
+    let (_, y) = vec.take_at(x, 0);
+    let z = vec.append(y, [6, 7]);
+    assert(z == [2, 3, 4, 5, 6, 7]);
+    0
+}
+"#;
+    let (code, _, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
 }
 
 #[test]
@@ -17704,6 +17761,86 @@ fn main() -> Int effects { io, panic } capabilities { io } {
             check_two(left, right);
         };
     };
+    println_str("same");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(stdout, "same\n");
+}
+
+#[test]
+fn bytes_order_and_string_search_preserve_binary_values_and_offsets() {
+    let src = r#"
+import std.bytes;
+import std.io;
+import std.result;
+import std.string;
+import std.testing;
+import std.vec;
+
+fn reference(a: Bytes, b: Bytes) -> Int {
+    let n = bytes.byte_len(a);
+    let m = bytes.byte_len(b);
+    let mut i = 0;
+    while i < n && i < m {
+        let x = bytes.byte_at(a, i).unwrap_or(0);
+        let y = bytes.byte_at(b, i).unwrap_or(0);
+        if x != y {
+            return if x < y { -1 } else { 1 };
+        };
+        i = i + 1;
+    };
+    if n == m { 0 } else if n < m { -1 } else { 1 }
+}
+
+fn check_order(a: Bytes, b: Bytes) -> () effects { panic } {
+    let expected = reference(a, b);
+    assert_eq(bytes.compare_bytes(a, b), expected);
+    assert_eq(bytes.compare_bytes(b, a), -expected);
+    assert_eq(bytes.compare_bytes(a, a), 0);
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let binary = bytes.from_byte_values([0u8, 255u8]).unwrap_or(bytes.empty());
+    check_order(bytes.empty(), binary);
+    check_order(bytes.from_string("\0"), binary);
+    assert_eq(bytes.compare_bytes(binary, bytes.from_string("\0a")), 1);
+    let mut state = 1843;
+    for round in 0..256 {
+        let mut values: Vec[UInt8] = [];
+        for i in 0..round {
+            state = state * 48271 % 2147483647;
+            values = values.push(state.wrapping_to_u8());
+        };
+        let left = bytes.from_byte_values(values).unwrap_or(bytes.empty());
+        let right = bytes.from_byte_values(values.push(0u8)).unwrap_or(bytes.empty());
+        check_order(left, right);
+        let other = bytes.from_byte_values(values.push(255u8)).unwrap_or(bytes.empty());
+        check_order(right, other);
+        let high = state.wrapping_to_u8();
+        let low = (state / 256).wrapping_to_u8();
+        let a = bytes.from_byte_values(values.push(high).push(1u8)).unwrap_or(bytes.empty());
+        let b = bytes.from_byte_values(values.push(low).push(2u8)).unwrap_or(bytes.empty());
+        check_order(a, b);
+        check_order(binary, left);
+    };
+
+    let run = string.repeat("a", 1024);
+    let text = "é\0" + run + "ba" + run + "ba" + run + "😀";
+    let needle = string.repeat("a", 64) + "ba";
+    assert(string.index_of(text, needle) == Some(963));
+    assert(string.last_index_of(text, needle) == Some(1989));
+    assert(string.index_of(text, "\0") == Some(2));
+    assert(string.last_index_of(text, "😀") == Some(3079));
+    assert(string.index_of(text, "") == Some(0));
+    assert(string.last_index_of(text, "") == Some(3083));
+    assert(!string.contains(run, needle));
+    let repeated = string.repeat("ab", 1024);
+    let overlap = string.repeat("ab", 32);
+    assert(string.index_of(repeated, overlap) == Some(0));
+    assert(string.last_index_of(repeated, overlap) == Some(1984));
     println_str("same");
     0
 }

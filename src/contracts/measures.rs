@@ -410,6 +410,10 @@ pub(crate) struct Checks {
 }
 
 impl Checks {
+    pub(super) fn is_empty(&self) -> bool {
+        self.has_clauses.is_empty()
+    }
+
     pub(super) fn of_program(program: &ir::Program) -> Self {
         let mut checks = Self::default();
         let clauses = functions_with_clauses(program);

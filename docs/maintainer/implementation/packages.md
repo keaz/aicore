@@ -6,12 +6,18 @@ Manifests, lock files, git, workspaces and native libraries. The [index](../ai-a
 
 ## E6 Summary (Std + Package Ecosystem)
 
+## Loading several entries
+
+`package_loader::LoadRequest` belongs to one command and one snapshot of open buffers. Each project root and offline setting resolves its own dependency roots, exclusions and lock diagnostics once. `request::index` reads module headers in path order. It builds the project index only if conventional lookup fails. The normal parser confirms each candidate, so a malformed declaration cannot hide a valid one. Only a requested name can cause a duplicate diagnostic. Trust checks for `std` also consult the index.
+
+A folder check keeps the full syntax of the files it reaches, keyed by canonical path. A single-file check moves the items into the merged program. `check_package_entries` lets the last entry release the shared trees before merging, including a folder with just one entry. An entry that still shares a tree copies it before deciding `impl` heads or filtering `std.iterator`. Module order, IDs, visibility, diagnostics and analysis all belong to the individual program. `package_check::check_package` still visits every file of the package that the earlier programs missed. Start a new request after changing any input. The scaling test in `src/package_loader/request/tests.rs` varies unrelated files, import depth and entry count separately.
+
 ## Manifest + lockfile workflow (E6-T2)
 
 `src/package_workflow.rs`:
 
 - `src/package_workflow/manifest.rs` parses `aic.toml` and `aic.workspace.toml`. `lines` is the only reader of their text; it knows strings and comments, and gives the position of each part. Add a new key to `SECTIONS` there: a key that is not in it gets the warning `E2129`.
-- An error that the user has to fix in one of these files or in the lockfile is a `DiagnosticError` in the `anyhow::Error`. `load_entry_with_sources` makes a load result of it, so `--json` and the language server have it. `main` prints it for the other commands and ends with exit code 1. Every other error is an `internal error` with exit code 3.
+- An error that the user has to fix in one of these files or in the lockfile is a `DiagnosticError` in the `anyhow::Error`. `LoadRequest::load_entry` makes a load result of it, so `--json` and the language server have it. `main` prints it for the other commands and ends with exit code 1. Every other error is an `internal error` with exit code 3.
 - Generates deterministic `aic.lock` via `aic lock`.
 - `src/package_workflow/walk.rs` goes from the project to all of its packages. It finds two versions of one package (`E2132`), for folders too, and keeps the way to each package. `Purpose::Lock` may ask repositories for tags; `Purpose::Use` takes the commits from `aic.lock`.
 - `src/package_git.rs` has the cache of the packages from git (`<AIC_HOME>/packages/git/<commit>`). It writes into a scratch folder and renames it at the end, so an entry is always complete. `checksum` in the entry finds a damaged one, which is fetched again.

@@ -133,7 +133,7 @@ impl<'a> Generator<'a> {
                 let of_trait = call.symbol.is_none_or(|symbol| {
                     contracts.contains_key(&symbol) || contracts.values().any(|it| *it == symbol)
                 });
-                let name = self.fn_names_by_symbol.get(&callee);
+                let name = self.functions_by_symbol.get(&callee).map(|func| &func.name);
                 call.symbol == Some(callee)
                     || of_trait && name.is_some_and(|name| last_name(name) == call.name)
             }

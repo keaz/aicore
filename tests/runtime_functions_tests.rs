@@ -63,6 +63,15 @@ fn faster_functions_give_the_old_results() {
     );
 }
 
+#[test]
+fn string_search_limits_the_work_on_repeated_prefixes() {
+    assert_prints(
+        "search_work",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        &[(&[], "bounded\n")],
+    );
+}
+
 /// Threads that make, give away and end blocks (#618). A build with a sanitizer uses the
 /// allocator of the system otherwise, so the option asks for the one of the runtime.
 #[test]
@@ -77,4 +86,52 @@ fn small_blocks_have_one_owner_and_go_back() {
         &["-fsanitize=thread", "-DAIC_RT_HAS_SMALL_BLOCKS=1"],
         runs,
     );
+}
+
+/// Both POSIX search variants and the fallback for a host without POSIX regex.
+#[test]
+#[cfg(unix)]
+fn regex_scans_release_every_match_and_the_engine() {
+    for (option, expected) in [
+        ("-DTEST_WITHOUT_STARTEND", "one scan\n"),
+        ("-DAIC_RT_REGEX_NO_POSIX", "unsupported\n"),
+    ] {
+        assert_prints(
+            "regex_scan",
+            &[
+                "-fno-sanitize-recover=all",
+                "-fsanitize=address,undefined",
+                option,
+            ],
+            &[(&[], expected)],
+        );
+    }
+    assert_prints("regex_scan", &[], &[(&[], "one scan\n")]);
+}
+
+/// #731. Exercise both the POSIX cancellation path and normal teardown.
+#[cfg(unix)]
+#[test]
+fn selections_unregister_after_send_close_timeout_and_cancellation() {
+    let runs: &[(&[&str], &str)] = &[(&[], "all registrations removed\n")];
+    assert_prints(
+        "select_channels",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        runs,
+    );
+    assert_prints("select_channels", &["-fsanitize=thread"], runs);
+    assert_prints("select_channels", &["-DAIC_RT_CHECK_LEAKS=1"], runs);
+}
+
+/// Both native pollers and their poll fallback must tolerate descriptor reuse.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn async_network_readiness_stays_with_its_socket() {
+    let runs: &[(&[&str], &str)] = &[(&[], "ordered reads and no stale events\n")];
+    assert_prints(
+        "async_reactor",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        runs,
+    );
+    assert_prints("async_reactor", &["-fsanitize=thread"], runs);
 }

@@ -129,6 +129,50 @@ impl Generator<'_> {
         found
     }
 
+    /// Check a consumed vector once, before the view advances. Only an exclusive
+    /// buffer with no elements behind the view and no runtime marks can have
+    /// its slots cleared directly. An empty vector need not have a header.
+    pub(super) fn can_drain_vec(
+        &mut self,
+        value: &Value,
+        elem_ty: &LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<String> {
+        let (ptr, len, cap) = self.vec_parts(value, span, fctx)?;
+        let llvm_ty = llvm_slot_type(elem_ty);
+        let (name, is_new) = self.access_fn_name("drain", &llvm_ty, "");
+        if is_new {
+            self.define_own();
+            let mut lines = vec![
+                format!("define internal i1 @{name}(i64 %address, i64 %len, i64 %cap) {{"),
+                "entry:".to_string(),
+                "  %present = icmp sgt i64 %len, 0".to_string(),
+                "  br i1 %present, label %check, label %copy".to_string(),
+                "check:".to_string(),
+                "  %ptr = inttoptr i64 %address to i8*".to_string(),
+            ];
+            push_owner_check(&llvm_ty, &mut lines);
+            lines.extend([
+                "  br i1 %is_own, label %tail, label %copy".to_string(),
+                "tail:".to_string(),
+            ]);
+            push_end_check(&mut lines);
+            lines.extend([
+                "  ret i1 %is_end".to_string(),
+                "copy:".to_string(),
+                "  ret i1 false".to_string(),
+                "}".to_string(),
+            ]);
+            self.deferred_fn_defs.push(lines);
+        }
+        let own = self.new_temp();
+        fctx.lines.push(format!(
+            "  {own} = call i1 @{name}(i64 {ptr}, i64 {len}, i64 {cap})"
+        ));
+        Some(own)
+    }
+
     /// The address of the element at `index` for a write, or null when there is none.
     /// The `Vec` in the slots gets a buffer of its own first when it shares one.
     pub(super) fn own_vec_element(

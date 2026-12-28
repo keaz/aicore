@@ -32,6 +32,7 @@ dependencies = [
  "anyhow",
  "clap",
  "jsonschema",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

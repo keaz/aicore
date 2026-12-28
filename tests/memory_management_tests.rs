@@ -148,6 +148,61 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     );
 }
 
+/// The text, pattern, result vector and saved groups all have different lifetimes.
+#[test]
+#[cfg(unix)]
+fn regex_captures_survive_the_scan_and_the_other_matches() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.regex;
+import std.string;
+import std.testing;
+import std.vec;
+
+fn last_pair(text: String) -> Vec[RegexMatch] effects { panic } {
+    let Ok(re) = regex.compile_with_flags("(é)?([a-z]+)", regex.flag_case_insensitive()) else { panic("pattern") };
+    let Ok(items) = regex.find_all(re, text) else { panic("search") };
+    assert_eq(items.len, 128);
+    for i in 0..64 {
+        let a = items[2 * i];
+        let b = items[2 * i + 1];
+        assert_eq(a.start, 7 * i);
+        assert_eq(a.end, 7 * i + 3);
+        assert_eq(a.full, "Éa");
+        assert(a.groups == ["É", "a"]);
+        assert_eq(b.start, 7 * i + 4);
+        assert_eq(b.end, 7 * i + 6);
+        assert_eq(b.full, "bc");
+        assert(b.groups == ["", "bc"]);
+    };
+    [items[126], items[127]]
+}
+
+fn saved_group() -> String effects { panic } {
+    let pair = last_pair(string.repeat("Éa bc ", 64));
+    let changed = vec.set(pair[0].groups, 0, "new");
+    assert_eq(changed[0], "new");
+    assert_eq(pair[0].groups[0], "É");
+    pair[1].groups[1]
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let saved = saved_group();
+    let re = Regex { pattern: "[a-z]", flags: 0 };
+    let Err(InvalidInput) = regex.find_all(re, "a\0b") else { return 1 };
+    let Err(InvalidInput) = regex.find_all(Regex { pattern: "x\0", flags: 0 }, "x") else { return 2 };
+    let Err(InvalidPattern) = regex.find_all(Regex { pattern: "(", flags: 0 }, "x") else { return 3 };
+    let Err(InvalidInput) = regex.find_all(Regex { pattern: ".", flags: 8 }, "x") else { return 4 };
+    let Err(UnsupportedFeature) = regex.find_all(Regex { pattern: ".", flags: 6 }, "x") else { return 5 };
+    println_str(saved);
+    0
+}
+"#,
+        &["bc"],
+    );
+}
+
 #[test]
 fn copies_share_storage_and_changes_stay_private() {
     assert_clean_output(

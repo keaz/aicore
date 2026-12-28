@@ -15,7 +15,7 @@ The candidates, the largest gain in usual programs first. "Now" is the compiler 
 | 3 | [`substring` reads only what it needs](#3-parts-of-a-text) | 8 characters of 19,000 | 127,740 M | 1,619 M | S | **yes, done** |
 | 4 | [A callback borrows what its result cannot hold](#4-callbacks-that-only-read) | `vec.count` with a closure | 86 M | 28 M | M | **yes**, an issue for Wave 6 |
 | 5 | [A closure moves at its last use](#5-closures-that-move) | `iter().filter().map()` | 1,049 M | 343 M | M | **yes**, the same issue |
-| 6 | [A loop that keeps its items takes them out in place](#6-a-loop-that-keeps-all-its-items) | a new vector of the same items | 363 M | 87 M | M | **yes**, an issue for Wave 6 |
+| 6 | [A loop that keeps its items takes them out in place](#6-a-loop-that-keeps-all-its-items) | a new vector of the same items | 267 M | 79 M | M | **yes**, see [#709] |
 | 7 | [A number is written into the f-string](#7-numbers-in-an-f-string) | `f"item {n}"` | 3,859 M | about 2,664 M | S | **yes, done** for [#658], see [the numbers](#7-numbers-in-an-f-string) |
 | 8 | [A list on the stack](#8-a-list-on-the-stack) | list of three numbers | 1,364 M | 326 M | L | **no** for now |
 | 9 | [Reuse of `Box` cells](#9-reuse-of-box-cells-mem-t12) | insert into a tree | 821 M | 156 M | M | **no**: the program can do it today |
@@ -137,13 +137,28 @@ Other issues own these: the size of an enum ([#568]), sort, JSON and the text of
 
 ### 6. A loop that keeps all its items
 
-**Today.** A loop that hands its items over calls `next` of the iterator, which takes the first element of a vector and makes a new view of the rest. A loop with an index makes a share for each item and is still faster: 87 M instead of 363 M.
+**Before.** A loop that hands its items over calls `next` of the iterator, which takes the first element of a vector and makes a new view of the rest. A loop with an index makes a share for each item and is still faster: 87 M instead of 363 M.
 
 **Proposal.** Step through the buffer as in candidate 1. When the loop is the only owner of the vector, move each item out and mark the slots as empty; otherwise share the item. One question at the start of the loop is enough, because nobody else can get the vector while the loop has it.
 
 **Safe when** a `break`, a `return` or a panic in the body ends the items that are left, once and in the same order. The runtime does that already when a vector gives its first element away.
 
 **Go** when `moved` needs no more instructions than `moved_index`, and the order of `drop` is the same in the tests of the loops. **Size** M. 53 loops in the packages and the examples are of this kind.
+
+**Measured for [#709], 2026-12-28.** In `loops.aic`, a loop that takes ordinary data now keeps the original owner until the loop ends. It checks the buffer once. If it can take items, it clears each slot as the item leaves. If another owner might need an item, the loop takes its own reference instead. An early exit gives up the owner with the unread items still in place. Items with visible cleanup and iterators supplied by the program keep their old order of calls.
+
+These are median instructions in millions over 21 alternating pairs on macOS arm64 with `--release` and the same six checked results, starting at `5a013552`. The table above uses this comparison for candidate 6. The older 363 M figure used an earlier compiler.
+
+| Case | Before | After |
+|---|---:|---:|
+| `moved` | 267.05 | 78.97 |
+| `moved_index` | 86.29 | 86.05 |
+| `shared` | 243.29 | 86.53 |
+| `shared_index` | 86.78 | 86.23 |
+| `both` | 1,556.02 | 333.27 |
+| `read` | 119.32 | 119.93 |
+
+The slowest `moved` used 80.83 M instructions, fewer than the fastest `moved_index` at 84.89 M. Separate counts for `moved` show 1,009,007 tests for one owner, down from 2,018,007. It still takes no extra references. `shared` keeps all 1,001,000 references it needs. No case changed its count of copies.
 
 ### 7. Numbers in an f-string
 
@@ -238,6 +253,8 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 **No** for a compiler that does it itself. It could only reserve up to 16 KB, because `n` can come from outside, and only in a loop without effects. The report finds 4 such loops outside of `benchmarks/`: 3 in the 594 files of `examples/`, 1 in `tests/`, and none in `std` and in three larger projects outside of this repository. `benchmarks/` has 32. Most lists grow in a `while`, in a loop that can end early, or by a condition. That is too little for a change that every program carries, and which moves the place where a program without memory ends. Ask again when loops over a list (`for x in xs`) and `while` with a counter have a known number too.
 
+**Nested lists.** When the sizes of a dense table are known, reserve the rows and each row separately. A few spare cells per row can push every allocation into the next size class. The [grid comparison](../../benchmarks/memory/grid) measures both sizes, copies and resident memory, with the original program as a control ([#714](https://github.com/keaz/aicore/issues/714)).
+
 ### 16. Short texts inside of the value
 
 Before maps with any key type (#483), a map kept texts of up to 23 bytes in its own entry. [#658] asked whether short texts need such a form again. [`texts.aic`](../../benchmarks/memory/candidates/texts.aic) does each step alone, with compiler `28b60612` in two rounds, so before [candidate 7](#7-numbers-in-an-f-string). The raw results have the names `text pool`, `text system` and, for the trial of candidate 7, `text stack`. The table has cycles for one text and one step, without the loop that makes the texts. "System" is a build with `--system-allocator`, so without the pool of small blocks (#618).
@@ -290,3 +307,4 @@ The prototypes for the candidates 4 and 5 were not measured here, because they a
 [#595]: https://github.com/keaz/aicore/issues/595
 [#596]: https://github.com/keaz/aicore/issues/596
 [#658]: https://github.com/keaz/aicore/issues/658
+[#709]: https://github.com/keaz/aicore/issues/709

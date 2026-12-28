@@ -11,21 +11,20 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
+    compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CodegenOptions,
+    CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::cost::Settings;
 use crate::diagnostics::{dedup_diagnostics, Diagnostic, DiagnosticError};
 use crate::driver::{
-    has_errors, run_frontend_with_options, run_frontend_without_tests, sort_diagnostics,
-    FrontendOptions, FrontendOutput,
+    has_errors, run_frontend_without_tests, sort_diagnostics, FrontendOptions, FrontendOutput,
 };
 use crate::machine_paths;
-use crate::package_check::check_package;
-use crate::package_loader::ON_DISK;
+use crate::package_check::check_package_entries;
+use crate::package_loader::{LoadRequest, SyntaxCache, ON_DISK};
 use crate::package_workflow::{
-    compute_package_checksum_for_path, native_link_config, resolve_dependency_context,
-    NativeLinkConfig, PackageOptions,
+    find_workspace_root, lockfile_path, native_link_config, package_revision,
+    resolve_with_checksums, workspace_manifest_path, NativeLinkConfig, PackageOptions,
 };
 use crate::parser;
 use crate::project_root::find_project_root;
@@ -35,8 +34,20 @@ use crate::work_dir::WorkDir;
 
 pub const DAEMON_PROTOCOL_VERSION: &str = "1.0";
 
+const MAX_FRONTENDS: usize = 4;
+const MAX_ARTIFACTS: usize = 32;
+
+/// Complete diagnostics for just the last validated check, including the
+/// warnings and ordering of the whole package.
+struct Checked {
+    response: Value,
+    entries: u64,
+}
+
 #[derive(Default)]
 struct DaemonState {
+    latest: Option<Checked>,
+    syntax: SyntaxCache,
     frontend_cache: BTreeMap<String, FrontendCacheEntry>,
     build_cache: BTreeMap<String, BuildCacheEntry>,
     stats: DaemonStats,
@@ -53,6 +64,7 @@ struct BuildCacheEntry {
     fingerprint: String,
     output: PathBuf,
     output_sha256: String,
+    diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -335,26 +347,47 @@ impl DaemonState {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let fingerprint = compute_input_fingerprint(&input, offline)?;
+        if let Some(latest) = &self.latest {
+            if !fingerprint.is_empty() && latest.response["fingerprint"] == fingerprint {
+                self.stats.frontend_cache_hits += latest.entries;
+                let mut response = latest.response.clone();
+                response["cache_hit"] = Value::Bool(true);
+                response["duration_ms"] = json!(started.elapsed().as_millis());
+                return Ok(response);
+            }
+        }
 
+        let mut syntax = std::mem::take(&mut self.syntax);
+        let mut request = LoadRequest::for_input(&input, &ON_DISK).reusing(&mut syntax);
         let mut diagnostics = Vec::new();
         let mut cache_hit = true;
-        let mut check = |file: &Path| {
-            let (front, is_hit) = self.frontend_output(file, offline, &fingerprint, false)?;
+        let mut entries = 0;
+        let mut check = |file: &Path, last: bool| {
+            if last {
+                request.last_entry();
+            }
+            let (front, is_hit) =
+                self.frontend_output(file, offline, &fingerprint, Some(&mut request))?;
             diagnostics.extend(front.diagnostics.iter().cloned());
             diagnostics.extend(unused_variables(&front));
+            entries += 1;
             cache_hit &= is_hit;
             Ok(front.module_files.clone())
         };
-        if input.is_dir() {
-            check_package(&input, &ON_DISK, check)?;
-            dedup_diagnostics(&mut diagnostics);
+        let result = if input.is_dir() {
+            check_package_entries(&input, &ON_DISK, check)
         } else {
-            check(&input)?;
+            check(&input, true).map(drop)
+        };
+        self.syntax = syntax;
+        result?;
+        if input.is_dir() {
+            dedup_diagnostics(&mut diagnostics);
         }
         sort_diagnostics(&mut diagnostics);
         let ok = !has_errors(&diagnostics);
 
-        Ok(json!({
+        let response = json!({
             "protocol_version": DAEMON_PROTOCOL_VERSION,
             "phase": "check",
             "input": normalize_path(&canonical_or_self(input)),
@@ -364,7 +397,14 @@ impl DaemonState {
             "has_errors": !ok,
             "diagnostics": diagnostics,
             "duration_ms": started.elapsed().as_millis(),
-        }))
+        });
+        if !fingerprint.is_empty() {
+            self.latest = Some(Checked {
+                response: response.clone(),
+                entries,
+            });
+        }
+        Ok(response)
     }
 
     fn handle_build(&mut self, params: &Value) -> anyhow::Result<Value> {
@@ -408,7 +448,10 @@ impl DaemonState {
                 let now = sha256_file(&existing.output);
                 now.is_ok_and(|now| now == existing.output_sha256)
             };
-            if existing.fingerprint == fingerprint && is_same_file() {
+            if !output_fingerprint.is_empty()
+                && existing.fingerprint == fingerprint
+                && is_same_file()
+            {
                 self.stats.build_cache_hits += 1;
                 return Ok(json!({
                     "protocol_version": DAEMON_PROTOCOL_VERSION,
@@ -421,7 +464,7 @@ impl DaemonState {
                     "frontend_cache_hit": true,
                     "fingerprint": fingerprint,
                     "has_errors": false,
-                    "diagnostics": [],
+                    "diagnostics": existing.diagnostics,
                     "output_sha256": existing.output_sha256,
                     "duration_ms": started.elapsed().as_millis(),
                 }));
@@ -430,7 +473,7 @@ impl DaemonState {
         self.stats.build_cache_misses += 1;
 
         let (front, frontend_cache_hit) =
-            self.frontend_output(&input, offline, &output_fingerprint, true)?;
+            self.frontend_output(&input, offline, &output_fingerprint, None)?;
         let input_path = normalize_path(&canonical_or_self(input.clone()));
         let failed = |diagnostics: &[Diagnostic]| {
             json!({
@@ -461,8 +504,8 @@ impl DaemonState {
 
         let link = link?;
         let lowered = front.lowered_for(artifact.to_codegen(), &link);
-        let llvm = match emit_llvm_with_resolution_and_options(
-            &lowered,
+        let llvm = match emit_llvm_from_lowered(
+            lowered,
             Some(&front.resolution),
             &input.to_string_lossy(),
             CodegenOptions {
@@ -504,14 +547,21 @@ impl DaemonState {
         }
 
         let output_sha256 = sha256_file(&output)?;
-        self.build_cache.insert(
-            build_key,
-            BuildCacheEntry {
-                fingerprint: fingerprint.clone(),
-                output: output.clone(),
-                output_sha256: output_sha256.clone(),
-            },
-        );
+        if !output_fingerprint.is_empty() {
+            if self.build_cache.len() >= MAX_ARTIFACTS && !self.build_cache.contains_key(&build_key)
+            {
+                self.build_cache.pop_first();
+            }
+            self.build_cache.insert(
+                build_key,
+                BuildCacheEntry {
+                    fingerprint: fingerprint.clone(),
+                    output: output.clone(),
+                    output_sha256: output_sha256.clone(),
+                    diagnostics: diagnostics.clone(),
+                },
+            );
+        }
 
         Ok(json!({
             "protocol_version": DAEMON_PROTOCOL_VERSION,
@@ -524,7 +574,7 @@ impl DaemonState {
             "frontend_cache_hit": frontend_cache_hit,
             "fingerprint": fingerprint,
             "has_errors": false,
-            "diagnostics": Vec::<Diagnostic>::new(),
+            "diagnostics": diagnostics,
             "output_sha256": output_sha256,
             "duration_ms": started.elapsed().as_millis(),
         }))
@@ -603,8 +653,9 @@ impl DaemonState {
         input: &Path,
         offline: bool,
         fingerprint: &str,
-        is_build: bool,
+        request: Option<&mut crate::package_loader::LoadRequest<'_>>,
     ) -> anyhow::Result<(Arc<FrontendOutput>, bool)> {
+        let is_build = request.is_none();
         // The protocol has the error `file_not_found` for this, and no diagnostic.
         fs::metadata(input)
             .with_context(|| format!("failed to read input '{}'", input.display()))?;
@@ -614,7 +665,8 @@ impl DaemonState {
         let found = [is_build, !is_build].into_iter().find_map(|of_build| {
             let entry = self.frontend_cache.get(&key(of_build))?;
             let is_right = of_build == is_build || !entry.output.has_tests;
-            (entry.fingerprint == fingerprint && is_right).then(|| Arc::clone(&entry.output))
+            (!fingerprint.is_empty() && entry.fingerprint == fingerprint && is_right)
+                .then(|| Arc::clone(&entry.output))
         });
         if let Some(output) = found {
             self.stats.frontend_cache_hits += 1;
@@ -622,22 +674,29 @@ impl DaemonState {
         }
 
         self.stats.frontend_cache_misses += 1;
-        let run = match is_build {
-            true => run_frontend_without_tests,
-            false => run_frontend_with_options,
+        let options = FrontendOptions { offline };
+        let mut output = match request {
+            None => run_frontend_without_tests(input, options)?,
+            Some(request) => request.frontend(input, options)?,
         };
-        let mut output = run(input, FrontendOptions { offline })?;
         if !is_build {
             output.check_panic_setting(&ON_DISK);
         }
         let output = Arc::new(output);
-        self.frontend_cache.insert(
-            key(is_build),
-            FrontendCacheEntry {
-                fingerprint: fingerprint.to_string(),
-                output: Arc::clone(&output),
-            },
-        );
+        if !fingerprint.is_empty() {
+            let key = key(is_build);
+            if self.frontend_cache.len() >= MAX_FRONTENDS && !self.frontend_cache.contains_key(&key)
+            {
+                self.frontend_cache.pop_first();
+            }
+            self.frontend_cache.insert(
+                key,
+                FrontendCacheEntry {
+                    fingerprint: fingerprint.to_string(),
+                    output: Arc::clone(&output),
+                },
+            );
+        }
         Ok((output, false))
     }
 
@@ -723,13 +782,38 @@ fn optional_u64(params: &Value, key: &str) -> anyhow::Result<Option<u64>> {
 }
 
 /// Identifies the state of everything that a check of `input` depends on.
+/// An empty fingerprint means that neither cache can validate this request.
+/// The frontend still runs and reports its own source diagnostics.
 pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<String> {
     let canonical_input = canonical_or_self(input.to_path_buf());
     let project_root = canonical_or_self(find_project_root(input));
-    let self_checksum = compute_package_checksum_for_path(&project_root)
+    // A caller may explicitly name a source that package discovery skips.
+    // If even the entry is outside the checksum, a hit cannot be validated.
+    let Ok(entry) = crate::package_loader::resolve_entry_path(&canonical_input) else {
+        return Ok(String::new());
+    };
+    let entry = canonical_or_self(entry);
+    let Ok(relative) = entry.strip_prefix(&project_root) else {
+        return Ok(String::new());
+    };
+    if entry.extension().is_none_or(|ext| ext != "aic")
+        || relative
+            .ancestors()
+            .filter(|path| !path.as_os_str().is_empty())
+            .any(|path| !crate::package_workflow::is_part_of_package(&project_root.join(path)))
+    {
+        return Ok(String::new());
+    }
+    let project = package_revision(&project_root)
         .with_context(|| format!("failed to checksum package '{}'", project_root.display()))?;
+    if !project.reusable {
+        return Ok(String::new());
+    }
+    let self_checksum = project.checksum;
 
-    let dep_context = resolve_dependency_context(&project_root, PackageOptions { offline })?;
+    let mut checksums = BTreeMap::new();
+    let dep_context =
+        resolve_with_checksums(&project_root, PackageOptions { offline }, &mut checksums)?;
     let mut lines = vec![
         format!("input={}", normalize_path(&canonical_input)),
         format!("project_root={}", normalize_path(&project_root)),
@@ -738,14 +822,41 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
         format!("lockfile_used={}", dep_context.lockfile_used),
     ];
 
+    if let Some(workspace) = find_workspace_root(&project_root) {
+        let manifest = workspace_manifest_path(&workspace);
+        lines.push(format!(
+            "workspace:{}={}",
+            normalize_path(&manifest),
+            sha256_file(&manifest)?
+        ));
+    }
+    if dep_context.lockfile_used {
+        lines.push(format!(
+            "lock={}",
+            sha256_file(&lockfile_path(&project_root))?
+        ));
+    }
+    // Offline builds may load a locked copy instead of the source directory.
+    let mut roots = dep_context.source_roots;
+    roots.extend(dep_context.roots);
+    roots.sort();
+    roots.dedup();
     let mut dep_lines = Vec::new();
-    for root in dep_context.source_roots {
+    for root in roots {
         let canonical = canonical_or_self(root);
         if canonical == project_root || !canonical.exists() {
             continue;
         }
-        let checksum = compute_package_checksum_for_path(&canonical)
-            .with_context(|| format!("failed to checksum dependency '{}'", canonical.display()))?;
+        let revision = match checksums.remove(&canonical) {
+            Some(checked) => checked,
+            None => package_revision(&canonical).with_context(|| {
+                format!("failed to checksum dependency '{}'", canonical.display())
+            })?,
+        };
+        if !revision.reusable {
+            return Ok(String::new());
+        }
+        let checksum = revision.checksum;
         dep_lines.push(format!("dep:{}={checksum}", normalize_path(&canonical)));
     }
     dep_lines.sort();
@@ -759,6 +870,10 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
     diag_lines.sort();
     lines.extend(diag_lines);
 
+    let Ok(std) = crate::toolchain::std_fingerprint() else {
+        return Ok(String::new());
+    };
+    lines.push(format!("std={std}"));
     Ok(lines.join("\n"))
 }
 
@@ -946,6 +1061,58 @@ mod tests {
     use super::{classify_daemon_error, BuildKind, DaemonErrorKind};
     use anyhow::anyhow;
     use std::io;
+
+    #[test]
+    fn a_package_hit_reuses_the_complete_answer_and_bounds_old_programs() {
+        use serde_json::json;
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(
+            root.join("aic.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("main.aic"),
+            "module app.main;\nfn main() -> Int { 0 }\n",
+        )
+        .unwrap();
+        for n in 0..super::MAX_FRONTENDS + 1 {
+            fs::write(
+                src.join(format!("p{n}.aic")),
+                format!("module app.p{n};\npub fn f() -> Int {{ let x = {n}; 1 }}\n"),
+            )
+            .unwrap();
+        }
+        let mut daemon = super::DaemonState::default();
+        let params = json!({"input": root});
+        let first = daemon.handle_check(&params).unwrap();
+        assert_eq!(first["ok"], true, "{first}");
+        assert_eq!(first["cache_hit"], false);
+        assert_eq!(daemon.frontend_cache.len(), super::MAX_FRONTENDS);
+        let second = daemon.handle_check(&params).unwrap();
+        assert_eq!(second["cache_hit"], true);
+        assert_eq!(first["diagnostics"], second["diagnostics"]);
+        assert_eq!(
+            daemon.stats.frontend_cache_hits,
+            daemon.stats.frontend_cache_misses
+        );
+        fs::write(
+            src.join("p0.aic"),
+            "module app.p0;\npub fn f() -> Int { missing }\n",
+        )
+        .unwrap();
+        let broken = daemon.handle_check(&params).unwrap();
+        assert_eq!(broken["cache_hit"], false);
+        assert_eq!(broken["ok"], false);
+        let cold = super::DaemonState::default().handle_check(&params).unwrap();
+        assert_eq!(broken["diagnostics"], cold["diagnostics"]);
+        assert!(daemon.syntax.hits > 0);
+        assert_eq!(daemon.frontend_cache.len(), super::MAX_FRONTENDS);
+    }
 
     #[test]
     fn parses_supported_build_kind_values() {

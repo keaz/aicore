@@ -7,10 +7,20 @@ This document describes the current native backend contract implemented by the R
 ## Backend Flow
 
 1. Frontend pipeline produces typed IR (`run_frontend`).
-2. Contract lowering inserts runtime assertions (`lower_runtime_asserts`).
-3. LLVM IR text is emitted (`emit_llvm` or `emit_llvm_with_options`).
+2. Contract lowering inserts runtime assertions in a copy. The frontend keeps the checked IR for analyses.
+3. The code generator takes that copy (`emit_llvm_from_lowered`), expands [template literals](maintainer/implementation/syntax.md#template-literals-ergo-t2-168) in place and emits LLVM IR. Functions without templates keep their existing bodies. The borrowing APIs (`emit_llvm` and `emit_llvm_with_options`) only need a separate copy when a template changes.
 4. `clang` compiles the LLVM IR and the C runtime to objects, or [the build cache](cli-contract.md#the-build-cache) has them.
 5. `clang` links the objects, or `ar` makes the library.
+
+### Looking up objects
+
+The compiler hashes the emitted LLVM text in memory. For each set of flags, `clang -###` needs a file name to show the commands it would run. An empty file is enough. Only a cache miss writes the LLVM text for compilation. Parts that the optimizer has already written to disk use their files. A build of a standalone object skips the C runtime.
+
+A release object that includes the runtime also includes its key. The build preprocesses the runtime once, with the actual headers, target and options. If the program changes, the runtime lookup uses that same key. Every new build checks the headers and toolchain again. If a key cannot be computed, the compiler builds the object from source.
+
+The linker still reads the libraries and any C inputs on every executable build. The object keys alone do not cover linker inputs, external debug files or the signature of an existing executable. A build recreates the output and runs the same debug and signing steps even when all the objects come from the cache.
+
+To compare changed and unchanged release builds of `benchmarks/speed/orders.aic` with independent clean builds, run `python3 scripts/ci/edit-builds.py --input small --profile release --compare`.
 
 ### Names of types
 
@@ -38,6 +48,32 @@ The same limit decides the [level of a debug build](#optimization-levels-perf-t1
 `AIC_BUILD_PARTS=<number>` gives every program this number of parts, and with more than one a debug program counts as a large one. `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones, in debug and in release builds.
 
 `python3 scripts/ci/edit-builds.py` measures builds after an edit, for a small and a large program and for each profile. It shows the time of each step, how many objects are new, the memory of the largest process and the size of the cache.
+
+### Measuring a build
+
+Use a release compiler to compare the same input with and without the optional work log.
+The first command checks every edited executable against a clean build. The second
+also runs a generated program after each change to check its result.
+
+```sh
+cargo build --locked --release --bin aic
+python3 scripts/ci/edit-builds.py --aic target/release/aic --input small --profile debug --compare --compiler-work --json target/edits.json
+python3 scripts/ci/compiler_work.py --aic target/release/aic --sizes 4 8 16 --json target/series.json
+```
+
+For one command, set `AIC_COMPILER_WORK_PATH` to a fresh JSONL path before
+`aic check`, `aic build` or `aic run --profile`. The compiler appends version 1
+events there. The regular telemetry, profile, performance budgets and agent replies
+keep their existing formats. Timing with the work log enabled includes the cost of
+recording it. Time release programs separately.
+
+The summary gives the elapsed time on each thread and its CPU time, excluding
+nested calls. For example, load excludes parsing, and lowering excludes contracts,
+call planning and proof collection. Workers can run at the same time. Their total
+elapsed time can exceed the duration of the build. Thread CPU excludes subprocesses
+such as clang. Use the runner’s processor measurement for the whole process tree.
+A missing phase or an unavailable CPU measurement is `null`. A measured zero is
+`0`. See the [event fields and scaling check](maintainer/implementation/checks.md#compiler-work).
 
 ## Toolchain Strategy (E5-T1)
 

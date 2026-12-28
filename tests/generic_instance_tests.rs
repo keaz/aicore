@@ -363,3 +363,95 @@ fn main() -> Int { tagged::[Int](3) }
         "{errors:#?}"
     );
 }
+
+#[test]
+fn a_broken_file_keeps_partial_names_and_all_syntax_fixes() {
+    use aicore::driver::{run_frontend_for_diagnostics, FrontendOptions};
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    let check = |flags: &[&str], status: i32| {
+        let output = Command::new(support::aic())
+            .arg("check")
+            .arg(&file)
+            .args(flags)
+            .output()
+            .expect("check");
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("JSON")
+    };
+    let main = "fn main() -> Int { 0 }\n";
+    let next = "fn next(p: _) -> Int { let text = f\"{p}\"; p + 1 }\n";
+    let broken = "fn a() -> Int { let n = ; 1 }\nfn b() -> Int { let x = ; 1 }\nfn bad(";
+    std::fs::write(&file, format!("{next}{main}{broken}")).expect("broken");
+    run_on_compiler_stack("partial-file", || {
+        let full = run_frontend(&file).expect("editor check");
+        let cli =
+            run_frontend_for_diagnostics(&file, FrontendOptions::default()).expect("CLI check");
+        assert_eq!(cli.diagnostics, full.diagnostics);
+        assert_eq!(cli.item_modules, full.item_modules);
+        assert_eq!(cli.module_files, full.module_files);
+        assert_eq!(cli.ast.items.len(), full.ast.items.len());
+        assert_eq!(cli.ast.items[0].name(), "next");
+        assert_eq!(cli.timings.typecheck_ms, 0.0);
+        assert!(cli.typecheck.holes.is_empty());
+        assert_eq!(full.typecheck.holes[0].inferred, "Int");
+    })
+    .expect("compiler stack");
+    let all = check(&["--json"], 1);
+    let codes: Vec<_> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["E1041", "E1041", "E1022"]);
+    assert_eq!(all[0]["spans"][0]["start_line"], 3);
+    assert_eq!(all[0]["suggested_fixes"][0]["replacement"], "0");
+    let limited = check(&["--json", "--max-errors", "1"], 1);
+    assert_eq!(limited, serde_json::json!([all[0]]));
+    let holes = check(&["--show-holes"], 1);
+    assert_eq!(holes["holes"][0]["inferred"], "Int");
+
+    std::fs::write(&file, format!("{next}{main}fn bad() -> Int {{ 0 }}\n")).expect("repair");
+    assert_eq!(check(&["--show-holes"], 0), holes);
+    let repaired = check(&["--json"], 0);
+    assert_eq!(repaired[0]["code"], "E6003");
+
+    // A stopped semantic check is the exception to the syntax-only diagnostics.
+    let mut grows = String::from("fn main() -> Int { let a0 = 1;\n");
+    for i in 0..20 {
+        grows.push_str(&format!("let a{} = (a{i}, a{i});\n", i + 1));
+    }
+    grows.push_str("0 }\nfn broken(");
+    std::fs::write(&file, grows).expect("growing type");
+    let reported = check(&["--json"], 1);
+    assert_eq!(reported[0]["code"], "E1381");
+    assert_eq!(reported[1]["code"], "E1022");
+}
+
+#[test]
+fn text_inference_uses_callers_across_modules() {
+    let dir = tempdir().expect("tempdir");
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).expect("src");
+    std::fs::write(
+        dir.path().join("aic.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("util.aic"),
+        "module app.util;\npub fn show(p: _) -> String { f\"{p}\" }\n",
+    )
+    .unwrap();
+    let main = src.join("main.aic");
+    std::fs::write(&main,
+        "module app.main;\nimport app.util;\nfn run() -> String { util.show(4) }\nfn main() -> Int { 0 }\n").unwrap();
+    let front = run_on_compiler_stack("text-types", || run_frontend(&main))
+        .unwrap()
+        .unwrap();
+    assert!(!has_errors(&front.diagnostics), "{:?}", front.diagnostics);
+    assert_eq!(front.typecheck.holes.len(), 1);
+    assert_eq!(front.typecheck.holes[0].inferred, "Int");
+    assert!(front.typecheck.holes[0].file.ends_with("util.aic"));
+}

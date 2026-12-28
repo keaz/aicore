@@ -25,6 +25,11 @@
       "expected_stdout": "42"
     },
     {
+      "id": "select_many_receivers",
+      "path": "examples/io/select_many_receivers.aic",
+      "expected_stdout": "1024"
+    },
+    {
       "id": "many_senders_and_receivers",
       "path": "examples/io/many_senders_and_receivers.aic",
       "expected_stdout": "4000 sent, 4000 received, sum 7998000"

@@ -44,7 +44,13 @@ fn capture_score(v: Result[Option[RegexMatch], RegexError]) -> Int effects { env
 }
 
 fn items_score(items: Vec[RegexMatch]) -> Int effects { env } capabilities { env } {
-    if items.len == 3 {
+    let Some(last) = vec.get(items, 2) else { return 0 };
+    if items.len == 3
+        && last.full == "555-666"
+        && last.groups == ["555", "666"]
+        && last.start == 13
+        && last.end == 20
+    {
         1
     } else {
         0

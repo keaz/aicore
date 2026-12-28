@@ -345,6 +345,10 @@ fn substring(s: String, start: Int, end: Int) -> String {
 /// The character at `index` as a string, or `None` when there is none. The index counts
 /// characters. A byte that is no UTF-8 gives `"\u{fffd}"`, the same character as in `char.chars`.
 ///
+/// Each call counts from the start. For a single pass, import `std.char` and use
+/// `for letter in char.chars(text)`. Each `letter` is a `Char`. For many lookups,
+/// keep the vector from `let letters = char.chars(text);` and index that.
+///
 /// ## Example
 /// ```aic
 /// assert(string.char_at("héllo", 1) == Some("é"));

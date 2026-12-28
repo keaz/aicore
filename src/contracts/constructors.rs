@@ -19,6 +19,10 @@ pub(super) struct Constructors {
 }
 
 impl Constructors {
+    pub(super) fn is_empty(&self) -> bool {
+        self.fields.is_empty()
+    }
+
     pub(super) fn of(
         specs: &BTreeMap<String, InvariantSpec>,
         proved: BTreeSet<ir::NodeId>,

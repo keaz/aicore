@@ -614,6 +614,13 @@ fn reports_that_do_not_fit_are_an_error_and_never_clean() {
     let two = two.replace("main.aic", "other.aic");
     let (result, _) = reports.compare(&one, &reports.save("two", &two));
     assert_eq!(result["error"]["code"], "scope_differs", "{result:#}");
+    // 2.0 reports predate the optional drain hints of 2.1.
+    let previous = set("previous", "schema_version", "2.0");
+    for (before, after) in [(&previous, &good), (&good, &previous)] {
+        let (result, exit) = reports.compare(before, after);
+        assert_eq!((&result["ok"], exit), (&json!(true), Some(0)));
+        assert_eq!(result["same_source"], true);
+    }
     // More fields, a newer second number and another compiler are fine.
     let newer = edited("newer", &|report| {
         report["compiler_version"] = json!("9.9.9");

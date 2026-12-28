@@ -20,7 +20,8 @@ In `src/codegen/`:
 - Struct: LLVM aggregate in field order
 - Enum: `{ i32 tag, payload-slots... }`
 - Built-in enum templates: `Option[T]`, `Result[T, E]`
-- Generic monomorphization emitted from frontend instantiation metadata with stable symbols
+- The generator indexes declarations and impl methods by the resolved symbol in the current typed program. It looks up an instance by that symbol and the concrete type arguments in declaration order. Spaces follow the same rule as in `mangle::component`. The index stays local to that program and its code generation options.
+- Resolved hits use the instance directly. The name index shares its immutable instance records and keeps the mangled names in sorted order for emission. A call without a symbol still checks the possible definitions. Register an on-demand instance before generating its body so recursive calls find it.
 
 ### Runtime ABI and debug mapping
 
@@ -38,6 +39,7 @@ In `src/codegen/`:
   - On macOS the build gives the program a UUID of its content after the link. `set_uuid_of_debug_symbols` writes the same one into the `.dSYM`.
   - Variables: `Generator::note_variable` writes a comment line after a name has its value, and `DebugInfo::attach` makes the call of `llvm.dbg.declare` from it. Code that gives a new kind of name a place needs this call. Only `--debug-info` sets `CodegenOptions::debug_variables`; the reports of costs and `--count-memory` use the lines alone.
   - `src/codegen/debug_types.rs` has the layout of each type as numbers. A change of `llvm_type` for a struct, `String` or `Vec` needs one there; the places in an enum come from `enum_layout.rs`. The test `debug_information_has_the_layout_of_clang` compares both. 128-bit integers have two layouts on x86-64, the second for clang before LLVM 18.
+  - Debug records place each field in both layouts in LLVM order. The member consumes its offset immediately. Only the final size and alignment for each target stay with the concrete type node in the module. This includes the hidden drop flag and padding. Enums map their physical fields to the tag and payloads once per layout. The plain build makes no debug layout tables.
   - A debugger must never show a wrong value: `debug_info::without_partial_values` removes the places that the optimizer can make wrong.
   - `src/codegen/debug_printers.py` is one script for lldb and gdb. `debug_printers.rs` puts it into the `.dSYM` or into the section `.debug_gdb_scripts`. It knows a `String`, a `Vec` and an enum by the names of their members, so a new name in `debug_types.rs` needs one there.
   - `src/codegen/runtime/trace_lines.c` reads the lines for a stack trace (DWARF 5, Mach-O and ELF). It is code only with `AIC_RT_TRACE_LINES`. Everything that it reads can be wrong, so each read goes through `aic_rt_trace_number` and its kind. The hash of a path is the same as in `panic_place.rs`.

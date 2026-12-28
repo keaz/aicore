@@ -79,3 +79,11 @@ Pattern:
 2. Convert to canonical text with `format_iso8601` or `format_rfc3339`.
 3. Roundtrip parse the formatted value before persistence to prevent drift.
 4. Branch explicitly on `TimeError` variants for observability.
+
+## Reading characters in one pass
+
+Use `for letter in char.chars(text)` with `import std.char;` to visit Unicode scalar values in order. A direct loop reads only as far as the current item, so `break` can skip the rest of a large input. See [the first column example](../../examples/data/char_traversal.aic).
+
+Each `Char` is a scalar value. A combining accent counts separately and a four-byte emoji can be one scalar. Each malformed byte produces one replacement character, U+FFFD.
+
+For a single lookup, `string.char_at(text, index)` returns an optional one-character string. Each lookup scans from the beginning. For repeated random access, use `let letters = char.chars(text);` once and index the resulting `Vec[Char]`.

@@ -14,6 +14,7 @@ module std.bytes;
 
 import std.result;
 import std.string;
+import std.traits;
 import std.vec;
 
 /// Why a function of this module failed.
@@ -279,7 +280,8 @@ fn ends_with(data: Bytes, suffix: Bytes) -> Bool {
 
 /// -1 when `a` comes before `b`, 1 when it comes after, and 0 when both have the same bytes. The
 /// first byte that is different decides, as a number from 0 to 255. When one of the two is the
-/// start of the other one, the shorter one comes first.
+/// start of the other one, the shorter one comes first. A zero byte is a byte like any other.
+/// Neither input needs to be UTF-8.
 ///
 /// ## Example
 /// ```aic
@@ -290,43 +292,49 @@ fn ends_with(data: Bytes, suffix: Bytes) -> Bool {
 fn compare_bytes(a: Bytes, b: Bytes) -> Int {
     let len_a = byte_len(a);
     let len_b = byte_len(b);
-    let mut i = 0;
-    let mut cmp = 0;
-    let mut done = false;
-    while i < len_a && i < len_b && !done {
-        let av = match byte_at(a, i) {
-            Ok(v) => v,
-            Err(_) => zero_u8(),
-        };
-        let bv = match byte_at(b, i) {
-            Ok(v) => v,
-            Err(_) => zero_u8(),
-        };
-        if av < bv {
-            cmp = -1;
-            done = true;
-        } else {
-            if av > bv {
-                cmp = 1;
-                done = true;
-            } else {
-                ();
-            }
-        };
-        i = i + 1;
-    };
-    if done {
-        cmp
+    let common = if len_a < len_b {
+        len_a
     } else {
-        if len_a < len_b {
+        len_b
+    };
+    // Decide an early difference without a call into the runtime.
+    if common > 0 {
+        let left = aic_bytes_byte_at_intrinsic(a.data, 0);
+        let right = aic_bytes_byte_at_intrinsic(b.data, 0);
+        if left < right {
+            return -1
+        };
+        if left > right {
+            return 1
+        };
+    };
+    // On very short inputs the extra call costs more than comparing the rest here.
+    if common < 8 {
+        let mut i = 1;
+        while i < common {
+            let av = aic_bytes_byte_at_intrinsic(a.data, i);
+            let bv = aic_bytes_byte_at_intrinsic(b.data, i);
+            if av < bv {
+                return -1
+            };
+            if av > bv {
+                return 1
+            };
+            i = i + 1;
+        };
+        return if len_a < len_b {
             -1
+        } else if len_a > len_b {
+            1
         } else {
-            if len_a > len_b {
-                1
-            } else {
-                0
-            }
+            0
         }
+    };
+    // The native string order compares the bytes up to the shorter length.
+    match a.data.cmp(b.data) {
+        Less => -1,
+        Equal => 0,
+        Greater => 1,
     }
 }
 

@@ -148,6 +148,19 @@ fn a_panic_leaves_blocks_loops_and_branches() {
              while i < 5 { l = lease(10 + i); if i == 1 { let _ = fail(i); }; i = i + 1; }; l.id",
             "drop 1; drop 10; drop 11; panic",
         ),
+        // A consuming view has already handed two strings to another
+        // vector. Unwinding must release those and the unread suffix once.
+        (
+            "let mut out: Vec[String] = [];
+             let mut all: Vec[String] = [];
+             for i in 0..5 { all = all.push(f\"item {i}\"); };
+             for text in all {
+                 out = out.push(text);
+                 if out.len == 2 { println_str(out[1]); let _ = fail(2); };
+             };
+             out.len",
+            "item 1; panic",
+        ),
         // The new value waits while the program looks for its place.
         ("let mut v = [lease(1)]; v[4] = lease(2); v.len", "drop 2; drop 1; panic"),
         // `return` runs the `drop` methods of the scope.

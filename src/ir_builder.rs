@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::alias_scope::{AliasScope, ExpandedAliases};
@@ -83,9 +84,18 @@ pub fn build_loaded(
     module_imports: &BTreeMap<String, BTreeSet<String>>,
 ) -> ir::Program {
     let aliases = AliasScope::new(program, item_modules, module_imports);
-    let mut modules = item_modules.to_vec();
-    add_modules_of_default_functions(program, &mut modules);
-    build_items(program, aliases, Some(&modules), false)
+    // Only method naming and trait defaults need a second module table. A
+    // program of free functions can also skip collecting all their names.
+    let needs_methods = program
+        .items
+        .iter()
+        .any(|item| matches!(item, ast::Item::Impl(_)) || has_functions_of_trait(item));
+    let modules = needs_methods.then(|| {
+        let mut modules = item_modules.to_vec();
+        add_modules_of_default_functions(program, &mut modules);
+        modules
+    });
+    build_items(program, aliases, modules.as_deref(), false)
 }
 
 /// `modules` has the modules of all items of the IR. Without them a default body and a
@@ -110,7 +120,7 @@ fn build_items(
         trait_contracts: BTreeMap::new(),
     };
 
-    let mut items = Vec::new();
+    let mut items = Vec::with_capacity(program.items.len());
     // They come last: the module of an item is found by its index.
     let mut default_functions = Vec::new();
     for (index, item) in program.items.iter().enumerate() {
@@ -595,10 +605,8 @@ impl Builder {
         target: &ast::TypeExpr,
         target_name: &str,
     ) -> ir::Function {
-        let method = &match self.is_as_written {
-            true => method.clone(),
-            false => without_self(method, target, target_name),
-        };
+        let expanded = (!self.is_as_written).then(|| without_self(method, target, target_name));
+        let method = expanded.as_ref().unwrap_or(method);
         let lowered_name = format!("{target_name}::{}", method.name);
         let symbol = self.push_symbol(&lowered_name, ir::SymbolKind::Function, method.span);
         let effect_variables = self.enter_effect_variables(method, symbol);
@@ -686,10 +694,12 @@ impl Builder {
             .collect()
     }
 
-    fn type_id(&mut self, repr: String) -> ir::TypeId {
-        if let Some(id) = self.type_map.get(&repr) {
+    fn type_id<'a>(&mut self, repr: impl Into<Cow<'a, str>>) -> ir::TypeId {
+        let repr = repr.into();
+        if let Some(id) = self.type_map.get(repr.as_ref()) {
             return *id;
         }
+        let repr = repr.into_owned();
         let id = ir::TypeId(self.next_type);
         self.next_type += 1;
         self.type_map.insert(repr.clone(), id);
@@ -1030,30 +1040,31 @@ impl Builder {
 /// The name of a type in the IR. `Float` is `Float64` from here on; only the
 /// AST keeps how the program spells it.
 pub(crate) fn type_repr(ty: &ast::TypeExpr) -> String {
-    type_repr_with(ty, &[], false)
+    type_repr_with(ty, &[], false).into_owned()
 }
 
 /// [`type_repr`] in a function with these effect variables, see [`lower_effect`]. With
-/// `is_as_written`, `Float` stays `Float`.
-fn type_repr_with(
-    ty: &ast::TypeExpr,
+/// `is_as_written`, `Float` stays `Float`. Borrow simple names for the interner
+/// lookup. Only a new entry needs to own the text.
+fn type_repr_with<'a>(
+    ty: &'a ast::TypeExpr,
     variables: &[(String, String)],
     is_as_written: bool,
-) -> String {
-    let type_repr = |ty: &ast::TypeExpr| type_repr_with(ty, variables, is_as_written);
+) -> Cow<'a, str> {
+    let type_repr = |ty: &'a ast::TypeExpr| type_repr_with(ty, variables, is_as_written);
     if let Some((owner, name)) = crate::ast::associated_type(ty) {
-        return format!("{}::{name}", type_repr(owner));
+        return format!("{}::{name}", type_repr(owner)).into();
     }
     match &ty.kind {
-        ast::TypeKind::Unit => "()".to_string(),
+        ast::TypeKind::Unit => Cow::Borrowed("()"),
         ast::TypeKind::Named { name, args } => {
             if args.is_empty() && is_as_written {
-                name.clone()
+                Cow::Borrowed(name)
             } else if args.is_empty() {
-                ast::canonical_primitive_type_name(name).to_string()
+                Cow::Borrowed(ast::canonical_primitive_type_name(name))
             } else {
-                let args = args.iter().map(&type_repr).collect::<Vec<_>>().join(", ");
-                format!("{name}[{args}]")
+                let args = args.iter().map(type_repr).collect::<Vec<_>>().join(", ");
+                format!("{name}[{args}]").into()
             }
         }
         ast::TypeKind::WithEffects { result, effects } => {
@@ -1061,10 +1072,10 @@ fn type_repr_with(
             let effects: Vec<_> = effects
                 .map(|it| lower_effect(&it.name, variables))
                 .collect();
-            fn_effects::result_with(&type_repr(result), &effects)
+            fn_effects::result_with(&type_repr(result), &effects).into()
         }
-        ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
-        ast::TypeKind::Hole => "<?>".to_string(),
+        ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}").into(),
+        ast::TypeKind::Hole => Cow::Borrowed("<?>"),
     }
 }
 
@@ -1099,6 +1110,30 @@ mod tests {
         let ir = build(&program.expect("program"));
         let int_count = ir.types.iter().filter(|t| t.repr == "Int").count();
         assert_eq!(int_count, 1);
+    }
+
+    #[test]
+    fn simple_type_lookups_borrow_names_in_both_spelling_modes() {
+        let src = "fn f(x: UInt, y: Float, z: UInt) -> Float { y }";
+        let (program, errors) = crate::parser::parse_as_written(src, "test.aic");
+        assert!(errors.is_empty());
+        let program = program.expect("program");
+        let crate::ast::Item::Function(f) = &program.items[0] else {
+            panic!("expected function")
+        };
+        for (written, names) in [(true, ["UInt", "Float"]), (false, ["USize", "Float64"])] {
+            let ir = if written {
+                super::build_as_written(&program)
+            } else {
+                build(&program)
+            };
+            for (param, name) in f.params.iter().zip(names) {
+                let repr = super::type_repr_with(&param.ty, &[], written);
+                assert!(matches!(repr, std::borrow::Cow::Borrowed(_)));
+                assert_eq!(repr, name);
+                assert_eq!(ir.types.iter().filter(|ty| ty.repr == name).count(), 1);
+            }
+        }
     }
 
     #[test]

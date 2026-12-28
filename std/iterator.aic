@@ -290,7 +290,9 @@ fn vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]] {
 }
 
 /// The first entry of a `Map`, in the order of `map.keys`, and the map without it. It is `next` of
-/// a `Map`. Each call goes through all entries, so for a large map, use `map.entries`.
+/// a `Map`. Each call makes a list of the remaining entries. To visit them all, use
+/// `for entry in m`. To empty the map in that order, use `for entry in map.entries(m)` and
+/// remove `entry.key` before processing the entry.
 ///
 /// ## Example
 /// ```aic
@@ -318,7 +320,9 @@ fn map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
 }
 
 /// The first item of a `Set`, in the order of `set.to_vec`, and the set without it. It is `next` of
-/// a `Set`. Each call goes through all items, so for a large set, use `set.to_vec`.
+/// a `Set`. Each call makes a list of the remaining items. To visit them all, use
+/// `for item in s`. To empty the set in that order, use `for item in set.to_vec(s)` and
+/// discard `item` before processing it.
 ///
 /// ## Example
 /// ```aic

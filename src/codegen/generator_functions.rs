@@ -39,7 +39,7 @@ pub(super) fn exported_names(
 enum Definition<'a> {
     Function(&'a ir::Function),
     /// A generic function for some types.
-    Instance(&'a ir::Function, GenericFnInstance),
+    Instance(&'a ir::Function, Rc<GenericFnInstance>),
     /// The function that calls an `extern` function.
     Extern(&'a ir::Function),
 }
@@ -90,8 +90,13 @@ impl<'a> Generator<'a> {
                 definitions.push((name, Definition::Function(function)));
                 continue;
             }
-            let instances = self.generic_fn_instances_by_symbol.get(&function.symbol);
-            for instance in instances.into_iter().flatten() {
+            let Some(known) = self.specializations.get(&function.symbol) else {
+                continue;
+            };
+            // The lookup order is by type. Keep the existing emission order.
+            let mut instances: Vec<_> = known.values().collect();
+            instances.sort_by(|a, b| a.mangled.cmp(&b.mangled));
+            for instance in instances {
                 let name = mangle(&instance.mangled);
                 definitions.push((name, Definition::Instance(function, instance.clone())));
             }

@@ -151,6 +151,7 @@ A *request* is a `push`, `insert`, `append`, `reserve` or `try_reserve` that nee
 How to read it:
 
 - The numbers in `allocator` can differ in each run and on each machine. `no_memory` depends on the machine too. All others are the same in each run of a program that does the same work. Do not compare `allocator` in a test.
+- When a push moves the elements of a vector to the start of its own buffer, the move contributes to `copy.bytes`. Reusing skipped slots this way needs no new buffer, so there is no growth request.
 - Do not add `vector_growth` to `counts`. The work is in both.
 - `requests.count` is the sum of the outcomes. The sum of all places and `unattributed` is the number at the top. What a panic runs is in it too, without a part of its own.
 - A large `shared_copy.copied_bytes` has another cure than a growth without room: `reserve` does not help while a second owner is there. Look for the `retain` that made it.

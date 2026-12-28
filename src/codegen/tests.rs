@@ -488,6 +488,63 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
     );
 }
 
+#[test]
+fn a_direct_character_loop_needs_no_vector() {
+    let code = emit_checked(
+        r#"
+import std.char;
+import std.iterator;
+import std.vec;
+
+fn direct(text: String) -> Int {
+    let mut count = 0;
+    for _ in char.chars(text) { count += 1; };
+    count
+}
+fn letters(text: String) -> Vec[Char] { char.chars(text) }
+fn forwarded(text: String) -> Int {
+    for letter in letters(text) { return char.char_to_int(letter); };
+    0
+}
+fn named(text: String) -> Int {
+    let list = char.chars(text);
+    let mut count = 0;
+    for _ in list { count += 1; };
+    count
+}
+fn indexed(text: String) -> Int { char.char_to_int(char.chars(text)[0]) }
+fn pipeline(text: String) -> Int {
+    let mut count = 0;
+    for _ in char.chars(text).iter().take(2) { count += 1; };
+    count
+}
+fn main() -> Int {
+    let text = f"ab{3}";
+    direct(text) + forwarded(text) + named(text) + indexed(text) + pipeline(text)
+}
+"#,
+    );
+    for (function, streams) in [
+        ("direct", true),
+        ("forwarded", true),
+        ("named", false),
+        ("indexed", false),
+        ("pipeline", false),
+    ] {
+        let body = find_define_block(&code, &format!("@aic_{function}("));
+        assert_eq!(
+            body.contains("@aic_rt_char_next("),
+            streams,
+            "{function}:\n{body}"
+        );
+        assert_eq!(
+            body.contains("@aic_rt_char_chars("),
+            !streams,
+            "{function}:\n{body}"
+        );
+    }
+}
+
 /// A loop over `string.split` makes one part in each turn (#704). Everything else that a
 /// program does with the parts needs the list.
 #[test]
@@ -610,8 +667,19 @@ fn main() -> Int {
     let llvm = emit_checked(src);
     for (name, moves) in [("returned", false), ("broken", false), ("goes_on", true)] {
         let block = find_define_block(&llvm, &format!("@aic_{name}("));
-        // The iterator hands the items out one after the other.
-        assert_eq!(block.contains("next_SUser"), moves, "{name}:\n{block}");
+        // None of the three needs the general iterator. The continuing
+        // loop checks the buffer once, then takes or copies each slot.
+        assert!(!block.contains("next_SUser"), "{name}:\n{block}");
+        assert_eq!(
+            block.matches("@aic_mem_vec_drain_").count(),
+            usize::from(moves),
+            "{name}:\n{block}"
+        );
+        assert_eq!(
+            block.contains("@aic_mem_box_take_"),
+            moves,
+            "{name}:\n{block}"
+        );
     }
 }
 
@@ -4894,6 +4962,76 @@ fn main() -> Int {
 
 /// The debug information has the size of each type and the offset of each part as a
 /// number. clang says what the numbers are, also for the processor of another machine.
+#[test]
+fn debug_records_place_each_member_once_for_each_alignment() {
+    let fields = (0..1024)
+        .map(|i| format!("f{i}: Int"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!(
+        "struct Record {{ {fields} }}
+        fn inspect(a: Record, b: Record) -> Int {{ a.f1023 + b.f0 }}
+        fn main() -> Int {{ 0 }}"
+    );
+    super::debug_types::FIELD_PLACEMENTS.set(0);
+    let plain = emit_checked(&source);
+    assert!(!plain.contains("!DICompositeType"));
+    assert_eq!(super::debug_types::FIELD_PLACEMENTS.get(), 0);
+    let llvm = emit_checked_with(
+        &source,
+        CodegenOptions {
+            debug_info: true,
+            debug_variables: true,
+            ..ALL_FUNCTIONS
+        },
+    );
+    assert_eq!(super::debug_types::FIELD_PLACEMENTS.get(), 2 * 1024);
+    let members: Vec<_> = llvm
+        .lines()
+        .filter(|line| line.contains("DW_TAG_member"))
+        .collect();
+    assert_eq!(members.len(), 1024);
+    for (index, member) in members.into_iter().enumerate() {
+        assert!(member.contains(&format!("name: \"f{index}\"")));
+        assert!(member.ends_with(&format!("size: 64, offset: {})", 64 * index)));
+    }
+    assert!(llvm.contains("name: \"Record\", size: 65536,"));
+}
+
+#[test]
+fn debug_records_distinguish_concrete_types_and_both_i128_alignments() {
+    let llvm = emit_checked_with(
+        r#"
+struct Empty {}
+struct Inner[T] { a: Int8, b: T, c: Char }
+struct Outer { first: Inner[Int128], next: Inner[Int128], short: Inner[Int8] }
+fn inspect(pair: Outer, empty: Empty) -> Int { 0 }
+fn main() -> Int { 0 }
+"#,
+        CodegenOptions {
+            debug_info: true,
+            debug_variables: true,
+            ..ALL_FUNCTIONS
+        },
+    );
+    let old = super::debug_types::with_old_layout(&llvm);
+    for (text, stride, size) in [(&llvm, 384, 896), (&old, 256, 576)] {
+        assert!(text.contains("name: \"Empty\", size: 8, elements: !{}"));
+        assert!(text.contains("name: \"Inner[Int8]\", size: 64,"));
+        assert!(text.contains(&format!("name: \"Inner[Int128]\", size: {stride},")));
+        assert!(text.contains(&format!("name: \"Outer\", size: {size},")));
+        let next = text
+            .lines()
+            .find(|line| line.contains("name: \"next\", baseType:"))
+            .unwrap();
+        assert!(next
+            .split(" ; ")
+            .next()
+            .unwrap()
+            .ends_with(&format!("size: {stride}, offset: {stride})")));
+    }
+}
+
 #[test]
 fn debug_information_has_the_layout_of_clang() {
     // The parts of a struct in LLVM and the members in the debug information are the same

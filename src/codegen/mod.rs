@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -280,6 +281,22 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         signatures: &[IntrinsicSignatureShape {
             params: &["Int", "Int", "Option[T]"],
             ret: "Result[T, ChannelError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_wait_pair_intrinsic",
+        runtime_symbol: "aic_rt_conc_wait_pair",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Int", "Int"],
+            ret: "Int",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_wait_any_intrinsic",
+        runtime_symbol: "aic_rt_conc_wait_any",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Vec[Receiver[T]]", "Int"],
+            ret: "Int",
         }],
     },
     IntrinsicBindingExpectation {
@@ -1872,6 +1889,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_fs_walk_dir_intrinsic",
     "aic_fs_write_bytes_intrinsic",
     "aic_fs_write_text_intrinsic",
+    "aic_io_copy_chunk_intrinsic",
     "aic_io_eprint_int_intrinsic",
     "aic_io_eprint_str_intrinsic",
     "aic_io_file_close_intrinsic",
@@ -2000,6 +2018,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_regex_captures_after_intrinsic",
     "aic_regex_captures_intrinsic",
     "aic_regex_compile_intrinsic",
+    "aic_regex_find_all_intrinsic",
     "aic_regex_find_intrinsic",
     "aic_regex_is_match_intrinsic",
     "aic_regex_replace_intrinsic",
@@ -2605,19 +2624,30 @@ pub fn emit_llvm_with_resolution_and_options(
     file: &str,
     options: CodegenOptions,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_with(program, resolution, file, options, |_| {})
+    emit_llvm_with(Cow::Borrowed(program), resolution, file, options, |_| {})
+}
+
+/// Emit LLVM from the result of contract lowering. The caller still has its
+/// checked IR, and code generation can expand templates in this copy.
+pub fn emit_llvm_from_lowered(
+    program: ir::Program,
+    resolution: Option<&crate::resolver::Resolution>,
+    file: &str,
+    options: CodegenOptions,
+) -> Result<CodegenOutput, Vec<Diagnostic>> {
+    emit_llvm_with(Cow::Owned(program), resolution, file, options, |_| {})
 }
 
 /// The debug information has the lines of the text in `sources`, for the files that have
 /// one there.
 pub(crate) fn emit_llvm_of_sources(
-    program: &ir::Program,
+    program: ir::Program,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
     sources: &Sources,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_with(program, resolution, file, options, |gen| {
+    emit_llvm_with(Cow::Owned(program), resolution, file, options, |gen| {
         gen.use_sources(sources)
     })
 }
@@ -2625,13 +2655,13 @@ pub(crate) fn emit_llvm_of_sources(
 /// When the entry file has the text of `edited`, a panic names a place in the file at the
 /// path, which `edited` comes from.
 pub(crate) fn emit_llvm_of_edited_source(
-    program: &ir::Program,
+    program: ir::Program,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
     edited: Option<(&Path, &EditedSource)>,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
-    emit_llvm_with(program, resolution, file, options, |gen| {
+    emit_llvm_with(Cow::Owned(program), resolution, file, options, |gen| {
         if let Some((path, edited)) = edited {
             gen.use_edited_source(path, edited);
         }
@@ -2639,14 +2669,17 @@ pub(crate) fn emit_llvm_of_edited_source(
 }
 
 fn emit_llvm_with(
-    program: &ir::Program,
+    program: Cow<'_, ir::Program>,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
     prepare: impl FnOnce(&mut Generator),
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
-    let template_lowered = crate::template_lowering::lower_template_literals(program);
+    let _llvm = telemetry::work::phase("llvm");
+    let templates = telemetry::work::phase("templates");
+    let template_lowered = crate::template_lowering::lower_for_codegen(program);
+    drop(templates);
     type_names::start();
     enum_layout::start(options.enums);
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
@@ -2794,6 +2827,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             target_triple.unwrap_or("host target")
         );
     }
+    let _backend = telemetry::work::phase("backend");
+    let prepare = telemetry::work::phase("prepare");
     let started = Instant::now();
     let (clang_bin, toolchain) = resolve_clang_binary()?;
     ensure_supported_toolchain(&toolchain)?;
@@ -2890,10 +2925,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         }
         None => vec![("main.ll".to_string(), &llvm_to_compile)],
     };
-    for (file, text) in &modules {
-        fs::write(work_dir.join(file), text)?;
-    }
-    if !wasm_target {
+    if has_runtime {
+        // The preprocessor needs the real source path and all headers for this build.
         fs::write(&runtime_path, runtime_c_source())?;
     }
 
@@ -2914,11 +2947,13 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
 
     let mut sources: Vec<Source> = modules
         .iter()
-        .map(|(file, _)| Source {
-            file,
-            flags: general_flags.clone(),
-            action: "building the object of the program",
-            joined: None,
+        .map(|(file, text)| {
+            Source::new(
+                file,
+                general_flags.clone(),
+                "building the object of the program",
+                Some(text),
+            )
         })
         .collect();
     if has_runtime {
@@ -2941,18 +2976,20 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         flags.extend(tls_flags.cflags.iter().cloned());
         flags.push(tls_flags.define_flag.clone());
         flags.extend(is_joined.then(|| AS_BITCODE.to_string()));
-        let runtime = Source {
-            file: "runtime.c",
+        let runtime = Source::new(
+            "runtime.c",
             flags,
-            action: "building the object of the C runtime",
-            joined: None,
-        };
+            "building the object of the C runtime",
+            None,
+        );
         match is_joined {
             true => sources[0].joined = Some(Box::new(runtime)),
             false => sources.push(runtime),
         }
     }
+    drop(prepare);
     let mut steps = Steps::after("prepare", started);
+    let object_phase = telemetry::work::phase("objects");
     let cache = BuildCache::of_user();
     let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
     let files = objects.all(&sources)?;
@@ -2965,6 +3002,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let parts_of_program = files.len() + modules.len() - sources.len();
     let attrs = [("parts", parts_of_program), ("parts_wanted", wanted)];
     let attrs = attrs.map(|(name, number)| (name.to_string(), json!(number)));
+    drop(object_phase);
     steps.done_with("objects", BTreeMap::from(attrs));
 
     match artifact {
@@ -2985,6 +3023,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 );
             }
             let link = || {
+                let _link = telemetry::work::phase("link");
                 let mut command = Command::new(&clang_bin);
                 command.args(&flags).args(&files);
                 if options.static_link {
@@ -4128,6 +4167,7 @@ fn target_is_windows(target_triple: Option<&str>) -> bool {
 }
 
 fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::Result<()> {
+    let _sign = telemetry::work::phase("sign");
     remove_macos_signature(path)?;
     let uuid = normalize_macos_uuid(path)?;
     // Otherwise the folder is there from an older build, and a debugger must ignore it.
@@ -4156,6 +4196,7 @@ fn debug_symbols_of(program: &Path) -> Option<PathBuf> {
 /// Makes the `.dSYM` of a program. The program only names the objects of the build, which
 /// go away. `clang` does this alone when it links a source.
 fn collect_debug_info(clang_bin: &str, program: &Path) -> anyhow::Result<()> {
+    let _debug = telemetry::work::phase("debug");
     let name = Command::new(clang_bin)
         .arg("-print-prog-name=dsymutil")
         .output();
@@ -4754,9 +4795,8 @@ struct Generator<'a> {
     exported_names: BTreeMap<String, ir::SymbolId>,
     /// The function behind each LLVM name, except for generic instances.
     fn_symbols: BTreeMap<String, ir::SymbolId>,
-    /// Declared name (`helper`, `Meter::read`) of every function and impl
-    /// method, by symbol.
-    fn_names_by_symbol: BTreeMap<ir::SymbolId, String>,
+    /// The checked declaration, including impl methods, in this program.
+    functions_by_symbol: BTreeMap<ir::SymbolId, &'a ir::Function>,
     /// The functions that check a clause when they start or end.
     functions_with_contract: BTreeSet<ir::SymbolId>,
     extern_decls: BTreeSet<String>,
@@ -4779,8 +4819,13 @@ struct Generator<'a> {
     recursive_json_types: BTreeMap<String, bool>,
     /// Whether any type of the program names a trait object.
     uses_dyn: bool,
-    generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,
-    generic_fn_instances_by_symbol: BTreeMap<ir::SymbolId, Vec<GenericFnInstance>>,
+    /// Calls without a symbol still need every candidate with this bare name.
+    generic_fn_instances: BTreeMap<String, BTreeMap<String, Rc<GenericFnInstance>>>,
+    /// A symbol identifies one declaration here. Its ordered, concrete type
+    /// arguments include those of the impl and the method after resolution.
+    specializations: BTreeMap<ir::SymbolId, BTreeMap<Vec<String>, Rc<GenericFnInstance>>>,
+    #[cfg(test)]
+    specialization_hits: usize,
     /// For each call that is lowered now, the innermost last: the type
     /// arguments that the checker chose, with the types of the current instance.
     call_type_args: Vec<Option<ir::CallTypeArgs>>,

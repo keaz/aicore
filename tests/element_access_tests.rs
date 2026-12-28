@@ -414,3 +414,175 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+#[test]
+fn a_consuming_loop_keeps_items_across_nested_loops_and_early_exits() {
+    assert_prints(
+        r#"
+fn words(n: Int) -> Vec[String] {
+    let mut out: Vec[String] = [];
+    for i in 0..n { out = out.push(f"w{i}"); };
+    out
+}
+
+fn keep(all: Vec[String], how: Int) -> Result[Vec[String], Int] {
+    let mut out: Vec[String] = [];
+    for item in all {
+        if item == "w2" {
+            if how == 1 { continue; };
+            if how == 2 { break; };
+            if how == 3 { return Ok([item]); };
+            if how == 4 { let _ = test(how)?; };
+            if how == 5 { let _ = out[how]; };
+        };
+        out = out.push(item);
+    };
+    Ok(out)
+}
+
+fn test(how: Int) -> Result[Int, Int] { if how == 4 { Err(4) } else { Ok(0) } }
+
+fn later(groups: Vec[Vec[String]]) -> Vec[Fn() -> String] {
+    let mut all: Vec[Fn() -> String] = [];
+    for group in groups {
+        for s in group {
+            let read = || -> String { s };
+            all = all.push(read);
+        };
+    };
+    all
+}
+
+fn line(r: Result[Vec[String], Int]) -> String {
+    match r {
+        Ok(v) => {
+            let mut answer = "";
+            for s in v { answer = f"{answer}{s}"; };
+            f"[{answer}]"
+        },
+        Err(n) => f"error {n}",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(line(keep(words(0), 0)));
+    for i in 0..5 { println_str(line(keep(words(5), i))); };
+    let saved = words(5);
+    println_str(line(keep(vec.remove_at(saved, 0), 1)));
+    println_str(line(keep(vec.pop(saved), 0)));
+    println_str(line(keep(saved, 0)));
+    println_str(line(keep(vec.remove_at(words(5), 0), 0)));
+    let reads = later([words(2), words(0), words(3)]);
+    let mut joined = "";
+    for read in reads {
+        let s = read();
+        joined = f"{joined}{s}";
+    };
+    println_str(joined);
+    match panic.catch(|| -> Int { line(keep(words(5), 5)).len() }) {
+        Ok(_) => println_str("missing panic"),
+        Err(_) => println_str("panic"),
+    };
+    0
+}
+"#,
+        &[
+            "[]",
+            "[w0w1w2w3w4]",
+            "[w0w1w3w4]",
+            "[w0w1]",
+            "[w2]",
+            "error 4",
+            "[w1w3w4]",
+            "[w0w1w2w3]",
+            "[w0w1w2w3w4]",
+            "[w1w2w3w4]",
+            "w0w1w0w1w2",
+            "panic",
+        ],
+    );
+}
+
+#[test]
+fn a_consuming_loop_with_observable_drops_keeps_the_iterator_order() {
+    assert_prints(
+        r#"
+fn consume(all: Vec[Noisy], how: Int) -> Result[Int, Int] effects { io } capabilities { io } {
+    let mut kept: Vec[Noisy] = [];
+    for item in all {
+        println_str(f"saw {item.name}");
+        if item.name == "b" {
+            if how == 1 { continue; };
+            if how == 2 { break; };
+            if how == 3 { return Ok(3); };
+            if how == 4 { let _ = test(how)?; };
+        };
+        kept = kept.push(item);
+    };
+    Ok(kept.len())
+}
+
+fn test(n: Int) -> Result[Int, Int] { Err(n) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    for i in 0..5 {
+        let all = [noisy("a"), noisy("b"), noisy("c"), noisy("d")];
+        match consume(all, i) {
+            Ok(n) => println_str(f"kept {n}"),
+            Err(n) => println_str(f"error {n}"),
+        };
+    };
+    0
+}
+"#,
+        &[
+            "saw a", "saw b", "saw c", "saw d", "drop a", "drop b", "drop c", "drop d", "kept 4",
+            "saw a", "saw b", "drop b", "saw c", "saw d", "drop a", "drop c", "drop d", "kept 3",
+            "saw a", "saw b", "drop b", "drop c", "drop d", "drop a", "kept 1", "saw a", "saw b",
+            "drop b", "drop c", "drop d", "drop a", "kept 3", "saw a", "saw b", "drop b", "drop c",
+            "drop d", "drop a", "error 4",
+        ],
+    );
+}
+
+#[test]
+fn known_size_outputs_preserve_capacity_and_input_aliases_and_map_panic_order() {
+    assert_prints(
+        r#"
+fn traced(number: Int) -> String effects { io } capabilities { io } {
+    print_int(number);
+    let one = [number];
+    if number == 3 { let _ = one[number]; };
+    f"item {number}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let empty: Vec[String] = [];
+    let labels = ["a", "b", "c", "d", "e"];
+    let ids = [10, 20, 30];
+    let left = vec.zip(labels, ids);
+    let right = vec.zip(ids, labels);
+    let entries = vec.enumerate(labels);
+    print_int(vec.vec_cap(vec.zip(empty, ids)));
+    print_int(vec.vec_cap(vec.zip(ids, empty)));
+    print_int(vec.vec_cap(vec.enumerate(empty)));
+    print_int(vec.vec_cap(left));
+    print_int(vec.vec_cap(right));
+    print_int(vec.vec_cap(entries));
+    println_str(f"{left[2].left} {right[2].right} {entries[4].value}");
+    let changed = labels.push("f");
+    println_str(f"{entries[4].index} {labels.len} {changed.len}");
+    let sparse = vec.filter_vec(labels, |s: String| -> Bool { s == "b" });
+    print_int(vec.vec_cap(sparse));
+    match panic.catch(|| -> Int { vec.map_vec([1, 2, 3, 4, 5], traced).len }) {
+        Ok(n) => print_int(n),
+        Err(_) => println_str("caught"),
+    };
+    0
+}
+"#,
+        &[
+            "0", "0", "0", "4", "4", "8", "c c e", "4 5 6", "4", "1", "2", "3", "caught",
+        ],
+    );
+}

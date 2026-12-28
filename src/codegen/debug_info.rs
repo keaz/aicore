@@ -107,6 +107,9 @@ pub(super) struct DebugInfo {
     pub(super) has_variables: bool,
     /// The types of variables, by their name.
     pub(super) types: HashMap<String, usize>,
+    /// Size and alignment by concrete metadata node in this module. Index
+    /// 0 uses 16-byte i128 alignment, index 1 uses 8. Offsets stay local.
+    pub(super) layouts: HashMap<usize, [super::debug_types::Layout; 2]>,
     /// The block that starts at a variable, by the function and the address of the
     /// variable. A block comes after all blocks around it.
     blocks: HashMap<(usize, String), usize>,
@@ -144,6 +147,7 @@ impl DebugInfo {
             nodes,
             has_variables,
             types: HashMap::new(),
+            layouts: HashMap::new(),
             blocks: HashMap::new(),
             outer_scopes: HashMap::new(),
             names: HashMap::new(),

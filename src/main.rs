@@ -24,8 +24,8 @@ use aicore::cli_contract::{
 };
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
-    emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
-    EnumStorage, FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
+    emit_llvm_from_lowered, ArtifactKind, CodegenOptions, CompileOptions, EnumStorage, FunctionSet,
+    LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::contracts::trial::Trial;
@@ -40,9 +40,9 @@ use aicore::diagnostic_explain::{explain, explain_text};
 use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
-    diagnostics_pretty, has_errors, run_frontend_for_costs, run_frontend_with_options,
-    run_frontend_without_tests, run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics,
-    CappedDiagnostics, FrontendOptions, FrontendOutput,
+    diagnostics_pretty, has_errors, run_frontend_with_options, run_frontend_without_tests,
+    run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, CappedDiagnostics,
+    FrontendOptions, FrontendOutput,
 };
 use aicore::format_files::{format_path, not_verified_message, Outcome};
 use aicore::formatter::format_program;
@@ -54,7 +54,7 @@ use aicore::machine_paths::canonical_machine_path;
 use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
 use aicore::ownership::{render_share_report, ShareEntry};
-use aicore::package_check::{check_package, packages_of};
+use aicore::package_check::{check_package_entries, packages_of};
 use aicore::package_loader::{check_input, ON_DISK};
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
@@ -1779,6 +1779,7 @@ fn run_cli() -> anyhow::Result<i32> {
             });
             let options = CheckOptions {
                 offline,
+                show_holes,
                 warn_unused,
                 report_shares,
                 report_ownership: request.as_ref(),
@@ -2941,8 +2942,8 @@ fn run_cli() -> anyhow::Result<i32> {
                             }
                             print_build_warnings(&front, &diagnostics);
                             let lowered = front.lowered_for(workspace_artifact.to_codegen(), &link);
-                            let llvm = match emit_llvm_with_resolution_and_options(
-                                &lowered,
+                            let llvm = match emit_llvm_from_lowered(
+                                lowered,
                                 Some(&front.resolution),
                                 &entry.to_string_lossy(),
                                 codegen_options,
@@ -3006,8 +3007,8 @@ fn run_cli() -> anyhow::Result<i32> {
                         } else {
                             print_build_warnings(&front, &diagnostics);
                             let lowered = front.lowered_for(artifact.to_codegen(), &link);
-                            let llvm = match emit_llvm_with_resolution_and_options(
-                                &lowered,
+                            let llvm = match emit_llvm_from_lowered(
+                                lowered,
                                 Some(&front.resolution),
                                 &input.to_string_lossy(),
                                 codegen_options,
@@ -3087,8 +3088,8 @@ fn run_cli() -> anyhow::Result<i32> {
                 } else {
                     print_build_warnings(&front, &diagnostics);
                     let lowered = front.lowered_for(artifact.to_codegen(), &link);
-                    let llvm = match emit_llvm_with_resolution_and_options(
-                        &lowered,
+                    let llvm = match emit_llvm_from_lowered(
+                        lowered,
                         Some(&front.resolution),
                         &input.to_string_lossy(),
                         codegen_options,
@@ -5562,8 +5563,8 @@ fn build_file(
     if options.count_every_copy {
         lowered.ownership.count_every_copy();
     }
-    let llvm = match emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = match emit_llvm_from_lowered(
+        lowered,
         Some(&front.resolution),
         &input.to_string_lossy(),
         CodegenOptions {
@@ -5656,6 +5657,7 @@ fn line_number_for_offset(source: &str, offset: usize) -> usize {
 #[derive(Debug, Clone, Copy, Default)]
 struct CheckOptions<'a> {
     offline: bool,
+    show_holes: bool,
     warn_unused: bool,
     report_shares: bool,
     report_ownership: Option<&'a ownership_report::Request<'a>>,
@@ -5754,10 +5756,15 @@ fn collect_check_data_unpositioned(
     };
     let mut all = CheckData::default();
     let mut reported = checks::Reported::default();
-    let mut check = |file: &Path| {
+    let mut request = aicore::package_loader::LoadRequest::for_input(input, &ON_DISK);
+    let mut check = |file: &Path, last: bool| {
+        if last {
+            request.last_entry();
+        }
         let front = match options.report_ownership {
-            Some(_) => run_frontend_for_costs(file, frontend)?,
-            None => run_frontend_with_options(file, frontend)?,
+            Some(_) => request.frontend_for_costs(file, frontend)?,
+            None if options.show_holes => request.frontend(file, frontend)?,
+            None => request.frontend_for_diagnostics(file, frontend)?,
         };
         let files = front.module_files.clone();
         let trials = all.trials.as_deref().unwrap_or_default();
@@ -5768,13 +5775,15 @@ fn collect_check_data_unpositioned(
         Ok(files)
     };
     if !input.is_dir() {
-        check(input)?;
+        check(input, true)?;
         return Ok(all);
     }
     match packages_of(input) {
         Ok(packages) => {
-            for package in packages {
-                check_package(&package, &ON_DISK, &mut check)?;
+            for (i, package) in packages.iter().enumerate() {
+                check_package_entries(package, &ON_DISK, |file, last| {
+                    check(file, last && i + 1 == packages.len())
+                })?;
             }
         }
         Err(diag) => all.diagnostics.push(diag),

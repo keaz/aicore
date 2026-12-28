@@ -275,6 +275,64 @@ pub fn std_import_roots() -> Vec<PathBuf> {
     Places::of_this_compiler().roots()
 }
 
+/// Includes the order of the roots, not just the first one. An import can fall
+/// through to the next root, or begin to resolve after a previously missing file
+/// appears. E2127 also names a version computed over *all* the files of a root.
+///
+/// This must not install a library, follow a directory link, or treat an unreadable
+/// file like an empty one. Only the loader decides whether to trust a module.
+pub(crate) fn std_fingerprint() -> io::Result<String> {
+    static BUILT_WITH: OnceLock<String> = OnceLock::new();
+    let mut hash = Sha256::new();
+    let mut part = |bytes: &[u8]| {
+        hash.update(bytes.len().to_le_bytes());
+        hash.update(bytes);
+    };
+    part(BUILT_WITH.get_or_init(own_version).as_bytes());
+    for root in std_import_roots() {
+        part(b"root");
+        part(root.as_os_str().as_encoded_bytes());
+        if !root.try_exists()? {
+            part(b"absent");
+            continue;
+        }
+        part(b"present");
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            let mut files = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+            files.sort_by_key(|file| file.file_name());
+            for file in files {
+                let kind = file.file_type()?;
+                let path = file.path();
+                if kind.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                // A link can change a module's canonical name and whether its
+                // contents are trusted without changing a single source byte.
+                if kind.is_symlink() {
+                    return Err(io::Error::other("link in the standard library"));
+                }
+                if !file
+                    .file_name()
+                    .as_encoded_bytes()
+                    .to_ascii_lowercase()
+                    .ends_with(b".aic")
+                {
+                    continue;
+                }
+                if !kind.is_file() {
+                    return Err(io::Error::other("not a regular standard library file"));
+                }
+                part(b"file");
+                part(path.as_os_str().as_encoded_bytes());
+                part(&fs::read(path)?);
+            }
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 /// The file `name` of `std`. An installed compiler writes the shared `std` when
 /// it is missing. `exists` says whether a file is there, also when only an editor
 /// has it.

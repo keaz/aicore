@@ -46,7 +46,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 - `phase`: fixed value `check`
 - `ok`: `true` when `diagnostics[]` has no errors
 - `cache_hit`: whether frontend output came from daemon cache; for a directory, whether all of it did
-- `fingerprint`: deterministic content-hash key (project + dependency checksums)
+- `fingerprint`: content key for the project, dependencies and standard library. An empty key means this result cannot be reused.
 - `has_errors`: compatibility mirror of `!ok`
 - `diagnostics`: frontend diagnostics
 - `duration_ms`: wall time for the request
@@ -76,7 +76,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 
 - `protocol_version`: protocol envelope version (`1.0`)
 - `phase`: fixed value `build`
-- `ok`: `true` when no frontend/codegen diagnostics are present
+- `ok`: `true` when the build succeeds. Both new builds and cache hits include warnings.
 - `cache_hit`: whether artifact build was reused
 - `frontend_cache_hit`: whether frontend output was reused
 - `has_errors`: compatibility mirror of `!ok`
@@ -138,8 +138,9 @@ Returns final `stats` and exits cleanly.
 Cache fingerprints include:
 
 - canonical input path
-- project root checksum (`aic.toml` package source tree)
-- each resolved dependency source root checksum
+- project root checksum (`aic.toml` and package sources) and the workspace manifest when present
+- the lockfile and each resolved dependency, including the copy used for offline work
+- the compiler's standard library version, the ordered lookup roots and their `.aic` contents. A partial `AIC_STD_ROOT` can use files from the next root.
 - `offline` mode
 - dependency-context diagnostics + lockfile usage markers
 - build parameters (`artifact`, `debug_info`, `output`) for build cache entries
@@ -152,7 +153,25 @@ Session state includes:
 - lock metadata under `.aic-sessions/.state.lock` (`pid`, `host`, `created_ms`, `process_hint`)
 - stale lock self-healing for crashed owners (dead PID on same host), while preserving live owners
 
-Any dependency source change causes fingerprint changes and forces a cache miss.
+A different file at the same path and length still changes the key. A missing module
+can select a fallback. Restoring it can change the selection again. The daemon
+checks the bytes because timestamps and watcher events can miss an edit. If it
+cannot validate a library, it runs the frontend and skips both caches. The loader
+still decides which files may declare a module of `std`.
+
+An explicitly named file can be outside the package checksum. For example, a
+program under `target` can still be checked. The daemon skips both caches for
+such an entry or a link in the package tree. Changing a link can change the
+source paths in a diagnostic even if the contents stay the same.
+
+A repeated check can reuse the entire diagnostic list, including unused-variable
+warnings. The daemon keeps one such answer, at most four frontend programs and
+32 artifact records. Each changed input forces a fresh resolution and a full
+semantic check of the affected program. Only the syntax of files whose text
+still matches can survive a change. A cache miss after other work is normal.
+
+Use a build's `ok` and `output_sha256` before running its output. A failed build
+may leave the previous executable on disk and returns a null digest.
 
 ## Example fixture
 

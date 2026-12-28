@@ -1450,6 +1450,16 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_wait_any_intrinsic[T](receivers: Vec[Receiver[T]], deadline: Int) -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_wait_pair_intrinsic(first: Int, second: Int, deadline: Int) -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency }",
       "modes": {
         "a": "borrows"
@@ -3524,6 +3534,11 @@
       "module": "std.io",
       "kind": "enum",
       "signature": "Writer { WriteStdout, WriteStderr, WriteFile(FileHandle), WriteTcp(TcpStream) }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
+      "signature": "aic_io_copy_chunk_intrinsic(file: Int, output: Int) -> Result[Int, IoError] effects { io }"
     },
     {
       "module": "std.io",
@@ -7472,6 +7487,11 @@
       "module": "std.regex",
       "kind": "fn",
       "signature": "aic_regex_compile_intrinsic(pattern: String, flags: Int) -> Result[Regex, RegexError]"
+    },
+    {
+      "module": "std.regex",
+      "kind": "fn",
+      "signature": "aic_regex_find_all_intrinsic(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError]"
     },
     {
       "module": "std.regex",

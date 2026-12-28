@@ -28,6 +28,14 @@ Type checker, generics, traits, modules and names. The [index](../ai-agent-imple
 
 Verification: `an_impl_for_an_alias_is_one_for_its_type` and `an_alias_keeps_its_meaning_out_of_other_modules` in `tests/check_build_parity_tests.rs`; `drop_is_only_for_types_that_run_it` in `tests/ownership_tests.rs`; `a_drop_method_of_an_alias_runs_for_the_type` in `tests/handle_cleanup_tests.rs`.
 
+## Generic fields and recursive types (#723)
+
+`Declarations::inline_contents` in `src/typecheck/declarations.rs` follows a type argument only if the corresponding parameter occurs inline. For a field of type `Outer[Inner[T]]`, the checker saves `Inner[T]` under the first parameter of `Outer` until it finds that parameter in an inline field or payload. A new fact wakes just the arguments waiting for it. A cycle without a starting fact cannot invent one. The check for a cycle of declarations still runs even when no parameter occurs inline.
+
+Each type occurrence enters the worklist at most once. Pending arguments occupy disjoint pieces of the field types, so the extra storage is bounded by the size of those types and their parameter lists. In a chain of n single-field wrappers ending in `T` there are exactly 2n − 1 visits and n facts in either name order. The ordered set of edges uses the owner, field or variant index, and target to preserve the path that `E1294` reports. The check for growing type arguments (`E1337`) is separate.
+
+Run `cargo test --locked --lib -- --nocapture typecheck::declarations::tests` to compare the fixed point and the visit counts with the previous sweeps. The test `recursive_paths_keep_their_order_and_locations_when_a_wrapper_is_renamed` in `tests/check_build_parity_tests.rs` checks the chosen paths and their source spans.
+
 ## Trait Objects Inside New Containers (TRAIT-T5, #481)
 
 - **Checker (`src/typecheck.rs`).** `dyn_bindings_from_result` binds the type parameters that the expected type of a call makes a trait object before the arguments are checked. Otherwise the first argument would bind them (`[Dog { .. }, Cat { .. }]` was `E1214`). `becomes_trait_object` does the same for `Some`, `Ok`, `Err` and tuple elements. `type_argument_compatible` accepts a trait object only for the same trait object: a `Vec[Dog]` for a `Vec[dyn Speak]` passed the check and was `E5007` in code generation.
@@ -413,6 +421,14 @@ Verification: `tests/generic_map_tests.rs`, `tests/map_update_tests.rs` and `an_
 - At the end of a block, a binding of an enclosing block that this block completed (and did not rebind) is copied to the enclosing scope, so a use in an `if`, `while`, `loop`, `for` or `{ }` body counts. Closure bodies and `match` arms are checked with a copy of the bindings, so their uses do not. Before, a binding hidden by a new `let` of the same name was checked against the new binding's type at the end of the block and passed; it is now `E1204` when nothing typed it before it was hidden. Code generation is unchanged. No new diagnostic codes.
 - Not changed: a type parameter of the enclosing function never completes a binding (`contains_symbolic_generic_type` in the refinement paths), so `let v = vec.new_vec(); vec.push(v, x)` with `x: T` is `E1204`.
 - Tests: `typecheck::let_later_use_tests` (the recorded type and generic instance; `Option`, `Result`, user generic functions and structs; annotated `let` and tail uses; loop and `if` bodies; conflicting branches; chains; shadowing; no repeated hole warnings; `E1204` for no use, hidden before use, closure, `match` arm and generic parameter; initializers wrong on their own keep `E1204`, `E1280` and `E1212`; `E1214` for conflicting uses), `tests/check_build_parity_tests.rs` (`lets_typed_by_a_later_use_build`, `lets_no_later_use_types_still_fail_check`), `tests/execution_tests.rs` (`exec_lets_typed_by_a_later_use_build_and_run`, `exec_lets_typed_in_loops_shadows_and_chains_run`). Examples: `examples/core/let_typed_by_later_use.aic` (runs, prints 42) and `examples/core/let_typed_by_later_use_invalid.aic` (`E1204` only).
+
+## Interpolation and incomplete input (#724)
+
+A text can display values of several types. If it first sees an open binding, the checker tries the default `String` and then looks for evidence from other uses with the text silent. `src/typecheck/text_types.rs` limits these probes to functions with open signatures, their direct users and functions with interpolations. A closed signature stops propagation. The caller search still looks for recursion through a closed signature. Closures and contracts are part of their enclosing function.
+
+Each probe passes its declaration indexes to the next check and restores any signature it could have changed. A complete check in source order produces the diagnostics, effects and rewrites. The checker uses the full comparison for ambiguous names, recursion across open signatures, associated type projections, a binding outside the predicted set or a failed result. The tests in `src/typecheck/text_types/tests.rs` compare the outputs and count body visits with up to 1,000 unrelated functions.
+
+For a CLI check with load errors, `src/driver.rs` keeps the partial syntax tree, modules and sorted load diagnostics. It can omit the semantic check when the types cannot grow beyond the type size limit. Otherwise a stopped check could report `E1381` as well. The editor and `aic check --show-holes` still request a complete partial check. `tests/generic_instance_tests.rs` covers a broken file, its repair, limits on displayed errors, suggested fixes and a caller in a different module.
 
 ## Bound Trait Methods With Any Type Parameter Name (TRAIT-T10, #514)
 

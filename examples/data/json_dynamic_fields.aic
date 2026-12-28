@@ -1,0 +1,34 @@
+// Read a set of counters once. Names arrive at run time and can repeat.
+// Fields such as "source" keep their JSON type and text.
+import std.io;
+import std.json;
+import std.map;
+import std.vec;
+
+fn count_events(report: JsonValue, events: Vec[String]) -> Result[JsonValue, JsonError] {
+    let marker: Option[Map[String, JsonValue]] = None;
+    let mut fields = json.decode_with(report, marker)?;
+    for name in events {
+        let previous = match map.get(fields, name) {
+            Some(value) => json.decode_int(value)?,
+            None => 0,
+        };
+        fields = map.insert(fields, name, json.encode_int(previous + 1));
+    };
+    json.encode(fields)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let Ok(report) = json.parse("{\"source\":\"page\",\"ok\":39}") else {
+        return 1
+    };
+    let Ok(updated) = count_events(report, ["ok", "miss", "ok", "ok"]) else {
+        return 2
+    };
+    if updated.raw != "{\"miss\":1,\"ok\":42,\"source\":\"page\"}" {
+        return 3;
+    };
+    println_str(updated.raw);
+    println_int(42);
+    0
+}

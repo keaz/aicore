@@ -1,0 +1,66 @@
+import std.concurrent;
+import std.io;
+import std.vec;
+
+// Whichever worker is ready can wake the reader. The index tells us which sequence to check.
+const WORKERS: Int = 16;
+
+const COUNT: Int = 64;
+
+fn produce(tx: Sender[Int], worker: Int) -> Bool effects { concurrency } {
+    for n in 0..COUNT {
+        if send(tx, worker * COUNT + n).is_err() {
+            return false;
+        };
+    };
+    close_sender(tx).is_ok()
+}
+
+fn main() -> Int effects { concurrency, env, io } capabilities { concurrency, env, io } {
+    let mut inputs: Vec[Receiver[Int]] = [];
+    let mut workers: Vec[Task[Bool]] = [];
+    let mut counts: Vec[Int] = [];
+    for i in 0..WORKERS {
+        let Ok(tx, rx) = try_buffered_channel::[Int](1) else {
+            return 1;
+        };
+        let Ok(task) = try_spawn(|| -> Bool {
+            produce(tx, i)
+        }) else {
+            return 2;
+        };
+        inputs = inputs.push(rx);
+        workers = workers.push(task);
+        counts = counts.push(0);
+    };
+
+    let mut total = 0;
+    loop {
+        match concurrent.select_any(inputs, 20000) {
+            Ok(index, value) => {
+                let Some(n) = counts.get(index) else {
+                    return 3;
+                };
+                if value != index * COUNT + n {
+                    return 4;
+                };
+                counts = counts.set(index, n + 1);
+                total += 1;
+            },
+            Err(Closed) => break,
+            Err(_) => return 5,
+        };
+    };
+    for task in workers {
+        if !concurrent.join(task).unwrap_or(false) {
+            return 6;
+        };
+    };
+    for n in counts {
+        if n != COUNT {
+            return 7;
+        };
+    };
+    println_int(total);
+    0
+}

@@ -8,6 +8,7 @@ Use these as the canonical entrypoint when checking `std.regex`, `std.json`, `st
 - Regex and text parsing: `log_parse_regex.aic`, `regex_capture_groups.aic`, `string_unicode_case_trim.aic`
 - Text: `string_ops.aic` (search, split, trim, replace and read numbers), `string_comparison_eq_ne.aic` (`==` and `!=`), `template_literals.aic` (values in a text, and how to write a brace), `char_ops.aic` (kinds of characters, and their numbers), `string_encoding.aic` (text to bytes and back), `join_module_qualification.aic` (`string.join` and `path.join` in one program)
 - JSON and config shaping: `config_json.aic`, `serde_models.aic`, `serde_negative_cases.aic`, `json_checked_decoding.aic`, `ingest_transform_emit.aic`
+- [Read and update many JSON fields in one map](json_dynamic_fields.aic)
 - JSON of your own types: `json_derive.aic` (`#[derive(Serialize, Deserialize)]`, and an `impl` for a form of its own), `json_field_names.aic` (other names in the text, and errors that name the wrong part)
 - JSON programs with errors on purpose: `json_derive_invalid.aic`, `json_field_names_invalid.aic`, `json_handles_invalid.aic` (types without a JSON form, such as an open file)
 - Addresses: `address_parts.aic` (the parts of an address), `net_typed_endpoint_u16.aic` (host and port as one text, and ports that are too large)

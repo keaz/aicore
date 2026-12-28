@@ -5,6 +5,8 @@
 /// - `parse`, `object_get`, `array_items` and the functions with `decode_` go through a JSON step
 ///   by step.
 /// - `object_set`, `array_of` and the functions with `encode_` put one together.
+/// - For many keys, `decode_with` can read an object into a `Map[String, JsonValue]` once.
+///   Use `map.get` and `map.insert`, then `encode` when the object is ready.
 ///
 /// The forms of the types and the errors are in `docs/reference/json.md`. A text can have at most
 /// 16 MiB (`AIC_RT_LIMIT_JSON_BYTES`) and 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`): a longer or
@@ -346,6 +348,9 @@ fn object_empty() -> JsonValue {
 /// The object with `key` set to `value`, as a new value. It replaces the value of a key that is
 /// there already. The keys of the result are sorted.
 ///
+/// Each call reads and writes the whole object. For many changes, put the values into a
+/// `Map[String, JsonValue]` and call `encode` once. It checks the values left in the map.
+///
 /// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 ///
 /// ## Example
@@ -361,6 +366,9 @@ fn object_set(object: JsonValue, key: String, value: JsonValue) -> Result[JsonVa
 
 /// The value of `key`, or `Ok(None())` if the object does not have the key. A key with `null` is
 /// there: its value is `encode_null()`.
+///
+/// Each call checks the whole object for repeated keys. For many lookups, read it once with
+/// `decode_with` into a `Map[String, JsonValue]` and use `map.get`.
 ///
 /// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 ///

@@ -1453,6 +1453,7 @@ impl<'a> Generator<'a> {
             "find" | "aic_regex_find_intrinsic" => "find",
             "captures" | "aic_regex_captures_intrinsic" => "captures",
             "aic_regex_captures_after_intrinsic" => "captures_after",
+            "aic_regex_find_all_intrinsic" => "find_all",
             "replace" | "aic_regex_replace_intrinsic" => "replace",
             _ => return None,
         };
@@ -1493,6 +1494,15 @@ impl<'a> Generator<'a> {
                 ) =>
             {
                 Some(self.gen_regex_captures_call(name, args, span, fctx))
+            }
+            "find_all"
+                if self.sig_matches_shape(
+                    name,
+                    &["Regex", "String"],
+                    "Result[Vec[RegexMatch], RegexError]",
+                ) =>
+            {
+                Some(self.gen_regex_find_all_call(name, args, span, fctx))
             }
             "captures_after"
                 if self.sig_matches_shape(
@@ -1776,6 +1786,71 @@ impl<'a> Generator<'a> {
             return None;
         };
         self.wrap_regex_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    /// The runtime writes a whole Vec of matches, including its nested vectors.
+    fn gen_regex_find_all_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [pattern, input] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "find_all expects two arguments",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let regex = self.gen_expr(pattern, fctx)?;
+        let text = self.gen_expr(input, fctx)?;
+        let (pattern, pattern_len, pattern_cap, flags) =
+            self.regex_parts(&regex, pattern.span, fctx)?;
+        let (text, text_len, text_cap) = self.string_parts(&text, input.span, fctx)?;
+
+        let result = self.fn_sig(name)?.ret.clone();
+        let (_, vec_ty, _, _, _) = self.result_layout_parts(&result, span)?;
+        let (item, _) = self.vec_element_info(&vec_ty, name, span)?;
+        // A different std could change the order of fields or add a drop flag.
+        // Neither would agree with AicRtRegexMatch in the runtime.
+        let fields = [
+            ("full", "String"),
+            ("groups", "Vec[String]"),
+            ("start", "Int"),
+            ("end", "Int"),
+        ];
+        let fits = matches!(&item, LType::Struct(layout)
+            if !layout.drop_flag && layout.fields.len() == fields.len()
+                && layout.fields.iter().zip(fields).all(|(field, (name, ty))|
+                    field.name == name && render_type(&field.ty) == ty));
+        if !fits {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                "find_all expects the RegexMatch layout of std.regex",
+                self.file,
+                span,
+            ));
+            return None;
+        }
+
+        let ops = self.elem_ops_operand(&item);
+        let [ptr, len, cap, err] = [(); 4].map(|()| self.new_temp());
+        self.declare_runtime(
+            "declare i64 @aic_rt_regex_find_all(i8*, i64, i64, i64, i8*, i64, i64, i8*, i8**, i64*, i64*)",
+        );
+        fctx.lines.extend([
+            format!("  {ptr} = alloca i8*"),
+            format!("  {len} = alloca i64"),
+            format!("  {cap} = alloca i64"),
+            format!(
+                "  {err} = call i64 @aic_rt_regex_find_all(i8* {pattern}, i64 {pattern_len}, i64 {pattern_cap}, i64 {flags}, i8* {text}, i64 {text_len}, i64 {text_cap}, i8* {ops}, i8** {ptr}, i64* {len}, i64* {cap})"
+            ),
+        ]);
+        let items = self.load_vec_from_slots(&vec_ty, &ptr, &len, &cap, span, fctx)?;
+        self.wrap_regex_result(&result, items, &err, span, fctx)
     }
 
     pub(super) fn gen_regex_captures_call(

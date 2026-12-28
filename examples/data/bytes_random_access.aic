@@ -1,10 +1,14 @@
-import std.io;
-import std.bytes;
 import std.buffer;
+import std.bytes;
+import std.io;
 import std.vec;
 
 fn bool_to_int(v: Bool) -> Int {
-    if v { 1 } else { 0 }
+    if v {
+        1
+    } else {
+        0
+    }
 }
 
 fn u8_to_int(value: UInt8) -> Int {
@@ -51,6 +55,9 @@ fn main() -> Int effects { io } capabilities { io } {
         Err(_) => bytes.empty(),
     };
     let middle_ok = bool_to_int(bytes.compare_bytes(middle, bytes.from_string("BC")) == 0);
+    // The final byte is 255. It sorts after both the prefix and the same prefix with a zero.
+    let order_ok = bytes.compare_bytes(payload, bytes.from_string("ABC")) == 1
+        && bytes.compare_bytes(payload, bytes.from_string("ABC\0")) == 1;
     let find_ok = match bytes.find_byte(payload, 255u8) {
         Some(i) => bool_to_int(i == 3),
         None => 0,
@@ -72,8 +79,16 @@ fn main() -> Int effects { io } capabilities { io } {
         Err(_) => 0,
     };
 
-    let score = bool_to_int(b0 == 65) + bool_to_int(b3 == 255) + middle_ok + find_ok + vec_ok + peek_ok + pos_ok + size_ok + sub_ok;
-    if score == 9 {
+    let score = bool_to_int(b0 == 65)
+        + bool_to_int(b3 == 255)
+        + middle_ok
+        + find_ok
+        + vec_ok
+        + peek_ok
+        + pos_ok
+        + size_ok
+        + sub_ok;
+    if score == 9 && order_ok {
         print_int(42);
     } else {
         print_int(0);

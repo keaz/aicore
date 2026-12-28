@@ -34,9 +34,20 @@ pub fn check_package(
     sources: &Sources,
     mut check: impl FnMut(&Path) -> anyhow::Result<BTreeMap<String, String>>,
 ) -> anyhow::Result<()> {
+    check_package_entries(root, sources, |file, _| check(file))
+}
+
+/// Like [`check_package`]. The second argument to the callback says when
+/// there can be no further entries of this package. In that case even the
+/// last user of a shared tree can take its items by value.
+pub fn check_package_entries(
+    root: &Path,
+    sources: &Sources,
+    mut check: impl FnMut(&Path, bool) -> anyhow::Result<BTreeMap<String, String>>,
+) -> anyhow::Result<()> {
     let Ok(manifest) = read_manifest(root) else {
         // The check of the folder reports the line of `aic.toml` that is wrong.
-        return check(root).map(drop);
+        return check(root, true).map(drop);
     };
     let mut checked = BTreeSet::new();
     let main = resolve_entry_path(root)?;
@@ -48,12 +59,14 @@ pub fn check_package(
     let is_library = main == root.join("src/main.aic") && !has_main && !files.is_empty();
     if !is_library {
         checked.insert(canonical_machine_path(&main));
-        checked.extend(check(root)?.into_values());
+        let last = files.iter().all(|file| file == &main);
+        checked.extend(check(root, last)?.into_values());
     }
     files.retain(|file| !checked.contains(&canonical_machine_path(file)));
-    for file in imported_last(files, sources) {
+    let mut files = imported_last(files, sources).into_iter();
+    while let Some(file) = files.next() {
         if checked.insert(canonical_machine_path(&file)) {
-            checked.extend(check(&file)?.into_values());
+            checked.extend(check(&file, files.len() == 0)?.into_values());
         }
     }
     Ok(())
@@ -86,10 +99,10 @@ fn imported_last(files: Vec<PathBuf>, sources: &Sources) -> Vec<PathBuf> {
     let mut imported = BTreeSet::new();
     let modules = files.into_iter().map(|file| {
         let source = source_text(sources, &canonical_machine_path(&file)).unwrap_or_default();
-        let program = parser::parse(&source, "").0;
-        let module = program.and_then(|program| {
-            imported.extend(program.imports.into_iter().map(|import| import.path));
-            program.module
+        let header = parser::declarations(&source);
+        let module = header.and_then(|(module, imports)| {
+            imported.extend(imports.into_iter().map(|import| import.path));
+            module
         });
         (file, module)
     });

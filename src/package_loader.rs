@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::ast;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
@@ -13,6 +14,12 @@ use crate::span::Span;
 use crate::std_policy::help_for_removed_module;
 use crate::toolchain;
 use crate::type_names;
+
+mod request;
+mod revisions;
+pub use request::LoadRequest;
+use request::{Context, ParsedFiles};
+pub(crate) use revisions::SyntaxCache;
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -73,15 +80,26 @@ pub fn load_entry_with_sources(
     options: LoadOptions,
     sources: &Sources,
 ) -> anyhow::Result<PackageLoadResult> {
-    match load(input, options, sources) {
-        Err(err) => match err.downcast::<DiagnosticError>() {
-            Ok(DiagnosticError(diagnostic)) => Ok(PackageLoadResult {
-                diagnostics: vec![*diagnostic],
-                ..PackageLoadResult::default()
-            }),
-            Err(err) => Err(err),
-        },
-        loaded => loaded,
+    LoadRequest::single(sources).load_entry(input, options)
+}
+
+impl LoadRequest<'_> {
+    /// Like [load_entry_with_sources], with this request's source snapshot.
+    pub fn load_entry(
+        &mut self,
+        input: &Path,
+        options: LoadOptions,
+    ) -> anyhow::Result<PackageLoadResult> {
+        match self.load(input, options) {
+            Err(err) => match err.downcast::<DiagnosticError>() {
+                Ok(DiagnosticError(diagnostic)) => Ok(PackageLoadResult {
+                    diagnostics: vec![*diagnostic],
+                    ..PackageLoadResult::default()
+                }),
+                Err(err) => Err(err),
+            },
+            loaded => loaded,
+        }
     }
 }
 
@@ -128,38 +146,6 @@ fn missing_program(input: &Path, entry: &Path) -> DiagnosticError {
         .into()
 }
 
-fn load(
-    input: &Path,
-    options: LoadOptions,
-    sources: &Sources,
-) -> anyhow::Result<PackageLoadResult> {
-    let entry = resolve_entry_path(input)?;
-    if !entry.is_file() && !sources.contains_key(&canonical_or_self(entry.clone())) {
-        return Err(missing_program(input, &entry).into());
-    }
-    let project_root = find_project_root(&entry);
-    let dependency_context = resolve_dependency_context(
-        &project_root,
-        PackageOptions {
-            offline: options.offline,
-        },
-    )?;
-    let is_incomplete = dependency_context.is_incomplete;
-    let mut loader = Loader::new(
-        project_dir(&project_root).to_path_buf(),
-        entry,
-        dependency_context.roots,
-        dependency_context.source_roots,
-        sources,
-    );
-    loader.diagnostics.extend(dependency_context.diagnostics);
-    loader.is_incomplete = is_incomplete;
-    loader.index_dependency_roots();
-    loader.visit_entry()?;
-    loader.check_std();
-    Ok(loader.finish())
-}
-
 #[derive(Debug, Clone)]
 struct ParsedModule {
     program: Option<ast::Program>,
@@ -192,12 +178,13 @@ struct Loader<'a> {
     sources: &'a Sources,
     project_root: PathBuf,
     entry_path: PathBuf,
-    module_roots: Vec<PathBuf>,
-    project_excluded_roots: Vec<PathBuf>,
-    parse_cache: BTreeMap<PathBuf, ParsedModule>,
+    context: &'a Context,
+    shared: Option<&'a mut ParsedFiles>,
+    history: Option<&'a mut SyntaxCache>,
+    parse_cache: ParsedFiles,
     /// `std.iterator` as in its file, while `parse_cache` has it without its parts about
     /// the [`COLLECTIONS`].
-    whole_iterator: Option<(PathBuf, ast::Program)>,
+    whole_iterator: Option<(PathBuf, Rc<ParsedModule>)>,
     /// The program needs all parts of `std.iterator`.
     needs_whole_iterator: bool,
     module_index: BTreeMap<String, PathBuf>,
@@ -218,41 +205,24 @@ struct Loader<'a> {
     visited: BTreeSet<PathBuf>,
     ordered: Vec<PathBuf>,
     reported_cycles: BTreeSet<String>,
-    // Package roots (the project root and every dependency root) with their
-    // package names, deepest first.
-    package_roots: Vec<(PathBuf, String)>,
-    // Name of the project's own package; also used for loaded files outside
-    // every package root.
-    root_package: String,
 }
 
 impl<'a> Loader<'a> {
     fn new(
         project_root: PathBuf,
         entry_path: PathBuf,
-        module_roots: Vec<PathBuf>,
-        project_excluded_roots: Vec<PathBuf>,
+        context: &'a Context,
         sources: &'a Sources,
+        shared: Option<&'a mut ParsedFiles>,
+        history: Option<&'a mut SyntaxCache>,
     ) -> Self {
-        let mut project_excluded_roots = project_excluded_roots
-            .into_iter()
-            .map(canonical_or_self)
-            .collect::<Vec<_>>();
-        project_excluded_roots.sort();
-        project_excluded_roots.dedup();
-        let module_roots = module_roots
-            .into_iter()
-            .map(canonical_or_self)
-            .collect::<Vec<_>>();
-        let (root_package, package_roots) =
-            package_names(&project_root, &module_roots, &project_excluded_roots);
-
         Self {
             sources,
             project_root,
             entry_path: canonical_or_self(entry_path),
-            module_roots,
-            project_excluded_roots,
+            context,
+            shared,
+            history,
             parse_cache: BTreeMap::new(),
             whole_iterator: None,
             needs_whole_iterator: false,
@@ -268,28 +238,28 @@ impl<'a> Loader<'a> {
             visited: BTreeSet::new(),
             ordered: Vec::new(),
             reported_cycles: BTreeSet::new(),
-            package_roots,
-            root_package,
         }
     }
 
     /// Package of a loaded file: the package whose root is the deepest one
     /// containing the file, otherwise the project's own package.
     fn package_for_file(&self, file: &Path) -> String {
-        self.package_roots
+        self.context
+            .package_roots
             .iter()
             .find(|(root, _)| file.starts_with(root))
             .map(|(_, name)| name.clone())
-            .unwrap_or_else(|| self.root_package.clone())
+            .unwrap_or_else(|| self.context.root_package.clone())
     }
 
-    fn finish(self) -> PackageLoadResult {
+    fn finish(mut self) -> PackageLoadResult {
         let module_order = self
             .ordered
             .iter()
             .filter_map(|path| self.module_path_by_file.get(path).cloned())
             .collect::<Vec<_>>();
 
+        let parsed_module_count = self.parse_cache.len();
         let (mut program, item_modules, module_imports, module_files, module_packages) =
             self.merge_program();
         if let Some(program) = &mut program {
@@ -302,7 +272,6 @@ impl<'a> Loader<'a> {
             };
             impl_heads::decide(program, &modules);
         }
-        let parsed_module_count = self.parse_cache.len();
 
         PackageLoadResult {
             program,
@@ -316,56 +285,40 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Indexes the source roots of resolved package dependencies. These are
-    /// bounded package trees, so they are indexed up front.
-    fn index_dependency_roots(&mut self) {
-        let mut roots = self.module_roots.clone();
-        roots.sort();
-        roots.dedup();
-        for root in roots {
-            self.index_root(&root, &[]);
-        }
-    }
-
-    /// Indexes every module declared under the project root. Runs at most once,
-    /// and only when an import needs it: checking a standalone file that imports
-    /// nothing outside std never walks the directory it lives in.
     fn ensure_project_indexed(&mut self) {
-        if self.project_indexed {
-            return;
-        }
         self.project_indexed = true;
-        let root = self.project_root.clone();
-        let exclusions = self.project_excluded_roots.clone();
-        self.index_root(&root, &exclusions);
+        self.context.project.get_or_init(|| {
+            request::index(
+                std::slice::from_ref(&self.project_root),
+                &self.context.excluded,
+                self.sources,
+            )
+        });
     }
 
-    fn index_root(&mut self, root: &Path, exclusions: &[PathBuf]) {
-        let mut files = Vec::new();
-        collect_aic_files(root, &mut files);
-        // A file that is not written yet.
-        let is_new = |file: &&PathBuf| file.starts_with(root) && !file.exists();
-        files.extend(self.sources.keys().filter(is_new).cloned());
-        let files = files
+    /// Only a complete parse can confirm that a candidate declares this name.
+    /// For example an unrecoverable error can leave it without a program.
+    fn register_candidates(&mut self, key: &str) {
+        let context = self.context;
+        let local = context.project.get().filter(|_| self.project_indexed);
+        let candidates = context
+            .dependencies
+            .get(key)
             .into_iter()
-            .map(canonical_or_self)
-            .filter(|file| exclusions.is_empty() || !path_matches_any_root(file, exclusions))
-            .collect::<BTreeSet<_>>();
-
-        for file in files {
-            // Unreadable files cannot be imported; skip them instead of failing
-            // the whole load because of an unrelated file.
-            if self.ensure_parsed(&file).is_err() {
+            .chain(local.and_then(|index| index.get(key)))
+            .flatten();
+        for file in candidates {
+            if self.module_path_by_file.contains_key(file) || self.ensure_parsed(file).is_err() {
                 continue;
             }
-            let declared = self
+            if let Some(module) = self
                 .parse_cache
-                .get(&file)
+                .get(file)
                 .and_then(|parsed| parsed.program.as_ref())
                 .and_then(|program| program.module.as_ref())
-                .map(|module| (module.path.clone(), module.span));
-            if let Some((module_path, span)) = declared {
-                self.register_module(&module_path, &file, span);
+                .cloned()
+            {
+                self.register_module(&module.path, file, module.span);
             }
         }
     }
@@ -392,6 +345,7 @@ impl<'a> Loader<'a> {
     /// Looks up an indexed module and reports E2105 once if the name is declared
     /// by more than one file.
     fn lookup_module(&mut self, key: &str) -> Option<PathBuf> {
+        self.register_candidates(key);
         let path = self.module_index.get(key)?.clone();
         if let Some(duplicates) = self.duplicate_modules.get(key) {
             if self.reported_duplicates.insert(key.to_string()) {
@@ -429,7 +383,7 @@ impl<'a> Loader<'a> {
             return Ok(());
         };
         if let Some(parsed) = self.parse_cache.get_mut(&path) {
-            parsed.program = Some(program);
+            *parsed = program;
         }
         self.diagnostics.truncate(earlier_diagnostics);
         self.reported_duplicates.clear();
@@ -441,15 +395,21 @@ impl<'a> Loader<'a> {
 
     /// Takes the parts about the [`COLLECTIONS`] out of `path` when it is `std.iterator`.
     fn leave_collections_out(&mut self, path: &Path) {
-        let parsed = self.parse_cache.get_mut(path);
-        let program = parsed.and_then(|parsed| parsed.program.as_mut());
-        let Some(program) = program.filter(|program| {
-            let module = program.module.as_ref();
-            module.is_some_and(|module| module.path.join(".") == ITERATOR_MODULE)
-        }) else {
+        let Some(parsed) = self.parse_cache.get_mut(path) else {
             return;
         };
-        let whole = program.clone();
+        let module = parsed
+            .program
+            .as_ref()
+            .and_then(|program| program.module.as_ref());
+        if !module.is_some_and(|module| module.path.join(".") == ITERATOR_MODULE) {
+            return;
+        }
+        let whole = Rc::clone(parsed);
+        let program = Rc::make_mut(parsed)
+            .program
+            .as_mut()
+            .expect("iterator module");
         let is_collection = |module: &str| COLLECTIONS.iter().any(|(name, _)| *name == module);
         program
             .imports
@@ -489,7 +449,7 @@ impl<'a> Loader<'a> {
         self.diagnostics.push(diagnostic.with_help(other.help));
     }
 
-    fn merge_program(&self) -> MergedProgram {
+    fn merge_program(&mut self) -> MergedProgram {
         let empty = || {
             (
                 None,
@@ -506,6 +466,8 @@ impl<'a> Loader<'a> {
             return empty();
         };
 
+        let module = entry_program.module.clone();
+        let span = entry_program.span;
         let mut merged_items = Vec::new();
         let mut item_modules = Vec::new();
         let mut merged_imports: BTreeMap<String, ast::ImportDecl> = BTreeMap::new();
@@ -513,8 +475,10 @@ impl<'a> Loader<'a> {
         let mut module_files: BTreeMap<String, String> = BTreeMap::new();
         let mut module_packages: BTreeMap<String, String> = BTreeMap::new();
         for path in &self.ordered {
-            if let Some(parsed) = self.parse_cache.get(path) {
-                if let Some(program) = &parsed.program {
+            if let Some(parsed) = self.parse_cache.remove(path) {
+                // Consume each owned tree. Only a tree still needed by another
+                // entry must be copied before impl-head resolution mutates it.
+                if let Some(program) = Rc::unwrap_or_clone(parsed).program {
                     let module_name = program
                         .module
                         .as_ref()
@@ -540,9 +504,9 @@ impl<'a> Loader<'a> {
                             .or_insert_with(|| import.clone());
                         imports_for_module.insert(import.path.join("."));
                     }
-                    merged_items.extend(program.items.clone());
-                    for _ in &program.items {
+                    for item in program.items {
                         item_modules.push(program.module.as_ref().map(|m| m.path.clone()));
+                        merged_items.push(item);
                     }
                 }
             }
@@ -550,10 +514,10 @@ impl<'a> Loader<'a> {
 
         (
             Some(ast::Program {
-                module: entry_program.module.clone(),
+                module,
                 imports: merged_imports.into_values().collect(),
                 items: merged_items,
-                span: entry_program.span,
+                span,
             }),
             item_modules,
             module_imports,
@@ -614,6 +578,7 @@ impl<'a> Loader<'a> {
         };
 
         if let Some(module) = &program.module {
+            self.register_candidates(&module.path.join("."));
             // Loaded files never count as duplicates: the entry may be a copy of
             // an indexed module (for example a test harness copy) and shadows it.
             self.module_path_by_file
@@ -779,6 +744,7 @@ impl<'a> Loader<'a> {
     /// Nothing uses it.
     fn own_file_of_std_module(&mut self) -> Option<(String, PathBuf)> {
         for (path, used) in self.std_files.clone() {
+            self.register_candidates(&path.join("."));
             let of_dependency = self.module_index.get(&path.join(".")).cloned();
             let of_project = self.conventional_candidates(&path);
             for file in of_project.into_iter().chain(of_dependency) {
@@ -844,20 +810,39 @@ impl<'a> Loader<'a> {
         if self.parse_cache.contains_key(&canonical) {
             return Ok(());
         }
+        if let Some(parsed) = self
+            .shared
+            .as_ref()
+            .and_then(|shared| shared.get(&canonical))
+        {
+            self.parse_cache.insert(canonical, Rc::clone(parsed));
+            return Ok(());
+        }
+        let on_disk;
         let source = match self.sources.get(&canonical) {
-            Some(source) => source.clone(),
-            None => fs::read_to_string(&canonical)?,
+            Some(open) => open,
+            None => {
+                on_disk = fs::read_to_string(&canonical)?;
+                &on_disk
+            }
         };
-        let parse_label = machine_paths::normalize_separators_path(&canonical);
-        let (program, diagnostics) = parser::parse(&source, &parse_label);
-        self.parse_cache.insert(
-            canonical,
-            ParsedModule {
+        let parse = || {
+            let parse_label = machine_paths::normalize_separators_path(&canonical);
+            let (program, diagnostics) = parser::parse(source, &parse_label);
+            Rc::new(ParsedModule {
                 program,
                 diagnostics,
-                names_collections: names_collections(&source),
-            },
-        );
+                names_collections: names_collections(source),
+            })
+        };
+        let parsed = match &mut self.history {
+            Some(cache) => cache.parse(&canonical, source, parse),
+            None => parse(),
+        };
+        if let Some(shared) = &mut self.shared {
+            shared.insert(canonical.clone(), Rc::clone(&parsed));
+        }
+        self.parse_cache.insert(canonical, parsed);
         Ok(())
     }
 }

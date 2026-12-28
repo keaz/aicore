@@ -1,9 +1,8 @@
+import std.bytes;
 import std.io;
 import std.net;
-import std.string;
-import std.bytes;
 
-fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io, net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
         Err(_) => return 1,
@@ -25,11 +24,16 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => return 1,
     };
 
-    let recv_op = match async_tcp_recv_submit(server, 32, 2000) {
+    // The server can wait for a byte and send one on the same stream.
+    let recv_op = match async_tcp_recv_submit(server, 1, 2000) {
         Ok(op) => op,
         Err(_) => return 1,
     };
-    let sent = match tcp_send(client, bytes.from_string("ping")) {
+    let send_op = match async_tcp_send_submit(server, bytes.from_string("s")) {
+        Ok(op) => op,
+        Err(_) => return 1,
+    };
+    let sent = match tcp_send(client, bytes.from_string("c")) {
         Ok(n) => n,
         Err(_) => 0,
     };
@@ -38,11 +42,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => bytes.empty(),
     };
 
-    let send_back = match async_tcp_send(server, bytes.from_string("pong"), 2000) {
+    let send_back = match async_wait_int(send_op, 2000) {
         Ok(n) => n,
         Err(_) => 0,
     };
-    let echoed = match tcp_recv(client, 32, 2000) {
+    let client_read = match tcp_recv(client, 1, 2000) {
         Ok(v) => v,
         Err(_) => bytes.empty(),
     };
@@ -51,12 +55,20 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Ok(_) => 1,
         Err(_) => 0,
     };
-    let close_count =
-        (match tcp_close(client) { Ok(_) => 1, Err(_) => 0 }) +
-        (match tcp_close(server) { Ok(_) => 1, Err(_) => 0 }) +
-        (match tcp_close(listener) { Ok(_) => 1, Err(_) => 0 });
+    let close_count = match tcp_close(client) {
+        Ok(_) => 1,
+        Err(_) => 0,
+    } + match tcp_close(server) {
+        Ok(_) => 1,
+        Err(_) => 0,
+    } + match tcp_close(listener) {
+        Ok(_) => 1,
+        Err(_) => 0,
+    };
 
-    if sent == 4 && bytes.byte_len(received) == 4 && send_back == 4 && bytes.byte_len(echoed) == 4 && shutdown_ok == 1 && close_count == 3 {
+    let server_ok = send_back == 1 && bytes.to_string_lossy(received) == "c";
+    let client_ok = sent == 1 && bytes.to_string_lossy(client_read) == "s";
+    if server_ok && client_ok && shutdown_ok == 1 && close_count == 3 {
         print_int(42);
     } else {
         print_int(0);

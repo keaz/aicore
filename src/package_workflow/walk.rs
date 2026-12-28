@@ -17,6 +17,9 @@ pub(super) struct Commits<'a> {
     lock: Option<&'a Lockfile>,
     purpose: Purpose,
     is_offline: bool,
+    /// Members of a workspace can reach the same path dependency. Read its
+    /// bytes once per resolution, never across requests or for git packages.
+    pub(super) checksums: BTreeMap<PathBuf, super::PackageRevision>,
     /// The tags of each repository that answered.
     tags: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -36,6 +39,7 @@ impl<'a> Commits<'a> {
             purpose,
             is_offline,
             tags: BTreeMap::new(),
+            checksums: BTreeMap::new(),
         }
     }
 
@@ -221,6 +225,17 @@ impl<'a, 'lock> Walk<'a, 'lock> {
         };
         let checksum = match &git {
             Some(_) => super::checksum_of_all_files(&root)?,
+            None if self.commits.purpose == Purpose::Use => {
+                match self.commits.checksums.entry(root.clone()) {
+                    std::collections::btree_map::Entry::Occupied(found) => {
+                        found.get().checksum.clone()
+                    }
+                    std::collections::btree_map::Entry::Vacant(slot) => slot
+                        .insert(super::package_revision(&root)?)
+                        .checksum
+                        .clone(),
+                }
+            }
             None => compute_package_checksum(&root)?,
         };
         let place = match git.clone() {

@@ -32,6 +32,7 @@ use crate::parser::{self, STRUCT_LET_TMP_PREFIX};
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 use crate::type_names::{self, Group};
+use std::rc::Rc;
 
 /// The first letter of a name in a file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -416,7 +417,7 @@ fn heads(ty: &str) -> impl Iterator<Item = &str> {
 
 /// A compiled program with the file of each of its items.
 struct Program {
-    front: FrontendOutput,
+    front: Rc<FrontendOutput>,
     /// The file of each item.
     files_of_items: Vec<PathBuf>,
     files: BTreeMap<String, PathBuf>,
@@ -451,6 +452,10 @@ impl Program {
     }
 
     fn of(front: FrontendOutput) -> Self {
+        Self::shared(Rc::new(front))
+    }
+
+    fn shared(front: Rc<FrontendOutput>) -> Self {
         let entry_file = canonical_machine_path_buf(Path::new(&front.file));
         let files = files_of_modules(&front);
         let files_of_items = files_of_items(&front);
@@ -1988,7 +1993,7 @@ pub(crate) fn struct_let(name: &str) -> Option<(&str, &str)> {
 /// The files that were read, with the text of the editor for the open ones.
 #[derive(Default)]
 struct Texts {
-    open: Sources,
+    open: Rc<Sources>,
     read: BTreeMap<PathBuf, Option<std::rc::Rc<Source>>>,
 }
 
@@ -2041,7 +2046,23 @@ impl Names {
     /// `open` has the text of the files that an editor has open, by their
     /// canonical paths.
     pub fn new(word: &str, open: Sources) -> Self {
-        Self {
+        Self::from_revision(word, Rc::new(open), None)
+    }
+
+    /// The same entry is chosen for a warm lookup and a new search.
+    pub(crate) fn project_entry(file: &Path) -> Option<PathBuf> {
+        let root = find_project_root(file);
+        resolve_entry_path(project_dir(&root))
+            .ok()
+            .filter(|entry| entry.exists() && *entry != file)
+    }
+
+    pub(crate) fn from_revision(
+        word: &str,
+        open: Rc<Sources>,
+        front: Option<Rc<FrontendOutput>>,
+    ) -> Self {
+        let mut names = Self {
             word: word.to_string(),
             new: None,
             texts: Texts {
@@ -2051,7 +2072,11 @@ impl Names {
             programs: Vec::new(),
             files: BTreeMap::new(),
             taken: BTreeSet::new(),
+        };
+        if let Some(front) = front {
+            names.add_program(Program::shared(front));
         }
+        names
     }
 
     /// Looks for another word from now on, in the same programs.
@@ -2082,9 +2107,7 @@ impl Names {
         };
         let mut index = self.program_with(file);
         if index.is_none() && self.programs.is_empty() {
-            let root = find_project_root(file);
-            let entry = resolve_entry_path(project_dir(&root)).ok();
-            if let Some(entry) = entry.filter(|entry| entry.exists() && *entry != file) {
+            if let Some(entry) = Self::project_entry(file) {
                 self.load(&entry);
                 index = self.program_with(file);
             }
@@ -2182,7 +2205,10 @@ impl Names {
 
     /// Gives the program of [`Names::of_program`] back.
     pub(crate) fn into_program(self) -> Option<FrontendOutput> {
-        self.programs.into_iter().next().map(|(it, _)| it.front)
+        self.programs
+            .into_iter()
+            .next()
+            .and_then(|(it, _)| Rc::into_inner(it.front))
     }
 
     /// Where the item `index`, or its member `name`, has its name.

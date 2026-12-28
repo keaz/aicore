@@ -1201,12 +1201,12 @@ pub fn block_contains_return(block: &Block) -> bool {
 pub fn visit_exprs_mut(program: &mut Program, f: &mut dyn FnMut(&mut Expr)) {
     fn function(func: &mut Function, f: &mut dyn FnMut(&mut Expr)) {
         if let Some(req) = func.requires.as_mut() {
-            walk_expr_mut(req, f);
+            visit_expr_mut(req, f);
         }
         if let Some(ens) = func.ensures.as_mut() {
-            walk_expr_mut(ens, f);
+            visit_expr_mut(ens, f);
         }
-        walk_block_mut(&mut func.body, f);
+        visit_block_mut(&mut func.body, f);
     }
     for item in &mut program.items {
         match item {
@@ -1214,11 +1214,11 @@ pub fn visit_exprs_mut(program: &mut Program, f: &mut dyn FnMut(&mut Expr)) {
             Item::Struct(strukt) => {
                 for field in &mut strukt.fields {
                     if let Some(default) = field.default_value.as_mut() {
-                        walk_expr_mut(default, f);
+                        visit_expr_mut(default, f);
                     }
                 }
                 if let Some(invariant) = strukt.invariant.as_mut() {
-                    walk_expr_mut(invariant, f);
+                    visit_expr_mut(invariant, f);
                 }
             }
             Item::Enum(_) | Item::Effect(_) => {}
@@ -1289,88 +1289,101 @@ pub fn blocks_of(expr: &Expr) -> Vec<&Block> {
 /// Calls `f` on the expressions of `block` and on all in them, parents before
 /// children.
 pub fn visit_block_mut(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
-    walk_block_mut(block, f);
+    walk_block_mut::<false>(block, f);
 }
 
-fn walk_block_mut(block_ref: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+/// As in [visit_block_mut], but visit each expression after its children.
+/// A replacement made by the callback is never visited again.
+pub(crate) fn visit_block_mut_postorder(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    walk_block_mut::<true>(block, f);
+}
+
+/// As in [visit_expr_mut], but visit each expression after its children.
+pub(crate) fn visit_expr_mut_postorder(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    walk_expr_mut::<true>(expr, f);
+}
+
+fn walk_block_mut<const POSTORDER: bool>(block_ref: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     for stmt in &mut block_ref.stmts {
         match stmt {
             Stmt::Let { expr: value, .. }
             | Stmt::Assign { expr: value, .. }
             | Stmt::Expr { expr: value, .. }
-            | Stmt::Assert { expr: value, .. } => walk_expr_mut(value, f),
+            | Stmt::Assert { expr: value, .. } => walk_expr_mut::<POSTORDER>(value, f),
             Stmt::Return { expr: value, .. } => {
                 if let Some(value) = value {
-                    walk_expr_mut(value, f);
+                    walk_expr_mut::<POSTORDER>(value, f);
                 }
             }
         }
     }
     if let Some(tail) = block_ref.tail.as_mut() {
-        walk_expr_mut(tail, f);
+        walk_expr_mut::<POSTORDER>(tail, f);
     }
 }
 
-fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
-    f(e);
+fn walk_expr_mut<const POSTORDER: bool>(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    if !POSTORDER {
+        f(e);
+    }
     match &mut e.kind {
         ExprKind::Call { callee, args, .. } => {
-            walk_expr_mut(callee, f);
+            walk_expr_mut::<POSTORDER>(callee, f);
             for arg in args {
-                walk_expr_mut(arg, f);
+                walk_expr_mut::<POSTORDER>(arg, f);
             }
         }
         ExprKind::TemplateLiteral { args, .. } => {
             for arg in args {
-                walk_expr_mut(arg, f);
+                walk_expr_mut::<POSTORDER>(arg, f);
             }
         }
         ExprKind::Closure { body, .. }
         | ExprKind::Loop { body, .. }
         | ExprKind::UnsafeBlock { block: body }
-        | ExprKind::Block { block: body } => walk_block_mut(body, f),
+        | ExprKind::Block { block: body } => walk_block_mut::<POSTORDER>(body, f),
         ExprKind::If {
             cond,
             then_block,
             else_block,
         } => {
-            walk_expr_mut(cond, f);
-            walk_block_mut(then_block, f);
-            walk_block_mut(else_block, f);
+            walk_expr_mut::<POSTORDER>(cond, f);
+            walk_block_mut::<POSTORDER>(then_block, f);
+            walk_block_mut::<POSTORDER>(else_block, f);
         }
         ExprKind::While { cond, body, .. } => {
-            walk_expr_mut(cond, f);
-            walk_block_mut(body, f);
+            walk_expr_mut::<POSTORDER>(cond, f);
+            walk_block_mut::<POSTORDER>(body, f);
         }
         ExprKind::Break { expr: value, .. } | ExprKind::Return { expr: value } => {
             if let Some(value) = value {
-                walk_expr_mut(value, f);
+                walk_expr_mut::<POSTORDER>(value, f);
             }
         }
         ExprKind::Match {
             expr: scrutinee,
             arms,
         } => {
-            walk_expr_mut(scrutinee, f);
+            walk_expr_mut::<POSTORDER>(scrutinee, f);
             for arm in arms {
                 if let Some(guard) = arm.guard.as_mut() {
-                    walk_expr_mut(guard, f);
+                    walk_expr_mut::<POSTORDER>(guard, f);
                 }
-                walk_expr_mut(&mut arm.body, f);
+                walk_expr_mut::<POSTORDER>(&mut arm.body, f);
             }
         }
         ExprKind::Binary { lhs, rhs, .. } => {
-            walk_expr_mut(lhs, f);
-            walk_expr_mut(rhs, f);
+            walk_expr_mut::<POSTORDER>(lhs, f);
+            walk_expr_mut::<POSTORDER>(rhs, f);
         }
         ExprKind::Unary { expr: inner, .. }
         | ExprKind::Borrow { expr: inner, .. }
         | ExprKind::Await { expr: inner }
-        | ExprKind::Try { expr: inner } => walk_expr_mut(inner, f),
-        ExprKind::FieldAccess { base, .. } => walk_expr_mut(base, f),
+        | ExprKind::Try { expr: inner } => walk_expr_mut::<POSTORDER>(inner, f),
+        ExprKind::FieldAccess { base, .. } => walk_expr_mut::<POSTORDER>(base, f),
         ExprKind::StructInit { fields, .. } => {
             for (_, value, _) in fields {
-                walk_expr_mut(value, f);
+                walk_expr_mut::<POSTORDER>(value, f);
             }
         }
         ExprKind::Int(..)
@@ -1381,6 +1394,9 @@ fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | ExprKind::Unit
         | ExprKind::Var(_)
         | ExprKind::Continue { .. } => {}
+    }
+    if POSTORDER {
+        f(e);
     }
 }
 
@@ -1421,7 +1437,7 @@ pub fn resolve_invariant_self(
 /// Calls `f` on `e` and every expression inside it, parents before
 /// children (the expression-level form of `visit_exprs_mut`).
 pub fn visit_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
-    walk_expr_mut(e, f);
+    walk_expr_mut::<false>(e, f);
 }
 
 #[cfg(test)]

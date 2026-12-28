@@ -4368,18 +4368,18 @@ static int64_t aic_rt_mock_read_line(char** out_ptr, int64_t* out_len) {
     return result;
 }
 
-/* The rest of the mocked input, with its line ends. Returns 1 when no input is left. */
-static int64_t aic_rt_mock_read_rest(char** out_ptr, int64_t* out_len) {
+/* Copy at most one chunk of the mock, with its line ends. Returns 1 at EOF. */
+static int64_t aic_rt_mock_read_into(char* bytes, size_t capacity, int64_t* out_len) {
     (void)pthread_mutex_lock(&aic_rt_mock_lock);
     aic_rt_mock_load_stdin_from_env_locked();
     int64_t result = 1;
     if (aic_rt_mock_stdin_data != NULL && aic_rt_mock_stdin_offset < aic_rt_mock_stdin_len) {
         size_t len = aic_rt_mock_stdin_len - aic_rt_mock_stdin_offset;
-        char* rest = (char*)malloc(len + 1);
-        memcpy(rest, aic_rt_mock_stdin_data + aic_rt_mock_stdin_offset, len);
-        rest[len] = '\0';
-        aic_rt_mock_stdin_offset = aic_rt_mock_stdin_len;
-        *out_ptr = rest;
+        if (len > capacity) {
+            len = capacity;
+        }
+        memcpy(bytes, aic_rt_mock_stdin_data + aic_rt_mock_stdin_offset, len);
+        aic_rt_mock_stdin_offset += len;
         *out_len = (int64_t)len;
         result = 0;
     }
@@ -4706,8 +4706,10 @@ static size_t aic_rt_io_utf8_char_width(unsigned char lead) {
 
 /* The caller holds the lock of `stdin`. */
 static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
-    size_t cap = 128;
-    char* line = (char*)malloc(cap + 1);
+    /* A short line needs only its final, owned allocation. EOF needs none. */
+    char short_line[128];
+    size_t cap = sizeof(short_line);
+    char* line = short_line;
 
     size_t len = 0;
     int ch = EOF;
@@ -4722,33 +4724,43 @@ static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
             }
             break;
         }
-        if (len + 1 >= cap) {
-            size_t next_cap = cap * 2;
-            if (next_cap <= cap || next_cap > SIZE_MAX - 1) {
-                free(line);
+        if (len == cap) {
+            if (cap > (SIZE_MAX - 1) / 2) {
+                if (line != short_line) {
+                    free(line);
+                }
                 return 3;
             }
-            char* grown = (char*)realloc(line, next_cap + 1);
-            line = grown;
-            cap = next_cap;
+            cap *= 2;
+            if (line == short_line) {
+                line = (char*)malloc(cap + 1);
+                memcpy(line, short_line, len);
+            } else {
+                line = (char*)realloc(line, cap + 1);
+            }
         }
         line[len++] = (char)ch;
     }
 
     if (ch == EOF && ferror(stdin)) {
         clearerr(stdin);
-        free(line);
+        if (line != short_line) {
+            free(line);
+        }
         return 3;
     }
     if (ch == EOF && len == 0) {
-        free(line);
         return 1;
     }
 
-    line[len] = '\0';
     if (out_ptr != NULL) {
+        if (line == short_line) {
+            line = (char*)malloc(len + 1);
+            memcpy(line, short_line, len);
+        }
+        line[len] = '\0';
         *out_ptr = line;
-    } else {
+    } else if (line != short_line) {
         free(line);
     }
     if (out_len != NULL) {
@@ -5718,6 +5730,23 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
         return;
     }
     if (base != NULL && aic_rt_own(base)) {
+        /* A queue can have enough room before the view. Reuse it only after
+         * skipping at least half as many slots as we move, so repeated pushes
+         * cost constant time on average. A skipped slot can still hold an
+         * element if the buffer used to be shared. Leave observable releases,
+         * marks and elements behind the view to the ordinary path. */
+        if (need > value->cap && need <= value->offset + value->cap &&
+            value->offset >= (value->len + 1) / 2 && (ops == NULL || !ops->ordered) &&
+            aic_rt_block_of(base)->meta.committed == (int64_t)(value->offset + value->len)) {
+            aic_rt_vec_elems_release(ops, base, (int64_t)value->offset, value->elem);
+            memmove(value->base, value->ptr, value->len * value->elem);
+            aic_rt_count_copy(value->len * value->elem);
+            value->ptr = base;
+            value->cap += value->offset;
+            value->offset = 0;
+            aic_rt_block_of(base)->meta.committed = (int64_t)need;
+            return;
+        }
         size_t min_cap =
             need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
         aic_rt_growth_starts(value);
@@ -6329,7 +6358,7 @@ void aic_rt_vec_remove_at(
 /* Takes element `index` out of the Vec. The element moves to `out_value`, or a
  * copy of it goes there when another value still reads the buffer. Returns 0,
  * with a zeroed `out_value`, when the index is out of bounds. */
-int64_t aic_rt_vec_take_at(
+static AIC_RT_NOINLINE int64_t aic_rt_vec_take_slow(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -6366,6 +6395,34 @@ int64_t aic_rt_vec_take_at(
     aic_rt_vec_end_removal(&value, ops);
     taken.ops = NULL;
     return 1;
+}
+
+/* A deque often takes the first element. Let clang inline just the view
+ * for plain elements, even when the index becomes known only after inlining
+ * vec.take_at. Neither this value nor another one needs to clear the slot.
+ * At a quarter of the buffer the ordinary path decides whether to shrink. */
+__attribute__((always_inline)) int64_t aic_rt_vec_take_at(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t index,
+    int64_t elem_size,
+    unsigned char* out_value,
+    const AicRtElemOps* ops
+) {
+    if (ops == NULL && index == 0) {
+        AicVecParts value;
+        if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+            return 0;
+        }
+        if (value.len > (value.offset + value.cap) / 4 && value.offset < AIC_RT_VEC_MAX_OFFSET) {
+            aic_rt_copy_value(out_value, value.ptr, value.elem);
+            aic_rt_vec_skip_first(&value);
+            aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+            return 1;
+        }
+    }
+    return aic_rt_vec_take_slow(io_ptr, io_len, io_cap, index, elem_size, out_value, ops);
 }
 
 /* Like aic_rt_vec_take_at, but the last element moves to the free place, so

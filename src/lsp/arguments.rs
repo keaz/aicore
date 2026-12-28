@@ -382,9 +382,9 @@ impl LspServer {
 
         let mut open = self.open_files();
         let file = machine_paths::canonical_machine_path_buf(&path);
-        open.insert(file, call.completed.clone());
+        Rc::make_mut(&mut open).insert(file, call.completed.clone());
         let (start, name) = &call.name;
-        let mut names = Names::new(name, open.clone());
+        let mut names = Names::from_revision(name, open.clone(), None);
         let Some(Meaning::Declared { shown, .. }) = names.meaning(&path, *start) else {
             return Ok(Value::Null);
         };

@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use aicore::cli_contract::EXIT_DIAGNOSTIC_ERROR;
 use aicore::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CodegenOptions, CompileOptions, OptimizationLevel,
+    compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CodegenOptions,
+    CompileOptions, OptimizationLevel,
 };
 use aicore::cost::Settings;
 use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_without_tests, FrontendOptions};
@@ -83,6 +83,8 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
         phase_timing("frontend.verify", front.timings.verify_ms),
     ];
 
+    // This historical sample includes call planning and proof collection.
+    // The opt-in compiler work log records each of them separately.
     let lower_started = Instant::now();
     let lowered = front.lowered_for(ArtifactKind::Exe, &link);
     samples.push(phase_timing(
@@ -91,8 +93,8 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     ));
 
     let llvm_started = Instant::now();
-    let llvm = match emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = match emit_llvm_from_lowered(
+        lowered,
         Some(&front.resolution),
         &options.input.to_string_lossy(),
         CodegenOptions::default(),

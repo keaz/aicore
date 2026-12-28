@@ -54,6 +54,46 @@ pub(super) fn is_too_large(ty: &str) -> bool {
     levels > MOST_TYPE_LEVELS || ty.len() > MOST_BYTES
 }
 
+/// A load error normally hides the semantic diagnostics, except if the checker
+/// stops at its type limit. A body that only uses scalar operations and closed
+/// types cannot construct such a type. Keep the full check for aliases, compound
+/// declarations and expressions that can grow a type, including tuples and calls.
+pub(crate) fn may_exceed_type_limit(program: &ir::Program) -> bool {
+    if program
+        .types
+        .iter()
+        .any(|ty| is_too_large(&ty.repr) || has_projection(&ty.repr))
+    {
+        return true;
+    }
+    for item in &program.items {
+        let ir::Item::Function(func) = item else {
+            return true;
+        };
+        if !func.generics.is_empty() || super::decode_internal_type_alias(&func.name).is_some() {
+            return true;
+        }
+        let mut grows = false;
+        let mut visit = |expr: &ir::Expr| {
+            grows |= matches!(
+                expr.kind,
+                ir::ExprKind::Call { .. }
+                    | ir::ExprKind::Closure { .. }
+                    | ir::ExprKind::Borrow { .. }
+                    | ir::ExprKind::StructInit { .. }
+            );
+        };
+        crate::ownership::visit_block(&func.body, &mut visit);
+        for clause in func.requires.iter().chain(&func.ensures) {
+            crate::ownership::visit_expr(clause, &mut visit);
+        }
+        if grows {
+            return true;
+        }
+    }
+    false
+}
+
 impl Checker<'_> {
     /// `ty`, or an unknown type when it is too large.
     pub(super) fn limited(&self, ty: String) -> String {

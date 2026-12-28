@@ -1,10 +1,8 @@
 //! Completion between the braces of `effects { .. }` and `capabilities { .. }`.
 
 use super::*;
-use crate::driver::{run_frontend_with_sources, FrontendOptions};
 use crate::effect_docs::effects_at;
 use crate::effects::{KNOWN_CAPABILITIES, KNOWN_EFFECTS};
-use crate::package_loader::resolve_entry_path;
 
 /// The names of the language that fit at `offset`, when it is in one of the two
 /// clauses, and the effect variables of the function.
@@ -117,9 +115,8 @@ pub(super) fn completion_items(
     declared.chain(language).collect()
 }
 
-/// What the declared effects of a function mean. `active` is the file with the
-/// cursor, whose program has the function.
-pub(super) fn markdown(active: &Path, decl: &SymbolDecl, open: &Sources) -> String {
+/// What the declared effects of a function mean in the active program.
+pub(super) fn markdown(front: &FrontendOutput, decl: &SymbolDecl, open: &Sources) -> String {
     let clauses = decl.signature.rsplit(')').next().unwrap_or_default();
     let clauses = clauses.split_once('{').map_or("", |(_, clauses)| clauses);
     let names = clauses.split(|c: char| c.is_whitespace() || "{},".contains(c));
@@ -128,11 +125,7 @@ pub(super) fn markdown(active: &Path, decl: &SymbolDecl, open: &Sources) -> Stri
     if names.into_iter().all(is_of_language) {
         return String::new();
     }
-    let front = resolve_entry_path(active)
-        .and_then(|entry| run_frontend_with_sources(&entry, FrontendOptions::default(), open));
-    let found = front
-        .ok()
-        .and_then(|front| effects_at(&front, open, &decl.file, decl.span.start));
+    let found = effects_at(front, open, &decl.file, decl.span.start);
     let lines = found.into_iter().flatten().map(|effect| {
         let text = effect.summary.unwrap_or_else(|| match &effect.module {
             Some(module) => format!("declared in `{module}`"),

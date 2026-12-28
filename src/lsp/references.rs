@@ -32,7 +32,7 @@ impl LspServer {
         };
         files.extend(open.keys().filter(is_new).cloned());
 
-        let uses = Names::new(&word, open.clone()).uses(&path, start, &files);
+        let uses = self.names_for(&path, &word).0.uses(&path, start, &files);
         let mut texts = BTreeMap::new();
         let mut locations = Vec::new();
         for found in uses {

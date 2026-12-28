@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use super::parts::{self, SMALLEST_PROGRAM};
 use super::{optimized_parts, run_checked_command};
 use crate::build_cache::BuildCache;
+use crate::telemetry::work;
 
 /// Variables that change what `clang` does. Most of them also show in its arguments.
 const VARIABLES_OF_CLANG: [&str; 14] = [
@@ -64,13 +65,37 @@ pub(super) struct Objects<'a> {
 /// One call of `clang`.
 pub(super) struct Source<'a> {
     /// The name of the file in the folder of the build.
-    pub file: &'a str,
-    pub flags: Vec<String>,
+    file: &'a str,
+    flags: Vec<String>,
     /// What an error says that `aic` was doing.
-    pub action: &'a str,
+    action: &'a str,
+    /// Borrow the text emitted by the compiler. The C runtime and the parts
+    /// of an optimized program already have files of their own.
+    llvm: Option<&'a str>,
+    /// A joined program needs the runtime key for its own key. If the
+    /// program misses the cache, its runtime can use the very same key.
+    key: OnceLock<Option<String>>,
     /// The C runtime with [`AS_BITCODE`] in its flags. The object gets the functions of it
     /// that the program needs, and LLVM can put them into their callers.
     pub joined: Option<Box<Source<'a>>>,
+}
+
+impl<'a> Source<'a> {
+    pub(super) fn new(
+        file: &'a str,
+        flags: Vec<String>,
+        action: &'a str,
+        llvm: Option<&'a str>,
+    ) -> Self {
+        Self {
+            file,
+            flags,
+            action,
+            llvm,
+            key: OnceLock::new(),
+            joined: None,
+        }
+    }
 }
 
 /// `clang` then writes a file that can be joined with a program. It does this itself, so it
@@ -149,7 +174,9 @@ impl<'a> Objects<'a> {
         let processors = std::thread::available_parallelism().map_or(1, usize::from);
         let threads = limit.unwrap_or(processors).min(sources.len());
         let made: anyhow::Result<Vec<(usize, Made)>> = std::thread::scope(|scope| {
-            let threads: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+            let threads: Vec<_> = (1..threads)
+                .map(|_| scope.spawn(work::worker(work)))
+                .collect();
             let mut made = work();
             for thread in threads {
                 made.extend(thread.join().expect("a thread that builds objects"));
@@ -189,11 +216,17 @@ impl<'a> Objects<'a> {
         });
         let key = cached.as_ref().map(|(_, key)| key.clone());
         if let Some((cache, key)) = cached.as_ref().filter(|_| self.reads_cache) {
+            let _read = work::phase("object_read");
             if let Some(files) = self.files_from(cache, key, &object)? {
                 self.from_cache.fetch_add(files.len(), Ordering::Relaxed);
                 let key = Some(key.clone());
                 return Ok(Made { files, key });
             }
+        }
+        if let Some(text) = source.llvm {
+            let path = self.folder.join(source.file);
+            fs::write(&path, text)
+                .with_context(|| format!("failed to write {}", path.display()))?;
         }
         let parts = match &source.joined {
             None => {
@@ -257,6 +290,7 @@ impl<'a> Objects<'a> {
         input: &Path,
         output: &Path,
     ) -> anyhow::Result<()> {
+        let _compile = work::phase("compile");
         let mut command = self.command(source);
         command.args(options).arg("-c").arg(input);
         command.arg("-o").arg(output);
@@ -327,12 +361,9 @@ impl<'a> Objects<'a> {
         }
         let mut flags = source.flags.clone();
         flags.extend(only_machine_code.map(str::to_string));
-        let sources = names.iter().map(|file| Source {
-            file,
-            flags: flags.clone(),
-            action: source.action,
-            joined: None,
-        });
+        let sources = names
+            .iter()
+            .map(|file| Source::new(file, flags.clone(), source.action, None));
         self.made_from(&sources.collect::<Vec<_>>()).map(Some)
     }
 
@@ -344,7 +375,7 @@ impl<'a> Objects<'a> {
         }
         match source.flags.iter().any(|flag| flag == "-g") {
             true => 1,
-            false => parts::number_for_optimized(&self.folder.join(source.file)),
+            false => source.llvm.map_or(1, parts::number_for),
         }
     }
 
@@ -356,6 +387,13 @@ impl<'a> Objects<'a> {
 
     /// Nothing when some part of it is not known.
     fn key(&self, source: &Source) -> Option<String> {
+        let _key = work::phase("object_key");
+        // The source and the flags belong to this build alone. Remember a
+        // failed lookup too, so that both objects agree on bypassing the cache.
+        source.key.get_or_init(|| self.compute_key(source)).clone()
+    }
+
+    fn compute_key(&self, source: &Source) -> Option<String> {
         let is_c = source.file.ends_with(".c");
         let surroundings = {
             let mut known = self.surroundings.lock().ok()?;
@@ -363,7 +401,7 @@ impl<'a> Objects<'a> {
             Arc::clone(of_flags)
         };
         let input = self.folder.join(source.file);
-        let text = || match is_c {
+        let read = || match is_c {
             false => fs::read(&input).ok(),
             true => {
                 // The headers are in this text.
@@ -373,20 +411,22 @@ impl<'a> Objects<'a> {
                 Some(self.without_folder(&text))
             }
         };
-        // Each of them starts `clang`, so a small program would wait for all.
+        // Run the driver probes and preprocessing together. Already emitted
+        // LLVM needs neither a reader thread nor a round trip through a file.
+        let buffer = source.llvm.map(str::as_bytes);
         let (surroundings, text, runtime) = std::thread::scope(|scope| {
-            let text = scope.spawn(text);
+            let text = buffer.is_none().then(|| scope.spawn(work::worker(read)));
             let runtime = source.joined.as_deref();
-            let runtime = runtime.map(|runtime| scope.spawn(|| self.key(runtime)));
+            let runtime = runtime.map(|runtime| scope.spawn(work::worker(|| self.key(runtime))));
             let surroundings = surroundings.get_or_init(|| self.surroundings_of(source));
             (
                 surroundings,
-                text.join().expect("a thread that reads a source"),
+                text.and_then(|job| job.join().expect("a thread that reads a source")),
                 runtime.map(|key| key.join().expect("a thread that makes a key")),
             )
         });
         let mut key = surroundings.clone()?;
-        key.add(text?);
+        key.add(buffer.or(text.as_deref())?);
         if let Some(runtime) = runtime {
             key.add(runtime?);
             key.add(self.number_of_parts(source).to_string());
@@ -397,6 +437,11 @@ impl<'a> Objects<'a> {
     /// The start of the key: everything but the text.
     fn surroundings_of(&self, source: &Source) -> Option<Key> {
         let input = self.folder.join(source.file);
+        if source.llvm.is_some() {
+            // `clang -###` checks that the input exists. It only needs the
+            // name, and one driver plan serves all parts with the same flags.
+            fs::File::create(&input).ok()?;
+        }
         let mut plan = self.command(source);
         plan.arg("-###").arg("-c").arg(&input);
         plan.arg("-o").arg(self.path_of(source));
@@ -443,10 +488,22 @@ impl Key {
 }
 
 fn replace(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    if from.is_empty() {
+        return text.to_vec();
+    }
+    // Preprocessing the runtime gives over a megabyte of text. Use the
+    // standard text search for UTF-8 and preserve arbitrary path bytes too.
+    if let (Ok(text), Ok(from), Ok(to)) = (
+        std::str::from_utf8(text),
+        std::str::from_utf8(from),
+        std::str::from_utf8(to),
+    ) {
+        return text.replace(from, to).into_bytes();
+    }
     let mut result = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((first, after)) = rest.split_first() {
-        if rest.starts_with(from) && !from.is_empty() {
+        if rest.starts_with(from) {
             result.extend_from_slice(to);
             rest = &rest[from.len()..];
         } else {
@@ -530,6 +587,56 @@ mod tests {
             replace(b"\"/t/b-1/x.c\" /t/b-", b"/t/b-1", b"aic-build"),
             b"\"aic-build/x.c\" /t/b-"
         );
+    }
+
+    #[test]
+    fn folder_replacement_keeps_non_utf8_bytes() {
+        assert_eq!(
+            replace(b"/a/\xff/x\xff", b"/a/\xff", b"folder"),
+            b"folder/x\xff"
+        );
+        assert_eq!(replace("ñ ñ".as_bytes(), "ñ".as_bytes(), b"/"), b"/ /");
+        assert_eq!(replace(b"same", b"", b"other"), b"same");
+    }
+
+    #[test]
+    fn the_llvm_buffer_gives_the_same_key_as_the_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (clang, _) = super::super::resolve_clang_binary().expect("clang");
+        let objects = Objects::new(&clang, folder.path(), None);
+        let program = |text| Source::new("main.ll", vec![], "the test", text);
+        let input = folder.path().join("main.ll");
+        let text = "define i64 @number() { ret i64 42 }\n";
+        let key = objects
+            .key(&program(Some(text)))
+            .expect("key from a buffer");
+        // The driver needed a file name, but did not read the program.
+        assert_eq!(fs::metadata(&input).expect("driver input").len(), 0);
+        fs::write(&input, text).expect("the same text");
+        assert_eq!(objects.key(&program(None)).as_ref(), Some(&key));
+        let other = "define i64 @number() { ret i64 43 }\n";
+        let edited = objects.key(&program(Some(other))).expect("the new key");
+        assert_ne!(edited, key);
+    }
+
+    #[test]
+    fn a_joined_key_prepares_the_runtime_key_for_just_this_build() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (clang, _) = super::super::resolve_clang_binary().expect("clang");
+        let build = |text| {
+            fs::write(folder.path().join("runtime.c"), text).expect("the runtime");
+            let objects = Objects::new(&clang, folder.path(), None);
+            let runtime = Source::new("runtime.c", vec![AS_BITCODE.to_string()], "a runtime", None);
+            let mut program = Source::new("main.ll", vec![], "a program", Some("; unchanged\n"));
+            program.joined = Some(Box::new(runtime));
+            let joined = objects.key(&program).expect("the joined key");
+            let runtime = program.joined.as_ref().expect("the runtime");
+            let prepared = runtime.key.get().expect("a prepared runtime key");
+            assert!(prepared.is_some());
+            assert_eq!(&objects.key(runtime), prepared);
+            joined
+        };
+        assert_ne!(build("int n = 1;"), build("int n = 2;"));
     }
 
     #[test]

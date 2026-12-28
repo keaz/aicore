@@ -224,8 +224,15 @@ A block that the value holds more than once gets one copy (`aic_rt_walk_find_cop
 - A value above 64 bytes (`AIC_RT_CONC_VALUE_BYTES`) has a block of its own, and its place has the pointer. So nobody copies a large value while the channel is locked.
 - `aic_rt_conc_send_value` owns the value, whatever the result is. It hands the value over before it locks the channel, because `AIC_RT_SEND` can copy blocks. A value that did not get in ends after the unlock, because its `drop` method can use the channel.
 - `aic_rt_conc_recv_value` copies the value out under the lock. The rest of its work comes after the unlock.
-- With the time 0 both do not wait, and return the statuses of `Full` and `Empty`. They read `len` and `closed` without the lock first, because a loop that polls would have the lock nearly all the time, and the other side would sleep for it. So these two fields are atomic, and only a thread with the lock changes them. So `std` needs only two intrinsics, and `select2` and `select_any` are written in `std`.
+- With the time 0 both do not wait, and return the statuses of `Full` and `Empty`. They read `len` and `closed` without the lock first, because a loop that polls would have the lock nearly all the time, and the other side would sleep for it. So these two fields are atomic, and only a thread with the lock changes them.
 - When a channel ends, `aic_rt_conc_messages_left_drop` takes each message out of the ring before it runs `drop`. After a panic there, the way out ends the other ones.
+
+**Channel selection (#731).** `select2` and `select_any` choose the probe order in `std.concurrent` and receive through the ordinary typed path. Once the probes find nothing, `aic_rt_conc_wait_pair` passes two ids on the stack and `aic_rt_conc_wait_any` borrows the contiguous handles of the receiver vector. The code generator checks the single-field layout.
+
+- Each open channel has a list of interested selectors under its mutex. Registration checks the queue again under this lock, including queued values on closed channels. A send before registration is visible in the queue. A later send or close sets the selector's notification flag under its own mutex, even if the thread has yet to sleep.
+- Each registration holds an entry in the channel slot until unlinking. Duplicates are separate links. A selector never holds its mutex while taking a channel lock. It unlinks all registrations before destroying its condition. Multiple readers can wake for one message, so each probes again and only a successful receive moves the payload.
+- The deadline stays on the monotonic clock. Linux uses a condition with this clock. macOS and Windows take a relative time from it. AICore cancellation is cooperative. The POSIX wait also cleans up registrations if its host thread is cancelled.
+- `tests/runtime/select_channels.c` arranges sends on both sides of registration and checks the lists on exit. `tests/runtime/channel_select_any.aic` checks the public results and cancellation. Replay the worker example with `AIC_CONC_STRESS_REPLAY='2717908993:0:select_many_receivers' cargo test --locked --test e8_concurrency_stress_tests -- --exact concurrency_stress_suite_is_replayable_and_within_budget`.
 
 **Guards.** See [Channels and Locks](#channels-and-locks-mem-t16).
 
@@ -290,6 +297,14 @@ User-facing rules: [Async Operations End by Themselves](../../io-concurrency-run
 
 Verification: `a_forgotten_receive_gives_its_place_and_its_data_back`, `a_forgotten_accept_or_send_leaves_nothing_behind`, `a_forgotten_tls_operation_gives_its_place_and_its_data_back` and `the_last_copy_of_a_file_operation_ends_it` in `tests/handle_cleanup_tests.rs`; `a_future_that_is_dropped_while_it_waits_ends_its_network_operation` in `tests/memory_management_tests.rs`. Example: `examples/io/async_ops_end_themselves.aic`.
 
+### Network worker readiness
+
+One worker handles at most 512 active operations. Its `AicNetAsyncReactor` indexes them by descriptor and full socket handle, including the slot generation. A watcher combines the read and write interests of one socket. Its chain links the positions in `active_ops` in start order. The worker visits only the chains with a ready event, checks each operation under its mutex and compacts the remaining handles in order after dispatch. Kept bytes, close and deadlines are checked before and after the wait.
+
+A watcher holds a socket reference through registration. If opening the poller or registering any socket fails, the worker closes the partial poller and keeps these references through `poll` or `select`. For `epoll` and `kqueue` it releases them before waiting. The worker reuses registrations only if every position in the kernel event list still names the same descriptor, generation and interests. It discards the poller on a change, a wait failure or before the worker goes idle. No watcher owns a socket across turns.
+
+The `async_network_readiness_stays_with_its_socket` test drives cancellation between readiness and dispatch, immediate descriptor and slot reuse, duplicate readers, timeouts, concurrent close and shutdown. It forces both poller creation and registration failures. [The event loop example](../../../examples/io/async_net_event_loop.aic) submits a read and a write on one stream before waiting for either.
+
 ## Sockets and Processes (MEM-T16)
 
 User-facing rules: [Ownership of resource handles](../../reference/memory.md#ownership-of-resource-handles) and the [migration table](../../io-migration.md#9-sockets-and-processes-have-one-owner). `TcpListener`, `TcpStream`, `UdpSocket` and `ProcHandle` are in `HANDLE_TYPES` (`src/ownership.rs`), like `FileHandle`.
@@ -343,6 +358,14 @@ User-facing rules: "When a write reaches the file" in `docs/io-filesystem.md`.
 - Functions that read characters hold the lock of the file (`aic_rt_file_lock`) and call `aic_rt_file_next`. `fgetc` takes the lock again for each character, which was half of the time of a program that reads lines.
 
 Verification: `tests/file_buffer_tests.rs` (each end of a program, late errors, a pipe, two handles). Example: `examples/io/file_flush.aic` (prints 42).
+
+## Stream copies and short input (MEM-T29, #730)
+
+`std.io.stream_copy` keeps its loop in AICore so each iteration has a cancellation point. Each `aic_rt_io_copy_chunk` in `src/codegen/runtime/part02.c` borrows two numeric handles. It reads into a private 64 KiB array, releases the reader lock and slot, then writes the bytes. A zero count means the final flush succeeded. File writes still go through the handle buffer above. Only the runtime can use that slot, mirror the output to the active mock and check a short write without handing a string to the program.
+
+A TCP reader keeps its timeout handling. It sends an explicit EOF to the same flush path. `aic_rt_io_write_standard` checks the write of a standard stream for both kinds of copy. For a TCP writer, `aic_rt_io_read_chunk` copies just the bytes read into an owned string. In `part01.c`, `aic_rt_read_stdin_line` holds the first 128 bytes of an interactive line on the stack. It allocates an independent result at the end of a short line and grows a longer line on the heap. No pointer to either stack array escapes.
+
+`tests/stream_copy_tests.rs` checks lifetimes, allocation counts, real pipes, mocks, cancellation, partial writes and late errors. `benchmarks/memory/streams/copy.aic` separates redirected input, file copies and owned lines. Run each once with `--count-memory` for counts and separately with `--release` for latency.
 
 ## Panics and Unwinding (MEM-T6, #474)
 

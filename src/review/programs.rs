@@ -18,7 +18,7 @@ use crate::contracts::{check_with_solver, is_about_weak_checks};
 use crate::diagnostics::{
     attach_line_columns, dedup_diagnostics, ClauseKind, Diagnostic, ProofMethod,
 };
-use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput};
+use crate::driver::{has_errors, FrontendOptions, FrontendOutput};
 use crate::impact::Graph;
 use crate::ir;
 use crate::machine_paths::canonical_machine_path;
@@ -135,6 +135,8 @@ struct State {
 }
 
 struct Review<'v> {
+    candidate: crate::package_loader::LoadRequest<'static>,
+    base: crate::package_loader::LoadRequest<'static>,
     old: &'v Version,
     new: &'v Version,
     pairs: &'v Pairs,
@@ -148,7 +150,9 @@ pub(super) fn check(
     options: &Options,
     found: &mut Found,
 ) -> Programs {
-    let review = Review {
+    let mut review = Review {
+        candidate: crate::package_loader::LoadRequest::new(&ON_DISK),
+        base: crate::package_loader::LoadRequest::new(&ON_DISK),
         old,
         new,
         pairs,
@@ -262,29 +266,26 @@ impl Review<'_> {
         [first, last].concat()
     }
 
-    fn load(&self, path: &Path) -> anyhow::Result<FrontendOutput> {
-        let options = FrontendOptions {
-            offline: self.options.offline,
-        };
-        run_frontend_with_options(path, options)
-    }
-
     /// Checks the program at `path` of the candidate, and gives the files that it has.
     fn add(
-        &self,
+        &mut self,
         path: &Path,
         is_of_package: bool,
         state: &mut State,
         found: &mut Found,
     ) -> anyhow::Result<BTreeMap<String, String>> {
-        let mut front = self.load(path)?;
+        let options = FrontendOptions {
+            offline: self.options.offline,
+        };
+        let mut front = self.candidate.frontend(path, options)?;
         let files = front.module_files.clone();
         let entry = self
             .new
             .short(&canonical_machine_path(Path::new(&front.file)));
         let label = Some(entry.as_str());
         let old_path = self.pairs.old_path(&entry);
-        let mut before = old_path.and_then(|path| self.load(&self.old.path(path)).ok());
+        let mut before =
+            old_path.and_then(|path| self.base.frontend(&self.old.path(path), options).ok());
         attach_line_columns(&mut front.diagnostics);
 
         let old_errors: BTreeSet<_> = before

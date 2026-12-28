@@ -10,8 +10,8 @@ use serde_json::json;
 use crate::associated_types;
 use crate::ast;
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
+    compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CCode,
+    CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::contracts::checked_proofs::CheckedProofs;
 use crate::contracts::proved_steps::ProvedSteps;
@@ -25,7 +25,7 @@ use crate::ir_builder;
 use crate::machine_paths;
 use crate::ownership;
 use crate::package_loader;
-use crate::package_loader::{LoadOptions, Sources, ON_DISK};
+use crate::package_loader::{LoadOptions, LoadRequest, Sources, ON_DISK};
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
@@ -213,14 +213,22 @@ impl FrontendOutput {
             return;
         }
         let started = Instant::now();
-        let mut found = panic_setting::check(self, sources, Product::Program);
+        let found = self.panic_diagnostics(sources);
         if !found.is_empty() {
-            let spans = found.iter_mut().flat_map(|it| &mut it.spans);
-            attach_positions(spans, sources);
             self.diagnostics.extend(found);
             sort_diagnostics(&mut self.diagnostics);
         }
         self.timings.verify_ms += elapsed_ms(started);
+    }
+
+    /// Diagnostics for the editor without modifying the program used by name lookup.
+    pub(crate) fn panic_diagnostics(&self, sources: &Sources) -> Vec<Diagnostic> {
+        let mut found = panic_setting::check(self, sources, Product::Program);
+        if !found.is_empty() {
+            let spans = found.iter_mut().flat_map(|it| &mut it.spans);
+            attach_positions(spans, sources);
+        }
+        found
     }
 
     /// The errors of `[checks] panic = "deny"` that an object file or a library has and the
@@ -321,6 +329,7 @@ impl FrontendOutput {
         with_code: BTreeSet<ir::SymbolId>,
         checks: Checks,
     ) -> ir::Program {
+        let _lower = telemetry::work::phase("lowering");
         let exported = self.exported(artifact, link);
         let leaves_out = matches!(checks, Checks::WithoutProved);
         let proofs = match checks {
@@ -425,6 +434,21 @@ pub fn run_frontend_with_options(
     run_frontend_with_sources(path, options, &ON_DISK)
 }
 
+/// A CLI check reports only the load diagnostics when a file does not parse.
+/// Editors and the CLI display of inferred holes still need the partial check.
+pub fn run_frontend_for_diagnostics(
+    path: &Path,
+    options: FrontendOptions,
+) -> anyhow::Result<FrontendOutput> {
+    LoadRequest::single(&ON_DISK).frontend_for_diagnostics(path, options)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    Full,
+    Diagnostics,
+}
+
 /// Like [`run_frontend_with_options`], for a report about the costs of the program
 /// ([`cost::report`]). The check of a promise such as `#[no_alloc]` needs the costs of all
 /// functions too. This keeps them, so that the report does not have to find them again.
@@ -432,11 +456,48 @@ pub fn run_frontend_for_costs(
     path: &Path,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    let mut costs = None;
-    let keep = |found| costs = Some(found);
-    let mut front = run_frontend_and_keep_costs(path, options, &ON_DISK, Tests::Checked, keep)?;
-    front.known_costs = costs;
-    Ok(front)
+    LoadRequest::single(&ON_DISK).frontend_for_costs(path, options)
+}
+
+impl LoadRequest<'_> {
+    /// Check one entry against the package request's immutable sources.
+    pub fn frontend(
+        &mut self,
+        path: &Path,
+        options: FrontendOptions,
+    ) -> anyhow::Result<FrontendOutput> {
+        run_frontend_and_keep_costs(path, options, self, Tests::Checked, Recovery::Full, |_| ())
+    }
+
+    /// Plain CLI diagnostics may discard type checking after a syntax error.
+    pub fn frontend_for_diagnostics(
+        &mut self,
+        path: &Path,
+        options: FrontendOptions,
+    ) -> anyhow::Result<FrontendOutput> {
+        run_frontend_and_keep_costs(
+            path,
+            options,
+            self,
+            Tests::Checked,
+            Recovery::Diagnostics,
+            |_| (),
+        )
+    }
+
+    /// Check an entry and retain only this entry's costs in its output.
+    pub fn frontend_for_costs(
+        &mut self,
+        path: &Path,
+        options: FrontendOptions,
+    ) -> anyhow::Result<FrontendOutput> {
+        let mut costs = None;
+        let keep = |found| costs = Some(found);
+        let mut front =
+            run_frontend_and_keep_costs(path, options, self, Tests::Checked, Recovery::Full, keep)?;
+        front.known_costs = costs;
+        Ok(front)
+    }
 }
 
 /// Like [`run_frontend_with_options`], with the text of `sources` for the files
@@ -488,25 +549,36 @@ fn run_frontend_with_tests(
     sources: &Sources,
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
-    run_frontend_and_keep_costs(path, options, sources, tests, |_| ())
+    run_frontend_and_keep_costs(
+        path,
+        options,
+        &mut LoadRequest::single(sources),
+        tests,
+        Recovery::Full,
+        |_| (),
+    )
 }
 
 /// `keep` gets the costs of the program when a promise needs them.
 fn run_frontend_and_keep_costs(
     path: &Path,
     options: FrontendOptions,
-    sources: &Sources,
+    request: &mut LoadRequest<'_>,
     tests: Tests,
+    recovery: Recovery,
     keep: impl FnOnce(cost::KnownCosts),
 ) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend_passes(path, options, sources, tests)?;
+    let sources = request.sources;
+    let mut front = run_frontend_passes(path, options, request, tests, recovery)?;
     if !has_errors(&front.diagnostics) {
         let started = Instant::now();
+        let _unstable = telemetry::work::phase("unstable");
         front = unstable::check(front, sources);
         sort_diagnostics(&mut front.diagnostics);
         front.timings.typecheck_ms += elapsed_ms(started);
     }
     if !has_errors(&front.diagnostics) && cost::contracts::is_used(&front.ir) {
+        let _costs = telemetry::work::phase("cost_checks");
         let started = Instant::now();
         let link = resolve_native_link_options(&find_project_root(path))?;
         let build = cost::Settings::of_program(&link);
@@ -528,9 +600,11 @@ fn run_frontend_and_keep_costs(
 fn run_frontend_passes(
     path: &Path,
     options: FrontendOptions,
-    sources: &Sources,
+    request: &mut LoadRequest<'_>,
     tests: Tests,
+    recovery: Recovery,
 ) -> anyhow::Result<FrontendOutput> {
+    let sources = request.sources;
     let entry = match package_loader::resolve_entry_path(path) {
         // The load below reports the error of the manifest.
         Err(err) if err.is::<DiagnosticError>() => path.join("aic.toml"),
@@ -538,15 +612,16 @@ fn run_frontend_passes(
     };
     let file = machine_paths::canonical_machine_path(&entry);
     let mut timings = FrontendTimings::default();
+    let load_phase = telemetry::work::phase("load");
     let load_started = Instant::now();
-    let mut load = package_loader::load_entry_with_sources(
+    let mut load = request.load_entry(
         path,
         LoadOptions {
             offline: options.offline,
         },
-        sources,
     )?;
     timings.load_ms = elapsed_ms(load_started);
+    drop(load_phase);
     let mut diagnostics = Vec::new();
     diagnostics.append(&mut load.diagnostics);
     // Lexer, parser and package errors leave a partial program. Semantic
@@ -639,6 +714,7 @@ fn run_frontend_passes(
     let had_tests = tests != Tests::Checked
         && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports, kept);
 
+    let ir_phase = telemetry::work::phase("ir");
     let ir_build_started = Instant::now();
     let modules = type_names::Modules {
         of_items: &item_modules,
@@ -662,10 +738,14 @@ fn run_frontend_passes(
     program.items.truncate(written_items);
     let traits_of_paths = originals.restore(program);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
+    drop(ir_phase);
+    let effects_phase = telemetry::work::phase("effects");
     let normalize_started = Instant::now();
     crate::effects::normalize(&mut ir);
     timings.effect_normalize_ms = elapsed_ms(normalize_started);
+    drop(effects_phase);
 
+    let resolve_phase = telemetry::work::phase("resolve");
     let resolve_started = Instant::now();
     let (resolution, resolve_diags) = resolver::resolve_with_package_context(
         &ir,
@@ -676,20 +756,38 @@ fn run_frontend_passes(
         Some(&load.module_packages),
     );
     timings.resolve_ms = elapsed_ms(resolve_started);
+    drop(resolve_phase);
     diagnostics.extend(resolve_diags);
 
+    // A stopped check reports E1381 even after a load error. Do not discard
+    // that check, or a partial check requested by a client such as the editor.
+    let diagnostics_only = load_failed && recovery == Recovery::Diagnostics;
+    let discard = diagnostics_only && !typecheck::may_exceed_type_limit(&ir);
+    let typecheck_phase = (!discard).then(|| telemetry::work::phase("typecheck"));
     let typecheck_started = Instant::now();
-    let mut typecheck = typecheck::check_with_context(
-        &ir,
-        &resolution,
-        &file,
-        Some(&item_modules),
-        Some(&load.module_files),
-        sources,
-    );
-    if typecheck.is_stopped {
-        timings.typecheck_ms = elapsed_ms(typecheck_started);
-        diagnostics.append(&mut typecheck.diagnostics);
+    let mut typecheck = if discard {
+        TypecheckOutput::default()
+    } else {
+        typecheck::check_with_context(
+            &ir,
+            &resolution,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+            sources,
+        )
+    };
+    if diagnostics_only || typecheck.is_stopped {
+        if !discard {
+            timings.typecheck_ms = elapsed_ms(typecheck_started);
+        }
+        if typecheck.is_stopped {
+            diagnostics.append(&mut typecheck.diagnostics);
+        } else {
+            // Even if we needed the type limit check, none of the ownership
+            // or verification results on this partial file would be reported.
+            diagnostics.truncate(load_diagnostic_count);
+        }
         sort_diagnostics(&mut diagnostics);
         return Ok(FrontendOutput {
             ast,
@@ -721,6 +819,8 @@ fn run_frontend_passes(
         typecheck::change_effect::add_change_effects(&mut typecheck, unapplied, &mut ir, around);
     }
     timings.typecheck_ms = elapsed_ms(typecheck_started);
+    drop(typecheck_phase);
+    let contracts_phase = telemetry::work::phase("contract_checks");
     contracts::operations::drop_proved(&ir, &typecheck.open_checks, &mut typecheck.diagnostics);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     let has_errors_so_far = has_errors(&diagnostics) || has_errors(&typecheck.diagnostics);
@@ -733,6 +833,8 @@ fn run_frontend_passes(
             &load.module_files,
         );
     }
+    drop(contracts_phase);
+    let ownership_phase = telemetry::work::phase("ownership");
     let mut ownership_diagnostics = ownership::check(
         &mut ir,
         &typecheck,
@@ -781,6 +883,8 @@ fn run_frontend_passes(
     }
 
     let is_accepted = !has_errors(&diagnostics);
+    drop(ownership_phase);
+    let verify_phase = telemetry::work::phase("verify");
     let verify_started = Instant::now();
     diagnostics.extend(verify_static_with_context(
         &ir,
@@ -817,6 +921,7 @@ fn run_frontend_passes(
         ));
     }
     timings.verify_ms = elapsed_ms(verify_started);
+    drop(verify_phase);
 
     if load_failed {
         diagnostics.truncate(load_diagnostic_count);
@@ -2189,8 +2294,8 @@ pub fn build_with_artifact_options(
     }
 
     let lowered = front.lowered_for(artifact.to_codegen(), &link);
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = emit_llvm_from_lowered(
+        lowered,
         Some(&front.resolution),
         &path.to_string_lossy(),
         CodegenOptions {

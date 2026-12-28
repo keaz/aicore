@@ -889,6 +889,114 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// Check the indexed representation against the immutable operations after
+/// every replacement, including the original object and saved results.
+#[test]
+fn indexed_json_has_the_same_values_and_bytes() {
+    let source = r#"
+import std.io;
+import std.json;
+import std.map;
+import std.testing;
+import std.vec;
+
+fn check_reads(doc: JsonValue, fields: Map[String, JsonValue]) -> () effects { panic } {
+    for key in ["", "a\0b", "a\0c", "x", "b", "é", "\n", "missing", "z\"\\"] {
+        let Ok(found) = json.object_get(doc, key) else { panic("get") };
+        match (found, map.get(fields, key)) {
+            (Some(one), Some(two)) => {
+                assert_eq(one.raw, two.raw);
+                assert(one.kind == two.kind);
+            },
+            (None, None) => (),
+            _ => panic("disagreement"),
+        };
+    }
+}
+
+fn retained_parts() -> (Vec[String], JsonValue) effects { panic } {
+    let Ok(doc) = json.parse("{\"plain\": [1, 2], \"a\\u0000b\": true}") else { panic("document") };
+    let Ok(names) = json.object_keys(doc) else { panic("keys") };
+    let Ok(Some(item)) = json.object_get(doc, "plain") else { panic("item") };
+    (names, item)
+}
+
+fn update(original: JsonValue) -> String effects { panic } {
+    let marker: Option[Map[String, JsonValue]] = None;
+    let Ok(index) = json.decode_with(original, marker) else { panic("map") };
+    let mut fields = index;
+    let mut doc = original;
+    check_reads(doc, fields);
+    let Ok(Some(saved)) = json.object_get(doc, "x") else { panic("initial") };
+    let Some(old) = map.get(fields, "x") else { panic("saved field") };
+    let Ok(names) = json.object_keys(doc) else { panic("names") };
+    let Ok(values) = json.object_values(doc) else { panic("values") };
+    let keys = ["x", "", "a\0b", "a\0c", "é", "\n", "z\"\\", "x"];
+    let replacements = [
+        json.encode_int(1), json.encode_bool(true), json.encode_string("b\0"),
+        json.encode_null(), json.encode_string("é"), json.encode_string("\n"),
+        json.encode_string("\"\\"), json.encode_int(42),
+    ];
+    for i in 0..keys.len {
+        let Ok(changed) = json.object_set(doc, keys[i], replacements[i]) else { panic("update") };
+        doc = changed;
+        fields = map.insert(fields, keys[i], replacements[i]);
+        let Ok(encoded) = json.encode(fields) else { panic("write") };
+        assert_eq(encoded.raw, doc.raw);
+        check_reads(doc, fields);
+    };
+    assert_eq(saved.raw, "[1, 2]");
+    assert_eq(old.raw, saved.raw);
+    assert(names == ["x", "b", "a\0b"]);
+    assert_eq(values[0].raw, saved.raw);
+    let Ok(Some(again)) = json.object_get(original, "x") else { panic("original") };
+    assert_eq(again.raw, saved.raw);
+    doc.raw
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let Ok(doc) = json.parse(" { \"x\" : [1, 2], \"b\": null, \"a\\u0000b\": 0 } ") else { return 1 };
+    let (retained, item) = retained_parts();
+    println_str(update(doc));
+    assert(retained == ["plain", "a\0b"]);
+    assert_eq(item.raw, "[1, 2]");
+    let marker: Option[Map[String, JsonValue]] = None;
+    for text in [
+        "{\"a\":1,\"\\u0061\":2,\"x\":0}",
+        "{\"x\":0,\"a\":1,\"z\":2,\"\\u0061\":3}",
+        "{\"x\":0,\"b\":0,\"a\\u0000b\":1,\"a\\u0000\\u0062\":2}",
+        "{\"x\":0,\"é\":1,\"\\u00e9\":2}",
+    ] {
+        let Ok(dup) = json.parse(text) else { return 2 };
+        let Err(InvalidInput(path)) = json.decode_with(dup, marker) else { return 3 };
+        assert_eq(path, "");
+        let Err(InvalidInput(_)) = json.object_get(dup, "x") else { return 4 };
+        let Err(InvalidInput(_)) = json.object_set(dup, "a", json.encode_int(1)) else { return 5 };
+    };
+    let malformed = JsonValue { raw: "{\"x\":1,\n\"b\":}", kind: ObjectValue };
+    let Err(InvalidJson) = json.object_get(malformed, "x") else { return 6 };
+    let Err(InvalidJson) = json.object_set(malformed, "x", json.encode_int(2)) else { return 7 };
+    let Err(InvalidJson) = json.decode_with(malformed, marker) else { return 8 };
+    let Err(InvalidType(_)) = json.decode_with(json.encode_null(), marker) else { return 9 };
+    let bad = JsonValue { raw: "\"\\q\"", kind: StringValue };
+    let Err(InvalidString(_)) = json.object_set(doc, "bad", bad) else { return 10 };
+    let mut map1: Map[String, JsonValue] = map.new_map();
+    map1 = map.insert(map1, "bad key", bad);
+    let Err(InvalidString(path)) = json.encode(map1) else { return 11 };
+    assert_eq(path, "[\"bad key\"]");
+    println_int(42);
+    0
+}
+"#;
+    assert_lines(
+        source,
+        &[
+            r#"{"":true,"\n":"\n","a\u0000b":"b\u0000","a\u0000c":null,"b":null,"x":42,"z\"\\":"\"\\","é":"é"}"#,
+            "42",
+        ],
+    );
+}
+
 /// JSON does not say which value of a repeated key counts.
 #[test]
 fn an_object_has_each_key_once() {

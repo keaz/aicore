@@ -974,18 +974,34 @@ pub(crate) fn lower_with_proofs(
     let mut lowered = program.clone();
     lowered.checked_proofs = proofs.map(Box::new);
     inherit::use_places_of_methods(&mut lowered);
-    let mut alloc = IdAlloc::from_program(&lowered);
     let checks = match keeps_all {
         true => measures::Checks::all_of_program(program),
         false => measures::Checks::of_program(program),
     };
-    let int = measures::measure_type(&mut lowered, &mut alloc);
-
     let invariant_specs = collect_invariant_specs(&lowered);
-    let constructors = match keeps_all {
-        true => Constructors::of(&invariant_specs, BTreeSet::new()),
-        false => Constructors::of(&invariant_specs, operations::proved_values(program)),
+    // Keep the proof and inherited metadata above even when no body needs
+    // a check. The general path also interns Int for measures in an IR that
+    // lacks it. Only skip the ID scans if that type is already present.
+    if checks.is_empty()
+        && invariant_specs.is_empty()
+        && lowered
+            .items
+            .iter()
+            .flat_map(ir::Item::functions_with_code)
+            .all(|func| func.requires.is_none() && func.ensures.is_none())
+        && lowered.types.iter().any(|ty| ty.repr == "Int")
+    {
+        lowered.measured_calls = checks.into_calls();
+        return lowered;
+    }
+    let mut alloc = IdAlloc::from_program(&lowered);
+    let int = measures::measure_type(&mut lowered, &mut alloc);
+    let proved = if keeps_all || invariant_specs.is_empty() {
+        BTreeSet::new()
+    } else {
+        operations::proved_values(program)
     };
+    let constructors = Constructors::of(&invariant_specs, proved);
 
     let mut c_functions = Vec::new();
     for item in &mut lowered.items {
@@ -1061,7 +1077,10 @@ fn lower_function_contracts(
     moves: &mut BTreeMap<ir::NodeId, MovedParts>,
     alloc: &mut IdAlloc,
 ) {
-    if func.is_extern || func.is_intrinsic {
+    if func.is_extern
+        || func.is_intrinsic
+        || (constructors.is_empty() && func.requires.is_none() && func.ensures.is_none())
+    {
         return;
     }
 
@@ -1080,9 +1099,11 @@ fn lower_function_contracts(
         .cloned()
         .collect::<Vec<_>>();
 
-    constructors.check_in_block(&mut func.body, alloc);
-    for clause in residual_requires.iter_mut().chain(&mut residual_ensures) {
-        constructors.check_in(clause, alloc);
+    if !constructors.is_empty() {
+        constructors.check_in_block(&mut func.body, alloc);
+        for clause in residual_requires.iter_mut().chain(&mut residual_ensures) {
+            constructors.check_in(clause, alloc);
+        }
     }
 
     let old_values = residual_ensures.iter_mut().flat_map(old::take_old_values);
@@ -1724,12 +1745,7 @@ fn intern_type(program: &mut ir::Program, repr: &str, alloc: &mut IdAlloc) -> ir
 fn max_node(program: &ir::Program) -> u32 {
     let mut max = 0;
     for item in &program.items {
-        let functions: Vec<&ir::Function> = match item {
-            ir::Item::Function(func) => vec![func],
-            ir::Item::Impl(impl_def) => impl_def.methods.iter().collect(),
-            _ => Vec::new(),
-        };
-        for func in functions {
+        for func in item.functions_with_code() {
             max = max.max(max_node_block(&func.body));
             if let Some(req) = &func.requires {
                 max = max.max(max_node_expr(req));
@@ -2136,6 +2152,32 @@ mod tests {
     use crate::{ir_builder::build, parser::parse};
 
     use super::{lower_runtime_asserts, verify_static};
+
+    #[test]
+    fn no_contracts_still_preserves_proofs_and_initializes_measure_metadata() {
+        let (ast, diagnostics) = parse("fn id(x: Int) -> Int { x }", "test.aic");
+        assert!(diagnostics.is_empty());
+        let mut checked = build(&ast.unwrap());
+        checked
+            .measured_calls
+            .insert(ir::NodeId(99), "prior".into());
+        let lowered = super::lower_with_proofs(&checked, Some(Default::default()));
+        assert!(lowered.checked_proofs.is_some());
+        assert!(lowered.measured_calls.is_empty());
+        assert_eq!(checked.measured_calls.len(), 1);
+        assert!(checked.checked_proofs.is_none());
+        assert_eq!(
+            serde_json::to_vec(&lowered).unwrap(),
+            serde_json::to_vec(&checked).unwrap()
+        );
+
+        let (ast, diagnostics) = parse("fn id(x: Bool) -> Bool { x }", "test.aic");
+        assert!(diagnostics.is_empty());
+        let checked = build(&ast.unwrap());
+        assert!(!checked.types.iter().any(|ty| ty.repr == "Int"));
+        let lowered = lower_runtime_asserts(&checked);
+        assert!(lowered.types.iter().any(|ty| ty.repr == "Int"));
+    }
 
     #[test]
     fn static_contract_false_is_reported() {

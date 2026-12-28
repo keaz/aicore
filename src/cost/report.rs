@@ -7,6 +7,7 @@
 //! Two reports of the same program are equal wherever its folder is. So a report has no
 //! times, and the files have names from the folder of the program.
 
+mod drains;
 mod json;
 mod names;
 mod sites;
@@ -42,7 +43,7 @@ pub use text::render;
 
 /// The version of the form of the report. The first number changes when a reader of the
 /// old form cannot read the new one.
-pub const SCHEMA_VERSION: &str = "2.0";
+pub const SCHEMA_VERSION: &str = "2.1";
 
 /// The version of the cost model. Another one can give another answer for the same
 /// program.
@@ -154,6 +155,17 @@ pub struct Details {
     pub sites: Vec<SiteEntry>,
     pub shares: Vec<ShareSite>,
     pub lists: Vec<ListEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drains: Vec<DrainEntry>,
+}
+
+/// A loop that can remove its entries in order using one snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DrainEntry {
+    pub collection: String,
+    pub next: String,
+    pub span: Range,
+    pub suggestion: String,
 }
 
 /// A list that a loop of the function fills.
@@ -435,6 +447,7 @@ fn costs_of_functions(
         sites: Sites::new(summaries.trace(), &functions, &places),
         shares: shares_by_function(&functions, shares),
         finder: Finder::new(front),
+        drains: is_full.then(|| drains::Finder::new(front)),
         bodies: front
             .ir
             .items
@@ -515,6 +528,7 @@ struct Builder<'a> {
     sites: Sites<'a>,
     shares: HashMap<usize, Vec<ShareEntry>>,
     finder: Finder<'a>,
+    drains: Option<drains::Finder<'a>>,
     bodies: HashMap<ir::SymbolId, &'a ir::Function>,
     is_full: bool,
 }
@@ -532,6 +546,7 @@ impl Builder<'_> {
             sites: Vec::new(),
             shares: self.shares_of(at, &[]),
             lists: self.lists_of(at),
+            drains: self.drains_of(at),
         };
         let unknown = vec![Unknown::NoInstance.name()];
         self.entry(at, &[], parameters, Vec::new(), unknown, details)
@@ -609,6 +624,7 @@ impl Builder<'_> {
             reasons: reasons.collect(),
             shares: self.shares_of(at, &sites),
             lists: self.lists_of(at),
+            drains: self.drains_of(at),
             sites: sites.iter().map(|site| self.site(at, site)).collect(),
         }
     }
@@ -692,6 +708,17 @@ impl Builder<'_> {
             calls: calls.into_iter().collect(),
             unknown,
         }
+    }
+
+    fn drains_of(&self, at: usize) -> Vec<DrainEntry> {
+        let function = &self.functions.all[at];
+        let body = function.symbol.and_then(|symbol| self.bodies.get(&symbol));
+        let (Some(finder), Some(body), Some(places)) =
+            (&self.drains, body, self.places_of(&function.file))
+        else {
+            return Vec::new();
+        };
+        finder.of(body, &places.lines)
     }
 
     fn lists_of(&self, at: usize) -> Vec<ListEntry> {

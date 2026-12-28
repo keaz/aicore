@@ -435,6 +435,74 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// A skipped slot can still own a string after the snapshot that needed it has gone.
+#[test]
+fn a_deque_reclaims_skipped_strings_after_a_snapshot() {
+    assert_output(
+        r#"
+fn half() -> Deque[String] effects { io } capabilities { io } {
+    let mut d: Deque[String] = deque.new_deque();
+    for i in 0..16 { d = deque.push_back(d, f"word {i}"); };
+    let saved = d;
+    for i in 0..8 {
+        let (item, rest) = deque.pop_front(d);
+        if item != Some(f"word {i}") { return deque.new_deque(); };
+        d = rest;
+    };
+    let (first, _) = deque.pop_front(saved);
+    match first { Some(s) => println_str(s), None => println_str("missing") };
+    d
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let mut d = half();
+    d = deque.push_back(d, "word 16");
+    for i in 8..80 {
+        let (item, rest) = deque.pop_front(d);
+        if item != Some(f"word {i}") { return 1; };
+        d = deque.push_back(rest, f"word {i + 9}");
+    };
+    let (last, _) = deque.pop_back(d);
+    match last { Some(s) => println_str(s), None => println_str("missing") };
+    0
+}
+"#,
+        "word 0; word 88",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn deque_views_drop_every_owner_on_return_and_panic() {
+    let dir = tempdir().expect("tempdir");
+    let body = r#"
+fn leave(reverse: Bool) -> Int effects { io, panic } capabilities { io } {
+    let mut d: Deque[Res] = deque.new_deque();
+    for i in 0..3 {
+        let r = open(f"item {i}");
+        d = if reverse { deque.push_front(d, r) } else { deque.push_back(d, r) };
+    };
+    let (first, rest) = if reverse { deque.pop_back(d) } else { deque.pop_front(d) };
+    match first { Some(r) => take(r), None => panic("empty") };
+    let (last, kept) = if reverse { deque.pop_front(rest) } else { deque.pop_back(rest) };
+    match last { Some(r) => take(r), None => panic("empty") };
+    if reverse { panic("stopped"); };
+    return deque.deque_len(kept);
+}
+fn main() -> Int effects { io, panic } capabilities { io } {
+    print_int(leave(false));
+    println_str(match panic.catch(|| leave(true)) { Ok(_) => "missing panic", Err(info) => info.message });
+    0
+}
+"#;
+    let program = format!("import std.panic;\n{PRELUDE}{body}");
+    assert_program(
+        dir.path(),
+        &program,
+        "take 1; close item 0; take 1; close item 2; close item 1; 1; \
+         take 1; close item 0; take 1; close item 2; close item 1; stopped",
+    );
+}
+
 #[test]
 fn vectors_and_deques_own_their_elements() {
     assert_output(

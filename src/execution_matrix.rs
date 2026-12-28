@@ -5,8 +5,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CodegenOptions, CompileOptions, OptimizationLevel,
+    compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CodegenOptions,
+    CompileOptions, OptimizationLevel,
 };
 use crate::driver::{has_errors, run_frontend_without_tests, FrontendOptions};
 use crate::work_dir::WorkDir;
@@ -157,8 +157,8 @@ fn run_case(
         MatrixMode::Debug => OptimizationLevel::O0,
         MatrixMode::Release => OptimizationLevel::O2,
     };
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
+    let llvm = emit_llvm_from_lowered(
+        lowered,
         Some(&front.resolution),
         &source_path.to_string_lossy(),
         CodegenOptions {
