@@ -23,33 +23,61 @@ const CHOOSE_PART: [&str; 2] = [
     "  br i1 %inline, label %check, label %call",
 ];
 
-/// The address of `items`, of the skipped elements in front of them, and whether this
-/// value is the only owner of the buffer. Needs `%ptr` and `%cap`.
-fn push_owner_check(llvm_ty: &str, lines: &mut Vec<String>) {
+/// Whether this value is the only owner of the buffer.
+const IS_OWN: &str = "  %is_own = call i1 @aic_mem_own(i8* %buffer)";
+
+/// Whether the buffer has no element behind the value, and none of the marks HELD and GIVEN:
+/// the runtime has to change a buffer with a mark. A buffer whose elements have no parts
+/// never gets the mark GIVEN.
+const IS_END: [&str; 2] = [
+    "  %committed = load i64, i64* %committed_slot",
+    "  %is_end = icmp eq i64 %committed, %end",
+];
+
+/// How a push gets a buffer that it can change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PushWay {
+    /// Always in the runtime.
+    Runtime,
+    /// Generated code asks each time.
+    Asks,
+    /// Generated code asks when the mark of the list is not set, see `owner_marks`.
+    Marked,
+}
+
+/// The address of `items`, and of the buffer with the skipped elements in front of them.
+/// Needs `%ptr` and `%cap`.
+fn push_buffer(llvm_ty: &str, lines: &mut Vec<String>) {
     lines.extend([
         format!("  %items = bitcast i8* %ptr to {llvm_ty}*"),
         format!("  %skipped = lshr i64 %cap, {VEC_CAPACITY_BITS}"),
         "  %back = sub i64 0, %skipped".to_string(),
         format!("  %first = getelementptr inbounds {llvm_ty}, {llvm_ty}* %items, i64 %back"),
         format!("  %buffer = bitcast {llvm_ty}* %first to i8*"),
-        "  %is_own = call i1 @aic_mem_own(i8* %buffer)".to_string(),
     ]);
 }
 
-/// `%is_end` tells whether the buffer has no element behind the value, and none of the
-/// marks HELD and GIVEN: the runtime has to change a buffer with a mark. A buffer whose
-/// elements have no parts never gets the mark GIVEN.
-fn push_end_check(lines: &mut Vec<String>) {
+/// The number of elements up to the end of the value, and where the buffer has its own.
+fn push_end(lines: &mut Vec<String>) {
     lines.extend(
         [
             "  %word = getelementptr inbounds i8, i8* %buffer, i64 -8",
             "  %committed_slot = bitcast i8* %word to i64*",
-            "  %committed = load i64, i64* %committed_slot",
             "  %end = add i64 %skipped, %len",
-            "  %is_end = icmp eq i64 %committed, %end",
         ]
         .map(str::to_string),
     );
+}
+
+/// The address of the items and whether this value is the only owner of the buffer.
+fn push_owner_check(llvm_ty: &str, lines: &mut Vec<String>) {
+    push_buffer(llvm_ty, lines);
+    lines.push(IS_OWN.to_string());
+}
+
+fn push_end_check(lines: &mut Vec<String>) {
+    push_end(lines);
+    lines.extend(IS_END.map(str::to_string));
 }
 
 /// A call of the runtime that changes the `Vec` in `%ptr_slot`, `%len_slot` and
@@ -59,6 +87,10 @@ fn push_end_check(lines: &mut Vec<String>) {
 /// Then the slots have no address that leaves the function, and LLVM keeps the `Vec`
 /// in registers. With `ops` a `drop` method can panic, and the caller has to find the
 /// changed `Vec` in its own slots.
+///
+/// A call that returns has added the element of a push, or has kept the number of elements.
+/// So the length after it is not read from the runtime. LLVM then knows the length of a list
+/// that a loop has filled, and a loop over all of its elements needs no check of the index.
 struct SlowCall {
     slots: [&'static str; 3],
     before: Vec<String>,
@@ -68,32 +100,43 @@ struct SlowCall {
 const SLOTS: [(&str, &str); 3] = [("ptr", "i8*"), ("len", "i64"), ("cap", "i64")];
 
 impl SlowCall {
-    fn new(ops: &str) -> Self {
+    /// `added` is the number of elements that the call adds.
+    fn new(ops: &str, added: u8) -> Self {
+        let set_length = [
+            format!("  %len_new = add nuw i64 %len_old, {added}"),
+            "  store i64 %len_new, i64* %len_slot".to_string(),
+        ];
         if ops != "null" {
             return Self {
                 slots: ["%ptr_slot", "%len_slot", "%cap_slot"],
-                before: Vec::new(),
-                after: Vec::new(),
+                before: vec!["  %len_old = load i64, i64* %len_slot".to_string()],
+                after: set_length.into(),
             };
         }
-        let copy = |from: &str, to: &str, step: &str| {
-            SLOTS.map(|(name, ty)| {
-                [
-                    format!("  %{name}_{step} = load {ty}, {ty}* %{name}_{from}"),
-                    format!("  store {ty} %{name}_{step}, {ty}* %{name}_{to}"),
-                ]
-            })
+        let copy = |(name, ty): (&str, &str), [from, to, step]: [&str; 3]| {
+            [
+                format!("  %{name}_{step} = load {ty}, {ty}* %{name}_{from}"),
+                format!("  store {ty} %{name}_{step}, {ty}* %{name}_{to}"),
+            ]
         };
+        let [ptr, _, cap] = SLOTS;
         Self {
             slots: ["%ptr_copy", "%len_copy", "%cap_copy"],
-            before: copy("slot", "copy", "old").concat(),
-            after: copy("copy", "slot", "new").concat(),
+            before: SLOTS
+                .map(|slot| copy(slot, ["slot", "copy", "old"]))
+                .concat(),
+            after: [
+                copy(ptr, ["copy", "slot", "new"]),
+                set_length,
+                copy(cap, ["copy", "slot", "new"]),
+            ]
+            .concat(),
         }
     }
 
     /// The slots that the call needs, for the start of the function.
     fn allocas(&self) -> Vec<String> {
-        if self.before.is_empty() {
+        if self.slots[0] == "%ptr_slot" {
             return Vec::new();
         }
         SLOTS
@@ -318,7 +361,7 @@ impl Generator<'_> {
         self.declare_runtime(
             "declare i8* @aic_rt_vec_element_mut(i8**, i64*, i64*, i64, i64, i8*)",
         );
-        let slow = SlowCall::new(&ops);
+        let slow = SlowCall::new(&ops, 0);
         let mut lines = vec![
             format!(
                 "define internal {llvm_ty}* @{name}(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, i64 %index) {{"
@@ -382,12 +425,19 @@ impl Generator<'_> {
         if self.program.ownership.counts_every_copy {
             return;
         }
-        let writes = &self.element_writes;
+        let (writes, pushes) = (&self.element_writes, &self.element_pushes);
         let is_plain = |name: &str| writes.get(name).is_some_and(|(_, ops)| ops == "null");
-        for name in owner_marks::add_marks(lines, is_plain) {
-            if self.marked_writes.insert(name.clone()) {
-                let (llvm_ty, ops) = self.element_writes[&name].clone();
-                self.define_marked_write(&owner_marks::marked_name(&name), &llvm_ty, &ops);
+        let can_push = |name: &str| pushes.contains_key(name);
+        for name in owner_marks::add_marks(lines, is_plain, can_push) {
+            if !self.marked_accesses.insert(name.clone()) {
+                continue;
+            }
+            let marked = owner_marks::marked_name(&name);
+            if let Some((llvm_ty, ops)) = self.element_writes.get(&name).cloned() {
+                self.define_marked_write(&marked, &llvm_ty, &ops);
+            } else {
+                let (llvm_ty, ops) = self.element_pushes[&name].clone();
+                self.define_push(&marked, &llvm_ty, &ops, PushWay::Marked);
             }
         }
     }
@@ -401,7 +451,7 @@ impl Generator<'_> {
             "declare i8* @aic_rt_vec_element_marked(i8**, i64*, i64*, i64, i64, i8*, i8*)",
         );
         self.declare_runtime("declare void @llvm.assume(i1)");
-        let slow = SlowCall::new(ops);
+        let slow = SlowCall::new(ops, 0);
         let mut lines = vec![
             format!(
                 "define internal {llvm_ty}* @{name}(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, i64 %index, i1* %mark) {{"
@@ -492,21 +542,44 @@ impl Generator<'_> {
         if !is_new {
             return name;
         }
-        let slow = SlowCall::new(&ops);
+        if self.type_has_self_holder(elem_ty) {
+            self.define_push(&name, &llvm_ty, &ops, PushWay::Runtime);
+        } else {
+            self.define_push(&name, &llvm_ty, &ops, PushWay::Asks);
+            self.element_pushes.insert(name.clone(), (llvm_ty, ops));
+        }
+        name
+    }
+
+    /// `define void @push(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, T %value)`, and with
+    /// a mark also `i1* %mark`: the buffer has one owner, it ends where the list ends, and the
+    /// runtime has no note on it. After a push in generated code all of this is still so.
+    fn define_push(&mut self, name: &str, llvm_ty: &str, ops: &str, way: PushWay) {
+        let has_mark = way == PushWay::Marked;
+        let slow = SlowCall::new(ops, 1);
+        let mark = if has_mark { ", i1* %mark" } else { "" };
         let mut lines = vec![
             format!(
-                "define internal void @{name}(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, {llvm_ty} %value) {{"
+                "define internal void @{name}(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, {llvm_ty} %value{mark}) {{"
             ),
             "entry:".to_string(),
-            format!("  %value_slot = alloca {llvm_ty}"),
         ];
-        lines.extend(slow.allocas());
-        if self.type_has_self_holder(elem_ty) {
+        if has_mark {
+            lines.push("  %known = load i1, i1* %mark".to_string());
+        } else {
+            lines.push(format!("  %value_slot = alloca {llvm_ty}"));
+            lines.extend(slow.allocas());
+        }
+        if way == PushWay::Runtime {
             // The runtime marks the buffers in such an element first.
             lines.push("  br label %call".to_string());
         } else {
             self.define_own();
-            lines.extend(CHOOSE_PART.map(str::to_string));
+            if has_mark {
+                lines.extend(self.define_checked_push(name, llvm_ty, ops));
+            } else {
+                lines.extend(CHOOSE_PART.map(str::to_string));
+            }
             lines.extend([
                 "check:".to_string(),
                 "  %len = load i64, i64* %len_slot".to_string(),
@@ -520,12 +593,21 @@ impl Generator<'_> {
                 "read:".to_string(),
                 "  %ptr = load i8*, i8** %ptr_slot".to_string(),
             ]);
-            push_owner_check(&llvm_ty, &mut lines);
+            push_buffer(llvm_ty, &mut lines);
+            push_end(&mut lines);
+            let next = if has_mark {
+                "i1 %known, label %add, "
+            } else {
+                ""
+            };
             lines.extend([
+                format!("  br {next}label %ask"),
+                "ask:".to_string(),
+                IS_OWN.to_string(),
                 "  br i1 %is_own, label %tail, label %call".to_string(),
                 "tail:".to_string(),
             ]);
-            push_end_check(&mut lines);
+            lines.extend(IS_END.map(str::to_string));
             lines.extend([
                 "  br i1 %is_end, label %add, label %call".to_string(),
                 "add:".to_string(),
@@ -535,23 +617,152 @@ impl Generator<'_> {
                 "  store i64 %next_end, i64* %committed_slot".to_string(),
                 "  %next_len = add i64 %len, 1".to_string(),
                 "  store i64 %next_len, i64* %len_slot".to_string(),
-                "  ret void".to_string(),
             ]);
+            if has_mark {
+                lines.push("  store i1 true, i1* %mark".to_string());
+            }
+            lines.push("  ret void".to_string());
         }
-        let operands = slow.operands();
         lines.push("call:".to_string());
-        lines.extend(slow.before);
+        if has_mark {
+            lines.extend(self.define_slow_push(name, llvm_ty, ops));
+        } else {
+            let operands = slow.operands();
+            lines.extend(slow.before);
+            lines.extend([
+                format!("  store {llvm_ty} %value, {llvm_ty}* %value_slot"),
+                format!("  %raw = bitcast {llvm_ty}* %value_slot to i8*"),
+                format!(
+                    "  call void @aic_rt_vec_push_counted({operands}, i64 {}, i8* %raw, i8* {ops}) cold",
+                    llvm_size_of(llvm_ty)
+                ),
+            ]);
+            lines.extend(slow.after);
+        }
+        lines.extend(["  ret void".to_string(), "}".to_string()]);
+        self.deferred_fn_defs.push(lines);
+    }
+
+    /// The first steps of the push `name` with a mark. A build that counts or checks memory
+    /// goes to the runtime for each push, and there the runtime also checks and sets the mark.
+    /// So `--check-leaks` finds a wrong mark. In other builds LLVM removes this way.
+    fn define_checked_push(&mut self, name: &str, llvm_ty: &str, ops: &str) -> [String; 5] {
+        self.declare_runtime(
+            "declare void @aic_rt_vec_push_checked(i8**, i64*, i64*, i64, i8*, i8*, i8*)",
+        );
+        let size = llvm_size_of(llvm_ty);
+        self.deferred_fn_defs.push(vec![
+            format!(
+                "define internal void @{name}_checked(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, {llvm_ty} %value, i1* %mark) cold noinline {{"
+            ),
+            "entry:".to_string(),
+            format!("  %value_slot = alloca {llvm_ty}"),
+            format!("  store {llvm_ty} %value, {llvm_ty}* %value_slot"),
+            format!("  %raw = bitcast {llvm_ty}* %value_slot to i8*"),
+            "  %mark_slot = alloca i8".to_string(),
+            "  %known = load i1, i1* %mark".to_string(),
+            "  %known_byte = zext i1 %known to i8".to_string(),
+            "  store i8 %known_byte, i8* %mark_slot".to_string(),
+            // A `drop` method can panic in the call.
+            "  store i1 false, i1* %mark".to_string(),
+            format!(
+                "  call void @aic_rt_vec_push_checked(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, i64 {size}, i8* %raw, i8* {ops}, i8* %mark_slot)"
+            ),
+            "  %next_byte = load i8, i8* %mark_slot".to_string(),
+            "  %next = icmp ne i8 %next_byte, 0".to_string(),
+            "  store i1 %next, i1* %mark".to_string(),
+            "  ret void".to_string(),
+            "}".to_string(),
+        ]);
+        [
+            CHOOSE_PART[0].to_string(),
+            "  br i1 %inline, label %check, label %checked".to_string(),
+            "checked:".to_string(),
+            format!(
+                "  call void @{name}_checked(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, {llvm_ty} %value, i1* %mark)"
+            ),
+            "  ret void".to_string(),
+        ]
+    }
+
+    /// The call of the runtime for the push `name` with a mark, in a function of its own.
+    /// Returns the lines that call it.
+    ///
+    /// With this part inside, the push is as large as LLVM puts in the place of a call, and one
+    /// step more makes it a real call in each function with a push (`cost=230, threshold=225`).
+    fn define_slow_push(&mut self, name: &str, llvm_ty: &str, ops: &str) -> Vec<String> {
+        let has_drops = ops != "null";
+        // The same choice as in `SlowCall`: the slots of the caller, or only their values.
+        let ([ptr, len, cap], result) = match has_drops {
+            true => (
+                ["i8** %ptr_slot", "i64* %len_slot", "i64* %cap_slot"],
+                "void",
+            ),
+            false => (["i8* %ptr", "i64 %len", "i64 %cap"], "{ i8*, i64 }"),
+        };
+        let mut lines = vec![
+            format!(
+                "define internal {result} @{name}_slow({ptr}, {len}, {cap}, {llvm_ty} %value) cold noinline {{"
+            ),
+            "entry:".to_string(),
+            format!("  %value_slot = alloca {llvm_ty}"),
+        ];
+        if !has_drops {
+            for (name, ty) in SLOTS {
+                lines.extend([
+                    format!("  %{name}_slot = alloca {ty}"),
+                    format!("  store {ty} %{name}, {ty}* %{name}_slot"),
+                ]);
+            }
+        }
         lines.extend([
             format!("  store {llvm_ty} %value, {llvm_ty}* %value_slot"),
             format!("  %raw = bitcast {llvm_ty}* %value_slot to i8*"),
             format!(
-                "  call void @aic_rt_vec_push_counted({operands}, i64 {}, i8* %raw, i8* {ops}) cold",
-                llvm_size_of(&llvm_ty)
+                "  call void @aic_rt_vec_push_counted(i8** %ptr_slot, i64* %len_slot, i64* %cap_slot, i64 {}, i8* %raw, i8* {ops})",
+                llvm_size_of(llvm_ty)
             ),
         ]);
-        lines.extend(slow.after);
-        lines.extend(["  ret void".to_string(), "}".to_string()]);
+        // The runtime can add an element to a buffer that has a second owner, and a `drop` method
+        // can panic in the call. So the next push asks again.
+        let mut call = vec![
+            "  %len_old = load i64, i64* %len_slot".to_string(),
+            "  store i1 false, i1* %mark".to_string(),
+        ];
+        if has_drops {
+            lines.push("  ret void".to_string());
+            call.push(format!(
+                "  call void @{name}_slow({ptr}, {len}, {cap}, {llvm_ty} %value) cold"
+            ));
+        } else {
+            lines.extend(
+                [
+                    "  %ptr_new = load i8*, i8** %ptr_slot",
+                    "  %cap_new = load i64, i64* %cap_slot",
+                    "  %half = insertvalue { i8*, i64 } undef, i8* %ptr_new, 0",
+                    "  %both = insertvalue { i8*, i64 } %half, i64 %cap_new, 1",
+                    "  ret { i8*, i64 } %both",
+                ]
+                .map(str::to_string),
+            );
+            call.extend([
+                "  %ptr_old = load i8*, i8** %ptr_slot".to_string(),
+                "  %cap_old = load i64, i64* %cap_slot".to_string(),
+                format!(
+                    "  %grown = call {result} @{name}_slow(i8* %ptr_old, i64 %len_old, i64 %cap_old, {llvm_ty} %value) cold"
+                ),
+                format!("  %ptr_new = extractvalue {result} %grown, 0"),
+                "  store i8* %ptr_new, i8** %ptr_slot".to_string(),
+                format!("  %cap_new = extractvalue {result} %grown, 1"),
+                "  store i64 %cap_new, i64* %cap_slot".to_string(),
+            ]);
+        }
+        call.extend([
+            "  %len_new = add nuw i64 %len_old, 1".to_string(),
+            "  store i64 %len_new, i64* %len_slot".to_string(),
+        ]);
+        lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
-        name
+        call
     }
 }

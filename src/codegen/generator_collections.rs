@@ -455,10 +455,12 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_cap_slot));
-        fctx.lines.push(format!(
-            "  call void @aic_rt_vec_new(i8** {}, i64* {}, i64* {})",
-            out_ptr_slot, out_len_slot, out_cap_slot
-        ));
+        // An empty list is all zeros. Without a call of the runtime, LLVM knows its length.
+        fctx.lines.extend([
+            format!("  store i8* null, i8** {out_ptr_slot}"),
+            format!("  store i64 0, i64* {out_len_slot}"),
+            format!("  store i64 0, i64* {out_cap_slot}"),
+        ]);
         self.load_vec_from_slots(
             &result_ty,
             &out_ptr_slot,
@@ -513,6 +515,9 @@ impl<'a> Generator<'a> {
             out_len_slot,
             out_cap_slot
         ));
+        // Already so, but LLVM does not see it.
+        fctx.lines
+            .push(format!("  store i64 0, i64* {out_len_slot}"));
         self.load_vec_from_slots(
             &result_ty,
             &out_ptr_slot,
@@ -596,6 +601,9 @@ impl<'a> Generator<'a> {
             "  call void @aic_rt_vec_of(i8* {}, i64 {}, i64 {}, i8** {}, i64* {}, i64* {})",
             value_ptr, elem_size, room, out_ptr_slot, out_len_slot, out_cap_slot
         ));
+        // Already so, but LLVM does not see it.
+        fctx.lines
+            .push(format!("  store i64 1, i64* {out_len_slot}"));
         self.load_vec_from_slots(
             &result_ty,
             &out_ptr_slot,
@@ -1494,7 +1502,13 @@ impl<'a> Generator<'a> {
             additional.repr.as_deref().unwrap_or("0"),
         );
         let slots = [&ptr_slot, &cap_slot];
+        // More room changes no length, but LLVM does not see it.
+        let kept_len = self.new_temp();
+        fctx.lines
+            .push(format!("  {kept_len} = load i64, i64* {len_slot}"));
         self.push_vec_change(call, slots, &elem_size, &elem_ops, fctx);
+        fctx.lines
+            .push(format!("  store i64 {kept_len}, i64* {len_slot}"));
         let grown =
             self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)?;
         if name == "reserve" {

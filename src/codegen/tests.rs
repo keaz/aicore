@@ -5361,3 +5361,98 @@ fn main() -> Int { 0 }
         assert_eq!(calls, 1, "{name}: {body}");
     }
 }
+
+/// `push` in a loop asks for the owner once, and later ones only look at the mark (#713).
+#[test]
+fn clang_keeps_the_owner_from_one_push_to_the_next() {
+    let source = r#"
+import std.string;
+import std.vec;
+
+fn numbers(limit: Int) -> Vec[Int] {
+    let mut list: Vec[Int] = [];
+    for i in 0..limit { list = list.push(i); };
+    list
+}
+fn texts(from: Vec[String]) -> Vec[String] {
+    let mut list: Vec[String] = [];
+    for text in from { list = vec.push(list, text); };
+    list
+}
+fn keep(limit: Int) -> Vec[Vec[Int]] {
+    let mut list: Vec[Int] = [];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 0..limit { list = list.push(i); all = all.push(list); };
+    all
+}
+fn functions(limit: Int) -> Vec[Fn() -> Int] {
+    let mut list: Vec[Fn() -> Int] = [];
+    for i in 0..limit { list = list.push(|| -> Int { i }); };
+    list
+}
+fn main() -> Int { 0 }
+"#;
+    let llvm = emit_checked(source);
+    for (name, marks) in [("numbers", 1), ("texts", 1), ("keep", 2), ("functions", 0)] {
+        let body = function_body(&llvm, &format!("aic_{name}"));
+        let calls = body.matches("@aic_mem_vec_marked_push_").count();
+        assert_eq!(calls, marks, "{name}: {body}");
+    }
+    let optimized = optimize(&llvm);
+    // Each push is in the place of its call, also with several of them in a module, and the later
+    // turns of a loop only look at the mark.
+    for name in ["numbers", "texts", "keep"] {
+        let body = function_body(&optimized, &format!("aic_{name}"));
+        let mut calls = body
+            .lines()
+            .filter(|line| line.contains("@aic_mem_vec_marked_push_"));
+        assert!(calls.all(|line| line.contains("_slow(")), "{name}: {body}");
+    }
+    let body = function_body(&optimized, "aic_numbers");
+    assert!(body.contains("phi i1 "), "{body}");
+    assert_eq!(body.matches("load atomic ").count(), 1, "{body}");
+}
+
+/// The length of a list is known after `push`, although the runtime can make the buffer (#713).
+/// So a loop over all elements needs no check of the index.
+#[test]
+fn clang_knows_the_length_after_a_push() {
+    let source = r#"
+import std.vec;
+
+fn updates(turns: Int) -> Int {
+    let mut list: Vec[Int] = [];
+    for i in 0..300 { list = list.push(i); };
+    for _ in 0..turns { for i in 0..300 { list[i] += 1; }; };
+    list[299]
+}
+fn reserved(turns: Int) -> Int {
+    let mut list: Vec[Int] = vec.reserve(vec.new_vec(), 300);
+    for i in 0..300 { list = list.push(i); };
+    for _ in 0..turns { for i in 0..300 { list[i] = list[i] + 1; }; };
+    list[299]
+}
+fn literal(turns: Int) -> Int {
+    let mut list = [1, 2, 3, 4];
+    for _ in 0..turns { for i in 0..4 { list[i] += 1; }; };
+    list[3]
+}
+fn too_short(turns: Int) -> Int {
+    let mut list: Vec[Int] = [];
+    for i in 0..299 { list = list.push(i); };
+    for _ in 0..turns { for i in 0..300 { list[i] += 1; }; };
+    list[0]
+}
+fn main() -> Int { 0 }
+"#;
+    let optimized = optimize(&emit_checked(source));
+    let checks = |name: &str| {
+        let body = function_body(&optimized, &format!("aic_{name}"));
+        body.matches("index out of bounds").count() + body.matches("@aic_rt_panic(").count()
+    };
+    // What is left is the panic of an addition that is too large.
+    let without = checks("updates");
+    assert_eq!(checks("reserved"), without);
+    assert_eq!(checks("literal"), without);
+    assert!(checks("too_short") > without);
+}

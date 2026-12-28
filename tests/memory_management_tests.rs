@@ -8549,6 +8549,19 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     0
 }
 "#;
+    let lines = [
+        "kept 1 2 3 4 5",
+        "before 2 1 2 102 4 104",
+        "error 3 3 0 0 0 0 0 23",
+        "shared 72 136 192",
+        "panic 3 533",
+    ];
+    assert_same_as_one_that_always_asks(source, &lines);
+}
+
+/// The build that counts every copy has no marks, so it writes what is right. `lines` are some of
+/// its lines. The other builds have to write the same, and `--check-leaks` stops at a wrong mark.
+fn assert_same_as_one_that_always_asks(source: &str, lines: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
@@ -8561,16 +8574,240 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
     let always_asks = run(&["--count-every-copy", "--check-leaks"]);
-    for line in [
-        "kept 1 2 3 4 5",
-        "before 2 1 2 102 4 104",
-        "error 3 3 0 0 0 0 0 23",
-        "shared 72 136 192",
-        "panic 3 533",
-    ] {
-        assert!(always_asks.lines().any(|one| one == line), "{always_asks}");
+    for line in lines {
+        assert!(always_asks.lines().any(|one| one == *line), "{always_asks}");
     }
     for options in [&["--release"][..], &[], &["--release", "--check-leaks"]] {
         assert_eq!(run(options), always_asks, "{options:?}");
     }
+}
+
+/// The same for `push`, which also needs a buffer that ends where the list ends (#713). The runtime
+/// can add an element to a buffer that has a second owner, and then the next push has to ask again.
+/// The length after a push does not come from the runtime, so the last lines look at the index.
+#[test]
+fn a_loop_that_pushes_writes_the_same_as_one_that_always_asks() {
+    let source = r##"import std.concurrent;
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+fn show(name: String, v: Vec[Int]) -> () effects { io } capabilities { io } {
+    let mut out = f"{name} {v.len}:";
+    for x in v { out = f"{out} {x}"; };
+    println_str(out);
+}
+fn sum(v: Vec[Int]) -> Int { let mut n = 0; for x in v { n = n * 31 % 1000003 + x; }; n }
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Noisy { id: Int }
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } { print_str(f"-{self.id} "); }
+}
+struct Nothing { }
+
+/// The loop starts with a list that has another owner, and can have no turn.
+fn before(v: Vec[Int], limit: Int) -> Vec[Int] {
+    let mut list = v;
+    for i in 0..limit { list = list.push(100 + i); };
+    list
+}
+/// A snapshot in turn `at`, before or behind the push. It gets elements of its own later.
+fn during(limit: Int, at: Int, is_first: Bool) -> Vec[Vec[Int]] {
+    let mut v: Vec[Int] = [];
+    let mut kept: Vec[Int] = [];
+    for i in 0..limit {
+        if is_first && i == at { kept = v; };
+        v = v.push(i);
+        if !is_first && i == at { kept = v; };
+        if i > at + 1 { kept = kept.push(-i); };
+    };
+    [kept, v]
+}
+/// Each turn leaves a snapshot, and every list gets one more element at the end.
+fn all_kept(limit: Int) -> Vec[Vec[Int]] {
+    let mut v: Vec[Int] = [];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 0..limit { v = v.push(i); all = all.push(v); };
+    let mut longer: Vec[Vec[Int]] = [];
+    for one in all { longer = longer.push(one.push(1000 + one.len)); };
+    longer.push(v)
+}
+/// Each snapshot gets its element before the list gets the next one, in the same free slot.
+fn rivals(step: Int) -> Vec[Vec[Int]] {
+    let mut v: Vec[Int] = [];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 0..12 {
+        v = v.push(i);
+        if i % step == 0 { let mut other = v; other = other.push(100 + i); all = all.push(other); };
+    };
+    all.push(v)
+}
+/// Writes and pushes in the same turn, with a snapshot between them.
+fn mixed(at: Int) -> Vec[Vec[Int]] {
+    let mut v = [1, 2, 3];
+    let mut kept: Vec[Int] = [];
+    for i in 0..12 {
+        v[i % v.len] = v[i % v.len] + 10;
+        if i == at { kept = v; };
+        v = v.push(i);
+        v[i % 3] += 100;
+        if i == at + 2 { v = kept; };
+    };
+    [kept, v]
+}
+/// The list loses elements at both ends between two pushes, with and without another owner.
+fn both_ends(is_shared: Bool) -> Vec[Vec[Int]] {
+    let mut v: Vec[Int] = [];
+    let mut kept: Vec[Vec[Int]] = [];
+    for i in 0..40 {
+        v = v.push(i);
+        if i % 3 == 2 { v = vec.pop(v); };
+        if i % 4 == 3 { v = vec.remove_at(v, 0); };
+        if i % 9 == 8 { v = vec.slice(v, 1, v.len); };
+        if is_shared && i % 10 == 5 { kept = kept.push(v); };
+        if i == 30 { v = vec.clear(v); };
+        if i == 35 { v = vec.shrink_to_fit(vec.reserve(v, 50)); };
+    };
+    kept.push(v)
+}
+/// The buffer grows a few times above 16 KB, and a snapshot holds the old one.
+fn large(at: Int) -> Int {
+    let mut v: Vec[Int] = vec.reserve(vec.new_vec(), 10);
+    let mut kept: Vec[Int] = [];
+    for i in 0..9000 { if i == at { kept = v; }; v = v.push(i * 7); };
+    let more = kept.push(-1);
+    sum(v) + sum(kept) + sum(more) + v.len + kept.len
+}
+/// `break`, `continue`, `return` and `?` between two pushes.
+fn leaves(at: Int, how: Int) -> Result[Vec[Int], Vec[Int]] {
+    let mut v: Vec[Int] = [];
+    let mut i = 0;
+    while i < 6 {
+        v = v.push(i);
+        i += 1;
+        if i == at && how == 0 { break; };
+        if i == at && how == 1 { continue; };
+        if i == at && how == 2 { return Ok(v); };
+        if i == at && how == 3 { let _n: Int = Err(v.push(77))?; };
+        v = v.push(-i);
+    };
+    Ok(v)
+}
+fn add(v: RefMut[Vec[Int]], x: Int) -> Vec[Int] { *v = (*v).push(x); *v }
+/// Closures, references, tasks and a lock get the list between two pushes.
+fn shared() -> Vec[Vec[Int]] effects { concurrency } capabilities { concurrency } {
+    let mut v: Vec[Int] = [];
+    let mut all: Vec[Vec[Int]] = [];
+    for i in 0..4 {
+        v = v.push(i);
+        let get = || -> Vec[Int] { v };
+        v = v.push(10 + i);
+        let seen = add(&mut v, 20 + i);
+        v = v.push(30 + i);
+        let own = v;
+        let Ok(work) = try_spawn(|| -> Vec[Int] { let mut mine = own; for k in 0..3 { mine = mine.push(k); }; mine }) else { return all; };
+        v = v.push(40 + i);
+        let Ok(given) = try_new_mutex(v) else { return all; };
+        match lock(given) { Ok(guard) => { let mut mine = guard; mine.value = mine.value.push(50 + i); }, Err(_) => () };
+        v = v.push(60 + i);
+        all = all.push(get()).push(seen).push(own);
+        all = all.push(match join_value(work) { Ok(list) => list, Err(_) => [] });
+        all = all.push(match lock(given) { Ok(guard) => guard.value, Err(_) => [] });
+    };
+    all.push(v)
+}
+/// Elements that own something.
+fn texts(limit: Int, at: Int) -> String {
+    let mut v: Vec[String] = [];
+    let mut kept: Vec[String] = [];
+    for i in 0..limit { if i == at { kept = v; }; v = v.push(f"t{i}"); if i % 5 == 4 { v = vec.pop(v); }; };
+    f"{string.join(v, ",")} | {string.join(kept.push("end"), ",")}"
+}
+/// A `drop` method for each element that goes away, also of a push into free room.
+fn noisy(limit: Int) -> Int effects { io } capabilities { io } {
+    let mut v: Vec[Noisy] = [];
+    for i in 0..limit { v = vec.push(v, Noisy { id: i }); if i % 4 == 3 { v = vec.pop(v); }; };
+    v.len
+}
+fn functions(limit: Int) -> Int {
+    let mut v: Vec[Fn() -> Int] = [];
+    for i in 0..limit { let before = v; v = v.push(|| -> Int { i + before.len }); };
+    let mut n = 0;
+    for f in v { n = n * 10 + f(); };
+    n
+}
+fn empty(limit: Int) -> Int {
+    let mut v: Vec[Nothing] = [];
+    let mut kept: Vec[Nothing] = [];
+    for i in 0..limit { v = v.push(Nothing { }); if i == 2 { kept = v; }; };
+    v.len * 100 + kept.push(Nothing { }).len
+}
+/// A panic after `at` pushes. The list goes away, and the snapshot stays.
+fn panics(at: Int) -> Int {
+    let start = [f"a{at}", "b"];
+    let wrong = start.len;
+    let result = panic.catch(|| -> Int {
+        let mut v = start;
+        for i in 0..6 { v = v.push(f"{v[if i == at { wrong + at } else { i % wrong }]}{i}"); };
+        v.len
+    });
+    let done = match result { Ok(n) => n, Err(_) => 500 };
+    done + start.len + start[0].len()
+}
+/// Known lengths: a wrong index still panics, with the number of elements in it.
+fn index(length: Int, at: Int) -> Int {
+    let result = panic.catch(|| -> Int {
+        let mut v: Vec[Int] = [];
+        for i in 0..length { v = v.push(i + 5); };
+        v[at] += 1;
+        v[at]
+    });
+    match result { Ok(n) => n, Err(_) => -1 }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let kept = [1, 2, 3];
+    for limit in [0, 1, 2, 7] { show(f"before {limit}", before(kept, limit)); };
+    show("empty", before([], 0));
+    show("kept", kept.push(4));
+    for at in 0..7 {
+        for v in during(10, at, true) { show(f"first {at}", v); };
+        for v in during(10, at, false) { show(f"later {at}", v); };
+    };
+    for v in all_kept(9) { show("all", v); };
+    for step in [1, 3] { for v in rivals(step) { show(f"rivals {step}", v); }; };
+    for at in [0, 4, 9, 20] { for v in mixed(at) { show(f"mixed {at}", v); }; };
+    for v in both_ends(false) { show("ends", v); };
+    for v in both_ends(true) { show("shared ends", v); };
+    for at in [0, 10, 2048, 5000, 9001] { println_str(f"large {at} {large(at)}"); };
+    for how in 0..4 {
+        for at in [1, 4, 9] {
+            match leaves(at, how) { Ok(v) => show(f"ok {how} {at}", v), Err(v) => show(f"error {how} {at}", v) };
+        };
+    };
+    for v in shared() { show("shared", v); };
+    for at in [0, 3, 7, 30] { println_str(texts(17, at)); };
+    for limit in [0, 1, 4, 11] { println_str(f"noisy {noisy(limit)}"); };
+    println_str(f"functions {functions(6)} empty {empty(0)} {empty(9)}");
+    for at in 0..7 { println_str(f"panic {at} {panics(at)}"); };
+    for at in [0, 8, 9, 10] { println_str(f"index {at} {index(9, at)} {index(0, at)}"); };
+    0
+}
+"##;
+    let lines = [
+        "before 2 5: 1 2 3 100 101",
+        "kept 4: 1 2 3 4",
+        "first 4 8: 0 1 2 3 -6 -7 -8 -9",
+        "later 4 9: 0 1 2 3 4 -6 -7 -8 -9",
+        "all 4: 0 1 2 1003",
+        "rivals 3 5: 0 1 2 3 103",
+        "t0,t1,t2,t3,t5,t6,t7,t8,t10,t11,t12,t13,t15,t16 | t0,t1,t2,end",
+        "-3 -7 -0 -1 -2 -4 -5 -6 -8 -9 -10 noisy 9",
+        "panic 3 504",
+        "index 8 14 -1",
+        "index 9 -1 -1",
+    ];
+    assert_same_as_one_that_always_asks(source, &lines);
 }

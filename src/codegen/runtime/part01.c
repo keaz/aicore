@@ -5707,14 +5707,18 @@ static void aic_rt_vec_extend(
     value->offset = 0;
 }
 
-/* Extends a buffer that nobody else reads, if it has the room and holds nothing
- * after the value. */
+/* Extends the buffer of the value, if it has the room and holds nothing after the value.
+ * Other values of this thread can read the buffer, because they end before the new slots. That
+ * is the rule of `aic_rt_vec_extend`, without a new reference in place of the old one. */
 static AIC_RT_INLINE int aic_rt_vec_extend_in_place(const AicVecParts* value, size_t need) {
-    if (value->base == NULL || need > value->cap || !aic_rt_own(value->base)) {
+    if (value->base == NULL || need > value->cap) {
         return 0;
     }
     AicRtBlock* block = aic_rt_block_of(value->base);
-    if (aic_rt_vec_committed(block) != (int64_t)(value->offset + value->len)) {
+    int64_t end = (int64_t)(value->offset + value->len);
+    if (aic_rt_own(value->base) ? aic_rt_vec_committed(block) != end
+                                : aic_rt_block_count(block) <= 1 ||
+                (block->meta.committed & ~AIC_RT_VEC_GIVEN) != end) {
         return 0;
     }
     aic_rt_vec_set_committed(block, (int64_t)(value->offset + need));
@@ -6165,12 +6169,22 @@ unsigned char* aic_rt_vec_element_mut(
     return value.ptr + (size_t)index * value.elem;
 }
 
+/* Whether the buffer of the value ends where the value ends, and has no mark. */
+static int aic_rt_vec_is_at_end(const AicVecParts* value) {
+    return aic_rt_block_of(value->base)->meta.committed == (int64_t)(value->offset + value->len);
+}
+
 /* Whether a write finds the buffer of the value ready: it has one owner, elements with
  * parts end where the value ends, and no mark asks for more work. */
 static int aic_rt_vec_is_ready(const AicVecParts* value, const AicRtElemOps* ops) {
-    const AicRtBlock* block = aic_rt_block_of(value->base);
-    return aic_rt_block_count(block) == 1 &&
-        (ops == NULL || block->meta.committed == (int64_t)(value->offset + value->len));
+    return aic_rt_block_count(aic_rt_block_of(value->base)) == 1 &&
+        (ops == NULL || aic_rt_vec_is_at_end(value));
+}
+
+static void aic_rt_wrong_owner_mark(void) {
+    fflush(stdout);
+    fputs("{\"code\":\"memory_error_detected\",\"kind\":\"wrong_owner_mark\"}\n", stderr);
+    abort();
 }
 
 /* aic_rt_vec_element_mut for a local that remembers an earlier answer (`owner_marks.rs`).
@@ -6200,11 +6214,42 @@ unsigned char* aic_rt_vec_element_marked(
         return NULL;
     }
     if (!aic_rt_vec_is_ready(&value, ops)) {
-        fflush(stdout);
-        fputs("{\"code\":\"memory_error_detected\",\"kind\":\"wrong_owner_mark\"}\n", stderr);
-        abort();
+        aic_rt_wrong_owner_mark();
     }
     return value.ptr + (size_t)index * value.elem;
+}
+
+/* The same for a push, which needs the end for each type of element. */
+static int8_t aic_rt_vec_has_room_mark(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t elem_size
+) {
+    AicVecParts value;
+    return aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) && value.base != NULL &&
+        aic_rt_vec_is_ready(&value, NULL) && aic_rt_vec_is_at_end(&value);
+}
+
+/* aic_rt_vec_push_counted for a local with such a mark, in a build that counts or checks
+ * memory. Generated code does a push with the mark alone in the other builds. For a push the
+ * mark says more: the buffer also ends where the value ends, for each type of element. */
+void aic_rt_vec_push_checked(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t elem_size,
+    const unsigned char* value_ptr,
+    const AicRtElemOps* ops,
+    int8_t* io_mark
+) {
+#ifdef AIC_RT_CHECK_LEAKS
+    if (*io_mark != 0 && !aic_rt_vec_has_room_mark(io_ptr, io_len, io_cap, elem_size)) {
+        aic_rt_wrong_owner_mark();
+    }
+#endif
+    aic_rt_vec_push_counted(io_ptr, io_len, io_cap, elem_size, value_ptr, ops);
+    *io_mark = aic_rt_vec_has_room_mark(io_ptr, io_len, io_cap, elem_size);
 }
 
 int64_t aic_rt_vec_set(

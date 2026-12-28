@@ -23,6 +23,14 @@
 //! in front of the loop when it sees that the mark is set after it. So the mark is set once
 //! more behind the check of the index, where all ways of a write meet (`checked_label`). A
 //! loop without a turn and a turn without a write ask nothing, as before.
+//!
+//! `list = list.push(x)` in a loop gets a second mark, `%room`. It says more: the buffer has one
+//! owner, it ends where the list ends, and the runtime has no note on it. Then `push` only looks
+//! whether there is room. This mark goes away at the same places, but not at the push itself
+//! (`steps_of_push`). Another write keeps it, because a write in a buffer with one owner changes
+//! none of the three. The slow way of a push leaves no mark, because the runtime can add an element
+//! to a buffer that has a second owner. The next push asks and sets the mark again.
+//! A build that counts or checks memory sends each push to the runtime, which checks the mark there.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -30,12 +38,46 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 const OWN_ELEMENT: &str = "@aic_mem_vec_own_";
 /// The same for the function that also reads and sets a mark.
 const MARKED_ELEMENT: &str = "@aic_mem_vec_marked_";
+/// The first part of the name of a function for a push, see `vec_push_fn`.
+const PUSH_ELEMENT: &str = "@aic_mem_vec_push_";
+/// The same for the function that also reads and sets a mark.
+const MARKED_PUSH: &str = "@aic_mem_vec_marked_push_";
 /// Reads an element, and keeps nothing of the list.
 const READ_ELEMENT: &str = "@aic_mem_vec_read_";
 /// Only for debuggers.
 const DEBUG_CALL: &str = "@llvm.dbg.";
 
 const LIST_TYPE: &str = "{ i64, i64, i64 }";
+
+/// The steps of `list = list.push(x)`. A name behind `$` stands for the same register in each
+/// step. The value leaves the local, gets its element in three stack slots, and comes back.
+/// Then the local still has the zeros of the second step, and their release does nothing.
+const STEPS_OF_PUSH: [&str; 20] = [
+    "$taken = load { i64, i64, i64 }, { i64, i64, i64 }* $local",
+    "store { i64, i64, i64 } zeroinitializer, { i64, i64, i64 }* $local",
+    "$word = extractvalue { i64, i64, i64 } $taken, 0",
+    "$count = extractvalue { i64, i64, i64 } $taken, 1",
+    "$room = extractvalue { i64, i64, i64 } $taken, 2",
+    "$items = inttoptr i64 $word to i8*",
+    "store i8* $items, i8** $ptr",
+    "store i64 $count, i64* $len",
+    "store i64 $room, i64* $cap",
+    "call void $push(i8** $ptr, i64* $len, i64* $cap, ",
+    "$new_items = load i8*, i8** $ptr",
+    "$new_count = load i64, i64* $len",
+    "$new_room = load i64, i64* $cap",
+    "$new_word = ptrtoint i8* $new_items to i64",
+    "$one = insertvalue { i64, i64, i64 } undef, i64 $new_word, 0",
+    "$two = insertvalue { i64, i64, i64 } $one, i64 $new_count, 1",
+    "$whole = insertvalue { i64, i64, i64 } $two, i64 $new_room, 2",
+    "$old = load { i64, i64, i64 }, { i64, i64, i64 }* $local",
+    "store { i64, i64, i64 } $whole, { i64, i64, i64 }* $local",
+    "call void $release({ i64, i64, i64 } $old)",
+];
+/// The glue that ends a value of the last step.
+const RELEASE: &str = "@aic_mem_release_";
+/// The place of the call in `STEPS_OF_PUSH`.
+const CALL_OF_PUSH: usize = 9;
 
 /// What a register has to do with the value of the local.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,24 +108,32 @@ enum Use<'a> {
     Call,
 }
 
-/// Gives a mark to each local list of the function that a loop writes, when all uses of
-/// its value are known. `lines` is the body, and starts with the label of the entry.
+/// Gives a mark to each local list of the function that a loop writes or makes longer, when all
+/// uses of its value are known. `lines` is the body, and starts with the label of the entry.
 /// `is_plain` says whether the items of the list own nothing, for the name of a function for a
 /// write. Then a write that has an address also has the only owner of the buffer.
-/// Returns the names of the functions for writes that now need a version with a mark.
+/// `can_push` says whether generated code can push, for the name of a function for a push.
+/// Returns the names of the functions that now need a version with a mark.
 pub(super) fn add_marks(
     lines: &mut Vec<String>,
     is_plain: impl Fn(&str) -> bool,
+    can_push: impl Fn(&str) -> bool,
 ) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    if !lines.iter().any(|line| line.contains(OWN_ELEMENT)) {
+    let has_mark = |line: &String| line.contains(OWN_ELEMENT) || line.contains(PUSH_ELEMENT);
+    if !lines.iter().any(has_mark) {
         return names;
     }
     let function = Function::new(lines);
     let mut writes: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut pushes: BTreeMap<&str, Vec<[usize; 20]>> = BTreeMap::new();
     for (at, line) in lines.iter().enumerate() {
         if let Some(local) = function.written_local(line) {
             writes.entry(local).or_default().push(at);
+        } else if called(line).is_some_and(|name| can_push(&name[1..])) {
+            if let Some((local, steps)) = function.steps_of_push(at) {
+                pushes.entry(local).or_default().push(steps);
+            }
         }
     }
     let mut cleared: BTreeMap<usize, Vec<String>> = BTreeMap::new();
@@ -108,6 +158,26 @@ pub(super) fn add_marks(
                 set.extend(label.map(|label| (label, mark.clone())));
             }
             marked.insert(at, mark.clone());
+        }
+        marks.push(mark);
+    }
+    for (local, pushes) in pushes {
+        let mut calls = pushes.iter().map(|steps| steps[CALL_OF_PUSH]);
+        if !calls.any(|at| function.runs_again(at)) {
+            continue;
+        }
+        let Some(mut ends) = function.ends_of_mark(local) else {
+            continue;
+        };
+        let mark = format!("%room.{}", local.trim_start_matches('%'));
+        for steps in pushes {
+            for step in steps {
+                ends.remove(&step);
+            }
+            marked.insert(steps[CALL_OF_PUSH], mark.clone());
+        }
+        for at in ends {
+            cleared.entry(at).or_default().push(mark.clone());
         }
         marks.push(mark);
     }
@@ -140,7 +210,8 @@ pub(super) fn add_marks(
 
 /// The name of the function with a mark for a function `name` without one.
 pub(super) fn marked_name(name: &str) -> String {
-    format!("@{name}").replacen(OWN_ELEMENT, MARKED_ELEMENT, 1)[1..].to_string()
+    let name = format!("@{name}").replacen(OWN_ELEMENT, MARKED_ELEMENT, 1);
+    name.replacen(PUSH_ELEMENT, MARKED_PUSH, 1)[1..].to_string()
 }
 
 /// The name of the function that `line` calls, and the same call with `mark`.
@@ -258,6 +329,37 @@ impl<'a> Function<'a> {
         (slots.len() == 1 && is_list).then_some(local)
     }
 
+    /// The local list that the call of a push at `at` makes longer, and the lines of
+    /// `STEPS_OF_PUSH`. `None` when the lines around the call do anything else.
+    fn steps_of_push(&self, at: usize) -> Option<(&'a str, [usize; 20])> {
+        let is_code = |at: &usize| !self.lines[*at].trim_start().starts_with(';');
+        let mut steps = [at; 20];
+        let mut before = (0..at).rev().filter(is_code);
+        for step in steps[..CALL_OF_PUSH].iter_mut().rev() {
+            *step = before.next()?;
+        }
+        let mut after = (at + 1..self.lines.len()).filter(is_code);
+        for step in &mut steps[CALL_OF_PUSH + 1..] {
+            *step = after.next()?;
+        }
+        let mut names = HashMap::new();
+        for (step, pattern) in STEPS_OF_PUSH.iter().enumerate() {
+            let rest = fits(pattern, self.lines[steps[step]].trim_start(), &mut names)?;
+            // The element is behind the slots.
+            if !rest.is_empty() && step != CALL_OF_PUSH {
+                return None;
+            }
+        }
+        // What is in another place than the stack would count as an owner.
+        let is_slot = |name| self.slot_of(names[name]) == Some(names[name]);
+        let are_slots = ["local", "ptr", "len", "cap"].into_iter().all(is_slot);
+        let local = names["local"];
+        let slot = self.lines[*self.definitions.get(local)?].trim_start();
+        let is_list = slot.ends_with(&format!(" = alloca {LIST_TYPE}"));
+        let is_release = names["release"].starts_with(RELEASE);
+        (is_release && are_slots && is_list).then_some((local, steps))
+    }
+
     /// The lines before which the mark of `local` goes away. `None` when the function
     /// uses its value in a way that this pass does not know.
     fn ends_of_mark(&self, local: &'a str) -> Option<BTreeSet<usize>> {
@@ -364,6 +466,27 @@ impl<'a> Function<'a> {
     }
 }
 
+/// Whether `text` starts like `pattern`, in which `$name` stands for a register or a function.
+/// The same name has to be the same word each time. Returns the rest of the text.
+fn fits<'a>(
+    pattern: &'static str,
+    text: &'a str,
+    names: &mut HashMap<&'static str, &'a str>,
+) -> Option<&'a str> {
+    let mut parts = pattern.split('$');
+    let mut rest = text.strip_prefix(parts.next()?)?;
+    for part in parts {
+        let name = name_in(part);
+        let sign = usize::from(rest.starts_with(['%', '@']));
+        let (word, behind) = rest.split_at(sign + name_in(&rest[sign..]).len());
+        if *names.entry(name).or_insert(word) != word {
+            return None;
+        }
+        rest = behind.strip_prefix(&part[name.len()..])?;
+    }
+    Some(rest)
+}
+
 /// `extractvalue` of the length or of the capacity of a list.
 fn is_number_of_list(text: &str) -> bool {
     text.split_once(" = extractvalue ")
@@ -466,8 +589,8 @@ done:
     fn ends(mut lines: Vec<String>) -> Option<Vec<String>> {
         let before = lines.clone();
         let mut with_owners = before.clone();
-        let names = add_marks(&mut lines, |name| name == "aic_mem_vec_own_2");
-        assert_eq!(add_marks(&mut with_owners, |_| false), names);
+        let names = add_marks(&mut lines, |name| name == "aic_mem_vec_own_2", |_| true);
+        assert_eq!(add_marks(&mut with_owners, |_| false, |_| true), names);
         if names.is_empty() {
             assert_eq!(lines, before, "a function without a mark stays as it is");
             return None;
@@ -623,7 +746,7 @@ done:
             assert!(text.contains(from), "{from}");
             let changed = text.replacen(from, to, 1);
             let mut lines: Vec<String> = changed.lines().map(str::to_string).collect();
-            assert_eq!(add_marks(&mut lines, |_| true).len(), 1, "{to}");
+            assert_eq!(add_marks(&mut lines, |_| true, |_| true).len(), 1, "{to}");
             let set = "  store i1 true, i1* %owner.list";
             lines.iter().filter(|line| *line == set).count()
         };
@@ -644,5 +767,156 @@ done:
         ] {
             assert_eq!(marks_set(from, to), 0, "{to}");
         }
+    }
+
+    /// `list = list.push(%number)` for the local `%list`, as the generator writes it.
+    const PUSH: &str = "  %taken = load { i64, i64, i64 }, { i64, i64, i64 }* %list
+  store { i64, i64, i64 } zeroinitializer, { i64, i64, i64 }* %list
+  %t1 = extractvalue { i64, i64, i64 } %taken, 0
+  %t2 = extractvalue { i64, i64, i64 } %taken, 1
+  %t3 = extractvalue { i64, i64, i64 } %taken, 2
+  %t4 = inttoptr i64 %t1 to i8*
+  store i8* %t4, i8** %ptr
+  store i64 %t2, i64* %len
+  store i64 %t3, i64* %cap
+  call void @aic_mem_vec_push_1(i8** %ptr, i64* %len, i64* %cap, i64 %number)
+  %t5 = load i8*, i8** %ptr
+  %t6 = load i64, i64* %len
+  %t7 = load i64, i64* %cap
+  %t8 = ptrtoint i8* %t5 to i64
+  %t9 = insertvalue { i64, i64, i64 } undef, i64 %t8, 0
+  %t10 = insertvalue { i64, i64, i64 } %t9, i64 %t6, 1
+  %t11 = insertvalue { i64, i64, i64 } %t10, i64 %t7, 2
+  %old = load { i64, i64, i64 }, { i64, i64, i64 }* %list
+  store { i64, i64, i64 } %t11, { i64, i64, i64 }* %list
+  call void @aic_mem_release_0({ i64, i64, i64 } %old)";
+
+    /// A loop that pushes to the local `%list`, with `rest` behind the push.
+    fn push_in_loop(push: &str, rest: &str) -> Vec<String> {
+        let text = format!(
+            "entry:
+  %list = alloca {{ i64, i64, i64 }}
+  %other = alloca {{ i64, i64, i64 }}
+  %ptr = alloca i8*
+  %len = alloca i64
+  %cap = alloca i64
+  store {{ i64, i64, i64 }} %start, {{ i64, i64, i64 }}* %list
+  br label %body
+body:
+{push}
+{rest}
+  br i1 %again, label %body, label %done
+done:
+  ret void"
+        );
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// The lines behind each place where the mark for `push` goes away, without the one in the
+    /// entry and the store in front of the loop. `None` when `push` has no mark.
+    fn ends_of_push(mut lines: Vec<String>) -> Option<Vec<String>> {
+        let before = lines.clone();
+        let names = add_marks(&mut lines, |_| true, |name| name == "aic_mem_vec_push_1");
+        if names.is_empty() {
+            assert_eq!(lines, before, "a function without a mark stays as it is");
+            return None;
+        }
+        assert_eq!(names, BTreeSet::from(["aic_mem_vec_push_1".to_string()]));
+        assert_eq!(lines[1], "  %room.list = alloca i1");
+        assert_eq!(lines[2], "  store i1 false, i1* %room.list");
+        let is_push = |line: &&String| line.contains("@aic_mem_vec_marked_push_1(");
+        let push = lines.iter().find(is_push).expect("a call with the mark");
+        assert!(push.ends_with("i64 %number, i1* %room.list)"), "{push}");
+        let is_end = |pair: &&[String]| pair[0] == lines[2];
+        let ends = lines[2..].windows(2).filter(is_end).skip(1);
+        let mut ends: Vec<_> = ends.map(|pair| pair[1].trim().to_string()).collect();
+        assert!(ends.remove(0).ends_with("%start, { i64, i64, i64 }* %list"));
+        Some(ends)
+    }
+
+    #[test]
+    fn a_push_to_the_same_local_keeps_its_mark() {
+        assert_eq!(ends_of_push(push_in_loop(PUSH, "")), Some(vec![]));
+        // The notes for a `drop` method that panics.
+        let call = "  call void @aic_mem_vec_push_1(";
+        let noted = PUSH.replace(call, &format!("  ; own slot %ptr\n{call}"));
+        assert_eq!(ends_of_push(push_in_loop(&noted, "")), Some(vec![]));
+        let read = "  %value = load { i64, i64, i64 }, { i64, i64, i64 }* %list
+  %word = extractvalue { i64, i64, i64 } %value, 0
+  %count = extractvalue { i64, i64, i64 } %value, 1
+  %items = inttoptr i64 %word to i8*
+  %found = call i64 @aic_mem_vec_read_1(i8* %items, i64 %count, i64 %count, i64 3, i64* %out)";
+        assert_eq!(ends_of_push(push_in_loop(PUSH, read)), Some(vec![]));
+    }
+
+    #[test]
+    fn each_other_use_of_the_list_ends_the_mark_of_a_push() {
+        let retain = "  %value = load { i64, i64, i64 }, { i64, i64, i64 }* %list
+  call void @aic_mem_retain_0({ i64, i64, i64 } %value)";
+        let store = "  store { i64, i64, i64 } %next, { i64, i64, i64 }* %list";
+        // The slots of the call still have the list after it.
+        let slot = "  %late = load i8*, i8** %ptr\n  call void @keep(i8* %late)";
+        let lent = "  call void @fill({ i64, i64, i64 }* %list)";
+        for rest in [retain, store, slot, lent] {
+            let end = rest.lines().last().expect("a line").trim().to_string();
+            assert_eq!(ends_of_push(push_in_loop(PUSH, rest)), Some(vec![end]));
+        }
+        let hidden = "  %address = ptrtoint { i64, i64, i64 }* %list to i64";
+        assert_eq!(ends_of_push(push_in_loop(PUSH, hidden)), None);
+    }
+
+    #[test]
+    fn a_push_in_any_other_form_gets_no_mark() {
+        for (from, to) in [
+            // The list goes to another local, or comes from one.
+            (
+                "%t11, { i64, i64, i64 }* %list",
+                "%t11, { i64, i64, i64 }* %other",
+            ),
+            (
+                "%taken = load { i64, i64, i64 }, { i64, i64, i64 }* %list",
+                "%taken = load { i64, i64, i64 }, { i64, i64, i64 }* %other",
+            ),
+            // The local keeps its value, so there are two of it.
+            (
+                "  store { i64, i64, i64 } zeroinitializer, { i64, i64, i64 }* %list\n",
+                "",
+            ),
+            // Something runs between the steps, or a part comes from another value.
+            ("  %t5 = load", "  call void @other()\n  %t5 = load"),
+            ("i64 %t6, 1", "i64 %number, 1"),
+            // An element type whose lists only the runtime can change.
+            ("@aic_mem_vec_push_1(", "@aic_mem_vec_push_3("),
+        ] {
+            assert!(PUSH.contains(from), "{from}");
+            let push = PUSH.replacen(from, to, 1);
+            assert_eq!(ends_of_push(push_in_loop(&push, "")), None, "{to}");
+        }
+        let mut lines = push_in_loop(PUSH, "");
+        lines.retain(|line| !line.contains("label %body, label %done"));
+        assert_eq!(ends_of_push(lines), None, "a push outside of a loop");
+    }
+
+    #[test]
+    fn a_push_and_a_write_have_marks_of_their_own() {
+        let mut write: Vec<_> = in_loop("").split_off(7);
+        write.truncate(write.len() - 4);
+        let mut lines = push_in_loop(
+            PUSH,
+            &write
+                .join("\n")
+                .replace("%len", "%count")
+                .replace("%cap", "%room"),
+        );
+        let names = add_marks(&mut lines, |_| true, |_| true);
+        let both = ["aic_mem_vec_own_2", "aic_mem_vec_push_1"].map(str::to_string);
+        assert_eq!(names, BTreeSet::from(both));
+        let ends = |mark: &str| {
+            let end = format!("  store i1 false, i1* {mark}");
+            lines.iter().filter(|line| **line == end).count()
+        };
+        // In the entry and in front of the loop. The mark of a write also ends at each step of a push.
+        assert_eq!(ends("%room.list"), 2);
+        assert!(ends("%owner.list") > 2);
     }
 }
