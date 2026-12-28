@@ -31,6 +31,14 @@ The language contains only language features. Nothing that belongs to a library 
 
 Parts from before this rule are removed by #553, #554, #555 and #556. Fix defects in them, but do not extend them. The details are in `docs/prod-readiness/service-and-p2p-capability-boundary.md`.
 
+## Two Compilers
+
+The Rust compiler in `src/` is the reference. It is ported to AICore part by part, in `compiler/aicc/`. The plan is `docs/selfhost/port-plan.md`.
+
+- Implement an issue of the language in the Rust compiler, `std` and the runtime.
+- When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit. The ledger comes with `#664`. Until then, no file is `equal`.
+- Do not extend the frozen compiler in `compiler/aic/`. Keep `make selfhost-frozen-check` green.
+
 ## Issue Implementation Workflow (Required)
 
 Use this sequence for every issue. Do not mark the issue as Done until all steps are complete:

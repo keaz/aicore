@@ -17,9 +17,16 @@ This page says what comes next. It has no dates: a version comes when its work i
 - Packages that are easy to find and to change ([#606](https://github.com/keaz/aicore/issues/606)).
 - From 1.0 on, an update of `aic` breaks no program ([language versions](adr/0005-language-versions.md)). Until then, a new version can.
 
+## A compiler that is written in AICore
+
+The Rust compiler is ported to AICore part by part ([decision](selfhost/port-decision.md), [plan](selfhost/port-plan.md)). No version waits for this.
+
+- **Started:** the tools that compare both compilers, and the features of the language that a compiler needs ([#659](https://github.com/keaz/aicore/issues/659)).
+- **Then:** the lexer and the parser. Their speed decides if the port goes on.
+- **After version 1.0:** all other parts.
+
 ## After version 1.0
 
-- A compiler that is written in AICore ([decision](selfhost/port-decision.md)).
 - WebAssembly modules with texts and lists that run in a browser.
 
 ## Not planned

@@ -25,7 +25,9 @@ Roadmap: #420
 
 ## Self-Host Compiler
 
-Not required. The self-host compiler is frozen as a bootstrap demonstrator (#447, `docs/selfhost/scope-decision.md`). Implement this issue in the Rust compiler, std and runtime only, and keep `make selfhost-frozen-check`, `make test-selfhost` and `make selfhost-retirement-audit` green.
+Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit (`docs/selfhost/port-plan.md`). Until the ledger exists (#664), no file is `equal`.
+
+The compiler in `compiler/aic/` is frozen and does not get the feature. Keep `make selfhost-frozen-check`, `make test-selfhost` and `make selfhost-retirement-audit` green.
 
 ## Definition of Done (repository policy, see AGENTS.md)
 

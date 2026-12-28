@@ -6,6 +6,8 @@ Status: Accepted (2026-12-26)
 
 Issue: `#563` (SELF-T0). Roadmap: `#420`. Related: `#419` (Rust reference compiler retirement), `#447` (the decision before this one).
 
+[The Plan Of The Port](port-plan.md) (2026-12-29) completes this record: when each phase starts, the place of the new compiler, and the numbers of the gates. Its phases A and B start before version 1.0.
+
 This record replaces the decision of 2026-10-11, which froze the self-host compiler and said nothing about the way to a complete one. Its rules for the frozen compiler are still valid. They are in this file now.
 
 ## Decision
@@ -43,7 +45,7 @@ What it can and cannot do is in [README.md](README.md#what-it-can-and-cannot-do)
 
 "Equal" means the same bytes as the Rust part, for all AICore files of this repository and for all wrong programs of the tests.
 
-S1 to S5 get their issues when the conditions below are met. Nothing of them is started now.
+The issues are in the epic `#659`. What starts when, and the numbers for time and memory of each gate, are in [the plan](port-plan.md#phases).
 
 ## What Must Be Ready First
 
@@ -77,11 +79,11 @@ Later features of the language are outside of the subset. The frozen compiler ma
 
 These rules are valid until S1 passes its gate.
 
-1. Implement the issue in the Rust compiler, std and runtime only. Do not add the feature to `compiler/aic/`.
+1. Implement the issue in the Rust compiler, std and runtime. Do not add the feature to `compiler/aic/`. When [the plan](port-plan.md#a-change-that-touches-both-compilers) asks for it, change the new compiler in `compiler/aicc/` too.
 2. Keep the frozen self-host sources valid for the Rust compiler. `make selfhost-frozen-check` runs `aic check` on every package under `compiler/aic/libs/` and `compiler/aic/tools/`, and `make ci` runs it. When a new checker rule rejects self-host source, fix that source in the same issue with the smallest change that keeps its behaviour. Then run `make selfhost-bootstrap` before the merge: the frozen compiler must still build itself, and it takes fewer forms of code than `aic check`. `make ci` does not run the bootstrap, because it needs more than half an hour.
 3. Keep `make test-selfhost` and `make selfhost-retirement-audit` green. Classify every new tracked Rust file in `docs/selfhost/rust-reference-retirement.v1.json`.
 4. The self-host manifests point at sources such as `examples/core/*.aic`. Do not put roadmap-only syntax into those files; add a new example instead. When a change intentionally alters the result for a manifest case (for example a new checker rule rejects it), update the case's `expected` field in the same issue and say why in the commit message. Do not delete a manifest case to make a gate pass.
-5. State "Self-host: not required (frozen, see `docs/selfhost/scope-decision.md`)" in the issue evidence.
+5. State the line "Self-host" of [the plan](port-plan.md#evidence-in-an-issue) in the issue evidence.
 6. Corrections of the frozen compiler are accepted only when they keep the bootstrap or an existing manifest case working. When a correction changes a statement in [README.md](README.md#what-it-can-and-cannot-do), change the statement too.
 
 ## The Names `supported` And `default`

@@ -834,7 +834,4 @@ The issue exists. Its text gets these changes:
 
 ## What Is Open For The Owner
 
-1. **When does the work start?** `port-decision.md` says after version 1.0. The seven technical conditions are closed, and version 1.0 is not tagged. Proposal: Phase A now, because it changes only tests, scripts and two general features. Phase B when Phase A is done. Phase C not before the tag `v1.0.0`, because from there each change of the type checker goes into two compilers.
-2. **The numbers of the gates.** Proposal: 3.0, 2.0 and 1.5, as SELF-T1 says.
-3. **The other commands.** Proposal: port all of them (SELF-T37 to SELF-T39), because each command that stays keeps the whole Rust front end alive.
-4. **The place and the name.** Proposal: `compiler/aicc/` and `aicc`.
+Nothing. The owner answered the four questions on 2026-12-29: the start, the numbers of the gates, the other commands, and the place. The answers are in [The Plan Of The Port](port-plan.md#decisions-of-the-owner).

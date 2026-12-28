@@ -6,7 +6,8 @@
 
 It is not a compiler for user programs. The Rust compiler in `src/` is the only one, and every command of `aic` uses it. The demonstrator is frozen: it does not get new features of the language.
 
-- [The Way To A Self-Hosted Compiler](port-decision.md): the decision, the milestones after version 1.0, and the rules for the frozen compiler (`docs/selfhost/port-decision.md`)
+- [The Way To A Self-Hosted Compiler](port-decision.md): the decision, the milestones, and the rules for the frozen compiler (`docs/selfhost/port-decision.md`)
+- [The Plan Of The Port](port-plan.md): when each phase of the new compiler starts, its place `compiler/aicc/`, and the numbers of the gates (`docs/selfhost/port-plan.md`)
 - [Runbook](supported-operation-runbook.md) for the maintainers of the gates: `docs/selfhost/supported-operation-runbook.md`
 
 ## What It Can And Cannot Do
