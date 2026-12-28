@@ -1190,6 +1190,17 @@ fn schema_version_for(dependencies: &[LockedDependency]) -> u32 {
 }
 
 fn compute_package_checksum(root: &Path) -> anyhow::Result<String> {
+    Ok(package_revision(root)?.checksum)
+}
+
+/// A package checksum identifies relative names and bytes. A link can
+/// redirect diagnostics and name resolution without changing either.
+pub(crate) struct PackageRevision {
+    pub checksum: String,
+    pub reusable: bool,
+}
+
+pub(crate) fn package_revision(root: &Path) -> anyhow::Result<PackageRevision> {
     checksum_of(root, |name| {
         name == "aic.toml" || Path::new(name).extension() == Some(OsStr::new("aic"))
     })
@@ -1199,12 +1210,12 @@ fn compute_package_checksum(root: &Path) -> anyhow::Result<String> {
 /// a library that `[native]` names.
 pub(crate) fn checksum_of_all_files(root: &Path) -> anyhow::Result<String> {
     // The file manager of macOS writes this one when somebody looks at the folder.
-    checksum_of(root, |name| name != ".DS_Store")
+    Ok(checksum_of(root, |name| name != ".DS_Store")?.checksum)
 }
 
-fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<String> {
+fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<PackageRevision> {
     let mut files = Vec::new();
-    collect_checksum_files(root, root, &is_part, &mut files)?;
+    let reusable = collect_checksum_files(root, root, &is_part, &mut files)?;
     files.sort();
 
     let mut hasher = Sha256::new();
@@ -1222,7 +1233,10 @@ fn checksum_of(root: &Path, is_part: impl Fn(&str) -> bool) -> anyhow::Result<St
         let _ = write!(hex, "{:02x}", byte);
     }
 
-    Ok(format!("sha256:{hex}"))
+    Ok(PackageRevision {
+        checksum: format!("sha256:{hex}"),
+        reusable,
+    })
 }
 
 pub fn compute_package_checksum_for_path(root: &Path) -> anyhow::Result<String> {
@@ -1234,10 +1248,11 @@ fn collect_checksum_files(
     dir: &Path,
     is_part: &impl Fn(&str) -> bool,
     out: &mut Vec<String>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     if !dir.exists() {
-        return Ok(());
+        return Ok(false);
     }
+    let mut reusable = true;
     let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|e| e.path());
     for entry in entries {
@@ -1250,8 +1265,9 @@ fn collect_checksum_files(
             .and_then(|n| n.to_str())
             .unwrap_or_default();
 
+        reusable &= entry.file_type().is_ok_and(|kind| !kind.is_symlink());
         if path.is_dir() {
-            collect_checksum_files(root, &path, is_part, out)?;
+            reusable &= collect_checksum_files(root, &path, is_part, out)?;
             continue;
         }
 
@@ -1264,7 +1280,7 @@ fn collect_checksum_files(
             out.push(rel);
         }
     }
-    Ok(())
+    Ok(reusable)
 }
 
 fn resolve_locked_path(project_root: &Path, value: &str) -> PathBuf {

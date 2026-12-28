@@ -159,6 +159,11 @@ checks the bytes because timestamps and watcher events can miss an edit. If it
 cannot validate a library, it runs the frontend and skips both caches. The loader
 still decides which files may declare a module of `std`.
 
+An explicitly named file can be outside the package checksum. For example, a
+program under `target` can still be checked. The daemon skips both caches for
+such an entry or a link in the package tree. Changing a link can change the
+source paths in a diagnostic even if the contents stay the same.
+
 Use a build's `ok` and `output_sha256` before running its output. A failed build
 may leave the previous executable on disk and returns a null digest.
 

@@ -7592,6 +7592,102 @@ fn daemon_builds_again_when_the_c_code_of_a_program_changes() {
     daemon.shutdown();
 }
 
+#[test]
+fn daemon_skips_caches_for_explicit_sources_outside_package_checksums() {
+    let folder = tempdir().unwrap();
+    let app = folder.path().join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::create_dir_all(app.join("target")).unwrap();
+    fs::write(
+        app.join("aic.toml"),
+        "[package]\nname = \"app\"\nmain = \"../entry.aic\"\n",
+    )
+    .unwrap();
+    let mut daemon = DaemonHarness::spawn(&app);
+    let mut id = 0;
+    for (file, input) in [
+        ("src/.hidden.aic", "src/.hidden.aic"),
+        ("target/entry.aic", "target/entry.aic"),
+        ("src/program.other", "src/program.other"),
+        ("../entry.aic", "."),
+    ] {
+        for (body, success) in [("14", true), ("missing", false), ("15", true)] {
+            fs::write(app.join(file), format!("fn main() -> Int {{ {body} }}\n")).unwrap();
+            id += 1;
+            let answer = daemon.request(&json!({
+                "jsonrpc": "2.0", "id": id, "method": "check", "params": {"input": input}
+            }));
+            let result = &answer["result"];
+            let fresh = run_aic_in_dir(&app, &["check", input, "--json"]);
+            let diagnostics: Value = serde_json::from_slice(&fresh.stdout).unwrap();
+            assert_eq!(fresh.status.success(), success, "{fresh:?}");
+            assert_eq!(result["ok"], success, "{answer:#}");
+            assert_eq!(result["diagnostics"], diagnostics, "{answer:#}");
+            assert_eq!(result["cache_hit"], false, "{answer:#}");
+        }
+        fs::remove_file(app.join(file)).unwrap();
+    }
+    let input = "src/.hidden.aic";
+    for (body, code) in [("14", Some(14)), ("15", Some(15)), ("missing", None)] {
+        fs::write(app.join(input), format!("fn main() -> Int {{ {body} }}\n")).unwrap();
+        id += 1;
+        let answer = daemon.request(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "build",
+            "params": {"input": input, "output": "compiled"}
+        }));
+        let result = &answer["result"];
+        assert_eq!(result["cache_hit"], false, "{answer:#}");
+        assert_eq!(result["ok"], code.is_some(), "{answer:#}");
+        if let Some(code) = code {
+            let status = Command::new(app.join("compiled")).status().unwrap();
+            assert_eq!(status.code(), Some(code));
+        } else {
+            assert!(result["output_sha256"].is_null());
+        }
+    }
+    daemon.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_rechecks_a_link_when_the_new_file_has_the_same_text() {
+    let folder = tempdir().unwrap();
+    let app = folder.path().join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::write(
+        app.join("aic.toml"),
+        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("src/main.aic"),
+        "module app.main;\nimport app.lib;\nfn main() -> Int { lib.value() }\n",
+    )
+    .unwrap();
+    let link = app.join("src/linked.aic");
+    let mut daemon = DaemonHarness::spawn(&app);
+    for (id, name) in ["one.aic", "two.aic"].iter().enumerate() {
+        let source = folder.path().join(name);
+        fs::write(
+            &source,
+            "module app.lib;\npub fn value() -> Int { missing }\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(source, &link).unwrap();
+        let answer = daemon.request(&json!({
+            "jsonrpc": "2.0", "id": id + 1, "method": "check", "params": {"input": "."}
+        }));
+        let fresh = run_aic_in_dir(&app, &["check", ".", "--json"]);
+        let diagnostics: Value = serde_json::from_slice(&fresh.stdout).unwrap();
+        assert!(!fresh.status.success());
+        assert!(diagnostics.to_string().contains(name));
+        assert_eq!(answer["result"]["diagnostics"], diagnostics, "{answer:#}");
+        assert_eq!(answer["result"]["cache_hit"], false, "{answer:#}");
+        fs::remove_file(&link).unwrap();
+    }
+    daemon.shutdown();
+}
+
 /// A project, a dependency and a private standard library in three separate directories.
 struct StdDaemon {
     dir: tempfile::TempDir,

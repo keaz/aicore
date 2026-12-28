@@ -23,8 +23,8 @@ use crate::machine_paths;
 use crate::package_check::check_package_entries;
 use crate::package_loader::ON_DISK;
 use crate::package_workflow::{
-    compute_package_checksum_for_path, lockfile_path, native_link_config,
-    resolve_dependency_context, NativeLinkConfig, PackageOptions,
+    lockfile_path, native_link_config, package_revision, resolve_dependency_context,
+    NativeLinkConfig, PackageOptions,
 };
 use crate::parser;
 use crate::project_root::find_project_root;
@@ -743,8 +743,29 @@ fn optional_u64(params: &Value, key: &str) -> anyhow::Result<Option<u64>> {
 pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<String> {
     let canonical_input = canonical_or_self(input.to_path_buf());
     let project_root = canonical_or_self(find_project_root(input));
-    let self_checksum = compute_package_checksum_for_path(&project_root)
+    // A caller may explicitly name a source that package discovery skips.
+    // If even the entry is outside the checksum, a hit cannot be validated.
+    let Ok(entry) = crate::package_loader::resolve_entry_path(&canonical_input) else {
+        return Ok(String::new());
+    };
+    let entry = canonical_or_self(entry);
+    let Ok(relative) = entry.strip_prefix(&project_root) else {
+        return Ok(String::new());
+    };
+    if entry.extension().is_none_or(|ext| ext != "aic")
+        || relative
+            .ancestors()
+            .filter(|path| !path.as_os_str().is_empty())
+            .any(|path| !crate::package_workflow::is_part_of_package(&project_root.join(path)))
+    {
+        return Ok(String::new());
+    }
+    let project = package_revision(&project_root)
         .with_context(|| format!("failed to checksum package '{}'", project_root.display()))?;
+    if !project.reusable {
+        return Ok(String::new());
+    }
+    let self_checksum = project.checksum;
 
     let dep_context = resolve_dependency_context(&project_root, PackageOptions { offline })?;
     let mut lines = vec![
@@ -772,8 +793,12 @@ pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<
         if canonical == project_root || !canonical.exists() {
             continue;
         }
-        let checksum = compute_package_checksum_for_path(&canonical)
+        let revision = package_revision(&canonical)
             .with_context(|| format!("failed to checksum dependency '{}'", canonical.display()))?;
+        if !revision.reusable {
+            return Ok(String::new());
+        }
+        let checksum = revision.checksum;
         dep_lines.push(format!("dep:{}={checksum}", normalize_path(&canonical)));
     }
     dep_lines.sort();
