@@ -271,6 +271,16 @@ class Comparison(unittest.TestCase):
         self.assertIn("average          +41.4% (with 1 of 2 changes that have a note)", output)
         self.assertIn("not compared, no number before: Linux test does not count them", output)
 
+    def fixed(self, *arguments: str) -> dict:
+        """A report with the same times on each machine. A real program of these tests can
+        end before the clock has moved."""
+        report = self.run_set(*arguments)[1]
+        same = {"aic": 0.004, "rust": 0.004, "ratio": 1.0, "spread": {"aic": 0.0, "rust": 0.0}, "noisy": False}
+        for pair in report["pairs"].values():
+            if "metrics" in pair:
+                pair["metrics"].update({it: copy.deepcopy(same) for it in ("user_cpu", "system_cpu", "elapsed")})
+        return report
+
     @staticmethod
     def with_values(report: dict, metric: str, **values: float) -> dict:
         """A copy of the report, in which the pair `one` has these values and their ratio."""
@@ -288,7 +298,7 @@ class Comparison(unittest.TestCase):
         return lines[start : next(following, len(lines))]
 
     def test_a_time_of_zero_has_no_part_in_a_comparison(self):
-        full, less = self.run_set()[1], self.run_set("--skip", "two")[1]
+        full, less = self.fixed(), self.fixed("--skip", "two")
         changes = {"0.0 ms to 2.0 ms": (0.0, 0.002), "2.0 ms to 0.0 ms": (0.002, 0.0), "0.0 ms to 0.0 ms": (0.0, 0.0)}
         for base, metric, side, (shown, values) in itertools.product(
             (full, less), ("user_cpu", "system_cpu", "instructions"), ("aic", "rust"), changes.items()
@@ -314,7 +324,7 @@ class Comparison(unittest.TestCase):
                     self.assertEqual(part[2:], ["    average          none, a pair is missing"])
 
     def test_a_report_with_a_wrong_number_is_refused(self):
-        full, less = self.run_set()[1], self.run_set("--skip", "two")[1]
+        full, less = self.fixed(), self.fixed("--skip", "two")
         wrong = (-0.001, math.nan, math.inf, -math.inf, 10**400, None, "1", True)
         places = [(side, value) for side in ("aic", "rust", "ratio") for value in wrong]
         # A pair with two real times has a factor, and it is the one of these times.
@@ -341,7 +351,7 @@ class Comparison(unittest.TestCase):
         self.assertIn("before: two, peak_rss: the spread of rust is nan", output)
 
     def test_a_change_that_no_number_can_say_is_not_compared(self):
-        report = self.run_set()[1]
+        report = self.fixed()
         small, large = (self.with_values(report, "user_cpu", aic=it, rust=it) for it in (1e-300, 1e300))
         for before, after in ((small, large), (large, small)):
             code, output = self.compare(before, after)
