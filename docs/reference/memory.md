@@ -841,6 +841,7 @@ What can be lent:
 A borrow ends at the last use of the reference, not at the end of its scope:
 
 - As long as a reference is used later, nothing may change its place: no assignment (`E1265`), no `&mut` (`E1263`), no move (`E1278`). The place may not end either (`E1334`).
+- The place can be a name for a value that a `Vec` owns, as `x` in `let x = v[0]; let r = &x;`. After `v[0] = other;`, the value is gone, and the use of `r` is `E1277`, as the use of `x` is.
 - As long as a `RefMut` is used later, nothing else may read the place (`E1264`).
 - Two places overlap when one is a part of the other. `&mut p.x` and `&mut p.y` do not.
 - A change in a `Box` concerns every reference into the box, also one to another part: after `let n = &(*b).name;`, the change `(*b).size = 1;` ends the borrow of `n`. The box can get a cell of its own for the change. Several `RefMut`s to different parts of one box can be used together, because the first one has given the box its own cell.

@@ -609,7 +609,7 @@ impl Walker<'_, '_> {
             return true;
         }
         let Some(broken) = self.state.broken.get(&root).cloned() else {
-            return true;
+            return !self.refers_to_lost_name(root, span);
         };
         if let Access::Move(Some(params)) = &broken.how {
             self.copies_type_params(params, broken.span);
@@ -624,6 +624,33 @@ impl Walker<'_, '_> {
             self.report_broken(&broken, Some(span));
         }
         false
+    }
+
+    /// Whether `root` has a loan of a name whose value went away with its owner, as in
+    /// `let x = v[0]; let r = &x; v[0] = other; use(*r);`. Nothing happened to `x` itself
+    /// there, so the loan is not broken. Reports the use at `span`.
+    fn refers_to_lost_name(&mut self, root: RootId, span: Span) -> bool {
+        let lent = self.state.loans.get(&root).into_iter().flatten();
+        let found = lent.map(|(lent, _)| lent).find_map(|lent| {
+            let mut moved = self.state.moved.iter();
+            let (moved, why) = moved.find(|(moved, why)| {
+                matches!(why.how, MovedHow::OwnerGone(..)) && moved.overlaps(lent)
+            })?;
+            Some((lent.clone(), moved.clone(), why.clone()))
+        });
+        let Some((lent, moved, why)) = found else {
+            return false;
+        };
+        if let Some(params) = &why.only_if {
+            self.copies_type_params(params, span);
+            return true;
+        }
+        self.report_use_after_move(&lent, &lent, &moved, &why, span);
+        if self.report {
+            // One error for one name is enough.
+            self.state.moved.remove(&moved);
+        }
+        true
     }
 
     fn report_broken(&mut self, broken: &Broken, used: Option<Span>) {

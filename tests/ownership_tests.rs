@@ -547,6 +547,75 @@ fn row(c: Bool) -> Int { let v = [[Row { name: "a", cells: [1] }]]; let o = { le
     ]);
 }
 
+/// `r` refers to `x`, and `x` is a name for an element of `v`. When `v` lets the element go,
+/// `x` cannot be used any more, and neither can `r`.
+#[test]
+fn a_reference_to_a_name_ends_with_the_owner_of_the_value() {
+    const GONE: &str = "E1277 use of moved value 'x': its owner 'v' no longer holds it";
+    check_all(&[
+        (
+            "an element gets a new value",
+            "fn f() -> Int { let mut v = [open(), open()]; let x = v[0]; let r = &x; v[0] = open(); map.size(*r) }",
+            &[GONE],
+        ),
+        (
+            "the vector gets a new value",
+            "fn f() -> Int { let mut v = [open()]; let x = v[0]; let r = &x; v = [open()]; map.size(*r) }",
+            &[GONE],
+        ),
+        (
+            "a function gets a second owner of the vector",
+            "fn all(v: Vec[Map[String, Int]]) -> Int { let mut w = v; w = []; w.len } fn f() -> Int { let v = [open()]; let x = v[0]; let r = &x; let n = all(v); map.size(*r) + n }",
+            &[],
+        ),
+        (
+            "on one path",
+            "fn f(c: Bool) -> Int { let mut v = [open()]; let x = v[0]; let r = &x; if c { v[0] = open(); }; map.size(*r) }",
+            &[GONE],
+        ),
+        (
+            "the reference goes into a call",
+            "fn size(r: Ref[Map[String, Int]]) -> Int { map.size(*r) } fn f() -> Int { let mut v = [open()]; let x = v[0]; let r = &x; v[0] = open(); size(r) }",
+            &[GONE],
+        ),
+        (
+            "a second reference",
+            "fn f() -> Int { let mut v = [open()]; let x = v[0]; let r = &x; let q = r; v[0] = open(); map.size(*q) }",
+            &[GONE],
+        ),
+        (
+            "a closure with the reference",
+            "fn f() -> Int { let mut v = [open()]; let x = v[0]; let r = &x; let g = || -> Int { map.size(*r) }; v[0] = open(); g() }",
+            &["E1277 "],
+        ),
+        (
+            "in the next turn of a loop",
+            "fn f() -> Int { let mut v = [open()]; let x = v[0]; let r = &x; let mut n = 0; while n < 2 { n += 1 + map.size(*r); v[0] = open(); }; n }",
+            &["E1277 "],
+        ),
+        (
+            "the last use is before the change",
+            "fn f() -> Int { let mut v = [open()]; let x = v[0]; let r = &x; let n = map.size(*r); v[0] = open(); n }",
+            &[],
+        ),
+        (
+            "a reference to another name",
+            "fn f() -> Int { let mut v = [open()]; let w = [open()]; let x = v[0]; let y = w[0]; let r = &y; v[0] = open(); map.size(*r) }",
+            &[],
+        ),
+        (
+            "the name gets a new value first",
+            "fn f() -> Int { let mut v = [open()]; let mut x = v[0]; v[0] = open(); x = open(); let r = &x; map.size(*r) }",
+            &[],
+        ),
+        (
+            "data has its own storage",
+            r#"fn f() -> Int { let mut v = ["a", "b"]; let x = v[0]; let r = &x; v[0] = "ccc"; (*r).len() }"#,
+            &[],
+        ),
+    ]);
+}
+
 #[test]
 fn generic_functions_state_what_they_copy() {
     check_all(&[
