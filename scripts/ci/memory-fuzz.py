@@ -35,7 +35,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -129,8 +128,7 @@ class Runner:
         return with_panics(source, self.panics) if self.panics else source
 
     def run(self, source: str, flags: tuple[str, ...]) -> Run:
-        with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz.") as name:
-            scratch = Path(name)
+        with examples.scratch_folder("aic-memory-fuzz.") as scratch:
             file = scratch / "case.aic"
             file.write_text(source, encoding="utf-8")
             env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"}

@@ -400,6 +400,7 @@ examples-tsan-check:
 	python3 scripts/ci/sanitizer-gate.py thread
 
 memory-fuzz:
+	python3 scripts/ci/memory_fuzz_tests.py
 	python3 scripts/ci/memory-fuzz.py
 	python3 scripts/ci/memory-fuzz.py --panics calls --count 50
 	python3 scripts/ci/memory-fuzz.py --panics drops --count 50

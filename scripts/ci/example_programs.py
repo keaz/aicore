@@ -26,6 +26,8 @@ from memory_limit import MemoryLimit
 
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT_SECONDS = 60
+# So long, `scratch_folder` waits for programs that still write in the folder.
+REMOVE_SECONDS = 15
 
 # Examples that do not pass `aic check`, on purpose.
 CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
@@ -173,10 +175,30 @@ def prepare_native_package(program: str, scratch: Path) -> Path | None:
 
 
 @contextmanager
+def scratch_folder(prefix: str) -> Iterator[Path]:
+    """A folder for the temporary files of `run_aic`, which goes away at the end.
+
+    After a time limit, other programs can still change it: a compiler that ends in this
+    moment, and the shell that removes the folders of a stopped `aic`. So this tries again
+    for a while, and a folder that stays never hides the result of the run.
+    """
+    folder = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield folder
+    finally:
+        end = time.monotonic() + REMOVE_SECONDS
+        shutil.rmtree(folder, ignore_errors=True)
+        while folder.exists() and time.monotonic() < end:
+            time.sleep(0.1)
+            shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            print(f"warning: {folder} is still in use, so it stays", file=sys.stderr)
+
+
+@contextmanager
 def example(program: str) -> Iterator[tuple[str, Path]]:
     """The argument of `aic run` for `program`, and a directory for its runs."""
-    with tempfile.TemporaryDirectory(prefix="aic-example.") as name:
-        scratch = Path(name)
+    with scratch_folder("aic-example.") as scratch:
         yield str(prepare_native_package(program, scratch) or program), scratch
 
 
