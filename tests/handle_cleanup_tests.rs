@@ -18,6 +18,7 @@ mod support;
 /// `look` and `rename` only use their argument. `take` keeps it in a vector,
 /// so it owns the argument and closes it when it returns.
 const PRELUDE: &str = r#"
+import std.box;
 import std.buffer;
 import std.bytes;
 import std.concurrent;
@@ -3138,5 +3139,47 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
          end;
          close kept;
          1",
+    );
+}
+
+/// Two values share the buffer of a vector, or the cell of a box, and one of them changes.
+/// The copy owns the other elements too, so they stay open when the first one goes.
+#[test]
+fn the_copy_of_a_shared_vector_keeps_its_elements_open() {
+    assert_output(
+        r#"
+struct Node { r: Res, m: Map[Int, Int], next: Option[Box[Node]] }
+fn table() -> Map[Int, Int] { map.insert(map.new_map(), 1, 1) }
+fn node(name: String) -> Node { Node { r: open(name), m: table(), next: None } }
+fn main() -> Int effects { io } capabilities { io } {
+    let mut v = [[table(), table()]];
+    { let a = v[0]; v[0][0] = map.new_map(); };
+    println_str(f"{map.size(v[0][0])} {map.size(v[0][1])}");
+    let mut w = [[open("a"), open("b")]];
+    { let a = w[0]; w[0][0] = open("c"); println_str("inner"); };
+    look(w[0][0]);
+    look(w[0][1]);
+    w = [];
+    let mut n = [node("d")];
+    n[0].next = Some(box.new_box(node("e")));
+    { let a = n[0]; n[0].r = open("f"); println_str("node"); };
+    match n[0].next { Some(x) => println_str(f"{(*x).r.name} {map.size((*x).m)}"), None => () };
+    println_str("end");
+    0
+}
+"#,
+        "0 1;
+         inner;
+         close a;
+         look c 0;
+         look b 0;
+         close c;
+         close b;
+         close d;
+         node;
+         e 1;
+         end;
+         close f;
+         close e",
     );
 }

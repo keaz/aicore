@@ -372,9 +372,11 @@ impl<'a> Generator<'a> {
             "own:".to_string(),
             format!("  ret {llvm_ty}* %typed"),
             "shared:".to_string(),
-            format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"),
         ];
-        let copy = self.push_retain(contents, "%v", &mut lines);
+        // The two cells own a map or a value with a `drop` method together.
+        self.push_share_drop_flags(contents, "%typed", &mut lines);
+        lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"));
+        let copy = self.push_share(contents, "%v", &mut lines);
         lines.extend([
             format!(
                 "  %new = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",

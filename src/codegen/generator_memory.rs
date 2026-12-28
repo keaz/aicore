@@ -1447,7 +1447,7 @@ impl<'a> Generator<'a> {
     /// Prepares the value at `ptr` for a second owner: the two then run each
     /// `drop` once between them. Only the flags that the value stores directly change,
     /// because both have the same parts behind a block.
-    fn push_share_drop_flags(&mut self, ty: &LType, ptr: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_share_drop_flags(&mut self, ty: &LType, ptr: &str, lines: &mut Vec<String>) {
         if !self.type_has_drop_flag(ty) {
             return;
         }
@@ -2019,7 +2019,7 @@ impl<'a> Generator<'a> {
     /// A second owner of `repr`: it has references of its own to the blocks, and
     /// owns the handles together with the value. The last one to go closes them.
     /// Drop flags are copied as they are, see `push_share_drop_flags`.
-    fn push_share(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
+    pub(super) fn push_share(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
         if !self.type_has_alias(ty) {
             return self.push_retain(ty, repr, lines);
         }

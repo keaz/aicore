@@ -5350,6 +5350,25 @@ static void aic_rt_vec_elems_retain(
     }
 }
 
+/* Copies `count` elements to `out`, for a second buffer. When an element has one owner,
+ * such as a map, the two buffers own it together: either of them can go first. */
+static void aic_rt_vec_elems_copy(
+    const AicRtElemOps* ops,
+    unsigned char* out,
+    const unsigned char* src,
+    size_t count,
+    size_t elem_size
+) {
+    if (ops == NULL || ops->share == NULL || ops->ordered == 0) {
+        aic_rt_copy_value(out, src, count * elem_size);
+        aic_rt_vec_elems_retain(ops, out, count, elem_size);
+        return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        ops->share(out + i * elem_size, (unsigned char*)(uintptr_t)src + i * elem_size);
+    }
+}
+
 static void aic_rt_vec_elem_hold(const AicRtElemOps* ops, const unsigned char* value_ptr) {
     if (ops != NULL && ops->hold != NULL) {
         ops->hold((unsigned char*)(uintptr_t)value_ptr);
@@ -5429,8 +5448,7 @@ static void aic_rt_vec_fill_buffer(
     const AicRtElemOps* ops
 ) {
     if (keep > 0 && src != NULL) {
-        aic_rt_copy_value(out, src, keep * elem_size);
-        aic_rt_vec_elems_retain(ops, out, keep, elem_size);
+        aic_rt_vec_elems_copy(ops, out, src, keep, elem_size);
     }
     aic_rt_block_of(out)->meta.committed = (int64_t)keep;
 }
@@ -6430,12 +6448,12 @@ static AIC_RT_NOINLINE int64_t aic_rt_vec_take_slow(
     AIC_RT_OWN_ELEM(taken, ops, out_value);
     int unique = aic_rt_vec_start_removal(&value, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
-    aic_rt_copy_value(out_value, slot, value.elem);
     if (unique) {
+        aic_rt_copy_value(out_value, slot, value.elem);
         /* A zeroed slot holds nothing. */
         memset(slot, 0, value.elem);
     } else {
-        aic_rt_vec_elems_retain(ops, out_value, 1, value.elem);
+        aic_rt_vec_elems_copy(ops, out_value, slot, 1, value.elem);
     }
     if (index == 0 && value.offset < AIC_RT_VEC_MAX_OFFSET) {
         aic_rt_vec_skip_first(&value);
@@ -6697,13 +6715,13 @@ void aic_rt_vec_append(
          * that no value can read, and a copy leaves the old buffer alone. */
         aic_rt_vec_extend_owned(&value, need, ops);
         unsigned char* tail = value.ptr + (value.len * value.elem);
-        memmove(tail, other_ptr, other_len_n * value.elem);
         if (aic_rt_own(other_base)) {
             /* The elements move; a zeroed slot holds nothing. */
+            memmove(tail, other_ptr, other_len_n * value.elem);
             memset((unsigned char*)(uintptr_t)other_ptr, 0, other_len_n * value.elem);
         } else {
             aic_rt_count_copy(other_len_n * value.elem);
-            aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
+            aic_rt_vec_elems_copy(ops, tail, other_ptr, other_len_n, value.elem);
         }
         value.len = need;
     }

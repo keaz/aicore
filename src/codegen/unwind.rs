@@ -204,8 +204,6 @@ const RUNS_CODE: &[&str] = &[
     "box_contents_hand_over",
     "box_hand_over",
     "box_release",
-    "conc_arc_get",
-    "conc_arc_get_value",
     "conc_arc_new",
     "conc_arc_new_value",
     "conc_arc_release",
@@ -1085,7 +1083,7 @@ unwind.release0:
             return true;
         }
         // These routines only count references and copy handles.
-        let is_quiet = |name: &str| matches!(name, "retain" | "hold" | "hand_over");
+        let is_quiet = |name: &str| matches!(name, "retain" | "hold" | "hand_over" | "share");
         tokens.windows(3).any(|window| {
             let [before, name, after] = [window[0], window[1], window[2]];
             is_word(name)

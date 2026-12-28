@@ -1,0 +1,1 @@
+- A map, set, buffer or value with a `drop` method in a vector no longer closes too early when two values shared the vector and one of them changed: after `{ let a = v[0]; v[0][0] = x; }`, `v[0][1]` was an empty map. The same for a `Box` ([ownership](../docs/reference/memory.md#ownership-of-resource-handles)).
