@@ -24894,6 +24894,57 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// #744. Reading through a borrow followed by a write must drop the old
+/// payload exactly once. Both high and low words differ across the variants.
+#[test]
+fn wide_enum_replacement_keeps_references_and_drops() {
+    let source = r#"
+import std.io;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Ticket { zone: Int, id: UInt128, label: String }
+impl Drop[Ticket] {
+    fn drop(self: Ticket) -> () effects { io } capabilities { io } {
+        println_str(f"drop {self.zone} {self.id} {self.label}");
+    }
+}
+enum Entry { Taken(Ticket), Credit(Int128, Int), Free }
+enum Event { Stored(Entry), Count(UInt128) }
+
+fn replace(event: RefMut[Event]) -> () effects { io } capabilities { io } {
+    match event {
+        Stored(Taken(t)) => println_str(f"read {t.zone} {t.id} {t.label}"),
+        _ => println_str("unexpected"),
+    };
+    *event = Stored(Credit(-18446744073709551619i128, 42));
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut event = Stored(Taken(Ticket { zone: 3, id: 18446744073709551617u128, label: f"x{9}" }));
+    replace(&mut event);
+    match event {
+        Stored(Credit(n, count)) => println_str(f"credit {n} {count}"),
+        _ => println_str("unexpected"),
+    };
+    0
+}
+"#;
+    let expected = "read 3 18446744073709551617 x9\ndrop 3 18446744073709551617 x9\ncredit -18446744073709551619 42\n";
+    for level in [
+        OptimizationLevel::O0,
+        OptimizationLevel::O1,
+        OptimizationLevel::O2,
+        OptimizationLevel::O3,
+    ] {
+        let (code, stdout, stderr) = compile_and_run_at(source, level);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (0, expected),
+            "{level:?}: {stderr}"
+        );
+    }
+}
+
 /// #568: all variants of an enum have their payloads in the same memory. Each pair of
 /// types needs another way into it and out of it. The program shows the values: a
 /// comparison with a payload that is lost can still be true.

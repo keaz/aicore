@@ -158,7 +158,7 @@ impl<'a> Generator<'a> {
             let source_file = escape_llvm_string(self.file);
             text.push_str(&format!("source_filename = \"{}\"\n", source_file));
         }
-        text.push_str(&super::type_names::definitions());
+        text.push_str(&super::enum_layout::definitions());
         for decl in &self.llvm_intrinsic_decls {
             text.push_str(decl);
             text.push('\n');

@@ -2861,7 +2861,7 @@ impl ClangInput {
         let can_unwind = can_unwind(target_triple);
         let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
         let mut llvm_to_compile = llvm_ir.to_string();
-        if options.debug_info && has_old_layout {
+        if has_old_layout {
             llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
         }
         if options.debug_info && options.opt_level != OptimizationLevel::O0 {

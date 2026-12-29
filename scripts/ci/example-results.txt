@@ -563,6 +563,7 @@ examples/types/int128_counter.aic prints 42
 examples/types/u128_id_roundtrip.aic prints 42
 examples/types/uint_counter_policy.aic runs
 examples/types/usize_indexing.aic runs
+examples/types/wide_enum.aic runs
 examples/verify/batch_size_progress.aic prints 3
 examples/verify/capability_protocol_ok.aic check
 examples/verify/checked_calls.aic check

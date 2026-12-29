@@ -37,6 +37,9 @@ thread_local! {
     /// The enums of the program that this thread translates, by the name of the type.
     static ENUMS: RefCell<BTreeMap<String, Rc<EnumLayout>>> =
         const { RefCell::new(BTreeMap::new()) };
+    /// Only the shared areas that differ on x86-64 before LLVM 18.
+    static OLD_AREAS: RefCell<BTreeMap<String, Rc<EnumLayout>>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 /// The payload of a variant.
@@ -113,6 +116,7 @@ struct Word {
 pub(super) fn start(storage: EnumStorage) {
     STORAGE.set(storage);
     ENUMS.take();
+    OLD_AREAS.take();
 }
 
 /// The name of the type of an enum. Two enums have the same name only when their layouts are
@@ -127,8 +131,12 @@ pub(super) fn name_for(variants: &Variants) -> String {
         .chain(payloads)
         .chain(variants.drop_flag)
         .collect();
-    let layout = EnumLayout::of(variants);
+    let (layout, wide_area) = EnumLayout::of(variants);
     let name = type_names::name_of_enum(&structure(&fields), &format!("{layout:?}"));
+    if wide_area && STORAGE.get() == EnumStorage::Pointers64 && enum_with_name(&name).is_none() {
+        let (old, _) = EnumLayout::with_number(variants, 8);
+        OLD_AREAS.with_borrow_mut(|areas| areas.insert(name.clone(), old.into()));
+    }
     ENUMS.with_borrow_mut(|enums| match enums.get(&name) {
         Some(known) => assert_eq!(**known, layout, "two enums have the name {name}"),
         None => {
@@ -150,9 +158,21 @@ fn enum_with_name(name: &str) -> Option<Rc<EnumLayout>> {
     ENUMS.with_borrow(|enums| enums.get(name).cloned())
 }
 
+fn layout_for(name: &str, int128_align: u64) -> Option<Rc<EnumLayout>> {
+    if int128_align == 8 && type_names::has_name(name) {
+        if let Some(old) = OLD_AREAS.with_borrow(|areas| areas.get(name).cloned()) {
+            return Some(old);
+        }
+    }
+    enum_with_name(name)
+}
+
 impl EnumLayout {
-    fn of(variants: &Variants) -> Self {
-        Self::without_number(variants).unwrap_or_else(|| Self::with_number(variants))
+    fn of(variants: &Variants) -> (Self, bool) {
+        match Self::without_number(variants) {
+            Some(layout) => (layout, false),
+            None => Self::with_number(variants, 16),
+        }
     }
 
     fn without_number(variants: &Variants) -> Option<Self> {
@@ -181,7 +201,8 @@ impl EnumLayout {
         })
     }
 
-    fn with_number(variants: &Variants) -> Self {
+    /// The layout and whether it shares an area that contains a 128-bit integer.
+    fn with_number(variants: &Variants, int128_align: u64) -> (Self, bool) {
         // One byte is enough as long as it has a value for each variant.
         let number = match variants.payloads.len() {
             0..=0x100 => "i8",
@@ -198,21 +219,23 @@ impl EnumLayout {
             });
         let mut places: BTreeMap<&str, Place> = BTreeMap::new();
         let mut shared: Vec<(&str, Vec<Part>)> = Vec::new();
-        let mut apart = Vec::new();
         for ty in types {
             if places.insert(ty, Place::Nowhere).is_none() {
-                match parts_of(ty) {
-                    Some(parts) => shared.push((ty, parts)),
-                    // Not each `clang` puts a 128-bit integer at the same place.
-                    None => apart.push(ty),
-                }
+                shared.push((
+                    ty,
+                    parts_of(ty, int128_align).expect("the parts of a payload"),
+                ));
             }
         }
+        let wide_area = shared.len() > 1
+            && shared
+                .iter()
+                .any(|(_, parts)| parts.iter().any(|part| part.ty == "i128"));
         if let [(ty, _)] = shared[..] {
             places.insert(ty, Place::Field(AREA));
             fields.push(ty.to_string());
         } else if !shared.is_empty() {
-            let area = words_for(&mut shared);
+            let area = words_for(&mut shared, int128_align);
             for (ty, parts) in shared {
                 let place = if ty == area {
                     Place::Field(AREA)
@@ -223,10 +246,6 @@ impl EnumLayout {
                 places.insert(ty, place);
             }
             fields.push(area);
-        }
-        for ty in apart {
-            places.insert(ty, Place::Field(fields.len()));
-            fields.push(ty.to_string());
         }
         let is_unit = |payload: &Payload| matches!(payload, Payload::Unit);
         if fields.len() == AREA && variants.payloads.iter().any(is_unit) {
@@ -243,11 +262,14 @@ impl EnumLayout {
             places.push(Place::Field(fields.len()));
             fields.push(flag.to_string());
         }
-        Self {
-            number: Number::Field(number),
-            places,
-            text: structure(&fields),
-        }
+        (
+            Self {
+                number: Number::Field(number),
+                places,
+                text: structure(&fields),
+            },
+            wide_area,
+        )
     }
 }
 
@@ -270,7 +292,7 @@ fn measure(ty: &str, int128_align: u64) -> Option<(u64, u64, Vec<u64>)> {
             if let Some(size) = padding(ty) {
                 return Some((size, 1, Vec::new()));
             }
-            let fields = fields_of(ty)?;
+            let fields = fields_of(ty, int128_align)?;
             let mut offsets = Vec::with_capacity(fields.len());
             let (size, align) =
                 measure_fields(&fields, int128_align, |offset, _| offsets.push(offset))?;
@@ -302,8 +324,8 @@ fn padding(ty: &str) -> Option<u64> {
 }
 
 /// The types of the fields that a structure has in memory.
-fn fields_of(ty: &str) -> Option<Vec<String>> {
-    let text: Rc<str> = match enum_with_name(ty) {
+fn fields_of(ty: &str, int128_align: u64) -> Option<Vec<String>> {
+    let text: Rc<str> = match layout_for(ty, int128_align) {
         Some(layout) => layout.text.as_str().into(),
         None => type_names::text_of(ty).unwrap_or_else(|| ty.into()),
     };
@@ -328,8 +350,8 @@ pub(super) struct DebugLayout {
 /// Measure the physical fields once for a target, even when many variants
 /// have the same place or use the same payload area.
 pub(super) fn debug_layout(ty: &str, int128_align: u64) -> DebugLayout {
-    let layout = enum_with_name(ty).expect("the layout of an enum");
-    let fields = fields_of(ty).expect("the fields of an enum");
+    let layout = layout_for(ty, int128_align).expect("the layout of an enum");
+    let fields = fields_of(ty, int128_align).expect("the fields of an enum");
     let mut physical = Vec::with_capacity(fields.len());
     let (size, align) = measure_fields(&fields, int128_align, |offset, size| {
         physical.push((offset, size))
@@ -342,7 +364,9 @@ pub(super) fn debug_layout(ty: &str, int128_align: u64) -> DebugLayout {
             let (mut start, mut part) = (physical[path[0]].0, fields[path[0]].clone());
             for index in &path[1..] {
                 start += measure(&part, int128_align).expect("address field").2[*index];
-                part = fields_of(&part).expect("a part").swap_remove(*index);
+                part = fields_of(&part, int128_align)
+                    .expect("a part")
+                    .swap_remove(*index);
             }
             (start, size_of(ty))
         }
@@ -377,16 +401,20 @@ pub(super) fn has_address_in_part(ty: &str) -> bool {
     )
 }
 
-/// The numbers and addresses in a value. `None` when their places differ between targets
-/// that the code does not know.
-fn parts_of(ty: &str) -> Option<Vec<Part>> {
-    fn collect(ty: &str, path: &mut Vec<usize>, offset: u64, out: &mut Vec<Part>) -> Option<()> {
+/// The numbers and addresses in a value, including the physical fields of any nested enum.
+fn parts_of(ty: &str, int128_align: u64) -> Option<Vec<Part>> {
+    fn collect(
+        ty: &str,
+        path: &mut Vec<usize>,
+        offset: u64,
+        out: &mut Vec<Part>,
+        int128_align: u64,
+    ) -> Option<()> {
         if padding(ty).is_some() {
             return Some(());
         }
-        // Any alignment is good: a type with a 128-bit integer has no parts.
-        let (size, _, offsets) = measure(ty, 16)?;
-        let Some(fields) = fields_of(ty) else {
+        let (size, _, offsets) = measure(ty, int128_align)?;
+        let Some(fields) = fields_of(ty, int128_align) else {
             let part = Part {
                 path: path.clone(),
                 ty: ty.to_string(),
@@ -395,44 +423,52 @@ fn parts_of(ty: &str) -> Option<Vec<Part>> {
                 word: Word::default(),
             };
             out.push(part);
-            return (ty != "i128").then_some(());
+            return Some(());
         };
         for (index, (field, start)) in fields.iter().zip(offsets).enumerate() {
             path.push(index);
-            collect(field, path, offset + start, out)?;
+            collect(field, path, offset + start, out, int128_align)?;
             path.pop();
         }
         Some(())
     }
     let mut parts = Vec::new();
-    collect(ty, &mut Vec::new(), 0, &mut parts)?;
+    collect(ty, &mut Vec::new(), 0, &mut parts, int128_align)?;
     Some(parts)
 }
 
 /// Gives each part its word, and returns the type of the area.
-fn words_for(payloads: &mut [(&str, Vec<Part>)]) -> String {
-    // Each part starts at a multiple of its size, and all sizes are powers of two. So two
-    // parts are apart, or one of them is in the other one.
-    let mut parts: Vec<&mut Part> = (payloads.iter_mut()).flat_map(|(_, parts)| parts).collect();
-    parts.sort_by_key(|part| (part.offset, Reverse(part.size)));
+fn words_for(payloads: &mut [(&str, Vec<Part>)], int128_align: u64) -> String {
+    // On old x86-64 two i128s can overlap by just eight bytes. Split them
+    // before grouping so every piece starts at a multiple of its size.
+    let mut pieces = Vec::new();
+    for part in payloads.iter().flat_map(|(_, parts)| parts) {
+        if int128_align == 8 && part.ty == "i128" {
+            pieces.push((part.offset, 8, "i64"));
+            pieces.push((part.offset + 8, 8, "i64"));
+        } else {
+            pieces.push((part.offset, part.size, part.ty.as_str()));
+        }
+    }
+    pieces.sort_by_key(|&(offset, size, _)| (offset, Reverse(size)));
     let mut words: Vec<Word> = Vec::new();
-    for part in &parts {
+    for (offset, size, ty) in pieces {
         match words.last_mut() {
-            Some(word) if part.offset < word.offset + word.size => {
-                let is_whole = part.size == word.size;
-                if is_whole && part.ty == word.ty {
+            Some(word) if offset < word.offset + word.size => {
+                let is_whole = size == word.size;
+                if is_whole && ty == word.ty {
                     continue;
                 }
-                word.ty = match is_whole && is_pointer(&part.ty) && is_pointer(&word.ty) {
+                word.ty = match is_whole && is_pointer(ty) && is_pointer(&word.ty) {
                     true => "i8*".to_string(),
                     false => format!("i{}", word.size * 8),
                 };
             }
             _ => words.push(Word {
                 index: 0,
-                ty: part.ty.clone(),
-                offset: part.offset,
-                size: part.size,
+                ty: ty.to_string(),
+                offset,
+                size,
             }),
         }
     }
@@ -447,9 +483,9 @@ fn words_for(payloads: &mut [(&str, Vec<Part>)]) -> String {
         fields.push(word.ty.clone());
         end = word.offset + word.size;
     }
-    for part in parts {
-        let is_around = |word: &&Word| part.offset < word.offset + word.size;
-        part.word = words.iter().find(is_around).cloned().expect("a word");
+    for part in payloads.iter_mut().flat_map(|(_, parts)| parts) {
+        let index = words.partition_point(|word| word.offset + word.size <= part.offset);
+        part.word = words[index].clone();
     }
     structure(&fields)
 }
@@ -465,10 +501,18 @@ pub(super) fn share_payloads(lines: &mut Vec<String>) {
     if !enums.is_empty() {
         let mut out = Vec::with_capacity(lines.len());
         for line in std::mem::take(lines) {
-            match translate(&line) {
-                Some(steps) => out.extend(steps),
-                None => out.push(line),
+            let Some((steps, wide)) = translate(&line, 16) else {
+                out.push(line);
+                continue;
+            };
+            if wide {
+                let (old, _) = translate(&line, 8).expect("same logical fields");
+                if steps != old {
+                    out.push(format!("{OLD_STEPS}{}", steps.len()));
+                    out.extend(old.into_iter().map(|step| format!(";{step}")));
+                }
             }
+            out.extend(steps);
         }
         *lines = out;
     }
@@ -477,12 +521,69 @@ pub(super) fn share_payloads(lines: &mut Vec<String>) {
     }
 }
 
-/// The instructions for one that names a field of an enum. `None` when there is no enum on
-/// its path.
+// The back end gets the target and clang version after IR generation. Keep
+// just the differing instructions and area types in LLVM comments until then.
+// A replacement covers one source instruction, so all its steps have the
+// same debug location. The ordinary IR remains usable as it stands.
+const OLD_STEPS: &str = "; i128 align 8, replace ";
+const OLD_TYPE: &str = "; i128 align 8, type ";
+
+pub(super) fn definitions() -> String {
+    let definitions = type_names::definitions();
+    if STORAGE.get() == EnumStorage::FieldPerVariant || OLD_AREAS.with_borrow(BTreeMap::is_empty) {
+        return definitions;
+    }
+    let mut result = String::with_capacity(definitions.len());
+    for line in definitions.split_inclusive('\n') {
+        let (name, _) = line.split_once(" = type ").expect("type definition");
+        OLD_AREAS.with_borrow(|areas| {
+            if let Some(old) = areas.get(name) {
+                result.push_str(&format!("{OLD_TYPE}{}\n", old.text));
+            }
+        });
+        result.push_str(line);
+    }
+    result
+}
+
+/// Replace the affected area types and accesses, carrying over source locations.
+pub(super) fn with_old_layout(llvm: &str) -> String {
+    let mut result = String::with_capacity(llvm.len());
+    let mut lines = llvm.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if let Some(text) = line.strip_prefix(OLD_TYPE) {
+            let definition = lines.next().expect("type after its alternative");
+            let (name, _) = definition.split_once(" = type ").expect("type definition");
+            result.push_str(&format!("{name} = type {text}"));
+        } else if let Some(count) = line.strip_prefix(OLD_STEPS) {
+            let count: usize = count.trim_end().parse().expect("number of steps");
+            let mut old = Vec::new();
+            while let Some(step) = lines.next_if(|s| s.starts_with(";  ")) {
+                old.push(&step[1..]);
+            }
+            let last = lines.nth(count - 1).expect("steps after their alternative");
+            let location = last.find(", !dbg !").map(|at| &last[at..]);
+            for step in old {
+                if let Some(note) = location {
+                    result.push_str(step.trim_end());
+                    result.push_str(note);
+                } else {
+                    result.push_str(step);
+                }
+            }
+        } else {
+            result.push_str(line);
+        }
+    }
+    result
+}
+
+/// The instructions for one that names a field of an enum and whether the path
+/// crosses a target-dependent area. `None` when there is no enum on its path.
 ///
 /// Each other line has to be clear. `clang` does not see it when the field of an address
 /// keeps its old number.
-fn translate(line: &str) -> Option<Vec<String>> {
+fn translate(line: &str, int128_align: u64) -> Option<(Vec<String>, bool)> {
     if !line.contains(type_names::PREFIX) {
         return None;
     }
@@ -514,6 +615,8 @@ fn translate(line: &str) -> Option<Vec<String>> {
     clear(line, find_enum(ty, &path))?;
     clear(line, (!numbers.contains(&None)).then_some(()));
     let mut steps = Steps {
+        int128_align,
+        wide: false,
         result,
         all: Vec::new(),
     };
@@ -529,7 +632,8 @@ fn translate(line: &str) -> Option<Vec<String>> {
             steps.address(ty, address, operands[2], &path)
         }
     };
-    Some(steps.finish(&made, &notes))
+    let wide = steps.wide;
+    Some((steps.finish(&made, &notes), wide))
 }
 
 /// `found`, which a line with a field of an enum always has.
@@ -567,10 +671,6 @@ fn find_enum(ty: &str, path: &[usize]) -> Option<Option<EnumOnPath>> {
     Some(None)
 }
 
-fn enum_on(ty: &str, path: &[usize]) -> Option<EnumOnPath> {
-    find_enum(ty, path).expect("a path that fits the type")
-}
-
 fn indices(path: &[usize]) -> String {
     path.iter().map(|index| format!(", {index}")).collect()
 }
@@ -581,11 +681,29 @@ fn is_pointer(ty: &str) -> bool {
 
 /// The instructions for one line. The last one sets the register of the line.
 struct Steps<'l> {
+    int128_align: u64,
+    /// Only translate a second time if this path traverses a target-dependent area.
+    wide: bool,
     result: &'l str,
     all: Vec<String>,
 }
 
 impl Steps<'_> {
+    fn enum_on(&mut self, ty: &str, path: &[usize]) -> Option<EnumOnPath> {
+        let (at, name, mut layout) = find_enum(ty, path).expect("a path that fits the type")?;
+        if path[at] != 0 {
+            OLD_AREAS.with_borrow(|areas| {
+                if let Some(old) = areas.get(&name) {
+                    self.wide = true;
+                    if self.int128_align == 8 {
+                        layout = old.clone();
+                    }
+                }
+            });
+        }
+        Some((at, name, layout))
+    }
+
     fn register(&self, number: usize) -> String {
         format!("{}.e{number}", self.result)
     }
@@ -613,7 +731,7 @@ impl Steps<'_> {
         if path.is_empty() {
             return value.to_string();
         }
-        let Some((at, enum_ty, layout)) = enum_on(ty, path) else {
+        let Some((at, enum_ty, layout)) = self.enum_on(ty, path) else {
             return self.add(format!("extractvalue {ty} {value}{}", indices(path)));
         };
         let value = self.extract(ty, value, &path[..at]);
@@ -638,7 +756,7 @@ impl Steps<'_> {
     /// `value` with `part`, a type and an operand, at `path`.
     fn insert(&mut self, ty: &str, value: &str, part: (&str, &str), path: &[usize]) -> String {
         let (part_ty, part_value) = part;
-        let Some((at, enum_ty, layout)) = enum_on(ty, path) else {
+        let Some((at, enum_ty, layout)) = self.enum_on(ty, path) else {
             if path.is_empty() {
                 return part_value.to_string();
             }
@@ -688,7 +806,7 @@ impl Steps<'_> {
 
     /// The address of the part at `path` of the value at `address`.
     fn address(&mut self, ty: &str, address: &str, first: &str, path: &[usize]) -> String {
-        let Some((at, enum_ty, layout)) = enum_on(ty, path) else {
+        let Some((at, enum_ty, layout)) = self.enum_on(ty, path) else {
             let path: String = path.iter().map(|index| format!(", i32 {index}")).collect();
             return self.add(format!(
                 "getelementptr inbounds {ty}, {ty}* {address}, {first}{path}"
@@ -706,7 +824,8 @@ impl Steps<'_> {
             // Nobody reads a `()`, and its variant has nothing else in the area.
             Place::Words { .. } | Place::Nowhere => {
                 let area = self.address_of_field(&enum_ty, &whole, AREA);
-                let area_ty = &fields_of(&enum_ty).expect("the fields of an enum")[AREA];
+                let area_ty =
+                    &fields_of(&enum_ty, self.int128_align).expect("the fields of an enum")[AREA];
                 self.add(format!("bitcast {area_ty}* {area} to {payload_ty}*"))
             }
         };
@@ -799,7 +918,16 @@ impl Steps<'_> {
                     word
                 }
             };
-            let value = self.part_of_word(part, word);
+            let value = if part.size > part.word.size {
+                // Only the low and high halves of a little-endian x86-64 i128.
+                let high = self.add(format!("extractvalue {ty} {value}, {AREA}, {}", index + 1));
+                let low = self.add(format!("zext i64 {word} to i128"));
+                let high = self.add(format!("zext i64 {high} to i128"));
+                let high = self.add(format!("shl i128 {high}, 64"));
+                self.add(format!("or i128 {low}, {high}"))
+            } else {
+                self.part_of_word(part, word)
+            };
             // The fields of an enum in the payload are those in memory.
             payload = match &part.path[..] {
                 [] => value,
@@ -847,11 +975,14 @@ impl Steps<'_> {
         payload: &str,
         parts: &[Part],
     ) -> String {
-        let mut words: BTreeMap<usize, (&Word, String)> = BTreeMap::new();
+        let mut words: BTreeMap<usize, (&str, String)> = BTreeMap::new();
         for part in parts {
             let word = &part.word;
             if payload == "zeroinitializer" {
-                words.insert(word.index, (word, zero(&word.ty).to_string()));
+                words.insert(word.index, (&word.ty, zero(&word.ty).to_string()));
+                if part.size > word.size {
+                    words.insert(word.index + 1, ("i64", "0".to_string()));
+                }
                 continue;
             }
             let part_value = match &part.path[..] {
@@ -861,18 +992,25 @@ impl Steps<'_> {
                     indices(path)
                 )),
             };
+            if part.size > word.size {
+                let low = self.add(format!("trunc i128 {part_value} to i64"));
+                let high = self.add(format!("lshr i128 {part_value}, 64"));
+                let high = self.add(format!("trunc i128 {high} to i64"));
+                words.insert(word.index, ("i64", low));
+                words.insert(word.index + 1, ("i64", high));
+                continue;
+            }
             let bits = self.word_of_part(part, part_value);
             let bits = match words.remove(&word.index) {
                 Some((_, others)) => self.add(format!("or {} {others}, {bits}", word.ty)),
                 None => bits,
             };
-            words.insert(word.index, (word, bits));
+            words.insert(word.index, (&word.ty, bits));
         }
         let mut changed = value.to_string();
-        for (word, bits) in words.into_values() {
+        for (index, (word_ty, bits)) in words {
             changed = self.add(format!(
-                "insertvalue {ty} {changed}, {} {bits}, {AREA}, {}",
-                word.ty, word.index
+                "insertvalue {ty} {changed}, {word_ty} {bits}, {AREA}, {index}"
             ));
         }
         changed
@@ -971,7 +1109,7 @@ mod tests {
                 &["{ { i64, i8 }, i8 }", "i1"],
                 "{ i8, { i64, i8, [7 x i8], i8 } }",
             ),
-            (&["i128", "i64", "i8"], "{ i8, { i64 }, i128 }"),
+            (&["i128", "i64", "i8"], "{ i8, { i128 } }"),
         ] {
             assert_eq!(memory(payloads), text, "{payloads:?}");
         }
@@ -999,6 +1137,67 @@ mod tests {
         let largest = largest.map(|(size, ..)| size).max();
         assert_eq!(largest, Some(40));
         assert_eq!(size_and_align(&name, 16), (48, 8));
+    }
+
+    #[test]
+    fn wide_payloads_share_the_area_at_both_alignments() {
+        begin(EnumStorage::Pointers64);
+        let shape = enum_of(
+            &[
+                "{ i128, { i8*, i64, i64 } }",
+                "{ i128, i64 }",
+                "{ i128, i1 }",
+                "{ i128, i32 }",
+            ],
+            false,
+            None,
+        );
+        // At eight-byte alignment these wide integers overlap by one word.
+        let pair = enum_of(&["{ i64, i128 }", "{ i128, i64 }"], false, None);
+        let nested = enum_of(&[&pair, &shape, "i128"], true, None);
+        for (align, shape_size, pair_size) in [(16, 64, 48), (8, 48, 32)] {
+            assert_eq!(size_and_align(&shape, align), (shape_size, align));
+            assert_eq!(size_and_align(&pair, align), (pair_size, align));
+            let outer = debug_layout(&nested, align);
+            assert_eq!(outer.size, shape_size + 2 * align);
+            assert_eq!(
+                outer.places,
+                [
+                    (0, 1),
+                    (align, pair_size),
+                    (align, shape_size),
+                    (align, 16),
+                    (align + shape_size, 8)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn old_x86_64_keeps_both_halves_and_the_source_location() {
+        begin(EnumStorage::Pointers64);
+        let name = enum_of(&["i128", "{ i64, i128 }"], false, None);
+        let mut lines = vec![
+            format!("  %r = insertvalue {name} zeroinitializer, i128 %n, 1"),
+            format!("  %s = extractvalue {name} %r, 1"),
+            format!("  %p = getelementptr inbounds {name}, {name}* %x, i32 0, i32 2"),
+        ];
+        share_payloads(&mut lines);
+        for step in &mut lines {
+            if step.starts_with("  ") {
+                step.push_str(", !dbg !42");
+            }
+        }
+        let new = format!("{}{}\n", definitions(), lines.join("\n"));
+        let old = with_old_layout(&new);
+        assert!(new.contains(" = type { i8, { i128, i128 } }"));
+        assert!(old.contains(" = type { i8, { i64, i64, i64 } }"));
+        assert!(old.contains("lshr i128 %n, 64"));
+        assert!(old.contains("shl i128 "));
+        assert!(old.contains("%s = or i128 "));
+        assert!(old.contains("bitcast { i64, i64, i64 }* "));
+        assert!(!old.contains(OLD_STEPS));
+        assert!(old.lines().skip(1).all(|line| line.ends_with(", !dbg !42")));
     }
 
     #[test]
@@ -1092,7 +1291,9 @@ mod tests {
     /// The text of `line`, in which `E` is the enum `name`, after the translation.
     fn translated(line: &str, name: &str) -> String {
         let line = line.replace('E', name);
-        let lines = translate(&line).unwrap_or(vec![line]);
+        let lines = translate(&line, 16)
+            .map(|(steps, _)| steps)
+            .unwrap_or(vec![line]);
         lines.join("\n").replace(name, "E").replace("%r.e", "%")
     }
 

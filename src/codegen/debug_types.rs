@@ -127,6 +127,10 @@ fn node_for_both(text: impl Fn(u64) -> String) -> String {
 
 /// `llvm_ir` for a clang that lays out 128-bit integers in the old way.
 pub(super) fn with_old_layout(llvm_ir: &str) -> String {
+    let llvm_ir = enum_layout::with_old_layout(llvm_ir);
+    if !llvm_ir.contains(OLD_X86_64) {
+        return llvm_ir;
+    }
     let mut result = String::with_capacity(llvm_ir.len());
     for line in llvm_ir.split_inclusive('\n') {
         match line.split_once(OLD_X86_64) {

@@ -219,6 +219,58 @@ fn assert_answers(answer: &str, expected: impl Iterator<Item = String>) {
     assert_eq!(rest, "");
 }
 
+/// #744. The ten most frequent node types in the port corpus (#669).
+/// The code generator also tests these debug sizes against LLVM field offsets.
+#[test]
+fn common_nodes_fit_within_twice_the_rust_size() {
+    use aicore::ast::{BinOp, Item, TypeExpr, TypeKind, Visibility};
+    use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
+    use std::mem::size_of;
+
+    let llvm = run_on_compiler_stack("node sizes", || {
+        let path = repository().join("tests/port/libraries/src/main.aic");
+        let front = run_frontend(&path).expect("load the port libraries");
+        let options = CodegenOptions {
+            debug_info: true,
+            debug_variables: true,
+            functions: FunctionSet::All,
+            ..Default::default()
+        };
+        emit_llvm_with_resolution_and_options(
+            &front.lowered(),
+            Some(&front.resolution),
+            &path.to_string_lossy(),
+            options,
+        )
+        .expect("emit node types")
+        .llvm_ir
+    })
+    .expect("compiler thread");
+    for (name, rust) in [
+        ("Span", size_of::<Span>()),
+        ("ExprKind", size_of::<ExprKind>()),
+        ("Expr", size_of::<Expr>()),
+        ("TypeKind", size_of::<TypeKind>()),
+        ("TypeExpr", size_of::<TypeExpr>()),
+        ("Block", size_of::<Block>()),
+        ("Stmt", size_of::<Stmt>()),
+        ("Visibility", size_of::<Visibility>()),
+        ("BinOp", size_of::<BinOp>()),
+        ("Item", size_of::<Item>()),
+    ] {
+        let key = format!("DW_TAG_structure_type, name: \"{name}\", size: ");
+        let (_, rest) = llvm
+            .split_once(&key)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let (bits, _) = rest.split_once(',').expect("size in bits");
+        let bytes = bits.parse::<usize>().expect("size") / 8;
+        assert!(
+            bytes > 0 && bytes <= 2 * rust,
+            "{name}: {bytes} bytes, Rust {rust}"
+        );
+    }
+}
+
 /// `serde` gives the names of the fields and the variants, so each new one is in the trees.
 #[test]
 fn each_node_has_the_json_of_the_reference() {

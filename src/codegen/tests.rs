@@ -5118,10 +5118,9 @@ fn main() -> Int { 0 }
 #[test]
 fn debug_information_has_the_layout_of_clang() {
     // The parts of a struct in LLVM and the members in the debug information are the same
-    // list. Only the flag for `drop` has no member. A payload with a 128-bit integer has a
-    // field of its own in an enum.
+    // list. Only the flag for `drop` has no member. Every payload in Choice shares the area.
     const FIELDS_OF_ENUMS: [(&str, &[usize]); 2] =
-        [("choice", &[0, 1, 2, 1, 1, 3]), ("link", &[0, 0])];
+        [("choice", &[0, 1, 1, 1, 1, 1]), ("link", &[0, 0])];
     let llvm = emit_checked_with(
         r#"
 import std.vec;
