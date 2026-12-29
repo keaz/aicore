@@ -360,3 +360,12 @@ uses `if` and `exit 1`.
 - `scripts/port/measure.py` runs both compilers and compares their files. It is a process of its own for each job, and imports little: on Linux the peak memory of a program is at least that of the process that started it.
 - `scripts/port/equal_tests.py` tests both with small test compilers in shell: one that is equal, and others with one planted difference. `make port-equal` runs it first.
 - The job `tests-linux-full` of CI and the first job of the release get all commits (`fetch-depth: 0`), because the tool reads the history of the list.
+
+## The Ledger And The Shared Tables (SELF-T5, #664)
+
+[The plan of the port](../../selfhost/port-plan.md#the-ledger) describes the states of the ledger and [the tables](../../selfhost/port-plan.md#the-tables). The parts:
+
+- `scripts/port/ledger.py` checks, changes and reports `docs/selfhost/port-ledger.json`. It asks git for the files in `src/`, also for new ones that nobody added yet. `scripts/port/ledger_tests.py` tests it in a small repository.
+- `src/port_tables.rs` gives the tables as JSON, for the hidden command `aic port-tables`. Two lists have a new form for that: the macro `keywords!` in `src/lexer.rs` makes the list of the keywords and the `match` that finds one from the same lines, and `src/codegen/runtime_declarations.rs` has the text that `finish` writes into each module. The language server uses the same list of keywords.
+- `scripts/port/tables.py` writes AICore source from the JSON, and the formatter of the compiler gives it its form. A field that the tool does not know is an error, so no value can get lost.
+- `scripts/port/tables_tests.py` needs a compiler in `AIC`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. Another test builds a program that prints each row, and compares the rows with the JSON.

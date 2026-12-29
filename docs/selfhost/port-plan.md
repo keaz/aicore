@@ -29,7 +29,7 @@ Decided on 2026-12-29:
 - **Corpus:** all inputs of the comparison (`#661`), see [below](#the-corpus).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal (`#662`). An issue adds pairs. No change removes a pair without a reason in the commit message.
-- **Ledger:** the file that names the state of each Rust file: `not-started`, `in-work`, `equal`, `removed` or `stays-in-rust` (`#664`).
+- **Ledger:** the file that names the state of each Rust file: `not-started`, `in-work`, `equal`, `removed` or `stays-in-rust` (`#664`), see [below](#the-ledger).
 
 ## Phases
 
@@ -196,6 +196,77 @@ A pair can leave without a reason together with its entry, for example when a te
 
 Each exception needs a reason and the number of an issue. The tool fails when an exception is equal, so that it leaves the list. It also fails when there are more than 20: then the comparison proves nothing, and ["When The Port Stops"](port-decision.md#when-the-port-stops) counts.
 
+## The Ledger
+
+`docs/selfhost/port-ledger.json` has one line for each file in `src/`, also for the C runtime:
+
+```json
+"src/lexer.rs": {"issue": 668, "package": "libs/lexer", "state": "not-started"},
+```
+
+- `package`: the folder in `compiler/aicc/` that gets the file. Several files can have one package, and the issue that makes the package can change its name. A file with the state `stays-in-rust` has `null`.
+- `issue`: the issue that ports the file. For `stays-in-rust` it is the issue with the reason, or the one that removes the file.
+- `state`: one of these:
+
+| State | Meaning | Who sets it |
+|---|---|---|
+| `not-started` | The candidate has nothing of the file. | The change that adds the file |
+| `in-work` | An open issue ports the file. | The first commit of that issue |
+| `equal` | The candidate has all of the file, and the pairs that show it are on the ratchet list. | The commit that adds these pairs |
+| `removed` | The Rust file is gone, and the candidate does its work. | The commit that removes the file |
+| `stays-in-rust` | The candidate never gets the file: the C runtime, and parts that only the Rust compiler or its tests need. | The change that adds the file |
+
+A file goes back from `equal` to `in-work` only together with its pairs, so the message of the commit has the line `Ratchet-Removed: <reason>`.
+
+This command changes the entries of one or more files. An option that is not there leaves its value as it is:
+
+```bash
+python3 scripts/port/ledger.py set src/lexer.rs src/lexer/templates.rs --state in-work
+```
+
+**A new file in `src/` needs an entry.** `make port-ledger-check` is a part of `make ci`. It fails for a file without an entry, and names the command that adds it. Take the package and the issue of a file next to it:
+
+```bash
+python3 scripts/port/ledger.py set src/lexer/numbers.rs --package libs/lexer --issue 668
+```
+
+For a file that you remove, `python3 scripts/port/ledger.py prune` takes the entry out. A file with the state `equal` keeps its entry, with the state `removed`. For a file with a new name, do both.
+
+Two branches that add files merge without a conflict (`merge=union`). When both change the same file, it has two lines after the merge, and the check asks for one of them.
+
+`make port-status` prints the lines of code in each state, the open files of each issue, and the share of the ratchet list for each command.
+
+The ledger replaces `rust-reference-retirement.v1.json` with `#672`. Until then, a new Rust file needs a line in both.
+
+## The Tables
+
+Some parts of the reference are only lists. Nobody writes them a second time: `make port-tables` writes them as AICore source into the package `compiler/aicc/libs/tables/`.
+
+| Module | Function | Content | Place in the reference |
+|---|---|---|---|
+| `tables.keywords` | `keywords` | each keyword with the name of its token | `KEYWORDS` in `src/lexer.rs` |
+| `tables.diagnostic_codes` | `diagnostic_codes` | each code with its row of the catalog | `src/diagnostic_codes.rs`, `docs/errors/catalog.md` |
+| `tables.intrinsics` | `runtime_intrinsics` | each intrinsic function that is one call of the C runtime: that function, and the types | `INTRINSIC_BINDING_EXPECTATIONS` in `src/codegen/mod.rs` |
+| `tables.intrinsics` | `lowered_intrinsics` | the intrinsic functions with code of their own in the code generator | `BUILTIN_INTRINSIC_LOWERINGS` in `src/codegen/mod.rs` |
+| `tables.runtime_declarations` | `runtime_declarations` | the lines that declare functions of the C runtime in each LLVM module | `src/codegen/runtime_declarations.rs` |
+| `tables.std_policy` | `deprecated_apis`, `removed_modules`, `removed_items`, `removed_fields` | what a program must not use any more, and what to use | `src/std_policy.rs` |
+
+Some functions of the runtime are declared only in a module that calls them. These declarations are not in the table: their text can depend on a type, so it is a part of the code that writes the call.
+
+**A change of such a list needs new files.** `make ci` fails and names the command:
+
+```bash
+make port-tables
+```
+
+Commit `compiler/aicc/libs/tables/` together with the change, and do not edit these files. `make port-tables-check` compares them with the tables of the compiler. It also runs `aic check` and `aic fmt --check` for each one, and a program that prints all values.
+
+Each function makes a new list, so call it once and keep the result. `aic port-tables` is a hidden command. It prints the tables as JSON for `scripts/port/tables.py`, and it is no part of the contract of the command line.
+
+A new table needs three changes: its JSON in `src/port_tables.rs`, its form in `sources` in `scripts/port/tables.py`, and its name in `NAMES` in `scripts/port/tables_tests.py`.
+
+`removed_modules` names packages. That is the one table with such names, also in the reference (`Non-Negotiable Rule: Language Features Only` in [AGENTS.md](../../AGENTS.md)).
+
 ## Rules For Each Issue Of The Port
 
 1. The Definition of Done of [AGENTS.md](../../AGENTS.md) is valid for each issue. An issue is closed only when its pairs are on the ratchet list and `make ci` is green.
@@ -212,7 +283,7 @@ This rule is for each issue of the language, not only for the port:
 - Change the Rust compiler, `std` and the runtime. When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit.
 - A Rust file with the state `in-work` belongs to an open issue of the port. Name your change in that issue, so that the port gets it too.
 - For each other state, nothing changes in the candidate.
-- The ledger comes with `#664`. Until then, no file is `equal`, and an issue changes the Rust compiler only.
+- A new file in `src/` needs an entry in [the ledger](#the-ledger), and a change of a shared list needs `make port-tables` ([The Tables](#the-tables)).
 - The [rules for the frozen compiler](port-decision.md#rules-for-each-roadmap-issue) stay valid until `#672`.
 
 ## Evidence In An Issue

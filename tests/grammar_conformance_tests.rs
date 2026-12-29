@@ -7,9 +7,9 @@
 //!    of [`EXTRA_ROOTS`].
 //! 2. Token coverage: every keyword and punctuation token of the lexer is a
 //!    terminal of the grammar, and every word in quotes is a keyword or one
-//!    of [`CONTEXTUAL_KEYWORDS`]. The keyword list and the token kinds are
-//!    read from `src/lexer.rs`, so a new token fails this test until the
-//!    grammar has it.
+//!    of [`CONTEXTUAL_KEYWORDS`]. The keywords are `KEYWORDS` of the lexer, and
+//!    the token kinds are read from `src/lexer.rs`, so a new token fails this
+//!    test until the grammar has it.
 //! 3. Grammar ⊆ parser: [`GENERATED_PROGRAMS`] programs generated from the
 //!    grammar (seeded PRNG, bounded depth) parse without error diagnostics.
 //! 4. Parser ⊆ grammar, on a corpus: every program in `examples` (which
@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use aicore::diagnostics::Severity;
-use aicore::lexer::{lex_template_expression, template_expressions, Token, TokenKind};
+use aicore::lexer::{lex_template_expression, template_expressions, Token, TokenKind, KEYWORDS};
 use aicore::parser::parse_with_stats;
 
 mod support;
@@ -499,16 +499,6 @@ fn single_token(text: &str) -> Option<TokenKind> {
         }
         _ => None,
     }
-}
-
-/// Keyword spellings from `Lexer::lex_ident_rest` (`"fn" => TokenKind::KwFn`).
-fn lexer_keywords(lexer_src: &str) -> BTreeSet<String> {
-    lexer_src
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('"') && line.contains("=> TokenKind::Kw"))
-        .filter_map(|line| line[1..].split('"').next().map(str::to_string))
-        .collect()
 }
 
 /// Variant names of `enum TokenKind`, split into unit variants (keywords,
@@ -1313,11 +1303,7 @@ fn grammar_file_is_well_formed() {
 fn grammar_covers_every_lexer_token() {
     let grammar = main_grammar();
     let lexer_src = workspace_file("src/lexer.rs");
-    let keywords = lexer_keywords(&lexer_src);
-    assert!(
-        keywords.contains("fn") && keywords.contains("match") && keywords.len() >= 30,
-        "could not read the keyword list from src/lexer.rs: {keywords:?}"
-    );
+    let keywords: BTreeSet<String> = KEYWORDS.iter().map(|(word, _)| word.to_string()).collect();
     let (unit_kinds, value_kinds) = lexer_token_kinds(&lexer_src);
     assert!(
         unit_kinds.contains("Arrow") && unit_kinds.contains("KwFn"),

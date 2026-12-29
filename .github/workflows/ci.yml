@@ -152,6 +152,9 @@ jobs:
       - name: Corpus of the port
         run: make port-corpus-check
 
+      - name: Ledger of the port, and the tables of both compilers
+        run: make port-ledger-check port-tables-check
+
       - name: Equal results of the two compilers
         run: make port-equal
 

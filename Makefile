@@ -57,6 +57,10 @@ help:
 	@echo "  make port-corpus-check Check that the corpus has each source that the last tests compiled"
 	@echo "  make port-equal    Check that each pair of the ratchet list is equal for the reference and the candidate"
 	@echo "  make port-equal-all Compare them for the whole corpus (REFERENCE, CANDIDATE, OPTIONS)"
+	@echo "  make port-status   Print the lines of Rust in each state of the port, and the share of equal pairs"
+	@echo "  make port-ledger-check Check that each file in src/ has an entry in the ledger of the port"
+	@echo "  make port-tables   Write the tables of the Rust compiler as AICore source for the new compiler"
+	@echo "  make port-tables-check Check that this source is what the Rust compiler has"
 	@echo "  make selfhost-frozen-check Check the frozen self-host compiler packages with the Rust compiler"
 	@echo "  make selfhost-parity Run reference/candidate compiler parity comparisons"
 	@echo "  make selfhost-parity-candidate Build aic_selfhost and compare it against the Rust reference"
@@ -130,7 +134,7 @@ ci: fmt-check lint check debugger-check solver-check port-corpus-check-after-tes
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-ledger-check port-tables-check port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -238,6 +242,22 @@ port-equal-all:
 # TEST=none: no test, for a new or removed .aic file.
 port-corpus:
 	CARGO="$(CARGO)" python3 scripts/port/corpus.py update$(if $(TEST), --test "$(TEST)",)
+
+# The state of each file in src/: `python3 scripts/port/ledger.py set` changes an entry.
+port-ledger-check:
+	python3 scripts/port/ledger_tests.py
+	python3 scripts/port/ledger.py check
+
+port-status:
+	@python3 scripts/port/ledger.py status
+
+# The tables that both compilers share, as AICore source in compiler/aicc/libs/tables/.
+port-tables:
+	$(COPY_AIC) && python3 scripts/port/tables.py write --aic "$$aic"
+
+port-tables-check:
+	$(COPY_AIC) && AIC="$$aic" python3 scripts/port/tables_tests.py \
+		&& python3 scripts/port/tables.py check --aic "$$aic"
 
 solver-check:
 	CARGO="$(CARGO)" ./scripts/ci/solver-check.sh

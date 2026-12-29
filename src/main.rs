@@ -70,6 +70,7 @@ use aicore::patch_protocol::{self, PatchMode};
 use aicore::perf_gate::{
     build_trend_report, host_target_label, load_budget, load_compare_baseline, run_perf_gate,
 };
+use aicore::port_tables;
 use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
@@ -677,6 +678,9 @@ enum Command {
         #[arg(long = "accept-version", value_delimiter = ',')]
         accept_versions: Vec<String>,
     },
+    // For `scripts/port/tables.py`, and no part of the contract of the command line.
+    #[command(hide = true)]
+    PortTables,
     Grammar {
         #[arg(long, conflicts_with = "json", required_unless_present = "json")]
         ebnf: bool,
@@ -3834,6 +3838,10 @@ fn run_cli() -> anyhow::Result<i32> {
         Command::Debug { command } => match command {
             DebugSubcommand::Dap { adapter, args } => run_debug_dap(adapter, &args)?,
         },
+        Command::PortTables => {
+            println!("{}", serde_json::to_string_pretty(&port_tables::tables()?)?);
+            EXIT_OK
+        }
         Command::Contract {
             json,
             accept_versions,

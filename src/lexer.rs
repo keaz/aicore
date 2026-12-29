@@ -197,6 +197,63 @@ pub enum TokenKind {
     Eof,
 }
 
+/// Writes the list of the keywords and the function that finds one from the same lines.
+macro_rules! keywords {
+    ($($word:literal => $kind:ident,)*) => {
+        /// Each keyword with the name of its [`TokenKind`].
+        pub const KEYWORDS: &[(&str, &str)] = &[$(($word, stringify!($kind)),)*];
+
+        fn keyword(text: &str) -> Option<TokenKind> {
+            match text {
+                $($word => Some(TokenKind::$kind),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+keywords! {
+    "module" => KwModule,
+    "import" => KwImport,
+    "async" => KwAsync,
+    "extern" => KwExtern,
+    "intrinsic" => KwIntrinsic,
+    "unsafe" => KwUnsafe,
+    "pub" => KwPub,
+    "priv" => KwPriv,
+    "crate" => KwCrate,
+    "fn" => KwFn,
+    "type" => KwType,
+    "const" => KwConst,
+    "struct" => KwStruct,
+    "enum" => KwEnum,
+    "trait" => KwTrait,
+    "impl" => KwImpl,
+    "dyn" => KwDyn,
+    "let" => KwLet,
+    "mut" => KwMut,
+    "return" => KwReturn,
+    "if" => KwIf,
+    "else" => KwElse,
+    "match" => KwMatch,
+    "for" => KwFor,
+    "in" => KwIn,
+    "while" => KwWhile,
+    "loop" => KwLoop,
+    "break" => KwBreak,
+    "continue" => KwContinue,
+    "true" => KwTrue,
+    "false" => KwFalse,
+    "requires" => KwRequires,
+    "ensures" => KwEnsures,
+    "where" => KwWhere,
+    "invariant" => KwInvariant,
+    "effects" => KwEffects,
+    "capabilities" => KwCapabilities,
+    "null" => KwNull,
+    "await" => KwAwait,
+}
+
 /// A `//` line comment kept as trivia so tools such as the formatter can
 /// re-emit it. `text` starts with `//` and excludes the line terminator and
 /// trailing whitespace; `span` covers exactly `text`.
@@ -597,48 +654,7 @@ impl<'a> Lexer<'a> {
             }
         }
         let text = &self.source[start..self.offset];
-        let kind = match text {
-            "module" => TokenKind::KwModule,
-            "import" => TokenKind::KwImport,
-            "async" => TokenKind::KwAsync,
-            "extern" => TokenKind::KwExtern,
-            "intrinsic" => TokenKind::KwIntrinsic,
-            "unsafe" => TokenKind::KwUnsafe,
-            "pub" => TokenKind::KwPub,
-            "priv" => TokenKind::KwPriv,
-            "crate" => TokenKind::KwCrate,
-            "fn" => TokenKind::KwFn,
-            "type" => TokenKind::KwType,
-            "const" => TokenKind::KwConst,
-            "struct" => TokenKind::KwStruct,
-            "enum" => TokenKind::KwEnum,
-            "trait" => TokenKind::KwTrait,
-            "impl" => TokenKind::KwImpl,
-            "dyn" => TokenKind::KwDyn,
-            "let" => TokenKind::KwLet,
-            "mut" => TokenKind::KwMut,
-            "return" => TokenKind::KwReturn,
-            "if" => TokenKind::KwIf,
-            "else" => TokenKind::KwElse,
-            "match" => TokenKind::KwMatch,
-            "for" => TokenKind::KwFor,
-            "in" => TokenKind::KwIn,
-            "while" => TokenKind::KwWhile,
-            "loop" => TokenKind::KwLoop,
-            "break" => TokenKind::KwBreak,
-            "continue" => TokenKind::KwContinue,
-            "true" => TokenKind::KwTrue,
-            "false" => TokenKind::KwFalse,
-            "requires" => TokenKind::KwRequires,
-            "ensures" => TokenKind::KwEnsures,
-            "where" => TokenKind::KwWhere,
-            "invariant" => TokenKind::KwInvariant,
-            "effects" => TokenKind::KwEffects,
-            "capabilities" => TokenKind::KwCapabilities,
-            "null" => TokenKind::KwNull,
-            "await" => TokenKind::KwAwait,
-            _ => TokenKind::Ident(text.to_string()),
-        };
+        let kind = keyword(text).unwrap_or_else(|| TokenKind::Ident(text.to_string()));
         self.push(kind, Span::new(start, self.offset));
     }
 

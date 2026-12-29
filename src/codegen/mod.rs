@@ -101,6 +101,7 @@ mod owner_marks;
 mod panic_place;
 mod parts;
 mod reach;
+pub(crate) mod runtime_declarations;
 mod type_names;
 mod unwind;
 

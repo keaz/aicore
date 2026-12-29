@@ -36,7 +36,8 @@ Parts from before this rule are removed by #553, #554, #555 and #556. Fix defect
 The Rust compiler in `src/` is the reference. It is ported to AICore part by part, in `compiler/aicc/`. The plan is `docs/selfhost/port-plan.md`.
 
 - Implement an issue of the language in the Rust compiler, `std` and the runtime.
-- When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit. The ledger comes with `#664`. Until then, no file is `equal`.
+- When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit. The ledger is `docs/selfhost/port-ledger.json`.
+- A new file in `src/` needs an entry in the ledger: `make port-ledger-check` names the command. After a change of a list that both compilers share, such as the diagnostic codes, run `make port-tables` and commit the result.
 - Do not extend the frozen compiler in `compiler/aic/`. Keep `make selfhost-frozen-check` green.
 
 ## Issue Implementation Workflow (Required)

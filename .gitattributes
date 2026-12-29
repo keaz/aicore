@@ -14,3 +14,6 @@ scripts/ci/example-results.txt merge=union
 tests/port/corpus.json merge=union
 tests/port/equal.json merge=union
 tests/port/corpus/*.jsonl merge=union
+
+# One line for each file. `scripts/port/ledger.py` refuses two different lines for one file.
+docs/selfhost/port-ledger.json merge=union

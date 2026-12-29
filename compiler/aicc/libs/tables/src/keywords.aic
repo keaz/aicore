@@ -1,0 +1,55 @@
+// `make port-tables` writes this file from a table of the Rust compiler. Do not edit.
+module tables.keywords;
+
+import std.vec;
+
+/// A word that is no name, and the name of its token.
+pub struct Keyword {
+    pub word: String,
+    pub token: String,
+}
+
+/// Each keyword of the language.
+pub fn keywords() -> Vec[Keyword] {
+    [
+        Keyword {word: "module", token: "KwModule"},
+        Keyword {word: "import", token: "KwImport"},
+        Keyword {word: "async", token: "KwAsync"},
+        Keyword {word: "extern", token: "KwExtern"},
+        Keyword {word: "intrinsic", token: "KwIntrinsic"},
+        Keyword {word: "unsafe", token: "KwUnsafe"},
+        Keyword {word: "pub", token: "KwPub"},
+        Keyword {word: "priv", token: "KwPriv"},
+        Keyword {word: "crate", token: "KwCrate"},
+        Keyword {word: "fn", token: "KwFn"},
+        Keyword {word: "type", token: "KwType"},
+        Keyword {word: "const", token: "KwConst"},
+        Keyword {word: "struct", token: "KwStruct"},
+        Keyword {word: "enum", token: "KwEnum"},
+        Keyword {word: "trait", token: "KwTrait"},
+        Keyword {word: "impl", token: "KwImpl"},
+        Keyword {word: "dyn", token: "KwDyn"},
+        Keyword {word: "let", token: "KwLet"},
+        Keyword {word: "mut", token: "KwMut"},
+        Keyword {word: "return", token: "KwReturn"},
+        Keyword {word: "if", token: "KwIf"},
+        Keyword {word: "else", token: "KwElse"},
+        Keyword {word: "match", token: "KwMatch"},
+        Keyword {word: "for", token: "KwFor"},
+        Keyword {word: "in", token: "KwIn"},
+        Keyword {word: "while", token: "KwWhile"},
+        Keyword {word: "loop", token: "KwLoop"},
+        Keyword {word: "break", token: "KwBreak"},
+        Keyword {word: "continue", token: "KwContinue"},
+        Keyword {word: "true", token: "KwTrue"},
+        Keyword {word: "false", token: "KwFalse"},
+        Keyword {word: "requires", token: "KwRequires"},
+        Keyword {word: "ensures", token: "KwEnsures"},
+        Keyword {word: "where", token: "KwWhere"},
+        Keyword {word: "invariant", token: "KwInvariant"},
+        Keyword {word: "effects", token: "KwEffects"},
+        Keyword {word: "capabilities", token: "KwCapabilities"},
+        Keyword {word: "null", token: "KwNull"},
+        Keyword {word: "await", token: "KwAwait"},
+    ]
+}

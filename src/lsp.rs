@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use crate::ast;
 use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::formatter::format_source;
+use crate::lexer::KEYWORDS;
 use crate::loop_clauses::{is_measure, DECREASES};
 use crate::lsp_names::{Kind, Meaning, Names};
 use crate::machine_paths;
@@ -104,48 +105,6 @@ struct CallHierarchyContext {
     declarations_by_name: BTreeMap<String, Vec<CallHierarchyDecl>>,
     call_sites_by_caller: BTreeMap<String, Vec<CallHierarchyCallSite>>,
 }
-
-const LSP_KEYWORDS: &[&str] = &[
-    "module",
-    "import",
-    "async",
-    "extern",
-    "intrinsic",
-    "unsafe",
-    "pub",
-    "priv",
-    "crate",
-    "fn",
-    "type",
-    "const",
-    "struct",
-    "enum",
-    "trait",
-    "impl",
-    "dyn",
-    "let",
-    "mut",
-    "return",
-    "if",
-    "else",
-    "match",
-    "for",
-    "in",
-    "while",
-    "loop",
-    "break",
-    "continue",
-    "true",
-    "false",
-    "requires",
-    "ensures",
-    "where",
-    "invariant",
-    "effects",
-    "capabilities",
-    "null",
-    "await",
-];
 
 /// The words that are ordinary names outside of a contract.
 const CONTRACT_WORDS: &[&str] = &["old", FORALL, EXISTS, DECREASES];
@@ -1304,7 +1263,8 @@ impl LspServer {
         for (name, decls) in declarations {
             items.push(completion_item(&name, &decls, &import_context));
         }
-        for keyword in LSP_KEYWORDS.iter().chain(CONTRACT_WORDS) {
+        let keywords = KEYWORDS.iter().map(|(word, _)| word);
+        for keyword in keywords.chain(CONTRACT_WORDS) {
             items.push(json!({
                 "label": keyword,
                 "kind": 14,
@@ -1731,7 +1691,7 @@ impl LspServer {
         collect_attribute_semantic_tokens(&mut tokens, &source, &program);
         collect_comment_tokens(&mut tokens, &source);
 
-        for keyword in LSP_KEYWORDS {
+        for (keyword, _) in KEYWORDS {
             for (start, end) in find_word_occurrences(&source, keyword) {
                 push_offset_semantic_token(&mut tokens, &source, start, end, TOKEN_KEYWORD, 0);
             }

@@ -218,6 +218,7 @@
         "src/package_registry.rs",
         "src/package_workflow.rs",
         "src/package_workflow/**/*.rs",
+        "src/port_tables.rs",
         "src/program_guard.rs",
         "src/project.rs",
         "src/project_root.rs",
