@@ -4190,6 +4190,7 @@
 "617bddbeeb9e2014e415": {"kind": "file", "used": {"src/session.rs": {"session::tests::a_block_overlaps_with_its_methods": [{"call": "parser::parse"}]}}},
 "61839ddb4ac2d41ed124": {"kind": "file", "used": {"src/typecheck.rs": {"typecheck::tests::closure_return_and_parameter_types_are_inferred": [{"call": "parser::parse"}]}}},
 "6188dc8a6afa26e0eff4": {"kind": "file", "used": {"tests/std_doc_examples_tests.rs": {"examples_run::result": [{"run": ["run", "{file}"]}]}}},
+"61922254dad46757157d": {"kind": "file", "used": {"tests/deep_code_tests.rs": {"the_syntax_tree_of_deep_code_is_indented_for_100_levels": [{"run": ["ast", "{file}", "--json"]}]}}},
 "6192351aaef9f7877039": {"kind": "package", "used": {"src/lsp_names.rs": {"lsp_names::tests::a_rename_covers_constants_in_patterns": [{"call": "package_loader", "of": "{entry}/src/main.aic"}]}}},
 "6196b18b0fd8a1a3eacf": {"kind": "file", "used": {"tests/extern_contract_tests.rs": {"a_call_that_always_breaks_a_clause_is_an_error": [{"run": ["check", "--json", "{file}"]}]}}},
 "619f6bc591b368599a85": {"kind": "file", "used": {"tests/json_types_tests.rs": {"each_type_has_one_form_in_both_directions": [{"run": ["run", "--check-leaks", "{file}"]}]}}},

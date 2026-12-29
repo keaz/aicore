@@ -1974,7 +1974,7 @@ fn run_cli() -> anyhow::Result<i32> {
             let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
             let has_any_errors = has_errors(&front.diagnostics);
             let response = build_ast_response(front);
-            let response = shown_string(serde_json::to_string_pretty(&response)?);
+            let response = shown_string(aicore::json_text::to_indented(&response)?);
             println!("{response}");
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR

@@ -195,6 +195,29 @@ fn the_formatter_and_the_other_tools_have_the_same_limit() {
     );
 }
 
+#[test]
+fn the_syntax_tree_of_deep_code_is_indented_for_100_levels() {
+    let chain = body(&["a"; 150].join(" + "));
+    let ast = on_source(&chain, &["ast", "t.aic", "--json"]);
+    assert_eq!(ast.code, Some(0), "{}", ast.output);
+    // The brackets give the level of each line. So only spaces are missing, and the value is
+    // the one of a text with an indentation for all levels.
+    let (mut level, mut deepest) = (0_usize, 0);
+    for line in ast.output.lines() {
+        let code = line.trim_start_matches(' ');
+        if code.starts_with(['}', ']']) {
+            level -= 1;
+        }
+        assert_eq!(line.len() - code.len(), 2 * level.min(100), "{line}");
+        if code.ends_with(['{', '[']) {
+            level += 1;
+        }
+        deepest = deepest.max(level);
+    }
+    assert_eq!(level, 0);
+    assert!(deepest > 150, "{deepest}");
+}
+
 /// Chains as a generator of code writes them, with the value of the program in the output.
 #[test]
 fn long_chains_run() {

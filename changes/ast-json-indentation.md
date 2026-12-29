@@ -1,0 +1,1 @@
+- `aic ast --json` indents a line for at most 100 levels, as `aic ir --emit json` does. The value of the JSON stays the same. The answer for a source of 45 kB with very deep code has 84 MB now, and had 6.9 GB ([commands](../docs/agent-tooling/aic-command-playbook.md)).
