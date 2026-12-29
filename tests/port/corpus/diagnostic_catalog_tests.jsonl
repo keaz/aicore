@@ -126,11 +126,11 @@
 {"files": {"main.aic": "fn main() -> Int { let x = 2; x }"}, "id": "3321d72f9463bdc0e4f1"}
 {"files": {"main.aic": "import std.box; import std.vec; struct Grow[T] { item: T, next: Option[Box[Grow[Vec[T]]]] } fn main() -> Int { 0 }"}, "id": "338ea2c483337a21d4a8"}
 {"files": {"main.aic": "enum E { A(Int), B } fn main() -> Int { let e = A(true); 0 }"}, "id": "340f5dcd976ab94683ea"}
-{"files": {"main.aic": "import std.map; import std.vec; struct Tables { all: Vec[Map[Int, Int]], by_name: Map[String, Int] } fn f(t: Tables) -> Int { map.size(t.by_name) } fn main() -> Int { 0 }"}, "id": "342328bbc743e5c2d029"}
 {"files": {"main.aic": "fn half(n: Int) -> Int requires n >= 0 ensures result <= n { n / 2 } fn main() -> Int { half(0) }"}, "id": "34341b9be8d8194ca007"}
 {"files": {"main.aic": "enum A { X(Int) } enum B { X(Int) } fn main() -> Int { match X(1) { _ => 0 } }"}, "id": "34547b9178e12a79ddf1"}
 {"files": {"main.aic": "const LIMIT: Int = 3; fn f(n: Int) -> Int { match n { LIMIT => 1, _ => 0 } } fn main() -> Int { f(1) }"}, "id": "347b131b89583bf01373"}
 {"files": {"main.aic": "fn main() -> Int { let r = &(1 + 2); 0 }"}, "id": "34d11b00bc353673dfa0"}
+{"files": {"main.aic": "import std.map; fn f(m: Map[Int, Ref[String]]) -> Int { map.size(m) } fn main() -> Int { 0 }"}, "id": "35743e11b60015334718"}
 {"files": {"main.aic": "fn main() -> Int { let f = |x: Int| -> Int effects { io } { x }; f(1) }"}, "id": "35925aa5d63202b4b960"}
 {"files": {"main.aic": "fn main() -> Int { let x = !true; 0 }"}, "id": "3605379260e30c9ba574"}
 {"files": {"main.aic": "trait Drop[T] { fn drop(self: T) -> () { () } } fn main() -> Int { 0 }"}, "id": "3632af4904518e9f41c2"}
@@ -138,7 +138,6 @@
 {"files": {"main.aic": "trait Source[S] { type Item; } struct Header { n: Int } impl Source[Header]; fn main() -> Int { 0 }"}, "id": "36af1c54695f4f7c11cb"}
 {"files": {"main.aic": "trait Shape[T] { fn area(x: T) -> Int;"}, "id": "37b1ba64adb1f7a1059f"}
 {"files": {"main.aic": "import std.io; total fn f(x: Int) -> Int { if x < 0 { panic(\"negative\") } else { x } } fn main() -> Int { 0 }"}, "id": "382b9ddb44d903bcd82e"}
-{"files": {"main.aic": "import std.map; fn f(m: Map[String, Map[Int, Int]]) -> Int { map.size(m) } fn main() -> Int { 0 }"}, "id": "387143ef32d6ef01dd95"}
 {"files": {"main.aic": "fn main() -> Int { let r = { let b = 2; &b }; *r }"}, "id": "38a962075a6abd05dd08"}
 {"files": {"main.aic": "extern \"C\" fn puts(s: String) -> Int32; fn main() -> Int { 0 }"}, "id": "396eec7498d4faff1690"}
 {"files": {"main.aic": "fn main() -> Int { -1; 0 }"}, "id": "3a32267afbae8296245d"}
@@ -221,6 +220,7 @@
 {"files": {"main.aic": "fn main() -> Int { let f = |x: Int| -> Int { x + 1 }; f(1) }"}, "id": "55c0193f5ad2dac78d2e"}
 {"files": {"main.aic": "trait Base[T] {} trait Left[T]: Base {} trait Right[T]: Base {} fn main() -> Int { 0 }"}, "id": "5647d0c4cff630ed30cf"}
 {"files": {"main.aic": "fn f(a: Int) -> Int { a } fn main() -> Int { f(0) }"}, "id": "56ca8bc5285f0247bc63"}
+{"files": {"main.aic": "import std.map; fn f(m: Map[Int, String]) -> Int { map.size(m) } fn main() -> Int { 0 }"}, "id": "572f0a54a69116a444ce"}
 {"files": {"main.aic": "intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool capabilities { fs }; fn main() -> Int { 0 }"}, "id": "57e2da4cf883f8e2d4b5"}
 {"files": {"main.aic": "trait Shape[T] { fn area(x: T) -> Int; } struct Sq { s: Int } impl Shape[Sq] { fn area(x: Sq) -> Int { x.s } } fn main() -> Int { 0 }"}, "id": "59703be7bcc3555b0d23"}
 {"files": {"main.aic": "fn sub(a: Int, b: Int) -> Int { a - b } fn main() -> Int { sub(a: 3, 1) }"}, "id": "59b680dbe10011a1b569"}
