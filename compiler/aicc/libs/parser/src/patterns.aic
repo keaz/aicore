@@ -1,0 +1,386 @@
+/// Patterns.
+module parser.patterns;
+
+import ast.nodes;
+import ast.values;
+import lexer.tokens;
+import parser.literals;
+import parser.state;
+import source.span;
+import std.box;
+import std.char;
+import std.option;
+import std.set;
+import std.string;
+import std.vec;
+
+impl Parser {
+    /// An integer, char or float literal pattern, with an optional `-`.
+    pub(crate) fn parse_literal_pattern(&mut self) -> Option[Pattern] {
+        let start = self.current_span().start;
+        let negative = self.takes(Minus);
+        let token = self.current();
+        let span = Span::new(start, token.span.end);
+        let kind = match token.kind {
+            TokenKind::Int(literal) => {
+                PatternKind::Int(
+                    IntPatternValue::new(negative, literal.value),
+                    int_metadata(literal),
+                )
+            },
+            TokenKind::Float(literal) => PatternKind::Float(if negative {
+                -literal.value
+            } else {
+                literal.value
+            }),
+            TokenKind::Char(value) if !negative => PatternKind::Char(value),
+            _ => {
+                self.error("E1310", "expected a number after '-' in a pattern", token.span);
+                return None;
+            },
+        };
+        self.bump();
+        Some(Pattern {kind: kind, span: span})
+    }
+
+    /// The bound a literal pattern gives a range pattern.
+    pub(crate) fn range_bound(&mut self, literal: Pattern) -> Option[RangeBound] {
+        match literal.kind {
+            PatternKind::Int(value, _) => Some(RangeBound::Int(value)),
+            PatternKind::Char(value) => Some(RangeBound::Char(value)),
+            _ => {
+                self.error(
+                    "E1310",
+                    "range pattern bounds must be integer or char literals, or constants",
+                    literal.span,
+                );
+                None
+            },
+        }
+    }
+
+    /// The rest of a range pattern at `..` / `..=`: `lo..=hi`, `lo..hi`,
+    /// `lo..` or `..=hi`. The type checker compares the kinds of constants.
+    pub(crate) fn parse_range_pattern_rest(
+        &mut self,
+        start: Int,
+        lower: Option[RangeBound],
+    ) -> Option[Pattern] {
+        let inclusive = self.at(DotDotEq);
+        let op_span = self.current_span();
+        self.bump(); // .. or ..=
+        let has_upper = is_number_or_char(self.kind())
+            || self.at(Minus) && is_number(self.kind_after(1));
+        let upper = if self.at_name() {
+            let (name, span) = self.parse_pattern_path()?;
+            Some(RangeBound::Const {name: name, span: span})
+        } else if has_upper {
+            let literal = self.parse_literal_pattern()?;
+            Some(self.range_bound(literal)?)
+        } else {
+            None
+        };
+        let end = self.previous_span().end;
+        let problem = match (lower, upper) {
+            (_, None) if inclusive => Some("`..=` needs an upper bound"),
+            (None, _) if !inclusive => Some("a range pattern without a lower bound uses `..=`"),
+            (Some(RangeBound::Int(_)), Some(RangeBound::Char(_)))
+                | (Some(RangeBound::Char(_)), Some(RangeBound::Int(_))) => {
+                Some("range pattern bounds must both be integers or both be chars")
+            },
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            self.error("E1310", f"invalid range pattern: {problem}", Span::new(start, end));
+            // Keep parsing the match after the reported pattern.
+            return Some(Pattern {
+                kind: PatternKind::Wildcard,
+                span: Span::new(start, end),
+            });
+        };
+        Some(Pattern {
+            kind: PatternKind::Range {
+                start: lower,
+                end: upper,
+                inclusive: inclusive,
+            },
+            span: Span::new(start, end),
+        })
+    }
+
+    /// The name in a pattern whose first word is the current token, with the module in front of
+    /// it and what follows after `::`.
+    fn parse_pattern_path(&mut self) -> Option[(String, Span)] {
+        let token = self.current();
+        let Ident(first) = token.kind else {
+            return None;
+        };
+        self.bump();
+        let mut name = first;
+        // `Enum::Variant` names a variant of that enum.
+        let mut end = self.parse_module_path(&mut name, token.span.end)?;
+        while self.takes(ColonColon) {
+            let (segment, span) = self.expect_ident("E1088", "expected path segment after '::'")?;
+            name = f"{name}::{segment}";
+            end = span.end;
+        };
+        Some((name, Span::new(token.span.start, end)))
+    }
+
+    pub(crate) fn parse_pattern(&mut self) -> Option[Pattern] {
+        self.nested(|parser: RefMut[Parser]| -> Option[Pattern] {
+            parser.parse_pattern_and_alternatives()
+        })
+    }
+
+    fn parse_pattern_and_alternatives(&mut self) -> Option[Pattern] {
+        let first = self.parse_pattern_atom()?;
+        if !self.at(Pipe) {
+            return Some(first);
+        };
+        let mut patterns = [first];
+        let mut end = first.span.end;
+        while self.takes(Pipe) {
+            let next = self.parse_pattern_atom()?;
+            end = next.span.end;
+            patterns = patterns.push(next);
+        };
+        Some(Pattern {kind: Or {patterns: patterns}, span: Span::new(first.span.start, end)})
+    }
+
+    fn parse_pattern_atom(&mut self) -> Option[Pattern] {
+        let token = self.current();
+        let span = token.span;
+        // A literal can start a range: `-3`, `7`, `'a'`, `1.5`.
+        if is_number_or_char(token.kind) || token.kind == Minus && is_number(self.kind_after(1)) {
+            let literal = self.parse_literal_pattern()?;
+            if !self.at(DotDot) && !self.at(DotDotEq) {
+                return Some(literal);
+            };
+            let lower = self.range_bound(literal)?;
+            return self.parse_range_pattern_rest(span.start, Some(lower));
+        };
+        let kind = match token.kind {
+            DotDotEq | DotDot => {
+                return self.parse_range_pattern_rest(span.start, None);
+            },
+            LParen => {
+                return self.parse_pattern_in_parentheses(span.start);
+            },
+            Ident(_) => {
+                return self.parse_pattern_with_name();
+            },
+            Underscore => PatternKind::Wildcard,
+            String(value) => PatternKind::String(value),
+            KwTrue => PatternKind::Bool(true),
+            KwFalse => PatternKind::Bool(false),
+            _ => {
+                self.error("E1048", "expected match pattern", span);
+                return None;
+            },
+        };
+        self.bump();
+        Some(Pattern {kind: kind, span: span})
+    }
+
+    /// Patterns with a `,` between them, up to the `)`.
+    fn parse_patterns(&mut self) -> Option[Vec[Pattern]] {
+        let mut patterns = [];
+        while !self.at(RParen) {
+            patterns = patterns.push(self.parse_pattern()?);
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        Some(patterns)
+    }
+
+    /// `()`, `(a)` or `(a, b)`.
+    fn parse_pattern_in_parentheses(&mut self, start: Int) -> Option[Pattern] {
+        self.bump(); // (
+        if self.takes(RParen) {
+            return Some(Pattern {kind: Unit, span: Span::new(start, self.previous_span().end)});
+        };
+        let first = self.parse_pattern()?;
+        if self.takes(Comma) {
+            let args = vec.append([first], self.parse_patterns()?);
+            let close = self.expect(RParen, "E1046", "expected ')' after tuple pattern")?;
+            return Some(tuple_pattern(args, Span::new(start, close.end)));
+        };
+        let close = self.expect(RParen, "E1046", "expected ')' after parenthesized pattern")?;
+        Some(Pattern {kind: first.kind, span: Span::new(start, close.end)})
+    }
+
+    /// A pattern that starts with a name: a variable, a variant, a struct, a constant that is
+    /// a bound, or `name @ pattern`.
+    fn parse_pattern_with_name(&mut self) -> Option[Pattern] {
+        if self.kind_after(1) == At {
+            let (name, span) = self.expect_ident("E1048", "expected match pattern")?;
+            self.bump(); // @
+            let inner = self.parse_pattern_atom()?;
+            return Some(
+                Pattern {
+                    kind: Binding {name: name, pattern: box.new_box(inner)},
+                    span: Span::new(span.start, inner.span.end),
+                },
+            );
+        };
+        let (name, span) = self.parse_pattern_path()?;
+        if self.at(DotDot) || self.at(DotDotEq) {
+            // No variable can be a bound, so each name is a constant.
+            return self.parse_range_pattern_rest(
+                span.start,
+                Some(RangeBound::Const {name: name, span: span}),
+            );
+        };
+        if self.takes(LBrace) {
+            return self.parse_struct_pattern(name, span.start);
+        };
+        if self.takes(LParen) {
+            let mut args = self.parse_patterns()?;
+            let close = self.expect(RParen, "E1047", "expected ')' after variant pattern")?;
+            let whole = Span::new(span.start, close.end);
+            // `V(a, b)` matches the tuple in a variant with more than one value: `V((a, b))`.
+            if args.len() > 1 {
+                args = [tuple_pattern(args, whole)];
+            };
+            return Some(Pattern {kind: Variant {name: name, args: args}, span: whole});
+        };
+        let is_variant = name.contains("::") || name.contains(".") || starts_uppercase(name);
+        let kind = if is_variant {
+            PatternKind::Variant {name: name, args: []}
+        } else {
+            PatternKind::Var(name)
+        };
+        Some(Pattern {kind: kind, span: span})
+    }
+
+    /// `Point { x, y: 0, .. }`, after the `{`.
+    fn parse_struct_pattern(&mut self, name: String, start: Int) -> Option[Pattern] {
+        let mut fields = [];
+        let mut has_rest = false;
+        while !self.at(RBrace) {
+            if self.takes(DotDot) {
+                has_rest = true;
+                let _ = self.takes(Comma);
+                break;
+            };
+            let (field, span) = self.expect_ident("E1049", "expected struct pattern field")?;
+            let pattern = if self.takes(Colon) {
+                self.parse_pattern()?
+            } else {
+                Pattern {kind: Var(field), span: span}
+            };
+            fields = fields.push(StructPatternField {name: field, pattern: pattern});
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RBrace, "E1047", "expected '}' after struct pattern")?;
+        Some(
+            Pattern {
+                kind: Struct {name: name, fields: fields, has_rest: has_rest},
+                span: Span::new(start, close.end),
+            },
+        )
+    }
+}
+
+fn tuple_pattern(args: Vec[Pattern], span: Span) -> Pattern {
+    Pattern {kind: Variant {name: TUPLE_INTERNAL_NAME, args: args}, span: span}
+}
+
+fn starts_uppercase(name: String) -> Bool {
+    match char.chars(name).first() {
+        Some(first) => first >= 'A' && first <= 'Z',
+        None => false,
+    }
+}
+
+fn is_number(kind: TokenKind) -> Bool {
+    match kind {
+        Int(_) | Float(_) => true,
+        _ => false,
+    }
+}
+
+fn is_number_or_char(kind: TokenKind) -> Bool {
+    match kind {
+        Int(_) | Float(_) | Char(_) => true,
+        _ => false,
+    }
+}
+
+/// The first part of a pattern that does not match each value.
+pub(crate) fn first_refutable_pattern(pattern: Pattern) -> Option[Pattern] {
+    match pattern.kind {
+        Wildcard | Var(_) => None,
+        Variant { args, .. } => first_refutable_of(args),
+        Struct { fields, .. } => first_refutable_of(fields.map_vec(|it| it.pattern)),
+        Binding { pattern: inner, .. } => first_refutable_pattern(*inner),
+        _ => Some(pattern),
+    }
+}
+
+fn first_refutable_of(patterns: Vec[Pattern]) -> Option[Pattern] {
+    for pattern in patterns {
+        let found = first_refutable_pattern(pattern);
+        if found.is_some() {
+            return found;
+        };
+    };
+    None
+}
+
+/// Whether a pattern of names, tuples and structs also has a `Meters(x)` in it.
+pub(crate) fn has_variant_or_tuple_struct(pattern: Pattern) -> Bool {
+    match pattern.kind {
+        Variant { name, args } => {
+            name != TUPLE_INTERNAL_NAME || args.any(has_variant_or_tuple_struct)
+        },
+        Struct { fields, .. } => fields.any(|it| has_variant_or_tuple_struct(it.pattern)),
+        Binding { pattern: inner, .. } => has_variant_or_tuple_struct(*inner),
+        _ => false,
+    }
+}
+
+/// A name that a pattern binds.
+pub(crate) struct BoundName {
+    pub(crate) name: String,
+    pub(crate) span: Span,
+}
+
+/// The names that `pattern` binds, in the order of the source.
+pub(crate) fn pattern_names(pattern: Pattern) -> Vec[BoundName] {
+    match pattern.kind {
+        Var(name) => [BoundName {name: name, span: pattern.span}],
+        Variant { args, .. } => names_of_all(args),
+        Struct { fields, .. } => names_of_all(fields.map_vec(|it| it.pattern)),
+        // Each alternative binds the same names.
+        Or { patterns } => names_of_all(patterns.slice(0, 1)),
+        Binding { name, pattern: inner } => {
+            vec.append([BoundName {name: name, span: pattern.span}], pattern_names(*inner))
+        },
+        _ => [],
+    }
+}
+
+fn names_of_all(patterns: Vec[Pattern]) -> Vec[BoundName] {
+    let mut names = [];
+    for pattern in patterns {
+        names = vec.append(names, pattern_names(pattern));
+    };
+    names
+}
+
+/// The first name that the pattern of a `let` binds for the second time.
+pub(crate) fn first_repeated_name(names: Vec[BoundName]) -> Option[BoundName] {
+    let mut seen: Set[String] = set.new_set();
+    for it in names {
+        if set.has(seen, it.name) {
+            return Some(it);
+        };
+        seen = set.add(seen, it.name);
+    };
+    None
+}

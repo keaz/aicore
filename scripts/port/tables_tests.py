@@ -24,7 +24,6 @@ import std.io;
 import std.json;
 import std.string;
 import std.vec;
-import tables.attribute_words;
 import tables.diagnostic_codes;
 import tables.foreign_names;
 import tables.intrinsics;
@@ -32,6 +31,7 @@ import tables.keywords;
 import tables.runtime_declarations;
 import tables.std_policy;
 import tables.version;
+import tables.words;
 
 fn show[T: Serialize](rows: Vec[T]) -> Result[Int, JsonError] effects { io } capabilities { io } {
     for row in rows {
@@ -68,6 +68,7 @@ NAMES = [
     "core_traits",
     "promises",
     "panic_kinds",
+    "known_effects",
 ]
 
 

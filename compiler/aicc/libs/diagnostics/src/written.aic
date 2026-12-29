@@ -2,6 +2,7 @@
 module diagnostics.written;
 
 import diagnostics.diagnostics;
+import diagnostics.reasoning;
 import json_text;
 import std.vec;
 

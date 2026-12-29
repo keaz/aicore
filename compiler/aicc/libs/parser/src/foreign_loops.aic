@@ -1,0 +1,330 @@
+/// Loops of other languages.
+module parser.foreign_loops;
+
+import lexer.tokens;
+import parser.foreign_view;
+import std.option;
+import std.string;
+import std.vec;
+
+const LOOP: String = "a loop is `for x in values`";
+
+/// The names of the parts of the value that a loop gives.
+enum Fields {
+    IndexAndValue,
+    KeyAndValue,
+    LeftAndRight,
+}
+
+impl Fields {
+    fn names(self: Fields) -> Vec[String] {
+        match self {
+            IndexAndValue => ["index", "value"],
+            KeyAndValue => ["key", "value"],
+            LeftAndRight => ["left", "right"],
+        }
+    }
+
+    /// The name of the variable with both parts.
+    fn item(self: Fields) -> String {
+        match self {
+            IndexAndValue => "item",
+            KeyAndValue => "entry",
+            LeftAndRight => "pair",
+        }
+    }
+}
+
+/// The head of a loop over the parts of a value.
+struct TupleHead {
+    /// The first token after the `for`.
+    start: Int,
+    names: Vec[String],
+    values: Run,
+    /// `for i, x := range v` of Go.
+    is_go: Bool,
+}
+
+impl View {
+    /// Whether the token before `end` closes the call of a method with this name and without
+    /// arguments.
+    fn is_method_call(&self, end: Int, name: String) -> Bool {
+        self.is_word(end - 3, [name]) && self.is(end - 1, RParen)
+    }
+
+    fn is_function_call(&self, at: Run, name: String) -> Bool {
+        self.is_word(at.start, [name]) && self.is(at.start + 1, LParen)
+    }
+}
+
+fn tuple_head(view: View, i: Int) -> Option[TupleHead] {
+    let mut start = i;
+    let mut after = i;
+    let mut parts = [];
+    if view.is(i, LParen) && view.is(i - 1, KwFor) {
+        parts = view.elements(i)?;
+        after = view.closer(i)? + 1;
+    } else if view.is(i, Comma) && view.is(i - 2, KwFor) {
+        // Go: `for i, x := range v`.
+        start = i - 1;
+        let rest = run(i, view.tokens.len()).indexes();
+        after = rest.find(|it: Int| view.is(it, KwIn) || view.is(it, Colon))?;
+        let mut name = start;
+        while name < after {
+            parts = parts.push(run(name, name + 1));
+            name += 2;
+        };
+    } else {
+        return None;
+    };
+    let is_go = view.is(after, Colon)
+        && view.is(after + 1, TokenKind::Eq)
+        && view.is_word(after + 2, ["range"]);
+    if !(view.is(after, KwIn) || is_go) || parts.len() < 2 {
+        return None;
+    };
+    let mut names = [];
+    for part in parts {
+        if part.len() != 1 {
+            return None;
+        };
+        names = names.push(if view.is(part.start, Underscore) {
+            "_"
+        } else {
+            view.word(part.start)?
+        });
+    };
+    let first = if is_go {
+        after + 3
+    } else {
+        after + 1
+    };
+    let end = view.end_before(first, |it: Int| view.is(it, LBrace));
+    if !view.is(end, LBrace) {
+        return None;
+    };
+    Some(TupleHead {start: start, names: names, values: run(first, end), is_go: is_go})
+}
+
+/// `for (i, x) in v.enumerate() { .. }`: a loop has one variable.
+pub(crate) fn tuple_loop(view: View, i: Int, _code: String) -> Option[Found] {
+    let head = tuple_head(view, i)?;
+    let names = head.names;
+    let values = head.values;
+    if head.is_go && names[0] == "_" && names.len() == 2 {
+        let becomes = [Written(f"{names[1]} in "), Kept(values)];
+        return Some(Found::new(run(head.start, values.end), becomes, LOOP));
+    };
+    // `for i, x := range v` has the index and the value, as `enumerate` has.
+    let is_call = |name: String| view.is_method_call(values.end, name);
+    let is_function = |name: String| view.is_function_call(values, name);
+    let mut is_known = false;
+    let fields: Option[Fields] = if head.is_go {
+        Some(IndexAndValue)
+    } else if is_call("enumerate") || is_function("enumerate") {
+        is_known = true;
+        Some(IndexAndValue)
+    } else if is_call("entries") || is_call("items") {
+        is_known = !is_call("items");
+        Some(KeyAndValue)
+    } else if is_call("zip") || is_function("zip") {
+        is_known = is_call("zip");
+        Some(LeftAndRight)
+    } else {
+        None
+    };
+    if fields.is_some() && names.len() != 2 {
+        return None;
+    };
+    let item = view.unused_name(fields.map(|it: Fields| it.item()).unwrap_or("pair"));
+    let argument = run(values.start + 2, values.end - 1);
+    let list = if head.is_go {
+        view.operand(values).push(Written(".enumerate()"))
+    } else if is_function("enumerate") && !argument.is_empty() {
+        view.operand(argument).push(Written(".enumerate()"))
+    } else if is_call("items") {
+        [Kept(run(values.start, values.end - 3)), Written("entries()")]
+    } else {
+        [Kept(values)]
+    };
+    let parts = match fields {
+        Some(fields) => {
+            let fields = fields.names();
+            let of_field = |at: Int| f"let {names[at]} = {item}.{fields[at]};";
+            let named = vec.range(0, 2).filter_vec(|at: Int| names[at] != "_");
+            string.join(named.map_vec(of_field), " ")
+        },
+        None => f"let ({string.join(names, ", ")}) = {item};",
+    };
+    let becomes = [Written(f"{item} in ")].append(list).push(Written(f" \{ {parts}"));
+    let message = "a loop has one variable: take the parts of its value in the block";
+    let found = Found::new(run(head.start, values.end + 1), becomes, message).with_help(
+        "an item of `v.enumerate()` has the fields `index` and `value`, an entry of a `Map` has `key` and `value`, and a tuple is `let (a, b) = pair;`",
+    );
+    Some(found.guess_if(!is_known))
+}
+
+/// `i = 0; i < n; i++`
+struct Counter {
+    name: String,
+    /// `..` or `..=`
+    dots: String,
+    first: Run,
+    limit: Run,
+}
+
+/// The counter in the tokens `inner`, with a `;` at `one` and at `two`. `None` for one with other
+/// steps.
+fn counter(view: View, inner: Run, one: Int, two: Int) -> Option[Counter] {
+    // `let mut i: Int = 0`, `int i = 0`, `i := 0`
+    let equals = view.find(run(inner.start, one), TokenKind::Eq)?;
+    let is_name = |it: Int| -> Bool {
+        view.has_word(it)
+            && !view.is(it - 1, Colon)
+            && (view.is(it + 1, Colon) || view.is(it + 1, TokenKind::Eq))
+    };
+    let name = view.word(run(inner.start, equals).indexes().reverse().find(is_name)?)?;
+    if !view.is_word(one + 1, [name]) {
+        return None;
+    };
+    let dots = match view.kind(one + 2) {
+        Lt => "..",
+        Le => "..=",
+        _ => {
+            return None;
+        },
+    };
+    let step = string.replace(view.text(run(two + 1, inner.end)), " ", "");
+    if ![f"{name}++", f"++{name}", f"{name}+=1", f"{name}={name}+1"].contains(step) {
+        return None;
+    };
+    Some(Counter {name: name, dots: dots, first: run(equals + 1, one), limit: run(one + 3, two)})
+}
+
+/// `for (let i = 0; i < n; i++)` of C and JavaScript, `for i := 0; i < n; i++` of Go.
+pub(crate) fn counting_loop(view: View, i: Int, _code: String) -> Option[Found] {
+    let mut first = i;
+    let mut end = i;
+    let mut inner = run(i, i);
+    if view.is(i, LParen) && view.is(i - 1, KwFor) {
+        end = view.closer(i)? + 1;
+        inner = run(first + 1, end - 1);
+    } else {
+        first = [i - 1, i - 2, i - 3, i - 4].find(|it: Int| view.is(it, KwFor))? + 1;
+        end = view.find(run(first, view.tokens.len()), LBrace)?;
+        inner = run(first, end);
+    };
+    let semis = inner.indexes().filter_vec(|it: Int| view.is(it, Semi));
+    if semis.len() != 2 {
+        return None;
+    };
+    let help = "a loop with other steps is a `while` with a variable of its own: `let mut i = 0; while i < n { ..; i += 2; }`";
+    let message = "a loop is `for x in values`: write `for i in 0..n`";
+    let Some(counter) = counter(view, inner, semis[0], semis[1]) else {
+        let found = Found::swap(run(first - 1, end), "loop", message);
+        return Some(found.with_help(help).without_fix());
+    };
+    // The body has a block, or one statement without braces.
+    let body = run(end, view.end_of_statement(end));
+    let is_fixed = is_fixed_limit(view, counter.limit, body);
+    let becomes = [
+        Written(f"{counter.name} in "),
+        Kept(counter.first),
+        Written(counter.dots),
+        Kept(counter.limit),
+    ];
+    let found = Found::new(run(first, end), becomes, message).with_help(help);
+    Some(found.guess_if(!is_fixed || view.changes(counter.name, body)))
+}
+
+/// Whether the limit of a loop is the same in each round: the range is computed once, and the
+/// variable of a loop does not change.
+fn is_fixed_limit(view: View, limit: Run, body: Run) -> Bool {
+    limit.indexes().all(|it: Int| match view.kind(it) {
+        Ident(name) if view.is(it - 1, Dot) => is_length(name),
+        Ident(name) if view.is(it + 1, Dot) => {
+            !view.changes(name, body) && keeps_length(view, name, body)
+        },
+        Ident(name) => !view.changes(name, body),
+        // `v.len()`
+        LParen => view.is(it + 1, RParen),
+        TokenKind::Int(_) | Dot | RParen => true,
+        _ => false,
+    })
+}
+
+fn is_length(name: String) -> Bool {
+    ["len", "length", "size"].contains(name)
+}
+
+/// Whether the tokens of `body` only read the elements and the length of `name`.
+fn keeps_length(view: View, name: String, body: Run) -> Bool {
+    let uses = body.indexes().filter_vec(|it: Int| view.is_word(it, [name]));
+    uses.all(|it: Int| view.is(it + 1, LBracket)
+        || (view.is(it + 1, Dot) && view.is_word(it + 2, ["len", "length", "size", "get"])))
+}
+
+/// `for (let x of v)` of JavaScript, `for (auto x : v)` of C++, `for x of v`.
+pub(crate) fn loop_of(view: View, i: Int, _code: String) -> Option[Found] {
+    if view.is_word(i, ["of"]) && view.is(i - 2, KwFor) {
+        return Some(Found::swap(run(i, i + 1), "in", LOOP));
+    };
+    if !view.is(i, LParen) || !view.is(i - 1, KwFor) {
+        return None;
+    };
+    let close = view.closer(i)?;
+    let is_of = |it: Int| view.is_word(it, ["of"]) || view.is_one_of(it, [Colon, KwIn]);
+    let of = run(i + 2, close).indexes().find(is_of)?;
+    let name = view.word(of - 1)?;
+    // `for (x in v)` has the error `E1326`.
+    let is_only_in_parens = of == i + 2 && view.is(of, KwIn);
+    // `let`, `const`, `final String` .. before the name.
+    let is_head = |it: Int| view.has_word(it) || view.is_one_of(it, [KwLet, KwConst, KwMut]);
+    if is_only_in_parens || !run(i + 1, of - 1).indexes().all(is_head) {
+        return None;
+    };
+    let becomes = [Written(f"{name} in "), Kept(run(of + 1, close))];
+    Some(Found::new(run(i, close + 1), becomes, LOOP))
+}
+
+/// `foreach x in v`.
+pub(crate) fn foreach_loop(view: View, i: Int, _code: String) -> Option[Found] {
+    if view.is_word(i - 1, ["foreach"]) && view.has_word(i) && view.is(i + 1, KwIn) {
+        Some(Found::swap(run(i - 1, i), "for", LOOP))
+    } else {
+        None
+    }
+}
+
+/// `do { .. } while (a);`
+pub(crate) fn do_while(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is_word(i - 1, ["do"]) || !view.is(i, LBrace) {
+        return None;
+    };
+    let close = view.closer(i)?;
+    if !view.is(close + 1, KwWhile) {
+        return None;
+    };
+    let condition = run(close + 2, view.end_from(close + 2));
+    let end = if view.is(condition.end, Semi) {
+        condition.end + 1
+    } else {
+        condition.end
+    };
+    let is_open = close > i + 1 && !view.is_one_of(close - 1, [Semi, RBrace]);
+    let becomes = [
+        Written("loop "),
+        Kept(run(i, close)),
+        Written(if is_open {
+            "; if !"
+        } else {
+            " if !"
+        }),
+    ]
+        .append(view.operand(condition))
+        .push(Written(" { break; } }"));
+    let message = "AICore has no `do`: write `loop { ..; if !a { break; } }`";
+    // `continue` goes to the start of the `loop`, and does not look at the condition.
+    let has_continue = view.find(run(i, close), KwContinue).is_some();
+    Some(Found::new(run(i - 1, end), becomes, message).guess_if(has_continue))
+}

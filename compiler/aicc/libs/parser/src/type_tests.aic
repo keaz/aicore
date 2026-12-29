@@ -1,0 +1,109 @@
+/// Tests of types and patterns.
+module parser.type_tests;
+
+import parser.parser;
+import parser.patterns;
+import parser.state;
+import parser.types;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The type at the start of `source` as text, and the errors.
+fn read(source: String) -> String {
+    let mut parser = Parser::of(source, "test.aic");
+    let ty = parser.parse_type();
+    let errors = parser.diagnostics.map_vec(|it| f"{it.code} {it.message}");
+    let text = ty.map(render_type_expr).unwrap_or("nothing");
+    string.join(vec.append([text], errors), "; ")
+}
+
+#[test]
+fn test_the_text_of_a_type_is_the_source() -> () effects { panic } {
+    for source in [
+        "Vec[Map[String, Option[Int]]]",
+        "(Int, Vec[T], ())",
+        "dyn app.shapes.Shape",
+        "app.shapes.Point[_]",
+        "Fn(Int, (A, B)) -> Fn() -> () effects { io, app.db }",
+        "Fn(Int) -> (Fn() -> () effects { io })",
+        "T::Item::Next",
+    ] {
+        assert(read(source) == source);
+    };
+    assert(read("(Int)") == "Int");
+    assert(read("UInt") == "USize");
+}
+
+#[test]
+fn test_type_arguments_in_angle_brackets_are_one_error_for_each_pair() -> () effects { panic } {
+    let error = "E1323 generic arguments use square brackets: write";
+    assert(read("Vec<Int>") == f"Vec[Int]; {error} `Vec[..]`, not `Vec<..>`");
+    assert(
+        read("A<B<C<Int>>>")
+            == f"A[B[C[Int]]]; {error} `C[..]`, not `C<..>`; {error} `B[..]`, not `B<..>`; {error} `A[..]`, not `A<..>`",
+    );
+}
+
+#[test]
+fn test_a_wrong_type_has_the_error_of_its_place() -> () effects { panic } {
+    assert(read("+") == "nothing; E1026 expected type name");
+    assert(read("Vec[]") == "Vec; E1026 expected a type between '[' and ']'");
+    assert(read("Vec[Int") == "nothing; E1028 expected ']' after type arguments");
+    assert(read("(Int, Int") == "nothing; E1025 expected ')' after tuple type");
+    assert(read("Fn(Int) Int") == "nothing; E1070 expected '->' after Fn parameter list");
+    assert(read("T::Item[Int]") == "nothing; E1084 an associated type cannot have type arguments");
+    assert(
+        read("Fn() -> Int capabilities { io }") == "Fn() -> Int",
+    );
+}
+
+#[test]
+fn test_a_type_has_a_limit_for_its_levels() -> () effects { panic } {
+    let levels = |count: Int| -> String {
+        f"{string.repeat("Vec[", count)}Int{string.repeat("]", count)}"
+    };
+    assert(read(levels(255)) == levels(255));
+    let mut parser = Parser::of(levels(256), "test.aic");
+    let _ = parser.parse_type();
+    let error = parser.levels.too_deep.map(|it| it.error("test.aic"));
+    assert(error.map(|it| it.message) == Some("a type has more than 256 levels here"));
+}
+
+/// The names in the pattern at the start of `source`, and the errors.
+fn names_in(source: String) -> String {
+    let mut parser = Parser::of(source, "test.aic");
+    let pattern = parser.parse_pattern();
+    let names = match pattern {
+        Some(it) => pattern_names(it).map_vec(|it| it.name),
+        None => ["nothing"],
+    };
+    string.join(vec.append(names, parser.diagnostics.map_vec(|it| f"{it.code} {it.message}")), "; ")
+}
+
+#[test]
+fn test_a_pattern_gives_its_names_in_order() -> () effects { panic } {
+    assert(names_in("(a, Some(b), Point { c, d: whole @ (e, _), .. })") == "a; b; c; whole; e");
+    assert(names_in("Some(x) | Other(x)") == "x");
+    assert(names_in("app.shapes.Shape::Dot | LIMIT..=9 | -3..4 | 'a'..='z' | \"x\"") == "");
+}
+
+#[test]
+fn test_a_wrong_pattern_has_the_error_of_its_place() -> () effects { panic } {
+    assert(names_in("+") == "nothing; E1048 expected match pattern");
+    assert(names_in("(a, b") == "nothing; E1046 expected ')' after tuple pattern");
+    assert(names_in("Point { 1 }") == "nothing; E1049 expected struct pattern field");
+    assert(names_in("1..=") == "E1310 invalid range pattern: `..=` needs an upper bound");
+    assert(
+        names_in("1.5..2")
+            == "nothing; E1310 range pattern bounds must be integer or char literals, or constants",
+    );
+}
+
+#[test]
+fn test_a_name_that_a_pattern_binds_twice_is_found() -> () effects { panic } {
+    let mut parser = Parser::of("(a, (b, a, b))", "test.aic");
+    let names = parser.parse_pattern().map(pattern_names).unwrap_or([]);
+    assert(first_repeated_name(names).map(|it| it.span.start) == Some(8));
+    assert(first_repeated_name(names.slice(0, 2)).is_none());
+}

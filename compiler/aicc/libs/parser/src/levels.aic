@@ -1,0 +1,96 @@
+/// The limit for the depth of a program.
+///
+/// The parser and all that comes after it call themselves for each level of the tree of a
+/// program. So the depth of the tree says how much stack they need, and a tree without a limit
+/// would end the compiler. Its thread has a stack for `MOST_LEVELS`.
+module parser.levels;
+
+import diagnostics.diagnostics;
+import source.span;
+import std.option;
+
+/// The most levels that a program can have. Brackets, blocks, types, patterns and operators in
+/// others are one level each, and so is each part of a chain such as `a + b + c` or
+/// `x.a().b()`, because the tree has the start of the chain at its deepest place.
+const MOST_LEVELS: Int = 2000;
+
+/// The most levels of blocks. Each has its own names, so blocks in others need more memory than
+/// other levels. The blocks of an `else if` chain are not in each other.
+const MOST_BLOCK_LEVELS: Int = 500;
+
+/// The most levels of loops. With two rounds each, a program with more would never end, and
+/// what a round of the innermost loop reads can go through each of them.
+const MOST_LOOP_LEVELS: Int = 64;
+
+/// The most levels that a type can have. The checker compares the text of types, and reads it
+/// again for each part.
+const MOST_TYPE_LEVELS: Int = 256;
+
+/// The levels around the token that the parser reads, and the ones that it has read.
+pub(crate) struct Levels {
+    /// How many levels are around the current token.
+    pub(crate) open: Int,
+    /// How many of them are types.
+    pub(crate) open_types: Int,
+    /// How many blocks are around the current token.
+    pub(crate) open_blocks: Int,
+    /// How many of them are the body of a loop.
+    pub(crate) open_loops: Int,
+    /// The levels of the deepest part that is finished at the current level.
+    pub(crate) height: Int,
+    /// Set when the program has too many levels. The parser stops then.
+    pub(crate) too_deep: Option[TooDeep],
+}
+
+impl Levels {
+    pub(crate) fn none() -> Levels {
+        Levels {
+            open: 0,
+            open_types: 0,
+            open_blocks: 0,
+            open_loops: 0,
+            height: 0,
+            too_deep: None,
+        }
+    }
+}
+
+/// What has too many levels.
+pub(crate) enum Deep {
+    Code,
+    Blocks,
+    Loops,
+    Type,
+}
+
+/// The place where a program gets too deep.
+pub(crate) struct TooDeep {
+    pub(crate) at: Span,
+    pub(crate) what: Deep,
+    /// The number of diagnostics before it.
+    pub(crate) diagnostics: Int,
+}
+
+impl TooDeep {
+    pub(crate) fn error(self: TooDeep, file: String) -> Diagnostic {
+        let (message, help) = match self.what {
+            Code => (
+                f"the code has more than {MOST_LEVELS} levels here",
+                "each bracket, block or operator inside another is a level, and so is each part of a chain such as `a + b + c`: put a part of the code into a `let` or into a function of its own",
+            ),
+            Blocks => (
+                f"more than {MOST_BLOCK_LEVELS} blocks are open here, each inside the one before",
+                "put a part of the code into a function of its own",
+            ),
+            Loops => (
+                f"more than {MOST_LOOP_LEVELS} loops are open here, each inside the one before",
+                "put the inner loops into a function of their own",
+            ),
+            Type => (
+                f"a type has more than {MOST_TYPE_LEVELS} levels here",
+                "a `struct` has a name of its own, whatever is in it: use one for a part of the type",
+            ),
+        };
+        Diagnostic::error("E1381", message, file, self.at).with_help(help)
+    }
+}

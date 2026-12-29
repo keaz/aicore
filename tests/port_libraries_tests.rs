@@ -462,12 +462,13 @@ fn aicc_has_a_version_and_refuses_each_other_command() {
     let version = format!("aicc {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(run(&["--version"]), (Some(0), version, String::new()));
     let refused = "error[E5200]: `aicc` does not have this command\n      \
-                   help: it has only `tokens` and `--version` until the commands of `aic` are ported to it\n";
+                   help: it has only `tokens`, `syntax` and `--version` until the commands of `aic` are ported to it\n";
     for arguments in [
         &[][..],
         &["check", "main.aic"],
         &["--version", "--json"],
         &["tokens", "a", "b"],
+        &["syntax", "a", "b"],
     ] {
         assert_eq!(
             run(arguments),

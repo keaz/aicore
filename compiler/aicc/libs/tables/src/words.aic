@@ -1,5 +1,5 @@
 // `make port-tables` writes this file from a table of the Rust compiler. Do not edit.
-module tables.attribute_words;
+module tables.words;
 
 import std.vec;
 
@@ -38,5 +38,22 @@ pub fn panic_kinds() -> Vec[String] {
         "requires",
         "ensures",
         "invariant",
+    ]
+}
+
+/// The effects of the language.
+pub fn known_effects() -> Vec[String] {
+    [
+        "io",
+        "fs",
+        "net",
+        "time",
+        "rand",
+        "env",
+        "proc",
+        "concurrency",
+        "panic",
+        "diverge",
+        "change",
     ]
 }

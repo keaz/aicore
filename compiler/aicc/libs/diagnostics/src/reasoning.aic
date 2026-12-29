@@ -1,0 +1,109 @@
+/// What an agent can conclude from a diagnostic, and what it can do next.
+module diagnostics.reasoning;
+
+import std.option;
+import std.string;
+import std.vec;
+
+const REASONING_VERSION: String = "1.0";
+
+/// What the compiler knows about the cause of an error.
+#[derive(Eq)]
+pub struct DiagnosticReasoning {
+    pub schema_version: String,
+    pub strategy: String,
+    pub summary: String,
+    pub confidence: Int,
+    pub evidence: Vec[String],
+    pub hypotheses: Vec[DiagnosticHypothesis],
+    pub next_actions: Vec[String],
+    pub spec_refs: Vec[String],
+}
+
+#[derive(Eq)]
+pub struct DiagnosticHypothesis {
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub confidence: Int,
+}
+
+/// The reasoning for a diagnostic with this help, and with fixes that write these texts.
+///
+/// The parser is the only part of the compiler that is here with an error that has a reasoning. The
+/// other codes come with the parts that report them.
+pub(crate) fn reasoning_of(
+    code: String,
+    message: String,
+    help: Vec[String],
+    replacements: Vec[Option[String]],
+) -> Option[DiagnosticReasoning] {
+    match code {
+        "E1033" => Some(missing_semicolon(message, help, replacements)),
+        _ => None,
+    }
+}
+
+fn missing_semicolon(
+    message: String,
+    help: Vec[String],
+    replacements: Vec[Option[String]],
+) -> DiagnosticReasoning {
+    let mut evidence = base_evidence(message, help, replacements.len()).push(
+        "E1033 is emitted when the parser recovers from a missing `;` after a let binding.",
+    );
+    if replacements.contains(Some(";")) {
+        evidence = evidence.push(
+            "The compiler produced a safe fix that inserts a semicolon at the binding tail.",
+        );
+    };
+    let mut actions = [
+        "Apply the suggested semicolon fix.",
+        "Re-run `aic check --json` after the syntax repair to discard recovery noise.",
+    ];
+    actions = vec.append(actions, help);
+    // What the catalog of the errors says about this code.
+    actions = vec.append(
+        actions,
+        [
+            "Change the wrong example into the right one: insert `;`.",
+            "Run `aic diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic.",
+            "Re-run `aic check` to confirm the code is gone.",
+        ],
+    );
+    DiagnosticReasoning {
+        schema_version: REASONING_VERSION,
+        strategy: "parser-missing-semicolon",
+        summary: "Parser recovery indicates that a `let` binding was not terminated with `;`.",
+        confidence: 98,
+        evidence: evidence,
+        hypotheses: [
+            DiagnosticHypothesis {
+                kind: "missing-terminator",
+                title: "Semicolon omitted after the binding expression",
+                detail: "The parser advanced past the let-binding expression and could not find the required statement terminator.",
+                confidence: 98,
+            },
+            DiagnosticHypothesis {
+                kind: "cascade-recovery",
+                title: "Later parser errors may be secondary recovery noise",
+                detail: "After the missing `;`, later parse spans can shift until the parser resynchronizes.",
+                confidence: 63,
+            },
+        ],
+        next_actions: actions,
+        spec_refs: ["docs/errors/catalog.md", "docs/reference/syntax.md"],
+    }
+}
+
+/// What the diagnostic itself says.
+fn base_evidence(message: String, help: Vec[String], fixes: Int) -> Vec[String] {
+    let mut evidence = [f"Compiler message: {message}"];
+    if !help.is_empty() {
+        evidence = evidence.push(f"Compiler help: {string.join(help, \" | \")}");
+    };
+    if fixes > 0 {
+        evidence = evidence.push(f"Machine-applicable fixes attached: {fixes}");
+    };
+    evidence
+}

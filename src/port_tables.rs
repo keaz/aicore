@@ -13,6 +13,7 @@ use crate::core_traits::CoreTrait;
 use crate::cost::contracts::CONTRACTS;
 use crate::diagnostic_catalog::catalog_row;
 use crate::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
+use crate::effects::KNOWN_EFFECTS;
 use crate::lexer::KEYWORDS;
 use crate::panic_setting;
 use crate::std_names::{constructor_of, words_for_modules, TYPES};
@@ -41,6 +42,7 @@ pub fn tables() -> anyhow::Result<Value> {
         "core_traits": CoreTrait::ALL.map(CoreTrait::name),
         "promises": CONTRACTS.iter().map(|it| it.attribute).collect::<Vec<_>>(),
         "panic_kinds": panic_setting::kinds().collect::<Vec<_>>(),
+        "known_effects": KNOWN_EFFECTS,
     }))
 }
 

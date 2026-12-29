@@ -1,0 +1,71 @@
+/// Closures.
+module parser.closures;
+
+import ast.build;
+import ast.nodes;
+import lexer.tokens;
+import parser.effect_clauses;
+import parser.generics;
+import parser.state;
+import source.span;
+import std.option;
+import std.vec;
+
+impl Parser {
+    /// `|x, y: Int| -> Int { .. }`. Without `-> T` the body is a block or an expression, and the
+    /// checker finds the type of the result.
+    pub(crate) fn parse_closure_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        let mut params = [];
+        if !self.takes(OrOr) {
+            self.expect(Pipe, "E1071", "expected '|' to start closure expression")?;
+            params = self.parse_closure_params()?;
+            self.expect(Pipe, "E1073", "expected '|' to end closure parameters")?;
+        };
+        let mut ret_type = None;
+        let body = if self.takes(Arrow) {
+            ret_type = Some(self.parse_return_type()?);
+            self.refuse_clause_of_closure()?;
+            if !self.at(LBrace) {
+                let place = self.current_span();
+                self.error(
+                    "E1074",
+                    "a closure with a return type needs a block body: `|x| -> T { .. }`",
+                    place,
+                );
+                return None;
+            };
+            self.parse_block()?
+        } else if self.at(LBrace) {
+            self.parse_block()?
+        } else {
+            let value = self.parse_nested_expr()?;
+            block_of([], Some(value), value.span)
+        };
+        let kind = ExprKind::Closure {params: params, ret_type: ret_type, body: body};
+        Some(Expr {kind: kind, span: Span::new(start, body.span.end)})
+    }
+
+    fn parse_closure_params(&mut self) -> Option[Vec[ClosureParam]] {
+        let mut params: Vec[ClosureParam] = [];
+        while !self.at(Pipe) {
+            let (name, span) = self.expect_ident("E1072", "expected closure parameter name")?;
+            let is_repeated = params.any(|it| it.name == name);
+            self.refuse_repeated_name(is_repeated, "parameter", name, span);
+            let mut ty = None;
+            let mut end = span.end;
+            if self.takes(Colon) {
+                let written = self.parse_type()?;
+                end = written.span.end;
+                ty = Some(written);
+            };
+            params = params.push(
+                ClosureParam {name: name, ty: ty, span: Span::new(span.start, end)},
+            );
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        Some(params)
+    }
+}

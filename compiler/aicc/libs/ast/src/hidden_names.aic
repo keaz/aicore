@@ -27,7 +27,7 @@ pub fn decode_internal_const(name: String) -> Option[String] {
     without_prefix(name, CONST_PREFIX)
 }
 
-fn without_prefix(name: String, prefix: String) -> Option[String] {
+pub fn without_prefix(name: String, prefix: String) -> Option[String] {
     if string.starts_with(name, prefix) {
         Some(string.substring(name, string.char_count(prefix), string.char_count(name)))
     } else {
@@ -94,12 +94,22 @@ const LET_ELSE_BINDING: String = "_$let_else";
 /// Starts the name of the value with all bindings of such a `let`.
 const LET_ELSE_TMP_PREFIX: String = "_$let_else_value_";
 
+/// Starts the name of the value of `let (a, b) = e;`.
+const TUPLE_LET_TMP_PREFIX: String = "__tuple_let_";
+
+/// Starts the name of the value of `let P { x, y } = e;`. The number and `__P` follow, so the type
+/// checker can compare the type.
+const STRUCT_LET_TMP_PREFIX: String = "__struct_let_";
+
 /// The name in the matched value `{ let _$let_whole: T = e; _$let_whole }` of a `let P: T = e;`
 /// that is a `match`.
 const LET_WHOLE_BINDING: String = "_$let_whole";
 
 /// `old(e)` in an `ensures` clause is `{ let _$old_12 = e; _$old_12 }`.
 const OLD_VALUE_PREFIX: String = "_$old_";
+
+/// Starts the name of the value of `decreases` of a loop or a function.
+const MEASURE_PREFIX: String = "_$decreases_";
 
 /// `*b` is the field access `b.*`.
 const DEREF_FIELD: String = "*";

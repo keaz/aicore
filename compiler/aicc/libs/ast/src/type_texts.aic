@@ -1,0 +1,59 @@
+/// Types as a program writes them.
+module ast.type_texts;
+
+import ast.hidden_names;
+import ast.nodes;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The name of the type `T::Item` in the tree is `::Item`, and its argument is `T`.
+const ASSOCIATED_TYPE_PREFIX: String = "::";
+
+/// The owner and the name of the associated type `T::Item`.
+pub struct AssociatedItem {
+    pub owner: TypeExpr,
+    pub name: String,
+}
+
+pub fn associated_type(ty: TypeExpr) -> Option[AssociatedItem] {
+    match ty.kind {
+        Named { name, args } => {
+            let owner = args.first()?;
+            let item = without_prefix(name, ASSOCIATED_TYPE_PREFIX)?;
+            Some(AssociatedItem {owner: owner, name: item})
+        },
+        _ => None,
+    }
+}
+
+/// `Fn(A, B) -> R effects { io }` for the type arguments of a function type. `text` gives the
+/// types in it.
+pub fn function_type_text(args: Vec[TypeExpr], text: Fn(TypeExpr) -> String) -> String {
+    let Some(last) = args.last() else {
+        return "Fn";
+    };
+    let params = string.join(args.pop().map_vec(text), ", ");
+    match last.kind {
+        WithEffects { result, effect_names } => {
+            let names = string.join(effect_names.map_vec(|it| it.name), ", ");
+            f"Fn({params}) -> {return_type_text(*result, text)} effects {{ {names} }}"
+        },
+        _ => f"Fn({params}) -> {return_type_text(last, text)}",
+    }
+}
+
+/// A type after the `->` of a function. A clause after it belongs to that function, so a
+/// function type with a clause of its own needs parentheses.
+pub fn return_type_text(ty: TypeExpr, text: Fn(TypeExpr) -> String) -> String {
+    let is_function = match ty.kind {
+        Named { name, .. } => name == "Fn",
+        _ => false,
+    };
+    let shown = text(ty);
+    if is_function && shown.ends_with("}") {
+        f"({shown})"
+    } else {
+        shown
+    }
+}

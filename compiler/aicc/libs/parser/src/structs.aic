@@ -1,0 +1,404 @@
+/// Structs, enums, and the types that `newtype` and `type` declare.
+module parser.structs;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.attribute_rules;
+import parser.attributes;
+import parser.effect_clauses;
+import parser.expressions;
+import parser.generics;
+import parser.state;
+import parser.types;
+import source.span;
+import std.option;
+import std.vec;
+
+/// The parts of a struct that are read before its fields.
+struct StructHead {
+    start: Int,
+    name: String,
+    attrs: Vec[Attribute],
+    visibility: Visibility,
+    generics: Vec[GenericParam],
+}
+
+fn struct_def(
+    head: StructHead,
+    shape: StructShape,
+    fields: Vec[Field],
+    invariant_expr: Option[Expr],
+    end: Int,
+) -> StructDef {
+    StructDef {
+        name: head.name,
+        shape: shape,
+        visibility: head.visibility,
+        attrs: head.attrs,
+        generics: head.generics,
+        fields: fields,
+        invariant_expr: invariant_expr,
+        span: Span::new(head.start, end),
+    }
+}
+
+impl Parser {
+    pub(crate) fn parse_struct(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[StructDef] {
+        let start = self.current_span().start;
+        self.bump(); // struct
+        let (name, _) = self.expect_ident("E1010", "expected struct name")?;
+        let generics = self.parse_generics();
+        let mut head = StructHead {
+            start: start,
+            name: name,
+            attrs: attrs,
+            visibility: visibility,
+            generics: generics,
+        };
+        // `struct S(Int, Bool);`, where the `where` clause is after the fields.
+        if self.at(LParen) {
+            return self.parse_tuple_or_unit_struct(head);
+        };
+        head.generics = self.parse_where_clause(generics);
+        // `struct S;`
+        if self.at(Semi) {
+            return self.parse_tuple_or_unit_struct(head);
+        };
+        self.expect(LBrace, "E1011", "expected '{', '(' or ';' after struct name")?;
+        let mut fields = [];
+        while !self.at(RBrace) {
+            let field_start = self.current_span().start;
+            let field_attrs = self.parse_attributes();
+            self.validate_attributes(field_attrs, AttributeTarget::Field);
+            let field_visibility = self.parse_visibility_modifier();
+            let (field_name, _) = self.expect_ident("E1012", "expected field name")?;
+            self.expect(Colon, "E1013", "expected ':' after field name")?;
+            let ty = self.parse_type()?;
+            let mut end = ty.span.end;
+            let mut default_value = None;
+            if self.takes(TokenKind::Eq) {
+                let value = self.parse_expr()?;
+                end = value.span.end;
+                default_value = Some(value);
+            };
+            fields = fields.push(
+                Field {
+                    name: field_name,
+                    visibility: field_visibility,
+                    attrs: field_attrs,
+                    ty: ty,
+                    default_value: default_value,
+                    span: Span::new(field_start, end),
+                },
+            );
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RBrace, "E1014", "expected '}' after struct fields")?;
+        self.check_written_names(fields);
+        let mut condition = None;
+        if self.takes(KwInvariant) {
+            condition = Some(self.parse_expr_in(Invariant)?);
+        };
+        Some(struct_def(head, StructShape::Named, fields, condition, close.end))
+    }
+
+    /// `struct S;`, or `struct S(T, U);` with the fields `0` and `1`, after the type parameters.
+    fn parse_tuple_or_unit_struct(&mut self, given: StructHead) -> Option[StructDef] {
+        let mut head = given;
+        let mut fields = [];
+        let mut shape = StructShape::Unit;
+        if self.takes(LParen) {
+            shape = StructShape::Tuple;
+            fields = self.parse_fields_without_names()?;
+        };
+        head.generics = self.parse_where_clause(head.generics);
+        let mut condition = None;
+        if self.takes(KwInvariant) {
+            condition = Some(self.parse_expr()?);
+        };
+        let semi = self.expect(Semi, "E1014", "expected ';' after a tuple or unit struct")?;
+        Some(struct_def(head, shape, fields, condition, semi.end))
+    }
+
+    fn parse_fields_without_names(&mut self) -> Option[Vec[Field]] {
+        let mut fields: Vec[Field] = [];
+        while !self.at(RParen) {
+            let start = self.current_span().start;
+            let attrs = self.parse_attributes();
+            self.validate_attributes(attrs, FieldWithoutName);
+            let visibility = self.parse_tuple_field_visibility();
+            let ty = self.parse_type()?;
+            let mut field = field_of(f"{fields.len()}", visibility, ty, start);
+            field.attrs = attrs;
+            fields = fields.push(field);
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RParen, "E1014", "expected ')' after tuple struct fields")?;
+        if fields.is_empty() {
+            let help = "write `struct S;` for a struct without fields";
+            self.refuse("E1011", "a tuple struct needs at least one field", help, close);
+        };
+        Some(fields)
+    }
+
+    /// Parses the visibility of a field without a name. `pub (` starts `pub(crate)` or a type in
+    /// parentheses, as in `pub (Int, Int)`.
+    fn parse_tuple_field_visibility(&mut self) -> Visibility {
+        if self.at(KwPub) && self.has_type_in_parentheses_after_pub() {
+            self.bump();
+            return Visibility::Public;
+        };
+        self.parse_visibility_modifier()
+    }
+
+    /// Whether the `(` after `pub` opens the type of the field. It does not in `pub(crate) T`, and
+    /// not in `pub(crat) T`, where the type comes after the `)`.
+    fn has_type_in_parentheses_after_pub(&self) -> Bool {
+        if self.kind_after(1) != LParen || self.kind_after(2) == KwCrate {
+            return false;
+        };
+        // A restriction has words in the parentheses, and no list or brackets.
+        let mut after = 2;
+        while self.kind_after(after) != RParen {
+            match self.kind_after(after) {
+                Comma | LParen | LBracket | Semi | Eof => {
+                    return true;
+                },
+                _ => {
+                    after += 1;
+                },
+            }
+        };
+        let type_follows = match self.kind_after(after + 1) {
+            TokenKind::Ident(_) | LParen | KwDyn | Underscore => true,
+            _ => false,
+        };
+        after == 2 || !type_follows
+    }
+
+    pub(crate) fn parse_enum(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[EnumDef] {
+        let start = self.current_span().start;
+        self.bump(); // enum
+        let (name, _) = self.expect_ident("E1015", "expected enum name")?;
+        let declared = self.parse_generics();
+        let generics = self.parse_where_clause(declared);
+        self.expect(LBrace, "E1016", "expected '{' after enum name")?;
+        let mut variants = [];
+        while !self.at(RBrace) {
+            let variant_start = self.current_span().start;
+            let variant_attrs = self.parse_attributes();
+            self.validate_attributes(variant_attrs, AttributeTarget::Variant);
+            let (variant, _) = self.expect_ident("E1017", "expected enum variant name")?;
+            let mut payload: Option[TypeExpr] = None;
+            if self.at(LParen) {
+                payload = Some(self.parse_payload()?);
+            } else if self.at(LBrace) {
+                let struct_name = struct_variant_payload_name(name, variant);
+                payload = Some(self.parse_payload_with_names(struct_name, generics, visibility)?);
+            };
+            let end = match payload {
+                Some(ty) => ty.span.end,
+                None => self.previous_span().end,
+            };
+            variants = variants.push(
+                VariantDef {
+                    name: variant,
+                    attrs: variant_attrs,
+                    payload: payload,
+                    span: Span::new(variant_start, end),
+                },
+            );
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RBrace, "E1019", "expected '}' after enum variants")?;
+        Some(
+            EnumDef {
+                name: name,
+                visibility: visibility,
+                attrs: attrs,
+                generics: generics,
+                variants: variants,
+                span: Span::new(start, close.end),
+            },
+        )
+    }
+
+    /// `V(A)` has one value, and `V(A, B)` the tuple `(A, B)`.
+    fn parse_payload(&mut self) -> Option[TypeExpr] {
+        let open = self.current_span();
+        self.bump(); // (
+        let mut items = [self.parse_type()?];
+        while self.takes(Comma) && !self.at(RParen) {
+            items = items.push(self.parse_type()?);
+        };
+        let close = self.expect(RParen, "E1018", "expected ')' after variant payload types")?;
+        if items.len() == 1 {
+            return Some(items[0]);
+        };
+        let kind = TypeKind::Named {name: TUPLE_INTERNAL_NAME, args: items};
+        Some(TypeExpr {kind: kind, span: Span::new(open.start, close.end)})
+    }
+
+    /// `Variant { a: A, b: B }`: the fields become a hidden struct with the type parameters of the
+    /// enum. It follows the enum, and the variant has one value of it.
+    fn parse_payload_with_names(
+        &mut self,
+        struct_name: String,
+        generics: Vec[GenericParam],
+        visibility: Visibility,
+    ) -> Option[TypeExpr] {
+        let open = self.current_span();
+        self.bump(); // {
+        let mut fields = [];
+        while !self.at(RBrace) {
+            let start = self.current_span().start;
+            let attrs = self.parse_attributes();
+            self.validate_attributes(attrs, AttributeTarget::Field);
+            let message = "expected field name in struct-like variant";
+            let (field_name, _) = self.expect_ident("E1012", message)?;
+            self.expect(Colon, "E1013", "expected ':' after variant field name")?;
+            let ty = self.parse_type()?;
+            let mut field = field_of(field_name, Visibility::Public, ty, start);
+            field.attrs = attrs;
+            fields = fields.push(field);
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RBrace, "E1019", "expected '}' after variant fields")?;
+        self.check_written_names(fields);
+        let span = Span::new(open.start, close.end);
+        let head = StructHead {
+            start: open.start,
+            name: struct_name,
+            attrs: [],
+            visibility: visibility,
+            generics: generics,
+        };
+        let payload = struct_def(head, StructShape::Named, fields, None, close.end);
+        self.pending_items = self.pending_items.push(Item::Struct(payload));
+        let args = generics.map_vec(|it: GenericParam| -> TypeExpr {
+            named_type(it.name, span)
+        });
+        Some(TypeExpr {kind: TypeKind::Named {name: struct_name, args: args}, span: span})
+    }
+
+    /// `newtype` is a word of the language only before the name of a type where an item starts, so
+    /// it stays usable as a name.
+    pub(crate) fn at_newtype_declaration(&mut self) -> Bool {
+        self.at_word("newtype") && is_name(self.kind_after(1))
+    }
+
+    /// Parses `newtype Id[T] = pub Int;`. The value in it is the field `0`.
+    pub(crate) fn parse_newtype(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[StructDef] {
+        let start = self.current_span().start;
+        self.bump(); // newtype
+        let (name, _) = self.expect_ident("E1010", "expected a name after `newtype`")?;
+        let generics = self.parse_generics();
+        if !self.takes(TokenKind::Eq) {
+            let place = self.current_span();
+            self.refuse(
+                "E1076",
+                f"expected '=' after `newtype {name}`",
+                f"write `newtype {name} = Int;` with the type of the value",
+                place,
+            );
+            return None;
+        };
+        let field_start = self.current_span().start;
+        let field_visibility = self.parse_tuple_field_visibility();
+        let ty = self.parse_type()?;
+        let condition = self.parse_condition()?;
+        let field = field_of("0", field_visibility, ty, field_start);
+        let message = "expected ';' after the declaration of a `newtype`";
+        let semi = self.expect(Semi, "E1077", message)?;
+        let head = StructHead {
+            start: start,
+            name: name,
+            attrs: attrs,
+            visibility: visibility,
+            generics: generics,
+        };
+        Some(struct_def(head, StructShape::Newtype, [field], condition, semi.end))
+    }
+
+    /// `where 1 <= self`, when there is one.
+    fn parse_condition(&mut self) -> Option[Option[Expr]] {
+        if self.takes(KwWhere) {
+            Some(Some(self.parse_expr()?))
+        } else {
+            Some(None)
+        }
+    }
+
+    /// Parses `type Bytes = Vec[UInt8];`, which is another name for the type, or
+    /// `type Port = Int where 1 <= self;`, which is a type of its own. Like another name, it has no
+    /// visibility: each module that sees this one can name it.
+    pub(crate) fn parse_type_item(&mut self, attrs: Vec[Attribute]) -> Option[Item] {
+        let start = self.current_span().start;
+        self.bump(); // type
+        let (name, _) = self.expect_ident("E1075", "expected alias name after `type`")?;
+        let generics = self.parse_generics();
+        self.expect(TokenKind::Eq, "E1076", "expected '=' in type alias declaration")?;
+        let ty = self.parse_type()?;
+        let condition = self.parse_condition()?;
+        let is_refined = condition.is_some();
+        self.validate_attributes(attrs, if is_refined {
+            RefinementType
+        } else {
+            TypeAlias
+        });
+        if !is_refined {
+            let semi = self.expect(Semi, "E1077", "expected ';' after type alias declaration")?;
+            let alias = encode_internal_type_alias(name);
+            let body = block_of([], None, semi);
+            let mut func = plain_function(alias, ty, body, Span::new(start, semi.end));
+            func.attrs = attrs;
+            func.generics = generics;
+            return Some(Item::Function(func));
+        };
+        let semi = self.expect(Semi, "E1077", "expected ';' after the condition of a type")?;
+        let head = StructHead {
+            start: start,
+            name: name,
+            attrs: attrs,
+            visibility: Visibility::Public,
+            generics: generics,
+        };
+        let field = field_of("0", Visibility::Public, ty, ty.span.start);
+        Some(Item::Struct(struct_def(head, StructShape::Refined, [field], condition, semi.end)))
+    }
+}
+
+/// A field that starts at `start` and ends with its type.
+fn field_of(name: String, visibility: Visibility, ty: TypeExpr, start: Int) -> Field {
+    Field {
+        name: name,
+        visibility: visibility,
+        attrs: [],
+        ty: ty,
+        default_value: None,
+        span: Span::new(start, ty.span.end),
+    }
+}

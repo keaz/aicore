@@ -1,0 +1,285 @@
+/// Types and parameters of other languages.
+module parser.foreign_types;
+
+import lexer.tokens;
+import parser.foreign_view;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The forms, each with its name and the function that looks for it at the place of an error with
+/// a code. The first one that fits counts.
+pub(crate) fn type_forms() -> Vec[(String, Fn(View, Int, String) -> Option[Found])] {
+    [
+        ("<'a>", lifetime),
+        ("x: &mut T", reference),
+        ("x: [T]", list),
+        ("x: T[]", list_after_type),
+        ("x: T?", optional),
+        ("x: A | B", union),
+        ("x: fn(A) -> B", function),
+        ("x: (A) => B", arrow_function),
+        ("x: T = 1", default_parameter),
+    ]
+}
+
+const VEC_TYPE: String = "the type of a list is `Vec[T]`";
+
+const OPTION_TYPE: String = "the type of a value that can be missing is `Option[T]`";
+
+const FN_TYPE: String = "the type of a function is `Fn(A) -> B`";
+
+/// The first token after the type at `i`.
+fn end_of_type(view: View, i: Int) -> Option[Int] {
+    let mut at = if view.is(i, LParen) || view.is(i, LBracket) {
+        view.closer(i)? + 1
+    } else if view.has_word(i) {
+        i + 1
+    } else {
+        return None;
+    };
+    loop {
+        if (view.is(at, Dot) || view.is(at, ColonColon)) && view.has_word(at + 1) {
+            at += 2;
+        } else if view.is(at, LBracket) {
+            at = view.closer(at)? + 1;
+        } else {
+            return Some(at);
+        };
+    }
+}
+
+/// The start of the type that ends with the token `last`.
+fn start_of_type(view: View, last: Int) -> Option[Int] {
+    let mut at = last;
+    if view.is(at, RBracket) {
+        at = view.opener(at)?;
+        if view.has_word(at - 1) {
+            at -= 1;
+        };
+    } else if view.is(at, RParen) {
+        return view.opener(at);
+    };
+    while view.is(at - 1, Dot) && view.has_word(at - 2) {
+        at -= 2;
+    };
+    if view.has_word(at) || opens(view.kind(at)) {
+        Some(at)
+    } else {
+        None
+    }
+}
+
+/// Whether a type can start at `start`.
+fn is_type_place(view: View, start: Int) -> Bool {
+    view.is_one_of(start - 1, [Colon, Arrow, LBracket, Comma])
+}
+
+/// `fn f<'a, T>(..)`, `User<'a>` of Rust, also after the brackets were changed to `[`.
+fn lifetime(view: View, i: Int, _code: String) -> Option[Found] {
+    let is_open = |at: Int| view.is(at, Lt) || view.is(at, LBracket);
+    let open = if is_open(i) {
+        i
+    } else {
+        i - 1
+    };
+    if !is_open(open) || !view.is_label(open + 1) {
+        return None;
+    };
+    let at = view.end_of_lifetimes(open + 1);
+    let is_all = view.is(at, Gt) || view.is(at, RBracket);
+    let place = if is_all {
+        run(open, at + 1)
+    } else {
+        run(open + 1, at)
+    };
+    let end = if is_all {
+        view.span(at).end
+    } else {
+        view.span(at).start
+    };
+    let found = Found::new(place, [], "a type has no lifetime: leave it out").with_help(
+        "a value stays as long as something uses it, so there is nothing to write",
+    );
+    Some(found.with_place(view.span(place.start).start, end))
+}
+
+/// `x: &T`, `x: &mut T`, `x: &'a T` of Rust.
+fn reference(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1026" || !view.is(i, Ampersand) {
+        return None;
+    };
+    let mut start = i + 1;
+    if view.is_label(start) {
+        start += 1;
+    };
+    let is_mutable = view.is(start, KwMut);
+    if is_mutable {
+        start += 1;
+    };
+    let end = end_of_type(view, start)?;
+    let name = if is_mutable {
+        "RefMut"
+    } else {
+        "Ref"
+    };
+    let becomes = [Written(f"{name}["), Kept(run(start, end)), Written("]")];
+    let found = Found::new(run(i, end), becomes, f"the type of a reference is `{name}[T]`");
+    Some(
+        found.with_help(
+            "a function that only reads its parameter needs no reference: `x: T` lends the value too",
+        ),
+    )
+}
+
+/// `x: [T]`, `x: [T; 3]`, `x: []T`.
+fn list(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1026" || !view.is(i, LBracket) {
+        return None;
+    };
+    let close = view.closer(i)?;
+    let mut value = run(close + 1, close + 1);
+    let mut end = close + 1;
+    if close == i + 1 {
+        end = end_of_type(view, close + 1)?;
+        value = run(close + 1, end);
+    } else {
+        let last = end_of_type(view, i + 1)?;
+        if last != close && !view.is(last, Semi) {
+            return None;
+        };
+        value = run(i + 1, last);
+    };
+    Some(Found::new(run(i, end), [Written("Vec["), Kept(value), Written("]")], VEC_TYPE))
+}
+
+/// `x: T[]` of TypeScript, Java and C#.
+fn list_after_type(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1026" || !view.is(i, RBracket) || !view.is(i - 1, LBracket) || i < 2 {
+        return None;
+    };
+    let start = start_of_type(view, i - 2)?;
+    let mut end = i + 1;
+    let mut depth = 1;
+    while view.is(end, LBracket) && view.is(end + 1, RBracket) {
+        end += 2;
+        depth += 1;
+    };
+    // `Vec[]` only misses its type.
+    let of_std = ["Vec", "Option", "Result", "Map", "Set", "Deque", "Box"];
+    if view.is_word(start, of_std) && start + 2 == i {
+        return None;
+    };
+    let becomes = [
+        Written(string.repeat("Vec[", depth)),
+        Kept(run(start, i - 1)),
+        Written(string.repeat("]", depth)),
+    ];
+    Some(Found::new(run(start, end), becomes, VEC_TYPE))
+}
+
+/// The start of the type before the token `i`, at the place of a type.
+fn type_before(view: View, i: Int) -> Option[Int] {
+    if i == 0 {
+        return None;
+    };
+    let start = start_of_type(view, i - 1)?;
+    if is_type_place(view, start) {
+        Some(start)
+    } else {
+        None
+    }
+}
+
+/// `x: T?` of Kotlin, Swift and TypeScript.
+fn optional(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is(i, Question) {
+        return None;
+    };
+    let start = type_before(view, i)?;
+    let becomes = [Written("Option["), Kept(run(start, i)), Written("]")];
+    let found = Found::new(run(start, i + 1), becomes, OPTION_TYPE);
+    Some(found.with_help("its values are `Some(value)` and `None`"))
+}
+
+/// `x: A | B` of TypeScript and Python.
+fn union(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is(i, Pipe) {
+        return None;
+    };
+    let start = type_before(view, i)?;
+    let mut parts = [run(start, i)];
+    let mut end = i;
+    while view.is(end, Pipe) {
+        let next = if view.is(end + 1, KwNull) {
+            end + 2
+        } else {
+            end_of_type(view, end + 1)?
+        };
+        parts = parts.push(run(end + 1, next));
+        end = next;
+    };
+    let is_no_value = |part: Run| part.len() == 1 && view.is_nothing(part.start);
+    let types = parts.filter_vec(|part: Run| !is_no_value(part));
+    if types.len() == 1 && parts.len() == 2 {
+        let becomes = [Written("Option["), Kept(types[0]), Written("]")];
+        return Some(Found::new(run(start, end), becomes, OPTION_TYPE));
+    };
+    let message = "a value of one of several types is an `enum`";
+    let found = Found::new(run(start, end), [Kept(run(start, i))], message).with_help(
+        "`enum Value { Number(Int), Text(String) }`, and `Value::Number(5)` for a value",
+    );
+    Some(found.without_fix())
+}
+
+/// `x: fn(A) -> B` of Rust, `x: func(A) B` of Go.
+fn function(view: View, i: Int, code: String) -> Option[Found] {
+    if code == "E1026" && view.is(i, KwFn) {
+        Some(Found::swap(run(i, i + 1), "Fn", FN_TYPE))
+    } else {
+        None
+    }
+}
+
+/// `x: (A) => B` of TypeScript, `x: (A) -> B` of Kotlin and Swift.
+fn arrow_function(view: View, i: Int, _code: String) -> Option[Found] {
+    let is_arrow = view.is(i, FatArrow) || view.is(i, Arrow);
+    if !is_arrow || !view.is(i - 1, RParen) {
+        return None;
+    };
+    let open = view.opener(i - 1)?;
+    if !view.is(open - 1, Colon) {
+        return None;
+    };
+    let mut becomes = [Written("Fn(")];
+    for part in view.elements(open)? {
+        if becomes.len() > 1 {
+            becomes = becomes.push(Written(", "));
+        };
+        // `(x: A) => B` names its parameters.
+        let is_named = view.has_word(part.start) && view.is(part.start + 1, Colon);
+        let ty = if is_named {
+            part.start + 2
+        } else {
+            part.start
+        };
+        becomes = becomes.push(Kept(run(ty, part.end)));
+    };
+    let found = Found::new(run(open, i + 1), becomes.push(Written(") -> ")), FN_TYPE);
+    Some(found.with_place(view.span(open).start, view.span(i + 1).start))
+}
+
+/// `fn f(x: Int = 1)`
+fn default_parameter(view: View, i: Int, code: String) -> Option[Found] {
+    if code != "E1024" || !view.is(i, TokenKind::Eq) {
+        return None;
+    };
+    let found = Found::swap(
+        run(i, view.end_from(i + 1)),
+        "",
+        "a parameter has no default value",
+    ).with_help(
+        "write a second function that calls the first one with this value, or take a struct whose fields have defaults: `struct Options { limit: Int = 10 }`",
+    );
+    Some(found.without_fix())
+}

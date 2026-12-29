@@ -1,0 +1,85 @@
+/// `forall x in xs { cond }` and `exists x in xs { cond }`.
+module parser.quantifiers;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import lexer.tokens;
+import parser.control;
+import parser.for_loops;
+import parser.state;
+import source.span;
+import std.option;
+import std.vec;
+
+const FORALL: String = "forall";
+
+const EXISTS: String = "exists";
+
+impl Parser {
+    /// The word when a quantifier starts here. `forall` and `exists` are words of the language
+    /// only before `x in`, so they are names elsewhere.
+    pub(crate) fn at_quantifier(&mut self) -> Option[String] {
+        let word = match self.kind() {
+            Ident(name) if name == FORALL || name == EXISTS => name,
+            _ => {
+                return None;
+            },
+        };
+        let has_binding = is_name(self.kind_after(1)) || self.kind_after(1) == Underscore;
+        if has_binding && self.kind_after(2) == KwIn {
+            Some(word)
+        } else {
+            None
+        }
+    }
+
+    /// It becomes a loop that ends at the first value that decides:
+    ///
+    ///     { let mut all = true; for x in xs { if cond {} else { all = false; break; } }; all }
+    pub(crate) fn parse_quantifier(&mut self, word: String) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // forall
+        let binding = match self.kind() {
+            Ident(name) => name,
+            _ => DISCARD_BINDING,
+        };
+        self.bump();
+        self.bump(); // in
+        let values = self.parse_expr_without_struct_literals()?;
+        let block = self.parse_block()?;
+        let span = Span::new(start, block.span.end);
+        let is_forall = word == FORALL;
+        let result = f"_${word}_{self.next_for_id()}";
+
+        let nothing = block_of([], None, span);
+        let found = block_of(
+            [assign_stmt(result, bool_expr(!is_forall, span), span), expr_stmt(break_expr(span))],
+            None,
+            span,
+        );
+        let check = if is_forall {
+            if_expr(condition_of(block), nothing, found, span)
+        } else {
+            if_expr(condition_of(block), found, nothing, span)
+        };
+        let body = block_of([expr_stmt(check)], None, span);
+        let each = self.for_each(binding, values, body, start);
+        let stmts = [let_stmt(result, true, bool_expr(is_forall, span), span), expr_stmt(each)];
+        Some(block_expr(block_of(stmts, Some(var_expr(result, span)), span)))
+    }
+}
+
+/// The expression in the block of a quantifier, or the block when it has more in it.
+fn condition_of(block: Block) -> Expr {
+    if let Some(tail) = block.tail {
+        let is_block = match (*tail).kind {
+            ExprKind::Block { .. } => true,
+            _ => false,
+        };
+        if block.stmts.is_empty() && !is_block {
+            return *tail;
+        }
+    };
+    block_expr(block)
+}

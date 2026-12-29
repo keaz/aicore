@@ -1,0 +1,162 @@
+/// `#[name]`, `#[name(value, name = value)]`.
+module parser.attributes;
+
+import ast.nodes;
+import lexer.tokens;
+import parser.state;
+import source.span;
+import std.option;
+import std.vec;
+
+impl Parser {
+    pub(crate) fn parse_attributes(&mut self) -> Vec[Attribute] {
+        let mut attrs = [];
+        while self.at(Hash) && self.kind_after(1) == LBracket {
+            match self.parse_attribute() {
+                Some(attr) => {
+                    attrs = attrs.push(attr);
+                },
+                None => {
+                    self.skip_to_one_of([RBracket]);
+                    self.takes(RBracket);
+                },
+            }
+        };
+        attrs
+    }
+
+    fn parse_attribute(&mut self) -> Option[Attribute] {
+        let start = self.current_span().start;
+        self.bump(); // #
+        self.bump(); // [
+        let (name, _) = self.expect_ident("E1094", "expected attribute name after '#['")?;
+        let mut args = [];
+        if self.takes(LParen) {
+            args = self.parse_attribute_args();
+            let _ = self.expect(RParen, "E1095", "expected ')' after attribute arguments");
+        };
+        let close = self.expect(RBracket, "E1094", "expected ']' after attribute")?;
+        Some(Attribute {name: name, args: args, span: Span::new(start, close.end)})
+    }
+
+    fn parse_attribute_args(&mut self) -> Vec[AttributeArg] {
+        let mut args = [];
+        while !self.at_one_of([RParen, Eof]) {
+            match self.parse_attribute_arg() {
+                Some(arg) => {
+                    args = args.push(arg);
+                    if !self.takes(Comma) {
+                        break;
+                    }
+                },
+                None => {
+                    // The next argument, or the end.
+                    self.skip_to_one_of([Comma, RParen]);
+                    self.takes(Comma);
+                },
+            }
+        };
+        args
+    }
+
+    fn skip_to_one_of(&mut self, kinds: Vec[TokenKind]) -> () {
+        while !self.at(Eof) && !self.at_one_of(kinds) {
+            self.bump();
+        }
+    }
+
+    fn parse_attribute_arg(&mut self) -> Option[AttributeArg] {
+        let place = self.current_span();
+        if let TokenKind::Ident(name) = self.kind() {
+            if self.kind_after(1) == TokenKind::Eq {
+                self.bump();
+                self.bump(); // =
+                let value = self.parse_attribute_value()?;
+                let span = Span::new(place.start, value.span.end);
+                return Some(AttributeArg::Named {name: name, value: value, span: span});
+            }
+        };
+        Some(AttributeArg::Positional(self.parse_attribute_value()?))
+    }
+
+    fn parse_attribute_value(&mut self) -> Option[AttributeValue] {
+        let place = self.current_span();
+        let kind = match self.kind() {
+            TokenKind::String(text) => AttributeValueKind::String(text),
+            TokenKind::Int(literal) => {
+                self.bump();
+                return self.attribute_int_value(false, literal, place);
+            },
+            Minus => {
+                self.bump();
+                let next = self.current_span();
+                let TokenKind::Int(literal) = self.kind() else {
+                    self.refuse(
+                        "E1095",
+                        "expected integer literal after '-' in attribute argument",
+                        "use literals like -1 or 42 inside attribute arguments",
+                        next,
+                    );
+                    return None;
+                };
+                self.bump();
+                return self.attribute_int_value(true, literal, Span::new(place.start, next.end));
+            },
+            KwTrue => AttributeValueKind::Bool(True),
+            KwFalse => AttributeValueKind::Bool(False),
+            TokenKind::Ident(name) => AttributeValueKind::Ident(name),
+            // The kinds of `#[may_panic(..)]` with the name of a clause.
+            KwRequires => AttributeValueKind::Ident("requires"),
+            KwEnsures => AttributeValueKind::Ident("ensures"),
+            KwInvariant => AttributeValueKind::Ident("invariant"),
+            _ => {
+                self.refuse(
+                    "E1095",
+                    "expected attribute argument value",
+                    "use string, int, bool, or identifier values in attribute arguments",
+                    place,
+                );
+                return None;
+            },
+        };
+        self.bump();
+        Some(AttributeValue {kind: kind, span: place})
+    }
+
+    /// The `Int` of a number in an attribute.
+    fn attribute_int_value(
+        &mut self,
+        is_negative: Bool,
+        literal: IntLiteralToken,
+        span: Span,
+    ) -> Option[AttributeValue] {
+        // `-9223372036854775808` has a magnitude that is no `Int`.
+        let is_least = is_negative && literal.value == 9223372036854775808u128;
+        let number = if is_least {
+            Some(-9223372036854775808)
+        } else {
+            literal.value.checked_to_int().map(|it| if is_negative {
+                -it
+            } else {
+                it
+            })
+        };
+        match number {
+            Some(value) => Some(AttributeValue {kind: AttributeValueKind::Int(value), span: span}),
+            None => {
+                let sign = if is_negative {
+                    "-"
+                } else {
+                    ""
+                };
+                self.refuse(
+                    "E0004",
+                    f"integer literal '{sign}{literal.raw_text}' is out of range for an attribute argument (expected -9223372036854775808..=9223372036854775807)",
+                    "attribute arguments are `Int` values",
+                    span,
+                );
+                None
+            },
+        }
+    }
+}

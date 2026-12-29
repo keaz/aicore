@@ -1,0 +1,241 @@
+/// Tests of expressions and statements.
+module parser.expression_tests;
+
+import parser.shapes;
+import std.string;
+import std.testing;
+import std.vec;
+
+/// A function with this body.
+fn body(code: String) -> String {
+    f"fn f() -> Int \{ {code} \}"
+}
+
+#[test]
+fn test_a_place_has_fields_indexes_and_stars() -> () effects { panic } {
+    let cases = [
+        ("p.x = 1;", ["target:p,path:[{Field:{name:x}}]"]),
+        ("p.a.b = 2;", ["target:p,path:[{Field:{name:a}},{Field:{name:b}}]"]),
+        ("t.1.0 = 4;", ["target:t,path:[{Field:{name:1}},{Field:{name:0}}]"]),
+        ("v[i + 1] = 5;", ["target:v,path:[{Index:{index:{kind:{Binary:"]),
+        ("items[0].qty = 6;", ["target:items,path:[{Index:", "{Field:{name:qty}}]"]),
+        (
+            "self.n |= 7;",
+            ["target:self,path:[{Field:{name:n}}],op:BitOr,expr:{kind:{Int:[7,null]}}"],
+        ),
+        ("x = 8;", ["Assign:{target:x,", "expr:{kind:{Int:[8,null]}}"]),
+        ("*b = 1;", ["target:b,path:[{Field:{name:*}}],expr"]),
+        ("(*b).x += 2;", ["target:b,path:[{Field:{name:*}},{Field:{name:x}}],op:Add"]),
+        (
+            "(**b).v[0] = 3;",
+            ["target:b,path:[{Field:{name:*}},{Field:{name:*}},{Field:{name:v}},{Index:"],
+        ),
+        (
+            "v[{ let i = 1; i }].x[{0}][g({ 1 })].0 = 2;",
+            ["target:v,path:[{Index:", "Field:{name:x}", "Index:", "Index:", "Field:{name:0}"],
+        ),
+        ("v[if c { 0 } else { 1 }] = 3;", ["target:v,path:[{Index:{index:{kind:{If:"]),
+        (
+            "v[match k { 1 => 0, _ => 1 }] -= 4;",
+            ["target:v,path:[{Index:{index:{kind:{Match:", "op:Sub"],
+        ),
+        ("v[At { i: 1 }.i] = 5;", ["target:v,path:[{Index:", "StructInit"]),
+        ("v[{ w[{0}] = 7; 0 }] = 8;", ["target:v,path:[{Index:", "target:w"]),
+    ];
+    for case in cases {
+        expect_tree(body(f"{case.0} 0"), case.1);
+    }
+}
+
+#[test]
+fn test_a_value_at_the_start_of_a_statement_is_no_place() -> () effects { panic } {
+    for code in [
+        "p.x == 1;",
+        "p.go();",
+        "p.a.b < 2;",
+        "v[{0}];",
+        "v[{0}] == 1;",
+        "v[{0}].go();",
+        "g(v[{0}]);",
+        "x * *b;",
+    ] {
+        expect_tree(body(f"{code} 0"), ["stmts:[{Expr:{"]);
+    };
+    // The `*` on the line after a block starts a statement of its own.
+    let source = "if a { 1 } else { 2 }\n*b; while a { x; } (*b).x = 5; *b.x; 0";
+    expect_tree(
+        body(source),
+        [
+            "Expr:{expr:{kind:{If:",
+            "Expr:{expr:{kind:{FieldAccess:{base:{kind:{Var:b}},field:*}",
+            "Assign:{target:b",
+            "FieldAccess:{base:{kind:{FieldAccess:{base:{kind:{Var:b}},field:x}}},field:*",
+        ],
+    );
+    for case in [
+        ("v[{0] = 1;", "E1030"),
+        ("v[{0}) = 1;", "E1035"),
+        ("v[a; b] = 1;", "E1035"),
+        ("v[{0} = 1;", "E1035"),
+    ] {
+        let found = string.split(codes(body(case.0)), " ");
+        assert(found[0] == case.1);
+    }
+}
+
+#[test]
+fn test_each_operator_with_an_assignment() -> () effects { panic } {
+    let operators = [
+        ("+", "Add"),
+        ("-", "Sub"),
+        ("*", "Mul"),
+        ("/", "Div"),
+        ("%", "Mod"),
+        ("&", "BitAnd"),
+        ("|", "BitOr"),
+        ("^", "BitXor"),
+        ("<<", "Shl"),
+        (">>", "Shr"),
+        (">>>", "Ushr"),
+    ];
+    for operator in operators {
+        expect_tree(body(f"x {operator.0}= 1; 0"), [f"Assign:\{target:x,op:{operator.1},"]);
+    };
+    expect_tree(body("v[0] += 1; 0"), ["Index:", "op:Add"]);
+    expect_codes(body("let mut x = 1;\n x = 2\n x"), "E1062");
+}
+
+#[test]
+fn test_the_order_of_operators() -> () effects { panic } {
+    expect_tree(
+        body("1 | 2 ^ 3 & 4 << 1"),
+        [
+            "op:BitOr,lhs:{kind:{Int:[1,",
+            "op:BitXor,lhs:{kind:{Int:[2,",
+            "op:BitAnd,lhs:{kind:{Int:[3,",
+            "op:Shl,lhs:{kind:{Int:[4,",
+        ],
+    );
+    // `-x as Int64` is `(-x) as Int64`, and `as` can be a name.
+    expect_tree(body("-x as Int64"), ["callee:{kind:{Var:$as:Int64}},args:[{kind:{Unary:{op:Neg"]);
+    expect_tree(
+        body("as * x as Int"),
+        ["op:Mul,lhs:{kind:{Var:as}},rhs:{kind:{Call:{callee:{kind:{Var:$as:Int}}"],
+    );
+    assert(!codes(body("x as")).is_empty());
+    // A range is the last of all.
+    expect_tree(body("let r = a + 1..a * 2; 0"), ["Let:{name:r", "op:Add", "op:Mul"]);
+    for range in ["v[2..]", "v[..=3]", "v[..]", "..a"] {
+        expect_tree(body(f"let s = {range}; 0"), ["Let:{name:s", "Call:{callee:{kind:{Var:"]);
+    };
+    expect_codes(body("let r = 1..=; 0"), "E1310");
+    expect_tree(
+        body("t.1.0"),
+        ["FieldAccess:{base:{kind:{FieldAccess:{base:{kind:{Var:t}},field:1}}},field:0"],
+    );
+}
+
+#[test]
+fn test_calls_lists_and_closures() -> () effects { panic } {
+    expect_tree(
+        body("connect(timeout_ms: 30, retry: true, host: 10)"),
+        ["args:[{kind:{Int:[30,null]}}", "arg_names:[timeout_ms,retry,host]"],
+    );
+    expect_codes(body("connect(host: 10, 2, retry: true)"), "E1092");
+    expect_tree(body("make::[Int]()"), ["Var:make", "args:[],type_args:[{kind:{Named:{name:Int"]);
+    expect_tree(
+        body("pair::[Int, Vec[Bool]](1, v)"),
+        ["Var:pair", "type_args:[{kind:{Named:{name:Int,args:[]}}},{kind:{Named:{name:Vec"],
+    );
+    expect_tree(body("x.m::[Int](2)"), ["field:m", "type_args:[{kind:{Named:{name:Int"]);
+    expect_tree(
+        body("Box::Full::[Int](3)"),
+        ["Var:Box::Full", "type_args:[{kind:{Named:{name:Int"],
+    );
+    expect_tree(
+        body("Stack::SIZE::[Int] + 1"),
+        ["op:Add,lhs:{kind:{Call:", "Var:Stack::SIZE", "args:[]", "type_args", "is_path:true"],
+    );
+    for wrong in ["make::[Int]", "make::[]()", "size::[Int]"] {
+        assert(codes(body(wrong)).contains("E1312"));
+    };
+    expect_tree(
+        body("[1, 2, 3]"),
+        [
+            "Call:{callee:{kind:{Var:",
+            "args:[{kind:{Int:[1,null]}},{kind:{Int:[2,null]}},{kind:{Int:[3,null]}}]",
+        ],
+    );
+    expect_tree(
+        body("v[0][1]"),
+        [
+            "args:[{kind:{Call:",
+            "args:[{kind:{Var:v}},{kind:{Int:[0,null]}}]",
+            "{kind:{Int:[1,null]}}]",
+        ],
+    );
+    let closures = [
+        (
+            "|x: Int| -> Int { x }",
+            "params:[{name:x,ty:{kind:{Named:{name:Int,args:[]}}}}],ret_type:{kind:{Named:",
+        ),
+        ("|x| { x }", "params:[{name:x,ty:null}],ret_type:null,body:{stmts:[],tail:{kind:{Var:x}}"),
+        (
+            "|x, y| x + y",
+            "params:[{name:x,ty:null},{name:y,ty:null}],ret_type:null,body:{stmts:[],tail:{kind:{Binary:",
+        ),
+        ("|| 1", "params:[],ret_type:null,body:{stmts:[],tail:{kind:{Int:[1,null]}}"),
+        ("|| -> Int { 1 }", "params:[],ret_type:{kind:{Named:"),
+    ];
+    for closure in closures {
+        expect_tree(body(f"let a = {closure.0}; 0"), ["Closure:{", closure.1]);
+    };
+    expect_codes(body("let a = |x: Int| -> Int x; 0"), "E1074");
+}
+
+#[test]
+fn test_literals_keep_their_text_and_their_type() -> () effects { panic } {
+    let literals = [
+        ("18446744073709551615", "Int:[18446744073709551615,null]"),
+        ("-9223372036854775808", "Unary:{op:Neg,expr:{kind:{Int:[9223372036854775808,null]}}}"),
+        ("1i8", "Int:[1,{suffix:I8,"),
+        (
+            "340282366920938463463374607431768211455u128",
+            "kind:{signedness:Unsigned,width:W128}",
+        ),
+        ("3.125f32", "Float:[3.125,{suffix:F32,"),
+        ("2.5e-3f64", "Float:[0.0025,{suffix:F64,"),
+        ("'\\u{1F600}'", "Char:\u{1F600}"),
+        ("f\"left \\{mid\\} right\"", "String:left {mid} right"),
+        ("f\"left {{mid}} right\"", "String:left {mid} right"),
+        (
+            "f\"Hello, {name} {size(1 + 2)}\"",
+            "TemplateLiteral:{template:Hello, {0} {1},args:[{kind:{Var:name}},{kind:{Call:",
+        ),
+    ];
+    for literal in literals {
+        expect_tree(body(f"let a = {literal.0}; 0"), [literal.1]);
+    };
+    expect_error(body("1i33"), "E0009", ["invalid integer literal suffix"]);
+    expect_error(body("1.5u8"), "E0010", ["invalid float literal suffix", "u8"]);
+    expect_error(body("f\"\\q\"; 0"), "E0005", ["unsupported escape sequence '\\q'"]);
+    expect_error(body("f\"oops }\""), "E1001", ["unescaped '}'"]);
+}
+
+#[test]
+fn test_a_format_specifier_names_the_function_to_call() -> () effects { panic } {
+    let cases = [
+        ("x:.3", "`string.float_to_fixed(x, 3)`"),
+        ("2.0 / x : .10f ", "`string.float_to_fixed(2.0 / x, 10)`"),
+        ("x:.3e", "`string.float_to_exponent(x, 3)`"),
+        ("x:e", "`string.float_to_exponent(x, 2)`"),
+        ("x:>8", "`string.float_to_fixed(x, 2)`"),
+        ("x:.999999999999999999999", "`string.float_to_fixed(x, 2)`"),
+        ("x:", "`string.float_to_fixed(x, 2)`"),
+        ("x:#x", "`string.float_to_fixed(x, 2)`"),
+    ];
+    for case in cases {
+        let source = body(f"f\"\u{e9} \{{case.0}\} m\"");
+        expect_error(source, "E1001", ["an f-string has no format specifiers", case.1]);
+    }
+}

@@ -1,0 +1,109 @@
+/// The parser of the language.
+module parser.parser;
+
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.lexer;
+import parser.attribute_rules;
+import parser.attributes;
+import parser.braces;
+import parser.clauses;
+import parser.closures;
+import parser.control;
+import parser.effect_clauses;
+import parser.expressions;
+import parser.for_loops;
+import parser.foreign_forms;
+import parser.functions;
+import parser.generics;
+import parser.items;
+import parser.lets;
+import parser.macros;
+import parser.nesting;
+import parser.other_words;
+import parser.patterns;
+import parser.quantifiers;
+import parser.state;
+import parser.statements;
+import parser.structs;
+import parser.templates;
+import parser.traits;
+import parser.types;
+import source.span;
+import std.option;
+import std.vec;
+
+/// What the parser gives for a file. Without a program there is an error.
+pub struct Parsed {
+    pub program: Option[Program],
+    pub diagnostics: Vec[Diagnostic],
+}
+
+/// Parses the file `file` with the text `source`.
+///
+/// It calls itself for each level of the program, so it needs the stack of the compiler.
+pub fn parse(source: String, file: String) -> Parsed {
+    let reading = read(source, file, lex(source, file));
+    let mut parser = reading.parser;
+    parser.report_exhausted_budget();
+    Parsed {
+        program: reading.program,
+        diagnostics: reading.errors.append(parser.diagnostics),
+    }
+}
+
+/// Like `parse`, with the names of types as the source has them: `UInt` stays, which is `USize` in
+/// every other program. The formatter uses it.
+pub fn parse_as_written(source: String, file: String) -> Parsed {
+    let mut parser = Parser::of(source, file);
+    parser.keeps_names = true;
+    let program = parser.parse_program();
+    Parsed {program: program, diagnostics: parser.diagnostics}
+}
+
+/// A file with the place of each of its items: from the first token, which can be an attribute or
+/// `pub`, to the last one, such as the `;` of a constant. The span of an item leaves some of these
+/// out.
+pub struct ParsedItems {
+    pub program: Option[Program],
+    pub ranges: Vec[Span],
+    pub diagnostics: Vec[Diagnostic],
+}
+
+pub fn parse_with_item_ranges(source: String, file: String) -> ParsedItems {
+    let mut parser = Parser::of(source, file);
+    let program = parser.parse_program();
+    ParsedItems {
+        program: program,
+        ranges: parser.item_ranges,
+        diagnostics: parser.diagnostics,
+    }
+}
+
+/// Reads only what stands before the first item. With an error, such as a missing `;`, it reads
+/// the file as `parse` does.
+pub fn parse_header(source: String) -> Option[Declarations] {
+    let mut parser = Parser::new(source, "", declarations(source));
+    if let Some(found) = parser.parse_declarations() {
+        return Some(found);
+    };
+    let program = read(source, "", lex(source, "")).program?;
+    Some(Declarations {module_decl: program.module_decl, imports: program.imports})
+}
+
+impl Parser {
+    /// Reports `E1099` when the parser read its tokens too often, and stopped.
+    pub(crate) fn report_exhausted_budget(&mut self) -> () {
+        if self.steps <= self.step_budget || self.levels.too_deep.is_some() {
+            return;
+        };
+        let count = self.tokens.len();
+        let place = self.tokens[self.stuck_at].span;
+        self.refuse(
+            "E1099",
+            f"parser stopped after {self.steps} steps without making progress ({count} tokens)",
+            "this is a compiler bug; report the input and simplify the code near this location",
+            place,
+        );
+    }
+}

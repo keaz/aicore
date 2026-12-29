@@ -1,0 +1,597 @@
+/// Expressions.
+module parser.expressions;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.lexer;
+import lexer.tokens;
+import parser.braces;
+import parser.literals;
+import parser.state;
+import parser.types;
+import source.span;
+import std.box;
+import std.option;
+import std.string;
+import std.vec;
+
+/// How strong `*`, `/` and `%` bind. All others are weaker.
+const FACTOR: Int = 9;
+
+const LARGEST_INDEX: UInt128 = 18446744073709551615;
+
+/// An operator, and how strong it binds.
+fn operator(kind: TokenKind) -> Option[(Int, BinOp)] {
+    match kind {
+        OrOr => Some((0, BinOp::Or)),
+        AndAnd => Some((1, BinOp::And)),
+        Pipe => Some((2, BinOp::BitOr)),
+        Caret => Some((3, BinOp::BitXor)),
+        Ampersand => Some((4, BinOp::BitAnd)),
+        EqEq => Some((5, BinOp::Eq)),
+        Ne => Some((5, BinOp::Ne)),
+        Lt => Some((6, BinOp::Lt)),
+        Le => Some((6, BinOp::Le)),
+        Gt => Some((6, BinOp::Gt)),
+        Ge => Some((6, BinOp::Ge)),
+        LShift => Some((7, BinOp::Shl)),
+        RShift => Some((7, BinOp::Shr)),
+        URShift => Some((7, BinOp::Ushr)),
+        Plus => Some((8, BinOp::Add)),
+        Minus => Some((8, BinOp::Sub)),
+        Star => Some((FACTOR, BinOp::Mul)),
+        Slash => Some((FACTOR, BinOp::Div)),
+        Percent => Some((FACTOR, BinOp::Mod)),
+        _ => None,
+    }
+}
+
+impl Parser {
+    pub(crate) fn parse_expr(&mut self) -> Option[Expr] {
+        self.nested(|parser: RefMut[Parser]| -> Option[Expr] {
+            parser.parse_range()
+        })
+    }
+
+    /// Parses an expression with the given meaning of `{`.
+    pub(crate) fn parse_expr_in(&mut self, braces: BraceContext) -> Option[Expr] {
+        let before = self.braces;
+        self.braces = braces;
+        let expr = self.parse_expr();
+        self.braces = before;
+        expr
+    }
+
+    /// Parses an expression in brackets: arguments, fields of a struct literal, match arms.
+    pub(crate) fn parse_nested_expr(&mut self) -> Option[Expr] {
+        self.parse_expr_in(Operand)
+    }
+
+    /// Expressions with a `,` between them, up to the token `close`.
+    pub(crate) fn parse_exprs_until(&mut self, close: TokenKind) -> Option[Vec[Expr]] {
+        let mut exprs = [];
+        while !self.at(close) {
+            exprs = exprs.push(self.parse_nested_expr()?);
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        Some(exprs)
+    }
+
+    /// `a..b`, `a..=b`, `a..`, `..b`, `..=b` and `..` bind weaker than all operators. Each is a
+    /// call of a hidden function.
+    fn parse_range(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        let mut args = [];
+        if !self.at(DotDot) && !self.at(DotDotEq) {
+            let first = self.parse_operators(0)?;
+            if !self.at(DotDot) && !self.at(DotDotEq) {
+                return Some(first);
+            };
+            args = [first];
+        };
+        let inclusive = self.at(DotDotEq);
+        let has_start = !args.is_empty();
+        let place = Span::new(start, self.current_span().end);
+        self.bump(); // .. or ..=
+        let has_end = self.range_end_follows();
+        if has_end {
+            let end = self.nested(
+                |parser: RefMut[Parser]| -> Option[Expr] {
+                    parser.parse_operators(0)
+                },
+            )?;
+            args = args.push(end);
+        };
+        let callee = match (has_start, has_end) {
+            (_, false) if inclusive => {
+                self.error("E1310", "`..=` needs an end value", place);
+                return None;
+            },
+            (true, true) => if inclusive {
+                RANGE_INCLUSIVE_BUILTIN
+            } else {
+                RANGE_BUILTIN
+            },
+            (false, true) => if inclusive {
+                RANGE_TO_INCLUSIVE_BUILTIN
+            } else {
+                RANGE_TO_BUILTIN
+            },
+            (true, false) => RANGE_FROM_BUILTIN,
+            (false, false) => RANGE_FULL_BUILTIN,
+        };
+        let end = args.last().map(|it| it.span.end).unwrap_or(place.end);
+        Some(call_expr(var_expr(callee, place), args, Span::new(start, end)))
+    }
+
+    /// Whether an end value follows `..`, and not a closing bracket, a separator, or the block
+    /// after a head.
+    fn range_end_follows(&mut self) -> Bool {
+        match self.kind() {
+            RBracket | RParen | RBrace | Comma | Semi | FatArrow | Eof => false,
+            LBrace => self.braces == Operand,
+            _ => true,
+        }
+    }
+
+    /// `first op next op next ..` with the operators that bind as strong as `weakest` or
+    /// stronger. Equal ones go from the left.
+    fn parse_operators(&mut self, weakest: Int) -> Option[Expr] {
+        let block = self.block_statement;
+        let mut expr = self.parse_cast()?;
+        if block == Some(expr.span.start) && self.starts_deref_after_block(expr) {
+            return Some(expr);
+        };
+        while let Some(strength, op) = operator(self.kind()) {
+            if strength < weakest {
+                break;
+            };
+            self.bump();
+            let rhs = self.nested(
+                |parser: RefMut[Parser]| -> Option[Expr] {
+                    parser.parse_operators(strength + 1)
+                },
+            )?;
+            self.wrap_in_level();
+            expr = binary_expr(op, expr, rhs, expr.span.join(rhs.span));
+        };
+        Some(expr)
+    }
+
+    /// `operand as Type` binds stronger than the operators with two sides, and weaker than the
+    /// ones with one: `-x as Int64` is `(-x) as Int64`. The cast is the call `$as:Type(operand)`.
+    fn parse_cast(&mut self) -> Option[Expr] {
+        let mut expr = self.parse_unary()?;
+        while self.at_word("as") {
+            self.bump();
+            let ty = self.parse_type()?;
+            self.wrap_in_level();
+            let callee = var_expr(f"{CAST_BUILTIN_PREFIX}{type_repr_text(ty)}", ty.span);
+            expr = call_expr(callee, [expr], Span::new(expr.span.start, ty.span.end));
+        };
+        Some(expr)
+    }
+
+    /// Whether the `*` after a block expression at the start of a statement belongs to the next
+    /// statement: it is on another line, or a value is assigned to what it names.
+    fn starts_deref_after_block(&mut self, block: Expr) -> Bool {
+        if !is_block_like(block) || !self.at(Star) {
+            return false;
+        };
+        let star = self.current_span().start;
+        self.text(block.span.end, star).contains("\n") || self.at_assignment_stmt_start()
+    }
+
+    fn parse_operand(&mut self) -> Option[Expr] {
+        self.nested(|parser: RefMut[Parser]| -> Option[Expr] {
+            parser.parse_unary()
+        })
+    }
+
+    fn parse_unary(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        match self.kind() {
+            Star => {
+                // `*b` is the value in the box `b`.
+                self.bump();
+                let expr = self.parse_operand()?;
+                Some(field_expr(expr, DEREF_FIELD, Span::new(start, expr.span.end)))
+            },
+            Pipe | OrOr => self.parse_closure_expr(),
+            Ampersand => {
+                self.bump();
+                let mutable = self.takes(KwMut);
+                let expr = self.parse_operand()?;
+                let kind = ExprKind::Borrow {mutable: mutable, expr: box.new_box(expr)};
+                Some(Expr {kind: kind, span: Span::new(start, expr.span.end)})
+            },
+            KwAwait => {
+                self.bump();
+                let expr = self.parse_operand()?;
+                let kind = ExprKind::Await {expr: box.new_box(expr)};
+                Some(Expr {kind: kind, span: Span::new(start, expr.span.end)})
+            },
+            Minus => self.parse_unary_operator(UnaryOp::Neg),
+            Bang => self.parse_unary_operator(UnaryOp::Not),
+            Tilde => self.parse_unary_operator(UnaryOp::BitNot),
+            _ => self.parse_postfix(),
+        }
+    }
+
+    fn parse_unary_operator(&mut self, op: UnaryOp) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump();
+        let expr = self.parse_operand()?;
+        Some(unary_expr(op, expr, Span::new(start, expr.span.end)))
+    }
+
+    /// A value with calls, fields, indexes and `?` behind it.
+    fn parse_postfix(&mut self) -> Option[Expr] {
+        let block = self.block_statement;
+        self.block_statement = None;
+        let mut expr = self.parse_primary()?;
+        // `(*b).x = 1;` after `if .. { .. }` is a statement of its own, and no call.
+        if block == Some(expr.span.start)
+            && is_block_like(expr)
+            && self.at(LParen)
+            && self.at_assignment_stmt_start()
+        {
+            return Some(expr);
+        };
+        // The types of `::[T, U]` before the arguments of a call.
+        let mut type_args: Option[Vec[TypeExpr]] = None;
+        loop {
+            if self.at_one_of([LParen, Dot, LBracket, Question]) {
+                self.wrap_in_level();
+            };
+            match self.kind() {
+                ColonColon if type_args.is_none() && self.kind_after(1) == LBracket => {
+                    let types = self.parse_type_arguments(&mut expr)?;
+                    if !types.is_empty() {
+                        type_args = Some(types);
+                    }
+                },
+                LParen => {
+                    expr = self.parse_call(expr, type_args.unwrap_or([]))?;
+                    type_args = None;
+                },
+                Dot => {
+                    self.bump();
+                    let (fields, end) = self.parse_field_names()?;
+                    for at in 0..fields.len() {
+                        if at > 0 {
+                            self.wrap_in_level();
+                        };
+                        expr = field_expr(expr, fields[at], Span::new(expr.span.start, end.end));
+                    }
+                },
+                LBracket => {
+                    // `base[index]` is `$index(base, index)`.
+                    self.bump();
+                    let index = self.parse_nested_expr()?;
+                    let close = self.expect(
+                        RBracket,
+                        "E1035",
+                        "expected ']' after index expression",
+                    )?;
+                    let span = Span::new(expr.span.start, close.end);
+                    expr = call_expr(var_expr(INDEX_BUILTIN, span), [expr, index], span);
+                },
+                Question => {
+                    let span = Span::new(expr.span.start, self.current_span().end);
+                    self.bump();
+                    expr = Expr {kind: ExprKind::Try {expr: box.new_box(expr)}, span: span};
+                },
+                _ => {
+                    return Some(expr);
+                },
+            }
+        }
+    }
+
+    /// `::[A, B]` after `callee`: the types for the call that follows. Without a call,
+    /// `Stack::SIZE::[Int]` is the constant of a type. Then `callee` becomes the whole path, and
+    /// the list is empty.
+    fn parse_type_arguments(&mut self, callee: RefMut[Expr]) -> Option[Vec[TypeExpr]] {
+        self.bump(); // ::
+        self.bump(); // [
+        let types = self.parse_types_until(RBracket)?;
+        let close = self.expect(
+            RBracket,
+            "E1312",
+            "expected ']' after explicit type arguments",
+        )?;
+        let expr = *callee;
+        if types.is_empty() {
+            self.error(
+                "E1312",
+                "explicit type arguments `::[..]` need at least one type",
+                Span::new(expr.span.end, close.end),
+            );
+            return None;
+        };
+        if self.at(LParen) {
+            return Some(types);
+        };
+        let names_member = match expr.kind {
+            ExprKind::Var(name) => name.contains("::"),
+            _ => false,
+        };
+        if !names_member {
+            self.error(
+                "E1312",
+                "explicit type arguments `::[..]` must be followed by call arguments",
+                Span::new(expr.span.end, close.end),
+            );
+            return None;
+        };
+        let kind = ExprKind::Call {
+            callee: box.new_box(expr),
+            args: [],
+            arg_names: [],
+            type_args: types,
+            is_path: true,
+        };
+        *callee = Expr {kind: kind, span: Span::new(expr.span.start, close.end)};
+        Some([])
+    }
+
+    /// `(a, name: b)` after `callee`.
+    fn parse_call(&mut self, callee: Expr, type_args: Vec[TypeExpr]) -> Option[Expr] {
+        self.bump(); // (
+        let mut args = [];
+        let mut names: Vec[Option[String]] = [];
+        let mut has_names = false;
+        while !self.at(RParen) {
+            let name = match self.kind() {
+                Ident(name) if self.kind_after(1) == Colon => Some(name),
+                _ => None,
+            };
+            if name.is_some() {
+                self.bump();
+                self.bump();
+            };
+            let arg = self.parse_nested_expr()?;
+            if name.is_some() {
+                has_names = true;
+            } else if has_names {
+                let message = "positional arguments cannot follow named arguments";
+                self.report(
+                    Diagnostic::error("E1092", message, self.file, arg.span).with_help(
+                        "place positional arguments first, then named arguments",
+                    ),
+                );
+            };
+            args = args.push(arg);
+            names = names.push(name);
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RParen, "E1035", "expected ')' after function arguments")?;
+        let kind = ExprKind::Call {
+            callee: box.new_box(callee),
+            args: args,
+            arg_names: if has_names {
+                names
+            } else {
+                []
+            },
+            type_args: type_args,
+            is_path: false,
+        };
+        let call = Expr {kind: kind, span: Span::new(callee.span.start, close.end)};
+        Some(self.call_or_old_value(call))
+    }
+
+    /// The names after a `.`, and their place. They are two for `t.0.1`, which has the number
+    /// `0.1` in it for the lexer.
+    pub(crate) fn parse_field_names(&mut self) -> Option[(Vec[String], Span)] {
+        let token = self.current();
+        let names = match token.kind {
+            Ident(name) => [name],
+            TokenKind::Int(literal) if literal.suffix.is_none() => [f"{literal.value}"],
+            TokenKind::Float(literal) => nested_tuple_index(literal),
+            _ => [],
+        };
+        if names.is_empty() {
+            self.error("E1036", "expected field name or tuple index after '.'", token.span);
+            return None;
+        };
+        self.bump();
+        Some((names, token.span))
+    }
+
+    pub(crate) fn parse_primary(&mut self) -> Option[Expr] {
+        if let Some(word) = self.at_quantifier() {
+            return self.parse_quantifier(word);
+        };
+        let token = self.current();
+        let kind = match token.kind {
+            Ident(name) => {
+                return self.parse_name_expr(name, token.span);
+            },
+            LParen => {
+                return self.parse_parentheses(token.span.start);
+            },
+            LBracket => {
+                return self.parse_list_literal(token.span.start);
+            },
+            LBrace if self.braces == Operand => {
+                return Some(block_expr(self.parse_block()?));
+            },
+            KwIf => {
+                return self.parse_if_expr();
+            },
+            KwMatch => {
+                return self.parse_match_expr();
+            },
+            KwFor => {
+                return self.parse_for_expr();
+            },
+            KwWhile => {
+                return self.parse_while_expr();
+            },
+            KwLoop => {
+                return self.parse_loop_expr();
+            },
+            Label(_) => {
+                return self.parse_labeled_loop();
+            },
+            KwBreak => {
+                return self.parse_break_expr();
+            },
+            KwContinue => {
+                return self.parse_continue_expr();
+            },
+            KwReturn => {
+                return self.parse_return_expr();
+            },
+            KwUnsafe => {
+                self.bump();
+                let block = self.parse_block()?;
+                let span = Span::new(token.span.start, block.span.end);
+                return Some(Expr {kind: ExprKind::UnsafeBlock {block: block}, span: span});
+            },
+            TokenKind::Template(raw) => {
+                self.bump();
+                return self.parse_template_literal(raw, token.span);
+            },
+            TokenKind::Int(literal) => ExprKind::Int(literal.value, int_metadata(literal)),
+            TokenKind::Float(literal) => ExprKind::Float(literal.value, float_metadata(literal)),
+            TokenKind::String(value) => ExprKind::String(value),
+            TokenKind::Char(value) => ExprKind::Char(value),
+            KwTrue => ExprKind::Bool(true),
+            KwFalse => ExprKind::Bool(false),
+            KwNull => {
+                self.report_null(token.span);
+                ExprKind::Unit
+            },
+            _ => {
+                let start = token.span.start;
+                let fix = guessed_fix("insert an expression", "0", start, start);
+                self.report(
+                    Diagnostic::error(
+                        "E1041",
+                        "expected expression",
+                        self.file,
+                        token.span,
+                    ).with_fix(fix),
+                );
+                return None;
+            },
+        };
+        self.bump();
+        Some(Expr {kind: kind, span: token.span})
+    }
+
+    fn report_null(&mut self, span: Span) -> () {
+        let message = "null is not a language value; use Option and None/Some instead";
+        self.report(
+            // The type at this place is not known here.
+            Diagnostic::error("E1051", message, self.file, span)
+                .with_help("replace `null` with `None` or a concrete `Some(...)` value")
+                .with_fix(guessed_fix("write `None`", "None", span.start, span.end)),
+        );
+    }
+
+    /// `()`, `(a)` or `(a, b)`.
+    fn parse_parentheses(&mut self, start: Int) -> Option[Expr] {
+        self.bump(); // (
+        if self.takes(RParen) {
+            return Some(unit_expr(Span::new(start, self.previous_span().end)));
+        };
+        let first = self.parse_nested_expr()?;
+        if self.takes(Comma) {
+            let items = vec.append([first], self.parse_exprs_until(RParen)?);
+            let close = self.expect(RParen, "E1037", "expected ')' after tuple expression")?;
+            return Some(tuple_expr(TUPLE_INTERNAL_NAME, items, Span::new(start, close.end)));
+        };
+        let close = self.expect(RParen, "E1037", "expected ')' after expression")?;
+        Some(Expr {kind: first.kind, span: Span::new(start, close.end)})
+    }
+
+    /// `[a, b, c]` is `$vec_literal(a, b, c)`.
+    fn parse_list_literal(&mut self, start: Int) -> Option[Expr] {
+        self.bump(); // [
+        let items = self.parse_exprs_until(RBracket)?;
+        let close = self.expect(RBracket, "E1037", "expected ']' after list items")?;
+        let span = Span::new(start, close.end);
+        Some(call_expr(var_expr(VEC_LITERAL_BUILTIN, span), items, span))
+    }
+
+    /// A name, a path such as `app.shapes.Shape::Dot`, or a struct literal.
+    fn parse_name_expr(&mut self, first: String, first_span: Span) -> Option[Expr] {
+        self.bump();
+        let mut name = first;
+        let mut end = first_span.end;
+        if self.at_module_path(name) {
+            end = self.parse_module_path(&mut name, end)?;
+        };
+        // The path of `f::[Int](x)` ends before the `::[`.
+        while self.at(ColonColon) && self.kind_after(1) != LBracket {
+            self.bump();
+            let (segment, span) = self.expect_ident("E1088", "expected path segment after '::'")?;
+            name = f"{name}::{segment}";
+            end = span.end;
+        };
+        if self.at_macro_call(end) {
+            if let Some(list) = self.parse_macro_call(name, first_span.start)? {
+                return Some(list);
+            };
+        };
+        let without_parentheses = self.at_struct_literal_without_parentheses(name, 0);
+        if !without_parentheses && !self.at_struct_literal_body(name, 0) {
+            return Some(var_expr(name, Span::new(first_span.start, end)));
+        };
+        self.bump(); // {
+        let mut fields = [];
+        while !self.at(RBrace) {
+            let (field, span) = self.expect_ident("E1038", "expected struct field name")?;
+            self.expect(Colon, "E1039", "expected ':' after field name")?;
+            let value = self.parse_nested_expr()?;
+            fields = fields.push((field, value, span.join(value.span)));
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let close = self.expect(RBrace, "E1040", "expected '}' after struct literal")?;
+        let span = Span::new(first_span.start, close.end);
+        if without_parentheses {
+            self.report_struct_literal_without_parentheses(name, span);
+        };
+        Some(Expr {kind: ExprKind::StructInit {name: name, fields: fields}, span: span})
+    }
+}
+
+/// `0` and `1` of the number `0.1` in `t.0.1`. Empty when it is another number.
+fn nested_tuple_index(literal: FloatLiteralToken) -> Vec[String] {
+    let parts = string.split(literal.raw_text, ".");
+    if literal.suffix.is_some() || parts.len() != 2 {
+        return [];
+    };
+    let is_index = |part: String| -> Bool {
+        !part.is_empty() && !part.contains("_")
+    };
+    let (Some(first), Some(second)) = (index_value(parts[0]), index_value(parts[1])) else {
+        return [];
+    };
+    if parts.all(is_index) {
+        [first, second]
+    } else {
+        []
+    }
+}
+
+fn index_value(digits: String) -> Option[String] {
+    let value = parse_int_literal_text(digits)?;
+    if value <= LARGEST_INDEX {
+        Some(f"{value}")
+    } else {
+        None
+    }
+}

@@ -112,6 +112,23 @@ pub fn lex(source: String, file: String) -> Lexed {
     lexer.lexed()
 }
 
+/// An escape in the text of an f-string.
+pub struct Escape {
+    /// `None` when it has an error.
+    pub value: Option[Char],
+    /// The place behind it.
+    pub end: Int,
+    pub diagnostics: Vec[Diagnostic],
+}
+
+/// Reads the escape at the start of `source`, which is a `\\`.
+pub fn lex_escape(source: String, file: String) -> Escape {
+    let mut lexer = Lexer::new(source, file);
+    lexer.offset = 1;
+    let value = lexer.lex_escape_sequence();
+    Escape {value: value, end: lexer.offset, diagnostics: lexer.diagnostics}
+}
+
 /// Like `lex`, and also gives the comments in the order of the source.
 pub fn lex_with_comments(source: String, file: String) -> Lexed {
     let mut lexer = Lexer::new(source, file);

@@ -1,0 +1,241 @@
+/// The text and the expressions of an f-string.
+module parser.templates;
+
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.lexer;
+import lexer.templates;
+import lexer.tokens;
+import parser.expressions;
+import parser.levels;
+import parser.state;
+import source.span;
+import std.bytes;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+const OPEN_BRACE: UInt8 = 123;
+
+const CLOSE_BRACE: UInt8 = 125;
+
+const BACKSLASH: UInt8 = 92;
+
+impl Parser {
+    /// `raw` is the text of the token at `token` between its quotes.
+    pub(crate) fn parse_template_literal(&mut self, raw: String, token: Span) -> Option[Expr] {
+        let data = bytes.from_string(raw);
+        let len = bytes.byte_len(data);
+        let offset = token.start + template_text_start(token, raw);
+        let mut template = "";
+        let mut literal = "";
+        let mut args = [];
+        // The text from `start` to `at` is not in `literal` yet.
+        let mut start = 0;
+        let mut at = 0;
+        while at < len {
+            let byte = byte_at(data, at);
+            if byte != BACKSLASH && byte != OPEN_BRACE && byte != CLOSE_BRACE {
+                at += 1;
+                continue;
+            };
+            literal += bytes.byte_substring(raw, start, at);
+            if byte == BACKSLASH {
+                let (letter, end) = self.parse_template_escape(raw, at, offset, token.end)?;
+                literal += letter;
+                at = end;
+            } else if byte_at(data, at + 1) == byte {
+                literal += if byte == OPEN_BRACE {
+                    "{"
+                } else {
+                    "}"
+                };
+                at += 2;
+            } else if byte == CLOSE_BRACE {
+                self.error(
+                    "E1001",
+                    "unescaped '}' in template string; use '\\}' or '}}' for a literal brace",
+                    Span::new(offset + at, offset + at + 1),
+                );
+                return None;
+            } else {
+                let Some(end) = end_of_expression(raw, at + 1) else {
+                    let place = Span::new(offset + at, token.end);
+                    self.error("E1001", "unterminated interpolation expression", place);
+                    return None;
+                };
+                let source = string.trim_start(bytes.byte_substring(raw, at + 1, end));
+                if source.is_empty() {
+                    let place = Span::new(offset + at + 1, offset + end);
+                    self.error("E1001", "empty interpolation expression", place);
+                    return None;
+                };
+                let place = offset + end - string.byte_count(source);
+                let expr = self.parse_template_expression(source, place)?;
+                template += f"{escape_template_text(literal)}{{{args.len()}}}";
+                literal = "";
+                args = args.push(expr);
+                at = end + 1;
+            };
+            start = at;
+        };
+        literal += bytes.byte_substring(raw, start, len);
+        let kind = if args.is_empty() {
+            ExprKind::String(literal)
+        } else {
+            template += escape_template_text(literal);
+            ExprKind::TemplateLiteral {template: template, args: args}
+        };
+        Some(Expr {kind: kind, span: token})
+    }
+
+    /// Parses the expression between two braces. `offset` is its place in the file.
+    fn parse_template_expression(&mut self, source: String, offset: Int) -> Option[Expr] {
+        let lexed = lex_template_expression(source, self.file);
+        let tokens = lexed.tokens.map_vec(|it| it.moved_by(offset));
+        let mut errors = lexed.diagnostics;
+
+        // The parts of it have places in the file, and not in `source`. So it has no source.
+        let mut inner = Parser::new("", self.file, tokens);
+        inner.levels.open = self.levels.open;
+        inner.for_counter = self.for_counter;
+        inner.tuple_binding_counter = self.tuple_binding_counter;
+        inner.in_ensures = self.in_ensures;
+        let expr = inner.parse_expr();
+        if inner.levels.height > self.levels.height {
+            self.levels.height = inner.levels.height;
+        };
+        if let Some(found) = inner.levels.too_deep {
+            let mut too_deep = found;
+            too_deep.diagnostics = self.diagnostics.len();
+            self.levels.too_deep = Some(too_deep);
+            return None;
+        };
+        if expr.is_some() && inner.at(Colon) {
+            let colon = inner.current_span().start - offset;
+            // The text behind the colon is no code: `10f` in `:.10f` is no wrong number.
+            errors = errors.filter_vec(|it: Diagnostic| it.spans.any(|span| span.start < colon));
+            let end = string.byte_count(source);
+            let help = format_specifier_help(
+                bytes.byte_substring(source, 0, colon),
+                bytes.byte_substring(source, colon + 1, end),
+            );
+            let place = Span::new(offset + colon, offset + string.byte_count(source.trim_end()));
+            let message = "an f-string has no format specifiers";
+            inner.report(Diagnostic::error("E1001", message, self.file, place).with_help(help));
+        } else if expr.is_some() && !inner.at(Eof) {
+            let place = inner.current_span();
+            let message = "expected end of interpolation expression";
+            let error = Diagnostic::error("E1001", message, self.file, place);
+            // `f"{a", "b}"`: the text behind the braces looks like a string.
+            let is_text = match inner.kind() {
+                TokenKind::String(_) => true,
+                _ => false,
+            };
+            inner.report(
+                if is_text {
+                    error.with_help("is a `}` missing before this quote?")
+                } else {
+                    error
+                },
+            );
+        };
+        for error in errors {
+            self.report(moved_diagnostic(error, offset));
+        };
+        self.diagnostics = vec.append(self.diagnostics, inner.diagnostics);
+        self.for_counter = inner.for_counter;
+        self.tuple_binding_counter = inner.tuple_binding_counter;
+        expr
+    }
+
+    /// The value of the escape at `at` in `raw`, and the place behind it. `offset` is the place of
+    /// `raw` in the file, and `end` the end of the f-string there.
+    fn parse_template_escape(
+        &mut self,
+        raw: String,
+        at: Int,
+        offset: Int,
+        end: Int,
+    ) -> Option[(String, Int)] {
+        if at + 1 >= string.byte_count(raw) {
+            let place = Span::new(offset + at, end);
+            self.error("E0006", "unterminated template string literal", place);
+            return None;
+        };
+        let value = match bytes.byte_substring(raw, at + 1, at + 2) {
+            "n" => "\n",
+            "r" => "\r",
+            "t" => "\t",
+            "0" => "\0",
+            "\"" => "\"",
+            "'" => "'",
+            "\\" => "\\",
+            "{" => "{",
+            "}" => "}",
+            _ => {
+                // It is an escape of a code point, or no escape.
+                let rest = bytes.byte_substring(raw, at, string.byte_count(raw));
+                let escape = lex_escape(rest, self.file);
+                for error in escape.diagnostics {
+                    self.report(moved_diagnostic(error, offset + at));
+                };
+                return Some((f"{escape.value?}", at + escape.end));
+            },
+        };
+        Some((value, at + 2))
+    }
+}
+
+fn byte_at(data: Bytes, at: Int) -> UInt8 {
+    bytes.byte_at(data, at).unwrap_or(0)
+}
+
+/// The diagnostic of a part of a file that starts at `offset`.
+fn moved_diagnostic(diagnostic: Diagnostic, offset: Int) -> Diagnostic {
+    let mut moved = diagnostic;
+    moved.spans = moved.spans.map_vec(|it: DiagnosticSpan| -> DiagnosticSpan {
+        let mut span = it;
+        span.start += offset;
+        span.end += offset;
+        span
+    });
+    moved.suggested_fixes = moved.suggested_fixes.map_vec(|it: SuggestedFix| -> SuggestedFix {
+        let mut fix = it;
+        fix.start = fix.start.map(|at| at + offset);
+        fix.end = fix.end.map(|at| at + offset);
+        fix
+    });
+    moved
+}
+
+/// The help for `f"{x:.3}"`. `specifier` is the text behind the colon.
+fn format_specifier_help(value: String, specifier: String) -> String {
+    let mut digits = specifier.trim();
+    let (function, others) = if digits.ends_with("e") || digits.ends_with("E") {
+        (
+            "float_to_exponent",
+            "always writes an exponent, and `string.float_to_fixed` writes none",
+        )
+    } else {
+        (
+            "float_to_fixed",
+            "writes a number of digits after the point, `string.float_to_precision` a number of significant digits, and `string.float_to_exponent` always an exponent",
+        )
+    };
+    while digits.ends_with("f") || digits.ends_with("e") || digits.ends_with("E") {
+        digits = bytes.byte_substring(digits, 0, string.byte_count(digits) - 1);
+    };
+    let decimals = without_prefix(digits, ".").and_then(small_number).unwrap_or(2);
+    f"call a function in the braces, after `import std.string;`: `string.{function}({value.trim()}, {decimals})` {others}"
+}
+
+/// The number of up to 16 bits that `text` is.
+fn small_number(text: String) -> Option[Int] {
+    match text.parse_int() {
+        Ok(number) if number >= 0 && number <= 65535 => Some(number),
+        _ => None,
+    }
+}

@@ -1,0 +1,166 @@
+/// Tests for the forms of other languages.
+module parser.foreign_tests;
+
+import diagnostics.diagnostics;
+import parser.parser;
+import parser.shapes;
+import std.io;
+import std.option;
+import std.string;
+import std.testing;
+import std.vec;
+
+fn body(code: String) -> String {
+    f"fn main() -> Int {{ {code} 0 }}"
+}
+
+#[test]
+fn test_a_form_in_a_function_becomes_the_right_one() -> () effects { panic } {
+    for case in [
+        ("for (let mut i = 0; i < 3; i += 1) { f(i); }", "for i in 0..3 { f(i); }"),
+        ("for (let i = 0; i <= 3; i++) { f(i); }", "for i in 0..=3 { f(i); }"),
+        ("for i := 0; i < n; i++ { f(i); }", "for i in 0..n { f(i); }"),
+        ("for (let x of v) { f(x); }", "for x in v { f(x); }"),
+        ("for x of v { f(x); }", "for x in v { f(x); }"),
+        ("foreach x in v { f(x); }", "for x in v { f(x); }"),
+        (
+            "for (i, x) in v.enumerate() { f(i); }",
+            "for item in v.enumerate() { let i = item.index; let x = item.value; f(i); }",
+        ),
+        ("for _, x := range v { f(x); }", "for x in v { f(x); }"),
+        ("do { i += 1; } while (i < 3);", "loop { i += 1; if !(i < 3) { break; } }"),
+        ("x := 3; f(x);", "let x = 3; f(x);"),
+        ("x := 3; x = 4;", "let mut x = 3; x = 4;"),
+        ("const x = 3;", "let x = 3;"),
+        ("int x = 3;", "let x: Int = 3;"),
+        ("let a, b = (1, 2);", "let (a, b) = (1, 2);"),
+        ("let a, b = 1, 2;", "let (a, b) = (1, 2);"),
+        ("if n === 1 { }", "if n == 1 { }"),
+        ("if n !== 1 { }", "if n != 1 { }"),
+        ("if n <> 2 { }", "if n != 2 { }"),
+        ("if a and b { }", "if a && b { }"),
+        ("if a or not (1 > 2) { }", "if a || !(1 > 2) { }"),
+        ("if not a { }", "if !a { }"),
+        ("let n = a ? 1 : 2;", "let n = if a { 1 } else { 2 };"),
+        ("let n = 1 if a else 2;", "let n = if a { 1 } else { 2 };"),
+        ("let n = a ?? 2;", "let n = a.unwrap_or(2);"),
+        ("if p is None { }", "if p.is_none() { }"),
+        ("if p is not None { }", "if p.is_some() { }"),
+        ("let p = P { a, b: 2 };", "let p = P { a: a, b: 2 };"),
+        ("let p = P { a = 1, b = 2 };", "let p = P { a: 1, b: 2 };"),
+        ("let n = match 1 { 1 = 2, _ => 3 };", "let n = match 1 { 1 => 2, _ => 3 };"),
+        ("let n = match 1 { case 1 => 2, _ => 3 };", "let n = match 1 { 1 => 2, _ => 3 };"),
+        ("let n = match 1 { 1 => 2, else => 3 };", "let n = match 1 { 1 => 2, _ => 3 };"),
+        ("match 1 { 1 => x = 1, _ => () };", "match 1 { 1 => { x = 1; }, _ => () };"),
+        ("let g = (x: Int) => x + 1;", "let g = |x: Int| x + 1;"),
+        ("f(x => x + 1);", "f(|x| x + 1);"),
+        ("f(lambda x: x + 1);", "f(|x| x + 1);"),
+        ("let g = move |x: Int| x + n;", "let g = |x: Int| x + n;"),
+        ("f::<Int>();", "f::[Int]();"),
+        ("if (a) f(1);", "if (a) { f(1); }"),
+        ("let m = new Map();", "let m = map.new_map();"),
+        ("# text\n f(1);", "// text\n f(1);"),
+    ] {
+        expect_fixed(body(case.0), body(case.1));
+    };
+}
+
+#[test]
+fn test_a_form_outside_of_a_function_becomes_the_right_one() -> () effects { panic } {
+    for case in [
+        ("def g(x: Int) -> Int { x }", "fn g(x: Int) -> Int { x }"),
+        ("async def g(x: Int) -> Int { x }", "async fn g(x: Int) -> Int { x }"),
+        ("class C { a: Int }", "struct C { a: Int }"),
+        ("type C struct { a: Int }", "struct C { a: Int }"),
+        ("export fn g(x: Int) -> Int { x }", "pub fn g(x: Int) -> Int { x }"),
+        ("static X: Int = 1;", "const X: Int = 1;"),
+        ("use std::a;", "import std.a;"),
+        ("from std import a;", "import std.a;"),
+        ("import std::a::{b, c};", "import std.a;"),
+        ("import std.a.{b, c};", "import std.a;"),
+        ("import std.a as a;", "import std.a;"),
+        ("import std.a\nfn g() -> Int { 1 }", "import std.a;\nfn g() -> Int { 1 }"),
+        ("fn g() -> Int { 1 }\nimport std.a;", "import std.a;\nfn g() -> Int { 1 }\n"),
+        ("fn g(x: &mut P) -> Int { 1 }", "fn g(x: RefMut[P]) -> Int { 1 }"),
+        ("fn g<'a>(x: &'a P) -> Int { 1 }", "fn g(x: Ref[P]) -> Int { 1 }"),
+        ("struct R<'a, T> { a: T }", "struct R[T] { a: T }"),
+        ("fn g(x: [Int], y: []Int) -> Int { 1 }", "fn g(x: Vec[Int], y: Vec[Int]) -> Int { 1 }"),
+        ("fn g(x: Int[][]) -> Int { 1 }", "fn g(x: Vec[Vec[Int]]) -> Int { 1 }"),
+        ("fn g(x: Int?) -> Int { 1 }", "fn g(x: Option[Int]) -> Int { 1 }"),
+        ("fn g(x: Int | null) -> Int { 1 }", "fn g(x: Option[Int]) -> Int { 1 }"),
+        ("fn g(x: fn(Int) -> Int) -> Int { 1 }", "fn g(x: Fn(Int) -> Int) -> Int { 1 }"),
+    ] {
+        expect_fixed(case.0, case.1);
+    };
+}
+
+/// The help says what to write, and a fix, when there is one, is a guess.
+#[test]
+fn test_a_form_without_an_equal_one_has_a_help() -> () effects { panic } {
+    for case in [
+        (body("for (i, x) in v { f(i); }"), "`v.enumerate()`"),
+        (body("for (let i = 0; i < 9; i += 2) { f(i); }"), "with other steps"),
+        (body("let n = 7 // 2;\n"), "write `/` for a division"),
+        (body("if 1 in v { }"), "write `values.contains(value)`"),
+        (body("let p = new P(1, 2);"), "a struct value is `P { field: value }`"),
+        (body("let p = P { a: 1, ..q };"), "write each field that is left"),
+        (body("let w = [...v, 1];"), "makes one `Vec` of two"),
+        (body("switch (1) { case 1: f(1); break; }"), "write `match x"),
+        (
+            body("try { f(1); } catch e { f(2); }"),
+            "a function that can fail gives a `Result[T, E]`",
+        ),
+        (body("throw e;"), "write `return Err(e)`"),
+        (body("go f(1);"), "AICore has no `go`"),
+        (body("defer f(1);"), "`impl Drop`"),
+        (body("del x;"), "at the end of its block"),
+        (body("if a = 2 { }"), "write `==` to compare"),
+        (body("if a:\n f(1);"), "a block is in braces"),
+        ("#include <a>", "no preprocessor"),
+        ("class C { fn f(self: C) -> Int { 1 } }", "an `impl` for the methods"),
+        ("interface C { fn f(self: C) -> Int; }", "`trait C[T]"),
+        ("var x: Int = 1;", "`count: RefMut[Int]`"),
+        ("import { a } from \"b\";", "an import names a module"),
+        ("import std.a as b;", "has one name"),
+        ("fn g(x: Int | String) -> Int { 1 }", "is an `enum`"),
+        ("fn g(x: Int = 3) -> Int { x }", "has no default value"),
+    ] {
+        expect_error(case.0, "E1325", [case.1]);
+        expect_unfixed(case.0);
+    };
+}
+
+/// `P { a: 1, ..q }` in a file with the struct: the other fields come from `q`.
+#[test]
+fn test_the_other_fields_come_from_the_other_value() -> () effects { panic } {
+    let declaration = "struct P { a: Int, b: Int }";
+    expect_fixed(
+        f"{declaration} {body("let p = P { a: 1, ..q };")}",
+        f"{declaration} {body("let p = P { a: 1, b: q.b };")}",
+    );
+}
+
+/// The parser still sees the end of the file.
+#[test]
+fn test_a_form_without_its_end_is_one_error() -> () effects { panic } {
+    for source in [
+        "class C { a: Int",
+        "interface I { fn f(self) -> Int;",
+        "type I interface { fn f() -> Int;",
+        "fn main() -> Int { try { f();",
+        "fn main() -> Int { go f(1",
+        "fn main() -> Int { delete x.a[0",
+    ] {
+        if !codes(source).contains("E1325") {
+            panic(f"{source}\nhas the errors {codes(source)}");
+        };
+    };
+}
+
+/// After a quote without its end the rest of its line is lost, so a missing `;` is a guess.
+#[test]
+fn test_a_fix_after_an_open_quote_is_a_guess() -> () effects { panic } {
+    let source = body("let s = \"a;\n if a and b { }");
+    expect_codes(source, "E0006 E1325 E1033");
+    assert(parse(source, "test.aic").diagnostics[2].suggested_fixes[0].confidence == Guess);
+}

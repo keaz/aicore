@@ -125,14 +125,16 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 | `libs/source` | A span and its JSON, and the lines and columns of a source | `src/span.rs`, `Lines` in `src/diagnostics.rs` |
 | `libs/json_text` | JSON with the bytes of `serde_json`, in the short and in the long form | `src/json_text.rs` |
 | `libs/ast` | The nodes of the syntax tree and their JSON, see [The Nodes](#the-nodes) | `src/ast.rs` |
-| `libs/diagnostics` | A diagnostic, its text and its JSON, and the short names of files in them | `src/diagnostics.rs`, `src/machine_paths.rs`, `diagnostics_pretty` in `src/driver.rs` |
+| `libs/diagnostics` | A diagnostic, its text and its JSON, and the short names of files in them | `src/diagnostics.rs`, `src/machine_paths.rs`, `diagnostics_pretty` in `src/driver.rs`. Of `src/diagnostic_reasoning.rs` only `E1033`, see below |
 | `libs/lexer` | The tokens of a source, those of the expressions in an f-string, and all errors of the lexer | `src/lexer.rs` and `src/lexer/` |
-| `libs/parser` | The syntax tree of a source, and all errors of the parser. In work with `#670` | `src/parser.rs`, `src/parser/` and small files that it uses |
+| `libs/parser` | The syntax tree of a source, and all errors of the parser | `src/parser.rs`, `src/parser/` and small files that it uses |
 | `libs/forms` | The text forms of [port-interfaces.md](port-interfaces.md), and the files that a form is about | `src/port_forms.rs` |
 | `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
 | `tools/aicc` | The program `aicc` | `src/main.rs` |
 
-`aicc` has `--version` and `tokens`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens`, because a form always has such paths. `std/` stands for the folder in `AIC_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
+`aicc` has `--version`, `tokens` and `syntax`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens` and `syntax`, because a form always has such paths. `std/` stands for the folder in `AIC_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
+
+The parser gives a reasoning only for `E1033`, so `libs/diagnostics` has only that part of `src/diagnostic_reasoning.rs`, with its texts written out. `#676` ports the rest, and the catalog that the texts come from.
 
 `libs/lexer` looks at the bytes of a source and not at its letters, because no byte of a letter outside of ASCII can be a sign of the language. Its tests are in the module `lexer.lexer_tests`: the tests of f-strings and of text in other quotes need the whole lexer, and the lexer imports the modules of both, so tests in these modules would be a circle of imports.
 
@@ -162,7 +164,7 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 `scripts/port/equal.py` gives the same command and the same entry of the corpus to both compilers. It compares the bytes of standard output, the bytes of standard error and the exit code.
 
-- `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. The list has `tokens` for all entries (`#668`).
+- `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. The list has `tokens` (`#668`) and `syntax` (`#670`) for all entries.
 - `make port-equal-all` checks all pairs of the corpus, and prints the share of equal pairs for each command.
 
 | Variable | Meaning |
@@ -298,7 +300,7 @@ Some parts of the reference are only lists. Nobody writes them a second time: `m
 | `tables.intrinsics` | `lowered_intrinsics` | the intrinsic functions with code of their own in the code generator | `BUILTIN_INTRINSIC_LOWERINGS` in `src/codegen/mod.rs` |
 | `tables.runtime_declarations` | `runtime_declarations` | the lines that declare functions of the C runtime in each LLVM module | `src/codegen/runtime_declarations.rs` |
 | `tables.std_policy` | `deprecated_apis`, `removed_modules`, `removed_items`, `removed_fields` | what a program must not use any more, and what to use | `src/std_policy.rs` |
-| `tables.attribute_words` | `core_traits`, `promises`, `panic_kinds` | the words that the parser knows in attributes | `src/core_traits.rs`, `src/cost/contracts.rs`, `src/contracts/places.rs` |
+| `tables.words` | `core_traits`, `promises`, `panic_kinds`, `known_effects` | the names in attributes and in clauses for effects that the parser knows | `src/core_traits.rs`, `src/cost/contracts.rs`, `src/contracts/places.rs`, `src/effects.rs` |
 | `tables.foreign_names` | `std_constructors`, `foreign_types` | the function for `new Map()`, and the type for `int` | `src/std_names.rs` |
 
 Some functions of the runtime are declared only in a module that calls them. These declarations are not in the table: their text can depend on a type, so it is a part of the code that writes the call.

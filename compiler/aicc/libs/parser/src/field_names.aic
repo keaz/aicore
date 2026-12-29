@@ -7,6 +7,16 @@ import std.vec;
 
 const NAME: String = "name";
 
+/// The name of a field in written data.
+pub fn written_name(field: Field) -> String {
+    for attr in field.attrs {
+        if attr.name == NAME && renamed(attr).is_some() {
+            return renamed(attr).unwrap_or(field.name);
+        };
+    };
+    field.name
+}
+
 /// The text in `#[name("..")]`, when the attribute has the right form.
 pub fn renamed(attr: Attribute) -> Option[String] {
     if attr.args.len() != 1 {

@@ -1,0 +1,293 @@
+/// Type parameters, their bounds, and `where`.
+module parser.generics;
+
+import ast.nodes;
+import ast.type_texts;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.state;
+import parser.types;
+import source.span;
+import std.option;
+import std.string;
+import std.vec;
+
+pub(crate) struct ParsedBounds {
+    pub(crate) names: Vec[String],
+    pub(crate) items: Vec[ParsedItem],
+}
+
+/// `Item = Int` of the bound `Iterator[Item = Int]`.
+pub(crate) struct ParsedItem {
+    bound: String,
+    name: String,
+    ty: TypeExpr,
+    pub(crate) span: Span,
+}
+
+impl ParsedBounds {
+    pub(crate) fn none() -> ParsedBounds {
+        ParsedBounds {names: [], items: []}
+    }
+
+    /// What these bounds say about the associated types of `owner`.
+    fn items_of(self: ParsedBounds, owner: TypeExpr) -> ItemBound[TypeExpr] {
+        let equal = self.items.map_vec(|it: ParsedItem| -> EqualType[TypeExpr] {
+            let of_trait = type_with(it.bound, owner, it.span);
+            EqualType {
+                item: type_with(f"{ASSOCIATED_TYPE_PREFIX}{it.name}", of_trait, it.span),
+                bound: it.bound,
+                name: it.name,
+                ty: it.ty,
+                span: it.span,
+            }
+        });
+        ItemBound {owner: owner, bounds: [], equal: equal, span: owner.span}
+    }
+}
+
+fn type_with(name: String, arg: TypeExpr, span: Span) -> TypeExpr {
+    TypeExpr {kind: Named {name: name, args: [arg]}, span: span}
+}
+
+impl Parser {
+    /// The type parameters of a function, and its effect variables.
+    pub(crate) fn parse_function_generics(&mut self) -> (Vec[GenericParam], Vec[EffectName]) {
+        if !self.at(LBracket) {
+            return ([], []);
+        };
+        self.bump();
+        let mut params: Vec[GenericParam] = [];
+        let mut effect_names: Vec[EffectName] = [];
+        while !self.at(RBracket) {
+            if self.at_effect_variable() {
+                let effect = self.parse_effect_variable();
+                let is_repeated = effect_names.any(|it: EffectName| it.name == effect.name)
+                    || params.any(|it: GenericParam| it.name == effect.name);
+                let (name, span) = (effect.name, effect.span);
+                self.refuse_repeated_name(is_repeated, "effect variable", name, span);
+                effect_names = effect_names.push(effect);
+            } else if let Some(name, span) = self.expect_ident(
+                "E1020",
+                "expected generic parameter",
+            ) {
+                let mut bounds = ParsedBounds::none();
+                if self.takes(Colon) {
+                    bounds = self.parse_bounds("expected trait bound after ':'");
+                };
+                let is_repeated = params.any(|p: GenericParam| p.name == name)
+                    || effect_names.any(|it: EffectName| it.name == name);
+                self.refuse_repeated_name(is_repeated, "type parameter", name, span);
+                let items = bounds.items_of(named_type(name, span));
+                params = params.push(
+                    GenericParam {
+                        name: name,
+                        bounds: bounds.names,
+                        items: if items.equal.is_empty() {
+                            []
+                        } else {
+                            [items]
+                        },
+                        span: span,
+                    },
+                );
+            } else {
+                break;
+            };
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        let _ = self.expect(RBracket, "E1021", "expected ']' after generic parameters");
+        (params, effect_names)
+    }
+
+    /// `Show + Iterator[Item = Int]`
+    pub(crate) fn parse_bounds(&mut self, message: String) -> ParsedBounds {
+        let mut bounds = ParsedBounds::none();
+        while let Some(first, span) = self.expect_ident("E1059", message) {
+            let mut bound = first;
+            if self.parse_module_path(&mut bound, span.end).is_none() {
+                break;
+            };
+            let has_items = self.at(LBracket)
+                && is_name(self.kind_after(1))
+                && (self.kind_after(2) == TokenKind::Eq || self.kind_after(2) == Colon);
+            let is_parsed = if has_items {
+                self.parse_equal_items(bound, &mut bounds)
+            } else if self.at(LBracket) {
+                self.refuse_type_args_of_bound(bound)
+            } else {
+                Some(())
+            };
+            if is_parsed.is_none() {
+                break;
+            };
+            if !bounds.names.contains(bound) {
+                bounds.names = bounds.names.push(bound);
+            };
+            if !self.takes(Plus) {
+                break;
+            }
+        };
+        bounds
+    }
+
+    /// `E1059`: `T: Convert[Int]`. A bound has a trait with one type parameter, which is
+    /// `T`.
+    pub(crate) fn refuse_type_args_of_bound(&mut self, bound: String) -> Option[()] {
+        let start = self.current_span().start;
+        self.bump(); // [
+        while !self.at(RBracket) {
+            self.parse_type()?;
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        self.expect(RBracket, "E1028", "expected ']' after type arguments")?;
+        let message = f"the bound '{bound}' cannot have type arguments";
+        let help = f"write `{bound}`, or `{bound}[Item = Int]` to say what its associated type 'Item' is; for a trait with more type parameters, declare a trait that has it as its supertrait: `trait Wanted[T]: {bound}[T, ..];`";
+        let span = Span::new(start, self.previous_span().end);
+        self.report(Diagnostic::error("E1059", message, self.file, span).with_help(help));
+        Some(())
+    }
+
+    /// `E1059`: `T: Source[Item: Show]`.
+    pub(crate) fn refuse_bound_in_bound(&mut self, bound: String, name: String, start: Int) -> () {
+        self.bump(); // :
+        let bounds = self.parse_bounds("expected trait bound after ':'");
+        let message = f"the bound '{bound}' cannot have a bound for its type '{name}'";
+        let help = f"write it after the head, with the name of the type parameter: `where T::{name}: {string.join(bounds.names, " + ")}`";
+        let span = Span::new(start, self.previous_span().end);
+        self.report(Diagnostic::error("E1059", message, self.file, span).with_help(help));
+    }
+
+    /// `[Item = Int, State = Int]` after the bound `bound`.
+    pub(crate) fn parse_equal_items(
+        &mut self,
+        bound: String,
+        bounds: RefMut[ParsedBounds],
+    ) -> Option[()] {
+        self.bump(); // [
+        while !self.at(RBracket) {
+            let (name, span) = self.expect_ident(
+                "E1059",
+                "expected the name of an associated type",
+            )?;
+            if self.at(Colon) {
+                self.refuse_bound_in_bound(bound, name, span.start);
+                if !self.takes(Comma) {
+                    break;
+                };
+                continue;
+            };
+            self.expect(Eq, "E1059", "expected '=' after the name of an associated type")?;
+            let ty = self.parse_type()?;
+            let span = Span::new(span.start, ty.span.end);
+            bounds.items = bounds.items.push(ParsedItem {
+                bound: bound,
+                name: name,
+                ty: ty,
+                span: span,
+            });
+            if !self.takes(Comma) {
+                break;
+            }
+        };
+        self.expect(RBracket, "E1028", "expected ']' after type arguments")?;
+        Some(())
+    }
+
+    /// `where T: Show, T::Item: Order`: gives the type parameters with these bounds too.
+    pub(crate) fn parse_where_clause(&mut self, given: Vec[GenericParam]) -> Vec[GenericParam] {
+        let mut generics = given;
+        if !self.takes(KwWhere) {
+            return generics;
+        };
+        loop {
+            let message = "expected generic parameter in where clause";
+            let Some(name, span) = self.expect_ident("E1020", message) else {
+                return generics;
+            };
+            let Some(subject) = self.parse_associated_path(named_type(name, span)) else {
+                return generics;
+            };
+            let item = associated_type(subject);
+            if item.is_some() && self.takes(TokenKind::Eq) {
+                let item_name = item.map(|it| it.name).unwrap_or("");
+                if self.refuse_equal_in_where(name, item_name, subject.span.start).is_none() {
+                    return generics;
+                }
+            } else {
+                let message = "expected ':' after generic parameter in where clause";
+                if self.expect(Colon, "E1023", message).is_none() {
+                    return generics;
+                };
+                let parsed = self.parse_bounds("expected trait bound in where clause");
+                match vec.index_of(generics.map_vec(|it| it.name), name) {
+                    Some(at) => {
+                        generics[at] = with_bounds(generics[at], parsed, subject);
+                    },
+                    None => {
+                        let message = f"where clause references unknown generic parameter '{name}'";
+                        self.report(
+                            Diagnostic::error("E1259", message, self.file, span).with_help(
+                                "declare the generic parameter in the function signature",
+                            ),
+                        );
+                    },
+                }
+            };
+            if !self.takes(Comma) {
+                return generics;
+            }
+        }
+    }
+
+    /// `where T::Item = Int`, after the `=`.
+    fn refuse_equal_in_where(&mut self, owner: String, item: String, start: Int) -> Option[()] {
+        self.parse_type()?;
+        let span = Span::new(start, self.previous_span().end);
+        let message = "a `where` clause cannot say what an associated type is";
+        let help = f"say it in the bound with the trait: `{owner}: Trait[{item} = Int]`";
+        self.report(Diagnostic::error("E1059", message, self.file, span).with_help(help));
+        Some(())
+    }
+
+    /// `E1111`: a parameter or type parameter has the name of an earlier one of the
+    /// same list, so the earlier one could never be used.
+    pub(crate) fn refuse_repeated_name(
+        &mut self,
+        is_repeated: Bool,
+        kind: String,
+        name: String,
+        span: Span,
+    ) -> () {
+        if is_repeated {
+            self.report(
+                Diagnostic::error(
+                    "E1111",
+                    f"{kind} '{name}' is declared more than once",
+                    self.file,
+                    span,
+                ).with_help(f"give each {kind} a name of its own"),
+            );
+        }
+    }
+}
+
+/// The type parameter with the bounds of `where subject: ..`.
+fn with_bounds(given: GenericParam, parsed: ParsedBounds, subject: TypeExpr) -> GenericParam {
+    let mut param = given;
+    let mut items = parsed.items_of(subject);
+    if associated_type(subject).is_some() {
+        items.bounds = parsed.names;
+    } else {
+        let new = parsed.names.filter_vec(|bound| !param.bounds.contains(bound));
+        param.bounds = vec.append(param.bounds, new);
+    };
+    if !items.bounds.is_empty() || !items.equal.is_empty() {
+        param.items = param.items.push(items);
+    };
+    param
+}

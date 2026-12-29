@@ -1,0 +1,626 @@
+/// The tokens of a file with a form of another language, and what such a form becomes.
+module parser.foreign_view;
+
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.statements;
+import source.span;
+import std.bytes;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The tokens from `start` to the one before `end`.
+pub(crate) struct Run {
+    pub(crate) start: Int,
+    pub(crate) end: Int,
+}
+
+impl Run {
+    pub(crate) fn is_empty(self: Run) -> Bool {
+        self.start >= self.end
+    }
+
+    pub(crate) fn len(self: Run) -> Int {
+        self.end - self.start
+    }
+
+    pub(crate) fn indexes(self: Run) -> Vec[Int] {
+        vec.range(self.start, self.end)
+    }
+}
+
+pub(crate) fn run(start: Int, end: Int) -> Run {
+    Run {start: start, end: end}
+}
+
+/// A part of what the parser reads in the place of a form.
+pub(crate) enum Piece {
+    Written(String),
+    Kept(Run),
+}
+
+/// A form of another language in the tokens.
+pub(crate) struct Found {
+    pub(crate) message: String,
+    pub(crate) help: Option[String],
+    /// The tokens of the form.
+    pub(crate) at: Run,
+    /// What the parser reads in their place.
+    pub(crate) becomes: Vec[Piece],
+    /// `None`: the help says it all, and there is no fix.
+    pub(crate) fix: Option[Confidence],
+    /// The place of the fix, when it is not that of the tokens.
+    pub(crate) place: Option[Span],
+    /// The text of the fix, when it is not what the parser reads.
+    pub(crate) replacement: Option[String],
+    /// The module that the fix also imports at the start of the file.
+    pub(crate) imported: Option[String],
+    /// Nothing after the form has a meaning for the parser.
+    pub(crate) is_last: Bool,
+}
+
+impl Found {
+    /// The form in the tokens `at` is `becomes` in this language.
+    pub(crate) fn new(at: Run, becomes: Vec[Piece], message: String) -> Found {
+        Found {
+            message: message,
+            help: None,
+            at: at,
+            becomes: becomes,
+            fix: Some(Certain),
+            place: None,
+            replacement: None,
+            imported: None,
+            is_last: false,
+        }
+    }
+
+    /// The same with one text for the tokens.
+    pub(crate) fn swap(at: Run, by: String, message: String) -> Found {
+        Found::new(at, [Written(by)], message)
+    }
+
+    pub(crate) fn with_help(self: Found, help: String) -> Found {
+        let mut found = self;
+        found.help = Some(help);
+        found
+    }
+
+    pub(crate) fn guess_if(self: Found, is_guess: Bool) -> Found {
+        let mut found = self;
+        if is_guess && found.fix.is_some() {
+            found.fix = Some(Guess);
+        };
+        found
+    }
+
+    pub(crate) fn without_fix(self: Found) -> Found {
+        let mut found = self;
+        found.fix = None;
+        found
+    }
+
+    pub(crate) fn with_place(self: Found, start: Int, end: Int) -> Found {
+        let mut found = self;
+        found.place = Some(Span::new(start, end));
+        found
+    }
+
+    pub(crate) fn last(self: Found) -> Found {
+        let mut found = self.without_fix();
+        found.is_last = true;
+        found
+    }
+}
+
+/// The tokens of a file. An index outside of them is the end of the file.
+pub(crate) struct View {
+    pub(crate) source: String,
+    pub(crate) tokens: Vec[Token],
+}
+
+impl View {
+    pub(crate) fn kind(&self, i: Int) -> TokenKind {
+        if i < 0 || i >= self.tokens.len() {
+            Eof
+        } else {
+            self.tokens[i].kind
+        }
+    }
+
+    pub(crate) fn is(&self, i: Int, kind: TokenKind) -> Bool {
+        self.kind(i) == kind
+    }
+
+    pub(crate) fn is_one_of(&self, i: Int, kinds: Vec[TokenKind]) -> Bool {
+        kinds.contains(self.kind(i))
+    }
+
+    /// The name at `i`, which is no keyword.
+    pub(crate) fn word(&self, i: Int) -> Option[String] {
+        match self.kind(i) {
+            Ident(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_word(&self, i: Int) -> Bool {
+        self.word(i).is_some()
+    }
+
+    /// Whether the name at `i` is one of these.
+    pub(crate) fn is_word(&self, i: Int, words: Vec[String]) -> Bool {
+        match self.kind(i) {
+            Ident(name) => words.contains(name),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn span(&self, i: Int) -> Span {
+        if i < 0 || i >= self.tokens.len() {
+            let end = string.byte_count(self.source);
+            Span::new(end, end)
+        } else {
+            self.tokens[i].span
+        }
+    }
+
+    pub(crate) fn span_of(&self, at: Run) -> Span {
+        let start = self.span(at.start).start;
+        if at.is_empty() {
+            return Span::new(start, start);
+        };
+        let end = self.span(at.end - 1).end;
+        Span::new(
+            start,
+            if end > start {
+                end
+            } else {
+                start
+            },
+        )
+    }
+
+    pub(crate) fn text(&self, at: Run) -> String {
+        let span = self.span_of(at);
+        bytes.byte_substring(self.source, span.start, span.end)
+    }
+
+    /// Whether nothing is between the token `i` and the next one.
+    pub(crate) fn touches_next(&self, i: Int) -> Bool {
+        self.span(i).end == self.span(i + 1).start
+    }
+
+    /// Whether the token `i` is the first one of its line.
+    pub(crate) fn starts_line(&self, i: Int) -> Bool {
+        if i <= 0 {
+            return i == 0;
+        };
+        let start = self.span(i - 1).end;
+        let end = self.span(i).start;
+        start < end && bytes.byte_substring(self.source, start, end).contains("\n")
+    }
+
+    /// The first token after the line of `i`.
+    pub(crate) fn end_of_line(&self, i: Int) -> Int {
+        let from = self.span(i).start;
+        let whole = string.byte_count(self.source);
+        let rest = bytes.byte_substring(self.source, from, whole);
+        let end = match string.split_first(rest, "\n") {
+            Some(parts) => from + string.byte_count(parts[0]),
+            None => whole,
+        };
+        let mut last = i;
+        while last < self.tokens.len() && !self.is(last, Eof) && self.span(last).start < end {
+            last += 1;
+        };
+        last
+    }
+
+    /// The bracket that closes the one at `open`.
+    pub(crate) fn closer(&self, open: Int) -> Option[Int] {
+        let mut depth = 0;
+        for i in open..self.tokens.len() {
+            let kind = self.kind(i);
+            if opens(kind) {
+                depth += 1;
+            } else if closes(kind) {
+                depth -= 1;
+                if depth <= 0 {
+                    return if depth == 0 {
+                        Some(i)
+                    } else {
+                        None
+                    };
+                };
+            };
+        };
+        None
+    }
+
+    /// The bracket that opens the one at `close`.
+    pub(crate) fn opener(&self, close: Int) -> Option[Int] {
+        let mut depth = 0;
+        let mut i = close;
+        while i >= 0 {
+            let kind = self.kind(i);
+            if closes(kind) {
+                depth += 1;
+            } else if opens(kind) {
+                depth -= 1;
+                if depth <= 0 {
+                    return if depth == 0 {
+                        Some(i)
+                    } else {
+                        None
+                    };
+                };
+            };
+            i -= 1;
+        };
+        None
+    }
+
+    /// The first token after the bracket that starts at `i` and all that is in it, or the
+    /// token after `i`.
+    pub(crate) fn next(&self, i: Int) -> Int {
+        if opens(self.kind(i)) {
+            self.closer(i).unwrap_or(i) + 1
+        } else {
+            i + 1
+        }
+    }
+
+    /// The bracket around the token `i`.
+    pub(crate) fn around(&self, i: Int) -> Option[Int] {
+        let mut at = i - 1;
+        while at >= 0 {
+            let kind = self.kind(at);
+            if opens(kind) {
+                return Some(at);
+            };
+            if closes(kind) {
+                at = self.opener(at)?;
+            };
+            at -= 1;
+        };
+        None
+    }
+
+    /// The end of the expression that starts at `from`.
+    pub(crate) fn end_from(&self, from: Int) -> Int {
+        self.end_before(from, |_it: Int| false)
+    }
+
+    /// The end of the expression that starts at `from`: a token outside of brackets where an
+    /// expression ends, or that `stop` names.
+    pub(crate) fn end_before(&self, from: Int, stop: Fn(Int) -> Bool) -> Int {
+        let mut i = from;
+        while i < self.tokens.len() {
+            let kind = self.kind(i);
+            let ends = closes(kind) || [Semi, Comma, FatArrow, KwElse, Eof].contains(kind);
+            // A `{` after the start belongs to a head, or to a literal of the struct before it.
+            let is_block = i > from && kind == LBrace && !self.is_struct_literal(i);
+            if ends || is_block || (i > from && stop(i)) {
+                return i;
+            };
+            i = self.next(i);
+        };
+        self.tokens.len()
+    }
+
+    /// The first token of the expression that has the token `at` in it, outside of brackets.
+    pub(crate) fn start_of(&self, at: Int) -> Int {
+        let mut start = at + 1;
+        while start > 0 {
+            let i = start - 1;
+            let kind = self.kind(i);
+            if closes(kind) {
+                // `} x`: the block before is a statement of its own.
+                if kind == RBrace && start <= at && self.starts_expression(start) {
+                    return start;
+                };
+                let Some(open) = self.opener(i) else {
+                    return start;
+                };
+                start = open;
+                continue;
+            };
+            if opens(kind) || assignment_operator(kind).is_some() || is_before_expression(kind) {
+                return start;
+            };
+            start = i;
+        };
+        0
+    }
+
+    /// The first token of the statement or item that has the token `at` in it.
+    pub(crate) fn start_of_statement(&self, at: Int) -> Int {
+        let mut start = at;
+        while start > 0 {
+            let i = start - 1;
+            let kind = self.kind(i);
+            if [Semi, LBrace, RBrace].contains(kind) {
+                return start;
+            };
+            if closes(kind) {
+                let Some(open) = self.opener(i) else {
+                    return start;
+                };
+                start = open;
+            } else {
+                start = i;
+            };
+        };
+        0
+    }
+
+    /// The first token after the block or the `;` that ends the statement at `start`. The end of
+    /// the file belongs to no statement: without it, the parser does not stop.
+    pub(crate) fn end_of_statement(&self, start: Int) -> Int {
+        let end = self.tokens.len() - 1;
+        let mut i = start;
+        while i < end {
+            match self.kind(i) {
+                Semi => {
+                    return i + 1;
+                },
+                RBrace => {
+                    return i;
+                },
+                LBrace => {
+                    return match self.closer(i) {
+                        Some(close) => close + 1,
+                        None => end,
+                    };
+                },
+                kind if opens(kind) => {
+                    i = self.closer(i).unwrap_or(end) + 1;
+                },
+                _ => {
+                    i += 1;
+                },
+            }
+        };
+        end
+    }
+
+    /// The parts of the list in the brackets at `open`, without the commas.
+    pub(crate) fn elements(&self, open: Int) -> Option[Vec[Run]] {
+        let close = self.closer(open)?;
+        let mut found = [];
+        let mut start = open + 1;
+        let mut i = open + 1;
+        while i < close {
+            if self.is(i, Comma) {
+                found = found.push(run(start, i));
+                start = i + 1;
+            };
+            i = self.next(i);
+        };
+        if start < close {
+            found = found.push(run(start, close));
+        };
+        Some(found)
+    }
+
+    /// Whether the `{` starts a literal of the struct that the token before names.
+    fn is_struct_literal(&self, open: Int) -> Bool {
+        self.word(open - 1).map(|it: String| starts_with_capital(it)).unwrap_or(false)
+            && self.has_word(open + 1)
+            && self.is(open + 2, Colon)
+    }
+
+    pub(crate) fn ends_expression(&self, i: Int) -> Bool {
+        match self.kind(i) {
+            Ident(_)
+                | TokenKind::Int(_)
+                | TokenKind::Float(_)
+                | TokenKind::String(_)
+                | TokenKind::Template(_)
+                | TokenKind::Char(_)
+                | KwTrue
+                | KwFalse
+                | KwNull
+                | RParen
+                | RBracket
+                | RBrace
+                | Question => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn starts_expression(&self, i: Int) -> Bool {
+        match self.kind(i) {
+            LParen
+                | LBracket
+                | Minus
+                | Bang
+                | Tilde
+                | Star
+                | Ampersand
+                | Pipe
+                | OrOr
+                | KwIf
+                | KwMatch => true,
+            RParen | RBracket | RBrace | Question => false,
+            _ => self.ends_expression(i),
+        }
+    }
+
+    /// Whether the tokens are one value without an operator: `a`, `f(x).b`, `(a + b)`.
+    pub(crate) fn is_operand(&self, at: Run) -> Bool {
+        let mut i = at.start;
+        while i < at.end {
+            let kind = self.kind(i);
+            let is_part = opens(kind)
+                || kind == Dot
+                || kind == ColonColon
+                || self.ends_expression(i);
+            // Two values without an operator between them are none.
+            let is_second = i > at.start
+                && self.starts_expression(i)
+                && !opens(kind)
+                && !self.is(i - 1, Dot)
+                && !self.is(i - 1, ColonColon);
+            if !is_part || is_second || kind == LBrace {
+                return false;
+            };
+            i = self.next(i);
+        };
+        !at.is_empty()
+    }
+
+    /// The tokens as one operand: in parentheses when there is an operator in them.
+    pub(crate) fn operand(&self, at: Run) -> Vec[Piece] {
+        if self.is_operand(at) {
+            [Kept(at)]
+        } else {
+            [Written("("), Kept(at), Written(")")]
+        }
+    }
+
+    /// Whether no block is open at `i`. After an error the parser can look for an item in
+    /// the middle of a function.
+    pub(crate) fn is_top_level(&self, i: Int) -> Bool {
+        let mut depth = 0;
+        for at in 0..i {
+            if self.is(at, LBrace) {
+                depth += 1;
+            } else if self.is(at, RBrace) {
+                depth -= 1;
+            };
+        };
+        depth == 0
+    }
+
+    /// Whether these tokens give the variable `name` another value.
+    pub(crate) fn changes(&self, name: String, at: Run) -> Bool {
+        let is_step = |i: Int, kind: TokenKind| -> Bool {
+            self.is(i, kind) && self.is(i + 1, kind) && self.touches_next(i)
+        };
+        at.indexes().any(|i: Int| {
+            // `x := 1` is a new variable.
+            let is_other = self.is_one_of(i - 1, [KwLet, KwMut, Dot]);
+            let is_new = assignment_operator(self.kind(i + 1)).is_some()
+                || is_step(i + 1, Plus)
+                || is_step(i + 1, Minus);
+            self.is_word(i, [name]) && is_new && !is_other
+        })
+    }
+
+    /// The end of the block that has the token `i` in it.
+    pub(crate) fn end_of_block(&self, i: Int) -> Int {
+        let mut depth = 0;
+        for at in i..self.tokens.len() {
+            if self.is(at, LBrace) {
+                depth += 1;
+            } else if self.is(at, RBrace) {
+                if depth == 0 {
+                    return at;
+                };
+                depth -= 1;
+            };
+        };
+        self.tokens.len()
+    }
+
+    /// `name`, or the first of `name2`, `name3` .. that the file does not use.
+    pub(crate) fn unused_name(&self, name: String) -> String {
+        let mut found = name;
+        let mut number = 2;
+        while run(0, self.tokens.len()).indexes().any(|i: Int| self.is_word(i, [found])) {
+            found = f"{name}{number}";
+            number += 1;
+        };
+        found
+    }
+
+    /// The first index in `at` with this token.
+    pub(crate) fn find(&self, at: Run, kind: TokenKind) -> Option[Int] {
+        at.indexes().find(|i: Int| self.is(i, kind))
+    }
+
+    /// Whether the tokens are names with a `,` between them.
+    pub(crate) fn is_name_list(&self, at: Run) -> Bool {
+        at.indexes().all(|i: Int| if (i - at.start) % 2 == 0 {
+            self.has_word(i)
+        } else {
+            self.is(i, Comma)
+        })
+    }
+
+    /// Whether the token is the word of another language for no value.
+    pub(crate) fn is_nothing(&self, i: Int) -> Bool {
+        self.is(i, KwNull)
+            || self.is_word(i, ["None", "nil", "undefined", "Null", "NULL", "nullptr"])
+    }
+
+    /// Whether the token at `i` ends the operand of a `not`.
+    pub(crate) fn is_logical(&self, i: Int) -> Bool {
+        self.is(i, AndAnd) || self.is(i, OrOr) || self.is_word(i, ["and", "or"])
+    }
+
+    pub(crate) fn is_label(&self, i: Int) -> Bool {
+        match self.kind(i) {
+            Label(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The first token after the lifetimes at `from`: `'a, 'b: 'a + 'c, `.
+    pub(crate) fn end_of_lifetimes(&self, from: Int) -> Int {
+        let mut at = from;
+        while self.is_label(at) {
+            at += 1;
+            while (self.is(at, Colon) || self.is(at, Plus)) && self.is_label(at + 1) {
+                at += 2;
+            };
+            if self.is(at, Comma) {
+                at += 1;
+            };
+        };
+        at
+    }
+}
+
+pub(crate) fn opens(kind: TokenKind) -> Bool {
+    match kind {
+        LParen | LBrace | LBracket => true,
+        _ => false,
+    }
+}
+
+pub(crate) fn closes(kind: TokenKind) -> Bool {
+    match kind {
+        RParen | RBrace | RBracket => true,
+        _ => false,
+    }
+}
+
+/// Whether an expression can start behind this token, and none goes over it.
+fn is_before_expression(kind: TokenKind) -> Bool {
+    match kind {
+        Semi
+            | Comma
+            | Colon
+            | FatArrow
+            | KwReturn
+            | KwLet
+            | KwIf
+            | KwElse
+            | KwWhile
+            | KwMatch
+            | KwFor
+            | KwIn
+            | KwRequires
+            | KwEnsures => true,
+        _ => false,
+    }
+}
+
+pub(crate) fn starts_with_capital(name: String) -> Bool {
+    let first = bytes.byte_at(bytes.from_string(name), 0).unwrap_or(0);
+    first >= 65 && first <= 90
+}

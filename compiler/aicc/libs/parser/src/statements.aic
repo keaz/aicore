@@ -1,0 +1,357 @@
+/// Blocks and statements.
+module parser.statements;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.expressions;
+import parser.nesting;
+import parser.state;
+import source.span;
+import std.bytes;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The operator of `=`, which is `None`, or of `+=` and the like. `None` for other tokens.
+pub(crate) fn assignment_operator(kind: TokenKind) -> Option[Option[BinOp]] {
+    let op = match kind {
+        TokenKind::Eq => {
+            return Some(None);
+        },
+        PlusEq => BinOp::Add,
+        MinusEq => BinOp::Sub,
+        StarEq => BinOp::Mul,
+        SlashEq => BinOp::Div,
+        PercentEq => BinOp::Mod,
+        AmpEq => BinOp::BitAnd,
+        PipeEq => BinOp::BitOr,
+        CaretEq => BinOp::BitXor,
+        LShiftEq => BinOp::Shl,
+        RShiftEq => BinOp::Shr,
+        URShiftEq => BinOp::Ushr,
+        _ => {
+            return None;
+        },
+    };
+    Some(Some(op))
+}
+
+/// What one round of a block gives.
+enum Part {
+    Stmts(Vec[Stmt]),
+    /// The value of the block. Nothing follows it.
+    Tail(Expr),
+}
+
+impl Parser {
+    pub(crate) fn parse_block(&mut self) -> Option[Block] {
+        // In a block, `{` starts block expressions and struct literals again, also when the block
+        // is a part of a head.
+        let braces = self.braces;
+        self.braces = Operand;
+        let block = self.nested_block(
+            |parser: RefMut[Parser]| -> Option[Block] {
+                parser.parse_block_contents()
+            },
+        );
+        self.braces = braces;
+        block
+    }
+
+    fn parse_block_contents(&mut self) -> Option[Block] {
+        let start = self.expect(LBrace, "E1029", "expected '{' to start block")?.start;
+        let mut stmts = [];
+        let mut tail = None;
+        while tail.is_none() && !self.at(RBrace) && !self.at(Eof) {
+            match self.parse_part_of_block() {
+                Some(Stmts(parsed)) => {
+                    for stmt in parsed {
+                        stmts = stmts.push(stmt);
+                    }
+                },
+                Some(Tail(expr)) => {
+                    tail = Some(expr);
+                },
+                None => self.recover_statement(),
+            }
+        };
+        let close = self.expect(RBrace, "E1030", "expected '}' to close block")?;
+        Some(block_of(stmts, tail, Span::new(start, close.end)))
+    }
+
+    fn parse_part_of_block(&mut self) -> Option[Part] {
+        if let Some(stmt) = self.recover_increment_stmt() {
+            return Some(Stmts([stmt]));
+        };
+        self.recover_var_keyword();
+        if self.at(KwLet) {
+            return Some(Stmts(self.parse_let_stmt()?));
+        };
+        if self.at_assignment_stmt_start() {
+            return Some(Stmts([self.parse_assign_stmt()?]));
+        };
+        if self.at(KwReturn) {
+            return self.parse_return_in_block();
+        };
+        let start = self.current_span().start;
+        self.block_statement = Some(start);
+        let expr = self.parse_expr()?;
+        let end = self.current_span();
+        if self.takes(Semi) {
+            let stmt = Stmt::Expr {expr: expr, span: expr.span.join(end)};
+            Some(Stmts([stmt]))
+        } else if is_block_like(expr) && !self.at(RBrace) && !self.at(Eof) {
+            // An expression that ends in `}` is a statement without a `;`.
+            Some(Stmts([expr_stmt(expr)]))
+        } else {
+            Some(Tail(expr))
+        }
+    }
+
+    /// Goes over the `;` of a statement, and gives its end. Without one, `error` is reported at
+    /// `end`, where the `;` belongs, and not at the next token, which is often on the next line.
+    pub(crate) fn end_of_statement(
+        &mut self,
+        code: String,
+        what: String,
+        end: Int,
+    ) -> Int {
+        if self.takes(Semi) {
+            return self.previous_span().end;
+        };
+        let fix = self.semicolon_fix(f"insert ';' after {what}", end);
+        self.report(
+            Diagnostic::error(
+                code,
+                f"expected ';' after {what}",
+                self.file,
+                Span::new(end, end),
+            ).with_fix(fix),
+        );
+        end
+    }
+
+    /// The fix for a missing `;` at `at`. It is certain when the statement is the last text of its
+    /// line. What follows on the line can be a part of the statement.
+    fn semicolon_fix(&mut self, message: String, at: Int) -> SuggestedFix {
+        let data = bytes.from_string(self.source);
+        let mut place = at;
+        while bytes.byte_at(data, place).unwrap_or(0) == 32 {
+            place += 1;
+        };
+        // A line can also have other white space.
+        let rest = self.text(place, place + 80);
+        let line = string.trim_start(string.split(rest, "\n").first().unwrap_or(""));
+        let is_end = line.is_empty() || line.starts_with("}") || line.starts_with("/");
+        if is_end || self.at_one_of([KwLet, KwReturn, KwWhile, KwFor]) {
+            certain_fix(message, ";", at, at)
+        } else {
+            guessed_fix(message, ";", at, at)
+        }
+    }
+
+    /// `return e;` is a statement. Directly before the `}` of the block it is the value of the
+    /// block: `if x > 0 { x } else { return 0 }`.
+    fn parse_return_in_block(&mut self) -> Option[Part] {
+        let expr = self.parse_return_expr()?;
+        if self.at(RBrace) {
+            return Some(Tail(expr));
+        };
+        let value = match expr.kind {
+            ExprKind::Return { expr: Some(value) } => Some(*value),
+            _ => None,
+        };
+        let mut end = expr.span.end;
+        let place = self.current_span();
+        if self.takes(Semi) {
+            end = place.end;
+        } else {
+            let fix = self.semicolon_fix("insert ';' after return", end);
+            self.report(
+                Diagnostic::error("E1034", "expected ';' after return", self.file, place).with_fix(
+                    fix,
+                ),
+            );
+        };
+        Some(Stmts([Stmt::Return {expr: value, span: Span::new(expr.span.start, end)}]))
+    }
+
+    fn parse_assign_stmt(&mut self) -> Option[Stmt] {
+        let start = self.current_span().start;
+        let (target, path) = self.parse_place()?;
+        let Some(op) = assignment_operator(self.kind()) else {
+            let place = self.current_span();
+            self.error(
+                "E1061",
+                "expected assignment operator ('=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=', '>>>=')",
+                place,
+            );
+            return None;
+        };
+        self.bump();
+        let expr = self.parse_expr()?;
+        let end = self.end_of_statement("E1062", "assignment", expr.span.end);
+        let span = Span::new(start, end);
+        Some(Stmt::Assign {target: target, path: path, op: op, expr: expr, span: span})
+    }
+
+    /// The place that an assignment writes: `name`, `*place`, which is what a box holds, or
+    /// `(*place)`, and the fields and indexes behind it.
+    fn parse_place(&mut self) -> Option[(String, Vec[PlaceProjection])] {
+        let start = self.current_span().start;
+        if self.takes(Star) {
+            let (target, path) = self.parse_place()?;
+            let span = Span::new(start, self.previous_span().end);
+            return Some((
+                target,
+                path.push(PlaceProjection::Field {name: DEREF_FIELD, span: span}),
+            ));
+        };
+        let mut target = "";
+        let mut path = [];
+        if self.takes(LParen) {
+            let (inner, inner_path) = self.parse_place()?;
+            self.expect(RParen, "E1037", "expected ')' after expression")?;
+            target = inner;
+            path = inner_path;
+        } else {
+            target = self.expect_ident("E1060", "expected assignment target")?.0;
+        };
+        let rest = self.nested(
+            |parser: RefMut[Parser]| -> Option[Vec[PlaceProjection]] {
+                parser.parse_place_path()
+            },
+        )?;
+        Some((target, vec.append(path, rest)))
+    }
+
+    /// `.field`, `.0` and `[index]` behind the name that an assignment writes.
+    fn parse_place_path(&mut self) -> Option[Vec[PlaceProjection]] {
+        let mut path = [];
+        loop {
+            self.wrap_in_level();
+            let start = self.current_span().start;
+            if self.takes(Dot) {
+                let (names, span) = self.parse_field_names()?;
+                for name in names {
+                    path = path.push(PlaceProjection::Field {name: name, span: span});
+                }
+            } else if self.takes(LBracket) {
+                let index = self.parse_expr()?;
+                let close = self.expect(RBracket, "E1036", "expected ']' after index")?;
+                let span = Span::new(start, close.end);
+                path = path.push(PlaceProjection::Index {index: index, span: span});
+            } else {
+                return Some(path);
+            }
+        }
+    }
+
+    /// Goes to the next statement after an error.
+    fn recover_statement(&mut self) -> () {
+        while !self.at_one_of([Eof, RBrace, KwLet, KwReturn, KwFor]) {
+            if self.takes(Semi) {
+                break;
+            };
+            self.bump();
+        }
+    }
+
+    /// Whether `name`, `name.field`, `name[index]`, `*place` or `(*place).field` with an
+    /// assignment operator behind it starts here.
+    pub(crate) fn at_assignment_stmt_start(&self) -> Bool {
+        let mut offset = 0;
+        let mut open = 0;
+        loop {
+            match self.kind_after(offset) {
+                Star => {
+                    offset += 1;
+                },
+                LParen if self.kind_after(offset + 1) == Star => {
+                    open += 1;
+                    offset += 2;
+                },
+                Ident(_) => {
+                    break;
+                },
+                _ => {
+                    return false;
+                },
+            }
+        };
+        offset += 1;
+        loop {
+            match self.kind_after(offset) {
+                Dot => {
+                    match self.kind_after(offset + 1) {
+                        Ident(_) | TokenKind::Int(_) | TokenKind::Float(_) => {
+                            offset += 2;
+                        },
+                        _ => {
+                            return false;
+                        },
+                    }
+                },
+                LBracket => {
+                    match self.after_bracket_pair(offset) {
+                        Some(after) => {
+                            offset = after;
+                        },
+                        None => {
+                            return false;
+                        },
+                    }
+                },
+                RParen if open > 0 => {
+                    open -= 1;
+                    offset += 1;
+                },
+                kind => {
+                    return open == 0 && assignment_operator(kind).is_some();
+                },
+            }
+        }
+    }
+
+    /// The offset behind the pair of brackets that opens at `offset`. `None` when the brackets in
+    /// it do not match, or a `;` outside of a block ends the statement before.
+    fn after_bracket_pair(&self, offset: Int) -> Option[Int] {
+        let mut at = offset;
+        let mut closers: Vec[TokenKind] = [];
+        loop {
+            let kind = self.kind_after(at);
+            match kind {
+                LParen => {
+                    closers = closers.push(RParen);
+                },
+                LBracket => {
+                    closers = closers.push(RBracket);
+                },
+                LBrace => {
+                    closers = closers.push(RBrace);
+                },
+                RParen | RBracket | RBrace => {
+                    if closers.last() != Some(kind) {
+                        return None;
+                    };
+                    closers = closers.pop();
+                },
+                Semi if closers.last() != Some(RBrace) => {
+                    return None;
+                },
+                Eof => {
+                    return None;
+                },
+                _ => {
+                },
+            };
+            at += 1;
+            if closers.is_empty() {
+                return Some(at);
+            }
+        }
+    }
+}

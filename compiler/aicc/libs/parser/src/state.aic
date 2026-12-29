@@ -1,0 +1,308 @@
+/// The state of the parser, and how it reads tokens.
+///
+/// The parts of the parser are methods of `Parser` in modules of their own. Each reads tokens
+/// from the place `index`, and gives `None` when it cannot go on. Then the error is in
+/// `diagnostics`, and the loop over statements, members or items finds the next start.
+module parser.state;
+
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.lexer;
+import lexer.tokens;
+import parser.levels;
+import source.span;
+import std.bytes;
+import std.option;
+import std.string;
+import std.vec;
+
+/// Each token can be read this many times on average. More means that the parser is stuck.
+const PARSER_STEPS_PER_TOKEN: Int = 128;
+
+/// More steps for very short texts.
+const PARSER_STEP_BUDGET_BASE: Int = 4096;
+
+/// The name of `(A, B)` as a type, and of `(a, b)` as a pattern.
+const TUPLE_INTERNAL_NAME: String = "Tuple";
+
+/// What a `{` means where an expression is parsed. In brackets and in blocks inside of the
+/// expression it is `Operand` again.
+#[derive(Eq)]
+pub(crate) enum BraceContext {
+    /// `{ .. }` is a block expression, `name {}` and `name { field: .. }` are struct literals.
+    Operand,
+    /// The invariant of a struct: struct literals, but no block expressions. No block follows,
+    /// so `name {}` is a literal.
+    Invariant,
+    /// The condition of `if` or `while`, the value of `match`, or a contract: `{` starts the
+    /// block that follows, also in `ready {}`. Only `name { field: .. }`, which cannot be a
+    /// block, is a struct literal.
+    BeforeBlock,
+    /// The head of `for`, `if let` or `while let`: `{` always starts the block that follows.
+    BeforeBlockOnly,
+}
+
+pub(crate) struct Parser {
+    pub(crate) file: String,
+    pub(crate) source: String,
+    pub(crate) tokens: Vec[Token],
+    pub(crate) index: Int,
+    pub(crate) diagnostics: Vec[Diagnostic],
+    pub(crate) for_counter: Int,
+    pub(crate) tuple_binding_counter: Int,
+    /// Items that come from another one: the structs for the fields of the variants of an enum.
+    /// They follow that item.
+    pub(crate) pending_items: Vec[Item],
+    /// From the first token of each item, which can be an attribute or `pub`, to its last one.
+    pub(crate) item_ranges: Vec[Span],
+    pub(crate) braces: BraceContext,
+    /// The names of types stay as the source has them: `UInt` is `USize` for all but the
+    /// formatter.
+    pub(crate) keeps_names: Bool,
+    /// Where the statement starts that begins with a block expression (`if .. { .. }`), while
+    /// its first expression is parsed. A `*` on the line after such a block reads a box and does
+    /// not multiply, and `(*b).x = v` is no call of the block.
+    pub(crate) block_statement: Option[Int],
+    /// Each read of a token is a step. After `step_budget` of them the parser sees only the end
+    /// of the file, so each loop ends, and `E1099` says it.
+    pub(crate) steps: Int,
+    pub(crate) step_budget: Int,
+    pub(crate) stuck_at: Int,
+    pub(crate) levels: Levels,
+    /// The places of `>` that are still to read from a `>>` or `>>>` that closed type arguments
+    /// in `<..>` (`E1323`).
+    pub(crate) pending_angle_closes: Vec[Int],
+    /// The next type is the result of a function, so a clause with effects after it belongs to
+    /// that function.
+    pub(crate) at_return_type: Bool,
+    /// In an `ensures` clause, where `old(e)` has a meaning of its own.
+    pub(crate) in_ensures: Bool,
+    /// The file is a module of `std`.
+    pub(crate) is_std: Bool,
+}
+
+impl Parser {
+    /// The parser at the start of `source`. The errors of the lexer are its first ones.
+    pub(crate) fn of(source: String, file: String) -> Parser {
+        let lexed = lex(source, file);
+        let mut parser = Parser::new(source, file, lexed.tokens);
+        parser.diagnostics = lexed.diagnostics;
+        parser
+    }
+
+    pub(crate) fn new(source: String, file: String, tokens: Vec[Token]) -> Parser {
+        Parser {
+            file: file,
+            source: source,
+            tokens: tokens,
+            index: 0,
+            diagnostics: [],
+            for_counter: 0,
+            tuple_binding_counter: 0,
+            pending_items: [],
+            item_ranges: [],
+            braces: Operand,
+            keeps_names: false,
+            block_statement: None,
+            steps: 0,
+            step_budget: tokens.len() * PARSER_STEPS_PER_TOKEN + PARSER_STEP_BUDGET_BASE,
+            stuck_at: 0,
+            levels: Levels::none(),
+            pending_angle_closes: [],
+            at_return_type: false,
+            in_ensures: false,
+            is_std: false,
+        }
+    }
+
+    /// The parser reads nothing more: each token is the end of the file.
+    pub(crate) fn budget_exhausted(&self) -> Bool {
+        self.steps > self.step_budget || self.levels.too_deep.is_some()
+    }
+
+    /// The index of the current token. It counts as a step.
+    pub(crate) fn here(&mut self) -> Int {
+        let last = self.tokens.len() - 1;
+        let at = if self.index < last {
+            self.index
+        } else {
+            last
+        };
+        self.steps += 1;
+        if self.steps == self.step_budget + 1 {
+            self.stuck_at = at;
+        };
+        if self.steps > self.step_budget || self.levels.too_deep.is_some() {
+            last
+        } else {
+            at
+        }
+    }
+
+    pub(crate) fn current(&mut self) -> Token {
+        let here = self.here();
+        self.tokens[here]
+    }
+
+    pub(crate) fn kind(&mut self) -> TokenKind {
+        let here = self.here();
+        self.tokens[here].kind
+    }
+
+    pub(crate) fn current_span(&mut self) -> Span {
+        let here = self.here();
+        self.tokens[here].span
+    }
+
+    /// Whether the current token is this one.
+    pub(crate) fn at(&mut self, kind: TokenKind) -> Bool {
+        let here = self.here();
+        self.tokens[here].kind == kind
+    }
+
+    pub(crate) fn at_one_of(&mut self, kinds: Vec[TokenKind]) -> Bool {
+        let kind = self.kind();
+        kinds.any(|it| it == kind)
+    }
+
+    /// Whether the current token is a name.
+    pub(crate) fn at_name(&mut self) -> Bool {
+        is_name(self.kind())
+    }
+
+    /// Whether the current token is this name. Such a word of the language is a name elsewhere.
+    pub(crate) fn at_word(&mut self, word: String) -> Bool {
+        match self.kind() {
+            Ident(name) => name == word,
+            _ => false,
+        }
+    }
+
+    /// The token that is `offset` places after the current one: the end of the file when there
+    /// is none.
+    pub(crate) fn kind_after(&self, offset: Int) -> TokenKind {
+        let at = self.index + offset;
+        if self.budget_exhausted() || at >= self.tokens.len() {
+            Eof
+        } else {
+            self.tokens[at].kind
+        }
+    }
+
+    pub(crate) fn previous_span(&self) -> Span {
+        self.tokens[if self.index > 0 {
+            self.index - 1
+        } else {
+            0
+        }].span
+    }
+
+    pub(crate) fn bump(&mut self) -> () {
+        let last = self.tokens.len() - 1;
+        if self.budget_exhausted() {
+            self.index = last;
+        } else if self.index < last {
+            self.index += 1;
+        }
+    }
+
+    pub(crate) fn report(&mut self, diagnostic: Diagnostic) -> () {
+        self.diagnostics = self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports an error without a help at `span`.
+    pub(crate) fn error(&mut self, code: String, message: String, span: Span) -> () {
+        self.report(Diagnostic::error(code, message, self.file, span));
+    }
+
+    /// Reports an error with a help at `span`.
+    pub(crate) fn refuse(&mut self, code: String, message: String, help: String, span: Span) -> () {
+        self.report(Diagnostic::error(code, message, self.file, span).with_help(help));
+    }
+
+    /// Reads this token, or reports the error at the token that is there.
+    pub(crate) fn expect(
+        &mut self,
+        kind: TokenKind,
+        code: String,
+        message: String,
+    ) -> Option[Span] {
+        let here = self.here();
+        let span = self.tokens[here].span;
+        if self.tokens[here].kind == kind {
+            self.bump();
+            Some(span)
+        } else {
+            self.error(code, message, span);
+            None
+        }
+    }
+
+    pub(crate) fn expect_ident(&mut self, code: String, message: String) -> Option[(String, Span)] {
+        let here = self.here();
+        let span = self.tokens[here].span;
+        match self.tokens[here].kind {
+            Ident(name) => {
+                self.bump();
+                Some((name, span))
+            },
+            _ => {
+                self.error(code, message, span);
+                None
+            },
+        }
+    }
+
+    /// Goes over the current token when it is this one.
+    pub(crate) fn takes(&mut self, kind: TokenKind) -> Bool {
+        let is_there = self.at(kind);
+        if is_there {
+            self.bump();
+        };
+        is_there
+    }
+
+    pub(crate) fn text(&self, start: Int, end: Int) -> String {
+        bytes.byte_substring(self.source, start, end)
+    }
+
+    /// The end of the text before `at` without the white space there.
+    pub(crate) fn end_of_text_before(&self, at: Int) -> Int {
+        string.byte_length(string.trim_end(self.text(0, at)))
+    }
+}
+
+pub(crate) fn is_name(kind: TokenKind) -> Bool {
+    match kind {
+        Ident(_) => true,
+        _ => false,
+    }
+}
+
+/// A fix that is right.
+pub(crate) fn certain_fix(
+    message: String,
+    replacement: String,
+    start: Int,
+    end: Int,
+) -> SuggestedFix {
+    SuggestedFix {
+        message: message,
+        replacement: Some(replacement),
+        start: Some(start),
+        end: Some(end),
+        confidence: Certain,
+    }
+}
+
+/// A fix that can be wrong.
+pub(crate) fn guessed_fix(
+    message: String,
+    replacement: String,
+    start: Int,
+    end: Int,
+) -> SuggestedFix {
+    let mut fix = certain_fix(message, replacement, start, end);
+    fix.confidence = Guess;
+    fix
+}

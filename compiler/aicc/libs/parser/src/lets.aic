@@ -1,0 +1,373 @@
+/// `let`, with a name or with a pattern.
+module parser.lets;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.patterns;
+import parser.state;
+import parser.statements;
+import parser.types;
+import source.span;
+import std.box;
+import std.option;
+import std.vec;
+
+/// The value of a `let`, and its place.
+struct LetValue {
+    mutable: Bool,
+    ty: Option[TypeExpr],
+    expr: Expr,
+    span: Span,
+}
+
+impl Parser {
+    pub(crate) fn parse_let_stmt(&mut self) -> Option[Vec[Stmt]] {
+        let start = self.current_span().start;
+        self.bump(); // let
+        let mut_span = self.current_span();
+        let mutable = self.takes(KwMut);
+        if self.at_pattern_of_let() {
+            return self.parse_pattern_let(start, mutable);
+        };
+        let name = if self.at(Underscore) {
+            // `let _ = expr;` works out `expr` and binds no name.
+            if mutable {
+                self.report_mutable_discard(mut_span);
+            };
+            self.bump();
+            DISCARD_BINDING
+        } else {
+            self.expect_ident("E1031", "expected binding name after let")?.0
+        };
+        let ty = self.parse_type_of_let()?;
+        self.expect(TokenKind::Eq, "E1032", "expected '=' in let binding")?;
+        let expr = self.parse_expr()?;
+        let end = self.end_of_statement("E1033", "let binding", expr.span.end);
+        let stmt = Stmt::Let {
+            name: name,
+            mutable: mutable && name != DISCARD_BINDING,
+            ty: ty,
+            pattern: None,
+            expr: expr,
+            span: Span::new(start, end),
+        };
+        Some([stmt])
+    }
+
+    /// `let (a, b) = ..`, `let P { x, y } = ..`, `let Some(x) = .. else ..`.
+    fn at_pattern_of_let(&mut self) -> Bool {
+        if !self.at_name() {
+            return self.at(LParen);
+        };
+        let mut offset = 1;
+        while self.kind_after(offset) == Dot {
+            offset += 2;
+        };
+        match self.kind_after(offset) {
+            LBrace | LParen | ColonColon | At => true,
+            _ => false,
+        }
+    }
+
+    fn parse_type_of_let(&mut self) -> Option[Option[TypeExpr]] {
+        if self.takes(Colon) {
+            Some(Some(self.parse_type()?))
+        } else {
+            Some(None)
+        }
+    }
+
+    /// `let mut _ = expr;`: no name can change later. The statement goes on as `let _ = expr;`.
+    fn report_mutable_discard(&mut self, mut_span: Span) -> () {
+        let underscore = self.current_span();
+        let message = "`_` binds no name, so `let mut _` has nothing to make mutable";
+        let place = Span::new(mut_span.start, underscore.end);
+        self.report(
+            Diagnostic::error("E1031", message, self.file, place)
+                .with_help("write `let _ = ...;`, or give the binding a name")
+                .with_fix(certain_fix("remove 'mut'", "", mut_span.start, underscore.start)),
+        );
+    }
+
+    /// `let PATTERN: T = expr else { .. };`, after `let` or `let mut`.
+    fn parse_pattern_let(&mut self, start: Int, mutable: Bool) -> Option[Vec[Stmt]] {
+        let pattern = self.parse_pattern()?;
+        let ty = self.parse_type_of_let()?;
+        self.expect(TokenKind::Eq, "E1032", "expected '=' in let binding")?;
+        let expr = self.parse_expr()?;
+        let mut else_block: Option[Block] = None;
+        let mut end = expr.span.end;
+        if self.takes(KwElse) {
+            let block = self.parse_block()?;
+            end = block.span.end;
+            else_block = Some(block);
+        };
+        let span = Span::new(start, self.end_of_statement("E1033", "let binding", end));
+        let value = LetValue {mutable: mutable, ty: ty, expr: expr, span: span};
+
+        if let Some(block) = else_block {
+            if let Some(ty) = ty {
+                let message = "`let ... else` does not take a type annotation";
+                let help = "annotate the expression instead, for example with a typed helper binding";
+                self.report(Diagnostic::error("E1031", message, self.file, ty.span).with_help(
+                    help,
+                ));
+                // The statement is read, so the block goes on.
+                return Some([]);
+            };
+            return Some(self.expand_let_match(pattern, value, Some(block)));
+        };
+        if let Some(refutable) = first_refutable_pattern(pattern) {
+            let message = "refutable pattern in `let`: it does not match every value";
+            self.report(
+                Diagnostic::error("E1110", message, self.file, refutable.span).with_help(
+                    "use `let PATTERN = expr else { return ...; };` or `if let PATTERN = expr { ... }`",
+                ),
+            );
+            return Some([]);
+        };
+        // The pattern becomes one `let` for each name. The checker sees two equal names of a
+        // `let .. else`.
+        if let Some(repeated) = first_repeated_name(pattern_names(pattern)) {
+            let message = f"duplicate binding '{repeated.name}' in pattern";
+            self.report(
+                Diagnostic::error("E1252", message, self.file, repeated.span).with_help(
+                    "each variable name may be bound at most once per pattern",
+                ),
+            );
+        };
+        self.expand_let(pattern, value)
+    }
+
+    /// The statements of a `let` with a pattern that matches each value.
+    fn expand_let(&mut self, pattern: Pattern, value: LetValue) -> Option[Vec[Stmt]] {
+        let span = value.span;
+        if has_variant_or_tuple_struct(pattern) {
+            // `let mut whole @ PATTERN = expr;` can change `whole`.
+            let has_whole = match pattern.kind {
+                Binding { .. } => true,
+                _ => false,
+            };
+            if value.mutable && !has_whole {
+                self.report_mutable_pattern(span);
+            };
+            let mut matched = value;
+            matched.expr = whole_value(value);
+            return Some(self.expand_let_match(pattern, matched, None));
+        };
+        let Binding { name, pattern: inner } = pattern.kind else {
+            self.check_let_pattern(pattern)?;
+            if value.mutable {
+                self.report_mutable_pattern(span);
+            };
+            return Some(with_whole_pattern(self.expand_parts(pattern, value), pattern));
+        };
+        // `let whole @ PATTERN = expr;` binds `whole`, and then its parts.
+        let whole = Stmt::Let {
+            name: name,
+            mutable: value.mutable,
+            ty: value.ty,
+            pattern: None,
+            expr: value.expr,
+            span: span,
+        };
+        let source = var_expr(name, span);
+        match (*inner).kind {
+            Wildcard => Some([whole]),
+            Var(part) => Some([whole, let_stmt(part, false, source, span)]),
+            _ => {
+                self.check_let_pattern(*inner)?;
+                let of_whole = LetValue {mutable: false, ty: None, expr: source, span: span};
+                let parts = with_whole_pattern(self.expand_parts(*inner, of_whole), *inner);
+                Some(vec.append([whole], parts))
+            },
+        }
+    }
+
+    fn report_mutable_pattern(&mut self, span: Span) -> () {
+        let message = "destructuring `let` does not support `let mut`; mark individual bindings mutable later";
+        self.report(
+            Diagnostic::error("E1031", message, self.file, span).with_help(
+                "remove `mut` here and use separate mutable bindings if needed",
+            ),
+        );
+    }
+
+    /// `let P = e else { B };` is a `match` with an arm for all other values that runs `B`, which
+    /// must leave:
+    ///
+    /// - no name: `match e { P => (), _$let_else => B };`
+    /// - the name `x`: `let x = match e { P => x, _$let_else => B };`
+    /// - more: `let all = match e { P => (x, y), .. }; let x = all.0; ..`
+    ///
+    /// `let Meters(x) = e;` has no such arm, and its one arm has the place of the whole statement.
+    /// With `mut`, only the first name can change, which is `whole` in
+    /// `let mut whole @ Meters(x) = e;`.
+    fn expand_let_match(
+        &mut self,
+        pattern: Pattern,
+        value: LetValue,
+        else_block: Option[Block],
+    ) -> Vec[Stmt] {
+        let span = value.span;
+        let place = pattern.span;
+        let names = pattern_names(pattern).map_vec(|it: BoundName| it.name);
+        let bound = names.map_vec(|name| var_expr(name, place));
+        let matched = if names.is_empty() {
+            unit_expr(place)
+        } else if names.len() == 1 {
+            bound[0]
+        } else {
+            tuple_expr(TUPLE_INTERNAL_NAME, bound, place)
+        };
+        let mut arms = [match_arm(pattern, matched, if else_block.is_some() {
+            place
+        } else {
+            span
+        })];
+        if let Some(block) = else_block {
+            let other = var_pattern(LET_ELSE_BINDING, block.span);
+            arms = arms.push(match_arm(other, block_expr(block), block.span));
+        };
+        let choice = match_expr(value.expr, arms, span);
+        if names.is_empty() {
+            return [expr_stmt(choice)];
+        };
+        if names.len() == 1 {
+            return [let_stmt(names[0], value.mutable, choice, span)];
+        };
+        let all = f"{LET_ELSE_TMP_PREFIX}{self.next_let_id()}";
+        let mut stmts = [let_stmt(all, false, choice, span)];
+        for at in 0..names.len() {
+            let mutable = value.mutable && (else_block.is_some() || at == 0);
+            let part = field_expr(var_expr(all, span), f"{at}", span);
+            stmts = stmts.push(let_stmt(names[at], mutable, part, span));
+        };
+        stmts
+    }
+
+    /// Reports what a `let` without `else` cannot have in its pattern.
+    fn check_let_pattern(&mut self, pattern: Pattern) -> Option[()] {
+        match pattern.kind {
+            Var(_) | Wildcard => {
+            },
+            Variant { name, args } if name == TUPLE_INTERNAL_NAME => {
+                for arg in args {
+                    self.check_let_pattern(arg)?;
+                }
+            },
+            Struct { name, fields, .. } => {
+                for at in 0..fields.len() {
+                    let field = fields[at];
+                    if fields.slice(0, at).any(|it| it.name == field.name) {
+                        self.error(
+                            "E1245",
+                            f"duplicate field '{field.name}' in struct pattern '{name}'",
+                            field.pattern.span,
+                        );
+                    };
+                    self.check_let_pattern(field.pattern)?;
+                }
+            },
+            _ => {
+                let message = "tuple let destructuring supports only names, `_`, and nested tuples";
+                self.report(
+                    Diagnostic::error("E1031", message, self.file, pattern.span).with_help(
+                        "rewrite the pattern as `(a, b, ...)` with bindings/wildcards only",
+                    ),
+                );
+                return None;
+            },
+        };
+        Some(())
+    }
+
+    /// One `let` for the value, and one for each name of the pattern.
+    fn expand_parts(&mut self, pattern: Pattern, value: LetValue) -> Vec[Stmt] {
+        let is_struct = match pattern.kind {
+            Struct { .. } => true,
+            _ => false,
+        };
+        if is_struct && value.ty.is_none() {
+            // A struct pattern gives the value a name of its own.
+            return self.expand_part(pattern, value.expr, value.span);
+        };
+        let name = f"{TUPLE_LET_TMP_PREFIX}{self.next_let_id()}";
+        let first = Stmt::Let {
+            name: name,
+            mutable: false,
+            ty: value.ty,
+            pattern: None,
+            expr: value.expr,
+            span: value.span,
+        };
+        let source = var_expr(name, value.expr.span);
+        vec.append([first], self.expand_part(pattern, source, value.span))
+    }
+
+    fn expand_part(&mut self, pattern: Pattern, source: Expr, span: Span) -> Vec[Stmt] {
+        match pattern.kind {
+            Var(name) => {
+                [let_stmt(name, false, source, Span::new(pattern.span.start, span.end))]
+            },
+            Variant { args, .. } => {
+                let mut stmts = [];
+                for at in 0..args.len() {
+                    let part = field_expr(source, f"{at}", source.span);
+                    stmts = vec.append(stmts, self.expand_part(args[at], part, span));
+                };
+                stmts
+            },
+            Struct { name, fields, .. } => {
+                let value = f"{STRUCT_LET_TMP_PREFIX}{self.next_let_id()}__{name}";
+                let base = var_expr(value, source.span);
+                let mut stmts = [let_stmt(value, false, source, span)];
+                for field in fields {
+                    let part = field_expr(base, field.name, source.span);
+                    stmts = vec.append(stmts, self.expand_part(field.pattern, part, span));
+                };
+                stmts
+            },
+            _ => [],
+        }
+    }
+
+    fn next_let_id(&mut self) -> Int {
+        self.tuple_binding_counter += 1;
+        self.tuple_binding_counter - 1
+    }
+}
+
+/// Gives the first `let` of a pattern the whole pattern, for the checker: the others name only
+/// what the pattern binds.
+fn with_whole_pattern(stmts: Vec[Stmt], pattern: Pattern) -> Vec[Stmt] {
+    let Some(Let { name, mutable, ty, expr, span, .. }) = stmts.first() else {
+        return stmts;
+    };
+    let first = Stmt::Let {
+        name: name,
+        mutable: mutable,
+        ty: ty,
+        pattern: Some(box.new_box(pattern)),
+        expr: expr,
+        span: span,
+    };
+    stmts.set(0, first)
+}
+
+/// `{ let whole: T = e; whole }`, the matched value of `let P: T = e;`.
+fn whole_value(value: LetValue) -> Expr {
+    let place = value.expr.span;
+    let binding = Stmt::Let {
+        name: LET_WHOLE_BINDING,
+        mutable: false,
+        ty: value.ty,
+        pattern: None,
+        expr: value.expr,
+        span: place,
+    };
+    block_expr(block_of([binding], Some(var_expr(LET_WHOLE_BINDING, place)), place))
+}

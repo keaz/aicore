@@ -1,0 +1,80 @@
+/// How the parser counts the levels of a program.
+module parser.nesting;
+
+import parser.levels;
+import parser.state;
+import std.option;
+import std.vec;
+
+impl Parser {
+    /// Parses something that is one level deeper than what is around it.
+    pub(crate) fn nested[T](&mut self, parse: Fn(RefMut[Parser]) -> Option[T]) -> Option[T] {
+        let before = self.levels.height;
+        self.levels.height = 0;
+        self.levels.open += 1;
+        self.check_levels();
+        let parsed = parse(&mut self);
+        self.levels.open -= 1;
+        let height = self.levels.height + 1;
+        self.levels.height = if before > height {
+            before
+        } else {
+            height
+        };
+        parsed
+    }
+
+    /// The same for a type.
+    pub(crate) fn nested_type[T](&mut self, parse: Fn(RefMut[Parser]) -> Option[T]) -> Option[T] {
+        self.levels.open_types += 1;
+        let parsed = self.nested(parse);
+        self.levels.open_types -= 1;
+        parsed
+    }
+
+    /// The same for a block. The expression around it is a level already.
+    pub(crate) fn nested_block[T](&mut self, parse: Fn(RefMut[Parser]) -> Option[T]) -> Option[T] {
+        self.levels.open_blocks += 1;
+        self.check_levels();
+        let parsed = parse(&mut self);
+        self.levels.open_blocks -= 1;
+        parsed
+    }
+
+    /// The same for the body of a loop.
+    pub(crate) fn nested_loop[T](&mut self, parse: Fn(RefMut[Parser]) -> Option[T]) -> Option[T] {
+        self.levels.open_loops += 1;
+        self.check_levels();
+        let parsed = parse(&mut self);
+        self.levels.open_loops -= 1;
+        parsed
+    }
+
+    /// What is finished at this level becomes a part of something: the left side of an
+    /// operator, or the receiver of a call.
+    pub(crate) fn wrap_in_level(&mut self) -> () {
+        self.levels.height += 1;
+        self.check_levels();
+    }
+
+    fn check_levels(&mut self) -> () {
+        let levels = self.levels;
+        let what = if levels.open_types > MOST_TYPE_LEVELS {
+            Type
+        } else if levels.open_loops > MOST_LOOP_LEVELS {
+            Loops
+        } else if levels.open_blocks > MOST_BLOCK_LEVELS {
+            Blocks
+        } else if levels.open + levels.height > MOST_LEVELS {
+            Code
+        } else {
+            return;
+        };
+        if levels.too_deep.is_none() {
+            let at = self.current_span();
+            self.levels.too_deep = Some(
+                TooDeep {at: at, what: what, diagnostics: self.diagnostics.len()},
+            );
+        }
+    }
+}

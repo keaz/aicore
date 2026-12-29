@@ -1,0 +1,307 @@
+/// Tests of functions, types and blocks.
+module parser.item_tests;
+
+import parser.shapes;
+import std.string;
+import std.testing;
+import std.vec;
+
+#[test]
+fn test_what_is_before_and_behind_the_name_of_a_function() -> () effects { panic } {
+    let cases = [
+        (
+            "module demo.main; fn add(x: Int, y: Int) -> Int { x + y }",
+            ["name:add", "params:[{name:x", "{name:y"],
+        ),
+        (
+            "async fn a() -> Int { await b() + 1 }",
+            ["is_async:true", "op:Add,lhs:{kind:{Await:"],
+        ),
+        (
+            "intrinsic fn aic_(path: String) -> Bool effects { fs };",
+            [
+                "is_intrinsic:true,intrinsic_abi:runtime",
+                "effects:[fs]",
+                "body:{stmts:[],tail:null}",
+            ],
+        ),
+        (
+            "fn run() -> Int effects { io, fs } capabilities { io, fs } { 0 }",
+            ["effects:[io,fs]", "capabilities:[io,fs]"],
+        ),
+        (
+            "extern \"C\" fn a(x: Int) -> Int effects { };",
+            ["is_extern:true,extern_abi:C", "effects:[]"],
+        ),
+        (
+            "extern \"C\" fn puts(s: String) -> Int32 effects { io };",
+            ["is_extern:true", "effects:[io]"],
+        ),
+        (
+            "extern \"C\" fn f(x: Int) -> Int effects { } requires x > 0 requires x < 9 ensures result == old(x);",
+            ["requires:{kind:{Binary:", "ensures:{kind:{Binary:"],
+        ),
+        ("fn wrap(x: Int) -> Int { unsafe { a(x) } }", ["tail:{kind:{UnsafeBlock:"]),
+        (
+            "pub total fn g(x: Int) -> Int { x }",
+            ["visibility:Public", "is_unsafe:false", "is_total:true"],
+        ),
+        ("total unsafe fn raw(x: Int) -> Int { x }", ["is_unsafe:true", "is_total:true"]),
+        (
+            "fn total() -> Int { let total = 1; total }",
+            ["name:total", "Let:{name:total", "Var:total"],
+        ),
+        ("fn pick[T: Order](a: T) -> T { a }", ["generics:[{name:T,bounds:[Order]}]"]),
+        ("fn pick[T](x: T) -> T where T: A + B { x }", ["generics:[{name:T,bounds:[A,B]}]"]),
+        (
+            "fn f(x: _) -> _ { let y: _ = x; y }",
+            [
+                "name:x,ty:{kind:Hole}",
+                "ret_type:{kind:Hole}",
+                "name:y,mutable:false,ty:{kind:Hole}",
+            ],
+        ),
+        (
+            "fn w(a: ISize, b: UInt) -> UInt { b }",
+            ["Named:{name:ISize", "Named:{name:USize", "ret_type:{kind:{Named:{name:USize"],
+        ),
+        (
+            "fn w(a: Float32, c: Float) -> Float { c }",
+            ["Named:{name:Float32", "Named:{name:Float,", "ret_type:{kind:{Named:{name:Float,"],
+        ),
+        (
+            "fn w(i: Int128, e: UInt8) -> UInt128 { i }",
+            ["Named:{name:Int128", "Named:{name:UInt8", "Named:{name:UInt128"],
+        ),
+    ];
+    for case in cases {
+        expect_tree(case.0, case.1);
+    };
+    expect_tree("fn f() -> () { } total fn g() -> () { }", ["name:f", "name:g", "is_total:true"]);
+}
+
+#[test]
+fn test_a_wrong_head_of_a_function_has_the_error_of_its_place() -> () effects { panic } {
+    let cases = [
+        ("intrinsic fn aic_() -> Int { 1 }", "E1093", "function bodies"),
+        ("total async fn f() -> Int { 0 }", "E1371", "async function can wait forever"),
+        ("total extern \"C\" fn abs(x: Int32) -> Int32 effects { };", "E1371", "foreign code"),
+        ("total intrinsic fn aic_() -> Int effects { };", "E1371", "runtime intrinsic"),
+        ("trait T[A] { total fn f(self: A) -> Int; }", "E1371", "trait method signatures"),
+        ("extern \"C\" fn puts(s: String) -> Int32;", "E2010", "'puts'"),
+        ("extern \"C\" fn puts(s: String) -> Int32;", "E2010", "effects { io }"),
+        ("fn f(a: Int, a: Int) -> Int { a }", "E1111", "'a'"),
+        ("fn f(a: Int b: Int) -> Int { a }", "E1024", ","),
+    ];
+    for case in cases {
+        expect_error(case.0, case.1, [case.2]);
+    };
+    for case in [
+        ("fn g(x: Int) Int { x }", "E1006"),
+        ("async struct Bad { x: Int }", "E1052"),
+        ("unsafe struct Bad { x: Int }", "E1068"),
+        ("extern fn a(x: Int) -> Int;", "E1063"),
+    ] {
+        assert(string.contains(codes(case.0), case.1));
+    };
+    for clause in [
+        "effects { io } capabilities { io }",
+        "effects { } requires x > 0 capabilities { io }",
+        "effects { io } effects { fs }",
+    ] {
+        let found = codes(f"extern \"C\" fn f(x: Int) -> Int {clause};");
+        assert(string.contains(found, "E1066") && !string.contains(found, "E2010"));
+    };
+    let total = "total async fn f() -> Int { 0 }";
+    assert(with_fixes(total) == "async fn f() -> Int { 0 }");
+    expect_parts(total, ["name:f"]);
+}
+
+#[test]
+fn test_a_missing_comma_behind_a_receiver_is_one_error_with_a_fix() -> () effects { panic } {
+    for container in [("impl P", " { x }"), ("trait T[A]", ";")] {
+        for receiver in ["self", "self: P", "&self", "&mut self"] {
+            let method = |params: String| -> String {
+                f"{container.0} \{ fn g({params}) -> Int{container.1} \} fn h() -> Int \{ 0 \}"
+            };
+            // No known attribute goes before a parameter, so `#[note]` is one more error.
+            for rest in [("x: Int", ""), ("#[note] x: Int", "E1376"), ("x: Int, y: Int,", "")] {
+                let source = method(f"{receiver} {rest.0}");
+                assert(string.contains(codes(source), "E1024"));
+                expect_parts(source, ["name:g", "name:h"]);
+                let right = method(f"{receiver}, {rest.0}");
+                assert(with_fixes(source) == right);
+                expect_codes(right, rest.1);
+            };
+            for rest in ["", ",", ", x: Int", ", x: Int, y: Int,"] {
+                expect_codes(method(f"{receiver}{rest}"), "");
+            };
+        };
+    };
+    expect_codes("impl P { fn g(self x) -> Int { 0 } }", "E1024");
+    expect_codes("impl P { fn g(self &self) -> Int { 0 } }", "E1024");
+    // `mut self` is no receiver.
+    expect_codes("impl P { fn g(mut self) -> Int { 0 } }", "E1022");
+    let receivers = "impl C { fn a(&mut self) -> () { } fn b(&self) -> () { } fn c(self) -> () { } }";
+    expect_tree(receivers, ["mutable_receiver:true", "name:b", "name:c"]);
+}
+
+#[test]
+fn test_each_form_of_a_struct() -> () effects { panic } {
+    let cases = [
+        ("struct Meters(Int);", ["name:Meters,shape:Tuple", "fields:[{name:0"]),
+        (
+            "pub struct Pair[T](T, pub T) invariant 0 == 0;",
+            [
+                "shape:Tuple,visibility:Public",
+                "{name:0,visibility:Private",
+                "{name:1,visibility:Public",
+                "invariant:{kind",
+            ],
+        ),
+        ("struct Origin;", ["name:Origin,shape:Unit", "fields:[]"]),
+        (
+            "struct Named { x: _ }",
+            ["name:Named,visibility", "fields:[{name:x,visibility:Private,ty:{kind:Hole}"],
+        ),
+        (
+            "struct C { port: Int = 40 + 2, on: Bool = true, n: Int }",
+            [
+                "default_value:{kind:{Binary:",
+                "default_value:{kind:{Bool:true}}",
+                "default_value:null",
+            ],
+        ),
+        (
+            "pub newtype Id[T: Show] = pub(crate) Vec[T];",
+            [
+                "name:Id,shape:Newtype,visibility:Public,generics:[{name:T",
+                "{name:0,visibility:Crate",
+            ],
+        ),
+        (
+            "newtype newtype = Int;\nfn newtype(newtype: Int) -> Int { newtype }",
+            ["name:newtype,shape:Newtype", "{name:0,visibility:Private", "Function:{name:newtype"],
+        ),
+        (
+            "type Port = Int where 1 <= self && self <= 9;",
+            ["name:Port,shape:Refined", "{name:0", "invariant:{kind"],
+        ),
+        ("pub newtype Id = pub Int where self > 0;", ["shape:Newtype", "invariant:{kind"]),
+        ("type Count = Int;", ["Function:{name:__aic_type_alias__Count"]),
+    ];
+    for case in cases {
+        expect_tree(case.0, case.1);
+    };
+    for wrong in ["struct S();", "struct S(Int)", "struct S"] {
+        assert(!codes(wrong).is_empty());
+    };
+    for case in [
+        ("newtype Id;", "E1076"),
+        ("newtype Id(Int);", "E1076"),
+        ("newtype Id = Int fn f() -> Int { 1 }", "E1077"),
+        ("type Port = Int where self > 0 fn f() -> Int { 1 }", "E1077"),
+        ("newtype Id = Int where self > 0 fn f() -> Int { 1 }", "E1077"),
+        ("pub type Port = Int where self > 0;", "E1091"),
+        ("#[derive(Eq)] type Port = Int where self > 0;", "E1358"),
+        ("#[must_end(end)] type Port = Int where self > 0;", "E2027"),
+    ] {
+        expect_codes(case.0, case.1);
+    }
+}
+
+#[test]
+fn test_a_field_without_a_name_can_have_a_type_in_parentheses() -> () effects { panic } {
+    let named = "ty:{kind:{Named:{name:";
+    for case in [
+        ("pub (Int, Int)", "Public", f"{named}Tuple"),
+        ("pub(crate) Int", "Crate", f"{named}Int"),
+        ("pub(crate) (Int, Int)", "Crate", f"{named}Tuple"),
+        ("pub (Int)", "Public", f"{named}Int"),
+        ("pub ()", "Public", "ty:{kind:Unit}"),
+        ("pub ((Int, Int), Int)", "Public", f"{named}Tuple,args:[\{kind:\{Named:\{name:Tuple"),
+        ("pub (Fn(Int) -> Int)", "Public", f"{named}Fn"),
+        ("priv (Int, Int)", "Private", f"{named}Tuple"),
+        ("(Int, Int)", "Private", f"{named}Tuple"),
+    ] {
+        expect_tree(f"struct S(Bool, {case.0},);", [f"\{name:1,visibility:{case.1},{case.2}"]);
+    };
+    for case in [
+        ("pub(crat) Int", "E1090"),
+        ("pub(crat) (Int, Int)", "E1090"),
+        ("pub(self) dyn Show", "E1090"),
+        ("pub(crate Int", "E1090"),
+        ("pub(crate)", "E1026"),
+        ("pub (Int, Int) Int", "E1014"),
+        ("pub () Int", "E1014"),
+        ("pub (Int, Int", "E1014"),
+    ] {
+        expect_codes(f"struct S({case.0});", case.1);
+    };
+    // In all other places `pub (` is a restriction.
+    expect_codes("struct S { pub (a): Int }", "E1090 E1012");
+}
+
+#[test]
+fn test_a_variant_with_names_gets_a_struct_behind_the_enum() -> () effects { panic } {
+    expect_tree(
+        "enum Shape[T] { Rect(Int, T), Move { x: Int, y: T }, Empty } fn f() -> Int { 0 }",
+        [
+            "name:Rect,payload:{kind:{Named:{name:Tuple,args:[",
+            "name:Move,payload:{kind:{Named:{name:Shape__Move,args:[{kind",
+            "name:Empty,payload:null",
+            "Struct:{name:Shape__Move",
+            "generics:[{name:T",
+            "fields:[{name:x",
+            "{name:y",
+            "Function:",
+        ],
+    );
+}
+
+#[test]
+fn test_a_name_that_is_declared_or_bound_twice_is_refused() -> () effects { panic } {
+    for case in [
+        ("fn f[T, T](a: T) -> T { a }", "E1111"),
+        ("fn f[A, B, A](a: A, b: B) -> A { a }", "E1111"),
+        ("struct S[T, T] { a: T }", "E1111"),
+        ("enum E[T, T] { A(T), B }", "E1111"),
+        ("trait Show[T, T] { fn show(a: T) -> Int; }", "E1111"),
+        ("trait Show { fn show[T, T](self: Self, a: T) -> Int; }", "E1111"),
+        ("type Pair[T, T] = Vec[T];", "E1111"),
+        ("struct S { a: Int }\nimpl S { fn m(self, self: Int) -> Int { 1 } }", "E1111"),
+        ("fn f() -> Int { let g = |a: Int, a: Int| a; 1 }", "E1111"),
+        ("fn f(t: (Int, Int)) -> Int { let (a, a) = t; a }", "E1252"),
+        ("fn f(p: P) -> Int { let P { x: a, y: a } = p; a }", "E1252"),
+        ("fn f(t: (Int, Int)) -> Int { let a @ (a, b) = t; b }", "E1252"),
+        ("fn f(p: P) -> Int { let P { x: a, x: b, .. } = p; a }", "E1245"),
+        ("fn f(t: (Int, Int)) -> Int { let (a, _) = t; let (_, a) = t; a }", ""),
+        ("fn g[T](a: T) -> T { let h = |a: T| a; h(a) }", ""),
+        ("fn f(t: (Int, (Int, Int))) -> Int { let (a, (b, _)) = t; a + b }", ""),
+    ] {
+        expect_codes(case.0, case.1);
+    }
+}
+
+#[test]
+fn test_a_missing_result_type_is_unit_when_the_body_gives_nothing() -> () effects { panic } {
+    for case in [
+        ("{ }", "certain"),
+        ("{ g(); }", "certain"),
+        ("{ for i in 0..3 { g(); } }", "certain"),
+        ("{ if a { return; } }", "certain"),
+        ("effects { io } capabilities { io } { g(); }", "certain"),
+        ("{ a + b }", "guess"),
+        ("{ if a { 1 } else { 2 } }", "guess"),
+        ("{ return 1; }", "guess"),
+    ] {
+        let source = f"fn f(a: Int, b: Int) {case.0}\n";
+        expect_codes(source, "E1006");
+        assert(first_confidence(source) == case.1);
+        assert(with_fixes(source) == f"fn f(a: Int, b: Int) -> () {case.0}\n");
+    };
+    // Each parameter without a type is an error of its own.
+    let source = "fn f(a, b) { a + b }";
+    expect_codes(source, "E1023 E1023 E1006");
+    assert(help_of(source, 1) == ["each parameter has a type: `b: Int`"]);
+}

@@ -3,8 +3,10 @@
 /// `diagnostics_pretty` and `diagnostics_json` write diagnostics for a reader and for a program.
 module diagnostics.diagnostics;
 
+import diagnostics.reasoning;
 import source.lines;
 import source.span;
+import std.io;
 import std.map;
 import std.option;
 import std.string;
@@ -47,27 +49,6 @@ pub struct SuggestedFix {
     pub start: Option[Int],
     pub end: Option[Int],
     pub confidence: Confidence,
-}
-
-/// What the compiler knows about the cause of an error.
-#[derive(Eq)]
-pub struct DiagnosticReasoning {
-    pub schema_version: String,
-    pub strategy: String,
-    pub summary: String,
-    pub confidence: Int,
-    pub evidence: Vec[String],
-    pub hypotheses: Vec[DiagnosticHypothesis],
-    pub next_actions: Vec[String],
-    pub spec_refs: Vec[String],
-}
-
-#[derive(Eq)]
-pub struct DiagnosticHypothesis {
-    pub kind: String,
-    pub title: String,
-    pub detail: String,
-    pub confidence: Int,
 }
 
 /// A call that the compiler ran to find an error.
@@ -137,7 +118,7 @@ impl Diagnostic {
         file: String,
         span: Span,
     ) -> Diagnostic {
-        Diagnostic {
+        let diagnostic = Diagnostic {
             code: code,
             severity: severity,
             message: message,
@@ -146,7 +127,8 @@ impl Diagnostic {
             suggested_fixes: [],
             reasoning: None,
             tried_call: None,
-        }
+        };
+        diagnostic.with_reasoning()
     }
 
     pub fn error(code: String, message: String, file: String, span: Span) -> Diagnostic {
@@ -169,7 +151,7 @@ impl Diagnostic {
     pub fn with_help(self: Diagnostic, help: String) -> Diagnostic {
         let mut diagnostic = self;
         diagnostic.help = vec.push(diagnostic.help, help);
-        diagnostic
+        diagnostic.with_reasoning()
     }
 
     pub fn with_help_if(self: Diagnostic, help: Option[String]) -> Diagnostic {
@@ -182,6 +164,18 @@ impl Diagnostic {
     pub fn with_fix(self: Diagnostic, fix: SuggestedFix) -> Diagnostic {
         let mut diagnostic = self;
         diagnostic.suggested_fixes = vec.push(diagnostic.suggested_fixes, fix);
+        diagnostic.with_reasoning()
+    }
+
+    /// The reasoning names the help and the fixes, so it is made again after each of them.
+    fn with_reasoning(self: Diagnostic) -> Diagnostic {
+        let mut diagnostic = self;
+        diagnostic.reasoning = reasoning_of(
+            diagnostic.code,
+            diagnostic.message,
+            diagnostic.help,
+            diagnostic.suggested_fixes.map_vec(|fix: SuggestedFix| fix.replacement),
+        );
         diagnostic
     }
 
@@ -242,6 +236,28 @@ fn test_only_equal_diagnostics_are_duplicates() -> () effects { panic } {
     let left = dedup_diagnostics([first, other, first, sample("b", 0), other]);
     assert(left == [first, other, sample("b", 0)]);
     assert(first.with_help_if(Some("look here")).with_help_if(None).help == ["look here"]);
+}
+
+#[test]
+fn test_the_reasoning_counts_the_fixes() -> () effects { panic } {
+    let bare = Diagnostic::error("E1033", "expected ';'", "main.aic", Span::new(1, 1));
+    let fix = SuggestedFix {
+        message: "insert ';'",
+        replacement: Some(";"),
+        start: Some(1),
+        end: Some(1),
+        confidence: Certain,
+    };
+    let Some(reasoning) = bare.with_help("look here").with_fix(fix).reasoning else {
+        panic("there is no reasoning");
+        return;
+    };
+    let texts = ["Compiler message: expected ';'", "Compiler help: look here"];
+    assert(reasoning.evidence.slice(0, 2) == texts);
+    assert(reasoning.evidence.contains("Machine-applicable fixes attached: 1"));
+    assert(reasoning.next_actions.contains("look here"));
+    assert(reasoning.hypotheses.map_vec(|it: DiagnosticHypothesis| it.confidence) == [98, 63]);
+    assert(sample("a", 0).reasoning.is_none());
 }
 
 #[test]

@@ -1,0 +1,170 @@
+/// What `for` becomes: a `loop`.
+module parser.for_loops;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import parser.state;
+import source.span;
+import std.option;
+import std.vec;
+
+/// The two ends of `a..b` or `a..=b`.
+struct Bounds {
+    first: Expr,
+    last: Expr,
+    inclusive: Bool,
+}
+
+/// `a..b` is a call of a hidden function.
+fn bounds_of(expr: Expr) -> Option[Bounds] {
+    let Call { callee, args, .. } = expr.kind else {
+        return None;
+    };
+    let name = match (*callee).kind {
+        ExprKind::Var(name) => name,
+        _ => "",
+    };
+    if (name != RANGE_BUILTIN && name != RANGE_INCLUSIVE_BUILTIN) || args.len() != 2 {
+        return None;
+    };
+    let inclusive = name == RANGE_INCLUSIVE_BUILTIN;
+    Some(Bounds {first: args[0], last: args[1], inclusive: inclusive})
+}
+
+impl Parser {
+    /// A number for hidden names that no other one of the file has.
+    pub(crate) fn next_for_id(&mut self) -> Int {
+        self.for_counter += 1;
+        self.for_counter - 1
+    }
+
+    /// `for binding in values body`. A range counts. All others, such as a `Range` value, give an
+    /// iterator.
+    pub(crate) fn for_each(
+        &mut self,
+        binding: String,
+        values: Expr,
+        body: Block,
+        start: Int,
+    ) -> Expr {
+        let id = self.next_for_id();
+        let span = Span::new(start, body.span.end);
+        match bounds_of(values) {
+            Some(bounds) => for_range(id, binding, bounds, body, span),
+            None => for_iterator(id, binding, values, body, span),
+        }
+    }
+}
+
+fn hidden_name(prefix: String, id: Int) -> String {
+    f"aic_for_{prefix}_{id}"
+}
+
+fn if_true(then_block: Block, span: Span) -> Expr {
+    if_expr(bool_expr(true, span), then_block, block_of([], Some(unit_expr(span)), span), span)
+}
+
+fn body_as_stmts(first: Vec[Stmt], body: Block) -> Vec[Stmt] {
+    let stmts = vec.append(first, body.stmts);
+    match body.tail {
+        Some(tail) => stmts.push(expr_stmt(*tail)),
+        None => stmts,
+    }
+}
+
+/// `for x in items` is
+///
+///     let mut iter = items;
+///     loop {
+///         let step = next(iter);
+///         match step.item {
+///             Some(x) => { iter = step.iter; .. }
+///             None => break,
+///         }
+///     }
+///
+/// `for _ in items` binds each item to a hidden name, and discards it before the body runs.
+fn for_iterator(id: Int, binding: String, values: Expr, body: Block, span: Span) -> Expr {
+    let iter = hidden_name("iter", id);
+    let step = hidden_name("step", id);
+    let call = |name: String, args: Vec[Expr]| -> Expr {
+        call_expr(var_expr(name, span), args, span)
+    };
+    let part = |name: String| -> Expr {
+        field_expr(var_expr(step, span), name, span)
+    };
+
+    let mut stmts = [assign_stmt(iter, part("iter"), span)];
+    let mut item = binding;
+    if binding == DISCARD_BINDING {
+        item = hidden_name("item", id);
+        let args = [var_expr(item, span), var_expr(iter, span)];
+        stmts = stmts.push(expr_stmt(call(FOR_DISCARD_ITEM_BUILTIN, args)));
+    };
+    let round = block_of(body_as_stmts(stmts, body), None, body.span);
+
+    let variant = |name: String, args: Vec[Pattern]| -> Pattern {
+        Pattern {kind: PatternKind::Variant {name: name, args: args}, span: span}
+    };
+    let arms = [
+        match_arm(variant("Some", [var_pattern(item, span)]), if_true(round, span), span),
+        match_arm(variant("None", []), break_expr(span), span),
+    ];
+    let steps = [
+        let_stmt(step, false, call("aic_for_next_iter", [var_expr(iter, span)]), span),
+        expr_stmt(match_expr(part("item"), arms, span)),
+    ];
+    let start = let_stmt(iter, true, call("aic_for_into_iter", [values]), span);
+    let steps = loop_expr(block_of(steps, None, span), span);
+    if_true(block_of([start], Some(steps), span), span)
+}
+
+/// `for x in a..b` counts from `a` while the counter is below `b`:
+///
+///     let mut cur = a;
+///     let end = b;
+///     loop {
+///         if cur < end { let x = cur; cur = $for_range_step(cur); .. } else { break }
+///     }
+///
+/// `a..=b` also stops after `b`, and works out no value after it, because there can be none. So
+/// `done` is set in place of the step.
+fn for_range(id: Int, binding: String, bounds: Bounds, body: Block, span: Span) -> Expr {
+    let cur = hidden_name("range_cur", id);
+    let end = hidden_name("range_end", id);
+    let done = hidden_name("range_done", id);
+    let compare = |op: BinOp| -> Expr {
+        binary_expr(op, var_expr(cur, span), var_expr(end, span), span)
+    };
+    // A type that cannot be counted (`E1311`) is reported at the range.
+    let place = Span::new(bounds.first.span.start, bounds.last.span.end);
+    let next = call_expr(var_expr(FOR_RANGE_STEP_BUILTIN, place), [var_expr(cur, place)], place);
+    let step = assign_stmt(cur, next, span);
+    let first = let_stmt(binding, false, var_expr(cur, span), span);
+
+    let mut lets = [
+        let_stmt(cur, true, bounds.first, span),
+        let_stmt(end, false, bounds.last, span),
+    ];
+    let mut cond = compare(BinOp::Lt);
+    let mut advance = step;
+    if bounds.inclusive {
+        lets = lets.push(let_stmt(done, true, bool_expr(false, span), span));
+        let is_open = unary_expr(UnaryOp::Not, var_expr(done, span), span);
+        cond = binary_expr(BinOp::And, is_open, compare(BinOp::Le), span);
+        let stop = assign_stmt(done, bool_expr(true, span), span);
+        advance = expr_stmt(
+            if_expr(
+                compare(BinOp::Eq),
+                block_of([stop], None, span),
+                block_of([step], None, span),
+                span,
+            ),
+        );
+    };
+    let round = block_of(body_as_stmts([first, advance], body), None, body.span);
+    let choice = if_expr(cond, round, block_of([], Some(break_expr(span)), span), span);
+    let rounds = loop_expr(block_of([expr_stmt(choice)], None, span), span);
+    if_true(block_of(lets, Some(rounds), span), span)
+}

@@ -1,0 +1,61 @@
+/// Tests for the macro calls of Rust.
+module parser.macro_tests;
+
+import parser.shapes;
+import std.io;
+import std.string;
+import std.vec;
+
+#[test]
+fn test_a_macro_with_a_text_becomes_a_function_with_an_f_string() -> () effects { panic } {
+    let head = "import std.io;\nimport std.vec;\nfn main() -> Int {\n    ";
+    for case in [
+        ("println!(\"a\")", "println_str(\"a\")"),
+        ("println!()", "println_str(\"\")"),
+        ("print!(\"{} {}\\n\", a, b.len())", "print_str(f\"{a} {b.len()}\\n\")"),
+        ("println!(\"{a:?} is {{}}\", )", "println_str(f\"{a} is {{}}\")"),
+        ("eprintln!(\"no\")", "eprint_str(\"no\\n\")"),
+        ("format!(\"{}\", f(1, \"x\"))", "f\"{f(1, \"x\")}\""),
+        ("panic!(\"no: {}\", a)", "panic(f\"no: {a}\")"),
+        ("vec![1, 2]", "[1, 2]"),
+        ("vec![]", "[]"),
+    ] {
+        let source = f"{head}{case.0};\n    0\n}}\n";
+        expect_codes(source, "E1322");
+        expect_fixed(source, f"{head}{case.1};\n    0\n}}\n");
+    };
+}
+
+#[test]
+fn test_the_fix_of_a_macro_brings_the_import() -> () effects { panic } {
+    expect_fixed(
+        "fn main() -> Int { println!(\"a\"); 0 }\n",
+        "import std.io;\nfn main() -> Int { println_str(\"a\"); 0 }\n",
+    );
+    expect_fixed(
+        "#[test]\nfn t() { assert!(true); }\n",
+        "#[test]\nfn t() { assert(true); }\n",
+    );
+}
+
+#[test]
+fn test_a_macro_without_an_equal_function_has_no_certain_fix() -> () effects { panic } {
+    for call in [
+        "println!(\"{:>5}\", a)",
+        "println!(\"{} {}\", a)",
+        "println!(\"{0}\", a)",
+        "vec![0; 3]",
+        "json!({ })",
+        "assert!(a, \"text\")",
+    ] {
+        let source = f"fn main() -> Int {{ {call}; 0 }}";
+        if !codes(source).starts_with("E1322") {
+            panic(f"{source}\nhas the errors {codes(source)}");
+        };
+        expect_unfixed(source);
+    };
+    expect_fixed(
+        "fn f(n: Int) -> Int { n } fn main() -> Int { f!(1) }",
+        "fn f(n: Int) -> Int { n } fn main() -> Int { f(1) }",
+    );
+}

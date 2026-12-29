@@ -1,4 +1,4 @@
 {
-"*": ["tokens"],
+"*": ["syntax", "tokens"],
 "version": 1
 }

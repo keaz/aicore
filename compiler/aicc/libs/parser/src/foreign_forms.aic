@@ -1,0 +1,272 @@
+/// Forms of other languages.
+///
+/// The parser knows only this language. When it stops at an error, the forms have a look at the
+/// tokens there. For a form of another language the error is `E1325` and names the right form, and
+/// the parser reads the file again with that one in its place. So one mistake is one error, the
+/// text after it is checked too, and a fix has the text that the parser has accepted. A program
+/// without errors never gets here.
+module parser.foreign_forms;
+
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.lexer;
+import lexer.tokens;
+import parser.foreign_expressions;
+import parser.foreign_items;
+import parser.foreign_statements;
+import parser.foreign_types;
+import parser.foreign_view;
+import parser.import_fix;
+import parser.items;
+import parser.state;
+import source.span;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The most forms that one file is corrected for. The rest shows after the next run.
+const MOST_FORMS: Int = 64;
+
+/// Errors about the meaning of a text that has the right form: a name that is there twice, or
+/// an attribute that does not exist.
+const ERRORS_OF_MEANING: String = "E1111 E1245 E1252 E1376";
+
+/// The parser at the end of a file, with its errors.
+pub(crate) struct Reading {
+    pub(crate) parser: Parser,
+    pub(crate) program: Option[Program],
+    /// The errors of the lexer.
+    pub(crate) errors: Vec[Diagnostic],
+}
+
+/// What was found until now, while a file is read again and again.
+struct Correction {
+    file: String,
+    /// The errors for the forms.
+    forms: Vec[Diagnostic],
+    /// The places of the fixes.
+    edited: Vec[Span],
+    /// The names of the forms with their places. The parser did not accept what they became, so
+    /// they would come again and again.
+    known: Vec[String],
+}
+
+/// Parses the tokens of `source`, and again after each form of another language.
+pub(crate) fn read(source: String, file: String, lexed: Lexed) -> Reading {
+    let mut errors = lexed.diagnostics;
+    let mut tokens = lexed.tokens;
+    let mut done = Correction {file: file, forms: [], edited: [], known: []};
+    let has_move = has_move(tokens);
+    let open_quote = open_quote(errors);
+    loop {
+        let mut parser = Parser::new(source, file, tokens);
+        let program = parser.parse_program();
+        if let Some(open_quote) = open_quote {
+            parser.diagnostics = parser.diagnostics.map_vec(|it: Diagnostic| with_guesses_after(
+                it,
+                open_quote,
+            ));
+        };
+        let has_error = parser.diagnostics.any(|it: Diagnostic| it.is_error());
+        if !has_error && !has_move && done.forms.is_empty() {
+            return Reading {parser: parser, program: program, errors: errors};
+        };
+        let view = View {source: source, tokens: tokens};
+        let next = if done.forms.len() >= MOST_FORMS || parser.budget_exhausted() {
+            None
+        } else {
+            done.next(view, parser.diagnostics, has_move)
+        };
+        let Some(found) = next else {
+            if !done.forms.is_empty() {
+                parser.diagnostics = in_order(parser.diagnostics.append(done.forms));
+            };
+            return Reading {parser: parser, program: program, errors: errors};
+        };
+        let span = view.span_of(found.at);
+        if found.becomes.is_empty() {
+            // The text of a comment or of a string in the form has no errors of its own.
+            errors = errors.filter_vec(|it: Diagnostic| !is_within(it, span));
+        };
+        done.report(view, found);
+        if found.is_last {
+            let before = parser.diagnostics.filter_vec(|it: Diagnostic| {
+                let at = it.spans.first();
+                at.map(|at: DiagnosticSpan| at.end <= span.start
+                    && at.start < span.start).unwrap_or(false)
+            });
+            parser.diagnostics = in_order(done.forms.append(before));
+            return Reading {parser: parser, program: program, errors: errors};
+        };
+        tokens = with_form(view, found);
+    }
+}
+
+/// The place of the first quote that nothing closes. The rest of its line is lost, and with it
+/// what a later error misses.
+fn open_quote(errors: Vec[Diagnostic]) -> Option[Int] {
+    let error = errors.find(|it: Diagnostic| it.code == "E0006")?;
+    Some(error.spans.first()?.start)
+}
+
+/// The same error, without a certain fix after `place`.
+fn with_guesses_after(error: Diagnostic, place: Int) -> Diagnostic {
+    let mut error = error;
+    error.suggested_fixes = error.suggested_fixes.map_vec(|it: SuggestedFix| {
+        let mut fix = it;
+        if fix.start.unwrap_or(-1) > place {
+            fix.confidence = Guess;
+        };
+        fix
+    });
+    error
+}
+
+fn is_within(error: Diagnostic, span: Span) -> Bool {
+    match error.spans.first() {
+        Some(at) => span.start <= at.start && at.end <= span.end,
+        None => false,
+    }
+}
+
+/// The errors in the order of their places.
+fn in_order(errors: Vec[Diagnostic]) -> Vec[Diagnostic] {
+    vec.sort(errors, |left: Diagnostic, right: Diagnostic| start_of(left) < start_of(right))
+}
+
+fn start_of(error: Diagnostic) -> Int {
+    error.spans.first().map(|it: DiagnosticSpan| it.start).unwrap_or(0)
+}
+
+impl Correction {
+    /// The next form in the tokens.
+    fn next(&mut self, view: View, errors: Vec[Diagnostic], has_move: Bool) -> Option[Found] {
+        if has_move {
+            if let Some(found) = moving_closure(view) {
+                return Some(found);
+            };
+        };
+        self.find(view, errors)
+    }
+
+    /// The first form at the place of an error.
+    fn find(&mut self, view: View, errors: Vec[Diagnostic]) -> Option[Found] {
+        let forms = expression_forms()
+            .append(statement_forms())
+            .append(item_forms())
+            .append(type_forms());
+        for error in errors {
+            if !error.is_error() || ERRORS_OF_MEANING.contains(error.code) {
+                continue;
+            };
+            let Some(at) = error.spans.first() else {
+                continue;
+            };
+            let i = token_at(view.tokens, at);
+            for form in forms {
+                let look = form.1;
+                let Some(found) = look(view, i, error.code) else {
+                    continue;
+                };
+                let key = f"{view.span_of(found.at).start} {form.0}";
+                if !self.known.contains(key) {
+                    self.known = self.known.push(key);
+                    return Some(found);
+                };
+            };
+        };
+        None
+    }
+
+    /// Adds the error for a form.
+    fn report(&mut self, view: View, found: Found) -> () {
+        let span = view.span_of(found.at);
+        let error = Diagnostic::error("E1325", found.message, self.file, span).with_help_if(
+            found.help,
+        );
+        let place = found.place.unwrap_or(span);
+        // Two edits of one text cannot both be right.
+        let is_free = self.edited.all(|it: Span| it.end <= place.start || place.end <= it.start);
+        let fixed = match found.fix {
+            Some(confidence) if is_free => {
+                self.edited = self.edited.push(place);
+                with_fixes(error, view, found, place, confidence)
+            },
+            _ => error,
+        };
+        self.forms = self.forms.push(fixed);
+    }
+}
+
+/// The error with the fix that writes what the form becomes to `place`.
+fn with_fixes(
+    error: Diagnostic,
+    view: View,
+    found: Found,
+    place: Span,
+    confidence: Confidence,
+) -> Diagnostic {
+    let texts = found.becomes.map_vec(|piece: Piece| match piece {
+        Written(text) => text,
+        Kept(at) => view.text(at),
+    });
+    let replacement = found.replacement.unwrap_or(string.join(texts, ""));
+    let shown = replacement.trim();
+    let error = error.with_fix(SuggestedFix {
+        message: if shown.is_empty() {
+            "remove it"
+        } else {
+            f"write `{shown}`"
+        },
+        replacement: Some(replacement),
+        start: Some(place.start),
+        end: Some(place.end),
+        confidence: confidence,
+    });
+    match found.imported {
+        Some(name) => {
+            let mut fix = import_fix(view.source, name);
+            fix.confidence = confidence;
+            error.with_fix(fix)
+        },
+        None => error,
+    }
+}
+
+/// The token at the place of an error, or the first one after it.
+fn token_at(tokens: Vec[Token], at: DiagnosticSpan) -> Int {
+    // The tokens that a form became are not in the order of the file.
+    let all = vec.range(0, tokens.len());
+    let is_there = |i: Int| tokens[i].span.start == at.start && tokens[i].span.end >= at.end;
+    let is_after = |i: Int| tokens[i].span.start >= at.start;
+    all.find(is_there).unwrap_or(all.find(is_after).unwrap_or(tokens.len()))
+}
+
+/// The tokens with what the form becomes. A new token has the place of the form.
+fn with_form(view: View, found: Found) -> Vec[Token] {
+    let place = view.span_of(found.at);
+    let mut tokens = view.tokens.slice(0, found.at.start);
+    // A token that goes on after the new ones must not have an earlier place.
+    let mut last = place.start;
+    for piece in found.becomes {
+        match piece {
+            Kept(at) => {
+                tokens = tokens.append(view.tokens.slice(at.start, at.end));
+                last = view.span_of(at).end;
+            },
+            Written(text) => {
+                let end = if last > place.end {
+                    last
+                } else {
+                    place.end
+                };
+                for token in lex(text, "").tokens {
+                    if token.kind != Eof {
+                        tokens = tokens.push(Token {kind: token.kind, span: Span::new(last, end)});
+                    };
+                };
+            },
+        };
+    };
+    tokens.append(view.tokens.slice(found.at.end, view.tokens.len()))
+}

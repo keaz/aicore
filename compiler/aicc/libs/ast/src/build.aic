@@ -1,0 +1,144 @@
+/// Makes the nodes that the parser needs for forms that become other ones, such as `for`.
+module ast.build;
+
+import ast.nodes;
+import source.span;
+import std.box;
+import std.option;
+import std.vec;
+
+/// A function with nothing but these parts. A constant and another name for a type are one too.
+pub fn plain_function(name: String, ret_type: TypeExpr, body: Block, span: Span) -> Function {
+    Function {
+        name: name,
+        visibility: Private,
+        attrs: [],
+        is_async: false,
+        is_unsafe: false,
+        is_extern: false,
+        extern_abi: None,
+        is_intrinsic: false,
+        intrinsic_abi: None,
+        is_total: false,
+        is_default: false,
+        is_const: false,
+        generics: [],
+        effect_variables: [],
+        params: [],
+        ret_type: ret_type,
+        effect_names: [],
+        capability_names: [],
+        requires_expr: None,
+        ensures_expr: None,
+        requires_clause_count: 0,
+        ensures_clause_count: 0,
+        body: body,
+        span: span,
+    }
+}
+
+pub fn var_expr(name: String, span: Span) -> Expr {
+    Expr {kind: ExprKind::Var(name), span: span}
+}
+
+pub fn unit_expr(span: Span) -> Expr {
+    Expr {kind: ExprKind::Unit, span: span}
+}
+
+pub fn bool_expr(value: Bool, span: Span) -> Expr {
+    Expr {kind: ExprKind::Bool(value), span: span}
+}
+
+pub fn call_expr(callee: Expr, args: Vec[Expr], span: Span) -> Expr {
+    let kind = ExprKind::Call {
+        callee: box.new_box(callee),
+        args: args,
+        arg_names: [],
+        type_args: [],
+        is_path: false,
+    };
+    Expr {kind: kind, span: span}
+}
+
+pub fn binary_expr(op: BinOp, lhs: Expr, rhs: Expr, span: Span) -> Expr {
+    let kind = ExprKind::Binary {op: op, lhs: box.new_box(lhs), rhs: box.new_box(rhs)};
+    Expr {kind: kind, span: span}
+}
+
+pub fn unary_expr(op: UnaryOp, expr: Expr, span: Span) -> Expr {
+    Expr {kind: ExprKind::Unary {op: op, expr: box.new_box(expr)}, span: span}
+}
+
+pub fn field_expr(base: Expr, field: String, span: Span) -> Expr {
+    Expr {kind: ExprKind::FieldAccess {base: box.new_box(base), field: field}, span: span}
+}
+
+pub fn if_expr(cond: Expr, then_block: Block, else_block: Block, span: Span) -> Expr {
+    let kind = ExprKind::If {
+        cond: box.new_box(cond),
+        then_block: then_block,
+        else_block: else_block,
+    };
+    Expr {kind: kind, span: span}
+}
+
+pub fn match_expr(expr: Expr, arms: Vec[MatchArm], span: Span) -> Expr {
+    Expr {kind: ExprKind::Match {expr: box.new_box(expr), arms: arms}, span: span}
+}
+
+pub fn loop_expr(body: Block, span: Span) -> Expr {
+    Expr {kind: ExprKind::Loop {body: body, label: None}, span: span}
+}
+
+/// `break` without a value and a label.
+pub fn break_expr(span: Span) -> Expr {
+    Expr {kind: ExprKind::Break {expr: None, label: None}, span: span}
+}
+
+/// `(a, b)`
+pub fn tuple_expr(tuple: String, items: Vec[Expr], span: Span) -> Expr {
+    let mut fields = [];
+    for item in items {
+        fields = fields.push((f"{fields.len()}", item, item.span));
+    };
+    Expr {kind: ExprKind::StructInit {name: tuple, fields: fields}, span: span}
+}
+
+pub fn block_expr(block: Block) -> Expr {
+    Expr {kind: ExprKind::Block {block: block}, span: block.span}
+}
+
+pub fn block_of(stmts: Vec[Stmt], tail: Option[Expr], span: Span) -> Block {
+    Block {stmts: stmts, tail: tail.map(|it| box.new_box(it)), span: span}
+}
+
+pub fn let_stmt(name: String, mutable: Bool, expr: Expr, span: Span) -> Stmt {
+    Stmt::Let {name: name, mutable: mutable, ty: None, pattern: None, expr: expr, span: span}
+}
+
+/// `name = expr;`
+pub fn assign_stmt(name: String, expr: Expr, span: Span) -> Stmt {
+    Stmt::Assign {target: name, path: [], op: None, expr: expr, span: span}
+}
+
+pub fn expr_stmt(expr: Expr) -> Stmt {
+    Stmt::Expr {expr: expr, span: expr.span}
+}
+
+pub fn match_arm(pattern: Pattern, body: Expr, span: Span) -> MatchArm {
+    MatchArm {pattern: pattern, guard: None, body: body, span: span}
+}
+
+pub fn var_pattern(name: String, span: Span) -> Pattern {
+    Pattern {kind: PatternKind::Var(name), span: span}
+}
+
+/// Whether an expression ends in a block. It can be a statement without a `;`, and a match arm
+/// with such a body needs no comma behind it.
+pub fn is_block_like(expr: Expr) -> Bool {
+    match expr.kind {
+        If { .. } | Match { .. } | While { .. } | Loop { .. } => true,
+        ExprKind::Block { .. } | UnsafeBlock { .. } => true,
+        _ => false,
+    }
+}

@@ -1,0 +1,292 @@
+/// Tests of branches, loops, patterns and heads with braces behind them.
+module parser.control_tests;
+
+import parser.shapes;
+import std.string;
+import std.testing;
+import std.vec;
+
+/// A function with this body.
+fn body(code: String) -> String {
+    f"fn f() -> Int \{ {code} \}"
+}
+
+#[test]
+fn test_blocks_are_values_and_statements() -> () effects { panic } {
+    expect_tree(
+        body(
+            "let a = { let b = x; b + 1 }; if a > 1 { g(); } let c = match a { 1 => { let d = 2; d } _ => 0 }; while a > 9 { a; } { a; } c",
+        ),
+        [
+            "Let:{name:a",
+            "Block:{block:{stmts:[{Let:{name:b",
+            "Expr:{expr:{kind:{If:",
+            "else_block:{stmts:[],tail:null}",
+            "Let:{name:c",
+            "body:{kind:{Block:",
+            "Expr:{expr:{kind:{While:",
+            "Expr:{expr:{kind:{Block:",
+            "tail:{kind:{Var:c}}",
+        ],
+    );
+    assert(!codes(body("g() h()")).is_empty());
+    // Only a block needs no comma behind it.
+    assert(!codes(body("match x { 1 => 2 _ => 3 }")).is_empty());
+    expect_tree(
+        body("let mut x = 1; let r = &x; x = x + 1; let v = parse(x)?; Ok(v)"),
+        [
+            "mutable:true",
+            "Borrow:",
+            "Assign:{target:x",
+            "Try:{expr:{kind:{Call:",
+            "tail:{kind:{Call:",
+        ],
+    );
+    let wrong = codes(
+        "fn g() -> Int { let x = ; let y = ; return 1 let z = 2; } fn ok() -> Int { 1 }",
+    );
+    assert(string.split(wrong, " ").len() >= 3 && string.contains(wrong, "E1041"));
+}
+
+#[test]
+fn test_a_return_is_an_expression_too() -> () effects { panic } {
+    expect_tree(
+        body(
+            "let a = match x { Some(v) => v, None => return 0, }; if a > 1 { a } else { return -1 }",
+        ),
+        [
+            "body:{kind:{Return:{expr:{kind:{Int:[0,null]}}}}}",
+            "else_block:{stmts:[],tail:{kind:{Return:{expr:{kind:{Unary:",
+        ],
+    );
+    expect_tree(
+        "fn g() -> () { if true { return } else { () } }",
+        ["then_block:{stmts:[],tail:{kind:{Return:{expr:null}}}"],
+    );
+    assert(string.contains(codes(body("return 1\n let x = 2; x")), "E1034"));
+}
+
+#[test]
+fn test_loops_have_labels_and_values() -> () effects { panic } {
+    let cases = [
+        ("'a: while true { continue 'a; } 0", ["While:{", "Continue:{label:a}", "label:a"]),
+        (
+            "'b: for i in 0..3 { break 'b; } 0",
+            ["Expr:{expr:{kind:{If:", "Loop:{body:", "Break:{expr:null,label:b}", "label:b"],
+        ),
+        (
+            "'c: loop { break 'c 1; }",
+            ["tail:{kind:{Loop:{body:", "Break:{expr:{kind:{Int:[1,null]}},label:c}", "label:c"],
+        ),
+        (
+            "while n > 0 { if n == 2 { n = n - 1; continue; } n = n - 1; } loop { break 42 }",
+            [
+                "While:{",
+                "Continue:{",
+                "Loop:{body:{stmts:[],tail:{kind:{Break:{expr:{kind:{Int:[42",
+            ],
+        ),
+        (
+            "for item in v { a = a + item; } for i in 0..n { a = a + i; } for j in range(0, n) { break; } a",
+            [
+                "Expr:{expr:{kind:{If:",
+                "Variant:{name:Some,args:[{kind:{Var:item}}]}",
+                "Expr:{expr:{kind:{If:",
+                "Let:{name:i,",
+                "Expr:{expr:{kind:{If:",
+                "Variant:{name:Some,args:[{kind:{Var:j}}]}",
+                "tail:{kind:{Var:a}}",
+            ],
+        ),
+    ];
+    for case in cases {
+        expect_tree(body(case.0), case.1);
+    };
+    for wrong in ["'a: if true { } 0", "'a while true { } 0"] {
+        assert(string.contains(codes(body(wrong)), "E1306"));
+    }
+}
+
+#[test]
+fn test_an_underscore_discards_a_value() -> () effects { panic } {
+    expect_tree(
+        body("let _ = g(); let _: Int = 2; for _ in 0..3 { h(); } for _ in 0..=3 { h(); } 0"),
+        ["Let:{name:_,mutable:false,ty:null", "Let:{name:_,mutable:false,ty:{kind", "If:", "If:"],
+    );
+    // Only this form has an item to clean up before the body.
+    let discard = "$for_discard_item";
+    assert(string.contains(tree(body("for _ in v { h(); } 0")), discard));
+    assert(!string.contains(tree(body("for _ in 0..3 { h(); } 0")), discard));
+    for case in [
+        ("let mut _ = 1;", "E1031"),
+        ("let x = _;", "E1041"),
+        ("for (_ in 0..3) { }", "E1326"),
+    ] {
+        expect_codes(body(f"{case.0} 0"), case.1);
+    };
+    assert(with_fixes(body("let mut _ = 1; 0")) == body("let _ = 1; 0"));
+}
+
+#[test]
+fn test_each_form_of_a_pattern() -> () effects { panic } {
+    let patterns = [
+        ("Color::Red", "Variant:{name:Color::Red,args:[]}"),
+        ("Color::Blue(n)", "Variant:{name:Color::Blue,args:[{kind:{Var:n}}]}"),
+        ("Green", "Variant:{name:Green,args:[]}"),
+        ("other", "Var:other"),
+        (
+            "None | Some(v) if ready",
+            "Or:{patterns:[{kind:{Variant:{name:None,args:[]}}},{kind:{Variant:{name:Some,args:[{kind:{Var:v}}]}}}]}}},guard:{kind:{Var:ready}}",
+        ),
+        ("Rect(w, h)", "Variant:{name:Rect,args:[{kind:{Variant:{name:Tuple,args:["),
+        ("\"GET\"", "String:GET"),
+        ("'a'", "Char:a"),
+        (
+            "User { name, age: years, .. }",
+            "Struct:{name:User,fields:[{name:name,pattern:{kind:{Var:name}}},{name:age,pattern:{kind:{Var:years}}}],has_rest:true}",
+        ),
+        ("18446744073709551615", "Int:[18446744073709551615,null]"),
+        (
+            "9223372036854775808..=18446744073709551614",
+            "Range:{start:{Int:9223372036854775808},end:{Int:18446744073709551614},inclusive:true}",
+        ),
+        ("-9223372036854775808", "Int:[-9223372036854775808,null]"),
+        (
+            "340282366920938463463374607431768211455",
+            "Int:[340282366920938463463374607431768211455,null]",
+        ),
+        ("1i8", "Int:[1,{suffix:I8,"),
+        ("-5..=-1", "Range:{start:{Int:-5},end:{Int:-1},inclusive:true}"),
+        ("0..10", "Range:{start:{Int:0},end:{Int:10},inclusive:false}"),
+        ("100..", "Range:{start:{Int:100},end:null,inclusive:false}"),
+        ("..=-6", "Range:{start:null,end:{Int:-6},inclusive:true}"),
+        ("x @ 10..=99", "Binding:{name:x,pattern:{kind:{Range:"),
+        ("'a'..='z'", "Range:{start:{Char:a},end:{Char:z},inclusive:true}"),
+        ("-0.5", "Float:-0.5"),
+    ];
+    for pattern in patterns {
+        expect_tree(
+            body(f"match n \{ {pattern.0} => 1, _ => 0 \}"),
+            ["pattern:{kind:{", pattern.1],
+        );
+    };
+    for wrong in ["..5", "1..=", "1..='z'", "1.5..2.5"] {
+        assert(string.contains(codes(body(f"match n \{ {wrong} => 1, _ => 0 \}")), "E1310"));
+    }
+}
+
+#[test]
+fn test_a_let_with_a_pattern_is_a_match() -> () effects { panic } {
+    expect_tree(
+        body(
+            "if let Some(x) = o { g(x); } while let Some(y) = o { break; } let Some(z) = o else { return 0; }; let (a, Some(b)) = (1, o) else { return 1; }; z",
+        ),
+        [
+            "Expr:{expr:{kind:{Match:",
+            "pattern:{kind:{Var:_$if_let_else}}",
+            "Expr:{expr:{kind:{Loop:",
+            "Match:",
+            "Break:{expr:null",
+            "Let:{name:z",
+            "Match:",
+            "Let:{name:_$let_else_value_",
+            "Let:{name:a",
+            "Let:{name:b",
+        ],
+    );
+    expect_tree(
+        body("let P { x, y: (a, _), .. } = p; x"),
+        ["Let:{name:__struct_let_0__P", "Let:{name:x", "Let:{name:a"],
+    );
+    expect_tree(
+        body("let Meters(x) = p; let Two(a, P { b, .. }): Two = p; let Meters(_) = p; a"),
+        [
+            "Let:{name:x",
+            "Match:",
+            "Let:{name:_$let_else_value_",
+            "Let:{name:a",
+            "Let:{name:b",
+            "Expr:{expr:{kind:{Match:",
+        ],
+    );
+    // The type checker knows whether the pattern matches each value.
+    expect_codes(body("let Some(x) = o; x"), "");
+    expect_codes(body("let (Some(1), x) = o; x"), "E1110");
+    expect_codes(body("let (1, y) = t; y"), "E1110");
+}
+
+#[test]
+fn test_empty_braces_behind_a_head_are_its_block() -> () effects { panic } {
+    expect_tree(
+        body("if x {} while x {} match x {} if x {} else if y {} else {} 0"),
+        [
+            "If:{cond:{kind:{Var:x}},then_block:{stmts:[],tail:null}",
+            "While:{cond:{kind:{Var:x}},body:{stmts:[],tail:null}",
+            "Match:{expr:{kind:{Var:x}},arms:[]}",
+            "else_block:{stmts:[],tail:{kind:{If:{cond:{kind:{Var:y}},then_block:{stmts:[],tail:null}",
+        ],
+    );
+    for source in [
+        body("if a && x {} if !x {} if a == x {} if p.x {} if E::V {} 0"),
+        body("for i in xs {} for i in 0..n {} for _ in xs {} 0"),
+        body("if let Some(a) = x {} while let Some(a) = x {} 0"),
+        "fn f(x: Bool) -> () requires x {}",
+        "fn f(x: Bool) -> () requires x ensures x {} fn g() -> Int { 0 }",
+    ] {
+        expect_codes(source, "");
+        assert(!string.contains(tree(source), "StructInit"));
+    }
+}
+
+#[test]
+fn test_struct_literals_in_and_around_heads() -> () effects { panic } {
+    let cases = [
+        ("let a = x {}; g(x {}); x {}", 3),
+        // In brackets.
+        ("if (x {}).on {} if c(x {}) {} if [x {}][0].on {} 0", 3),
+        ("for i in (x {}) {} if let P { .. } = (x {}) {} 0", 2),
+        // With fields the braces cannot be a block.
+        ("if x { a: y {} } == z {} 0", 2),
+        // Arms and blocks in a head.
+        ("if match k { 1 if g(x {}) => x {}, _ => { x {} } }.on {} 0", 3),
+        ("for i in if c { x { a: 1 }.items } else { x {}.items } {} 0", 2),
+    ];
+    for case in cases {
+        let source = body(case.0);
+        expect_codes(source, "");
+        assert(string.split(tree(source), "StructInit").len() == case.1 + 1);
+    };
+    expect_tree(
+        "struct S { a: Int } invariant a == x {}.a fn f() -> Int { 0 }",
+        ["StructInit", "name:f"],
+    );
+    // The braces are the block now.
+    assert(!codes(body("if x {}.on { 1 } else { 0 }")).is_empty());
+    assert(!codes(body("match x {} { _ => 1 }")).is_empty());
+}
+
+#[test]
+fn test_a_struct_literal_in_a_head_gets_its_parentheses() -> () effects { panic } {
+    for case in [
+        ("for t in U { tags: [1] }.tags { }", "U { tags: [1] }"),
+        ("for t in m.U { tags: [1] }.tags { }", "m.U { tags: [1] }"),
+        ("if let Some(x) = U { a: 1 }.a { }", "U { a: 1 }"),
+        ("while let Some(x) = U { a: 1 }.a { }", "U { a: 1 }"),
+        ("match E::V { a: 1 } { _ => 1 }", "E::V { a: 1 }"),
+    ] {
+        let source = body(f"{case.0}; 0");
+        expect_codes(source, "E1377");
+        let right = string.replace(source, case.1, f"({case.1})");
+        assert(with_fixes(source) == right);
+        expect_codes(right, "");
+    };
+    for code in [
+        "for t in u {} u.b",
+        "for t in u {}.b; 0",
+        "if u {} u.b",
+        "for t in f(U { a: 1 }) { }; 0",
+        "if u == U { a: 1 } { }; 0",
+    ] {
+        expect_codes(body(code), "");
+    }
+}

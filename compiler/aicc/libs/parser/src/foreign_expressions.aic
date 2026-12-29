@@ -1,0 +1,684 @@
+/// Operators and values of other languages.
+module parser.foreign_expressions;
+
+import lexer.lexer;
+import lexer.tokens;
+import parser.foreign_view;
+import parser.statements;
+import std.bytes;
+import std.option;
+import std.string;
+import std.vec;
+import tables.foreign_names;
+
+/// The forms, each with its name and the function that looks for it at the place of an error with
+/// a code. The first one that fits counts.
+pub(crate) fn expression_forms() -> Vec[(String, Fn(View, Int, String) -> Option[Found])] {
+    [
+        ("===", triple_equals),
+        ("<>", angle_inequality),
+        ("and", word_operator),
+        ("not", word_not),
+        ("a ?? b", fallback),
+        ("a ? b : c", ternary),
+        ("b if a else c", python_ternary),
+        ("x is None", word_is),
+        ("x in v", word_in),
+        ("a // b", floor_division),
+        ("(x) => y", arrow_closure),
+        ("lambda x: y", python_lambda),
+        ("[...v]", spread),
+        ("new P(..)", new_value),
+        ("P { a }", struct_literal),
+        ("f::<T>()", angle_arguments),
+    ]
+}
+
+/// `a === b` and `a !== b` of JavaScript. The error is at the last `=`.
+fn triple_equals(view: View, i: Int, _code: String) -> Option[Found] {
+    let operator = match view.kind(i - 1) {
+        EqEq => "==",
+        Ne => "!=",
+        _ => {
+            return None;
+        },
+    };
+    if !view.is(i, TokenKind::Eq) || !view.touches_next(i - 1) {
+        return None;
+    };
+    let message = f"`{operator}=` is not an operator: write `{operator}`";
+    let found = Found::swap(run(i - 1, i + 1), operator, message);
+    Some(found.with_help("`==` compares two values of the same type, and converts nothing"))
+}
+
+/// `a <> b` of SQL and Pascal.
+fn angle_inequality(view: View, i: Int, _code: String) -> Option[Found] {
+    let is_it = view.is(i - 1, Lt)
+        && view.is(i, Gt)
+        && view.touches_next(i - 1)
+        && view.starts_expression(i + 1);
+    if is_it {
+        Some(Found::swap(run(i - 1, i + 1), "!=", "`<>` is not an operator: write `!=`"))
+    } else {
+        None
+    }
+}
+
+/// `a and b`, `a or b`.
+fn word_operator(view: View, i: Int, _code: String) -> Option[Found] {
+    let word = view.word(i)?;
+    let operator = match word {
+        "and" => "&&",
+        "or" => "||",
+        _ => {
+            return None;
+        },
+    };
+    if !view.ends_expression(i - 1) || !view.starts_expression(i + 1) {
+        return None;
+    };
+    // The parser reads `not (b)` as a call, so there is no error at it.
+    if view.is_word(i + 1, ["not"]) && view.is(i + 2, LParen) {
+        let end = view.end_before(i + 2, |it: Int| view.is_logical(it));
+        let becomes = [Written(f"{operator} !")].append(view.operand(run(i + 2, end)));
+        let message = f"`{word}` and `not` are not operators: write `{operator}` and `!`";
+        return Some(Found::new(run(i, end), becomes, message));
+    };
+    let message = f"`{word}` is not an operator: write `{operator}`";
+    Some(Found::swap(run(i, i + 1), operator, message))
+}
+
+/// `not a`. In Python the operand goes up to the next `and` or `or`.
+fn word_not(view: View, i: Int, _code: String) -> Option[Found] {
+    let first = i - 1;
+    let is_prefix = view.is_word(first, ["not"])
+        && (!view.ends_expression(first - 1) || view.is_logical(first - 1));
+    if !is_prefix || !view.starts_expression(i) {
+        return None;
+    };
+    let end = view.end_before(i, |it: Int| view.is_logical(it));
+    let becomes = [Written("!")].append(view.operand(run(i, end)));
+    Some(Found::new(run(first, end), becomes, "`not` is not an operator: write `!`"))
+}
+
+/// The `?` of `a ? b : c`, `a ?? b` or `a ?: b` that is before the error at `i`.
+fn question_before(view: View, i: Int) -> Option[Int] {
+    let mut at = i - 1;
+    while at >= 0 {
+        let kind = view.kind(at);
+        if kind == Question {
+            return Some(at);
+        };
+        if closes(kind) {
+            at = view.opener(at)?;
+        } else if opens(kind)
+            || assignment_operator(kind).is_some()
+            || [Semi, Comma, Colon, FatArrow, KwLet].contains(kind)
+        {
+            return None;
+        };
+        at -= 1;
+    };
+    None
+}
+
+/// `a ?? b` of JavaScript and C#, `a ?: b` of Kotlin.
+fn fallback(view: View, i: Int, _code: String) -> Option[Found] {
+    let last = if view.is(i, Question) || view.is(i, Colon) {
+        i
+    } else {
+        i - 1
+    };
+    let first = last - 1;
+    let operator = match (view.kind(first), view.kind(last)) {
+        (Question, Question) => "??",
+        (Question, Colon) => "?:",
+        _ => {
+            return None;
+        },
+    };
+    if first == 0 || !view.touches_next(first) || !view.starts_expression(last + 1) {
+        return None;
+    };
+    let start = view.start_of(first - 1);
+    let other = run(last + 1, view.end_from(last + 1));
+    let becomes = view.operand(run(start, first)).append([
+        Written(".unwrap_or("),
+        Kept(other),
+        Written(")"),
+    ]);
+    let message = f"`{operator}` is not an operator: write `.unwrap_or(..)`";
+    let found = Found::new(run(start, other.end), becomes, message).with_help(
+        "`value.unwrap_or(other)` is for an `Option` and a `Result`; `unwrap_or_else(|| other)` computes the other value only when it is needed",
+    );
+    // `unwrap_or` computes its argument in each case.
+    Some(found.guess_if(view.find(other, LParen).is_some()))
+}
+
+/// `if a { b } else { c }`
+fn choice(condition: Run, value: Run, other: Run) -> Vec[Piece] {
+    [
+        Written("if "),
+        Kept(condition),
+        Written(" { "),
+        Kept(value),
+        Written(" } else { "),
+        Kept(other),
+        Written(" }"),
+    ]
+}
+
+/// `a ? b : c`.
+fn ternary(view: View, i: Int, _code: String) -> Option[Found] {
+    let question = question_before(view, i)?;
+    if question == 0 {
+        return None;
+    };
+    let start = view.start_of(question - 1);
+    // `b` can have a ternary of its own, with one more `:`.
+    let mut open = 0;
+    let mut colon = question + 1;
+    loop {
+        colon = view.end_before(colon, |it: Int| view.is(it, Colon) || view.is(it, Question));
+        if view.is(colon, Question) {
+            open += 1;
+        } else if !view.is(colon, Colon) {
+            return None;
+        } else if open == 0 {
+            break;
+        } else {
+            open -= 1;
+        };
+        colon += 1;
+    };
+    let end = view.end_from(colon + 1);
+    if colon == question + 1 || end == colon + 1 || start == question {
+        return None;
+    };
+    let becomes = choice(run(start, question), run(question + 1, colon), run(colon + 1, end));
+    let message = "`a ? b : c` is not an operator: write `if a { b } else { c }`";
+    Some(Found::new(run(start, end), becomes, message))
+}
+
+/// `b if a else c` of Python.
+fn python_ternary(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is(i, KwIf) || !view.ends_expression(i - 1) || view.starts_line(i) {
+        return None;
+    };
+    let start = view.start_of(i - 1);
+    let other = view.end_from(i + 1);
+    if !view.is(other, KwElse) || view.is(other + 1, LBrace) {
+        return None;
+    };
+    let end = view.end_from(other + 1);
+    let becomes = choice(run(i + 1, other), run(start, i), run(other + 1, end));
+    let message = "a value with a condition starts with `if`: write `if a { b } else { c }`";
+    Some(Found::new(run(start, end), becomes, message))
+}
+
+/// `x is None`, `x is not None`, `x is y`.
+fn word_is(view: View, i: Int, _code: String) -> Option[Found] {
+    if !view.is_word(i, ["is"]) || !view.ends_expression(i - 1) {
+        return None;
+    };
+    let is_not = view.is_word(i + 1, ["not"]);
+    let value = if is_not {
+        i + 2
+    } else {
+        i + 1
+    };
+    if !view.starts_expression(value) {
+        return None;
+    };
+    if view.is_nothing(value) {
+        let method = if is_not {
+            "is_some"
+        } else {
+            "is_none"
+        };
+        let start = start_of_operand(view, i - 1);
+        let becomes = view.operand(run(start, i)).append([Written(f".{method}()")]);
+        let message = f"`is` is not an operator: write `.{method}()`";
+        return Some(Found::new(run(start, value + 1), becomes, message));
+    };
+    let operator = if is_not {
+        "!="
+    } else {
+        "=="
+    };
+    let message = f"`is` is not an operator: write `{operator}`";
+    Some(Found::swap(run(i, value), operator, message))
+}
+
+/// `x in v`, `x not in v`. A `for` takes its `in` itself.
+fn word_in(view: View, i: Int, _code: String) -> Option[Found] {
+    let is_not = view.is_word(i, ["not"]) && view.is(i + 1, KwIn);
+    let last = if is_not {
+        i + 1
+    } else {
+        i
+    };
+    if !view.is(last, KwIn) || !view.ends_expression(i - 1) {
+        return None;
+    };
+    let start = start_of_operand(view, i - 1);
+    let end = view.end_before(last + 1, |it: Int| view.is_logical(it));
+    if end == last + 1 || view.is(start - 1, KwFor) {
+        return None;
+    };
+    let negation = if is_not {
+        "!"
+    } else {
+        ""
+    };
+    let becomes = [Written(negation)]
+        .append(view.operand(run(last + 1, end)))
+        .append([Written(".contains("), Kept(run(start, i)), Written(")")]);
+    let message = "`in` is not an operator: write `values.contains(value)`";
+    let found = Found::new(run(start, end), becomes, message).with_help(
+        "`contains` is for a `Vec` and a `String`, `contains_key` for a `Map` and `has` for a `Set`",
+    );
+    Some(found.guess_if(true))
+}
+
+/// The start of the operand of a comparison that ends with the token `at`.
+fn start_of_operand(view: View, at: Int) -> Int {
+    let mut from = view.start_of(at);
+    let mut i = from;
+    while i <= at {
+        if view.is_logical(i) || view.is(i, Bang) || view.is_word(i, ["not"]) {
+            from = i + 1;
+        };
+        i = view.next(i);
+    };
+    if from < at {
+        from
+    } else {
+        at
+    }
+}
+
+/// `a // b;` of Python is `a` and a comment in this language.
+fn floor_division(view: View, i: Int, code: String) -> Option[Found] {
+    let is_missing_end = ["E1033", "E1034", "E1062", "E1030"].contains(code);
+    if !is_missing_end || !view.ends_expression(i - 1) {
+        return None;
+    };
+    let start = view.span(i - 1).end;
+    let whole = string.byte_count(view.source);
+    let rest = first_line(bytes.byte_substring(view.source, start, whole))?;
+    let halves = string.split_first(rest, "//")?;
+    let divisor = halves[1].trim();
+    if !divisor.ends_with(";") || !halves[0].trim().is_empty() {
+        return None;
+    };
+    let value = bytes.byte_substring(divisor, 0, string.byte_count(divisor) - 1);
+    let lexed = lex(value, "");
+    let inner = View {source: value, tokens: lexed.tokens};
+    if !lexed.diagnostics.is_empty() || !inner.is_operand(run(0, lexed.tokens.len() - 1)) {
+        return None;
+    };
+    let message = "`//` starts a comment: write `/` for a division";
+    let found = Found::new(run(i, i), [Written(f" / {value};")], message)
+        .with_help("`/` between two integers gives an integer, and rounds toward zero")
+        .with_place(start, start + string.byte_count(rest.trim_end()));
+    Some(found.guess_if(true))
+}
+
+/// The first line of the text without its end. `None` when there is no text.
+fn first_line(text: String) -> Option[String] {
+    if text.is_empty() {
+        return None;
+    };
+    let line = string.split_first(text, "\n").map(|it: Vec[String]| it[0]).unwrap_or(text);
+    if line.ends_with("\r") {
+        Some(bytes.byte_substring(line, 0, string.byte_count(line) - 1))
+    } else {
+        Some(line)
+    }
+}
+
+/// Whether one of the parameters of a closure, `x: Int, y`, has no type. `None` when they are
+/// no parameters.
+fn has_open_parameter(view: View, open: Int) -> Option[Bool] {
+    let mut is_open = false;
+    for part in view.elements(open)? {
+        if !view.has_word(part.start) {
+            return None;
+        };
+        if part.len() == 1 {
+            is_open = true;
+        } else if !view.is(part.start + 1, Colon) {
+            return None;
+        };
+    };
+    Some(is_open)
+}
+
+fn is_arrow(view: View, i: Int) -> Bool {
+    view.is(i, FatArrow) || view.is(i, Arrow)
+}
+
+/// `(x: Int) => x + 1` and `x => x + 1` of JavaScript, `(x) -> x + 1` of Java.
+fn arrow_closure(view: View, i: Int, _code: String) -> Option[Found] {
+    let arrow = if is_arrow(view, i) {
+        i
+    } else {
+        view.closer(view.around(i)?)? + 1
+    };
+    if !is_arrow(view, arrow) {
+        return None;
+    };
+    let last = arrow - 1;
+    let mut start = last;
+    let mut parameters = run(last, last + 1);
+    let mut is_open = true;
+    if view.is(last, RParen) {
+        start = view.opener(last)?;
+        parameters = run(start + 1, last);
+        is_open = has_open_parameter(view, start)?;
+    } else if !view.has_word(last) {
+        return None;
+    };
+    let is_argument = view.is_one_of(start - 1, [LParen, Comma]) && is_in_list(view, start);
+    let is_value = is_argument || view.is_one_of(start - 1, [TokenKind::Eq, KwReturn]);
+    let has_type = view.is(arrow, Arrow) && view.is(arrow + 2, LBrace);
+    if !is_value || has_type {
+        return None;
+    };
+    let becomes = [Written("|"), Kept(parameters), Written("| ")];
+    let message = "a closure has its parameters between `|`: write `|x: Int| x + 1`";
+    let found = Found::new(run(start, arrow + 1), becomes, message)
+        .with_help("with a block it is `|x: Int| -> Int { x + 1 }`")
+        .with_place(view.span(start).start, view.span(arrow + 1).start);
+    // Only an argument gets the types of its parameters from the function.
+    Some(found.guess_if(is_open && !is_argument))
+}
+
+/// Whether the brackets around the token `i` have the arguments of a call or the items of a
+/// list, and no pattern of an arm that is not closed: `(a, b => a`.
+fn is_in_list(view: View, i: Int) -> Bool {
+    let Some(open) = view.around(i) else {
+        return false;
+    };
+    let close = view.closer(open).unwrap_or(-1);
+    if view.is(open, LParen) {
+        let is_call = view.has_word(open - 1) || view.is_one_of(open - 1, [RParen, RBracket]);
+        is_call && view.is(close, RParen)
+    } else {
+        view.is(open, LBracket) && view.is(close, RBracket)
+    }
+}
+
+/// `lambda x: x + 1` of Python.
+fn python_lambda(view: View, i: Int, _code: String) -> Option[Found] {
+    let first = i - 1;
+    if !view.is_word(first, ["lambda"]) {
+        return None;
+    };
+    let colon = view.find(run(i, view.tokens.len()), Colon)?;
+    if !view.is_name_list(run(i, colon)) {
+        return None;
+    };
+    let is_argument = view.is_one_of(first - 1, [LParen, Comma]);
+    let becomes = [Written("|"), Kept(run(i, colon)), Written("| ")];
+    let message = "a closure has its parameters between `|`: write `|x: Int| x + 1`";
+    let found = Found::new(run(first, colon + 1), becomes, message).with_place(
+        view.span(first).start,
+        view.span(colon + 1).start,
+    );
+    Some(found.guess_if(colon > i && !is_argument))
+}
+
+/// `[...v, 1]`, `f(...args)`.
+fn spread(view: View, i: Int, _code: String) -> Option[Found] {
+    let first = if view.is(i, DotDot) {
+        i
+    } else {
+        i - 1
+    };
+    let is_it = view.is(first, DotDot)
+        && view.is(first + 1, Dot)
+        && view.touches_next(first)
+        && !view.is(view.around(first).unwrap_or(-1), LBrace);
+    if !is_it {
+        return None;
+    };
+    let message = "AICore has no `...` for the elements of a value";
+    let found = Found::swap(run(first, first + 2), "", message).with_help(
+        "`left.append(right)` of `std.vec` makes one `Vec` of two: `v.append([1])`",
+    );
+    Some(found.without_fix())
+}
+
+/// `new P(1, 2)`, `new Map()`.
+fn new_value(view: View, i: Int, _code: String) -> Option[Found] {
+    let name = view.word(i)?;
+    if !view.is_word(i - 1, ["new"]) {
+        return None;
+    };
+    if view.is(i + 1, LParen) {
+        if let Some(constructor) = std_constructors().find(|it: StdConstructor| it.word == name) {
+            let message = f"`new` is no keyword: write `{constructor.function}()`";
+            return Some(Found::swap(run(i - 1, i + 1), constructor.function, message));
+        };
+    };
+    let found = Found::new(
+        run(i - 1, i + 1),
+        [Kept(run(i, i + 1))],
+        "`new` is no keyword",
+    ).with_help(
+        f"a struct value is `{name} \{ field: value \}`, that of a tuple struct is `{name}(value)`, and each other one comes from a function",
+    );
+    Some(found.without_fix())
+}
+
+/// The names of the fields of the struct `name`, when the file declares it.
+fn fields_of(view: View, name: String) -> Option[Vec[String]] {
+    let whole = run(0, view.tokens.len());
+    let is_declaration = |i: Int| view.is(i, KwStruct) && view.is_word(i + 1, [name]);
+    let at = whole.indexes().find(is_declaration)?;
+    let open = view.find(run(at, whole.end), LBrace)?;
+    let mut names = [];
+    for field in view.elements(open)? {
+        let colon = view.find(run(field.start + 1, field.end + 1), Colon)?;
+        names = names.push(view.word(colon - 1)?);
+    };
+    Some(names)
+}
+
+/// `P { a, b }`, `P { a = 1 }` and `P { a: 1, ..other }`.
+fn struct_literal(view: View, i: Int, code: String) -> Option[Found] {
+    let open = if view.is(i, LBrace) {
+        i
+    } else if code == "E1038" {
+        view.around(i)?
+    } else {
+        return None;
+    };
+    let name = view.word(open - 1)?;
+    if !starts_with_capital(name) || !view.is(open, LBrace) {
+        return None;
+    };
+    let close = view.closer(open)?;
+    let fields = view.elements(open)?;
+    let mut written: Vec[String] = [];
+    let mut becomes = [];
+    let mut has_short = false;
+    let mut has_equals = false;
+    for field in fields {
+        if view.is(field.start, DotDot) {
+            let dots = if view.is(field.start + 1, Dot) {
+                2
+            } else {
+                1
+            };
+            // It is the last one.
+            if field.end < fields[fields.len() - 1].end || field.len() <= dots {
+                return None;
+            };
+            let base = run(field.start + dots, field.end);
+            return Some(fields_of_other(view, name, run(open + 1, close), base, written, becomes));
+        };
+        let word = view.word(field.start)?;
+        if !written.is_empty() {
+            becomes = becomes.push(Written(", "));
+        };
+        written = written.push(word);
+        if field.len() == 1 {
+            has_short = true;
+            becomes = becomes.push(Written(f"{word}: {word}"));
+        } else if view.is(field.start + 1, Colon) {
+            becomes = becomes.push(Kept(field));
+        } else if view.is(field.start + 1, TokenKind::Eq) {
+            has_equals = true;
+            becomes = becomes.append([
+                Written(f"{word}: "),
+                Kept(run(field.start + 2, field.end)),
+            ]);
+        } else {
+            return None;
+        };
+    };
+    let message = if has_equals {
+        "a field and its value have a `:` between them: write `a: 1`"
+    } else if has_short {
+        "a field needs its value: write `a: a`"
+    } else {
+        return None;
+    };
+    Some(Found::new(run(open + 1, close), becomes, message))
+}
+
+/// `P { a: 1, ..other }`: the fields that are not written come from `base`.
+fn fields_of_other(
+    view: View,
+    name: String,
+    at: Run,
+    base: Run,
+    written: Vec[String],
+    becomes: Vec[Piece],
+) -> Found {
+    let message = "a struct value has all its fields: AICore has no `..` for the others";
+    let is_place = view.is_operand(base) && !base.indexes().any(|i: Int| opens(view.kind(i)));
+    let Some(others) = fields_of(view, name) else {
+        return without_others(at, becomes, message);
+    };
+    if !is_place {
+        return without_others(at, becomes, message);
+    };
+    let from = view.text(base);
+    let left = others.filter_vec(|it: String| !written.contains(it));
+    let values = left.map_vec(|it: String| f"{it}: {from}.{it}");
+    let between = if written.is_empty() || left.is_empty() {
+        ""
+    } else {
+        ", "
+    };
+    let rest = Written(f"{between}{string.join(values, ", ")}");
+    Found::new(at, becomes.push(rest), message)
+}
+
+fn without_others(at: Run, becomes: Vec[Piece], message: String) -> Found {
+    Found::new(at, becomes, message)
+        .with_help("write each field that is left, `b: other.b`")
+        .without_fix()
+}
+
+/// `f::<T>()` of Rust, and the parameters of a declaration, `fn f<T>(x: T)`.
+fn angle_arguments(view: View, i: Int, _code: String) -> Option[Found] {
+    let open = if view.is(i, ColonColon) {
+        i + 1
+    } else {
+        i
+    };
+    let is_open = view.is(open - 1, ColonColon)
+        || view.is(open - 1, KwImpl)
+        || view.is_one_of(open - 2, [KwFn, KwStruct, KwEnum, KwTrait, KwType]);
+    if !view.is(open, Lt) || !is_open {
+        return None;
+    };
+    // `<'a>` has nothing for the brackets.
+    let lifetimes = view.end_of_lifetimes(open + 1);
+    if lifetimes > open + 1 && view.is(lifetimes, Gt) {
+        return None;
+    };
+    let mut depth = 0;
+    let mut becomes = [];
+    let mut kept = open;
+    for at in open..view.tokens.len() {
+        if at > open && at < lifetimes {
+            kept = at + 1;
+            continue;
+        };
+        let (step, written) = match view.kind(at) {
+            Lt => (1, "["),
+            Gt => (-1, "]"),
+            RShift => (-2, "]]"),
+            URShift => (-3, "]]]"),
+            Semi | LBrace | Eof => {
+                return None;
+            },
+            _ => (0, ""),
+        };
+        if step == 0 {
+            continue;
+        };
+        if kept < at {
+            becomes = becomes.push(Kept(run(kept, at)));
+        };
+        kept = at + 1;
+        becomes = becomes.push(Written(written));
+        depth += step;
+        if depth < 0 {
+            return None;
+        };
+        if depth == 0 {
+            let message = "type arguments are in square brackets: write `[T]`, not `<T>`";
+            return Some(Found::new(run(open, at + 1), becomes, message));
+        };
+    };
+    None
+}
+
+fn is_word_move(kind: TokenKind) -> Bool {
+    match kind {
+        Ident(name) => name == "move",
+        _ => false,
+    }
+}
+
+/// Whether the word at `i` is the `move` of `move |x| x + 1` in Rust.
+fn is_move(tokens: Vec[Token], i: Int) -> Bool {
+    is_word_move(tokens[i].kind)
+        && i + 1 < tokens.len()
+        && (tokens[i + 1].kind == Pipe || tokens[i + 1].kind == OrOr)
+}
+
+/// Whether a closure of the file starts with `move`. The parser alone does not see it: for it
+/// `move | x | x + 1` joins the bits of variables. A file that has the word in another place
+/// too can have a variable with this name.
+pub(crate) fn has_move(tokens: Vec[Token]) -> Bool {
+    let mut is_there = false;
+    for i in 0..tokens.len() {
+        if is_word_move(tokens[i].kind) {
+            if !is_move(tokens, i) {
+                return false;
+            };
+            is_there = true;
+        };
+    };
+    is_there
+}
+
+/// The first `move` before a closure.
+pub(crate) fn moving_closure(view: View) -> Option[Found] {
+    let all = run(0, view.tokens.len()).indexes();
+    let word = all.find(|i: Int| is_move(view.tokens, i))?;
+    let found = Found::new(
+        run(word, word + 1),
+        [],
+        "a closure has no `move`: leave it out",
+    ).with_help("a closure keeps the values that it uses");
+    Some(found.with_place(view.span(word).start, view.span(word + 1).start))
+}

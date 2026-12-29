@@ -1,0 +1,99 @@
+/// What a `{` after a name means.
+module parser.braces;
+
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.state;
+import source.span;
+import std.string;
+import std.vec;
+
+impl Parser {
+    /// Whether a `{` follows the path `name` and starts a struct literal
+    /// (see `BraceContext`). A qualified path in a head (`match E::V { .. }`)
+    /// needs parentheses to be one.
+    pub(crate) fn at_struct_literal_body(&self, name: String, offset: Int) -> Bool {
+        if !self.looks_like_struct_literal(offset) {
+            return false;
+        };
+        let qualified = name.contains("::");
+        match self.braces {
+            BraceContext::Operand => true,
+            BraceContext::Invariant => !qualified,
+            BraceContext::BeforeBlock => {
+                let empty = self.kind_after(offset + 1) == RBrace;
+                !qualified && !empty
+            },
+            BraceContext::BeforeBlockOnly => false,
+        }
+    }
+
+    /// Whether the `{` after the path `name` in a head can only be a struct
+    /// literal, but needs parentheses there: `name { field: .. }` cannot be a block.
+    pub(crate) fn at_struct_literal_without_parentheses(&self, name: String, offset: Int) -> Bool {
+        (self.braces == BeforeBlock || self.braces == BeforeBlockOnly)
+            && self.looks_like_struct_literal(offset)
+            && self.kind_after(offset + 1) != RBrace
+            && !self.at_struct_literal_body(name, offset)
+    }
+
+    pub(crate) fn report_struct_literal_without_parentheses(
+        &mut self,
+        name: String,
+        span: Span,
+    ) -> () {
+        let insert = |text: String, at: Int| -> SuggestedFix {
+            certain_fix(f"insert '{text}'", text, at, at)
+        };
+        self.report(
+            Diagnostic::error(
+                "E1377",
+                "a struct literal before a block needs parentheses",
+                self.file,
+                span,
+            )
+                .with_help(
+                    f"write `({name} {{ .. }})`, because the `{{` after a name starts the block here",
+                )
+                .with_fix(insert("(", span.start))
+                .with_fix(insert(")", span.end)),
+        );
+    }
+
+    pub(crate) fn looks_like_struct_literal(&self, offset: Int) -> Bool {
+        // The token is expected to be '{' after an identifier.
+        if self.kind_after(offset) != LBrace {
+            return false;
+        };
+        match self.kind_after(offset + 1) {
+            TokenKind::RBrace => true,
+            TokenKind::Ident(_) => {
+                self.kind_after(offset + 2) == Colon
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether the dots after the name before the current token are the path of a
+    /// module in front of `Type::name` or `Type { .. }`. Everything else with dots
+    /// can also be the field of a value, and `type_names` decides what it is.
+    pub(crate) fn at_module_path(&self, name: String) -> Bool {
+        let mut offset = 0;
+        let mut path = name;
+        while self.kind_after(offset) == Dot {
+            let Ident(segment) = self.kind_after(offset + 1) else {
+                break;
+            };
+            path = f"{path}.{segment}";
+            offset += 2;
+        };
+        if offset == 0 {
+            false
+        } else if self.kind_after(offset) == ColonColon {
+            is_name(self.kind_after(offset + 1))
+        } else {
+            self.at_struct_literal_body(path, offset)
+                || self.at_struct_literal_without_parentheses(path, offset)
+        }
+    }
+}

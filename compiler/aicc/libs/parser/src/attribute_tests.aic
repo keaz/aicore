@@ -1,0 +1,267 @@
+/// Tests of attributes.
+module parser.attribute_tests;
+
+import parser.shapes;
+import std.string;
+import std.testing;
+import std.vec;
+
+const KNOWN: String = "the known attributes are `test`, `should_panic`, `property`, `allocation_limit`, `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`, `no_panic`, `may_panic`";
+
+#[test]
+fn test_an_attribute_can_be_at_each_place() -> () effects { panic } {
+    let source = """
+        #[layout(order = 1)] struct Users { #[note(short)] name: String }
+        enum Reply { #[status(code = 200)] Ok(String) }
+        #[label("/:id")]
+        async fn show(#[from("id")] id: String, #[from("x")] request: String) -> Int { 0 }
+        """;
+    // No attribute here is known. The parser keeps them all the same.
+    expect_codes(source, "E1376 E1376 E1376 E1376 E1376 E1376");
+    expect_parts(
+        source,
+        [
+            "Struct:{name:Users",
+            "name:layout,args:[{Named:{name:order,value:{kind:{Int:1}}",
+            "name:note,args:[{Positional:{kind:{Ident:short}",
+            "name:Ok",
+            "name:status",
+            "name:show",
+            "name:label,args:[{Positional:{kind:{String:/:id}",
+            "name:id",
+            "name:from",
+            "name:request",
+            "name:from",
+        ],
+    );
+}
+
+#[test]
+fn test_a_wrong_argument_does_not_hide_the_next_one() -> () effects { panic } {
+    for args in ["+, Debg", "Eq, }, Debg", "only = +, Debg", "-, Debg"] {
+        expect_codes(f"#[derive({args})] struct A \{ n: Int \}", "E1095 E1358");
+    };
+    expect_codes("#[limit(order = -9223372036854775808)] struct A {}", "E1376");
+    for number in ["9223372036854775808", "-9223372036854775809"] {
+        assert(string.contains(codes(f"#[limit(order = {number})] struct A \{\}"), "E0004"));
+    }
+}
+
+#[test]
+fn test_an_attribute_that_does_nothing_is_an_error() -> () effects { panic } {
+    let cases = [
+        ("#[tset] fn a() -> () { }", "did you mean `#[test]`?"),
+        ("#[no_shared] fn a() -> () { }", "did you mean `#[no_share]`?"),
+        ("#[derived(Eq)] struct A { n: Int }", "did you mean `#[derive]`?"),
+        ("#[inline] fn a() -> () { }", KNOWN),
+        ("enum E { #[default] A, B }", KNOWN),
+        ("trait T[A] { #[doc] fn f(self: A) -> Int; }", KNOWN),
+        ("#[test] struct A { n: Int }", "before a function that is not `async`"),
+        ("#[test] async fn a() -> () { }", "before a function that is not `async`"),
+        ("struct A { n: Int } impl A { #[test] fn f(self) -> () { } }", "not in an `impl` block"),
+        ("#[test(name = \"a\")] fn a() -> () { }", "write `#[test]`"),
+        ("#[test] #[should_panic(\"x\")] fn a() -> () { }", "write `#[should_panic]`"),
+        ("#[should_panic] fn a() -> () { }", "write `#[test]` before the function too"),
+        ("#[property(iteration = 5)] fn a(n: Int) -> () { }", "`#[property(iterations = 32)]`"),
+        ("#[property(iterations = 0)] fn a(n: Int) -> () { }", "a number above 0"),
+        ("#[test] fn a(n: Int) -> () { }", "write `#[property]` for a function"),
+        ("#[test] fn a[T]() -> () { }", "write the type for each of them"),
+    ];
+    for case in cases {
+        expect_error(case.0, "E1376", [case.1]);
+    };
+    assert(with_fixes("#[tset] fn a() -> () { }") == "#[test] fn a() -> () { }");
+    for source in [
+        "#[test] fn a() -> () { }",
+        "#[should_panic] #[no_share] #[test] pub(crate) fn a() -> () { }",
+        "#[property] fn a(n: Int) -> () { }",
+        "#[property(iterations = 5)] fn a(n: Int) -> () { }",
+    ] {
+        expect_codes(source, "");
+    };
+    // The names of attributes of web programs are not known.
+    for case in [
+        ("#[get(\"/a\")] fn a() -> Int { 0 }", "get"),
+        ("#[post(\"/a\")] async fn a() -> Int { 0 }", "post"),
+        ("#[filter(order = 1)] struct A {}", "filter"),
+        ("fn a(#[body] n: Int) -> Int { n }", "body"),
+        ("fn a(#[query(\"n\")] n: Int) -> Int { n }", "query"),
+        ("struct A { #[validate(min = 1)] n: Int }", "validate"),
+    ] {
+        expect_error(case.0, "E1376", [f"unknown attribute `#[{case.1}]`", KNOWN]);
+    }
+}
+
+#[test]
+fn test_only_a_declaration_of_std_can_be_unstable() -> () effects { panic } {
+    let good = """
+        module std;
+        #[unstable] pub fn a() -> Int { 0 }
+        #[unstable] pub async fn b() -> Int { 0 }
+        #[unstable] intrinsic fn c() -> Int;
+        #[unstable] pub struct D { n: Int }
+        #[unstable] pub enum E { A }
+        #[unstable] pub trait F[T] { #[unstable] fn f(self: T) -> Int; }
+        #[unstable] const G: Int = 1;
+        #[unstable] type H = Int;
+        #[unstable] type I = Int where self > 0;
+        #[unstable] newtype J = Int;
+        impl D { #[unstable] pub fn d(self) -> Int { 0 } }
+        """;
+    expect_codes(good, "");
+    for source in [
+        "#[unstable] fn a() -> Int { 0 }",
+        "module app; #[unstable] fn a() -> Int { 0 }",
+    ] {
+        expect_error(source, "E1376", ["`#[unstable]` is only for `std`"]);
+    };
+    let not_on = "is not supported on";
+    for case in [
+        ("struct A { #[unstable] n: Int }", f"{not_on} a struct field"),
+        ("enum A { #[unstable] B }", f"{not_on} an enum variant"),
+        ("fn a(#[unstable] n: Int) -> Int { n }", f"{not_on} a parameter"),
+        ("#[unstable] effect db;", f"{not_on} an effect"),
+        ("struct A { n: Int } #[unstable] impl A { }", f"{not_on} an impl block"),
+        ("trait T[A] { #[unstable] type I; }", f"{not_on} an associated type"),
+        (
+            "trait T[A] { fn f(self: A) -> Int; } struct A { n: Int } impl T[A] { #[unstable] fn f(self) -> Int { 0 } }",
+            f"{not_on} a method in the `impl` of a trait",
+        ),
+        ("#[unstable(since = 1)] fn a() -> Int { 0 }", "takes no arguments"),
+        ("#[unstable] #[unstable] fn a() -> Int { 0 }", "is there twice"),
+    ] {
+        expect_error(f"module std; {case.0}", "E1376", [f"`#[unstable]` {case.1}"]);
+    }
+}
+
+#[test]
+fn test_a_limit_for_memory_is_one_number_on_a_test() -> () effects { panic } {
+    let number = "takes one number of bytes";
+    for case in [
+        ("", number),
+        ("()", number),
+        ("(5, 6)", number),
+        ("(bytes = 5)", number),
+        ("(\"5\")", number),
+        ("(true)", number),
+        ("(-1)", "cannot be below 0: `-1`"),
+        ("(LIMIT)", "a number, not a name: `LIMIT`"),
+        ("(5)] #[allocation_limit(5)", "is there twice"),
+    ] {
+        let source = f"#[test] #[allocation_limit{case.0}] fn a() -> () \{ \}";
+        expect_error(source, "E1387", [case.1]);
+    };
+    expect_error(
+        "#[property] #[allocation_limit(5)] fn a(n: Int) -> () { }",
+        "E1387",
+        ["on a `#[property]`"],
+    );
+    for case in [
+        ("#[allocation_limit(5)] fn a() -> () { }", "on a function that is no test"),
+        (
+            "#[allocation_limit(5)] async fn a() -> () { }",
+            "is not supported on an `async` function",
+        ),
+        (
+            "struct A { n: Int } impl A { #[allocation_limit(5)] fn f(self) -> () { } }",
+            "is not supported on a method",
+        ),
+        ("#[allocation_limit(5)] struct A { n: Int }", "is not supported on a struct"),
+    ] {
+        expect_error(case.0, "E1387", [case.1, "`#[no_alloc]`"]);
+    };
+    expect_codes(
+        "#[test] #[allocation_limit(9_223_372_036_854_775_808)] fn a() -> () { }",
+        "E0004",
+    );
+    for limit in ["0", "1_000", "0x10", "9_223_372_036_854_775_807"] {
+        expect_codes(f"#[test] #[allocation_limit({limit})] fn a() -> () \{ \}", "");
+    }
+}
+
+#[test]
+fn test_a_derive_is_a_list_of_known_traits_of_a_type() -> () effects { panic } {
+    let known = "`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone`";
+    for case in [
+        ("#[derive]", "names no trait", known),
+        ("#[derive()]", "names no trait", known),
+        ("#[derive(Eq, Eq)]", "`Eq` is derived twice", "remove one `Eq`"),
+        ("#[derive(Eq)] #[derive(Ord, Eq)]", "`Eq` is derived twice", "remove one `Eq`"),
+        ("#[derive(Debg)]", "cannot derive `Debg`", "did you mean `Debug`?"),
+        ("#[derive(PartialOrd)]", "cannot derive `PartialOrd`", "did you mean `Ord`?"),
+        (
+            "#[derive(Shape)]",
+            "cannot derive `Shape`",
+            "write an `impl` block for a trait of the program",
+        ),
+        ("#[derive(\"Eq\")]", "takes names of traits", known),
+        ("#[derive(only = Eq)]", "takes names of traits", known),
+    ] {
+        expect_error(f"{case.0} struct A \{ n: Int \}", "E1358", [case.1, case.2]);
+    };
+    let place = "write `#[derive(..)]` before a struct or an enum";
+    for case in [
+        ("#[derive(Eq)] fn a() -> () { }", "on a function"),
+        ("#[derive(Eq)] trait A[T] { }", "on a trait"),
+        ("#[derive(Eq)] impl A { }", "on an impl block"),
+        ("#[derive(Eq)] type A = Int;", "on a type alias"),
+        ("enum A { #[derive(Eq)] B }", "on an enum variant"),
+        ("struct A { #[derive(Eq)] n: Int }", "on a struct field"),
+        ("trait A[T] { #[derive(Eq)] const N: Int; }", "on a const item"),
+        ("trait A[T] { #[derive(Eq)] type N; }", "on a type alias"),
+        ("impl A[Int] { #[derive(Eq)] type N = Int; }", "on a type alias"),
+    ] {
+        expect_error(case.0, "E1358", [case.1, place]);
+    };
+    assert(with_fixes("#[derive(Debg)] enum A { B }") == "#[derive(Debug)] enum A { B }");
+    expect_codes("#[derive(Eq, Ord, Hash)] #[derive(Display, Debug, Clone)] struct A(Int);", "");
+}
+
+#[test]
+fn test_a_promise_and_an_exception_belong_to_a_body() -> () effects { panic } {
+    for case in [
+        ("#[no_share] struct A { n: Int }", "E1373", "is not supported on a struct"),
+        ("#[no_share(1)] fn a() -> () { }", "E1373", "takes no arguments"),
+        (
+            "#[no_alloc] extern \"C\" fn a() -> () effects { };",
+            "E1386",
+            "the compiler does not see the code",
+        ),
+        (
+            "trait T[A] { #[no_copy] fn f(self: A) -> Int; }",
+            "E1386",
+            "before the method in each `impl`",
+        ),
+        ("#[no_rc(1)] fn a() -> () { }", "E1386", "takes no arguments"),
+        ("#[no_panic] #[no_panic] fn a() -> () { }", "E1386", "is there twice"),
+        ("#[may_panic(panic)] fn a() -> () { }", "E4022", "is not for `panic`"),
+        ("#[may_panic(over)] fn a() -> () { }", "E4022", "has no kind `over`"),
+        ("#[may_panic] fn a() -> () { }", "E4022", "needs the kind of the places"),
+        ("#[may_panic(overflow)] fn a() -> () { }", "E4022", "needs one kind and a reason"),
+        (
+            "#[may_panic(overflow, reason = \" \")] fn a() -> () { }",
+            "E4022",
+            "needs one kind and a reason",
+        ),
+        ("#[must_end] struct A { n: Int }", "E2027", "names no method"),
+        ("#[must_end(1)] struct A { n: Int }", "E2027", "takes names of methods"),
+        ("#[must_end(a, a)] struct A { n: Int }", "E2027", "`a` is in the list twice"),
+        ("#[must_end(a)] fn f() -> () { }", "E2027", "is not supported on a function"),
+        ("struct A { #[name(1)] n: Int }", "E1396", "takes one text that is not empty"),
+        (
+            "struct A { #[name(\"b\")] n: Int, b: Int }",
+            "E1395",
+            "both have the name \"b\" in written data",
+        ),
+        ("struct A(#[name(\"b\")] Int);", "E1376", "is not supported on a field without a name"),
+    ] {
+        expect_error(case.0, case.1, [case.2]);
+    };
+    let reason = "#[may_panic(overflow, reason = \"small\")]";
+    expect_codes(f"{reason} fn a() -> () \{ \}", "");
+    expect_error(
+        f"{reason} {reason} fn a() -> () \{ \}",
+        "E4022",
+        ["is there twice for `overflow`"],
+    );
+}

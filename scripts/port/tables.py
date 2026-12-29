@@ -218,7 +218,7 @@ pub struct ForeignType { pub name: String, pub words: Vec[String] }
                 list_of(tables, "foreign_types", "ForeignType", foreign_type, "For `int x = 1;`."),
             ]
         ),
-        "attribute_words": "\n"
+        "words": "\n"
         + "\n".join(
             [
                 list_of(tables, "core_traits", "String", text, "The traits of `#[derive(..)]`."),
@@ -230,6 +230,7 @@ pub struct ForeignType { pub name: String, pub words: Vec[String] }
                     "The attributes that promise what a function never does.",
                 ),
                 list_of(tables, "panic_kinds", "String", text, "The kinds of `#[may_panic(..)]`."),
+                list_of(tables, "known_effects", "String", text, "The effects of the language."),
             ]
         ),
     }

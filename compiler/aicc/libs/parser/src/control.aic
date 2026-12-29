@@ -1,0 +1,312 @@
+/// `if`, `match`, the loops, and `break`, `continue` and `return` as expressions.
+module parser.control;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.expressions;
+import parser.nesting;
+import parser.patterns;
+import parser.state;
+import source.span;
+import std.box;
+import std.option;
+import std.vec;
+
+impl Parser {
+    /// Parses the condition of `if` or `while`, the value of `match`, or a contract.
+    pub(crate) fn parse_expr_before_block(&mut self) -> Option[Expr] {
+        self.parse_expr_in(BeforeBlock)
+    }
+
+    /// Parses the expression in the head of `for`, `if let` or `while let`.
+    pub(crate) fn parse_expr_without_struct_literals(&mut self) -> Option[Expr] {
+        self.parse_expr_in(BeforeBlockOnly)
+    }
+
+    fn parse_loop_body(&mut self) -> Option[Block] {
+        self.nested_loop(|parser: RefMut[Parser]| -> Option[Block] {
+            parser.parse_block()
+        })
+    }
+
+    pub(crate) fn parse_if_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // if
+        if self.takes(KwLet) {
+            return self.parse_if_let_expr(start);
+        };
+        let cond = self.parse_expr_before_block()?;
+        let then_block = self.parse_block()?;
+        let else_block = if self.recover_elif_keyword() {
+            // `elif` is the token `if` now.
+            self.parse_if_in_else()?
+        } else {
+            self.parse_else(then_block.span.end)?
+        };
+        let span = Span::new(start, else_block.span.end);
+        Some(if_expr(cond, then_block, else_block, span))
+    }
+
+    /// The block after `else`. Without an `else` it is an empty block at `end`, so the `if` has
+    /// the type `()`.
+    fn parse_else(&mut self, end: Int) -> Option[Block] {
+        if !self.takes(KwElse) {
+            Some(block_of([], None, Span::new(end, end)))
+        } else if self.at(KwIf) {
+            self.parse_if_in_else()
+        } else {
+            self.parse_block()
+        }
+    }
+
+    fn parse_if_in_else(&mut self) -> Option[Block] {
+        let inner = self.nested(
+            |parser: RefMut[Parser]| -> Option[Expr] {
+                parser.parse_if_expr()
+            },
+        )?;
+        Some(block_of([], Some(inner), inner.span))
+    }
+
+    /// `if let P = e { .. } else { .. }`, after the `let`, is
+    /// `match e { P => { .. }, _$if_let_else => { .. } }`.
+    fn parse_if_let_expr(&mut self, start: Int) -> Option[Expr] {
+        let pattern = self.parse_pattern()?;
+        self.expect(TokenKind::Eq, "E1032", "expected '=' after the pattern in `if let`")?;
+        let value = self.parse_expr_without_struct_literals()?;
+        let then_block = self.parse_block()?;
+        let else_block = self.parse_else(then_block.span.end)?;
+        let place = else_block.span;
+        let arms = [
+            match_arm(
+                pattern,
+                block_expr(then_block),
+                Span::new(pattern.span.start, then_block.span.end),
+            ),
+            match_arm(var_pattern(IF_LET_ELSE_BINDING, place), block_expr(else_block), place),
+        ];
+        Some(match_expr(value, arms, Span::new(start, place.end)))
+    }
+
+    pub(crate) fn parse_while_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // while
+        if self.takes(KwLet) {
+            return self.parse_while_let_expr(start);
+        };
+        let head = self.parse_expr_before_block()?;
+        let clauses = self.parse_loop_clauses()?;
+        let block = self.parse_loop_body()?;
+        let (cond, body) = self.add_loop_clauses(clauses, head, block);
+        let kind = ExprKind::While {cond: box.new_box(cond), body: body, label: None};
+        Some(Expr {kind: kind, span: Span::new(start, block.span.end)})
+    }
+
+    /// `while let P = e { .. }`, after the `let`, is
+    /// `loop { match e { P => { .. }, _$while_let_end => break } }`.
+    fn parse_while_let_expr(&mut self, start: Int) -> Option[Expr] {
+        let pattern = self.parse_pattern()?;
+        self.expect(TokenKind::Eq, "E1032", "expected '=' after the pattern in `while let`")?;
+        let value = self.parse_expr_without_struct_literals()?;
+        self.refuse_loop_clauses("while let")?;
+        let body = self.parse_loop_body()?;
+        let end = body.span.end;
+        let span = Span::new(start, end);
+        let place = Span::new(end, end);
+        let arms = [
+            match_arm(pattern, block_expr(body), Span::new(pattern.span.start, end)),
+            match_arm(var_pattern(WHILE_LET_END_BINDING, place), break_expr(place), place),
+        ];
+        Some(loop_expr(block_of([], Some(match_expr(value, arms, span)), span), span))
+    }
+
+    pub(crate) fn parse_loop_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // loop
+        self.refuse_loop_clauses("loop")?;
+        let body = self.parse_loop_body()?;
+        Some(loop_expr(body, Span::new(start, body.span.end)))
+    }
+
+    pub(crate) fn parse_for_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // for
+        let has_name = is_name(self.kind_after(1)) || self.kind_after(1) == Underscore;
+        let open = if self.at(LParen) && has_name && self.kind_after(2) == KwIn {
+            let open = self.current_span();
+            self.bump();
+            Some(open)
+        } else {
+            None
+        };
+        let binding = if self.takes(Underscore) {
+            // `for _ in items` runs the body once for each item, and binds no name.
+            DISCARD_BINDING
+        } else {
+            self.expect_ident("E1031", "expected loop binding name after `for`")?.0
+        };
+        self.expect(KwIn, "E1041", "expected `in` after loop binding in `for` expression")?;
+        let values = self.parse_expr_without_struct_literals()?;
+        if let Some(open) = open {
+            let message = "expected ')' to close the parenthesized `for` header";
+            let close = self.expect(RParen, "E1326", message)?;
+            self.report_parentheses_of_for(open, close);
+        };
+        self.refuse_loop_clauses("for")?;
+        let body = self.parse_loop_body()?;
+        Some(self.for_each(binding, values, body, start))
+    }
+
+    fn report_parentheses_of_for(&mut self, open: Span, close: Span) -> () {
+        let message = "a `for` header takes no parentheses: write `for x in items { .. }`";
+        self.report(
+            Diagnostic::error("E1326", message, self.file, Span::new(open.start, close.end))
+                .with_help("remove the parentheses around `x in items`")
+                .with_fix(certain_fix("remove '('", "", open.start, open.end))
+                .with_fix(certain_fix("remove ')'", "", close.start, close.end)),
+        );
+    }
+
+    /// `'label: while ..`, `'label: loop ..` or `'label: for ..`.
+    pub(crate) fn parse_labeled_loop(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        let label = self.parse_loop_label()?;
+        self.expect(Colon, "E1306", "expected ':' after a loop label")?;
+        let expr = match self.kind() {
+            KwWhile => self.parse_while_expr()?,
+            KwLoop => self.parse_loop_expr()?,
+            KwFor => self.parse_for_expr()?,
+            _ => {
+                let place = self.current_span();
+                self.error(
+                    "E1306",
+                    f"label '{label} must be followed by `while`, `loop` or `for`",
+                    place,
+                );
+                return None;
+            },
+        };
+        Some(Expr {kind: labeled(expr, label).kind, span: Span::new(start, expr.span.end)})
+    }
+
+    /// Goes over a `'label`, and gives its name.
+    fn parse_loop_label(&mut self) -> Option[String] {
+        match self.kind() {
+            Label(name) => {
+                self.bump();
+                Some(name)
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn parse_break_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // break
+        let label = self.parse_loop_label();
+        let (expr, end) = self.parse_value_to_leave()?;
+        let kind = ExprKind::Break {expr: expr, label: label};
+        Some(Expr {kind: kind, span: Span::new(start, end)})
+    }
+
+    /// `return` as an expression, such as `None => return 0,`.
+    pub(crate) fn parse_return_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // return
+        let (expr, end) = self.parse_value_to_leave()?;
+        Some(Expr {kind: ExprKind::Return {expr: expr}, span: Span::new(start, end)})
+    }
+
+    pub(crate) fn parse_continue_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // continue
+        let label = self.parse_loop_label();
+        let span = Span::new(start, self.previous_span().end);
+        Some(Expr {kind: ExprKind::Continue {label: label}, span: span})
+    }
+
+    /// The value after `break` or `return`, when there is one, and the end of the expression.
+    fn parse_value_to_leave(&mut self) -> Option[(Option[Box[Expr]], Int)] {
+        if self.at_one_of([Semi, RBrace, RParen, Comma, Eof]) {
+            return Some((None, self.previous_span().end));
+        };
+        let value = self.parse_expr()?;
+        Some((Some(box.new_box(value)), value.span.end))
+    }
+
+    pub(crate) fn parse_match_expr(&mut self) -> Option[Expr] {
+        let start = self.current_span().start;
+        self.bump(); // match
+        let value = self.parse_expr_before_block()?;
+        self.expect(LBrace, "E1043", "expected '{' for match arms")?;
+        let mut arms = [];
+        while !self.at(RBrace) {
+            let pattern = self.parse_pattern()?;
+            let guard = if self.takes(KwIf) {
+                Some(self.parse_nested_expr()?)
+            } else {
+                None
+            };
+            self.parse_arrow_of_arm()?;
+            let body = self.parse_nested_expr()?;
+            let span = Span::new(pattern.span.start, body.span.end);
+            arms = arms.push(
+                MatchArm {pattern: pattern, guard: guard, body: body, span: span},
+            );
+            // The comma after an arm is optional when its body ends in `}`.
+            if !self.takes(Comma) && (!is_block_like(body) || self.at(RBrace)) {
+                break;
+            }
+        };
+        let close = self.expect(RBrace, "E1045", "expected '}' after match arms")?;
+        Some(match_expr(value, arms, Span::new(start, close.end)))
+    }
+
+    /// Goes over the `=>` of a match arm. `->` and `:` are an error with a fix.
+    fn parse_arrow_of_arm(&mut self) -> Option[()] {
+        let message = "expected '=>' in match arm";
+        let found = match self.kind() {
+            Arrow => "->",
+            Colon => ":",
+            _ => {
+                self.expect(FatArrow, "E1044", message)?;
+                return Some(());
+            },
+        };
+        let place = self.current_span();
+        let fix = certain_fix(f"replace '{found}' with '=>'", "=>", place.start, place.end);
+        self.report(
+            Diagnostic::error("E1044", message, self.file, place)
+                .with_help(f"match arms use '=>', not '{found}'")
+                .with_fix(fix),
+        );
+        self.bump();
+        Some(())
+    }
+}
+
+/// Puts `label` on the loop of a loop form: `while` and `loop` themselves, and the loop in the
+/// expression that a `for` becomes, `if true { let ..; loop { .. } }`.
+fn labeled(expr: Expr, label: String) -> Expr {
+    let kind = match expr.kind {
+        While { cond, body, .. } => {
+            ExprKind::While {cond: cond, body: body, label: Some(label)}
+        },
+        Loop { body, .. } => ExprKind::Loop {body: body, label: Some(label)},
+        If { cond, then_block, else_block } => {
+            let mut block = then_block;
+            block.tail = block.tail.map(|it| box.new_box(labeled(*it, label)));
+            ExprKind::If {cond: cond, then_block: block, else_block: else_block}
+        },
+        ExprKind::Block { block } => {
+            let mut labeled_block = block;
+            labeled_block.tail = block.tail.map(|it| box.new_box(labeled(*it, label)));
+            ExprKind::Block {block: labeled_block}
+        },
+        kind => kind,
+    };
+    Expr {kind: kind, span: expr.span}
+}

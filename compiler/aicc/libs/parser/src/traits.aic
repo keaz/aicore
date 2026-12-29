@@ -1,0 +1,471 @@
+/// Traits, `impl` blocks and their members, and constants.
+module parser.traits;
+
+import ast.build;
+import ast.hidden_names;
+import ast.nodes;
+import diagnostics.diagnostics;
+import lexer.tokens;
+import parser.attribute_rules;
+import parser.attributes;
+import parser.effect_clauses;
+import parser.expressions;
+import parser.functions;
+import parser.generics;
+import parser.state;
+import parser.types;
+import source.span;
+import std.box;
+import std.option;
+import std.vec;
+
+/// The members of a trait or an `impl`. Its constants are methods too.
+struct Members {
+    types: Vec[AssociatedType[TypeExpr]],
+    methods: Vec[Function],
+}
+
+impl Parser {
+    pub(crate) fn parse_trait(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[TraitDef] {
+        let start = self.current_span().start;
+        self.bump(); // trait
+        let (name, _) = self.expect_ident("E1053", "expected trait name")?;
+        let declared = self.parse_generics();
+        let supertraits = self.parse_supertraits();
+        let generics = self.parse_where_clause(declared);
+        let mut members = Members {types: [], methods: []};
+        let mut end = self.current_span().end;
+        // `trait Name[T];` only marks types.
+        if !self.takes(Semi) {
+            self.expect(LBrace, "E1054", "expected ';' or '{' after trait declaration")?;
+            members = self.parse_members(None);
+            end = self.expect(RBrace, "E1086", "expected '}' after trait block")?.end;
+        };
+        Some(
+            TraitDef {
+                name: name,
+                visibility: visibility,
+                attrs: attrs,
+                generics: generics,
+                supertraits: supertraits,
+                types: members.types,
+                methods: members.methods,
+                span: Span::new(start, end),
+            },
+        )
+    }
+
+    /// `: Shape + util.Named + Convert[T, Int]` after the type parameters of a trait. After an
+    /// error it gives the ones before.
+    fn parse_supertraits(&mut self) -> Vec[Supertrait[TypeExpr]] {
+        let mut supertraits = [];
+        if !self.takes(Colon) {
+            return supertraits;
+        };
+        while let Some(supertrait) = self.parse_supertrait() {
+            supertraits = supertraits.push(supertrait);
+            if !self.takes(Plus) {
+                break;
+            }
+        };
+        supertraits
+    }
+
+    fn parse_supertrait(&mut self) -> Option[Supertrait[TypeExpr]] {
+        let message = "expected the name of a trait after ':'";
+        let (first, span) = self.expect_ident("E1059", message)?;
+        let mut name = first;
+        let mut end = self.parse_module_path(&mut name, span.end)?;
+        let mut args = [];
+        if self.takes(LBracket) {
+            while !self.at(RBracket) {
+                let Some(arg) = self.parse_type() else {
+                    break;
+                };
+                args = args.push(arg);
+                if !self.takes(Comma) {
+                    break;
+                }
+            };
+            end = self.expect(RBracket, "E1028", "expected ']' after type arguments")?.end;
+        };
+        Some(Supertrait {name: name, args: args, span: Span::new(span.start, end)})
+    }
+
+    pub(crate) fn parse_impl(
+        &mut self,
+        attrs: Vec[Attribute],
+        visibility: Visibility,
+    ) -> Option[ImplDef] {
+        let start = self.current_span().start;
+        self.bump(); // impl
+        let declared = self.parse_generics();
+        let mut head = self.parse_type()?;
+        if self.at(KwFor) {
+            head = self.recover_impl_trait_for(head)?;
+        };
+        let generics = self.parse_where_clause(declared);
+        let mut name = "<?>";
+        let mut args = [];
+        let mut has_name = false;
+        if let TypeKind::Named { name: head_name, args: head_args } = head.kind {
+            name = head_name;
+            args = head_args;
+            has_name = true;
+        };
+        let mut def = ImplDef {
+            trait_name: name,
+            generics: generics,
+            visibility: visibility,
+            attrs: attrs,
+            trait_args: args,
+            target: None,
+            types: [],
+            methods: [],
+            is_inherent: false,
+            head: head.span,
+            has_block: false,
+            span: Span::new(start, start),
+        };
+        if self.takes(LBrace) {
+            let members = self.parse_members(Some(generics));
+            let close = self.expect(RBrace, "E1086", "expected '}' after impl block")?;
+            if !has_name {
+                self.error("E1087", "impl target must be a named type", head.span);
+            };
+            if args.is_empty() {
+                def.is_inherent = true;
+                def.target = Some(head);
+            };
+            def.types = members.types;
+            def.methods = members.methods;
+            def.has_block = true;
+            def.span = Span::new(start, close.end);
+            return Some(def);
+        };
+        if !has_name {
+            self.error("E1055", "expected trait name after impl", head.span);
+            return None;
+        };
+        let semi = self.expect(Semi, "E1058", "expected ';' after impl declaration")?;
+        def.span = Span::new(start, semi.end);
+        Some(def)
+    }
+
+    /// `impl Trait for Type` of other languages is `impl Trait[Type]` here. Gives the corrected
+    /// head, so the block is one of a trait.
+    fn recover_impl_trait_for(&mut self, given: TypeExpr) -> Option[TypeExpr] {
+        let word = self.current_span();
+        self.bump(); // for
+        let target = self.parse_type()?;
+        let TypeKind::Named { name, args } = given.kind else {
+            self.error(
+                "E1324",
+                "trait implementations are written `impl Trait[Type] { .. }`, not `impl Trait for Type`",
+                Span::new(given.span.start, target.span.end),
+            );
+            return None;
+        };
+        let text = render_type_expr(target);
+        let message = f"trait implementations are written `impl {name}[{text}] {{ .. }}`, not `impl {name} for {text}`";
+        let place = Span::new(word.start, target.span.end);
+        let mut error = Diagnostic::error("E1324", message, self.file, place).with_help(
+            "put the implementing type in the trait's type arguments",
+        );
+        if args.is_empty() {
+            let fix = f"write `impl {name}[{text}]`";
+            error = error.with_fix(certain_fix(fix, f"[{text}]", given.span.end, target.span.end));
+        };
+        self.report(error);
+        let kind = TypeKind::Named {name: name, args: vec.append([target], args)};
+        Some(TypeExpr {kind: kind, span: Span::new(given.span.start, target.span.end)})
+    }
+
+    /// The members up to the `}`. `of_impl` has the type parameters of an `impl`, and is `None` in
+    /// a trait.
+    fn parse_members(&mut self, of_impl: Option[Vec[GenericParam]]) -> Members {
+        let mut members = Members {types: [], methods: []};
+        // An item in here means that the `}` is missing, and it is parsed as an item then.
+        while !self.at_one_of([RBrace, Eof]) && !self.at_container_terminator() {
+            let first = self.index;
+            let start = self.current_span().start;
+            let attrs = self.parse_attributes();
+            let visibility_span = self.current_span();
+            let visibility = self.parse_visibility_modifier();
+            let target = if self.at(KwConst) {
+                AttributeTarget::Const
+            } else if self.at(KwType) {
+                TypeAlias
+            } else if of_impl.is_some() {
+                Method
+            } else {
+                TraitMethod
+            };
+            self.validate_attributes(attrs, target);
+            if self.at_container_terminator() {
+                break;
+            };
+            let is_parsed = if self.at(KwType) {
+                self.refuse_visibility_of_type(visibility, visibility_span);
+                match self.parse_associated_type(attrs, of_impl.is_some()) {
+                    Some(ty) => {
+                        members.types = members.types.push(ty);
+                        true
+                    },
+                    None => false,
+                }
+            } else {
+                let head = FunctionHead {
+                    attrs: attrs,
+                    visibility: visibility,
+                    is_async: false,
+                    is_unsafe: false,
+                    is_method: true,
+                    start: start,
+                };
+                match self.parse_method(head, of_impl) {
+                    Some(method) => {
+                        members.methods = members.methods.push(method);
+                        true
+                    },
+                    None => false,
+                }
+            };
+            if !is_parsed {
+                self.recover_member(first);
+            }
+        };
+        members
+    }
+
+    /// A method or a constant, after its attributes and its visibility.
+    fn parse_method(
+        &mut self,
+        given: FunctionHead,
+        of_impl: Option[Vec[GenericParam]],
+    ) -> Option[Function] {
+        if self.at(KwConst) {
+            let mut value = self.parse_const(given.attrs, of_impl.is_some())?;
+            value.visibility = given.visibility;
+            value.is_default = of_impl.is_none() && value.body.tail.is_some();
+            return Some(value);
+        };
+        let mut total: Option[Span] = None;
+        if of_impl.is_some() {
+            total = self.parse_total_modifier("method");
+        } else if self.at_total_modifier() {
+            self.report_total_in_trait();
+        };
+        let mut head = given;
+        head.is_async = self.takes(KwAsync);
+        head.is_unsafe = self.takes(KwUnsafe);
+        let is_function = self.at(KwFn);
+        let place = self.current_span();
+        let Some(generics) = of_impl else {
+            if !is_function {
+                self.refuse(
+                    "E1082",
+                    "expected trait method signature (`fn`, `async fn`, or `unsafe fn`) in trait block",
+                    "define methods like `fn name(...) -> Ret;`, or with a default body, inside trait blocks",
+                    place,
+                );
+                return None;
+            };
+            let method = self.parse_trait_method(head)?;
+            // Only now it is known whether the method has a body.
+            let target = if method.is_default {
+                Method
+            } else {
+                TraitMethod
+            };
+            self.validate_promises(method.attrs, target);
+            return Some(method);
+        };
+        if !is_function {
+            self.refuse(
+                "E1082",
+                "expected method declaration (`fn`, `async fn`, or `unsafe fn`) in impl block",
+                "define methods inside `impl Type { ... }` blocks",
+                place,
+            );
+            return None;
+        };
+        let mut method = self.parse_function(head)?;
+        for param in method.generics {
+            let is_repeated = generics.any(|it| it.name == param.name);
+            self.refuse_repeated_name(is_repeated, "type parameter", param.name, param.span);
+        };
+        method.is_total = total.is_some();
+        Some(method)
+    }
+
+    fn report_total_in_trait(&mut self) -> () {
+        let place = self.current_span();
+        self.bump(); // total
+        let end = self.current_span().start;
+        let help = "remove `total`; mark the implementing method `total` instead, which makes direct calls to it total";
+        let message = "`total` is not supported on trait method signatures";
+        self.report(
+            Diagnostic::error("E1371", message, self.file, place)
+                .with_help(help)
+                .with_fix(certain_fix("remove `total`", "", place.start, end)),
+        );
+    }
+
+    /// `E1084`: `pub type Item;`.
+    fn refuse_visibility_of_type(&mut self, visibility: Visibility, span: Span) -> () {
+        if visibility == Visibility::Private {
+            return;
+        };
+        let end = self.current_span().start;
+        let message = "an associated type has no visibility of its own";
+        self.report(
+            Diagnostic::error("E1084", message, self.file, span)
+                .with_help("remove the modifier: everything that sees the trait sees its types")
+                .with_fix(certain_fix("remove the modifier", "", span.start, end)),
+        );
+    }
+
+    /// `type Item: Show;` of a trait, or `type Item = Int;` of an `impl`.
+    fn parse_associated_type(
+        &mut self,
+        attrs: Vec[Attribute],
+        in_impl: Bool,
+    ) -> Option[AssociatedType[TypeExpr]] {
+        let start = self.current_span().start;
+        self.bump(); // type
+        let message = "expected the name of an associated type after `type`";
+        let (name, name_span) = self.expect_ident("E1075", message)?;
+        if self.at(LBracket) {
+            let span = Span::new(name_span.start, self.current_span().end);
+            self.report_type_form(
+                "an associated type cannot have type parameters",
+                "give the trait another type parameter instead",
+                span,
+            );
+            return None;
+        };
+        let mut bounds = [];
+        let mut ty = None;
+        let colon = self.current_span();
+        if self.takes(Colon) {
+            let parsed = self.parse_bounds("expected a trait after ':'");
+            if in_impl {
+                self.report_type_form(
+                    "a type in an `impl` cannot have bounds",
+                    f"write `type {name} = ..;`, and the bounds in the trait",
+                    colon,
+                );
+                return None;
+            };
+            if let Some(item) = parsed.items.first() {
+                self.report_type_form(
+                    "the bound of an associated type cannot say what the types of the trait are",
+                    "write only the name of the trait",
+                    item.span,
+                );
+                return None;
+            };
+            bounds = parsed.names;
+        };
+        if in_impl {
+            let message = "expected '=' and a type after the name of an associated type";
+            self.expect(TokenKind::Eq, "E1076", message)?;
+            ty = Some(self.parse_type()?);
+        } else if self.at(TokenKind::Eq) {
+            let place = self.current_span();
+            self.report_type_form(
+                "an associated type cannot have a default type",
+                f"write `type {name};` here, and `type {name} = ..;` in each `impl`",
+                place,
+            );
+            return None;
+        };
+        let semi = self.expect(Semi, "E1077", "expected ';' after an associated type")?;
+        Some(
+            AssociatedType {
+                name: name,
+                attrs: attrs,
+                bounds: bounds,
+                ty: ty,
+                name_span: name_span,
+                span: Span::new(start, semi.end),
+            },
+        )
+    }
+
+    pub(crate) fn parse_const_item(&mut self, attrs: Vec[Attribute]) -> Option[Function] {
+        let mut func = self.parse_const(attrs, true)?;
+        func.name = encode_internal_const(func.name);
+        func.is_const = false;
+        Some(func)
+    }
+
+    /// `const NAME: Type = value;`. In a trait the value can be missing.
+    fn parse_const(&mut self, attrs: Vec[Attribute], needs_value: Bool) -> Option[Function] {
+        let start = self.current_span().start;
+        self.bump(); // const
+        let (name, _) = self.expect_ident("E1078", "expected constant name after `const`")?;
+        self.expect(Colon, "E1079", "expected ':' after const name")?;
+        let ty = self.parse_type()?;
+        let mut value: Option[Expr] = None;
+        if needs_value || !self.at(Semi) {
+            self.expect(TokenKind::Eq, "E1080", "expected '=' in const declaration")?;
+            value = Some(self.parse_expr()?);
+        };
+        let semi = self.expect(Semi, "E1081", "expected ';' after const declaration")?;
+        let place = value.map(|it| it.span).unwrap_or(semi);
+        let body = block_of([], value, place);
+        let mut func = plain_function(name, ty, body, Span::new(start, semi.end));
+        func.attrs = attrs;
+        func.is_const = true;
+        Some(func)
+    }
+
+    /// Goes over the rest of a member with an error: to the `}` of the container, behind a `;` or
+    /// a block, or to the next member or item. It takes at least one token when the member, which
+    /// starts at the token `first`, took none.
+    fn recover_member(&mut self, first: Int) -> () {
+        let mut has_moved = self.index > first;
+        let mut depth = 0;
+        while !self.at(Eof) {
+            let kind = self.kind();
+            if depth == 0 {
+                let is_next = self.at_member_start() || self.at_container_terminator();
+                if kind == RBrace || has_moved && is_next {
+                    return;
+                };
+                if kind == Semi {
+                    self.bump();
+                    return;
+                }
+            };
+            self.bump();
+            has_moved = true;
+            if kind == LBrace {
+                depth += 1;
+            } else if kind == RBrace {
+                depth -= 1;
+                if depth == 0 {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn at_member_start(&mut self) -> Bool {
+        self.at_one_of([KwFn, KwAsync, KwUnsafe, KwType, KwConst, KwPub, KwPriv])
+            || self.at(Hash) && self.kind_after(1) == LBracket
+    }
+
+    /// Whether the token can only start an item, and no member.
+    fn at_container_terminator(&mut self) -> Bool {
+        self.at_one_of(
+            [KwStruct, KwEnum, KwTrait, KwImpl, KwExtern, KwIntrinsic, KwModule, KwImport],
+        )
+    }
+}

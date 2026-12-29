@@ -1,0 +1,61 @@
+/// The form of the syntax tree.
+module forms.syntax_form;
+
+import ast.written;
+import diagnostics.diagnostics;
+import diagnostics.short_names;
+import forms.files;
+import forms.records;
+import json_text;
+import parser.parser;
+import source.span;
+import std.option;
+import std.result;
+
+const SYNTAX_VERSION: Int = 1;
+
+/// Prints the syntax tree of each source, with the errors of the lexer and the parser. The result
+/// says whether there is no error.
+pub fn print_syntax(input: String, names: ShortNames) -> Result[Bool, FormError]
+    effects { env, fs, io }
+    capabilities { env, fs, io }
+{
+    let sources = sources_of(input)?;
+    let mut records = Records::new("syntax", SYNTAX_VERSION);
+    for source in sources {
+        let file = names.of_file(source.path);
+        records.record("file", |json: RefMut[JsonText]| -> () {
+            json.write_string(file);
+        });
+        let parsed = parse(source.text, file);
+        if let Some(program) = parsed.program {
+            records.record("module", |json: RefMut[JsonText]| -> () {
+                match program.module_decl {
+                    Some(decl) => write_module_decl(json, decl),
+                    None => json.write_null(),
+                }
+            });
+            for decl in program.imports {
+                records.record("import", |json: RefMut[JsonText]| -> () {
+                    write_import_decl(json, decl);
+                });
+            };
+            for item in program.items {
+                records.record("item", |json: RefMut[JsonText]| -> () {
+                    write_item(json, item);
+                });
+            };
+            records.record("span", |json: RefMut[JsonText]| -> () {
+                write_span(json, program.span);
+            });
+        };
+        let shown = attach_line_columns(parsed.diagnostics, |_file: String| -> Option[String] {
+            Some(source.text)
+        });
+        for diagnostic in shown {
+            records.diagnostic(names.in_diagnostic(diagnostic));
+        };
+    };
+    records.print();
+    Ok(!records.has_errors)
+}
