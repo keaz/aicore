@@ -2664,6 +2664,7 @@
 "3e0fe6d640766c6c26d2": {"kind": "file", "used": {"src/parser.rs": {"parser::tests::a_derive_is_a_list_of_known_traits_before_a_struct_or_enum": [{"call": "parser::parse"}]}}},
 "3e155ff718fdb0ed663d": {"kind": "file", "used": {"tests/diagnostic_catalog_tests.rs": {"runnable_catalog_rows_trigger_their_code_and_fixes_are_clean": [{"call": "driver::run_frontend"}]}}},
 "3e17b00355adf17f49be": {"kind": "file", "used": {"tests/handle_cleanup_tests.rs": {"sockets_and_processes_close_with_their_owner": [{"run": ["run", "{file}", "--check-leaks"]}]}}},
+"3e1fb91585bc240a3572": {"kind": "file", "used": {"tests/doc_code_blocks_tests.rs": {"every_aic_code_block_in_docs_compiles": [{"run": ["build", "{file}", "--artifact", "obj", "--all-functions", "-o", "{entry}/block.o"]}, {"run": ["check", "{file}"]}]}}},
 "3e1fce0912fe0a11d036": {"kind": "file", "used": {"tests/check_build_parity_tests.rs": {"underscore_discards_check_and_build_alike": [{"call": "driver::run_frontend"}]}}},
 "3e20585ad90570f043f8": {"kind": "file", "used": {"src/contracts/intervals.rs": {"contracts::intervals::tests::a_clause_that_no_result_breaks_says_nothing": [{"call": "parser::parse"}]}}},
 "3e276dae8dcde5c29ae1": {"kind": "file", "used": {"tests/check_build_parity_tests.rs": {"literals_and_narrow_integers_at_builtin_calls_build": [{"call": "driver::run_frontend"}]}}},
