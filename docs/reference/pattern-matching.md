@@ -102,6 +102,7 @@ fn main() -> Int {
 - Or-pattern rules (`p1 | p2 | ...`):
   - each alternative must bind the same set of variable names (`E1271`)
   - each shared binding name must resolve to compatible types across alternatives (`E1272`)
+- The `,` after an arm is optional when its body ends with the `}` of a block, an `if`, a `match`, a loop or an `unsafe` block. The next pattern can start with any token, also with `(`, `-` or `..=`: `(_, false) => { 1 } (true, true) => 2` has two arms. Without a pattern and its `=>` behind it, such a token continues the body: `_ => { f }(1)` calls `f`. `aic fmt` writes the `,`.
 - Guard rules:
   - guard expression must type-check as `Bool` (`E1270`)
   - guarded arms are typed, but they do not count toward exhaustiveness coverage

@@ -55,6 +55,7 @@
 {"files": {"main.aic": ";"}, "id": "6c51f7a946a46bbf0040"}
 {"files": {"main.aic": ":"}, "id": "6d7e507f9d4fa8b3b325"}
 {"files": {"main.aic": "/="}, "id": "6d926888403f00f06399"}
+{"files": {"main.aic": "fn f(a: Int) -> Int { if a > 1 { a } else { 0 } }"}, "id": "714b983eb40c31b7c820"}
 {"files": {"main.aic": "="}, "id": "71b2bf25fb2b0836c62f"}
 {"files": {"main.aic": "newtype"}, "id": "74b50078a196d5a70aa4"}
 {"files": {"main.aic": "continue"}, "id": "754e10c74a3b3341c8be"}
@@ -84,6 +85,7 @@
 {"files": {"main.aic": "fn main() -> Int { let mut _ = 1; 0 }"}, "id": "a503bee152cc5d26026d"}
 {"files": {"main.aic": "ensures"}, "id": "a9977e709fa39b17da8c"}
 {"files": {"main.aic": "fn main() -> Int { let x = _; 0 }"}, "id": "a9d0a765c64cb1c6735b"}
+{"files": {"main.aic": "fn f(a: Int) -> String { f\"{g(a)}\" }"}, "id": "af94d79d83cea13a6c46"}
 {"files": {"main.aic": "fn main() -> Int { 0 "}, "id": "b125fd15a81f57d2faa2"}
 {"files": {"main.aic": "decreases"}, "id": "b3120c2401610f9b0dba"}
 {"files": {"main.aic": "fn f(x: Bool) -> Int requires match x { _ => x } && x ensures if x { true } else { x } {}"}, "id": "b506387d06521fabd606"}
@@ -108,6 +110,7 @@
 {"files": {"main.aic": "dyn"}, "id": "d1341323f7e7fec077da"}
 {"files": {"main.aic": "effect"}, "id": "d5416375650dbf9ae660"}
 {"files": {"main.aic": "fn f(x: P) -> Int { if (P {}) == x {} for i in x {} if let P { .. } = x {} 0 }"}, "id": "d707689a69e15404e63d"}
+{"files": {"main.aic": "fn f(x: Int) -> Int { match x { 1 => { 1 } -5..=-2 => { 2 } ..=0 if x < 0 => { x } (2) => { x }(1), _ => { 0 } - 1 } }"}, "id": "d70bf8c817677d18ecd6"}
 {"files": {"main.aic": "const"}, "id": "d8d3ace00ec39d87d004"}
 {"files": {"main.aic": "struct S { x: Bool } invariant match x { true => true, _ => false }"}, "id": "d8d95bb6808254ed110a"}
 {"files": {"main.aic": "if"}, "id": "d9a74133893505f755f2"}
@@ -127,3 +130,4 @@
 {"files": {"main.aic": "_"}, "id": "fa24206769a9bccfbb50"}
 {"files": {"main.aic": "struct S(pub (Int, Int), pub(crate) (Int, Int), pub (), pub (Int), pub Int);"}, "id": "fadeb24640d7790c57f5"}
 {"files": {"main.aic": "for"}, "id": "fd0c885a1d4a71012e16"}
+{"files": {"main.aic": "fn main() -> Int { match 1 { 1 => 2 (2) => 3, _ => 0 } }"}, "id": "fd384df90a0964e1edfa"}

@@ -63,6 +63,11 @@ pub(crate) struct Parser {
     /// its first expression is parsed. A `*` on the line after such a block reads a box and does
     /// not multiply, and `(*b).x = v` is no call of the block.
     pub(crate) block_statement: Option[Int],
+    /// Where the body of a match arm starts, while its first operand is parsed.
+    pub(crate) arm_body: Option[Int],
+    /// The token right behind the `}` of such a body, when the next arm starts there: it is no
+    /// operator and no call.
+    pub(crate) next_arm: Option[Int],
     /// Each read of a token is a step. After `step_budget` of them the parser sees only the end
     /// of the file, so each loop ends, and `E1099` says it.
     pub(crate) steps: Int,
@@ -104,6 +109,8 @@ impl Parser {
             braces: Operand,
             keeps_names: false,
             block_statement: None,
+            arm_body: None,
+            next_arm: None,
             steps: 0,
             step_budget: tokens.len() * PARSER_STEPS_PER_TOKEN + PARSER_STEP_BUDGET_BASE,
             stuck_at: 0,

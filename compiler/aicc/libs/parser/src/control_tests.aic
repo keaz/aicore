@@ -2,6 +2,7 @@
 module parser.control_tests;
 
 import parser.shapes;
+import std.io;
 import std.string;
 import std.testing;
 import std.vec;
@@ -289,4 +290,75 @@ fn test_a_struct_literal_in_a_head_gets_its_parentheses() -> () effects { panic 
     ] {
         expect_codes(body(code), "");
     }
+}
+
+/// The number of arms of the `match` in a function with this text.
+fn arms_of(arms: String) -> Int effects { panic } {
+    let source = body(f"match p {{ {arms} }}");
+    expect_codes(source, "");
+    string.split(tree(source), "guard:").len() - 1
+}
+
+#[test]
+fn test_an_arm_with_a_block_needs_no_comma_before_any_pattern() -> () effects { panic } {
+    for next in [
+        "(true, true)",
+        "(a, _) if a",
+        "(1 | 2) | 3",
+        "-1",
+        "-1.5",
+        "-5..=-3",
+        "-5.. if b",
+        "..=3",
+        "..=-3 | 7 if b",
+        "-1 if |c, d| c",
+        "-5.. | 7 if b && |c: Fn(Int, Int) -> Int, d| c(d, d)",
+        "(1) | _ | 3 if |c, d| c",
+        "-1 if continue 'a | b || break 'a |c, d| c",
+    ] {
+        for block in [
+            "{ 1 }",
+            "if b { 1 } else { 2 }",
+            "match b { _ => { 1 } }",
+            "loop { break 1; }",
+            "'a: while b { }",
+            "unsafe { 1 }",
+        ] {
+            let inner = if block.starts_with("match") {
+                1
+            } else {
+                0
+            };
+            let arms = f"0 => {block} {next} => {{ 2 }} {next} => 3, _ => 4";
+            if arms_of(arms) != 4 + inner {
+                panic(arms);
+            };
+        };
+    };
+}
+
+#[test]
+fn test_a_block_in_an_arm_can_be_the_start_of_a_longer_expression() -> () effects { panic } {
+    for block in [
+        "{ g }(1)",
+        "{ g }(1)(2) - 3",
+        "{ 1 } - 2",
+        "{ 1 } - if b { 1 } else { 2 }",
+        "{ 1 } - 2 | if b { 1 } else { 2 }",
+        "{ 1 } - x + if b { 1 } else { 2 }",
+        "{ 1 } - !if b { 1 } else { 2 }",
+        "{ g }(1) * if b { 1 } else { 2 }",
+        "{ 1 } - 5..if b { 1 } else { 2 }",
+        "{ 1 } - x | y",
+        "{ g }(|a, b| a, |a| a)(2)",
+        "{ 1 } ..= if b { 1 } else { 2 }",
+        "{ v }[0]",
+        "{ v }.len()",
+    ] {
+        if arms_of(f"0 => {block}, _ => {block}") != 2 {
+            panic(block);
+        };
+    };
+    // Without a block the comma is needed.
+    expect_codes(body("match p { 0 => g (1, 2) => 2, _ => 3 }"), "E1045 E1003");
 }

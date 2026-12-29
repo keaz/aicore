@@ -524,6 +524,11 @@ struct Parser<'a> {
     /// line after such a block reads a box and does not multiply, and
     /// `(*b).x = v` is no call of the block.
     block_statement: Option<usize>,
+    /// Where the body of a match arm starts, while its first operand is parsed.
+    arm_body: Option<usize>,
+    /// The token right after the `}` of such a body, when the next arm starts there: it is no
+    /// operator and no call.
+    next_arm: Option<usize>,
     // Termination guard: every token inspection counts as one step. Once the
     // token-proportional budget is spent the parser only sees EOF, so every
     // parsing loop unwinds and `E1099` is reported instead of hanging.
@@ -646,6 +651,8 @@ impl<'a> Parser<'a> {
             source: "",
             keeps_names: false,
             block_statement: None,
+            arm_body: None,
+            next_arm: None,
             steps: Cell::new(0),
             step_budget,
             stuck_at: Cell::new(0),
@@ -4750,7 +4757,9 @@ impl<'a> Parser<'a> {
             None
         } else {
             let lhs = self.parse_or()?;
-            if !self.at_kind(|k| matches!(k, TokenKind::DotDot | TokenKind::DotDotEq)) {
+            if !self.at_kind(|k| matches!(k, TokenKind::DotDot | TokenKind::DotDotEq))
+                || self.at_next_arm()
+            {
                 return Some(lhs);
             }
             Some(lhs)
@@ -4821,6 +4830,9 @@ impl<'a> Parser<'a> {
     ) -> Option<Expr> {
         let mut expr = first;
         while let Some(op) = op(&self.current().kind) {
+            if self.at_next_arm() {
+                break;
+            }
             self.bump();
             let rhs = self.nested(next)?;
             self.wrap_in_level();
@@ -5133,7 +5145,12 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&mut self) -> Option<Expr> {
         let first = self.block_statement.take();
+        let arm = self.arm_body.take();
         let mut expr = self.parse_primary()?;
+        if arm == Some(expr.span.start) && is_block_like(&expr) && self.starts_an_arm() {
+            self.next_arm = Some(self.index);
+            return Some(expr);
+        }
         // `(*b).x = 1;` after `if .. { .. }` is a statement of its own, not
         // the arguments of a call.
         if first == Some(expr.span.start)
@@ -6999,6 +7016,7 @@ impl<'a> Parser<'a> {
                     "expected '=>' in match arm",
                 )?;
             }
+            self.arm_body = Some(self.current_span().start);
             let body = self.parse_nested_expr()?;
             let arm_span = Span::new(arm_start, body.span.end);
             arms.push(MatchArm {
@@ -7028,6 +7046,95 @@ impl<'a> Parser<'a> {
             },
             span: Span::new(start, close.end),
         })
+    }
+
+    /// Whether the `(`, `-` or `..=` after the `}` of an arm starts the pattern of the next arm.
+    /// It does when `=>` follows before the next `,`, which no expression has there.
+    fn starts_an_arm(&self) -> bool {
+        if !self.at_kind(|k| {
+            matches!(
+                k,
+                TokenKind::LParen | TokenKind::Minus | TokenKind::DotDotEq
+            )
+        }) {
+            return false;
+        }
+        let mut offset = 0;
+        while let Some(token) = self.peek(offset) {
+            match &token.kind {
+                TokenKind::FatArrow => return true,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => {
+                    let Some(after) = self.after_bracket_pair(offset) else {
+                        return false;
+                    };
+                    offset = after;
+                }
+                TokenKind::Pipe => {
+                    offset = self.after_closure_params(offset).unwrap_or(offset + 1);
+                }
+                TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::RBrace
+                | TokenKind::Comma
+                | TokenKind::Semi
+                | TokenKind::Eof => return false,
+                _ => offset += 1,
+            }
+        }
+        false
+    }
+
+    /// The offset after the second `|` of the parameters of a closure. The `|` at `offset` starts
+    /// them when no operand and no pattern ends before it.
+    fn after_closure_params(&self, offset: usize) -> Option<usize> {
+        // `break 'outer |x| x` has a closure, `continue 'outer | x` has not.
+        let before = offset.checked_sub(1)?;
+        let before = match self.peek(before)?.kind {
+            TokenKind::Label(_) => before.checked_sub(1)?,
+            _ => before,
+        };
+        if matches!(
+            self.peek(before)?.kind,
+            TokenKind::Ident(_)
+                | TokenKind::Underscore
+                | TokenKind::Int(_)
+                | TokenKind::Float(_)
+                | TokenKind::String(_)
+                | TokenKind::Template(_)
+                | TokenKind::Char(_)
+                | TokenKind::KwTrue
+                | TokenKind::KwFalse
+                | TokenKind::KwNull
+                | TokenKind::KwContinue
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::RBrace
+                | TokenKind::Question
+                | TokenKind::DotDot
+        ) {
+            return None;
+        }
+        let mut offset = offset + 1;
+        loop {
+            match &self.peek(offset)?.kind {
+                TokenKind::Pipe => return Some(offset + 1),
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => {
+                    offset = self.after_bracket_pair(offset)?;
+                }
+                TokenKind::FatArrow
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::RBrace
+                | TokenKind::Semi
+                | TokenKind::Eof => return None,
+                _ => offset += 1,
+            }
+        }
+    }
+
+    /// See [`Parser::next_arm`].
+    fn at_next_arm(&self) -> bool {
+        self.next_arm == Some(self.index)
     }
 
     /// An integer, char or float literal pattern, with an optional `-`.
@@ -8915,6 +9022,78 @@ fn f(x: Option[Int]) -> Int {
         };
         let tail = f.body.tail.as_ref().expect("tail");
         assert!(matches!(tail.kind, ExprKind::Match { .. }));
+    }
+
+    /// The number of arms of the `match` in a function with this text, without an error.
+    fn arms_of(arms: &str) -> usize {
+        let source = format!("fn f(p: P, b: Bool) -> Int {{ match p {{ {arms} }} }}");
+        let (program, diagnostics) = parse(&source, "test.aic");
+        assert!(diagnostics.is_empty(), "{arms}: {diagnostics:#?}");
+        let program = program.expect("program");
+        let Item::Function(function) = &program.items[0] else {
+            panic!("{arms}");
+        };
+        match &function.body.tail.as_ref().expect("tail").kind {
+            ExprKind::Match { arms, .. } => arms.len(),
+            _ => panic!("{arms}"),
+        }
+    }
+
+    #[test]
+    fn an_arm_with_a_block_needs_no_comma_before_any_pattern() {
+        for next in [
+            "(true, true)",
+            "(a, _) if a",
+            "(1 | 2) | 3",
+            "-1",
+            "-1.5",
+            "-5..=-3",
+            "-5.. if b",
+            "..=3",
+            "..=-3 | 7 if b",
+            "-1 if |c, d| c",
+            "-5.. | 7 if b && |c: Fn(Int, Int) -> Int, d| c(d, d)",
+            "(1) | _ | 3 if |c, d| c",
+            "-1 if continue 'a | b || break 'a |c, d| c",
+        ] {
+            for body in [
+                "{ 1 }",
+                "if b { 1 } else { 2 }",
+                "match b { _ => { 1 } }",
+                "loop { break 1; }",
+                "'a: while b { }",
+                "unsafe { 1 }",
+            ] {
+                let arms = format!("0 => {body} {next} => {{ 2 }} {next} => 3, _ => 4");
+                assert_eq!(arms_of(&arms), 4, "{arms}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_in_an_arm_can_be_the_start_of_a_longer_expression() {
+        for body in [
+            "{ g }(1)",
+            "{ g }(1)(2) - 3",
+            "{ 1 } - 2",
+            "{ 1 } - if b { 1 } else { 2 }",
+            "{ 1 } - 2 | if b { 1 } else { 2 }",
+            "{ 1 } - x + if b { 1 } else { 2 }",
+            "{ 1 } - !if b { 1 } else { 2 }",
+            "{ g }(1) * if b { 1 } else { 2 }",
+            "{ 1 } - match b { _ => 1 }",
+            "{ 1 } - 5..if b { 1 } else { 2 }",
+            "{ 1 } - x | y",
+            "{ g }(|a, b| a, |a| a)(2)",
+            "{ 1 } ..= if b { 1 } else { 2 }",
+            "{ v }[0]",
+            "{ v }.len()",
+        ] {
+            assert_eq!(arms_of(&format!("0 => {body}, _ => {body}")), 2, "{body}");
+        }
+        // Without a block the comma is needed.
+        let source = "fn f(p: P) -> Int { match p { 0 => g (1, 2) => 2, _ => 3 } }";
+        assert_eq!(parse(source, "test.aic").1[0].code, "E1045");
     }
 
     #[test]

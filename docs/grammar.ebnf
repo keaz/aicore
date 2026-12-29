@@ -382,14 +382,12 @@ for_expr           = "for" ( ident | "_" ) "in" scrutinee block ;
 labeled_loop       = label ":" ( while_expr | loop_expr | for_expr ) ;
 unsafe_block       = "unsafe" block ;
 match_expr         = "match" head_expr "{" match_arms? "}" ;
-(* A comma after an arm is optional when the arm body is block-like; the
-   next arm then must not start with `(`, `-` or `..=`. *)
-match_arms         = ( match_arm "," | block_arm block_arm_ns* match_arm_ns "," )*
-                     ( block_arm block_arm_ns* ( match_arm_ns ","? )? | match_arm ","? ) ;
+(* A comma after an arm is optional when the arm body is block-like. A `(`, `-` or
+   `..=` after such a body starts the next arm when a pattern, its guard and `=>`
+   follow; else it continues the body, as in `_ => { f }(1)`. *)
+match_arms         = ( match_arm "," | block_arm )* ( match_arm ","? | block_arm ) ;
 match_arm          = pattern guard? "=>" expr ;
-match_arm_ns       = pattern_ns guard? "=>" expr ;
 block_arm          = pattern guard? "=>" block_like_expr ;
-block_arm_ns       = pattern_ns guard? "=>" block_like_expr ;
 guard              = "if" expr_nb ;
 
 (* A closure body that starts with `{` is a block body, so the closure
@@ -454,13 +452,11 @@ operand_ns         = ( "!" | "~" | "await" ) prefix_op* postfix_expr ( "as" type
 (* An uppercase or qualified name without arguments is a unit variant;
    any other name binds. Range bounds are both integers or both chars. *)
 pattern            = pattern_atom ( "|" pattern_atom )* ;
-pattern_ns         = pattern_atom_ns ( "|" pattern_atom )* ;
-pattern_atom       = pattern_atom_ns
-                   | tuple_pattern
+pattern_atom       = tuple_pattern
                    | "-" int | "-" float
                    | "-" int range_rest
-                   | "..=" ( int_bound | char | path_pattern ) ;
-pattern_atom_ns    = "_" | int | float | char | string | "true" | "false"
+                   | "..=" ( int_bound | char | path_pattern )
+                   | "_" | int | float | char | string | "true" | "false"
                    | int range_rest
                    | char ( ".." ( char | path_pattern )? | "..=" ( char | path_pattern ) )
                    | path_pattern range_rest                     (* the path names a constant *)

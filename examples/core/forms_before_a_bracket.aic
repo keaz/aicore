@@ -20,6 +20,15 @@ fn sign(n: Int) -> Int {
     }
 }
 
+// Not even before a `(` or a `-`, which would continue another expression.
+fn place(point: (Int, Int)) -> Int {
+    match point {
+        (0, y) => match y { -1 => { 1 } -9..=-2 => { 2 } _ => { 3 } }
+        (x, 0) if x > 0 => { 4 }
+        (_, _) => { 5 }
+    }
+}
+
 // Closures as elements of a list, with an expression and with a block.
 fn steps() -> Vec[Fn(Int) -> Int] {
     [|n: Int| n + 1, |n: Int| { n * 2 }, |n: Int| -n]
@@ -40,6 +49,7 @@ fn first_of(values: Vec[Int], ready: Bool) -> Int {
 fn main() -> Int effects { io } capabilities { io } {
     let pair = Pair { first: 1, second: 2 };
     print_int(sign(pair.first) + first_of([pair.second], true));
+    print_int(place((0, -1)) * 100 + place((0, -5)) * 10 + place((7, 0)));
     let twice = steps()[1];
     print_int(twice(21));
     0

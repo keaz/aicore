@@ -318,7 +318,7 @@ impl Parser {
 
     /// The offset behind the pair of brackets that opens at `offset`. `None` when the brackets in
     /// it do not match, or a `;` outside of a block ends the statement before.
-    fn after_bracket_pair(&self, offset: Int) -> Option[Int] {
+    pub(crate) fn after_bracket_pair(&self, offset: Int) -> Option[Int] {
         let mut at = offset;
         let mut closers: Vec[TokenKind] = [];
         loop {

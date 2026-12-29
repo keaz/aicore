@@ -251,6 +251,7 @@ impl Parser {
                 None
             };
             self.parse_arrow_of_arm()?;
+            self.arm_body = Some(self.current_span().start);
             let body = self.parse_nested_expr()?;
             let span = Span::new(pattern.span.start, body.span.end);
             arms = arms.push(
@@ -263,6 +264,74 @@ impl Parser {
         };
         let close = self.expect(RBrace, "E1045", "expected '}' after match arms")?;
         Some(match_expr(value, arms, Span::new(start, close.end)))
+    }
+
+    /// Whether the `(`, `-` or `..=` behind the `}` of an arm starts the pattern of the next arm.
+    /// It does when `=>` follows before the next `,`, which no expression has there.
+    pub(crate) fn starts_an_arm(&mut self) -> Bool {
+        if !self.at_one_of([LParen, Minus, DotDotEq]) {
+            return false;
+        };
+        let mut offset = 0;
+        loop {
+            match self.kind_after(offset) {
+                FatArrow => return true,
+                LParen | LBracket | LBrace => {
+                    let Some(after) = self.after_bracket_pair(offset) else {
+                        return false;
+                    };
+                    offset = after;
+                },
+                Pipe => {
+                    offset = self.after_closure_params(offset).unwrap_or(offset + 1);
+                },
+                RParen | RBracket | RBrace | Comma | Semi | Eof => return false,
+                _ => {
+                    offset += 1;
+                },
+            }
+        }
+    }
+
+    /// The offset behind the second `|` of the parameters of a closure. The `|` at `start`
+    /// starts them when no operand and no pattern ends before it.
+    fn after_closure_params(&self, start: Int) -> Option[Int] {
+        // `break 'outer |x| x` has a closure, `continue 'outer | x` has not.
+        let before = match self.kind_after(start - 1) {
+            TokenKind::Label(_) => start - 2,
+            _ => start - 1,
+        };
+        match self.kind_after(before) {
+            TokenKind::Ident(_)
+                | TokenKind::Int(_)
+                | TokenKind::Float(_)
+                | TokenKind::String(_)
+                | TokenKind::Template(_)
+                | TokenKind::Char(_) => return None,
+            Underscore | KwTrue | KwFalse | KwNull | KwContinue => return None,
+            RParen | RBracket | RBrace | Question | DotDot => return None,
+            _ => (),
+        };
+        let mut offset = start + 1;
+        loop {
+            match self.kind_after(offset) {
+                Pipe => return Some(offset + 1),
+                LParen | LBracket | LBrace => {
+                    let Some(after) = self.after_bracket_pair(offset) else {
+                        return None;
+                    };
+                    offset = after;
+                },
+                FatArrow | RParen | RBracket | RBrace | Semi | Eof => return None,
+                _ => {
+                    offset += 1;
+                },
+            }
+        }
+    }
+
+    pub(crate) fn at_next_arm(&self) -> Bool {
+        self.next_arm == Some(self.index)
     }
 
     /// Goes over the `=>` of a match arm. `->` and `:` are an error with a fix.

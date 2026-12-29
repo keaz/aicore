@@ -1633,6 +1633,8 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "struct S { x: Bool } invariant match x { true => true, _ => false }",
         "fn f(x: Bool) -> Int { if match x { _ => x } { 1 } else { 2 } for i in unsafe { x } {} match if x { 1 } else { 2 } { _ => 0 } }",
         "fn f(x: P) -> Int { if (P {}) == x {} for i in x {} if let P { .. } = x {} 0 }",
+        "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",
+        "fn f(x: Int) -> Int { match x { 1 => { 1 } -5..=-2 => { 2 } ..=0 if x < 0 => { x } (2) => { x }(1), _ => { 0 } - 1 } }",
     ] {
         let (_, diagnostics) = parse(source, "accepted.aic");
         assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
@@ -1653,7 +1655,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn f(x: Bool) -> Int requires { x } { 0 }",
         "fn f(v: Vec[Int]) -> () { v[{0] = 2; }",
         "fn main() -> Int { let c = true; if c {} [1, 2]; 0 }",
-        "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",
+        "fn main() -> Int { match 1 { 1 => 2 (2) => 3, _ => 0 } }",
         "fn main() -> Int { loop { break 'a: loop {} } }",
         "fn main() -> Int { let f = || { 1 }.x; 0 }",
         "fn main() -> Vec[Int] { let v = [1]; v[break] }",
