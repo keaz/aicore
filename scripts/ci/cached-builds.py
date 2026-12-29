@@ -12,6 +12,7 @@ Each program is built in parts, as a large program is, so the gate also checks t
 division: the program in parts must do the same as the one that `aic run` makes.
 
 A full run also changes one file of the new compiler, and builds it again with the cache.
+This build has a limit of time, so nothing else of the gate runs beside it.
 
 `tests/build_cache_tests.rs` has the other half: what a build uses again after a change,
 and what happens to a broken cache.
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import example_programs as examples
@@ -78,21 +80,31 @@ COMPILER = "compiler/aicc"
 CHANGED_FILE = "tools/aicc/src/main.aic"
 CHANGE = ("EXIT_USAGE_ERROR: Int = 2;", "EXIT_USAGE_ERROR: Int = 3;")
 CHANGED_EXIT = 3
-# The work on the compiler needs a build in this time after a change.
-REBUILD_SECONDS = 30
+# A build after a change has less time than this. The debug build is for the daily work on
+# the compiler. A release build optimizes the whole program again, so it needs more time
+# when the compiler grows. docs/verification-quality/memory-gates.md has the reason for the
+# numbers, and says when to look at them again.
+DEBUG_SECONDS, RELEASE_SECONDS = 30, 60
+# Then each of the builds of the compiler ends, also one that hangs.
+COMPILER_TIMEOUT_SECONDS = 300
 
 IN_PARTS = {"AIC_BUILD_PARTS": "8"}
 
 
 def build(
-    aic: str, target: str, scratch: Path, env: dict[str, str], options: list[str]
+    aic: str,
+    target: str,
+    scratch: Path,
+    env: dict[str, str],
+    options: list[str],
+    timeout: float = examples.TIMEOUT_SECONDS,
 ) -> tuple[bytes, dict[str, int]]:
     """The program, and what the build says about its objects."""
     output, telemetry = scratch / "program", scratch / "telemetry.jsonl"
     telemetry.unlink(missing_ok=True)
     env = {**env, "AIC_TELEMETRY_PATH": str(telemetry)}
     command = ["build", target, "-o", str(output), *options]
-    result = examples.run_aic(aic, *command, scratch=scratch, env=env)
+    result = examples.run_aic(aic, *command, scratch=scratch, env=env, timeout=timeout)
     if result.returncode != 0:
         text = (result.stdout + result.stderr).decode("utf-8", "replace")
         raise RuntimeError(f"does not build: {text.strip()[-300:]}")
@@ -148,36 +160,67 @@ def check(aic: str, program: str, options: list[str]) -> tuple[str, str, str]:
     return program, "same", ""
 
 
-def check_change(aic: str, name: str, options: list[str]) -> tuple[str, str, str]:
+def limit_of(options: list[str]) -> int:
+    return RELEASE_SECONDS if "--release" in options else DEBUG_SECONDS
+
+
+class ChangedCompiler:
     """`check` for the new compiler: a build after a change is short, and is right."""
-    with examples.scratch_folder("aic-change.") as scratch:
-        workspace = scratch / "workspace"
-        shutil.copytree(examples.ROOT / name, workspace, ignore=shutil.ignore_patterns("target"))
-        target, file = str(workspace / "tools/aicc"), workspace / CHANGED_FILE
-        cache = {**IN_PARTS, "AIC_BUILD_CACHE": str(scratch / "cache")}
-        try:
-            build(aic, target, scratch, cache, options)
-            before = file.read_text(encoding="utf-8")
-            if before.count(CHANGE[0]) != 1:
-                return name, "failed", f"{CHANGED_FILE} does not have `{CHANGE[0]}` once"
-            file.write_text(before.replace(*CHANGE), encoding="utf-8")
-            started = time.monotonic()
-            changed, about = build(aic, target, scratch, cache, options)
-            seconds = time.monotonic() - started
-            if not 0 < about["objects_from_cache"] < about["objects"]:
-                return name, "failed", f"the change of one file made these objects: {about}"
-            if seconds >= REBUILD_SECONDS:
-                return name, "failed", f"a build after a change of one file needs {seconds:.0f} s"
-            if (code := run(scratch)[0]) != CHANGED_EXIT:
-                return name, "failed", f"the changed program ends with {code}"
-            no_cache = {**IN_PARTS, "AIC_BUILD_CACHE": "off"}
-            if build(aic, target, scratch, no_cache, options)[0] != changed:
-                return name, "failed", "another program when a changed file is built with the cache"
-        except subprocess.TimeoutExpired:
-            return name, "failed", f"no result after {examples.TIMEOUT_SECONDS} s"
-        except RuntimeError as error:
-            return name, "failed", str(error)
-    return name, "same", ""
+
+    def __init__(self, aic: str, scratch: Path, options: list[str]) -> None:
+        self.aic, self.scratch, self.options = aic, scratch, options
+        self.workspace = scratch / "workspace"
+        self.clean = b""
+
+    def build(self, cache: str) -> tuple[bytes, dict[str, int]]:
+        env = {**IN_PARTS, "AIC_BUILD_CACHE": cache}
+        target = str(self.workspace / "tools/aicc")
+        timeout = COMPILER_TIMEOUT_SECONDS
+        return build(self.aic, target, self.scratch, env, self.options, timeout)
+
+    def prepare(self) -> str:
+        """Fills the cache, changes the file and builds the result without the cache.
+        Returns what is wrong."""
+        ignored = shutil.ignore_patterns("target")
+        shutil.copytree(examples.ROOT / COMPILER, self.workspace, ignore=ignored)
+        self.build(str(self.scratch / "cache"))
+        file = self.workspace / CHANGED_FILE
+        before = file.read_text(encoding="utf-8")
+        if before.count(CHANGE[0]) != 1:
+            return f"{CHANGED_FILE} does not have `{CHANGE[0]}` once"
+        file.write_text(before.replace(*CHANGE), encoding="utf-8")
+        self.clean = self.build("off")[0]
+        return ""
+
+    def build_again(self) -> str:
+        """The build with the limit. Returns what is wrong."""
+        started = time.monotonic()
+        changed, about = self.build(str(self.scratch / "cache"))
+        seconds, limit = time.monotonic() - started, limit_of(self.options)
+        print(
+            f"cached-builds: {COMPILER}: a build after a change of one file needs "
+            f"{seconds:.1f} s, and the limit is {limit} s",
+            flush=True,
+        )
+        if not 0 < about["objects_from_cache"] < about["objects"]:
+            return f"the change of one file made these objects: {about}"
+        if seconds >= limit:
+            return f"a build after a change of one file needs {seconds:.0f} s"
+        if (code := run(self.scratch)[0]) != CHANGED_EXIT:
+            return f"the changed program ends with {code}"
+        if changed != self.clean:
+            return "another program when a changed file is built with the cache"
+        return ""
+
+
+def problem_in(work: Callable[[], str]) -> str:
+    """What is wrong in a step of `ChangedCompiler`, also when it does not end."""
+    try:
+        return work()
+    except subprocess.TimeoutExpired as error:
+        return f"no result after {error.timeout:.0f} s"
+    except RuntimeError as error:
+        return str(error)
 
 
 def main() -> int:
@@ -200,15 +243,28 @@ def main() -> int:
     if not options.programs:
         selected = [COMPILER, *selected]
 
+    with examples.scratch_folder("aic-change.") as scratch:
+        return check_all(options, selected, failures, scratch)
+
+
+def check_all(
+    options: argparse.Namespace, selected: list[str], failures: list[str], scratch: Path
+) -> int:
     aic = examples.compiler(options)
     started = time.monotonic()
     counts: dict[str, int] = {}
-    results = examples.map_parallel(
-        lambda name: (check_change if name == COMPILER else check)(aic, name, options.option),
-        selected,
-        options.jobs,
-    )
-    for name, status, problem in results:
+    changed = ChangedCompiler(aic, scratch, options.option)
+
+    def result_of(name: str) -> tuple[str, str, str]:
+        if name == COMPILER:
+            return name, "", problem_in(changed.prepare)
+        return check(aic, name, options.option)
+
+    for name, status, problem in [*examples.map_parallel(result_of, selected, options.jobs)]:
+        if name == COMPILER:
+            # All other programs are done now, so nothing makes this build slower.
+            problem = problem or problem_in(changed.build_again)
+            status = "failed" if problem else "same"
         counts[status] = counts.get(status, 0) + 1
         if problem:
             failures.append(f"{name}: {problem}")

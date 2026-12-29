@@ -379,7 +379,7 @@ uses `if` and `exit 1`.
 - `scripts/port/candidate_tests.py` breaks each rule once in a small repository. `make port-rules-check` runs it first.
 - `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog. It compares `libs/ast` with `serde_json` for 1,000 random trees and for two trees with 2,000 levels.
 - `tests/port/random_tree.rs` makes a random value of each type that `serde` can read, and the text that `std.json` reads as the same value. It takes the variant that was the least frequent until then. The test fails when a variant is in the trees fewer than 5 times, or when an optional field, a list or a `bool` always has the same content.
-- `scripts/ci/cached-builds.py` changes one file of `aicc` and builds it again: in less than 30 seconds, with objects from the cache, and with the same bytes as a build without it.
+- `scripts/ci/cached-builds.py` changes one file of `aicc` and builds it again: with objects from the cache, with the same bytes as a build without it, and in less than 30 seconds, or 60 seconds for a release build ([reason](../../verification-quality/memory-gates.md#a-build-after-a-change)). This build runs alone, after all others. `scripts/ci/cached_builds_tests.py` tests that.
 
 ## The Ledger And The Shared Tables (SELF-T5, #664)
 

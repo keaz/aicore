@@ -16,7 +16,7 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | a wrong output; more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; a loss on a machine without a baseline |
 | `make memory-counts` | 13 programs with a fixed input, `--release` | each block, byte, copy and reference more than in the reviewed counts, with its place in the source; it only warns | work that is no memory operation; programs that no part of `benchmarks/memory/` is like |
 | `make ownership-check` | the same 13 programs, and with `AGAINST` all modules of `std`; it only reads their source | a new second owner in a loop, an answer that nobody knows any more, and each other operation that a function can do now, with its place; it only warns | how often a place runs; work that is no memory operation |
-| `make cached-builds` | 40 examples, one or more for each part of the language that makes code of its own kind, in debug and in release builds | a program from [the build cache](../cli-contract.md#the-build-cache) that is not byte for byte the one of a clean build; an object that a build makes again without a need; a program in parts that does something else than the whole one | what a build uses again after a change: `tests/build_cache_tests.rs` has this |
+| `make cached-builds` | 40 examples, one or more for each part of the language that makes code of its own kind, in debug and in release builds | a program from [the build cache](../cli-contract.md#the-build-cache) that is not byte for byte the one of a clean build; an object that a build makes again without a need; [a build after a change](#a-build-after-a-change) that takes too long; a program in parts that does something else than the whole one | what a build uses again after a change: `tests/build_cache_tests.rs` has this |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
 | `make cached-builds-all` (nightly) | every example that builds | as `make cached-builds` | as `make cached-builds` |
@@ -389,6 +389,32 @@ After a change of `model_version`, or of the first number in `schema_version`, a
 **Going back.** To turn the gate off, remove the variable, and it only warns again. Nothing else depends on it.
 
 **In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `aic diff` ends with 1 when a function is worse.
+
+## A build after a change
+
+`make cached-builds` also changes one number in `compiler/aicc/tools/aicc/src/main.aic` and builds the new compiler again. It prints the time and compares it with a limit: 30 seconds for a debug build and 60 seconds for a release build. Nothing else of the gate runs beside this build.
+
+What the build does again:
+
+| Step | Debug | Release |
+|---|---|---|
+| Check the program and write its LLVM text | all | all |
+| Optimize | nothing | the whole program, because LLVM puts functions of one part into another ([reason](../llvm-backend.md#large-programs-in-parts)) |
+| Machine code | 1 of 8 parts | 2 of 8 parts |
+| The C runtime | nothing | nothing |
+
+The second part of the release build is there because the changed function is inlined into a closure. The name of a closure is a checksum of its content, so it gets another name and goes to another part. Both parts are compiled at the same time, so this costs processor time and almost no time on the clock.
+
+So the time of a release build after a change grows with the program, and the cache cannot help. These times are from a quiet Mac with 14 processors:
+
+| `aicc` | LLVM text | Debug | Release | of it, the optimizer |
+|---|---:|---:|---:|---:|
+| `9c102b2b`, before the parser | 2.7 MB | 0.9 s | 2.3 s | 1.5 s |
+| `b535eb92`, with the parser | 13.2 MB | 4.2 s | 11.2 s | 5.6 s |
+
+**Why 30 and 60.** The debug build is for the daily work on the compiler, so its limit stays strict. The release build needed 39 seconds on GitHub with the parser, while three other programs were built on the same four processors. Alone it needs less: on the Mac 11 seconds, and 18 seconds beside seven others. 60 seconds is one and a half times the 39 seconds, because the machines of GitHub are not equally fast.
+
+**When to look at the limits again.** At the gate of each phase of [the port](../selfhost/port-plan.md#numbers-of-the-gates), and earlier when the release build needs more than 45 seconds on GitHub or the debug build more than 20. Look first at what the build does again. A limit goes up only when that is the table above, and with new numbers here.
 
 ## Exceptions
 
