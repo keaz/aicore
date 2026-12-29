@@ -4119,15 +4119,15 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         it if it.is_infinite() => "-inf".to_string(),
         it => format!("{it:?}"),
     };
-    let mut calls = vec![("rem(1e300, 7.0)".to_string(), text(1e300 % 7.0))];
+    let mut calls = vec![("rem(1e300, 7.0)".to_string(), 1e300 % 7.0)];
     for x in &values {
         for (name, function) in unary {
-            calls.push((format!("{name}({})", text(*x)), text(function(*x))));
+            calls.push((format!("{name}({})", text(*x)), function(*x)));
         }
         for y in &values {
             for (name, function) in binary {
                 let call = format!("{name}({}, {})", text(*x), text(*y));
-                calls.push((call, text(function(*x, *y))));
+                calls.push((call, function(*x, *y)));
             }
         }
     }
@@ -4138,22 +4138,16 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
             format!("    check_int(math.min({a}, {b}) == {least} && math.max({a}, {b}) == {most}, \"{a} {b}\");\n")
         })
     });
-    let checks = calls.iter().map(|(call, result)| {
-        let name = call.split('(').next().unwrap_or_default();
-        let is_exact = EXACT.contains(&name);
-        format!("    check({call:?}, math.{call}, {result}, {is_exact});\n")
-    });
+    // The program prints what it finds. With the results of this computer in its source, it would
+    // be another program on another computer.
+    let shows = calls
+        .iter()
+        .map(|(call, _)| format!("    show(math.{call});\n"));
     let source = format!(
         r#"import std.io;
 import std.math;
-fn check(call: String, found: Float, expected: Float, is_exact: Bool) -> () effects {{ io }} capabilities {{ io }} {{
-    let is_same = found == expected && 1.0 / found == 1.0 / expected;
-    let step = math.abs_float(expected) * 2.220446049250313e-16;
-    let has_steps = !is_exact && expected != 0.0 && !math.is_infinite(expected);
-    let is_near = has_steps && math.abs_float(found - expected) <= step;
-    if !is_same && !is_near && !(math.is_nan(found) && math.is_nan(expected)) {{
-        println_str(f"{{call}}: {{found}}, not {{expected}}");
-    }};
+fn show(found: Float) -> () effects {{ io }} capabilities {{ io }} {{
+    println_str(f"{{found}}");
 }}
 fn check_int(is_right: Bool, numbers: String) -> () effects {{ io }} capabilities {{ io }} {{
     if !is_right {{
@@ -4173,14 +4167,30 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     0
 }}
 "#,
-        checks.chain(whole_checks).collect::<String>()
+        shows.chain(whole_checks).collect::<String>()
     );
     // `min` and `max` are instructions. Without optimization the processor gives the
     // results, and with it LLVM does.
     for level in [OptimizationLevel::O0, OptimizationLevel::O2] {
         let (code, stdout, stderr) = compile_and_run_at(&source, level);
         assert_eq!(code, 0, "{level:?}: stderr={stderr}");
-        assert_eq!(stdout, "true true true true true\n", "{level:?}");
+        let mut lines = stdout.lines();
+        for (call, expected) in &calls {
+            let line = lines.next().expect(call);
+            let found: f64 = line.parse().expect(line);
+            let name = call.split('(').next().unwrap_or_default();
+            let has_steps = !EXACT.contains(&name) && *expected != 0.0 && expected.is_finite();
+            let step = expected.abs() * f64::EPSILON;
+            let is_right = found.to_bits() == expected.to_bits()
+                || (found.is_nan() && expected.is_nan())
+                || (has_steps && (found - expected).abs() <= step);
+            assert!(is_right, "{level:?}: {call}: {found:?}, not {expected:?}");
+        }
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            ["true true true true true"],
+            "{level:?}"
+        );
     }
 }
 

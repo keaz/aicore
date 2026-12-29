@@ -100,7 +100,7 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 
 - The folder of a test is `/entry` in the texts, another temporary folder is `/temporary/1`, and the repository is `/repository`. `/tmp` in a source is `/temporary` too, because on Linux nothing tells such a text from the folder of a test. The corpus has no path of a computer, no time and no name of a user.
 - Some tests make a repository of git, and a commit has the time in its checksum. So the commits, and the checksums of the packages from git, are zeros in `aic.toml`, `aic.lock` and the arguments. The same is true for an argument that a test takes from an answer and that the compiler makes from a path: a cursor of `aic context` and the identifier of a replay.
-- A test must compile the same source in each run. A source with a port, a process number, a time or a new key is an error of the test. Give the value to the program as an argument or in its environment, or put it into a module that the test adds to `std`. `make port-corpus` refuses a private key.
+- A test must compile the same source in each run. A source with a port, a process number, a time, a new key or a result of the C library is an error of the test. Give the value to the program as an argument or in its environment, or put it into a module that the test adds to `std`. `make port-corpus` refuses a private key.
 - A test for one system does not run on the others. Its entries stay as long as the function of the test is in its file. The same is true for tests that need `z3` or a debugger that is not there. To add such a test, run `make port-corpus TEST=<file>` on that system.
 
 ### What Is Not In It
