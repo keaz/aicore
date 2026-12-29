@@ -8,6 +8,7 @@ It is not a compiler for user programs. The Rust compiler in `src/` is the only 
 
 - [The Way To A Self-Hosted Compiler](port-decision.md): the decision, the milestones, and the rules for the frozen compiler (`docs/selfhost/port-decision.md`)
 - [The Plan Of The Port](port-plan.md): when each phase of the new compiler starts, its place `compiler/aicc/`, and the numbers of the gates (`docs/selfhost/port-plan.md`)
+- [The Result Of S1](s1-result.md): the speed and the memory of the lexer and the parser in AICore, and what the port found (`docs/selfhost/s1-result.md`)
 - [The Forms Of The Results Between Two Parts](port-interfaces.md): what the two compilers write for the comparison, with a version for each form (`docs/selfhost/port-interfaces.md`)
 - [Runbook](supported-operation-runbook.md) for the maintainers of the gates: `docs/selfhost/supported-operation-runbook.md`
 

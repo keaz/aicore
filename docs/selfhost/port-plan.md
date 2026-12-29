@@ -52,13 +52,13 @@ A ratio is the number of the candidate divided by the number of the reference, o
 
 | Gate | Time | Peak memory | What is measured | Command |
 |---|---|---|---|---|
-| S1 (`#671`) | 3.0 | 3.0 | `tokens` and `syntax` for the corpus | `make port-equal-all` |
+| S1 (`#671`) | 3.0 | 3.0 | `tokens` and `syntax` for the corpus | `make port-gate` |
 | S2 (`#680`) | 2.0 | 2.0 | `check` and `ir` for the corpus, `std` and the candidate | `make port-equal-all` |
 | S3 (`#685`) | 2.0 | 2.0 | `build` for the corpus | `make port-equal-all` |
 | S4 (`#691`) | 2.0 | 2.0 | the commands of S4 for the corpus | `make port-equal-all` |
 | S5 (`#694`) | 1.5 | 1.5 | `check`, debug builds and release builds of five programs, each also after a change of one file | `make port-speed` |
 
-[The comparison](#the-comparison) describes `make port-equal-all`. Its report has both ratios, and a limit for each is an option. `make port-speed` does not exist yet: `#694` adds it, and the gate of S5 cannot pass before.
+[The comparison](#the-comparison) describes `make port-equal-all` and `make port-gate`. Both print the two ratios, and a limit for each is an option. The record of S1 is [s1-result.md](s1-result.md). `make port-speed` does not exist yet: `#694` adds it, and the gate of S5 cannot pass before.
 
 The equal bytes of [port-decision.md](port-decision.md#milestones) are a condition of each gate too. A change of a number needs a decision of the owner and a line in this record.
 
@@ -166,6 +166,7 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 - `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. The list has `tokens` (`#668`) and `syntax` (`#670`) for all entries.
 - `make port-equal-all` checks all pairs of the corpus, and prints the share of equal pairs for each command.
+- `make port-gate` measures both compilers for the record of a gate. It refuses numbers of pairs that are not equal.
 
 | Variable | Meaning |
 |---|---|
@@ -177,15 +178,20 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 The whole corpus needs up to 1 GB of free disk space for each job, because `ast --json` writes 250 MB for each side of the largest program.
 
-A gate needs release builds:
+A gate needs release builds, and a computer that does nothing else:
 
 ```bash
-make port-equal-all REFERENCE=target/release/aic CANDIDATE=<file> OPTIONS="--time-limit 3 --memory-limit 3"
+cargo build --locked --release --bin aic
+make port-gate REFERENCE=target/release/aic OPTIONS="--time-limit 3 --memory-limit 3"
 ```
+
+`make port-gate` prints tables for the whole corpus in three rounds, for the five largest files of the corpus and of the repository, and for the shortest file, which shows the start of a compiler. The limits are for the corpus, and the middle round counts. `target/port-equal/gate.json` has all numbers. Its options are `--command`, `--jobs`, `--rounds`, `--runs` (of each single file), `--timeout` and the two limits.
+
+These are the options of `make port-equal-all`. The ones without another note are for `make port-equal` too:
 
 | Option | Meaning |
 |---|---|
-| `--time-limit <ratio>`, `--memory-limit <ratio>` | Fail when the ratio is above this number. |
+| `--time-limit <ratio>`, `--memory-limit <ratio>` | Fail when the ratio of all pairs or that of the large files is above this number. |
 | `--command "ast --json"` | Only this command. The option can be there more than once. Only for `make port-equal-all`. |
 | `--add` | Add the equal pairs to the ratchet list. Only for `make port-equal-all`. |
 | `--second-folder <checkout>` | Run the candidate in this other checkout of the same commit, and both compilers with `--relative-paths`. It shows that no output depends on the folder. Only for `make port-equal-all`. |
@@ -218,10 +224,30 @@ It prints the first ten pairs. `target/port-equal/report.json` has all of them.
 
 The report has the exit codes, the time and the peak memory of both compilers for each pair. For the whole run it has the two ratios:
 
-- Time: the sum of the times of the candidate, divided by the sum of the times of the reference. In one half of the pairs the candidate runs first, because the second run finds the files in the memory of the system. Both compilers start once before the measurement, because the first start of a new program is slow. With few small pairs this ratio says nothing: use a limit with the whole corpus.
+- Time: the sum of the times of the candidate, divided by the sum of the times of the reference. In one half of the pairs the candidate runs first, because the second run finds the files in the memory of the system. Both compilers start once before the measurement, because the first start of a new program is slow. With few small pairs this ratio says nothing: use a limit with the whole corpus. `make port-equal` has limits, see below.
 - Peak memory: the same with the sum of the peaks. The highest peak of each compiler is in the report too.
 
-On Linux, the system reports for a small program at least the memory of the process that started it. `least_peak` in the report is this number.
+On Linux, the system reports for a small program at least the memory of the process that started it, about 11 MB. `least_peak` in the report is this number. Most pairs of the corpus need less, so there the memory ratio of all pairs is near 1.00 and says nothing. The one of the large files is a little too near to 1.
+
+Most entries of the corpus are short, so the ratios of all pairs show mostly how fast a compiler starts. The report also has both ratios for the files with at least 100 KB (`large`). They show how fast it works.
+
+### The Limits Of `make port-equal`
+
+`make port-equal` fails when one of the four ratios is above 3: time and peak memory, for all pairs and for the large files. The numbers are in `PORT_LIMITS` in the `Makefile`.
+
+In `make port-equal` the reference is the `dev` build of `cargo`, and the candidate is a release build. So these ratios are not the ones of a gate, which has two release builds.
+
+| Run | Time, all | Memory, all | Time, large files | Memory, large files |
+|---|---:|---:|---:|---:|
+| macOS arm64, a quiet computer, three runs | 0.90 to 0.92 | 0.56 | 1.49 to 1.59 | 1.99 |
+| Linux arm64, three runs | 0.64 to 0.67 | 0.99 | 2.07 to 2.09 | 1.28 |
+| The candidate built without `--release`, macOS | 1.33 | 0.77 | 9.25 | 2.06 |
+
+- **Why the large files:** a candidate that works about six times slower has 1.33 for all pairs, and a limit for all pairs alone would accept it. For the large files it has 9.25 and fails.
+- **Why 3:** it is the number of the gate of S1. With the slower `dev` build as the reference, a ratio above 3 means that the gate would fail too. The highest ratio of a normal run is 2.09, so the noise of a busy computer has room up to 43 percent. On macOS, with another build beside it, the ratio went from 1.59 to 1.69. The memory is the same in each run, so its limit only leaves room for changes that are wanted.
+- **What it does not find:** a small step. A candidate that needs half as much time again still passes. `make port-gate` on a quiet computer shows that.
+
+A later gate has another number. Its issue changes the limits too.
 
 ### The Ratchet List
 

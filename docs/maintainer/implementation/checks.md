@@ -358,7 +358,8 @@ uses `if` and `exit 1`.
 
 - `scripts/port/equal.py` reads the lists, writes the entries as files, gives the pairs to the measuring processes and writes the report. `History` finds a pair that left the ratchet list. `inputs_of` says what a compiler gets for an entry.
 - `scripts/port/measure.py` runs both compilers and compares their files. It is a process of its own for each job, and imports little: on Linux the peak memory of a program is at least that of the process that started it.
-- `scripts/port/equal_tests.py` tests both with small test compilers in shell: one that is equal, and others with one planted difference. `make port-equal` runs it first.
+- `scripts/port/equal_tests.py` tests both with small test compilers in shell: one that is equal, and others with one planted difference. `make port-equal` runs it first. Two of its test compilers are slower or need more memory, and fail with the limits of the `Makefile`.
+- `scripts/port/gate.py` measures for the record of a gate (`make port-gate`, #671). It uses the same measuring processes, and one of them alone for a single file. `scripts/port/gate_tests.py` tests it.
 - The job `tests-linux-full` of CI and the first job of the release get all commits (`fetch-depth: 0`), because the tool reads the history of the list.
 
 ## The Forms Of The Results Between Two Parts (SELF-T4, #663)
