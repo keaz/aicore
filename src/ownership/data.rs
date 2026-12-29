@@ -3813,6 +3813,47 @@ fn main() -> Int { 0 }
     }
 
     #[test]
+    fn closures_that_change_maps_are_specific_to_the_reached_functions() {
+        let front = checked(
+            r#"
+import std.map;
+fn change(m: RefMut[Map[Int, String]]) -> Int {
+    let clear = || -> Int { let _ = map.clear(*m); 1 };
+    clear()
+}
+fn main() -> Int { 0 }
+"#,
+        );
+        let analysis = Analysis::new(&front.ir, &front.typecheck, "", None, None);
+        let change = analysis.function_named("change")[0];
+        let empty = BTreeSet::new();
+        let public = BTreeSet::from([change]);
+        for (exported, with_code) in [
+            (&empty, &empty),
+            (&public, &empty),
+            (&empty, &public),
+            (&empty, &empty),
+        ] {
+            let roots = calls::Roots {
+                exported,
+                with_code,
+            };
+            let data = DataAnalysis::new(&analysis, &front.ir, Some(roots));
+            let reaches_change = exported.contains(&change) || with_code.contains(&change);
+            assert_eq!(
+                data.reached.as_ref().unwrap().contains(&change),
+                reaches_change
+            );
+            assert_eq!(
+                data.in_closures.iter().any(|ty| short_name(ty) == "Map"),
+                reaches_change,
+                "{:?}",
+                data.in_closures
+            );
+        }
+    }
+
+    #[test]
     fn one_analysis_has_the_answers_of_two() {
         let mut front = checked(CIRCLES);
         let alone = front.parameter_modes().expect("a program without errors");
