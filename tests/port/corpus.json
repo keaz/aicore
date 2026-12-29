@@ -8376,6 +8376,7 @@
 "benchmarks/memory/speed/structs.aic": {"kind": "file"},
 "benchmarks/memory/streams/copy.aic": {"kind": "file", "used": {"tests/stream_copy_tests.rs": {"a_copy_respects_mocks_first_line_cancellation_and_write_errors": [{"run": ["build", "--release", "{file}", "-o", "{entry}/copy"]}], "short_lines_and_large_transfers_need_bounded_copy_storage": [{"run": ["build", "--release", "{file}", "-o", "{entry}/copy", "--count-memory"]}]}}},
 "benchmarks/memory/traits/receivers.aic": {"kind": "file"},
+"benchmarks/service_baseline/idle_streams.aic": {"kind": "file"},
 "benchmarks/speed/bodies.aic": {"kind": "file", "used": {"tests/proved_step_tests.rs": {"the_list_of_checks_says_the_same_as_the_code": [{"call": "driver::run_frontend_without_tests"}]}}},
 "benchmarks/speed/calc.aic": {"kind": "file", "used": {"tests/proved_step_tests.rs": {"the_list_of_checks_says_the_same_as_the_code": [{"call": "driver::run_frontend_without_tests"}]}}},
 "benchmarks/speed/closures.aic": {"kind": "file", "used": {"tests/proved_step_tests.rs": {"the_list_of_checks_says_the_same_as_the_code": [{"call": "driver::run_frontend_without_tests"}]}}},

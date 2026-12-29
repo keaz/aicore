@@ -1,0 +1,111 @@
+// One task per connection. The driver sends one byte at a time, waits for
+// its echo and ends each connection with a period.
+import std.bytes;
+import std.concurrent;
+import std.env;
+import std.fs;
+import std.io;
+import std.net;
+import std.string;
+import std.tls;
+import std.vec;
+
+fn echo_tcp(stream: TcpStream) -> Int effects { net } capabilities { net } {
+    loop {
+        let Ok(data) = tcp_recv(stream, 1, 120000) else {
+            return 11;
+        };
+        let Ok(n) = tcp_send(stream, data) else {
+            return 12;
+        };
+        if n != 1 {
+            return 13;
+        };
+        if bytes.to_string_lossy(data) == "." {
+            return 0;
+        };
+    }
+}
+
+fn echo_tls(stream: TlsStream) -> Int effects { net } capabilities { net } {
+    loop {
+        let Ok(data) = tls_recv(stream, 1, 120000) else {
+            return 21;
+        };
+        let Ok(n) = tls_send(stream, data) else {
+            return 22;
+        };
+        if n != 1 {
+            return 23;
+        };
+        if data == "." {
+            return 0;
+        };
+    }
+}
+
+fn main() -> Int
+    effects { concurrency, env, fs, io, net }
+    capabilities { concurrency, env, fs, io, net }
+{
+    let args = env.args();
+    let secure = args[1] == "tls";
+    let Ok(count) = string.parse_int(args[2]) else {
+        return 1;
+    };
+    let Ok(cert) = fs.read_text(args[3]) else {
+        return 2;
+    };
+    let Ok(key) = fs.read_text(args[4]) else {
+        return 3;
+    };
+    let config = TlsConfig {
+        verify_server: false,
+        ca_cert_pem: None,
+        server_name: None,
+        client_cert_pem: Some(cert),
+        client_key_pem: Some(key),
+    };
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else {
+        return 4;
+    };
+    let Ok(address) = tcp_local_addr(listener) else {
+        return 5;
+    };
+    println_str(address);
+    let _flushed = flush_stdout_stream();
+    let mut tasks: Vec[Task[Int]] = [];
+    for _ in 0..count {
+        let Ok(stream) = tcp_accept(listener, 30000) else {
+            return 6;
+        };
+        let Ok(_) = tcp_set_nodelay(stream, true) else {
+            return 7;
+        };
+        let started = if secure {
+            let Ok(s) = tls_accept_stream(stream, config, 10000) else {
+                return 8;
+            };
+            try_spawn_with_stack(524288, || -> Int {
+                echo_tls(s)
+            })
+        } else {
+            try_spawn_with_stack(524288, || -> Int {
+                echo_tcp(stream)
+            })
+        };
+        let Ok(task) = started else {
+            return 9;
+        };
+        tasks = vec.push(tasks, task);
+    };
+    for task in tasks {
+        let Ok(result) = join_value(task) else {
+            return 10;
+        };
+        if result != 0 {
+            return result;
+        };
+    };
+    0
+}

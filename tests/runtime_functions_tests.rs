@@ -184,6 +184,24 @@ fn async_network_readiness_stays_with_its_socket() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn one_thread_waits_for_twenty_thousand_connections() {
+    assert_tls_prints("async_many", &[], "one thread for 20000 connections\n");
+}
+
+/// A handoff and a returned TLS byte both happen without incoming packets (#748).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_handoff_and_a_returned_byte_wake_blocking_readers() {
+    let message = "readers woke without another byte\n";
+    assert_tls_prints("tls_waits", &["-fsanitize=thread"], message);
+    assert_tls_prints(
+        "tls_waits",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        message,
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn assert_tls_prints(program: &str, extra: &[&str], message: &str) {
     let flags = |kind| {
         let openssl = Command::new("pkg-config").args([kind, "openssl"]).output();
         let openssl = openssl.expect("run pkg-config");
@@ -193,11 +211,12 @@ fn one_thread_waits_for_twenty_thousand_connections() {
     let (headers, libraries) = (flags("--cflags"), flags("--libs"));
     let mut options = vec!["-DAIC_RT_TLS_OPENSSL=1"];
     options.extend(headers.split_whitespace());
+    options.extend_from_slice(extra);
     assert_prints_with(
-        "async_many",
+        program,
         &options,
         &libraries.split_whitespace().collect::<Vec<_>>(),
-        &[(&[], "one thread for 20000 connections\n")],
+        &[(&[], message)],
     );
 }
 
