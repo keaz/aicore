@@ -1,0 +1,22 @@
+import std.io;
+
+struct Queue {
+    pending: Int,
+    capacity: Int,
+} invariant pending >= 0 && pending <= capacity
+
+impl Queue {
+    fn take(&mut self, count: Int) -> ()
+        requires count >= 0 && count <= self.pending
+        ensures self.pending == old(self.pending) - count
+    {
+        self.pending -= count;
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut q = Queue { pending: 40, capacity: 64 };
+    q.take(16);
+    print_int(q.pending);
+    0
+}

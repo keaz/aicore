@@ -34,6 +34,8 @@ examples/core/associated_types_invalid.aic formatted
 examples/core/async_ping.aic prints 42
 examples/core/async_trait_methods.aic prints 42
 examples/core/await_in_expressions.aic prints 42
+examples/core/batch_size.aic prints 0
+examples/core/batch_size_progress.aic prints 3
 examples/core/block_expressions.aic fmt
 examples/core/block_expressions.aic prints 42
 examples/core/borrow_call_move_reinit.aic prints 42
@@ -225,6 +227,7 @@ examples/core/private_items/src/account.aic fmt
 examples/core/private_items/src/main.aic fmt
 examples/core/pub_crate_boundary/app prints 42
 examples/core/pub_crate_boundary/app_invalid fails
+examples/core/queue.aic prints 24
 examples/core/ranges_and_patterns.aic fmt
 examples/core/ranges_and_patterns.aic prints 42
 examples/core/references.aic fmt

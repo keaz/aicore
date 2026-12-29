@@ -1,0 +1,26 @@
+import std.io;
+
+enum Mode { Interactive, Background, Maintenance }
+
+#[no_alloc]
+fn batch_size(mode: Mode, available: Int) -> Int
+    requires available >= 0
+    ensures result >= 0 && result <= available
+    ensures available == 0 || result > 0
+{
+    let limit = match mode {
+        Interactive => 16,
+        Background => 128,
+        Maintenance => 8,
+    };
+    if available < limit { available } else { limit }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(batch_size(mode: Interactive, available: 40));
+    print_int(batch_size(mode: Background, available: 40));
+    print_int(batch_size(mode: Background, available: 0));
+    print_int(batch_size(mode: Maintenance, available: 40));
+    print_int(batch_size(mode: Maintenance, available: 3));
+    0
+}
