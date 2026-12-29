@@ -31,7 +31,7 @@ The first nine are part of `make ci`.
 | Gate | Linux, each push (`ci.yml`, `memory-linux`) | Linux, each night (`nightly-fuzz.yml`) | macOS |
 |---|---|---|---|
 | the three example gates | yes | yes | `make ci` on a developer machine, and each night |
-| `make memory-fuzz` | 300 programs | 50,000 programs, two parts | 300 in `make ci`, 50,000 each night |
+| `make memory-fuzz` | 300 programs | 50,000 programs in five parts | 300 in `make ci`, 50,000 in four parts each night |
 | `make test-tsan` | no | yes | each night |
 | soak test | 100,000 requests | 1,000,000 requests | 100,000 in `make ci`, 1,000,000 each night |
 | `make memory-speed` | instructions; fails without a result | instructions; fails without a result | instructions and cycles, on a processor with a baseline. The machines of GitHub do not count, so the result there is "unmeasured" |
@@ -55,7 +55,7 @@ The production gate (3.17 in the [ownership implementation plan](../prod-readine
 - `make memory-speed` does not fail; on Linux on x86-64 it must measure and pass. "Skipped" and "unmeasured" are no evidence there
 - the parser fuzz (only on Linux)
 
-On GitHub this is one run of `nightly-fuzz.yml` in which all seven jobs are green. On local machines it is one `GREEN` of `nightly-local.sh` on each system for the same commit.
+On GitHub this is one run of `nightly-fuzz.yml` in which all 12 jobs are green: nine with random programs, two with the other gates, and the parser fuzz. On local machines it is one `GREEN` of `nightly-local.sh` on each system for the same commit.
 
 [The speed of whole programs](program-speed.md) is not on this list. It has a workflow of its own (`nightly-speed.yml`), because a slower program is no error of the memory. So a loss there does not start the row again, and a green run there adds nothing to it. When you compare the two, use the results of one commit: each report has its commit under `revision`, and the two workflows often start from different ones.
 
@@ -99,7 +99,7 @@ scripts/ci/nightly-local.sh main 900100000 50000
 
 - **It does not replace GitHub.** On a Mac with an Apple processor the machine is Linux on ARM (`aarch64`), and the runners of GitHub are `x86_64`.
 - The script needs the OpenSSL that `pkg-config openssl` reports. Without it, programs with TLS do not build, and the TLS tests are left out.
-- A half needs about five hours of processor time (60,000 programs, 0.28 s each), so more than an hour on four free processors. With `AIC_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
+- A half needs about 30 hours of processor time (60,000 programs, 1.8 s each), so about four hours on eight processors. With `AIC_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
@@ -119,7 +119,7 @@ Values that hold a channel or a lock are the exception. The last copy closes the
 
 `scripts/ci/memory_programs.py` writes the programs, and `scripts/ci/memory-fuzz.py` runs them. One case depends only on its seed. It has one or two helper functions and a main function with strings, vectors, structs, enums, `Option`, tuples, closures, `dyn` values, types with a `drop` method and maps. It moves, shares, borrows, changes and captures them in branches, loops, `match` with guards, `?` and early exits. One more function (`Lender`) has reference parameters, lends variables and their parts with `&` and `&mut`, and changes them behind the references. It lends elements of vectors too, and calls methods that change them in their place. In every second case it does so with values in boxes that share their content (`Boxer`). A change of an element that reaches another owner of the vector can be the same in all builds, so the programs compare the other owner before and after the change, and stop when it differs. It has random numbers of its own, so the other functions of a seed do not depend on it. So has the function of `Writer`: it changes elements of local lists in loops, and between the writes it makes new owners in each way that a program has, also with `break`, `continue`, `?`, closures and lists in lists. The function of `Looker` reads values of a map, and changes the map while a name, an operand, a guard or a closure still needs them. Most cases have more than one way to the map and change it through each of them: a second name of an element, a name on one path only, an `Arc` or a `ThreadLocal`. The function of `Nester` has a map whose values are maps, and changes both levels. The generator follows what each map has in it, so the program compares each number with the right one: a map that ended too early has no entries. It also changes vectors of maps while a call or a second name of the vector still has them, and compares each map with what it was before. Many cases go into one program, because the compile time of one program is mostly that of `std` and the runtime.
 
-A failure prints the seed, the command that repeats it, and a reduced program:
+A failure prints its seeds and the command that repeats the program at once, and with `--output` it saves the whole program. So they are there too when a job reaches its time limit. After the last program, the gate looks for the case that fails, and prints a reduced program:
 
 ```text
 memory-fuzz: FAILED output: --check-leaks prints '<null>' instead of 'c0/1/lit5'
@@ -137,6 +137,8 @@ reduced program (output):
 **Programs that panic.** With `--panics calls`, a helper function that most expressions use panics for one of 13 texts. With `--panics drops`, a `drop` method panics once in each case. Each case runs in a task, where the panic ends. The case then has to release everything exactly once, in the same order in all builds. A mistake here is often in the lines that say what a function owns, see "Panics and Unwinding" in [AI agent implementation](../maintainer/ai-agent-implementation.md).
 
 Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
+
+**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `AIC_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `aic` and `clang`; the programs themselves need less than a tenth of a second.
 
 Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `AIC_STD_ROOT` set to its `std`).
 

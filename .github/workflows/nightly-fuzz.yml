@@ -36,7 +36,11 @@ jobs:
             target/e8/fuzz-crashers
           if-no-files-found: ignore
 
-  # Together the four jobs run 100,000 programs, and new ones each night.
+  # Together the nine jobs run 100,000 programs, 50,000 on each system, and new ones each
+  # night. A part needs between two and three hours. The limit is twice that, because the
+  # machines of GitHub are not equally fast, and a part that reaches it is a failure.
+  # GitHub runs about five macOS jobs at the same time, and `sanitizers` has one of them.
+  # So macOS has only four parts.
   memory-fuzz:
     name: Memory Fuzz (${{ matrix.os }}, part ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
@@ -45,14 +49,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            part: 0
-          - os: ubuntu-latest
-            part: 1
-          - os: macos-latest
-            part: 2
-          - os: macos-latest
-            part: 3
+          - { os: ubuntu-latest, part: 0, first: 0, count: 10000 }
+          - { os: ubuntu-latest, part: 1, first: 10000, count: 10000 }
+          - { os: ubuntu-latest, part: 2, first: 20000, count: 10000 }
+          - { os: ubuntu-latest, part: 3, first: 30000, count: 10000 }
+          - { os: ubuntu-latest, part: 4, first: 40000, count: 10000 }
+          - { os: macos-latest, part: 5, first: 50000, count: 12500 }
+          - { os: macos-latest, part: 6, first: 62500, count: 12500 }
+          - { os: macos-latest, part: 7, first: 75000, count: 12500 }
+          - { os: macos-latest, part: 8, first: 87500, count: 12500 }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -73,11 +78,12 @@ jobs:
       - name: Run random memory programs
         env:
           RUN: ${{ github.run_number }}
-          PART: ${{ matrix.part }}
+          FIRST: ${{ matrix.first }}
+          COUNT: ${{ matrix.count }}
         run: |
           make memory-fuzz-nightly \
-            MEMORY_FUZZ_FIRST_SEED="$((RUN * 100000 + PART * 25000))" \
-            MEMORY_FUZZ_COUNT=25000
+            MEMORY_FUZZ_FIRST_SEED="$((RUN * 100000 + FIRST))" \
+            MEMORY_FUZZ_COUNT="$COUNT"
 
       - name: Upload failing programs
         if: always()

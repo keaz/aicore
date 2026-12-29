@@ -6,7 +6,7 @@
 
 #![cfg(unix)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -340,6 +340,76 @@ fn a_release_needs_each_of_its_jobs() {
         }
     }
     assert!(!release.contains("continue-on-error"));
+}
+
+/// A run of the nightly tests is a full run only with 50,000 programs on each system, and only
+/// when no program is one that another part or another run has.
+#[test]
+fn the_parts_of_the_memory_fuzz_are_a_full_run_without_a_seed_twice() {
+    const OF_A_RUN: u64 = 100_000;
+    const OF_A_SYSTEM: u64 = 50_000;
+    let nightly = workflow("nightly-fuzz.yml");
+    let job = nightly
+        .split_once("  memory-fuzz:\n")
+        .and_then(|(_, rest)| rest.split_once("  sanitizers:\n"))
+        .expect("the job")
+        .0;
+    for line in [
+        "RUN: ${{ github.run_number }}",
+        "FIRST: ${{ matrix.first }}",
+        "COUNT: ${{ matrix.count }}",
+        "MEMORY_FUZZ_COUNT=\"$COUNT\"",
+        &format!("MEMORY_FUZZ_FIRST_SEED=\"$((RUN * {OF_A_RUN} + FIRST))\""),
+    ] {
+        assert!(job.contains(line), "{line}");
+    }
+
+    // Each part starts where the one before it ends, and the last one ends before the seeds
+    // of the next run.
+    let rows = job.lines().filter_map(|line| {
+        let row = line.trim().strip_prefix("- { os: ")?.strip_suffix(" }")?;
+        let (system, row) = row.split_once(", part: ")?;
+        let (part, row) = row.split_once(", first: ")?;
+        let (first, count) = row.split_once(", count: ")?;
+        let number = |text: &str| text.parse::<u64>().expect("a number");
+        Some((system, number(part), number(first), number(count)))
+    });
+    let rows = rows.collect::<Vec<_>>();
+    assert_eq!(
+        rows.len(),
+        job.matches("os: ").count(),
+        "each part has a row"
+    );
+    let mut next = 0;
+    let mut programs = BTreeMap::new();
+    for (index, (system, part, first, count)) in rows.iter().enumerate() {
+        assert_eq!((*part, *first), (index as u64, next));
+        next += count;
+        *programs.entry(*system).or_insert(0) += count;
+    }
+    assert_eq!(next, OF_A_RUN);
+    let full = BTreeMap::from([
+        ("macos-latest", OF_A_SYSTEM),
+        ("ubuntu-latest", OF_A_SYSTEM),
+    ]);
+    assert_eq!(programs, full);
+
+    // A part that fails or reaches its time limit still uploads its programs.
+    let upload = job.split_once("Upload failing programs").expect("a step").1;
+    for line in [
+        "if: always()",
+        "name: memory-fuzz-${{ matrix.os }}-${{ matrix.part }}",
+        "path: target/e8/memory-fuzz",
+    ] {
+        assert!(upload.contains(line), "{line}");
+    }
+
+    // The document counts the jobs of the workflow: the parts, two with the other memory
+    // gates, and the parser fuzz.
+    let gates = fs::read_to_string(root().join("docs/verification-quality/memory-gates.md"))
+        .expect("read the document");
+    let jobs = format!("all {} jobs are green", rows.len() + 3);
+    assert!(gates.contains(&jobs), "{jobs}");
 }
 
 #[test]

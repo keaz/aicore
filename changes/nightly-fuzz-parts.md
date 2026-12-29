@@ -1,0 +1,1 @@
+- The nightly run of the random memory programs has five parts on Linux and four on macOS in place of two, and builds four of five programs without dividing them, which needs about a quarter less processor time. A failing program is printed and saved at once, so a job that reaches its time limit keeps its seeds.

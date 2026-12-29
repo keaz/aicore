@@ -483,13 +483,13 @@ memory-fuzz:
 # The front end takes most of the time, so this uses a release build.
 memory-fuzz-nightly:
 	$(CARGO) build --locked --release --bin aic
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 \
+	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$(MEMORY_FUZZ_COUNT)" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --panics calls \
+	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 --panics calls \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --panics drops \
+	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 --panics drops \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
 

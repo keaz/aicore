@@ -8,7 +8,9 @@ The compiler is a small shell script here, so the tests need only a few seconds.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import sys
 import tempfile
 import unittest
@@ -76,6 +78,63 @@ class NoResult(unittest.TestCase):
         report = memory_fuzz.explain(self.runner, cases, problem, options, memory_fuzz.MOST_SEARCHES)
         self.assertIn("FAILED reference: no result after 1 s", report)
         self.assertIn("memory-fuzz.py --first-seed 14025000 --count 1", report)
+
+
+class Parts(unittest.TestCase):
+    """The nightly run, with a function in place of the compiler."""
+
+    def run_main(self, *arguments: str, fails=lambda cases: False) -> tuple[int, str, str]:
+        self.calls: list[tuple[int, dict[str, str]]] = []
+
+        def judge(runner, cases, runs):
+            if runs != memory_fuzz.NORMAL:
+                self.calls.append((cases[0].seed, runner.env))
+            return memory_fuzz.Problem("--asan", "no result") if fails(cases) else None
+
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.object(memory_fuzz.Runner, "judge", judge), mock.patch.object(
+            sys, "argv", ["memory-fuzz.py", "--aic", sys.executable, "--batch", "2", *arguments]
+        ), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = memory_fuzz.main()
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_one_of_five_programs_can_have_parts(self) -> None:
+        code, output, _ = self.run_main("--first-seed", "7", "--count", "12", "--parts-every", "5")
+        self.assertEqual(code, 0, output)
+        one = memory_fuzz.ONE_PART
+        expected = [(7, {}), (9, one), (11, one), (13, one), (15, one), (17, {})]
+        self.assertEqual(sorted(self.calls, key=lambda call: call[0]), expected)
+
+    def test_without_the_option_the_compiler_decides(self) -> None:
+        self.run_main("--count", "6")
+        self.assertEqual([env for _, env in self.calls], [{}, {}, {}])
+
+    def test_a_failure_is_printed_and_saved_before_the_search(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz-tests.") as folder:
+            # As when the job reaches its time limit in the search.
+            stop = mock.patch.object(memory_fuzz, "explain", side_effect=KeyboardInterrupt)
+            errors = io.StringIO()
+            with stop, self.assertRaises(KeyboardInterrupt), mock.patch.object(
+                memory_fuzz, "print", lambda *text, **_: errors.write(text[0]), create=True
+            ):
+                self.run_main(
+                    "--first-seed", "20", "--count", "6", "--parts-every", "5", "--panics", "calls",
+                    "--output", folder, fails=lambda cases: cases[0].seed == 22,
+                )
+            source = Path(folder, "program-22-calls.aic").read_text(encoding="utf-8")
+        self.assertIn("seeds 22 to 23", errors.getvalue())
+        command = "--first-seed 22 --count 2 --batch 2 --panics calls"
+        self.assertIn(f"AIC_BUILD_PARTS=1 python3 scripts/ci/memory-fuzz.py {command}", errors.getvalue())
+        self.assertIn("22", source)
+
+    def test_the_compiler_gets_the_number_of_parts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz-tests.") as folder:
+            compiler = Path(folder, "aic")
+            compiler.write_text('#!/bin/sh\necho "error: parts=$AIC_BUILD_PARTS"\nexit 1\n', encoding="utf-8")
+            compiler.chmod(0o755)
+            runner = memory_fuzz.Runner(str(compiler), [], None, memory_fuzz.ONE_PART)
+            run = runner.run("fn main() -> Int { 0 }", memory_fuzz.CHECKED)
+        self.assertEqual(run.error, "error: parts=1 (exit code 1)")
 
 
 class ScratchFolder(unittest.TestCase):

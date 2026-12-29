@@ -18,6 +18,14 @@ the first cases of some programs also run in normal builds, with `--release` and
 overwrites released memory, so a late read changes the output. These are few cases,
 because clang needs about a second for each of them with `--release`.
 
+The compiler builds a program of 100 cases in many parts, so that a later build after a
+small change is fast. Here nothing is built again, and the parts need about 40% more
+processor time. So the nightly run has parts in one of five programs, and builds the
+others as one (`--parts-every 5`).
+
+A failing program is printed and saved at once, so its seeds stay when the job reaches
+its time limit. The search for the one case that fails comes after the last program.
+
 `memory_programs.py` makes the programs. Every case in them depends only on its
 seed. For a failure the gate prints the seed, the command that repeats it, and
 a reduced program that still fails.
@@ -25,7 +33,8 @@ a reduced program that still fails.
     memory-fuzz.py                               the cases of `make ci`
     memory-fuzz.py --panics calls                the same cases, which can panic
     memory-fuzz.py --first-seed 7 --count 1      one case
-    memory-fuzz.py --count 100000 --batch 100 --normal-every 5    the nightly run
+    memory-fuzz.py --count 10000 --batch 100 --normal-every 5 --parts-every 5
+                                                 a part of the nightly run
 """
 
 from __future__ import annotations
@@ -72,6 +81,9 @@ NORMAL_CASES = 10
 # Released memory gets a pattern, on macOS and with the C library of GNU.
 OVERWRITE_RELEASED = {"MallocScribble": "1", "MALLOC_PERTURB_": "165"}
 
+# The compiler then does not divide a large program.
+ONE_PART = {"AIC_BUILD_PARTS": "1"}
+
 # Clang itself stops at some large functions with AddressSanitizer and without
 # optimization ("Incomplete scavenging after 2nd pass"). Such a program is built
 # again with this flag. In a build without the sanitizer, this is a failure.
@@ -117,10 +129,17 @@ class Run:
 class Runner:
     """Runs programs with one compiler."""
 
-    def __init__(self, aic: str, runs: list[tuple[str, ...]], panics: str | None):
+    def __init__(
+        self,
+        aic: str,
+        runs: list[tuple[str, ...]],
+        panics: str | None,
+        env: dict[str, str] | None = None,
+    ):
         self.aic = aic
         self.runs = runs
         self.panics = panics
+        self.env = env or {}
         self.retried: set[str] = set()
 
     def source(self, cases: list[Case], prelude: str = PRELUDE) -> str:
@@ -131,7 +150,7 @@ class Runner:
         with examples.scratch_folder("aic-memory-fuzz.") as scratch:
             file = scratch / "case.aic"
             file.write_text(source, encoding="utf-8")
-            env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"}
+            env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"} | self.env
             if flags in NORMAL:
                 env |= OVERWRITE_RELEASED
             timeout = TIMEOUT_SECONDS
@@ -164,6 +183,16 @@ class Runner:
             self.aic, "run", str(file), *flags,
             scratch=file.parent, timeout=timeout, env=env,
         )
+
+    def command(self, first_seed: int, count: int) -> str:
+        """Runs these cases again, in one program."""
+        words = [f"{name}={value}" for name, value in self.env.items()]
+        words += [f"python3 scripts/ci/memory-fuzz.py --first-seed {first_seed} --count {count}"]
+        if count > 1:
+            words.append(f"--batch {count}")
+        if self.panics:
+            words.append(f"--panics {self.panics}")
+        return " ".join(words)
 
     def judge(self, cases: list[Case], runs: list[tuple[str, ...]]) -> Problem | None:
         """The first problem with a program of these cases."""
@@ -292,6 +321,26 @@ def reduce(
     return search(search((case, PRELUDE), smaller_case), smaller_prelude)
 
 
+def save(runner: Runner, name: str, cases: list[Case], prelude: str, output: Path) -> Path:
+    output.mkdir(parents=True, exist_ok=True)
+    file = output / f"{name}-{runner.panics}.aic" if runner.panics else output / f"{name}.aic"
+    file.write_text(indented(runner.source(cases, prelude)), encoding="utf-8")
+    return file
+
+
+def announce(runner: Runner, cases: list[Case], problem: Problem, output: Path | None) -> str:
+    """What must stay when the job ends early: the seeds, the command and the whole program."""
+    lines = [
+        f"FAILED {problem.kind}: {problem.detail}",
+        f"seeds {cases[0].seed} to {cases[-1].seed}; repeat them with:",
+        f"    {runner.command(cases[0].seed, len(cases))}",
+    ]
+    if output:
+        file = save(runner, f"program-{cases[0].seed}", cases, PRELUDE, output)
+        lines.append(f"saved as {file}")
+    return "\n".join(lines)
+
+
 def explain(runner: Runner, cases: list[Case], problem: Problem, options, number: int) -> str:
     """The report of a failure: seed, command, and the reduced program."""
     # With many failures, look only into the first ones.
@@ -301,9 +350,7 @@ def explain(runner: Runner, cases: list[Case], problem: Problem, options, number
     lines = [
         f"FAILED {problem.kind}: {problem.detail}",
         f"seed {seeds[0]}; repeat it with:",
-        f"    python3 scripts/ci/memory-fuzz.py --first-seed {seeds[0]} --count {count}"
-        + (f" --batch {count}" if count > 1 else "")
-        + (f" --panics {runner.panics}" if runner.panics else ""),
+        f"    {runner.command(seeds[0], count)}",
     ]
     prelude = PRELUDE
     if case and number < options.reduce:
@@ -311,10 +358,8 @@ def explain(runner: Runner, cases: list[Case], problem: Problem, options, number
         lines.append(f"reduced program ({problem.kind}):")
         lines.append(indented(runner.source([case], prelude)))
     if options.output:
-        options.output.mkdir(parents=True, exist_ok=True)
-        name = f"seed-{seeds[0]}-{runner.panics}" if runner.panics else f"seed-{seeds[0]}"
-        file = options.output / f"{name}.aic"
-        file.write_text(indented(runner.source([case] if case else cases, prelude)), encoding="utf-8")
+        name = f"seed-{seeds[0]}"
+        file = save(runner, name, [case] if case else cases, prelude, options.output)
         lines.append(f"saved as {file}")
     return "\n".join(lines)
 
@@ -330,6 +375,12 @@ def main() -> int:
     parser.add_argument(
         "--normal-every", type=int, default=2, help="one of so many programs has normal builds"
     )
+    parser.add_argument(
+        "--parts-every",
+        type=int,
+        default=1,
+        help="the compiler may divide one of so many programs into parts",
+    )
     parser.add_argument("--reduce", type=int, default=2, help="number of failures to reduce")
     parser.add_argument("--reduce-seconds", type=float, default=180)
     parser.add_argument("--output", type=Path, help="save the failing programs here")
@@ -337,38 +388,44 @@ def main() -> int:
     options = parser.parse_args()
 
     runs = [CHECKED] if options.no_asan else [CHECKED, ADDRESS]
-    runner = Runner(examples.compiler(options), runs, options.panics)
+    aic = examples.compiler(options)
+    divides = Runner(aic, runs, options.panics)
+    builds_as_one = Runner(aic, runs, options.panics, ONE_PART)
     started = time.monotonic()
     end = started + options.minutes * 60 if options.minutes else float("inf")
     last = options.first_seed + options.count
-    failures: list[tuple[list[Case], Problem]] = []
+    failures: list[tuple[Runner, list[Case], Problem]] = []
     done = 0
 
-    def run_batch(first: int) -> tuple[int, list[Case], Problem | None]:
+    def run_batch(first: int) -> tuple[int, Runner, list[Case], Problem | None]:
+        number = (first - options.first_seed) // options.batch
+        runner = divides if number % options.parts_every == 0 else builds_as_one
         if time.monotonic() > end:
-            return 0, [], None
+            return 0, runner, [], None
         cases = [make_case(seed) for seed in range(first, min(first + options.batch, last))]
         count = len(cases)
         problem = runner.judge(cases, runner.runs)
-        if not problem and (first - options.first_seed) // options.batch % options.normal_every == 0:
+        if not problem and number % options.normal_every == 0:
             cases = cases[:NORMAL_CASES]
             problem = runner.judge(cases, NORMAL)
-        return count, cases, problem
+        return count, runner, cases, problem
 
     firsts = range(options.first_seed, last, options.batch)
-    for count, cases, problem in examples.map_parallel(run_batch, firsts, options.jobs):
+    for count, runner, cases, problem in examples.map_parallel(run_batch, firsts, options.jobs):
         done += count
         if problem:
-            failures.append((cases, problem))
+            failures.append((runner, cases, problem))
+            text = announce(runner, cases, problem, options.output)
+            print(f"memory-fuzz: {text}", file=sys.stderr, flush=True)
     seconds = time.monotonic() - started
     panics = f" with panics in {options.panics}" if options.panics else ""
     print(
         f"memory-fuzz: {done} cases{panics} from seed {options.first_seed} in {seconds:.0f} s: "
         f"{len(failures)} of {-(-done // options.batch)} programs failed"
     )
-    if runner.retried:
-        print(f"memory-fuzz: clang stopped at {len(runner.retried)} programs, built with {CLANG_RETRY_FLAG}")
-    for number, (cases, problem) in enumerate(failures):
+    if retried := len(divides.retried | builds_as_one.retried):
+        print(f"memory-fuzz: clang stopped at {retried} programs, built with {CLANG_RETRY_FLAG}")
+    for number, (runner, cases, problem) in enumerate(failures):
         print(f"memory-fuzz: {explain(runner, cases, problem, options, number)}", file=sys.stderr)
     return 1 if failures else 0
 
