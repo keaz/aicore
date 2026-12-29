@@ -669,6 +669,41 @@ fn only_a_local_trait_receiver_used_once_can_borrow_its_box() {
 }
 
 #[test]
+fn a_closure_transfer_tests_every_environment_in_the_value_it_takes() {
+    for width in [1, 4, 5] {
+        let fields = (0..width)
+            .map(|i| format!("f{i}: Fn(Int) -> Int"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let values = (0..width)
+            .map(|i| format!("f{i}: |x: Int| -> Int {{ x + n }}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let llvm = emit_checked(&format!(
+            r#"
+struct Plan {{ {fields} }}
+fn pass[T](x: T) -> T {{ x }}
+fn make(n: Int) -> Plan {{ Plan {{ {values} }} }}
+fn main() -> Int {{
+    let p = make(3);
+    let q = pass(p);
+    q.f0(4) - 7
+}}
+"#
+        ));
+        let body = find_define_block(&llvm, "@aic_mem_closure_take_");
+        assert_eq!(body.matches(" = load ").count(), 1, "{body}");
+        assert_eq!(
+            body.matches("@aic_mem_closure_can_end(").count(),
+            width,
+            "{body}"
+        );
+        assert_eq!(body.matches(" = and i1 ").count(), width - 1, "{body}");
+        assert_eq!(body.contains(" alwaysinline "), width <= 4, "{body}");
+    }
+}
+
+#[test]
 fn a_for_loop_that_only_leaves_with_an_item_moves_no_other_item() {
     let src = r#"
 import std.vec;

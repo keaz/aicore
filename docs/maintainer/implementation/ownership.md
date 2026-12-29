@@ -164,10 +164,49 @@ A `let`, a name in a pattern, the item of a `for` loop, a branch value and a clo
 - **Loops over text (#704, #729).** `Lowering::text_operands` in `src/ownership/data.rs` recognizes a direct call of `string.split` or `char.chars`. `DataAnalysis::is_text_source` also accepts a wrapper that simply forwards all its parameters in order. Only the loop sees the result. `LoopMode::Parts` keeps the input text and any delimiter for the loop (`Keeper::ForLoop`), and each turn owns its item as in `HandOver`. `src/codegen/generator_text_loop.rs` stores those inputs and a byte index in the hidden iterator. `aic_rt_string_next_part` makes one string. `aic_rt_char_next` reads a scalar with `aic_rt_char_decode_utf8` and returns −1 at the end, so NUL remains a character. Other passes see the ordinary vector type. Named vectors, iterator pipelines and builds without the ownership facts keep the materialized result. `tests/runtime/old_texts.c` compares both operations with the original indexing and splitting rules.
 - **Closures.** The environment of a borrowing closure is a block in the frame with the count -1 (`emit_borrowed_box`), which the runtime ignores. The body of every closure borrows its data captures from the environment, because a capture cannot be assigned. In an `async fn` the block is in the frame of the future.
 - **Branches.** `BranchValue` joins the values of `if` and `match`. It stays borrowed when each path gives a borrowed value; otherwise each path owns its value.
-- **The report shows these shares.** `scope_end` marks a value that the generator never hands over because it can hold a `drop` method (`type_is_transferable`). Element copies of `vec.get` and similar intrinsics are made in the body of the `std` function and are not in the report of the caller unless the caller keeps the element. A generic function is reported once, for a type parameter that is data.
+- **The report shows these shares.** `scope_end` marks a value whose type alone cannot justify an earlier release (`type_is_transferable`). A particular closure can still pass the environment check below. Element copies of `vec.get` and similar intrinsics are made in the body of the `std` function and are not in the report of the caller unless the caller keeps the element. A generic function is reported once, for a type parameter that is data.
 - `for` loops are lowered to `if true { ... } else { () }`. `last_use` walks the dead branch without counting its reads (`Step::Unreached`); otherwise the hidden iterator would never have a last use.
 
 Verification: `a_for_loop_that_only_reads_does_not_count` in `src/codegen/tests.rs`; the tests from `a_name_keeps_its_value_when_the_source_changes` on in `tests/memory_management_tests.rs`; the marks in `src/last_use.rs`; `a_loop_over_the_parts_of_a_text_makes_no_list` in `src/codegen/tests.rs` and `tests/text_loop_tests.rs`. Examples: `examples/core/borrowing_loops.aic`, `examples/core/loop_over_parts.aic`.
+
+### Last use of a closure environment (MEM-T26)
+
+A final release that the program can observe still happens at the end of the
+owner's scope. A function signature alone gives no information about its
+captures. The last-use pass must first establish that a direct slot is owned,
+that all earlier reads and competing operands are finished, and that no
+enclosing destructor can inspect what remains.
+
+The generator checks the actual environment before clearing that slot.
+A function with a null environment captures nothing. For a non-null environment
+the compiler already records the release order of its concrete capture layout
+in the immutable operations table of the counted block. Only a present table
+with `ordered == 0` proves an unobservable release. The compiler examines
+record fields, enum payloads, and elements behind vectors and boxes when it
+builds the table. A nested function value or trait object can hide a resource,
+so either makes the outer environment ineligible. A handle, future, channel,
+lock, or value with a drop flag also fails this check. A borrowed block has
+no operations table. Missing evidence, including an unknown function argument,
+keeps the original owner.
+
+For a record, all of its directly stored closure fields must pass, including
+those inside other records. An opaque field, an indirect closure inside a
+collection or variant, a borrowed place or a path through a box stays on the
+copy path. The reference build that counts every copy must still take that
+path. The report's `scope_end` is the conservative answer without a particular
+environment. The check can remove a retain at run time. It never changes which
+parameters a callback borrows or how exceptions clean up a live slot.
+
+Each generated transfer helper loads the slot once. It tests the environments
+in that value and either empties the slot or retains the original value. Up to
+four checks are inlined at the use site so the optimizer can eliminate repeated
+loads. For wider records the optimizer chooses whether to inline. Both forms
+apply the same test to every closure.
+
+An argument borrowed from a stable slot needs no new reference. It skips the
+conditional transfer because the fallback would retain the value. When another
+argument can take the same slot, the borrow must survive both outcomes of that
+transfer. The caller then keeps a separate reference until the call returns.
 
 ## `Box` and Recursive Types (MEM-T5)
 
