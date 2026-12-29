@@ -212,6 +212,12 @@ class Comparison(Case):
             sides = report["sides"]
             self.assertEqual(report[name], sides["candidate"][key] / sides["reference"][key])
 
+    def test_no_peak_is_lower_than_the_one_that_the_report_names(self) -> None:
+        self.assertEqual(self.run_tool("all", None, "--command", CHECK)[0], 0)
+        report = self.report()
+        peaks = [it[side]["peak"] for it in report["pairs"] for side in ("reference", "candidate")]
+        self.assertLessEqual(report["least_peak"], min(peaks))
+
     def test_a_ratio_above_its_limit_fails(self) -> None:
         candidate = self.changed("exit 1", "sleep 1; exit 1")
         options = ["--command", CHECK]

@@ -8,7 +8,6 @@ a program that a process starts has at least the peak memory of that process.
 
 import json
 import os
-import resource
 import signal
 import sys
 import time
@@ -21,6 +20,17 @@ WINDOW = 160
 def peak_of(usage):
     """The peak memory in bytes. Linux counts it in KiB, and macOS in bytes."""
     return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+
+
+def least_peak():
+    """The peak that Linux reports for a program that needs almost nothing: the one of this process.
+
+    The peak of this process in `getrusage` is no answer, because it has the peak of its own parent.
+    """
+    if sys.platform != "linux":
+        return 0
+    child = os.posix_spawnp("true", ["true"], os.environ)
+    return peak_of(os.wait4(child, 0)[2])
 
 
 def run(side, given, seconds, output, error):
@@ -134,8 +144,7 @@ def main():
         paths = [os.path.join(folder, f"{name}-{part}") for part in ("output", "error")]
         files[name] = [os.open(path, os.O_RDWR | os.O_CREAT, 0o600) for path in paths]
     tasks, results = sys.stdin, sys.stdout
-    own = peak_of(resource.getrusage(resource.RUSAGE_SELF)) if sys.platform == "linux" else 0
-    print(json.dumps({"least_peak": own}), file=results, flush=True)
+    print(json.dumps({"least_peak": least_peak()}), file=results, flush=True)
     for line in tasks:
         task = json.loads(line)
         result = compare(task, files)
