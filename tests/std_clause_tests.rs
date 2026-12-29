@@ -348,8 +348,11 @@ fn the_clauses_of_functions_in_c_are_right_and_each_mistake_is_found() {
     let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let mut all = Vec::new();
     let mut sources = Vec::new();
-    for entry in fs::read_dir(&std_root).expect("read std") {
-        let path = entry.expect("an entry").path();
+    let entries = fs::read_dir(&std_root).expect("read std");
+    // The order of the folder is another one on another file system, and the program has the
+    // functions in the order of the modules.
+    let paths: BTreeSet<_> = entries.map(|it| it.expect("an entry").path()).collect();
+    for path in paths {
         let Some(name) = path.file_name().and_then(|it| it.to_str()) else {
             continue;
         };
