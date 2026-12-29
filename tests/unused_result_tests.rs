@@ -3,13 +3,14 @@
 
 mod support;
 
+use support::library::driver::{run_frontend, run_on_compiler_stack};
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use aicore::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
 use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 
 const DECLARATIONS: &str = r#"
 import std.deque;

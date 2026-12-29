@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use aicore::execution_matrix::{load_definition, run_host_matrix};
+use aicore::execution_matrix::load_definition;
+
+mod support;
+
+use support::library::execution_matrix::run_host_matrix;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

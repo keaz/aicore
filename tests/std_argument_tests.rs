@@ -7,10 +7,11 @@ use std::path::Path;
 use std::process::Command;
 
 use aicore::ast::Item;
-use aicore::driver::run_frontend;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 const MOST: &str = "9223372036854775807";
 const LEAST: &str = "-9223372036854775808";
@@ -221,7 +222,7 @@ fn each_function_of_std_with_a_clause_has_a_wrong_call() {
             continue;
         }
         let source = fs::read_to_string(&path).expect("read module");
-        let (program, _) = aicore::parser::parse(&source, &path.to_string_lossy());
+        let (program, _) = support::library::parser::parse(&source, &path.to_string_lossy());
         for item in program.expect("module").items {
             let (functions, owner) = match item {
                 Item::Function(function) => (vec![function], String::new()),

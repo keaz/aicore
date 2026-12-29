@@ -402,7 +402,7 @@ const CHANGES: [&str; 2] = ["map.clear", "raise"];
 fn assert_unchanged(functions: &str, bodies: &[(&str, &str)]) {
     thread::scope(|scope| {
         for change in CHANGES {
-            scope.spawn(move || {
+            scope.spawn(support::corpus::in_new_thread(move || {
                 let mut source = String::from(
                     "fn raise(m: Map[String, Info]) -> Map[String, Info] { \
                      map.update(m, \"k1\", info(9), |v| raised(v)) }\n",
@@ -426,7 +426,7 @@ fn assert_unchanged(functions: &str, bodies: &[(&str, &str)]) {
                 for (line, (way, _)) in lines.iter().zip(bodies) {
                     assert_eq!(*line, "n1:[1, 2, 3]", "{change}: {way}");
                 }
-            });
+            }));
         }
     });
 }

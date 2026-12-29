@@ -14,12 +14,13 @@
 
 mod support;
 
+use support::library::driver::run_frontend;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
 use aicore::contracts::check_with_solver;
-use aicore::driver::run_frontend;
 use tempfile::tempdir;
 
 const CASES: usize = 300;

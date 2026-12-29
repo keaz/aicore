@@ -73,6 +73,10 @@ pub mod parameter_modes;
 pub mod parser;
 pub mod patch_protocol;
 pub mod perf_gate;
+/// Records the sources of the unit tests, see `docs/selfhost/port-plan.md`.
+#[cfg(test)]
+#[path = "../tests/support/corpus.rs"]
+mod port_corpus;
 mod program_guard;
 mod program_tests;
 pub mod project;

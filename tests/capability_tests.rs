@@ -7,10 +7,14 @@ use std::path::{Path, PathBuf};
 use aicore::ast;
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{run_frontend, run_on_compiler_stack, FrontendOptions};
-use aicore::parser;
+use aicore::driver::FrontendOptions;
 use aicore::unused_analysis::analyze_unused_warnings;
 use tempfile::{tempdir, TempDir};
+
+mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
+use support::library::parser;
 
 const PRELUDE: &str = "import std.fs;
 import std.io;

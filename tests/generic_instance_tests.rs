@@ -10,10 +10,12 @@
 use std::process::Command;
 
 use aicore::codegen::emit_llvm;
-use aicore::driver::{has_errors, run_frontend, run_on_compiler_stack};
+use aicore::driver::has_errors;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{run_frontend, run_frontend_for_diagnostics, run_on_compiler_stack};
 
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
@@ -366,7 +368,7 @@ fn main() -> Int { tagged::[Int](3) }
 
 #[test]
 fn a_broken_file_keeps_partial_names_and_all_syntax_fixes() {
-    use aicore::driver::{run_frontend_for_diagnostics, FrontendOptions};
+    use aicore::driver::FrontendOptions;
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     let check = |flags: &[&str], status: i32| {

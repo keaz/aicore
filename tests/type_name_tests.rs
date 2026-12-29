@@ -10,11 +10,13 @@ use std::thread;
 
 use aicore::ast;
 use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
-use aicore::package_loader::{load_entry, PackageLoadResult, ON_DISK};
+use aicore::package_loader::{PackageLoadResult, ON_DISK};
 use aicore::type_names::{self, separate, Modules};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
+use support::library::package_loader::load_entry;
 
 const MARKS: [char; 3] = ['\u{01C0}', '\u{01C1}', '\u{01C2}'];
 
@@ -353,7 +355,7 @@ fn the_lists_have_every_type_of_std_that_the_compiler_names() {
     let mut of_std = BTreeSet::new();
     for file in files {
         let source = fs::read_to_string(&file).expect("read std");
-        let (program, _) = aicore::parser::parse(&source, "std");
+        let (program, _) = support::library::parser::parse(&source, "std");
         let program = program.expect("std parses");
         of_std.extend(declared_types(&program).map(str::to_string));
     }
@@ -530,11 +532,11 @@ fn a_name_of_two_imports_is_ambiguous_where_it_is_written() {
     ];
     thread::scope(|scope| {
         for (body, items, kind, name) in cases {
-            scope.spawn(move || {
+            scope.spawn(support::corpus::in_new_thread(move || {
                 let main = format!("{items}\nfn main() -> Int {{ {body} 0 }}\n");
                 let found = errors(&as_files(&with_utils(&main)));
                 assert_eq!(found, [ambiguous(kind, name)], "{body}{items}");
-            });
+            }));
         }
     });
     let main =
@@ -607,7 +609,9 @@ fn an_equal_name_has_one_meaning_everywhere_else() {
     ];
     thread::scope(|scope| {
         for (main, expected) in cases {
-            scope.spawn(move || assert_eq!(printed(&as_files(&with_utils(&main))), expected));
+            scope.spawn(support::corpus::in_new_thread(move || {
+                assert_eq!(printed(&as_files(&with_utils(&main))), expected)
+            }));
         }
     });
 }
@@ -954,14 +958,14 @@ fn a_path_that_names_nothing_is_an_error() {
     ];
     thread::scope(|scope| {
         for (item, expected) in cases {
-            scope.spawn(move || {
+            scope.spawn(support::corpus::in_new_thread(move || {
                 let main = format!("{imports}{item}\nfn main() -> Int {{ 0 }}\n");
                 let found = errors(&as_files(&with_paths(&main)));
                 assert!(
                     found.iter().any(|error| error == expected),
                     "{item}: {found:?}"
                 );
-            });
+            }));
         }
     });
 }

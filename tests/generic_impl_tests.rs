@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 /// A project with the modules `files`, such as `("a.one", source)`. The entry is
 /// the module `main`. The `module` lines are added.

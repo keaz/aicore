@@ -8,10 +8,11 @@
 
 use std::process::Command;
 
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const DECLARATIONS: &str = r#"
 import std.io;

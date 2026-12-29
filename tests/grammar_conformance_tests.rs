@@ -22,8 +22,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use aicore::diagnostics::Severity;
-use aicore::lexer::{lex, lex_template_expression, template_expressions, Token, TokenKind};
-use aicore::parser::parse;
+use aicore::lexer::{lex_template_expression, template_expressions, Token, TokenKind};
+use aicore::parser::parse_with_stats;
+
+mod support;
+
+use support::library::lexer::lex;
+use support::library::parser::parse;
 
 const GRAMMAR_PATH: &str = "docs/grammar.ebnf";
 const GRAMMAR_VERSION: &str = "mvp-grammar-v8";
@@ -1437,7 +1442,8 @@ fn generated_programs_parse_without_errors() {
         tokens_total += tokens.len();
         hits.extend(generator.hits.iter().copied());
         let source = render(&tokens);
-        let (_, diagnostics) = parse(&source, "generated.aic");
+        // The corpus of the port has no random programs, so this is not `parse`.
+        let (_, diagnostics, _) = parse_with_stats(&source, "generated.aic");
         let errors: Vec<String> = diagnostics
             .iter()
             // The generated names are no names of attributes (rule L4), and

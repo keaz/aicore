@@ -1,10 +1,14 @@
 use std::fs;
 
 use aicore::metrics::{
-    apply_thresholds, build_report, resolve_thresholds, MetricsThresholdOverrides,
-    MetricsThresholds, DEFAULT_MAX_CYCLOMATIC,
+    apply_thresholds, resolve_thresholds, MetricsThresholdOverrides, MetricsThresholds,
+    DEFAULT_MAX_CYCLOMATIC,
 };
 use tempfile::tempdir;
+
+mod support;
+
+use support::library::metrics::build_report;
 
 fn write_metrics_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempdir().expect("tempdir");

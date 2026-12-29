@@ -17,7 +17,11 @@ use aicore::codegen::{
     emit_llvm_with_resolution_and_options, CodegenOptions, EnumStorage, FunctionSet,
 };
 use aicore::diagnostics::Severity;
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::has_errors;
+
+mod support;
+
+use support::library::driver::run_frontend;
 
 /// The code generator also looks at the functions that nothing calls, as `aic check` does.
 const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
@@ -114,12 +118,12 @@ fn every_source_that_passes_check_also_lowers_in_codegen() {
         handles.push(
             thread::Builder::new()
                 .stack_size(64 * 1024 * 1024)
-                .spawn(move || {
+                .spawn(support::corpus::in_new_thread(move || {
                     for path in chunk {
                         let result = codegen_codes_after_clean_check(&path);
                         tx.send((path, result)).expect("send result");
                     }
-                })
+                }))
                 .expect("spawn worker"),
         );
     }
@@ -2134,10 +2138,11 @@ fn recursive_paths_keep_their_order_and_locations_when_a_wrapper_is_renamed() {
              struct Right {{ p: Left }}\n\
              fn main() -> Int {{ 0 }}\n"
         );
-        let (front, _, _dir) = aicore::driver::run_on_compiler_stack("recursive-names", || {
-            frontend_for_source(&source)
-        })
-        .expect("compiler thread");
+        let (front, _, _dir) =
+            support::library::driver::run_on_compiler_stack("recursive-names", || {
+                frontend_for_source(&source)
+            })
+            .expect("compiler thread");
         assert_eq!(error_codes(&front), ["E1294", "E1294", "E1294"]);
         let expected = [
             (

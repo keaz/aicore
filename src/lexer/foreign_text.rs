@@ -231,6 +231,7 @@ fn with_braces(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::recorded::lex;
     use super::*;
 
     #[test]

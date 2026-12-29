@@ -5,13 +5,19 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::attr_test_runner::run_attribute_tests;
-use aicore::driver::{build, has_errors, run_frontend};
-use aicore::formatter::format_source;
-use aicore::property_test_runner::run_property_tests;
-use aicore::test_harness::{run_harness, HarnessMode};
-use aicore::testgen::{generate, TestgenArtifact, TestgenResponse, TestgenStrategy};
+use aicore::driver::has_errors;
+use aicore::test_harness::HarnessMode;
+use aicore::testgen::{TestgenArtifact, TestgenResponse, TestgenStrategy};
 use tempfile::{tempdir, TempDir};
+
+mod support;
+
+use support::library::attr_test_runner::run_attribute_tests;
+use support::library::driver::{build, run_frontend};
+use support::library::formatter::format_source;
+use support::library::property_test_runner::run_property_tests;
+use support::library::test_harness::run_harness;
+use support::library::testgen::generate;
 
 /// A part of a program, a target in it, and changes that make the target wrong.
 struct Target {

@@ -3962,7 +3962,7 @@ fn binop_info(op: BinOp) -> (u8, &'static str) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{ir_builder::build, lexer::lex_with_comments, parser::parse};
+    use crate::{ir_builder::build, lexer::recorded::lex_with_comments, parser::parse};
 
     use super::{format_program, format_source, verify_formatted, FormatError};
 

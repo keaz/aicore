@@ -8,10 +8,11 @@
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const PRELUDE: &str = r#"
 import std.box;

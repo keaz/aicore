@@ -12,15 +12,18 @@ use aicore::codegen::{
 use aicore::cost::Settings;
 use aicore::diagnostics::{Diagnostic, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
-use aicore::driver::{
-    run_frontend, run_frontend_with_sources, run_frontend_without_tests, FrontendOptions,
-};
+use aicore::driver::FrontendOptions;
 use aicore::formatter::format_program;
-use aicore::semantic_diff::diff_files;
-use aicore::symbol_query::{query_symbols, QueryFilters};
+use aicore::symbol_query::QueryFilters;
 use tempfile::TempDir;
 
 mod support;
+
+use support::library::driver::{
+    run_frontend, run_frontend_with_sources, run_frontend_without_tests,
+};
+use support::library::semantic_diff::diff_files;
+use support::library::symbol_query::query_symbols;
 
 /// A file with a program, in a folder of its own.
 struct Program {

@@ -4,11 +4,15 @@ use std::process::{Command, Stdio};
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm, ArtifactKind, CompileOptions, LinkOptions,
 };
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::has_errors;
 use tempfile::tempdir;
 
+mod support;
+
+use support::library::driver::run_frontend;
+
 fn lower(source: &str) -> aicore::ir::Program {
-    let (program, diags) = aicore::parser::parse(source, "ffi_string_return.aic");
+    let (program, diags) = support::library::parser::parse(source, "ffi_string_return.aic");
     assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
     aicore::ir_builder::build(&program.expect("program"))
 }

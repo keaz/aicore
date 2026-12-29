@@ -7,9 +7,12 @@ use std::fs;
 use std::thread;
 
 use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use aicore::ir;
 use aicore::ownership::ParamMode;
+
+mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const PRELUDE: &str = r#"
 import std.box;
@@ -89,7 +92,7 @@ fn check_with(errors: fn(&str) -> Vec<String>, cases: &[(&str, &str, &[&str])]) 
     let found: Vec<Vec<String>> = thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
-            .map(|(_, source, _)| scope.spawn(|| errors(source)))
+            .map(|(_, source, _)| scope.spawn(support::corpus::in_new_thread(|| errors(source))))
             .collect();
         runs.into_iter()
             .map(|run| run.join().expect("check a program"))
@@ -1588,7 +1591,9 @@ fn check_facts(cases: &[(&str, &str, &[&str])]) {
     let found: Vec<Vec<String>> = thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
-            .map(|(_, source, _)| scope.spawn(|| data_facts(source)))
+            .map(|(_, source, _)| {
+                scope.spawn(support::corpus::in_new_thread(|| data_facts(source)))
+            })
             .collect();
         runs.into_iter()
             .map(|run| run.join().expect("analyze a program"))

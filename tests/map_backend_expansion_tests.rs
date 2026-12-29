@@ -2,8 +2,12 @@ use std::fs;
 use std::process::{Command, Stdio};
 
 use aicore::codegen::{compile_with_clang, emit_llvm};
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::has_errors;
 use tempfile::tempdir;
+
+mod support;
+
+use support::library::driver::run_frontend;
 
 fn compile_and_run(source: &str) -> (i32, String, String) {
     let dir = tempdir().expect("tempdir");

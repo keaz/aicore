@@ -4,10 +4,11 @@
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 /// Runs `aic` with `args` and a file that has `source`. Returns the file as it is then, too.
 fn aic(args: &[&str], source: &str) -> (Output, String) {

@@ -10,9 +10,10 @@ use std::process::{Command, Output};
 use std::thread;
 
 use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const PRELUDE: &str = r#"
 import std.box;
@@ -77,9 +78,9 @@ fn check_all(cases: &[(&str, &str, &str)]) {
             };
             errors(&format!("{source}{main}"))
         };
-        let runs = cases
-            .iter()
-            .map(|(_, source, _)| scope.spawn(move || check(source)));
+        let runs = cases.iter().map(|(_, source, _)| {
+            scope.spawn(support::corpus::in_new_thread(move || check(source)))
+        });
         let runs: Vec<_> = runs.collect();
         runs.into_iter()
             .map(|run| run.join().expect("check a program"))

@@ -5,19 +5,21 @@ use std::{collections::BTreeSet, path::PathBuf};
 use aicore::codegen::emit_llvm;
 use aicore::contracts::verify_static;
 use aicore::diagnostics::Severity;
+use aicore::driver::has_errors;
 use aicore::formatter::format_program;
 use aicore::ir_builder::build;
-use aicore::parser::parse;
 use aicore::project::init_project;
 use aicore::resolver::resolve;
 use aicore::toolchain::ENV_AIC_STD_ROOT;
 use aicore::typecheck::check;
-use aicore::{driver::has_errors, driver::run_frontend};
 use tempfile::tempdir;
 
 #[path = "support/example_checks.rs"]
 mod example_checks;
 mod support;
+
+use support::library::driver::run_frontend;
+use support::library::parser::parse;
 
 fn lower(source: &str) -> aicore::ir::Program {
     let (program, diags) = parse(source, "unit.aic");
@@ -3189,7 +3191,7 @@ fn unit_symbols_quote_repeated_contract_clauses_as_one_expression() {
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("main.aic");
     fs::write(&path, REPEATED_CONTRACTS_SRC).expect("write source");
-    let symbols = aicore::symbol_query::list_symbols(&path).expect("symbols");
+    let symbols = support::library::symbol_query::list_symbols(&path).expect("symbols");
     let contracts_of = |name: &str| {
         symbols
             .iter()
@@ -3492,12 +3494,14 @@ fn unit_formatter_idempotent_for_syntax_showcase() {
 #[test]
 fn unit_init_project_emits_canonical_source() {
     let dir = tempdir().expect("tempdir");
-    init_project(dir.path()).expect("init project");
+    // The project gets its name from the folder, so the source would be a new one each time.
+    let project = dir.path().join("demo");
+    init_project(&project).expect("init project");
     assert!(
-        !dir.path().join("std").exists(),
+        !project.join("std").exists(),
         "init should no longer copy std into each project"
     );
-    let main = dir.path().join("src/main.aic");
+    let main = project.join("src/main.aic");
     let source = fs::read_to_string(&main).expect("read main");
     let ir = lower(&source);
     let formatted = format_program(&ir);

@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
-use aicore::formatter::format_source;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
+use support::library::formatter::format_source;
 
 const PRELUDE: &str = "import std.concurrent;
 import std.fs;
@@ -728,7 +729,7 @@ fn make() -> Fn(Int) -> Int effects { io } capabilities { io } {
     |x| x
 }
 ";
-    let (program, errors) = aicore::parser::parse(source, "main.aic");
+    let (program, errors) = support::library::parser::parse(source, "main.aic");
     assert!(errors.is_empty(), "{errors:#?}");
     let ir = aicore::ir_builder::build(&program.expect("a program"));
     assert_eq!(aicore::formatter::format_program(&ir), source);

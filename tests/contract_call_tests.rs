@@ -1,8 +1,11 @@
 //! Calls that always break a `requires` clause (`E4006`, VERIFY-T3, #489).
 
 use aicore::diagnostics::Severity;
-use aicore::driver::run_frontend;
 use tempfile::tempdir;
+
+mod support;
+
+use support::library::driver::run_frontend;
 
 const FUNCTIONS: &str = r#"
 struct Acct { bal: Int }

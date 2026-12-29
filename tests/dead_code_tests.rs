@@ -9,10 +9,12 @@ use std::fs;
 use std::process::{Command, Output};
 
 use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::has_errors;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 struct Project {
     root: TempDir,

@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Severity;
-use aicore::driver::run_frontend;
-use aicore::formatter::format_source;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::run_frontend;
+use support::library::formatter::format_source;
 
 fn aic(args: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");

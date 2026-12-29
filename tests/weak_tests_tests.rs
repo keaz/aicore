@@ -7,11 +7,12 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Severity;
-use aicore::driver::run_frontend;
 use serde_json::Value;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 const PROGRAM: &str = include_str!("../examples/verify/says_nothing.aic");
 

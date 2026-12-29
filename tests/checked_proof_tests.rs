@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use aicore::codegen::{emit_llvm, ArtifactKind, LinkOptions};
-use aicore::driver::run_frontend;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 const WRONG_PROOF: &str = "AICore compiler error: a proof is wrong at ";
 

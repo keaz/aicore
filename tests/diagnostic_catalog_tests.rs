@@ -39,8 +39,12 @@ use aicore::diagnostic_catalog::{
 use aicore::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
 use aicore::diagnostic_explain::explain;
 use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::driver::{has_errors, run_frontend, FrontendOptions};
+use aicore::driver::{has_errors, FrontendOptions};
 use aicore::unused_analysis::{analyze_unused_warnings, unused_variables};
+
+mod support;
+
+use support::library::driver::run_frontend;
 
 fn catalog_text() -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/errors/catalog.md");
@@ -282,11 +286,11 @@ fn runnable_catalog_rows_trigger_their_code_and_fixes_are_clean() {
         handles.push(
             thread::Builder::new()
                 .stack_size(64 * 1024 * 1024)
-                .spawn(move || {
+                .spawn(support::corpus::in_new_thread(move || {
                     for row in chunk {
                         tx.send(check_row(&row)).expect("send result");
                     }
-                })
+                }))
                 .expect("spawn worker"),
         );
     }

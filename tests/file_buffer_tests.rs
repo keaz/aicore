@@ -251,30 +251,32 @@ fn main() -> Int effects { concurrency, env, fs, io, panic, time }
 fn program() -> &'static Path {
     static BUILT: OnceLock<(TempDir, PathBuf)> = OnceLock::new();
     let (_, program) = BUILT.get_or_init(|| {
-        let dir = tempdir().expect("a directory");
-        for folder in ["src", "native"] {
-            fs::create_dir(dir.path().join(folder)).expect("make a folder");
-        }
-        fs::write(dir.path().join("aic.toml"), MANIFEST).expect("write the manifest");
-        fs::write(dir.path().join("src/main.aic"), PROGRAM).expect("write the program");
-        fs::write(dir.path().join("native/room.c"), MAKE_ROOM).expect("write the C code");
-        for tool in ["clang -c room.c -o room.o", "ar rcs libroom.a room.o"] {
-            let mut words = tool.split(' ');
-            let mut command = Command::new(words.next().expect("a tool"));
-            let made = command
-                .args(words)
-                .current_dir(dir.path().join("native"))
-                .status();
-            assert!(made.expect("run the tool").success(), "{tool}");
-        }
-        let out = Command::new(support::aic())
-            .args(["build", "src/main.aic", "-o", "program"])
-            .current_dir(dir.path())
-            .output()
-            .expect("run aic");
-        assert!(out.status.success(), "{out:?}");
-        let program = dir.path().join("program");
-        (dir, program)
+        support::corpus::for_all_tests("program", || {
+            let dir = tempdir().expect("a directory");
+            for folder in ["src", "native"] {
+                fs::create_dir(dir.path().join(folder)).expect("make a folder");
+            }
+            fs::write(dir.path().join("aic.toml"), MANIFEST).expect("write the manifest");
+            fs::write(dir.path().join("src/main.aic"), PROGRAM).expect("write the program");
+            fs::write(dir.path().join("native/room.c"), MAKE_ROOM).expect("write the C code");
+            for tool in ["clang -c room.c -o room.o", "ar rcs libroom.a room.o"] {
+                let mut words = tool.split(' ');
+                let mut command = Command::new(words.next().expect("a tool"));
+                let made = command
+                    .args(words)
+                    .current_dir(dir.path().join("native"))
+                    .status();
+                assert!(made.expect("run the tool").success(), "{tool}");
+            }
+            let out = Command::new(support::aic())
+                .args(["build", "src/main.aic", "-o", "program"])
+                .current_dir(dir.path())
+                .output()
+                .expect("run aic");
+            assert!(out.status.success(), "{out:?}");
+            let program = dir.path().join("program");
+            (dir, program)
+        })
     });
     program
 }

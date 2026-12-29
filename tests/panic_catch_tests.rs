@@ -9,10 +9,11 @@ use std::process::{Command, Output};
 use std::thread;
 
 use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 /// `fail` panics for every number from 1 on. A lease from 900 on panics in its
 /// `drop` method.
@@ -866,7 +867,9 @@ fn errors(source: &str) -> Vec<String> {
 fn check_all(cases: &[(&str, &[&str])]) {
     let found: Vec<Vec<String>> = thread::scope(|scope| {
         let runs = cases.iter().map(|(source, _)| {
-            scope.spawn(move || errors(&format!("{source}\nfn main() -> Int {{ 0 }}\n")))
+            scope.spawn(support::corpus::in_new_thread(move || {
+                errors(&format!("{source}\nfn main() -> Int {{ 0 }}\n"))
+            }))
         });
         let runs: Vec<_> = runs.collect();
         runs.into_iter()

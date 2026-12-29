@@ -8,10 +8,11 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const PRELUDE: &str = r#"import std.concurrent;
 import std.env;

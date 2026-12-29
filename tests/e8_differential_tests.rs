@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use aicore::differential::{run_randomized_roundtrip, run_roundtrip_corpus, run_roundtrip_file};
+use aicore::differential::run_randomized_roundtrip;
+
+mod support;
+
+use support::library::differential::{run_roundtrip_corpus, run_roundtrip_file};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

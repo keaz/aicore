@@ -9,13 +9,15 @@ use aicore::codegen::{
     CodegenOptions, CodegenOutput, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{has_errors, run_on_compiler_stack, FrontendOutput};
+use aicore::driver::{has_errors, FrontendOutput};
 use aicore::package_loader::{Sources, ON_DISK};
-use aicore::{codegen, driver, ir, resolver};
+use aicore::{codegen, ir, resolver};
 use serde_json::Value;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{self, run_on_compiler_stack};
 
 // Test threads get a 2 MiB stack, which deeply nested test programs exceed in an unoptimized
 // build. These wrappers run the in-process compiler on a thread with the CLI's stack size, so
@@ -19389,6 +19391,7 @@ fn exec_tls_tells_the_server_the_name_that_the_client_wants() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("address").port();
     let program = r#"
+import std.env;
 import std.io;
 import std.net;
 import std.tls;
@@ -19397,24 +19400,24 @@ fn client(verify: Bool, name: Option[String]) -> TlsConfig {
     TlsConfig {verify_server: verify, ca_cert_pem: None(), client_cert_pem: None(), client_key_pem: None(), server_name: name}
 }
 
-fn connects(host: String, config: TlsConfig) -> () effects { io, net } capabilities { io, net } {
-    println_str(match tls_connect_addr(f"{host}:PORT", config, 10000) { Ok(_) => "connected", Err(_) => "no" });
+fn connects(host: String, port: String, config: TlsConfig) -> () effects { io, net } capabilities { io, net } {
+    println_str(match tls_connect_addr(f"{host}:{port}", config, 10000) { Ok(_) => "connected", Err(_) => "no" });
 }
 
-fn main() -> Int effects { io, net } capabilities { io, net } {
-    connects("localhost", client(true, None()));
-    connects("127.0.0.1", client(true, None()));
-    connects("127.0.0.1", client(true, Some("localhost")));
-    connects("localhost", client(true, Some("127.0.0.1")));
-    connects("localhost", client(false, None()));
-    connects("127.0.0.1", client(false, Some("localhost")));
-    connects("localhost", client(false, Some("::1%lo0")));
-    let Ok(stream) = net.tcp_connect("127.0.0.1:PORT", 10000) else { return 1 };
+fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
+    let Ok(port) = env.get("AIC_TLS_PORT") else { return 2 };
+    connects("localhost", port, client(true, None()));
+    connects("127.0.0.1", port, client(true, None()));
+    connects("127.0.0.1", port, client(true, Some("localhost")));
+    connects("localhost", port, client(true, Some("127.0.0.1")));
+    connects("localhost", port, client(false, None()));
+    connects("127.0.0.1", port, client(false, Some("localhost")));
+    connects("localhost", port, client(false, Some("::1%lo0")));
+    let Ok(stream) = net.tcp_connect(f"127.0.0.1:{port}", 10000) else { return 1 };
     let _refused = tls_connect_timeout(stream, client(true, Some("localhost.")), 10000);
     0
 }
-"#
-    .replace("PORT", &port.to_string());
+"#;
     let server = std::thread::spawn(move || {
         let mut names = Vec::new();
         for _ in 0..8 {
@@ -19434,7 +19437,13 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         }
         names
     });
-    let (code, stdout, stderr) = compile_and_run(&program);
+    let (code, stdout, stderr) = compile_and_run_with_setup_and_args_and_input_and_env(
+        program,
+        &[],
+        "",
+        &[("AIC_TLS_PORT", &port.to_string())],
+        |_| {},
+    );
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "no\n".repeat(7), "stderr={stderr}");
     assert_eq!(

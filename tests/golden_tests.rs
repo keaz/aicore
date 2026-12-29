@@ -3,7 +3,10 @@ use std::path::Path;
 
 use aicore::formatter::format_program;
 use aicore::ir_builder::build;
-use aicore::parser::parse;
+
+mod support;
+
+use support::library::parser::parse;
 
 fn run_golden_case(file_name: &str) {
     let path = Path::new("tests/golden").join(file_name);

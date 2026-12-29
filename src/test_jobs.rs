@@ -90,6 +90,8 @@ pub(crate) fn run_all<J: Send>(
         for _ in 0..at_once.get().min(most) {
             // The work compiles programs, see `COMPILER_THREAD_STACK_BYTES`.
             let thread = std::thread::Builder::new().stack_size(COMPILER_THREAD_STACK_BYTES);
+            #[cfg(test)]
+            let run = crate::port_corpus::in_new_thread(run);
             match thread.spawn_scoped(scope, run) {
                 Ok(thread) => threads.push(thread),
                 Err(error) if threads.is_empty() => return Err(error.into()),

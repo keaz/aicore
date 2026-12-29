@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use aicore::contracts::trial::{run_without_arguments, RunEnd};
-use aicore::driver::run_frontend;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 /// Checks that each of `cases`, which are expressions, gives the same text or the same
 /// panic in the compiler and in the built programs. `helpers` are the functions for them.

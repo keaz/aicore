@@ -5,11 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::formatter::{format_source, FormatError};
-use aicore::lexer::lex_with_comments;
+use aicore::formatter::FormatError;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::formatter::format_source;
+use support::library::lexer::lex_with_comments;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -212,6 +214,8 @@ fn formatter_preserves_comments_and_is_idempotent_on_repository_sources() {
             }
         };
         formatted_count += 1;
+        // The formatter made this text of a file that is in the corpus of the port.
+        let _not_recorded = support::corpus::inside();
         if sorted_comments(&formatted) != sorted_comments(&source) {
             failures.push(format!("{name}: comments changed"));
         }

@@ -78,6 +78,8 @@ impl<'a> LoadRequest<'a> {
         input: &Path,
         options: LoadOptions,
     ) -> anyhow::Result<PackageLoadResult> {
+        #[cfg(test)]
+        let _recorded = crate::port_corpus::input_in_library("package_loader", input, self.sources);
         let entry = resolve_entry_path(input)?;
         if !entry.is_file() && !self.sources.contains_key(&canonical_or_self(entry.clone())) {
             return Err(missing_program(input, &entry).into());

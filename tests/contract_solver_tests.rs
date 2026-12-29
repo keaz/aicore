@@ -7,10 +7,11 @@ use std::process::Command;
 
 use aicore::contracts::check_with_solver;
 use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const FUNCTIONS: &str = r#"
 import std.traits;

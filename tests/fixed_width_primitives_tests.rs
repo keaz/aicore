@@ -3,12 +3,16 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use aicore::ast::{FloatLiteralSuffix, FloatLiteralWidth, Item, Stmt, TypeKind};
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::has_errors;
 use aicore::formatter::format_program;
 use aicore::ir_builder::build;
-use aicore::parser::parse;
 use aicore::toolchain::ENV_AIC_STD_ROOT;
 use tempfile::tempdir;
+
+mod support;
+
+use support::library::driver::run_frontend;
+use support::library::parser::parse;
 
 fn write_main(root: &std::path::Path, source: &str) {
     fs::create_dir_all(root.join("src")).expect("mkdir src");

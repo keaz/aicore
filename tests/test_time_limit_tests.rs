@@ -5,12 +5,14 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessCase, HarnessMode};
+use aicore::test_harness::{GoldenMode, HarnessCase, HarnessMode};
 use aicore::test_program::RunSettings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::test_harness::run_harness_with_settings;
 
 /// Seconds. The good tests need much less, also on a busy computer.
 const LIMIT: &str = "10";

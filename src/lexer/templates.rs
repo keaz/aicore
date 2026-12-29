@@ -578,7 +578,8 @@ fn first_quote(text: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{lex, Token, TokenKind};
+    use super::super::recorded::lex;
+    use super::super::{Token, TokenKind};
     use super::{template_expressions, tokens_in_template};
 
     fn template(source: &str) -> (Token, String) {

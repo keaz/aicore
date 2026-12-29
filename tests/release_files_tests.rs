@@ -160,7 +160,7 @@ impl Release {
 /// folder is empty, so this is a computer that never had `aic`.
 #[test]
 fn a_user_can_check_install_and_use_a_download() {
-    let release = Release::new(Path::new(support::aic()));
+    let release = Release::new(Path::new(support::compiler_for_archive()));
     let output = release.check();
     let text = text(&output);
     assert!(output.status.success(), "{text}");

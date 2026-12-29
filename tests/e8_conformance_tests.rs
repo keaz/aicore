@@ -2,10 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use aicore::conformance::{load_catalog, run_catalog};
+use aicore::conformance::load_catalog;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::conformance::run_catalog;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

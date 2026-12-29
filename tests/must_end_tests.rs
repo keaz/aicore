@@ -6,7 +6,10 @@
 use std::fs;
 
 use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::driver::{run_frontend, run_on_compiler_stack};
+
+mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const PRELUDE: &str = r#"
 import std.box;

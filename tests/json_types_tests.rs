@@ -7,11 +7,12 @@ use std::path::Path;
 use std::process::Command;
 
 use aicore::ast::{Item, TypeKind, Visibility};
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 /// The messages with `E1319` for `source`, which has no other error.
 fn json_errors(source: &str) -> Vec<String> {
@@ -147,7 +148,7 @@ fn std_structs() -> Vec<StdStruct> {
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("read a module of std");
-        let (program, _) = aicore::parser::parse(&source, &path.to_string_lossy());
+        let (program, _) = support::library::parser::parse(&source, &path.to_string_lossy());
         let program = program.expect("parse a module of std");
         let module = program.module.expect("name of a module of std").path;
         for item in program.items {

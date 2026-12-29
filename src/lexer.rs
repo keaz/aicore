@@ -1245,10 +1245,29 @@ impl<'a> Lexer<'a> {
 }
 
 #[cfg(test)]
+pub(crate) mod recorded {
+    use super::{Comment, Diagnostic, Token};
+    use crate::port_corpus::text_in_library;
+
+    pub fn lex(source: &str, file: &str) -> (Vec<Token>, Vec<Diagnostic>) {
+        let _recorded = text_in_library("lexer::lex", file, source);
+        super::lex(source, file)
+    }
+
+    pub fn lex_with_comments(
+        source: &str,
+        file: &str,
+    ) -> (Vec<Token>, Vec<Comment>, Vec<Diagnostic>) {
+        let _recorded = text_in_library("lexer::lex_with_comments", file, source);
+        super::lex_with_comments(source, file)
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::recorded::{lex, lex_with_comments};
     use super::{
-        lex, lex_with_comments, parse_int_literal_text, Comment, FloatLiteralSuffixToken,
-        IntLiteralSuffixToken, TokenKind,
+        parse_int_literal_text, Comment, FloatLiteralSuffixToken, IntLiteralSuffixToken, TokenKind,
     };
     use crate::span::Span;
 

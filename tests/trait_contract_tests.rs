@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::driver::run_frontend;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 /// A package with the modules `files`. The entry is the module `main`. The `module` lines
 /// are added.

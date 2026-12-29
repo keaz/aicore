@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{run_frontend, run_on_compiler_stack};
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 const PRELUDE: &str = "import std.concurrent;
 import std.io;

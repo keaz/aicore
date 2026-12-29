@@ -18,10 +18,11 @@ use std::process::Command;
 
 use aicore::contracts::check_with_solver;
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::run_frontend;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 const LOOPS: usize = 260;
 const RECURSIONS: usize = 160;

@@ -5,15 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Diagnostic;
-use aicore::driver::{
-    run_frontend, run_frontend_with_options, run_on_compiler_stack, FrontendOptions,
-};
-use aicore::formatter::format_source;
+use aicore::driver::FrontendOptions;
 use aicore::unused_analysis::analyze_unused_warnings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
 mod support;
+
+use support::library::driver::{run_frontend, run_frontend_with_options, run_on_compiler_stack};
+use support::library::formatter::format_source;
 
 /// A project with the modules `files`, such as `("app.storage", source)`. The
 /// entry is the module `app.main`. The `module` lines are added.

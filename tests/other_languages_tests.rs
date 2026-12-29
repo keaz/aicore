@@ -3,13 +3,14 @@
 
 mod support;
 
+use support::library::driver::run_frontend;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use aicore::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
 use aicore::diagnostics::{Confidence, Diagnostic};
-use aicore::driver::run_frontend;
 use tempfile::{tempdir, TempDir};
 
 use Answer::{Fix, Help};

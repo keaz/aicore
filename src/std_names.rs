@@ -344,6 +344,9 @@ pub fn functions_of(module: &str) -> Option<&'static [StdFunction]> {
 }
 
 fn parse(module: &'static str, source: &str) -> Vec<StdFunction> {
+    // Only the first test that asks gets here, so it is an input of none of them.
+    #[cfg(test)]
+    let _not_recorded = crate::port_corpus::inside();
     let (program, _) = crate::parser::parse(source, "");
     let items = program.map(|it| it.items).unwrap_or_default();
     let functions = items.iter().filter_map(|item| match item {

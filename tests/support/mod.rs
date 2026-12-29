@@ -1,10 +1,18 @@
 //! What the test files share. Use it with `mod support;`.
 
+// Most test files need only a part of it.
+#![allow(dead_code)]
+
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
+
+pub mod corpus;
+pub mod library;
+#[cfg(unix)]
+mod recording;
 
 static COPY: OnceLock<String> = OnceLock::new();
 
@@ -17,7 +25,28 @@ extern "C" {
 /// It is a copy for this process. On macOS each `cargo` command deletes
 /// `target/debug/aic` and puts it there again, also when nothing changed. So with
 /// `make -j` a test that starts that file sometimes does not find it.
+///
+/// When the tests record what they compile (`AIC_RECORD_CORPUS`), it is a program that
+/// writes the sources of the command down and then becomes the copy.
 pub fn aic() -> &'static str {
+    let copy = copy_of_process();
+    #[cfg(unix)]
+    if let Some(caller) = corpus::caller(FILE) {
+        return recording::recorder(caller, copy);
+    }
+    copy
+}
+
+/// Like [`aic`], but always the compiler itself, for a test that puts it into an archive.
+/// Nobody writes down what the program of the archive compiles.
+pub fn compiler_for_archive() -> &'static str {
+    copy_of_process()
+}
+
+/// The file of these tests.
+const FILE: &str = concat!("tests/", env!("CARGO_CRATE_NAME"), ".rs");
+
+fn copy_of_process() -> &'static str {
     COPY.get_or_init(|| {
         let folder = folder_of_copy();
         std::fs::create_dir_all(&folder).expect("make the folder for the copy of aic");
@@ -40,6 +69,14 @@ fn folder_of_copy() -> PathBuf {
 /// starts at the same moment would hold it open for writing until its `exec`, and Linux
 /// does not start such a file ("Text file busy").
 pub fn copy_compiler(from: &Path, to: &Path) {
+    #[cfg(unix)]
+    if recording::copy_recorder(from, to) {
+        return;
+    }
+    copy_file_that_changes(from, to);
+}
+
+fn copy_file_that_changes(from: &Path, to: &Path) {
     for _ in 0..50 {
         if from.exists() && copy_file(from, to) {
             return;
@@ -61,5 +98,7 @@ fn copy_file(from: &Path, to: &Path) -> bool {
 }
 
 extern "C" fn remove_copy() {
+    #[cfg(unix)]
+    recording::remove();
     let _ = std::fs::remove_dir_all(folder_of_copy());
 }

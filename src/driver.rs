@@ -434,6 +434,8 @@ where
     F: FnOnce() -> R + Send,
     R: Send,
 {
+    #[cfg(test)]
+    let work = crate::port_corpus::in_new_thread(work);
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name(name.to_string())

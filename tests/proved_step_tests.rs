@@ -8,11 +8,13 @@ use std::process::Command;
 
 use aicore::checks::{program_checks, FunctionChecks, Reported};
 use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, LinkOptions};
-use aicore::driver::{run_frontend_without_tests, FrontendOptions, FrontendOutput};
+use aicore::driver::{FrontendOptions, FrontendOutput};
 use aicore::ir;
 use tempfile::tempdir;
 
 mod support;
+
+use support::library::driver::run_frontend_without_tests;
 
 /// In a function `left_..` no step has a check. In a function `kept_..` the last one has.
 const STEPS: &str = r#"import std.env;

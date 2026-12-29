@@ -11,10 +11,12 @@ use aicore::cost::events::Trace;
 use aicore::cost::model::{Costs, Operation, Unknown};
 use aicore::cost::summary::{Answer, Fact, Summaries, Witness, MOST_STEPS};
 use aicore::cost::{analyze, Settings};
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::has_errors;
 use tempfile::TempDir;
 
 mod support;
+
+use support::library::driver::run_frontend;
 
 use Operation::{Allocate, Copy, CrossThread, Free, Release, Retain};
 

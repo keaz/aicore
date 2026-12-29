@@ -400,12 +400,12 @@ fn every_aic_code_block_in_docs_compiles() {
         .min(8);
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| loop {
+            scope.spawn(support::corpus::in_new_thread(|| loop {
                 let index = next.fetch_add(1, Ordering::SeqCst);
                 let Some(job) = jobs.get(index) else { break };
                 let outcome = run_job(job, &scratch.path().join(format!("block{index}")));
                 results.lock().expect("results lock").push((index, outcome));
-            });
+            }));
         }
     });
 

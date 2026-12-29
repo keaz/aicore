@@ -4077,23 +4077,25 @@ fn selfhost_release_provenance_generation_is_deterministic() {
 fn selfhost_compiler() -> &'static Path {
     static COMPILER: OnceLock<PathBuf> = OnceLock::new();
     COMPILER.get_or_init(|| {
-        let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("statements_aic_selfhost");
-        let build = Command::new(support::aic())
-            .arg("build")
-            .arg("compiler/aic/tools/aic_selfhost")
-            .arg("-o")
-            .arg(&bin)
-            .arg("--release")
-            .current_dir(repo_root())
-            .output()
-            .expect("build aic_selfhost");
-        assert!(
-            build.status.success(),
-            "aic_selfhost build failed\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&build.stdout),
-            String::from_utf8_lossy(&build.stderr)
-        );
-        bin
+        support::corpus::for_all_tests("selfhost_compiler", || {
+            let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("statements_aic_selfhost");
+            let build = Command::new(support::aic())
+                .arg("build")
+                .arg("compiler/aic/tools/aic_selfhost")
+                .arg("-o")
+                .arg(&bin)
+                .arg("--release")
+                .current_dir(repo_root())
+                .output()
+                .expect("build aic_selfhost");
+            assert!(
+                build.status.success(),
+                "aic_selfhost build failed\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&build.stdout),
+                String::from_utf8_lossy(&build.stderr)
+            );
+            bin
+        })
     })
 }
 

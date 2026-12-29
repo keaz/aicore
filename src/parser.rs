@@ -410,6 +410,8 @@ pub fn parse(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
 /// Like [`parse`], with the names of types as the source has them: `UInt` stays, which is
 /// `USize` in every other program. The formatter uses it.
 pub fn parse_as_written(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
+    #[cfg(test)]
+    let _recorded = crate::port_corpus::text_in_library("parser::parse_as_written", file, source);
     let (tokens, mut diagnostics) = lex(source, file);
     let mut parser = Parser::new(file, tokens);
     parser.source = source;
@@ -426,6 +428,9 @@ pub(crate) fn parse_with_item_ranges(
     source: &str,
     file: &str,
 ) -> (Option<Program>, Vec<Span>, Vec<Diagnostic>) {
+    #[cfg(test)]
+    let _recorded =
+        crate::port_corpus::text_in_library("parser::parse_with_item_ranges", file, source);
     let (tokens, mut diagnostics) = lex(source, file);
     let mut parser = Parser::new(file, tokens);
     parser.source = source;
@@ -471,6 +476,8 @@ fn parse_with_step_budget(
     file: &str,
     step_budget: Option<usize>,
 ) -> (Option<Program>, Vec<Diagnostic>, ParseStats) {
+    #[cfg(test)]
+    let _recorded = crate::port_corpus::text_in_library("parser::parse", file, source);
     let (tokens, mut diagnostics) = lex(source, file);
     let (mut parser, program) =
         foreign_forms::parse(source, file, tokens, step_budget, &mut diagnostics);
@@ -8201,7 +8208,7 @@ mod tests {
 
     #[test]
     fn consumed_local_names_move_but_headers_are_replayable() {
-        use crate::lexer::{lex, TokenKind};
+        use crate::lexer::{recorded::lex, TokenKind};
 
         let source = "module app.main; import a.b; // λ\nfn f(value: Int) -> Int { value }";
         let (tokens, errors) = lex(source, "test.aic");
@@ -8239,7 +8246,7 @@ mod tests {
 
     #[test]
     fn failed_name_reads_leave_literals_and_the_step_budget_intact() {
-        let (tokens, _) = crate::lexer::lex("12_345u64", "test.aic");
+        let (tokens, _) = crate::lexer::recorded::lex("12_345u64", "test.aic");
         let mut parser = super::Parser::new("test.aic", tokens.clone());
         assert!(parser.expect_ident("E1049", "expected name").is_none());
         assert_eq!(parser.tokens, tokens);
