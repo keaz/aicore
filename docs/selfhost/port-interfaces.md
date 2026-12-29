@@ -91,7 +91,8 @@ The first line has the version and the level that `clang` gets. A debug build ta
 ```text
 ; llvm text, version 1, for clang -O1
 ; file main.ll
+target datalayout = "e-i64:64-i128:128"
 source_filename = "main.ll"
 ```
 
-A workspace has a line `; package <name>` before each member. Two parts depend on the computer: the text has the attributes of the system of `--target`, or of this computer without it. And with `--debug-info` a build for x86-64 with a `clang` before version 18 gets another layout of the types of 128 bits, which this text does not have.
+A workspace has a line `; package <name>` before each member. Two parts depend on the computer: the text has the attributes of the system of `--target`, or of this computer without it. And a `clang` before version 18 for x86-64, or before version 20 for WebAssembly, places a 128-bit integer at a multiple of 8. Such a build has no `-i128:128` in the first line of a file, and `--debug-info` has other numbers for these types. This text always has the line for a new `clang`, so it does not depend on the installed one.

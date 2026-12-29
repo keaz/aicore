@@ -2388,6 +2388,124 @@ async fn main() -> Int effects { io, concurrency } capabilities { io, concurrenc
     }
 }
 
+/// Defect 238. x86-64 stops a program when an instruction for a multiple of 16 gets another
+/// address, so without the layout in front of the LLVM text this test fails on Linux x86-64
+/// and passes on arm64. `a_place_on_the_stack_has_the_alignment_of_the_target` in
+/// `src/codegen/tests.rs` fails on each machine.
+#[test]
+fn exec_wide_integers_in_a_syntax_tree_have_their_alignment() {
+    // The value for `push` needs so many words that the compiler copies two at a time.
+    let source = r#"
+import std.box;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Place { start: Int, end: Int }
+
+enum Node {
+    Number(Int128, Place),
+    Name(String, Place),
+    Call(Box[Node], Vec[Node], Vec[(String, Node)]),
+    Record(String, Vec[(String, Node, Place)], Place),
+    Match(Box[Node], Vec[(Node, Node)], Vec[String]),
+    If(Box[Node], Vec[Node], Vec[Node], Vec[Node]),
+    Block(Vec[Node], Vec[Place], Vec[Vec[Node]], Vec[Int]),
+    Text(Vec[String], Vec[Vec[String]], Vec[Node]),
+}
+
+fn record(depth: Int) -> Node {
+    let mut fields = [];
+    for n in 0..3 {
+        let place = Place { start: n, end: depth };
+        let value = if depth == 0 { Number(100000000000000000000i128, place) } else { record(depth - 1) };
+        fields = fields.push((f"field{n}", value, place));
+    };
+    Record("R", fields, Place { start: 0, end: depth })
+}
+
+fn sum(node: Node) -> Int128 {
+    match node {
+        Number(n, place) => n + (place.start as Int128),
+        Record(_, fields, _) => {
+            let mut all = 0i128;
+            for field in fields { all += sum(field.1) + (field.2.end as Int128); };
+            all
+        },
+        _ => 0i128,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{sum(record(2))}");
+    0
+}
+"#;
+    for opt_level in [OptimizationLevel::Debug, OptimizationLevel::O2] {
+        let (code, stdout, stderr) = compile_and_run_at(source, opt_level);
+        assert_eq!(
+            stdout, "2700000000000000000042\n",
+            "at {opt_level:?}: {stderr}"
+        );
+        assert_eq!(code, 0, "at {opt_level:?}: {stderr}");
+    }
+}
+
+/// The C runtime keeps and copies these values, so its places need the same alignment.
+#[test]
+fn exec_wide_integers_in_each_container_have_their_alignment() {
+    let source = r#"
+import std.box;
+import std.concurrent;
+import std.io;
+import std.map;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+struct Wide { name: String, value: Int128, more: Option[Int128], at: Int }
+
+fn wide(n: Int) -> Wide {
+    Wide { name: f"w{n}", value: (n as Int128) * 100000000000000000000i128, more: Some(n as Int128), at: n }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut list = [];
+    for n in 0..40 { list = list.push(wide(40 - n)); };
+    let sorted = list.sort(|a, b| a.at < b.at);
+    let mut by_value: Map[Int128, Wide] = map.new_map();
+    for one in sorted { by_value = by_value.insert(one.value, one); };
+    let boxed = box.new_box(wide(7));
+    let mut all = (*boxed).value;
+    for n in 1..41 {
+        match by_value.get((n as Int128) * 100000000000000000000i128) {
+            Some(one) => { all += one.value + one.more.unwrap_or(0i128); },
+            None => (),
+        };
+    };
+    let Ok((sender, receiver)) = try_buffered_channel::[Wide](3) else { return 1; };
+    for n in 1..4 { let _ = send(sender, wide(n)); };
+    for _ in 0..3 {
+        match recv(receiver) {
+            Ok(one) => { all += one.value; },
+            Err(_) => (),
+        };
+    };
+    println_str(f"{all}");
+    0
+}
+"#;
+    for opt_level in [OptimizationLevel::Debug, OptimizationLevel::O2] {
+        let (code, stdout, stderr) = compile_and_run_at(source, opt_level);
+        assert_eq!(
+            stdout, "83300000000000000000820\n",
+            "at {opt_level:?}: {stderr}"
+        );
+        assert_eq!(code, 0, "at {opt_level:?}: {stderr}");
+    }
+}
+
 #[test]
 fn exec_struct_methods_associated_and_instance_calls() {
     let src = r#"

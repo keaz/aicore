@@ -1,1 +1,1 @@
-- A program with 128-bit integers in structs, enums or tuples does not stop with a memory error on x86-64 Linux.
+- Programs for Linux on x64 with an `Int128` or `UInt128` inside a larger value could stop with a memory error, in version 0.1.0 too. This is a value of a struct, an enum or a tuple with many fields, such as a node of a syntax tree, for example when `push` puts it into a `Vec`. Debug builds and builds with `--release` were affected, but not `-O0`. Build such a program again. Programs without 128-bit integers and programs for ARM are not affected.
