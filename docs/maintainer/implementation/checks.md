@@ -351,3 +351,12 @@ uses `if` and `exit 1`.
 - `tests/support/library.rs` has the functions of the library that compile a source. Each one writes a record and calls the function of the same name.
 - `scripts/port/corpus.py` makes the corpus from the records and compares them. It ignores a record that is older than its test program or than a source of the repository. `scripts/port/corpus_tests.py` tests it.
 - `tests/port_corpus_tests.rs` shows that a new wrong program in a test makes the check fail until the update.
+
+## The Comparison Of Two Compilers (SELF-T3, #662)
+
+[The plan of the port](../../selfhost/port-plan.md#the-comparison) describes the comparison, the ratchet list and the exceptions. The parts:
+
+- `scripts/port/equal.py` reads the lists, writes the entries as files, gives the pairs to the measuring processes and writes the report. `History` finds a pair that left the ratchet list. `inputs_of` says what a compiler gets for an entry.
+- `scripts/port/measure.py` runs both compilers and compares their files. It is a process of its own for each job, and imports little: on Linux the peak memory of a program is at least that of the process that started it.
+- `scripts/port/equal_tests.py` tests both with small test compilers in shell: one that is equal, and others with one planted difference. `make port-equal` runs it first.
+- The job `tests-linux-full` of CI and the first job of the release get all commits (`fetch-depth: 0`), because the tool reads the history of the list.

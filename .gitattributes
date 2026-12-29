@@ -9,6 +9,8 @@ docs/errors/catalog.md merge=union
 scripts/ci/example-results.txt merge=union
 
 # One line for each entry. `scripts/port/corpus.py` reads two lines for one entry as one, and
-# `make port-corpus` writes them in order again.
+# `make port-corpus` writes them in order again. `scripts/port/equal.py` does the same for the
+# ratchet list `equal.json`.
 tests/port/corpus.json merge=union
+tests/port/equal.json merge=union
 tests/port/corpus/*.jsonl merge=union

@@ -56,7 +56,7 @@ A ratio is the number of the candidate divided by the number of the reference, o
 | S4 (`#691`) | 2.0 | 2.0 | the commands of S4 for the corpus | `make port-equal-all` |
 | S5 (`#694`) | 1.5 | 1.5 | `check`, debug builds and release builds of five programs, each also after a change of one file | `make port-speed` |
 
-These commands do not exist yet. `#662` adds `make port-equal` and `make port-equal-all`: the report has both ratios, and a limit for each is an option of the tool. `#694` adds `make port-speed`. No gate can pass before its command exists.
+[The comparison](#the-comparison) describes `make port-equal-all`. Its report has both ratios, and a limit for each is an option. `make port-speed` does not exist yet: `#694` adds it, and the gate of S5 cannot pass before.
 
 The equal bytes of [port-decision.md](port-decision.md#milestones) are a condition of each gate too. A change of a number needs a decision of the owner and a line in this record.
 
@@ -111,6 +111,88 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 - `std` as a part of an entry. A program is compiled with the `std` of this repository, also when its test changed a copy.
 - Packages from git or from a registry that a test makes. The entry has the project, and its commands can fail without them.
 - Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.aic`.
+
+## The Comparison
+
+`scripts/port/equal.py` gives the same command and the same entry of the corpus to both compilers. It compares the bytes of standard output, the bytes of standard error and the exit code.
+
+- `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. While the list is empty, it runs only the tests of the tool and the checks of the two lists.
+- `make port-equal-all` checks all pairs of the corpus, and prints the share of equal pairs for each command.
+
+| Variable | Meaning |
+|---|---|
+| `REFERENCE` | The command of the reference. Without it: a copy of `target/debug/aic`. |
+| `CANDIDATE` | The command of the candidate. Without it: the reference. |
+| `OPTIONS` | More options of the tool, see below. |
+
+There is no candidate before `#667`. Until then, `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
+
+A gate needs release builds:
+
+```bash
+make port-equal-all REFERENCE=target/release/aic CANDIDATE=<file> OPTIONS="--time-limit 3 --memory-limit 3"
+```
+
+| Option | Meaning |
+|---|---|
+| `--time-limit <ratio>`, `--memory-limit <ratio>` | Fail when the ratio is above this number. |
+| `--command "ast --json"` | Only this command. The option can be there more than once. Only for `make port-equal-all`. |
+| `--add` | Add the equal pairs to the ratchet list. Only for `make port-equal-all`. |
+| `--jobs <number>` | So many pairs run at the same time. Without it: one for each processor. |
+| `--timeout <seconds>` | The limit for one run, 60 without the option. A run without an end is a difference, also when both compilers have none. |
+
+The commands that the tool knows are in `COMMANDS` at its start: `check --json`, `ast --json` and `ir --emit json`. An issue that ports another command adds it there.
+
+### What A Compiler Gets
+
+Both compilers run in the same folder, so that a path in the output is the same. They use the `std` of this repository. No variable `AIC_*` of the user counts.
+
+- A file or a package of the repository: its path. The working folder is the repository.
+- Another entry: its files are in `target/port-equal/entries/<identifier>`, and that is the working folder. The input is `main.aic` or `src/main.aic`, or the folder of the package. An entry with more packages has more inputs. When a package or a folder has no program, each of its sources is an input too. The pair is equal when all inputs are equal.
+
+### A Difference
+
+The tool names the pair, the first different line on both sides, and a command that shows the result of the candidate again:
+
+```text
+`check --json` for 000525b05853589f098a: standard output, line 3
+    reference: '    "code": "E1214",\n'
+    candidate: '    "code": "E1215",\n'
+    cd target/port-equal/entries/000525b05853589f098a && aicc check --json main.aic
+```
+
+It prints the first ten pairs. `target/port-equal/report.json` has all of them.
+
+### The Report
+
+The report has the exit codes, the time and the peak memory of both compilers for each pair. For the whole run it has the two ratios:
+
+- Time: the sum of the times of the candidate, divided by the sum of the times of the reference. In one half of the pairs the candidate runs first, because the second run finds the files in the memory of the system.
+- Peak memory: the same with the sum of the peaks. The highest peak of each compiler is in the report too.
+
+On Linux, the system reports for a small program at least the memory of the process that started it. `least_peak` in the report is this number.
+
+### The Ratchet List
+
+`tests/port/equal.json` has one line for each entry, with the commands that must be equal. The line `"*"` is for all entries, also for those that come later. `--add` writes this line when all pairs of a command are equal.
+
+**The list only grows.** `make port-equal` reads the history of the list. It fails when a commit, a merge or a change without a commit takes a pair away. When there is a good reason, the message of the commit has it:
+
+```text
+Ratchet-Removed: <reason>
+```
+
+A pair can leave without a reason together with its entry, for example when a test has a new source. `make port-equal` then names the command that removes such lines: `python3 scripts/port/equal.py prune`. The check needs all commits, so it fails in a clone with only a part of the history.
+
+### The Exceptions
+
+`tests/port/exceptions.json` lists the pairs that may be different:
+
+```json
+[{"command": "check --json", "entry": "<identifier>", "reason": "<one sentence>", "issue": 662}]
+```
+
+Each exception needs a reason and the number of an issue. The tool fails when an exception is equal, so that it leaves the list. It also fails when there are more than 20: then the comparison proves nothing, and ["When The Port Stops"](port-decision.md#when-the-port-stops) counts.
 
 ## Rules For Each Issue Of The Port
 

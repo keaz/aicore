@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""The comparison of two compilers: the same bytes for the same command and input (#662).
+
+    equal.py list   check each pair of the ratchet list (`make port-equal`)
+    equal.py all    check each pair of the corpus (`make port-equal-all`)
+    equal.py prune  take the entries out of the list that left the corpus
+
+A pair is a command and an entry of the corpus. It is equal when both compilers write the same
+bytes to standard output and to standard error and have the same exit code.
+
+`tests/port/equal.json` is the ratchet list: these pairs must be equal. It only grows. A commit
+that takes a pair away says why in a line of its message, `Ratchet-Removed: <reason>`.
+`tests/port/exceptions.json` has the pairs that may be different, each with a reason and an issue.
+`docs/selfhost/port-plan.md` describes both.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import math
+import os
+import queue
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import tomllib
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from pathlib import Path, PurePosixPath
+from typing import Any, NamedTuple
+
+import corpus as corpora
+from corpus import MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
+
+# The commands that can be compared, as they are in the lists. Each one gets an input of the
+# entry as its last argument, and must not write into the folder of the entry.
+COMMANDS = ("check --json", "ast --json", "ir --emit json")
+LIST = "equal.json"
+EXCEPTIONS = "exceptions.json"
+# With more exceptions the comparison proves nothing: "When The Port Stops" in
+# docs/selfhost/port-decision.md.
+MOST_EXCEPTIONS = 20
+# In the ratchet list: each entry of the corpus, also one that comes later.
+EVERY = "*"
+VERSION = 1
+FOLDER = Path("target/port-equal")
+REASON = re.compile(r"^Ratchet-Removed: *\S", re.MULTILINE)
+SHOWN = 10
+
+
+class Pair(NamedTuple):
+    command: str
+    entry: str
+
+    def __str__(self) -> str:
+        return f"`{self.command}` for {self.entry}"
+
+
+# ---- The two lists ----
+
+
+def read_list(text: str, name: str) -> set[Pair]:
+    """The pairs of the ratchet list. After a merge an entry can have two lines."""
+    try:
+        lines = json.loads(text, object_pairs_hook=lambda pairs: pairs)
+        pairs = set()
+        for entry, commands in lines:
+            if entry == "version":
+                if commands != VERSION:
+                    raise Unusable(f"{name}: this tool reads version {VERSION}, not {commands}")
+                continue
+            if not isinstance(commands, list) or not all(isinstance(it, str) for it in commands):
+                raise Unusable(f"{name}: {entry} needs a list of commands")
+            pairs |= {Pair(command, entry) for command in commands}
+        return pairs
+    except (ValueError, TypeError) as error:
+        raise Unusable(f"{name}: {error}") from error
+
+
+def text_of_list(pairs: Iterable[Pair]) -> str:
+    """One line for each entry, so that two branches that add pairs merge."""
+    commands: dict[str, list[str]] = {}
+    for pair in sorted(pairs):
+        commands.setdefault(pair.entry, []).append(pair.command)
+    lines = [f"{corpora.line(it)}: {corpora.line(commands[it])},\n" for it in sorted(commands)]
+    # The last line is always the same, so each other line ends with a comma.
+    return "{\n" + "".join(lines) + f'"version": {VERSION}\n}}\n'
+
+
+def covers(pairs: set[Pair], pair: Pair) -> bool:
+    return pair in pairs or Pair(pair.command, EVERY) in pairs
+
+
+def read_exceptions(path: Path) -> dict[Pair, dict[str, Any]]:
+    try:
+        values = json.loads(path.read_text(encoding="utf-8"))
+        found: dict[Pair, dict[str, Any]] = {}
+        for value in values:
+            pair = Pair(value["command"], value["entry"])
+            if pair in found:
+                raise Unusable(f"{path}: {pair} is there two times")
+            if not isinstance(value["reason"], str) or not value["reason"].strip():
+                raise Unusable(f"{path}: {pair} has no reason")
+            issue = value["issue"]
+            if type(issue) is not int or issue < 1:
+                raise Unusable(f"{path}: {pair} needs the number of an issue")
+            found[pair] = value
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise Unusable(f"{path}: {error!r}") from error
+    if len(found) > MOST_EXCEPTIONS:
+        raise Unusable(
+            f"{path}: {len(found)} exceptions, and {MOST_EXCEPTIONS} is the limit. With more, the "
+            'comparison proves nothing: see "When The Port Stops" in docs/selfhost/port-decision.md'
+        )
+    return found
+
+
+def unknown_pairs(name: str, pairs: Iterable[Pair], corpus: Corpus) -> Iterator[str]:
+    for pair in sorted(pairs):
+        if pair.command not in COMMANDS:
+            yield f"{name}: {pair}: `equal.py` does not know this command"
+        elif pair.entry not in corpus.entries and (pair.entry != EVERY or name == EXCEPTIONS):
+            yield f"{name}: {pair}: the corpus has no such entry"
+
+
+# ---- The ratchet: no pair leaves the list without a reason ----
+
+
+class History:
+    """The ratchet list in the commits of the repository."""
+
+    def __init__(self, root: Path, file: Path):
+        self.root = root
+        self.list = file.as_posix()
+        self.index = (file.parent / corpora.INDEX).as_posix()
+
+    def git(self, *arguments: str) -> str:
+        command = ["git", "-C", str(self.root), *arguments]
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+        if done.returncode:
+            raise Unusable(f"{shlex.join(command)}: {done.stderr.strip()}")
+        return done.stdout
+
+    @functools.cache
+    def pairs(self, commit: str) -> set[Pair]:
+        text = self.file(commit, self.list)
+        return set() if text is None else read_list(text, f"{commit}:{self.list}")
+
+    def entries(self, commit: str) -> set[str]:
+        return set(json.loads(self.file(commit, self.index) or "{}"))
+
+    def file(self, commit: str, name: str) -> str | None:
+        """The text of a file in a commit. `ls-tree` prints `<mode> blob <object>` and its name."""
+        found = self.git("ls-tree", commit, "--", name)
+        return self.git("cat-file", "blob", found.split()[2]) if found else None
+
+    def problems(self, now: set[Pair], entries: Iterable[str]) -> Iterator[str]:
+        """The pairs that a commit took away without a reason, and those that a change takes away."""
+        head, is_shallow = self.git("rev-parse", "HEAD", "--is-shallow-repository").split()
+        if is_shallow == "true":
+            raise Unusable(
+                "this clone has only a part of the history, so nobody knows whether a pair left "
+                "the ratchet list. Run `git fetch --unshallow`"
+            )
+        # Each commit with another list than one of its parents.
+        log = self.git("log", "--full-history", "--format=%H %P", head, "--", self.list)
+        for line in log.splitlines():
+            commit, *parents = line.split()
+            before = self.before(parents)
+            if lost := self.lost(before, self.pairs(commit), lambda: self.entries(commit)):
+                if not REASON.search(self.git("log", "-1", "--format=%B", commit)):
+                    yield from self.message(f"commit {commit[:10]}", lost)
+        if lost := self.lost(self.pairs(head), now, lambda: set(entries)):
+            yield from self.message("the change that is not committed", lost)
+
+    def before(self, parents: list[str]) -> set[Pair]:
+        """What a commit has to keep. A merge keeps what each side has or added."""
+        lists = [self.pairs(parent) for parent in parents]
+        if len(lists) < 2:
+            return lists[0] if lists else set()
+        bases = self.git("merge-base", "--octopus", *parents).split()
+        old = self.pairs(bases[0]) if bases else set()
+        return {
+            pair
+            for pair in set().union(*lists)
+            if not covers(old, pair) or all(covers(pairs, pair) for pairs in lists)
+        }
+
+    @staticmethod
+    def lost(before: set[Pair], after: set[Pair], entries: Any) -> list[Pair]:
+        """A pair can leave together with its entry of the corpus."""
+        lost = [pair for pair in sorted(before) if not covers(after, pair)]
+        there = entries() if lost else set()
+        return [pair for pair in lost if pair.entry == EVERY or pair.entry in there]
+
+    def message(self, who: str, lost: list[Pair]) -> Iterator[str]:
+        yield f"{LIST}: {who} takes {number(len(lost), 'pair')} out of the ratchet list:"
+        yield from (f"    {pair}" for pair in lost[:SHOWN])
+        if len(lost) > SHOWN:
+            yield f"    and {len(lost) - SHOWN} more"
+        yield "    The list only grows. Put them back, or say why in the message of the commit:"
+        yield "    Ratchet-Removed: <reason>"
+
+
+# ---- The inputs of an entry ----
+
+
+def inputs_of(files: Iterable[str], text: Any) -> list[str]:
+    """What a compiler gets for an entry with these files, below its folder.
+
+    That is its package, or each one when it has more. A package without a program and a folder
+    without `main.aic` have no file where a compiler starts, so each source is an input.
+    `text` gives the text of a file.
+    """
+    files = sorted(files)
+    sources = [file for file in files if file.endswith(".aic")]
+    packages = {str(PurePosixPath(it).parent) for it in files if PurePosixPath(it).name == MANIFEST}
+    found = ["."] if WORKSPACE in files else []
+    if not packages:
+        main = [file for file in ("main.aic", "src/main.aic") if file in files]
+        return found + (main[:1] or sources)
+    of_package: dict[str, list[str]] = {folder: [] for folder in packages}
+    for source in sources:
+        around = [str(it) for it in PurePosixPath(source).parents if str(it) in packages]
+        if around:
+            of_package[around[0]].append(source)
+    for folder, own in sorted(of_package.items()):
+        if folder not in found:
+            found.append(folder)
+        if main_of(text(str(PurePosixPath(folder) / MANIFEST)), folder) not in own:
+            found += own
+    return found
+
+
+def main_of(manifest: bytes, folder: str) -> str:
+    try:
+        main = tomllib.loads(manifest.decode()).get("package", {}).get("main", "src/main.aic")
+        return str(PurePosixPath(folder) / main)
+    except (ValueError, AttributeError, TypeError):
+        # The compiler reports the error of the manifest.
+        return ""
+
+
+class Inputs:
+    """The folder and the inputs of each entry. The own entries of the corpus become files."""
+
+    def __init__(self, corpus: Corpus, repository: Repository, folder: Path):
+        self.corpus = corpus
+        self.repository = repository
+        self.folder = folder
+
+    def write(self, names: set[str]) -> None:
+        shutil.rmtree(self.folder, ignore_errors=True)
+        chosen = Corpus(self.corpus.folder)
+        chosen.entries = {name: self.corpus.entries[name] for name in names}
+        corpora.extract(chosen, self.repository, self.folder)
+
+    def of(self, name: str) -> tuple[Path, list[str]]:
+        files = self.corpus.entries[name].files
+        if files is None:
+            return self.repository.root, [name]
+        folder = self.folder / name
+        return folder, inputs_of(files, lambda file: (folder / file).read_bytes())
+
+
+# ---- The runs ----
+
+
+class Options(NamedTuple):
+    reference: list[str]
+    candidate: list[str]
+    jobs: int
+    timeout: float
+
+
+def environment(root: Path) -> dict[str, str]:
+    """Both compilers use the `std` of this repository, and no setting of the user."""
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("AIC_")}
+    return kept | {"AIC_STD_ROOT": str(root / "std"), "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def run_pairs(pairs: list[Pair], inputs: Inputs, options: Options, folder: Path) -> dict[str, Any]:
+    """Runs both compilers for each pair, `jobs` pairs at the same time."""
+    tasks: queue.SimpleQueue[int] = queue.SimpleQueue()
+    for at in range(len(pairs)):
+        tasks.put(at)
+    results: list[dict[str, Any] | None] = [None] * len(pairs)
+    least: list[int] = []
+    problems: list[str] = []
+
+    def work(name: str) -> None:
+        program = [sys.executable, "-S", str(Path(__file__).with_name("measure.py"))]
+        with subprocess.Popen(
+            [*program, str(folder / name)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=environment(inputs.repository.root),
+            text=True,
+            encoding="utf-8",
+        ) as process:
+            least.append(json.loads(process.stdout.readline())["least_peak"])
+            while not problems:
+                try:
+                    at = tasks.get_nowait()
+                except queue.Empty:
+                    break
+                pair = pairs[at]
+                where, given = inputs.of(pair.entry)
+                task = {
+                    "number": at,
+                    "folder": str(where),
+                    "inputs": given,
+                    "timeout": options.timeout,
+                    "candidate_first": at % 2 == 1,
+                    "reference": [*options.reference, *pair.command.split()],
+                    "candidate": [*options.candidate, *pair.command.split()],
+                }
+                process.stdin.write(json.dumps(task) + "\n")
+                process.stdin.flush()
+                answer = process.stdout.readline()
+                if not answer:
+                    problems.append(f"{pair}: the measurement stopped, see the error above")
+                    break
+                results[at] = json.loads(answer)
+            process.stdin.close()
+
+    def guarded(name: str) -> None:
+        try:
+            work(name)
+        except Exception as error:  # A thread cannot give it to the caller.
+            problems.append(f"{type(error).__name__}: {error}")
+
+    names = [f"job-{at}" for at in range(min(options.jobs, len(pairs)))]
+    threads = [threading.Thread(target=guarded, args=(name,)) for name in names]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for name in names:
+        shutil.rmtree(folder / name, ignore_errors=True)
+    if problems:
+        raise Unusable("\n".join(problems))
+    return {"results": results, "least_peak": max(least, default=0)}
+
+
+# ---- The report ----
+
+
+def ratio(candidate: float, reference: float) -> float | None:
+    return candidate / reference if reference else None
+
+
+def report_of(
+    pairs: list[Pair], ran: dict[str, Any], exceptions: Iterable[Pair], options: Options
+) -> dict[str, Any]:
+    results = ran["results"]
+    sides: dict[str, dict[str, float]] = {}
+    for side in ("reference", "candidate"):
+        sides[side] = {
+            "seconds": sum(it[side]["seconds"] for it in results),
+            "sum_of_peaks": sum(it[side]["peak"] for it in results),
+            "highest_peak": max((it[side]["peak"] for it in results), default=0),
+        }
+    commands: dict[str, Any] = {}
+    for pair, result in zip(pairs, results):
+        of = commands.setdefault(pair.command, {"pairs": 0, "equal": 0, "reference_exit": Counter()})
+        of["pairs"] += 1
+        of["equal"] += result["difference"] is None
+        of["reference_exit"].update(str(code) for code in result["reference"]["exit"])
+    for of in commands.values():
+        of["share"] = of["equal"] / of["pairs"]
+    excepted = set(exceptions)
+    reference, candidate = sides["reference"], sides["candidate"]
+    return {
+        "version": VERSION,
+        "reference": options.reference,
+        "candidate": options.candidate,
+        "jobs": options.jobs,
+        "commands": commands,
+        "sides": sides,
+        "time_ratio": ratio(candidate["seconds"], reference["seconds"]),
+        "memory_ratio": ratio(candidate["sum_of_peaks"], reference["sum_of_peaks"]),
+        # Linux reports no lower peak than this.
+        "least_peak": ran["least_peak"],
+        "pairs": [
+            {
+                "command": pair.command,
+                "entry": pair.entry,
+                "equal": result["difference"] is None,
+                "exception": pair in excepted,
+                "difference": result["difference"],
+                "reference": result["reference"],
+                "candidate": result["candidate"],
+            }
+            for pair, result in zip(pairs, results)
+        ],
+    }
+
+
+def percent(part: int, whole: int) -> str:
+    """Two digits, and never 100 when a pair is missing."""
+    return f"{math.floor(part * 10_000 / whole) / 100:.2f} %"
+
+
+def number(count: int, noun: str) -> str:
+    return f"{count} {noun}" + ("" if count == 1 else "s")
+
+
+def explained(value: dict[str, Any], options: Options, inputs: Inputs) -> Iterator[str]:
+    """One different pair: its name, the first difference, and how to see it."""
+    found = value["difference"]
+    pair = Pair(value["command"], value["entry"])
+    line = f", line {found['line']}" if "line" in found else ""
+    yield f"{pair}: {found['what']}{line}"
+    yield f"    reference: {found['reference']}"
+    yield f"    candidate: {found['candidate']}"
+    where, _ = inputs.of(pair.entry)
+    command = [*options.candidate, *pair.command.split(), found["input"]]
+    yield f"    cd {shlex.quote(str(where))} && {shlex.join(command)}"
+
+
+def print_summary(report: dict[str, Any]) -> None:
+    for command, of in sorted(report["commands"].items()):
+        codes = ", ".join(f"{code}: {n}" for code, n in sorted(of["reference_exit"].items()))
+        print(
+            f"port-equal: `{command}`: {of['equal']} of {of['pairs']} pairs are equal "
+            f"({percent(of['equal'], of['pairs'])}); exit codes of the reference: {codes}"
+        )
+    sides = report["sides"]
+    for what, key, unit, size in (
+        ("time", "seconds", "s", 1),
+        ("peak memory of all pairs", "sum_of_peaks", "MB", 1e6),
+    ):
+        name = "time_ratio" if key == "seconds" else "memory_ratio"
+        print(
+            f"port-equal: {what}: reference {sides['reference'][key] / size:.1f} {unit}, "
+            f"candidate {sides['candidate'][key] / size:.1f} {unit}, ratio {report[name]:.3f}"
+        )
+
+
+def problems_of_report(
+    report: dict[str, Any], limits: dict[str, float | None], inputs: Inputs, options: Options
+) -> list[str]:
+    problems = []
+    different = [it for it in report["pairs"] if not it["equal"] and not it["exception"]]
+    for value in different[:SHOWN]:
+        problems += explained(value, options, inputs)
+    if len(different) > SHOWN:
+        problems.append(f"{len(different) - SHOWN} more pairs are different, see the report")
+    for value in report["pairs"]:
+        if value["equal"] and value["exception"]:
+            pair = Pair(value["command"], value["entry"])
+            problems.append(f"{EXCEPTIONS}: {pair} is equal, so take the exception away")
+    for name, limit in limits.items():
+        if limit is not None and report[name] is not None and report[name] > limit:
+            what = name.replace("_", " ")
+            problems.append(f"the {what} is {report[name]:.3f}, and the limit is {limit:g}")
+    return problems
+
+
+# ---- The commands of this tool ----
+
+
+def command_line(text: str) -> list[str]:
+    """The words of a compiler command. The program gets its whole path."""
+    words = shlex.split(text)
+    program = shutil.which(words[0]) if words else None
+    if program is None:
+        raise Unusable(f"there is no program `{text}`. For `target/debug/aic`, run `make build`")
+    # The other words can be files too, such as the script of an interpreter.
+    others = [str(Path(it).absolute()) if Path(it).is_file() else it for it in words[1:]]
+    return [str(Path(program).absolute()), *others]
+
+
+def with_new_pairs(listed: set[Pair], report: dict[str, Any], corpus: Corpus) -> set[Pair]:
+    """The list with the equal pairs of a run. `*` when no entry is missing."""
+    listed = set(listed)
+    for command in report["commands"]:
+        if Pair(command, EVERY) in listed:
+            continue
+        of = [it for it in report["pairs"] if it["command"] == command]
+        done = {it["entry"] for it in of if it["equal"] or it["exception"]}
+        if done == corpus.entries.keys():
+            listed = {pair for pair in listed if pair.command != command}
+            listed.add(Pair(command, EVERY))
+        else:
+            listed |= {Pair(command, it["entry"]) for it in of if it["equal"]}
+    return listed
+
+
+def main(arguments: list[str], root: Path = ROOT) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
+    commands = parser.add_subparsers(dest="what", required=True)
+    for name in ("list", "all"):
+        running = commands.add_parser(name)
+        running.add_argument("--reference", required=True, help="the command of the compiler")
+        running.add_argument("--candidate", required=True, help="the command of the other one")
+        running.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+        running.add_argument("--timeout", type=float, default=60, help="seconds for one run")
+        running.add_argument("--time-limit", type=float, help="the highest ratio of the times")
+        running.add_argument("--memory-limit", type=float, help="the same for the peak memory")
+        running.add_argument("--report", type=Path, default=root / FOLDER / "report.json")
+        if name == "all":
+            running.add_argument("--command", action="append", choices=COMMANDS)
+            running.add_argument(
+                "--add", action="store_true", help="add the equal pairs to the ratchet list"
+            )
+    commands.add_parser("prune")
+    given = parser.parse_args(arguments)
+    try:
+        return run(given, root)
+    except Unusable as error:
+        print(f"port-equal: {error}", file=sys.stderr)
+        return 1
+
+
+def run(given: argparse.Namespace, root: Path) -> int:
+    folder = root / corpora.CORPUS
+    file = folder / LIST
+    listed = read_list(file.read_text(encoding="utf-8"), LIST)
+    corpus = Corpus.read(folder)
+    if given.what == "prune":
+        kept = {it for it in listed if it.entry == EVERY or it.entry in corpus.entries}
+        corpora.write(file, text_of_list(kept))
+        print(f"port-equal: {number(len(listed - kept), 'pair')} left with their entries")
+        return 0
+    exceptions = read_exceptions(folder / EXCEPTIONS)
+    problems = [
+        *unknown_pairs(LIST, listed, corpus),
+        *unknown_pairs(EXCEPTIONS, exceptions, corpus),
+        *History(root, corpora.CORPUS / LIST).problems(listed, corpus.entries),
+    ]
+    if any("no such entry" in problem for problem in problems):
+        problems.append("For entries that left the corpus: python3 scripts/port/equal.py prune")
+    if problems:
+        raise Unusable("\n".join(problems))
+    if given.what == "all":
+        pairs = [Pair(it, name) for it in given.command or COMMANDS for name in corpus.entries]
+    else:
+        pairs = [it for it in listed if it.entry != EVERY]
+        every = [it.command for it in listed if it.entry == EVERY]
+        pairs += [Pair(it, name) for it in every for name in corpus.entries]
+    pairs = sorted(set(pairs))
+    if not pairs:
+        print("port-equal: ok, the ratchet list has no pair yet")
+        return 0
+    if given.jobs < 1 or given.timeout <= 0:
+        raise Unusable("`--jobs` and `--timeout` need a number above zero")
+    options = Options(
+        command_line(given.reference), command_line(given.candidate), given.jobs, given.timeout
+    )
+    if options.reference == options.candidate:
+        if given.what == "list":
+            raise Unusable(
+                "the reference is on both sides, and that proves nothing for the pairs of the "
+                "ratchet list. Name the candidate, for example `make port-equal CANDIDATE=<file>`"
+            )
+        print("port-equal: the reference is on both sides: are its bytes the same in two runs?")
+    work = root / FOLDER
+    inputs = Inputs(corpus, Repository(root), work / "entries")
+    inputs.write({pair.entry for pair in pairs})
+    ran = run_pairs(pairs, inputs, options, work)
+    report = report_of(pairs, ran, exceptions, options)
+    given.report.parent.mkdir(parents=True, exist_ok=True)
+    corpora.write(given.report, json.dumps(report, indent=1) + "\n")
+    print_summary(report)
+    print(f"port-equal: the report is {given.report}")
+    if given.what == "all" and given.add:
+        new = with_new_pairs(listed, report, corpus)
+        corpora.write(file, text_of_list(new))
+        print(f"port-equal: {number(len(new - listed), 'new line')} in {file}")
+    limits = {"time_ratio": given.time_limit, "memory_ratio": given.memory_limit}
+    if problems := problems_of_report(report, limits, inputs, options):
+        raise Unusable("not equal:\n" + "\n".join(problems))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

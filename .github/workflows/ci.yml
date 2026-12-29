@@ -52,10 +52,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      # For the comparison of `std` with the last release, see last_release.py.
-      - name: Tags of the releases
-        run: git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'
+        with:
+          # All commits: `make port-equal` looks for a pair that left the ratchet list.
+          # All tags: the comparison of `std` with the last release, see last_release.py.
+          fetch-depth: 0
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -151,6 +151,9 @@ jobs:
 
       - name: Corpus of the port
         run: make port-corpus-check
+
+      - name: Equal results of the two compilers
+        run: make port-equal
 
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
