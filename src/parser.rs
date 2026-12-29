@@ -6193,7 +6193,7 @@ impl<'a> Parser<'a> {
     fn parse_template_expr_fragment(&mut self, expr_src: &str, offset: usize) -> Option<Expr> {
         let (mut tokens, mut lex_diags) = lex_template_expression(expr_src, self.file);
         for token in &mut tokens {
-            token.span = Span::new(token.span.start + offset, token.span.end + offset);
+            token.move_by(offset);
         }
 
         let mut parser = Parser::new(self.file, tokens);
@@ -10709,6 +10709,34 @@ fn main() -> String {
         assert_eq!(
             [text(&args[1]), text(lhs), text(rhs)],
             ["left + right", "left", "right"]
+        );
+    }
+
+    #[test]
+    fn the_digits_of_a_number_in_a_template_literal_have_their_place_in_the_file() {
+        let src = "fn main() -> String {\n    f\"é {12u8} {1.5f32} {f\"{7i64}\"}\"\n}\n";
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        let program = program.expect("program");
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function");
+        };
+        let tail = function.body.tail.as_ref().expect("tail expression");
+        let ExprKind::TemplateLiteral { args, .. } = &tail.kind else {
+            panic!("expected template literal");
+        };
+        let ExprKind::TemplateLiteral { args: inner, .. } = &args[2].kind else {
+            panic!("expected template literal in a template literal");
+        };
+        let text = |span: crate::span::Span| &src[span.start..span.end];
+        let digits = |expr: &Expr| {
+            let int = expr.int_literal_metadata().map(|meta| meta.raw_value_span);
+            let float = expr.float_literal_metadata().map(|it| it.raw_value_span);
+            text(int.or(float).expect("a number with a suffix"))
+        };
+        assert_eq!(
+            [digits(&args[0]), digits(&args[1]), digits(&inner[0])],
+            ["12", "1.5", "7"]
         );
     }
 

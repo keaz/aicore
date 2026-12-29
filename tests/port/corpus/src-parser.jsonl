@@ -7,6 +7,7 @@
 {"files": {"main.aic": "struct Sq { s: Int }\nimpl Sq { const: Int = 3; fn one() -> Int { 1 } }\n"}, "id": "03a8db85bd2ae9508347"}
 {"files": {"main.aic": "fn f(p: P) -> Int { let P { x, y: (a, _), .. } = p; x }"}, "id": "04000ef157a707ff9211"}
 {"files": {"main.aic": "newtype Id;"}, "id": "051bfc0f30f6dba93350"}
+{"files": {"main.aic": "fn main() -> String {\n    f\"é {12u8} {1.5f32} {f\"{7i64}\"}\"\n}\n"}, "id": "051ccbf9f48d6d1490ac"}
 {"files": {"main.aic": "\n    intrinsic fn aic_bad_intrinsic() -> Int {\n        1\n    }\n    "}, "id": "053781d389ea09731e01"}
 {"files": {"main.aic": "#[property(iteration = 5)] fn a(n: Int) -> () { }"}, "id": "056ca7c5cc73cad124c3"}
 {"files": {"main.aic": "fn f(o: Option[Int]) -> Int { let Some(x) = o; x }"}, "id": "0586b18b5cd26eaf4b07"}

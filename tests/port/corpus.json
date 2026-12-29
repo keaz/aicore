@@ -229,6 +229,7 @@
 "050afd23c34c5f6d334b": {"kind": "file", "used": {"tests/contract_solver_tests.rs": {"the_limits_of_each_type_are_facts": [{"call": "driver::run_frontend"}]}}},
 "050f810b4b06d95ce1f1": {"kind": "file", "used": {"tests/check_build_parity_tests.rs": {"values_become_trait_objects_inside_new_containers": [{"call": "driver::run_frontend"}]}}},
 "051bfc0f30f6dba93350": {"kind": "file", "used": {"src/parser.rs": {"parser::tests::newtype_is_a_name_except_before_a_name": [{"call": "parser::parse"}]}}},
+"051ccbf9f48d6d1490ac": {"kind": "file", "used": {"src/parser.rs": {"parser::tests::the_digits_of_a_number_in_a_template_literal_have_their_place_in_the_file": [{"call": "parser::parse"}]}}},
 "051db337f9761f8362a7": {"kind": "package", "used": {"tests/trust_report_tests.rs": {"the_report_is_the_same_in_each_folder": [{"in": ".", "run": ["check", "app", "--trust", "--json"]}]}}},
 "052a5f68d4ea556a3b48": {"kind": "file", "used": {"src/typecheck.rs": {"typecheck::tests::intrinsic_declarations_need_a_backend_lowering": [{"call": "parser::parse"}]}}},
 "05300440b5731cf66167": {"kind": "file", "used": {"src/typecheck/number_types.rs": {"typecheck::number_types::tests::a_conversion_that_does_not_help_is_no_fix": [{"call": "package_loader"}]}}},

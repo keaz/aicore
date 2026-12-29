@@ -480,7 +480,7 @@ pub(crate) fn tokens_in_template(source: &str, token: &Token) -> Vec<Token> {
             let offset = text + expression.start;
             let code = source.get(offset..text + expression.end).unwrap_or("");
             for mut token in lex_template_expression(code, "").0 {
-                token.span = Span::new(token.span.start + offset, token.span.end + offset);
+                token.move_by(offset);
                 match token.kind {
                     TokenKind::Eof => {}
                     TokenKind::Template(_) => left.push(token),

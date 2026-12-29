@@ -13,6 +13,19 @@ pub struct Token {
     pub span: Span,
 }
 
+impl Token {
+    /// Moves the places of a token that was read from a part of a file.
+    pub(crate) fn move_by(&mut self, offset: usize) {
+        let moved = |span: Span| Span::new(span.start + offset, span.end + offset);
+        self.span = moved(self.span);
+        match &mut self.kind {
+            TokenKind::Int(literal) => literal.raw_value_span = moved(literal.raw_value_span),
+            TokenKind::Float(literal) => literal.raw_value_span = moved(literal.raw_value_span),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntLiteralSuffixToken {
     I8,
