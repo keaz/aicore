@@ -8470,6 +8470,7 @@
 "c4cde144a5990b904a8f": {"kind": "file", "used": {"tests/cost_contracts_tests.rs": {"a_panic_that_the_compiler_does_not_know_is_not_proven": [{"call": "driver::run_frontend"}]}}},
 "c4db5a0899dfe1481cd4": {"kind": "file", "used": {"src/formatter.rs": {"formatter::tests::parentheses_that_show_the_order_of_operators_stay": [{"call": "parser::parse_as_written"}]}}},
 "c4e6a590cd37dff05c68": {"kind": "file", "used": {"tests/unit_tests.rs": {"unit_trait_method_static_dispatch_generic_call_typechecks": [{"call": "parser::parse"}]}}},
+"c4f38a4000c79ea60841": {"kind": "file", "used": {"tests/handle_cleanup_tests.rs": {"a_task_still_uses_tls_after_the_end_of_main": [{"run": ["run", "{file}", "--check-leaks"]}]}}},
 "c4f60a904f16a55a260f": {"kind": "package", "used": {"tests/user_effects_tests.rs": {"a_declaration_has_a_name_and_nothing_else": [{"call": "driver::run_frontend", "of": "{entry}/src/app/main.aic"}]}}},
 "c4f766ab34498259091c": {"kind": "file", "used": {"tests/std_doc_examples_tests.rs": {"examples_run::traits": [{"run": ["run", "{file}"]}]}}},
 "c4f8c2dd19fab4c88340": {"kind": "package", "used": {"tests/generic_impl_tests.rs": {"the_tools_know_the_type_parameters_of_an_impl": [{"run": ["fmt", "{entry}/src/main.aic"]}]}}},

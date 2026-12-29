@@ -1,0 +1,1 @@
+- A program with TLS does not stop with a memory error when `main` ends while a task still uses a connection. OpenSSL 3 freed its data at that moment.

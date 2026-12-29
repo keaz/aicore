@@ -5525,7 +5525,14 @@ static void aic_rt_tls_fill_names(void) {
 
 static void aic_rt_tls_init(void) {
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L
+    /* Until version 4, OpenSSL frees its global data in an `atexit` handler. A task can still
+     * use a stream then: nobody waits for it at the end of `main`. The end of its thread also
+     * needs this data. The memory goes back to the system with the process. */
+#ifdef OPENSSL_INIT_NO_ATEXIT
+    aic_rt_tls_init_ok = OPENSSL_init_ssl(OPENSSL_INIT_NO_ATEXIT, NULL) == 1;
+#else
     aic_rt_tls_init_ok = OPENSSL_init_ssl(0, NULL) == 1;
+#endif
 #ifdef AIC_RT_TLS_FILL_NAMES
     aic_rt_tls_fill_names();
 #endif

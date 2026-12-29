@@ -2943,6 +2943,39 @@ fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } 
     );
 }
 
+/// OpenSSL 3 frees its global data when the process ends, if nobody says that it must not. The
+/// leak report waits for the task then, so the task works after that moment.
+#[test]
+fn a_task_still_uses_tls_after_the_end_of_main() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn says(from: TlsStream, to: TlsStream, text: String) -> String effects { net } capabilities { net } {
+    let _sent = tls_send(from, text);
+    match tls_recv(to, 64, 10000) { Ok(text) => text, Err(err) => tls_error(err) }
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let (begun, begins): (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let _task = try_spawn(|| -> () {
+        let l = listener();
+        let (client, server) = pair(l);
+        let _sent = send(begun, 1);
+        sleep_ms(500);
+        println_str(says(client, server, "an old connection"));
+        let (client, server) = pair(l);
+        println_str(says(client, server, "a new connection"));
+    });
+    let _n = recv(begins);
+    println_str("main ends");
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "main ends; an old connection; a new connection",
+    );
+}
+
 #[test]
 fn a_last_use_hands_the_value_over_without_a_visible_change() {
     assert_output(
