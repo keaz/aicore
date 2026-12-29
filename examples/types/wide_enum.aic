@@ -1,8 +1,21 @@
 import std.io;
 
-struct Reading { channel: Int8, delta: Int128, label: String }
-enum Sample { Id(UInt128, Int), Measured(Reading), Empty }
-enum Message { Value(Sample), Changed(Int, UInt128) }
+struct Reading {
+    channel: Int8,
+    delta: Int128,
+    label: String,
+}
+
+enum Sample {
+    Id(UInt128, Int),
+    Measured(Reading),
+    Empty,
+}
+
+enum Message {
+    Value(Sample),
+    Changed(Int, UInt128),
+}
 
 fn describe(sample: Ref[Sample]) -> String {
     match sample {
@@ -22,7 +35,7 @@ fn change(message: RefMut[Message]) -> String {
 }
 
 fn main() -> Int effects { io } capabilities { io } {
-    let reading = Reading { channel: 3, delta: -18446744073709551619i128, label: f"meter {1}" };
+    let reading = Reading {channel: 3, delta: -18446744073709551619i128, label: f"meter {1}"};
     let mut message = Value(Measured(reading));
     println_str(change(&mut message));
     println_str(change(&mut message));
