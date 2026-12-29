@@ -433,6 +433,23 @@ fn main() -> Int { with_foreign(true) + with_plain() }
 "#;
 
 #[test]
+fn a_stable_borrow_of_a_last_use_callback_needs_no_retain() {
+    let summaries = costs(
+        r#"
+fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }
+fn inc(x: Int) -> Int { x + 1 }
+fn dec(x: Int) -> Int { x - 1 }
+fn choose(add: Bool) -> Int {
+    let callback: Fn(Int) -> Int = if add { inc } else { dec };
+    apply(callback, 1)
+}
+fn main() -> Int { choose(true) }
+"#,
+    );
+    assert!(is_absent(&summaries, "choose", Retain));
+}
+
+#[test]
 fn a_function_of_c_is_unknown_through_every_call() {
     let summaries = costs(FOREIGN);
     for function in ["distance", "with_foreign", "apply", "main"] {
