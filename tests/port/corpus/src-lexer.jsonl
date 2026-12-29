@@ -14,15 +14,19 @@
 {"files": {"main.aic": "type SI = ISize; type SU = USize; type AU = UInt;"}, "id": "4f52adb512fc81fd039e"}
 {"files": {"main.aic": "0x_"}, "id": "583cc54ef7c21ad81cf2"}
 {"files": {"main.aic": "#[note(\"text\")] fn main() -> Int { 0 }"}, "id": "5c6b27879fce11f52d99"}
+{"files": {"main.aic": "let a = \"open\nlet b = 1;"}, "id": "64c88062fad60d728d1c"}
 {"files": {"main.aic": "let too_big = 340282366920938463463374607431768211456;"}, "id": "6587786487b5891b35df"}
 {"files": {"main.aic": "type Id = Int; const BASE: Int = 1; async fn main() -> Int effects { io } capabilities { io } { let mut x = await ping()?; let y = &mut x; while true { continue; } loop { break; } match x { Some(v) | None => v } for i in 0..1 { break; } }"}, "id": "6cb865827fc2041d852e"}
 {"files": {"main.aic": "1_000_000 0b1010_0101 0xFF_FF 0o17 0B11 1_000_i64 1_000.5_5 2_5e1_0 0b1111u8"}, "id": "6ec4cd1727d9142e9ec6"}
+{"files": {"main.aic": "let a = \"x\\q\";"}, "id": "71313752ddcb18f7f6d0"}
 {"files": {"main.aic": "0b"}, "id": "74387cd3241e73c78a61"}
 {"files": {"main.aic": "r#\"open\""}, "id": "85dcbd1002ef7415af84"}
 {"files": {"main.aic": "let max = 340282366920938463463374607431768211455u128;"}, "id": "88edaf2d4b25144e95c6"}
 {"files": {"main.aic": "'outer: loop { break 'outer 'x'; continue 'a_1; } 'b'"}, "id": "9a79204e8b90f19e4a83"}
+{"files": {"main.aic": "let a = \"open"}, "id": "9bb51e8e2f650b912fe0"}
 {"files": {"main.aic": "let a = 1.0f32; let b = 2.5e1f64;"}, "id": "9d90de823871d990d4d7"}
 {"files": {"main.aic": "let x = 0xFF & 0x0F | 0xF0 ^ 0x0A; let y = ~x; let z = x << 2; let w = z >> 1; let u = w >>> 3; x &= 1; x |= 2; x ^= 3; x <<= 1; x >>= 1; x >>>= 1;"}, "id": "9eea3b7915193dcb417c"}
+{"files": {"main.aic": "let a = '\\q';"}, "id": "a08f8746edaad26aa601"}
 {"files": {"main.aic": "// λ 🪶\n/* 雪 /* inner */ */ name /* unterminated"}, "id": "a1b01b020ff7f9409f95"}
 {"files": {"main.aic": "0..5 0..=5 x @ 1.."}, "id": "a4a80b98cc3cfc4e3e80"}
 {"files": {"main.aic": "extern \"C\" fn c_abs(x: Int) -> Int; intrinsic fn aic_math_abs_intrinsic(x: Int) -> Int; unsafe fn wrap(x: Int) -> Int { unsafe { c_abs(x) } }"}, "id": "a67c9e3099d15e8e2a95"}

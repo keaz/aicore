@@ -959,14 +959,7 @@ impl<'a> Lexer<'a> {
                         out.push(value);
                     }
                 }
-                '\n' => {
-                    self.error(
-                        "E0006",
-                        "unterminated string literal",
-                        Span::new(start, self.offset),
-                    );
-                    break;
-                }
+                '\n' => break,
                 _ => {
                     self.bump();
                     out.push(c);
@@ -1146,7 +1139,7 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 self.error(
                     "E0005",
-                    format!("unsupported escape sequence '\\\\{}'", other),
+                    format!("unsupported escape sequence '\\{other}'"),
                     Span::new(esc_start.saturating_sub(1), self.offset),
                 );
                 None
@@ -1810,6 +1803,22 @@ mod tests {
                 "{src}: {diags:#?}"
             );
         }
+    }
+
+    #[test]
+    fn a_wrong_string_has_one_error_with_the_text_of_the_source() {
+        let messages = |source: &str| -> Vec<String> {
+            let errors = lex(source, "test.aic").1.into_iter();
+            errors
+                .map(|it| format!("{} {}", it.code, it.message))
+                .collect()
+        };
+        let escape = [r"E0005 unsupported escape sequence '\q'"];
+        assert_eq!(messages(r#"let a = "x\q";"#), escape);
+        assert_eq!(messages(r"let a = '\q';"), escape);
+        let open = ["E0006 unterminated string literal"];
+        assert_eq!(messages("let a = \"open\nlet b = 1;"), open);
+        assert_eq!(messages("let a = \"open"), open);
     }
 
     #[test]

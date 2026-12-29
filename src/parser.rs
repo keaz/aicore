@@ -6302,7 +6302,7 @@ impl<'a> Parser<'a> {
         if next != 'u' {
             self.diagnostics.push(Diagnostic::error(
                 "E0005",
-                format!("unsupported escape sequence '\\\\{}'", next),
+                format!("unsupported escape sequence '\\{next}'"),
                 self.file,
                 Span::new(
                     content_offset + index,
@@ -10805,6 +10805,14 @@ fn main() -> String {
             &tail.kind,
             ExprKind::String(value) if value == "left {mid} right"
         ));
+    }
+
+    #[test]
+    fn a_wrong_escape_in_a_template_literal_is_shown_as_in_the_source() {
+        let (_, diagnostics) = parse(r#"fn main() -> Int { f"\q"; 0 }"#, "test.aic");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+        assert_eq!(diagnostics[0].code, "E0005");
+        assert_eq!(diagnostics[0].message, r"unsupported escape sequence '\q'");
     }
 
     #[test]

@@ -209,6 +209,7 @@
 {"files": {"main.aic": "#[derive()] enum A { B }"}, "id": "8408fbcc1d436939befd"}
 {"files": {"main.aic": "#[test] #[allocation_limit(1_000)] fn a() { }"}, "id": "84412de0baa69f8d6ef2"}
 {"files": {"main.aic": "fn f(x: Int) -> Int { x as }"}, "id": "866ebe9f373a19aafba3"}
+{"files": {"main.aic": "fn main() -> Int { f\"\\q\"; 0 }"}, "id": "86eea27683dc5d50b940"}
 {"files": {"main.aic": "impl P { fn g(&mut self, #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "89065c6631a7b61d76c7"}
 {"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:.3} m\"\n}\n"}, "id": "89133ab1a0bb9f284b88"}
 {"files": {"main.aic": "fn f() -> Int { make::[]() }"}, "id": "892792045db05d2be72f"}
