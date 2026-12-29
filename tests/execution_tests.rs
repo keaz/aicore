@@ -484,35 +484,23 @@ fn compile_to_llvm(path: &std::path::Path, source: &str) -> String {
     llvm.llvm_ir
 }
 
-fn run_binary_best_of(exe: &Path, cwd: &Path, repeats: usize) -> (Duration, String, String) {
-    let mut best = Duration::MAX;
-    let mut best_stdout = String::new();
-    let mut best_stderr = String::new();
-
-    for _ in 0..repeats {
-        let started = Instant::now();
-        let output = Command::new(exe)
-            .current_dir(cwd)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .expect("run benchmark exe");
-        let elapsed = started.elapsed();
-        assert!(
-            output.status.success(),
-            "benchmark exe failed: code={:?} stderr={} stdout={}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        );
-        if elapsed < best {
-            best = elapsed;
-            best_stdout = String::from_utf8_lossy(&output.stdout).to_string();
-            best_stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        }
-    }
-
-    (best, best_stdout, best_stderr)
+fn run_binary_once(exe: &Path, cwd: &Path) -> (Duration, String, String) {
+    let started = Instant::now();
+    let output = Command::new(exe)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run benchmark exe");
+    let elapsed = started.elapsed();
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        output.status.success(),
+        "benchmark exe failed: code={:?} stderr={stderr} stdout={stdout}",
+        output.status.code()
+    );
+    (elapsed, stdout, stderr)
 }
 
 #[test]
@@ -8817,93 +8805,72 @@ import std.bytes;
 import std.concurrent;
 import std.io;
 import std.json;
+import std.math;
 import std.time;
 
 fn payload_template() -> Bytes {
     bytes.from_string("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 }
 
-fn run_manual_json_codec_path(iterations: Int) -> Int effects { concurrency, time } capabilities { concurrency, time } {
+// The time of the rounds in milliseconds, or the step that failed.
+fn json_time(rounds: Int) -> Result[Int, String] effects { concurrency, time } capabilities { concurrency, time } {
     let pair: (Sender[String], Receiver[String]) = buffered_channel(64);
     let tx = pair.0;
     let rx = pair.1;
     let expected_len = bytes.byte_len(payload_template());
     let started = monotonic_ms();
-    let mut i = 0;
-    let mut ok = 1;
-    while i < iterations {
-        let sent = match json.encode(payload_template()) {
-            Ok(encoded) => match json.stringify(encoded) {
-                Ok(payload_text) => match send(tx, payload_text) {
-                    Ok(_) => 1,
-                    Err(_) => 0,
-                },
-                Err(_) => 0,
-            },
-            Err(_) => 0,
-        };
-        let recv_ok = match recv(rx) {
-            Ok(payload_text) => match json.parse(payload_text) {
-                Ok(parsed) => match json.decode_with(parsed, Some(payload_template())) {
-                    Ok(value) => if bytes.byte_len(value) == expected_len { 1 } else { 0 },
-                    Err(_) => 0,
-                },
-                Err(_) => 0,
-            },
-            Err(_) => 0,
-        };
-        ok = ok * sent * recv_ok;
-        i = i + 1;
+    for _ in 0..rounds {
+        let Ok(encoded) = json.encode(payload_template()) else { return Err("json: encode failed"); };
+        let Ok(text) = json.stringify(encoded) else { return Err("json: stringify failed"); };
+        let Ok(_) = send(tx, text) else { return Err("json: send failed"); };
+        let Ok(received) = recv(rx) else { return Err("json: recv failed"); };
+        let Ok(parsed) = json.parse(received) else { return Err("json: parse failed"); };
+        let Ok(value) = json.decode_with(parsed, Some(payload_template())) else { return Err("json: decode failed"); };
+        if bytes.byte_len(value) != expected_len { return Err("json: wrong length"); };
     };
     let elapsed = monotonic_ms() - started;
     let _close_tx = close_sender(tx);
     let _close_rx = close_receiver(rx);
-    if ok == 1 { elapsed } else { -1 }
+    Ok(elapsed)
 }
 
-fn run_binary_path(iterations: Int) -> Int effects { concurrency, time } capabilities { concurrency, time } {
+fn bytes_time(rounds: Int) -> Result[Int, String] effects { concurrency, time } capabilities { concurrency, time } {
     let pair: (Sender[Bytes], Receiver[Bytes]) = buffered_bytes_channel(64);
     let tx = pair.0;
     let rx = pair.1;
     let expected_len = bytes.byte_len(payload_template());
     let started = monotonic_ms();
-    let mut i = 0;
-    let mut ok = 1;
-    while i < iterations {
-        let sent = match send_bytes(tx, payload_template()) {
-            Ok(_) => 1,
-            Err(_) => 0,
-        };
-        let recv_ok = match recv_bytes(rx) {
-            Ok(value) => if bytes.byte_len(value) == expected_len { 1 } else { 0 },
-            Err(_) => 0,
-        };
-        ok = ok * sent * recv_ok;
-        i = i + 1;
+    for _ in 0..rounds {
+        let Ok(_) = send_bytes(tx, payload_template()) else { return Err("bytes: send failed"); };
+        let Ok(value) = recv_bytes(rx) else { return Err("bytes: recv failed"); };
+        if bytes.byte_len(value) != expected_len { return Err("bytes: wrong length"); };
     };
     let elapsed = monotonic_ms() - started;
     let _close_tx = close_sender(tx);
     let _close_rx = close_receiver(rx);
-    if ok == 1 { elapsed } else { -1 }
+    Ok(elapsed)
+}
+
+// One pause of a busy machine is longer than all rounds with bytes. So the two take turns,
+// and the shortest time of each counts.
+fn compared() -> Result[String, String] effects { concurrency, time } capabilities { concurrency, time } {
+    let mut json_best = json_time(2500)?;
+    let mut bytes_best = bytes_time(2500)?;
+    for _ in 0..4 {
+        json_best = min(json_best, json_time(2500)?);
+        bytes_best = min(bytes_best, bytes_time(2500)?);
+    };
+    Ok(if bytes_best <= json_best { "not slower" } else { f"slower: bytes {bytes_best} ms, json {json_best} ms" })
 }
 
 fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
-    let iterations = 2500;
-    let json_elapsed = run_manual_json_codec_path(iterations);
-    let binary_elapsed = run_binary_path(iterations);
-    let measured = if json_elapsed >= 0 && binary_elapsed >= 0 { 1 } else { 0 };
-    let improved = if binary_elapsed <= json_elapsed { 1 } else { 0 };
-    if measured == 1 && improved == 1 {
-        print_int(42);
-    } else {
-        print_int(0);
-    };
+    println_str(match compared() { Ok(text) => text, Err(text) => text });
     0
 }
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "42\n");
+    assert_eq!(stdout, "not slower\n");
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -14205,15 +14172,20 @@ fn main() -> Int effects { io } capabilities { io  } {
     )
     .expect("clang build o2");
 
-    let _ = run_binary_best_of(&exe_o0, dir.path(), 1);
-    let _ = run_binary_best_of(&exe_o2, dir.path(), 1);
+    let _ = run_binary_once(&exe_o0, dir.path());
+    let _ = run_binary_once(&exe_o2, dir.path());
 
-    let (o0_best, o0_stdout, o0_stderr) = run_binary_best_of(&exe_o0, dir.path(), 4);
-    let (o2_best, o2_stdout, o2_stderr) = run_binary_best_of(&exe_o2, dir.path(), 4);
-
-    assert_eq!(o0_stdout, o2_stdout, "workload output mismatch");
-    assert_eq!(o0_stderr, "", "o0 stderr={o0_stderr}");
-    assert_eq!(o2_stderr, "", "o2 stderr={o2_stderr}");
+    // The two take turns, so that a slow phase of the machine does not hit only one of them.
+    let (mut o0_best, mut o2_best) = (Duration::MAX, Duration::MAX);
+    for _ in 0..4 {
+        let (o0_time, o0_stdout, o0_stderr) = run_binary_once(&exe_o0, dir.path());
+        let (o2_time, o2_stdout, o2_stderr) = run_binary_once(&exe_o2, dir.path());
+        assert_eq!(o0_stdout, o2_stdout, "workload output mismatch");
+        assert_eq!(o0_stderr, "", "o0 stderr={o0_stderr}");
+        assert_eq!(o2_stderr, "", "o2 stderr={o2_stderr}");
+        o0_best = o0_best.min(o0_time);
+        o2_best = o2_best.min(o2_time);
+    }
 
     let speedup = o0_best.as_secs_f64() / o2_best.as_secs_f64();
     assert!(
