@@ -27,8 +27,13 @@ from corpus import MANIFEST, ROOT, Unusable
 from ledger import CANDIDATE, files_of
 
 MOST_LINES = 150
-# Generated, so its functions are as long as the tables, and its texts are those of the reference.
-TABLES = f"{CANDIDATE}/libs/tables/"
+# `make port-tables` writes them, so their functions are as long as the lists in the reference, and
+# their texts are those of the reference.
+GENERATED = (
+    f"{CANDIDATE}/libs/tables/",
+    f"{CANDIDATE}/libs/ast/src/nodes.aic",
+    f"{CANDIDATE}/libs/ast/src/written.aic",
+)
 STD = "std/"
 # The program may say its own name.
 PROGRAM = "aicc"
@@ -59,7 +64,7 @@ def problems_of_file(aic: str, file: str, root: Path) -> list[str]:
     found = []
     if run(aic, "fmt", "--check", file, root=root).returncode:
         found.append(f"{file}: not formatted, or wrong syntax. Run `aic fmt {file}`")
-    if not file.startswith(TABLES):
+    if not file.startswith(GENERATED):
         found += long_functions(aic, file, root)
     return found
 
@@ -201,7 +206,7 @@ def names(root: Path) -> list[str]:
     forbidden, allowed = names_of(root), words_of_the_reference(root) | {PROGRAM}
     found = []
     for file in sources_of(root):
-        if file.startswith(TABLES):
+        if file.startswith(GENERATED):
             continue
         for text in texts_of((root / file).read_text(encoding="utf-8")):
             for word in sorted(words_of(text.value) - allowed):

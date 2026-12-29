@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""AICore source for the tables that both compilers share (#664).
+"""AICore source for the tables and the nodes that both compilers share (#664, #669).
 
-    tables.py write --aic AIC   write compiler/aicc/libs/tables/ (`make port-tables`)
-    tables.py check --aic AIC   are these files what the compiler has? (`make port-tables-check`)
+    tables.py write --aic AIC   write the files (`make port-tables`)
+    tables.py check --aic AIC   are they what the Rust compiler has? (`make port-tables-check`)
 
 The hidden command `aic port-tables` prints the tables of the Rust compiler as JSON
-(`src/port_tables.rs`). `docs/selfhost/port-plan.md` says what each table is.
+(`src/port_tables.rs`), for `compiler/aicc/libs/tables/`. `nodes.py` reads the nodes of the syntax
+tree in `src/ast.rs`, for `compiler/aicc/libs/ast/`. `docs/selfhost/port-plan.md` says more.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import corpus as corpora
+import nodes
 from corpus import ROOT, Unusable
 
 PACKAGE = Path("compiler/aicc/libs/tables")
@@ -209,48 +211,66 @@ def run(aic: str, *arguments: str) -> str:
     return done.stdout
 
 
-def files_of(aic: str) -> dict[str, str]:
-    """Each file of the package with its text."""
+def formatted(aic: str, folder: Path, name: str, source: str) -> str:
+    path = folder / f"{name}.aic"
+    corpora.write(path, source)
+    run(aic, "fmt", str(path))
+    return path.read_text(encoding="utf-8")
+
+
+def files_of(aic: str, root: Path) -> dict[Path, str]:
+    """Each generated file with its text."""
     tables = json.loads(run(aic, "port-tables"))
     if tables["version"] != VERSION:
         raise Unusable(f"this tool reads version {VERSION} of the tables, not {tables['version']}")
-    with tempfile.TemporaryDirectory() as folder:
-        made = {}
-        for name, source in sources(tables).items():
-            path = Path(folder) / f"{name}.aic"
-            imports = "import std.vec;\n" if "Vec[" in source else ""
-            corpora.write(path, f"{HEADER}module tables.{name};\n\n{imports}{source}")
-            run(aic, "fmt", str(path))
-            made[f"src/{name}.aic"] = path.read_text(encoding="utf-8")
-    return {"aic.toml": MANIFEST, **made}
+    source = (root / nodes.SOURCE).read_text(encoding="utf-8")
+    keywords = {it["word"] for it in tables["keywords"]}
+    made = {PACKAGE / "aic.toml": MANIFEST}
+    with tempfile.TemporaryDirectory() as name_of_folder:
+        folder = Path(name_of_folder)
+        for name, text_of_file in sources(tables).items():
+            imports = "import std.vec;\n" if "Vec[" in text_of_file else ""
+            text_of_file = f"{HEADER}module tables.{name};\n\n{imports}{text_of_file}"
+            made[PACKAGE / f"src/{name}.aic"] = formatted(aic, folder, name, text_of_file)
+        for name, text_of_file in nodes.sources(source, keywords).items():
+            made[nodes.PACKAGE / f"src/{name}.aic"] = formatted(aic, folder, name, text_of_file)
+    return made
 
 
-def there(package: Path) -> dict[str, str]:
-    paths = (it for it in package.rglob("*") if it.suffix in (".aic", ".toml"))
-    return {it.relative_to(package).as_posix(): it.read_text(encoding="utf-8") for it in paths}
+def there(root: Path) -> dict[Path, str]:
+    """All files of the package with the tables, and those of the nodes that a tool wrote."""
+    paths = [it for it in (root / PACKAGE).rglob("*") if it.suffix in (".aic", ".toml")]
+    found = {it.relative_to(root): it.read_text(encoding="utf-8") for it in paths}
+    for path in (root / nodes.PACKAGE).rglob("*.aic"):
+        content = path.read_text(encoding="utf-8")
+        if content.startswith(nodes.HEADER):
+            found[path.relative_to(root)] = content
+    return found
 
 
-def write(package: Path, files: dict[str, str]) -> None:
-    for name in there(package).keys() - files.keys():
-        (package / name).unlink()
-    (package / "src").mkdir(parents=True, exist_ok=True)
+def write(root: Path, files: dict[Path, str]) -> None:
+    for name in there(root).keys() - files.keys():
+        (root / name).unlink()
     for name, content in files.items():
-        corpora.write(package / name, content)
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        corpora.write(root / name, content)
 
 
-def check(package: Path, files: dict[str, str], aic: str) -> None:
-    old = there(package)
+def check(root: Path, files: dict[Path, str], aic: str) -> None:
+    old = there(root)
     if different := sorted(it for it in old.keys() | files.keys() if old.get(it) != files.get(it)):
         raise Unusable(
-            "these files are not what the tables of the Rust compiler give:\n"
-            + "".join(f"    {PACKAGE / name}\n" for name in different)
-            + f"Run\n\n    make port-tables\n\nand commit `{PACKAGE}/`. "
-            "`docs/selfhost/port-plan.md` says what the tables are."
+            "these files are not what the tables and the nodes of the Rust compiler give:\n"
+            + "".join(f"    {name}\n" for name in different)
+            + "Run\n\n    make port-tables\n\nand commit `compiler/aicc/`. "
+            "`docs/selfhost/port-plan.md` says what these files are."
         )
     for name in files:
-        if name.endswith(".aic"):
-            run(aic, "check", str(package / name))
-            run(aic, "fmt", "--check", str(package / name))
+        # The nodes use another package, so `make port-rules-check` checks them with it.
+        if name.suffix == ".aic" and name.is_relative_to(PACKAGE):
+            run(aic, "check", str(root / name))
+        if name.suffix == ".aic":
+            run(aic, "fmt", "--check", str(root / name))
 
 
 def main(arguments: list[str], root: Path = ROOT) -> int:
@@ -259,11 +279,11 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
     parser.add_argument("--aic", required=True, help="the Rust compiler, such as target/debug/aic")
     given = parser.parse_args(arguments)
     try:
-        files = files_of(given.aic)
+        files = files_of(given.aic, root)
         if given.command == "write":
-            write(root / PACKAGE, files)
+            write(root, files)
         else:
-            check(root / PACKAGE, files, given.aic)
+            check(root, files, given.aic)
         print(f"port-tables: ok ({len(files)} files)")
         return 0
     except Unusable as error:

@@ -1,0 +1,1884 @@
+// `make port-tables` writes this file from the nodes in `src/ast.rs`. Do not edit.
+module ast.written;
+
+import ast.nodes;
+import ast.values;
+import json_text;
+import source.span;
+import std.box;
+import std.option;
+import std.vec;
+
+pub fn write_visibility(json: RefMut[JsonText], node: Visibility) -> () {
+    match node {
+        Visibility::Private => json.write_string("Private"),
+        Visibility::Public => json.write_string("Public"),
+        Visibility::Crate => json.write_string("Crate"),
+    };
+}
+
+pub fn write_program(json: RefMut[JsonText], node: Program) -> () {
+    json.begin_object();
+    json.write_key("module");
+    match node.module_decl {
+        Some(value_1) => {
+            write_module_decl(json, value_1);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("imports");
+    json.begin_array();
+    for value_2 in node.imports {
+        write_import_decl(json, value_2);
+    };
+    json.end_array();
+    json.write_key("items");
+    json.begin_array();
+    for value_3 in node.items {
+        write_item(json, value_3);
+    };
+    json.end_array();
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_module_decl(json: RefMut[JsonText], node: ModuleDecl) -> () {
+    json.begin_object();
+    json.write_key("path");
+    json.begin_array();
+    for value_1 in node.path {
+        json.write_string(value_1);
+    };
+    json.end_array();
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_import_decl(json: RefMut[JsonText], node: ImportDecl) -> () {
+    json.begin_object();
+    json.write_key("path");
+    json.begin_array();
+    for value_1 in node.path {
+        json.write_string(value_1);
+    };
+    json.end_array();
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_item(json: RefMut[JsonText], node: Item) -> () {
+    match node {
+        Item::Function(value_1) => write_item_function(json, value_1),
+        Item::Struct(value_1) => write_item_struct(json, value_1),
+        Item::Enum(value_1) => write_item_enum(json, value_1),
+        Item::Trait(value_1) => write_item_trait(json, value_1),
+        Item::Impl(value_1) => write_item_impl(json, value_1),
+        Item::Effect(value_1) => write_item_effect(json, value_1),
+    };
+}
+
+fn write_item_function(json: RefMut[JsonText], value_1: Function) -> () {
+    json.begin_object();
+    json.write_key("Function");
+    write_function(json, value_1);
+    json.end_object();
+}
+
+fn write_item_struct(json: RefMut[JsonText], value_1: StructDef) -> () {
+    json.begin_object();
+    json.write_key("Struct");
+    write_struct_def(json, value_1);
+    json.end_object();
+}
+
+fn write_item_enum(json: RefMut[JsonText], value_1: EnumDef) -> () {
+    json.begin_object();
+    json.write_key("Enum");
+    write_enum_def(json, value_1);
+    json.end_object();
+}
+
+fn write_item_trait(json: RefMut[JsonText], value_1: TraitDef) -> () {
+    json.begin_object();
+    json.write_key("Trait");
+    write_trait_def(json, value_1);
+    json.end_object();
+}
+
+fn write_item_impl(json: RefMut[JsonText], value_1: ImplDef) -> () {
+    json.begin_object();
+    json.write_key("Impl");
+    write_impl_def(json, value_1);
+    json.end_object();
+}
+
+fn write_item_effect(json: RefMut[JsonText], value_1: EffectDef) -> () {
+    json.begin_object();
+    json.write_key("Effect");
+    write_effect_def(json, value_1);
+    json.end_object();
+}
+
+pub fn write_effect_def(json: RefMut[JsonText], node: EffectDef) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_generic_param(json: RefMut[JsonText], node: GenericParam) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("bounds");
+    json.begin_array();
+    for value_1 in node.bounds {
+        json.write_string(value_1);
+    };
+    json.end_array();
+    if node.items.len() > 0 {
+        json.write_key("items");
+        json.begin_array();
+        for value_2 in node.items {
+            write_item_bound(json, value_2, write_type_expr);
+        };
+        json.end_array();
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_item_bound[T](
+    json: RefMut[JsonText],
+    node: ItemBound[T],
+    write_t: Fn(RefMut[JsonText], T) -> (),
+) -> () {
+    json.begin_object();
+    json.write_key("owner");
+    write_t(json, node.owner);
+    if node.bounds.len() > 0 {
+        json.write_key("bounds");
+        json.begin_array();
+        for value_1 in node.bounds {
+            json.write_string(value_1);
+        };
+        json.end_array();
+    };
+    if node.equal.len() > 0 {
+        json.write_key("equal");
+        json.begin_array();
+        for value_2 in node.equal {
+            write_equal_type(json, value_2, write_t);
+        };
+        json.end_array();
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_equal_type[T](
+    json: RefMut[JsonText],
+    node: EqualType[T],
+    write_t: Fn(RefMut[JsonText], T) -> (),
+) -> () {
+    json.begin_object();
+    json.write_key("bound");
+    json.write_string(node.bound);
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("item");
+    write_t(json, node.item);
+    json.write_key("ty");
+    write_t(json, node.ty);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_effect_name(json: RefMut[JsonText], node: EffectName) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_function(json: RefMut[JsonText], node: Function) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("is_async");
+    json.write_bool(node.is_async);
+    json.write_key("is_unsafe");
+    json.write_bool(node.is_unsafe);
+    json.write_key("is_extern");
+    json.write_bool(node.is_extern);
+    json.write_key("extern_abi");
+    match node.extern_abi {
+        Some(value_2) => {
+            json.write_string(value_2);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("is_intrinsic");
+    json.write_bool(node.is_intrinsic);
+    json.write_key("intrinsic_abi");
+    match node.intrinsic_abi {
+        Some(value_3) => {
+            json.write_string(value_3);
+        },
+        None => json.write_null(),
+    };
+    if node.is_total {
+        json.write_key("is_total");
+        json.write_bool(node.is_total);
+    };
+    if node.is_default {
+        json.write_key("is_default");
+        json.write_bool(node.is_default);
+    };
+    if node.is_const {
+        json.write_key("is_const");
+        json.write_bool(node.is_const);
+    };
+    json.write_key("generics");
+    json.begin_array();
+    for value_4 in node.generics {
+        write_generic_param(json, value_4);
+    };
+    json.end_array();
+    if node.effect_variables.len() > 0 {
+        json.write_key("effect_variables");
+        json.begin_array();
+        for value_5 in node.effect_variables {
+            write_effect_name(json, value_5);
+        };
+        json.end_array();
+    };
+    json.write_key("params");
+    json.begin_array();
+    for value_6 in node.params {
+        write_param(json, value_6);
+    };
+    json.end_array();
+    json.write_key("ret_type");
+    write_type_expr(json, node.ret_type);
+    json.write_key("effects");
+    json.begin_array();
+    for value_7 in node.effect_names {
+        json.write_string(value_7);
+    };
+    json.end_array();
+    if node.capability_names.len() > 0 {
+        json.write_key("capabilities");
+        json.begin_array();
+        for value_8 in node.capability_names {
+            json.write_string(value_8);
+        };
+        json.end_array();
+    };
+    json.write_key("requires");
+    match node.requires_expr {
+        Some(value_9) => {
+            write_expr(json, value_9);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("ensures");
+    match node.ensures_expr {
+        Some(value_10) => {
+            write_expr(json, value_10);
+        },
+        None => json.write_null(),
+    };
+    if node.requires_clause_count > 1 {
+        json.write_key("requires_clause_count");
+        json.write_int(node.requires_clause_count);
+    };
+    if node.ensures_clause_count > 1 {
+        json.write_key("ensures_clause_count");
+        json.write_int(node.ensures_clause_count);
+    };
+    json.write_key("body");
+    write_block(json, node.body);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_param(json: RefMut[JsonText], node: Param) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("ty");
+    write_type_expr(json, node.ty);
+    if node.mutable_receiver {
+        json.write_key("mutable_receiver");
+        json.write_bool(node.mutable_receiver);
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_closure_param(json: RefMut[JsonText], node: ClosureParam) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("ty");
+    match node.ty {
+        Some(value_1) => {
+            write_type_expr(json, value_1);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_struct_def(json: RefMut[JsonText], node: StructDef) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    if node.shape != StructShape::Named {
+        json.write_key("shape");
+        write_struct_shape(json, node.shape);
+    };
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("generics");
+    json.begin_array();
+    for value_2 in node.generics {
+        write_generic_param(json, value_2);
+    };
+    json.end_array();
+    json.write_key("fields");
+    json.begin_array();
+    for value_3 in node.fields {
+        write_field(json, value_3);
+    };
+    json.end_array();
+    json.write_key("invariant");
+    match node.invariant_expr {
+        Some(value_4) => {
+            write_expr(json, value_4);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_struct_shape(json: RefMut[JsonText], node: StructShape) -> () {
+    match node {
+        StructShape::Named => json.write_string("Named"),
+        StructShape::Tuple => json.write_string("Tuple"),
+        StructShape::Unit => json.write_string("Unit"),
+        StructShape::Newtype => json.write_string("Newtype"),
+        StructShape::Refined => json.write_string("Refined"),
+    };
+}
+
+pub fn write_field(json: RefMut[JsonText], node: Field) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("ty");
+    write_type_expr(json, node.ty);
+    json.write_key("default_value");
+    match node.default_value {
+        Some(value_2) => {
+            write_expr(json, value_2);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_enum_def(json: RefMut[JsonText], node: EnumDef) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("generics");
+    json.begin_array();
+    for value_2 in node.generics {
+        write_generic_param(json, value_2);
+    };
+    json.end_array();
+    json.write_key("variants");
+    json.begin_array();
+    for value_3 in node.variants {
+        write_variant_def(json, value_3);
+    };
+    json.end_array();
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_trait_def(json: RefMut[JsonText], node: TraitDef) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("generics");
+    json.begin_array();
+    for value_2 in node.generics {
+        write_generic_param(json, value_2);
+    };
+    json.end_array();
+    if node.supertraits.len() > 0 {
+        json.write_key("supertraits");
+        json.begin_array();
+        for value_3 in node.supertraits {
+            write_supertrait(json, value_3, write_type_expr);
+        };
+        json.end_array();
+    };
+    if node.types.len() > 0 {
+        json.write_key("types");
+        json.begin_array();
+        for value_4 in node.types {
+            write_associated_type(json, value_4, write_type_expr);
+        };
+        json.end_array();
+    };
+    json.write_key("methods");
+    json.begin_array();
+    for value_5 in node.methods {
+        write_function(json, value_5);
+    };
+    json.end_array();
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_associated_type[T](
+    json: RefMut[JsonText],
+    node: AssociatedType[T],
+    write_t: Fn(RefMut[JsonText], T) -> (),
+) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    if node.bounds.len() > 0 {
+        json.write_key("bounds");
+        json.begin_array();
+        for value_2 in node.bounds {
+            json.write_string(value_2);
+        };
+        json.end_array();
+    };
+    if node.ty.is_some() {
+        json.write_key("ty");
+        match node.ty {
+            Some(value_3) => {
+                write_t(json, value_3);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.write_key("name_span");
+    write_span(json, node.name_span);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_supertrait[T](
+    json: RefMut[JsonText],
+    node: Supertrait[T],
+    write_t: Fn(RefMut[JsonText], T) -> (),
+) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    if node.args.len() > 0 {
+        json.write_key("args");
+        json.begin_array();
+        for value_1 in node.args {
+            write_t(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_impl_def(json: RefMut[JsonText], node: ImplDef) -> () {
+    json.begin_object();
+    json.write_key("trait_name");
+    json.write_string(node.trait_name);
+    if node.generics.len() > 0 {
+        json.write_key("generics");
+        json.begin_array();
+        for value_1 in node.generics {
+            write_generic_param(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("visibility");
+    write_visibility(json, node.visibility);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_2 in node.attrs {
+            write_attribute(json, value_2);
+        };
+        json.end_array();
+    };
+    json.write_key("trait_args");
+    json.begin_array();
+    for value_3 in node.trait_args {
+        write_type_expr(json, value_3);
+    };
+    json.end_array();
+    json.write_key("target");
+    match node.target {
+        Some(value_4) => {
+            write_type_expr(json, value_4);
+        },
+        None => json.write_null(),
+    };
+    if node.types.len() > 0 {
+        json.write_key("types");
+        json.begin_array();
+        for value_5 in node.types {
+            write_associated_type(json, value_5, write_type_expr);
+        };
+        json.end_array();
+    };
+    json.write_key("methods");
+    json.begin_array();
+    for value_6 in node.methods {
+        write_function(json, value_6);
+    };
+    json.end_array();
+    json.write_key("is_inherent");
+    json.write_bool(node.is_inherent);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_variant_def(json: RefMut[JsonText], node: VariantDef) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    if node.attrs.len() > 0 {
+        json.write_key("attrs");
+        json.begin_array();
+        for value_1 in node.attrs {
+            write_attribute(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("payload");
+    match node.payload {
+        Some(value_2) => {
+            write_type_expr(json, value_2);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_attribute(json: RefMut[JsonText], node: Attribute) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    if node.args.len() > 0 {
+        json.write_key("args");
+        json.begin_array();
+        for value_1 in node.args {
+            write_attribute_arg(json, value_1);
+        };
+        json.end_array();
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_attribute_arg(json: RefMut[JsonText], node: AttributeArg) -> () {
+    match node {
+        AttributeArg::Positional(value_1) => write_attribute_arg_positional(json, value_1),
+        AttributeArg::Named { name, value, span } => write_attribute_arg_named(
+            json,
+            name,
+            value,
+            span,
+        ),
+    };
+}
+
+fn write_attribute_arg_positional(json: RefMut[JsonText], value_1: AttributeValue) -> () {
+    json.begin_object();
+    json.write_key("Positional");
+    write_attribute_value(json, value_1);
+    json.end_object();
+}
+
+fn write_attribute_arg_named(
+    json: RefMut[JsonText],
+    name: String,
+    value: AttributeValue,
+    span: Span,
+) -> () {
+    json.begin_object();
+    json.write_key("Named");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("value");
+    write_attribute_value(json, value);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+pub fn write_attribute_value(json: RefMut[JsonText], node: AttributeValue) -> () {
+    json.begin_object();
+    json.write_key("kind");
+    write_attribute_value_kind(json, node.kind);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_attribute_value_kind(json: RefMut[JsonText], node: AttributeValueKind) -> () {
+    match node {
+        AttributeValueKind::String(value_1) => write_attribute_value_kind_string(json, value_1),
+        AttributeValueKind::Int(value_1) => write_attribute_value_kind_int(json, value_1),
+        AttributeValueKind::Bool(value_1) => write_attribute_value_kind_bool(json, value_1),
+        AttributeValueKind::Ident(value_1) => write_attribute_value_kind_ident(json, value_1),
+    };
+}
+
+fn write_attribute_value_kind_string(json: RefMut[JsonText], value_1: String) -> () {
+    json.begin_object();
+    json.write_key("String");
+    json.write_string(value_1);
+    json.end_object();
+}
+
+fn write_attribute_value_kind_int(json: RefMut[JsonText], value_1: Int) -> () {
+    json.begin_object();
+    json.write_key("Int");
+    json.write_int(value_1);
+    json.end_object();
+}
+
+fn write_attribute_value_kind_bool(json: RefMut[JsonText], value_1: BoolLiteral) -> () {
+    json.begin_object();
+    json.write_key("Bool");
+    write_bool_literal(json, value_1);
+    json.end_object();
+}
+
+fn write_attribute_value_kind_ident(json: RefMut[JsonText], value_1: String) -> () {
+    json.begin_object();
+    json.write_key("Ident");
+    json.write_string(value_1);
+    json.end_object();
+}
+
+pub fn write_bool_literal(json: RefMut[JsonText], node: BoolLiteral) -> () {
+    match node {
+        BoolLiteral::True => json.write_string("True"),
+        BoolLiteral::False => json.write_string("False"),
+    };
+}
+
+pub fn write_type_expr(json: RefMut[JsonText], node: TypeExpr) -> () {
+    json.begin_object();
+    json.write_key("kind");
+    write_type_kind(json, node.kind);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_type_kind(json: RefMut[JsonText], node: TypeKind) -> () {
+    match node {
+        TypeKind::Unit => json.write_string("Unit"),
+        TypeKind::Named { name, args } => write_type_kind_named(json, name, args),
+        TypeKind::WithEffects { result, effect_names } => write_type_kind_with_effects(
+            json,
+            result,
+            effect_names,
+        ),
+        TypeKind::DynTrait { trait_name } => write_type_kind_dyn_trait(json, trait_name),
+        TypeKind::Hole => json.write_string("Hole"),
+    };
+}
+
+fn write_type_kind_named(json: RefMut[JsonText], name: String, args: Vec[TypeExpr]) -> () {
+    json.begin_object();
+    json.write_key("Named");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("args");
+    json.begin_array();
+    for value_1 in args {
+        write_type_expr(json, value_1);
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_type_kind_with_effects(
+    json: RefMut[JsonText],
+    result: Box[TypeExpr],
+    effect_names: Vec[EffectName],
+) -> () {
+    json.begin_object();
+    json.write_key("WithEffects");
+    json.begin_object();
+    json.write_key("result");
+    write_type_expr(json, *result);
+    json.write_key("effects");
+    json.begin_array();
+    for value_1 in effect_names {
+        write_effect_name(json, value_1);
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_type_kind_dyn_trait(json: RefMut[JsonText], trait_name: String) -> () {
+    json.begin_object();
+    json.write_key("DynTrait");
+    json.begin_object();
+    json.write_key("trait_name");
+    json.write_string(trait_name);
+    json.end_object();
+    json.end_object();
+}
+
+pub fn write_int_literal_signedness(json: RefMut[JsonText], node: IntLiteralSignedness) -> () {
+    match node {
+        IntLiteralSignedness::Signed => json.write_string("Signed"),
+        IntLiteralSignedness::Unsigned => json.write_string("Unsigned"),
+    };
+}
+
+pub fn write_int_literal_width(json: RefMut[JsonText], node: IntLiteralWidth) -> () {
+    match node {
+        IntLiteralWidth::W8 => json.write_string("W8"),
+        IntLiteralWidth::W16 => json.write_string("W16"),
+        IntLiteralWidth::W32 => json.write_string("W32"),
+        IntLiteralWidth::W64 => json.write_string("W64"),
+        IntLiteralWidth::W128 => json.write_string("W128"),
+    };
+}
+
+pub fn write_int_literal_suffix(json: RefMut[JsonText], node: IntLiteralSuffix) -> () {
+    match node {
+        IntLiteralSuffix::I8 => json.write_string("I8"),
+        IntLiteralSuffix::I16 => json.write_string("I16"),
+        IntLiteralSuffix::I32 => json.write_string("I32"),
+        IntLiteralSuffix::I64 => json.write_string("I64"),
+        IntLiteralSuffix::U8 => json.write_string("U8"),
+        IntLiteralSuffix::U16 => json.write_string("U16"),
+        IntLiteralSuffix::U32 => json.write_string("U32"),
+        IntLiteralSuffix::U64 => json.write_string("U64"),
+    };
+}
+
+pub fn write_int_literal_kind(json: RefMut[JsonText], node: IntLiteralKind) -> () {
+    json.begin_object();
+    json.write_key("signedness");
+    write_int_literal_signedness(json, node.signedness);
+    json.write_key("width");
+    write_int_literal_width(json, node.width);
+    json.end_object();
+}
+
+pub fn write_int_literal_metadata(json: RefMut[JsonText], node: IntLiteralMetadata) -> () {
+    json.begin_object();
+    json.write_key("suffix");
+    write_int_literal_suffix(json, node.suffix);
+    json.write_key("suffix_text");
+    json.write_string(node.suffix_text);
+    json.write_key("kind");
+    write_int_literal_kind(json, node.kind);
+    json.write_key("raw_value_span");
+    write_span(json, node.raw_value_span);
+    json.write_key("raw_literal_text");
+    json.write_string(node.raw_literal_text);
+    json.end_object();
+}
+
+pub fn write_float_literal_width(json: RefMut[JsonText], node: FloatLiteralWidth) -> () {
+    match node {
+        FloatLiteralWidth::W32 => json.write_string("W32"),
+        FloatLiteralWidth::W64 => json.write_string("W64"),
+    };
+}
+
+pub fn write_float_literal_suffix(json: RefMut[JsonText], node: FloatLiteralSuffix) -> () {
+    match node {
+        FloatLiteralSuffix::F32 => json.write_string("F32"),
+        FloatLiteralSuffix::F64 => json.write_string("F64"),
+    };
+}
+
+pub fn write_float_literal_kind(json: RefMut[JsonText], node: FloatLiteralKind) -> () {
+    json.begin_object();
+    json.write_key("width");
+    write_float_literal_width(json, node.width);
+    json.end_object();
+}
+
+pub fn write_float_literal_metadata(json: RefMut[JsonText], node: FloatLiteralMetadata) -> () {
+    json.begin_object();
+    json.write_key("suffix");
+    write_float_literal_suffix(json, node.suffix);
+    json.write_key("suffix_text");
+    json.write_string(node.suffix_text);
+    json.write_key("kind");
+    write_float_literal_kind(json, node.kind);
+    json.write_key("raw_value_span");
+    write_span(json, node.raw_value_span);
+    json.write_key("raw_literal_text");
+    json.write_string(node.raw_literal_text);
+    json.end_object();
+}
+
+pub fn write_block(json: RefMut[JsonText], node: Block) -> () {
+    json.begin_object();
+    json.write_key("stmts");
+    json.begin_array();
+    for value_1 in node.stmts {
+        write_stmt(json, value_1);
+    };
+    json.end_array();
+    json.write_key("tail");
+    match node.tail {
+        Some(value_2) => {
+            write_expr(json, *value_2);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_place_projection(json: RefMut[JsonText], node: PlaceProjection) -> () {
+    match node {
+        PlaceProjection::Field { name, span } => write_place_projection_field(json, name, span),
+        PlaceProjection::Index { index, span } => write_place_projection_index(json, index, span),
+    };
+}
+
+fn write_place_projection_field(json: RefMut[JsonText], name: String, span: Span) -> () {
+    json.begin_object();
+    json.write_key("Field");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_place_projection_index(json: RefMut[JsonText], index: Expr, span: Span) -> () {
+    json.begin_object();
+    json.write_key("Index");
+    json.begin_object();
+    json.write_key("index");
+    write_expr(json, index);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+pub fn write_stmt(json: RefMut[JsonText], node: Stmt) -> () {
+    match node {
+        Stmt::Let { name, mutable, ty, pattern, expr, span } => write_stmt_let(
+            json,
+            name,
+            mutable,
+            ty,
+            pattern,
+            expr,
+            span,
+        ),
+        Stmt::Assign { target, path, op, expr, span } => write_stmt_assign(
+            json,
+            target,
+            path,
+            op,
+            expr,
+            span,
+        ),
+        Stmt::Expr { expr, span } => write_stmt_expr(json, expr, span),
+        Stmt::Return { expr, span } => write_stmt_return(json, expr, span),
+        Stmt::Assert { expr, message, span } => write_stmt_assert(json, expr, message, span),
+    };
+}
+
+fn write_stmt_let(
+    json: RefMut[JsonText],
+    name: String,
+    mutable: Bool,
+    ty: Option[TypeExpr],
+    pattern: Option[Box[Pattern]],
+    expr: Expr,
+    span: Span,
+) -> () {
+    json.begin_object();
+    json.write_key("Let");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("mutable");
+    json.write_bool(mutable);
+    json.write_key("ty");
+    match ty {
+        Some(value_1) => {
+            write_type_expr(json, value_1);
+        },
+        None => json.write_null(),
+    };
+    if pattern.is_some() {
+        json.write_key("pattern");
+        match pattern {
+            Some(value_2) => {
+                write_pattern(json, *value_2);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.write_key("expr");
+    write_expr(json, expr);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_stmt_assign(
+    json: RefMut[JsonText],
+    target: String,
+    path: Vec[PlaceProjection],
+    op: Option[BinOp],
+    expr: Expr,
+    span: Span,
+) -> () {
+    json.begin_object();
+    json.write_key("Assign");
+    json.begin_object();
+    json.write_key("target");
+    json.write_string(target);
+    if path.len() > 0 {
+        json.write_key("path");
+        json.begin_array();
+        for value_1 in path {
+            write_place_projection(json, value_1);
+        };
+        json.end_array();
+    };
+    if op.is_some() {
+        json.write_key("op");
+        match op {
+            Some(value_2) => {
+                write_bin_op(json, value_2);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.write_key("expr");
+    write_expr(json, expr);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_stmt_expr(json: RefMut[JsonText], expr: Expr, span: Span) -> () {
+    json.begin_object();
+    json.write_key("Expr");
+    json.begin_object();
+    json.write_key("expr");
+    write_expr(json, expr);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_stmt_return(json: RefMut[JsonText], expr: Option[Expr], span: Span) -> () {
+    json.begin_object();
+    json.write_key("Return");
+    json.begin_object();
+    json.write_key("expr");
+    match expr {
+        Some(value_1) => {
+            write_expr(json, value_1);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_stmt_assert(json: RefMut[JsonText], expr: Expr, message: String, span: Span) -> () {
+    json.begin_object();
+    json.write_key("Assert");
+    json.begin_object();
+    json.write_key("expr");
+    write_expr(json, expr);
+    json.write_key("message");
+    json.write_string(message);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+pub fn write_expr(json: RefMut[JsonText], node: Expr) -> () {
+    json.begin_object();
+    json.write_key("kind");
+    write_expr_kind(json, node.kind);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_expr_kind(json: RefMut[JsonText], node: ExprKind) -> () {
+    match node {
+        ExprKind::Int(value_1, value_2) => write_expr_kind_int(json, value_1, value_2),
+        ExprKind::Float(value_1, value_2) => write_expr_kind_float(json, value_1, value_2),
+        ExprKind::Bool(value_1) => write_expr_kind_bool(json, value_1),
+        ExprKind::Char(value_1) => write_expr_kind_char(json, value_1),
+        ExprKind::String(value_1) => write_expr_kind_string(json, value_1),
+        ExprKind::TemplateLiteral { template, args } => write_expr_kind_template_literal(
+            json,
+            template,
+            args,
+        ),
+        ExprKind::Unit => json.write_string("Unit"),
+        ExprKind::Var(value_1) => write_expr_kind_var(json, value_1),
+        ExprKind::Call { callee, args, arg_names, type_args, is_path } => write_expr_kind_call(
+            json,
+            callee,
+            args,
+            arg_names,
+            type_args,
+            is_path,
+        ),
+        ExprKind::Closure { params, ret_type, body } => write_expr_kind_closure(
+            json,
+            params,
+            ret_type,
+            body,
+        ),
+        ExprKind::If { cond, then_block, else_block } => write_expr_kind_if(
+            json,
+            cond,
+            then_block,
+            else_block,
+        ),
+        ExprKind::While { cond, body, label } => write_expr_kind_while(json, cond, body, label),
+        ExprKind::Loop { body, label } => write_expr_kind_loop(json, body, label),
+        ExprKind::Break { expr, label } => write_expr_kind_break(json, expr, label),
+        ExprKind::Continue { label } => write_expr_kind_continue(json, label),
+        ExprKind::Return { expr } => write_expr_kind_return(json, expr),
+        ExprKind::Match { expr, arms } => write_expr_kind_match(json, expr, arms),
+        ExprKind::Binary { op, lhs, rhs } => write_expr_kind_binary(json, op, lhs, rhs),
+        ExprKind::Unary { op, expr } => write_expr_kind_unary(json, op, expr),
+        ExprKind::Borrow { mutable, expr } => write_expr_kind_borrow(json, mutable, expr),
+        ExprKind::Await { expr } => write_expr_kind_await(json, expr),
+        ExprKind::Try { expr } => write_expr_kind_try(json, expr),
+        ExprKind::UnsafeBlock { block } => write_expr_kind_unsafe_block(json, block),
+        ExprKind::Block { block } => write_expr_kind_block(json, block),
+        ExprKind::StructInit { name, fields } => write_expr_kind_struct_init(json, name, fields),
+        ExprKind::FieldAccess { base, field } => write_expr_kind_field_access(json, base, field),
+    };
+}
+
+fn write_expr_kind_int(
+    json: RefMut[JsonText],
+    value_1: UInt128,
+    value_2: Option[Box[IntLiteralMetadata]],
+) -> () {
+    json.begin_object();
+    json.write_key("Int");
+    json.begin_array();
+    write_magnitude(json, value_1);
+    match value_2 {
+        Some(value_3) => {
+            write_int_literal_metadata(json, *value_3);
+        },
+        None => json.write_null(),
+    };
+    json.end_array();
+    json.end_object();
+}
+
+fn write_expr_kind_float(
+    json: RefMut[JsonText],
+    value_1: Float,
+    value_2: Option[Box[FloatLiteralMetadata]],
+) -> () {
+    json.begin_object();
+    json.write_key("Float");
+    json.begin_array();
+    json.write_float(value_1);
+    match value_2 {
+        Some(value_3) => {
+            write_float_literal_metadata(json, *value_3);
+        },
+        None => json.write_null(),
+    };
+    json.end_array();
+    json.end_object();
+}
+
+fn write_expr_kind_bool(json: RefMut[JsonText], value_1: Bool) -> () {
+    json.begin_object();
+    json.write_key("Bool");
+    json.write_bool(value_1);
+    json.end_object();
+}
+
+fn write_expr_kind_char(json: RefMut[JsonText], value_1: Char) -> () {
+    json.begin_object();
+    json.write_key("Char");
+    json.write_string(f"{value_1}");
+    json.end_object();
+}
+
+fn write_expr_kind_string(json: RefMut[JsonText], value_1: String) -> () {
+    json.begin_object();
+    json.write_key("String");
+    json.write_string(value_1);
+    json.end_object();
+}
+
+fn write_expr_kind_template_literal(
+    json: RefMut[JsonText],
+    template: String,
+    args: Vec[Expr],
+) -> () {
+    json.begin_object();
+    json.write_key("TemplateLiteral");
+    json.begin_object();
+    json.write_key("template");
+    json.write_string(template);
+    json.write_key("args");
+    json.begin_array();
+    for value_1 in args {
+        write_expr(json, value_1);
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_var(json: RefMut[JsonText], value_1: String) -> () {
+    json.begin_object();
+    json.write_key("Var");
+    json.write_string(value_1);
+    json.end_object();
+}
+
+fn write_expr_kind_call(
+    json: RefMut[JsonText],
+    callee: Box[Expr],
+    args: Vec[Expr],
+    arg_names: Vec[Option[String]],
+    type_args: Vec[TypeExpr],
+    is_path: Bool,
+) -> () {
+    json.begin_object();
+    json.write_key("Call");
+    json.begin_object();
+    json.write_key("callee");
+    write_expr(json, *callee);
+    json.write_key("args");
+    json.begin_array();
+    for value_1 in args {
+        write_expr(json, value_1);
+    };
+    json.end_array();
+    if arg_names.len() > 0 {
+        json.write_key("arg_names");
+        json.begin_array();
+        for value_2 in arg_names {
+            match value_2 {
+                Some(value_3) => {
+                    json.write_string(value_3);
+                },
+                None => json.write_null(),
+            };
+        };
+        json.end_array();
+    };
+    if type_args.len() > 0 {
+        json.write_key("type_args");
+        json.begin_array();
+        for value_4 in type_args {
+            write_type_expr(json, value_4);
+        };
+        json.end_array();
+    };
+    if is_path {
+        json.write_key("is_path");
+        json.write_bool(is_path);
+    };
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_closure(
+    json: RefMut[JsonText],
+    params: Vec[ClosureParam],
+    ret_type: Option[TypeExpr],
+    body: Block,
+) -> () {
+    json.begin_object();
+    json.write_key("Closure");
+    json.begin_object();
+    json.write_key("params");
+    json.begin_array();
+    for value_1 in params {
+        write_closure_param(json, value_1);
+    };
+    json.end_array();
+    json.write_key("ret_type");
+    match ret_type {
+        Some(value_2) => {
+            write_type_expr(json, value_2);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("body");
+    write_block(json, body);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_if(
+    json: RefMut[JsonText],
+    cond: Box[Expr],
+    then_block: Block,
+    else_block: Block,
+) -> () {
+    json.begin_object();
+    json.write_key("If");
+    json.begin_object();
+    json.write_key("cond");
+    write_expr(json, *cond);
+    json.write_key("then_block");
+    write_block(json, then_block);
+    json.write_key("else_block");
+    write_block(json, else_block);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_while(
+    json: RefMut[JsonText],
+    cond: Box[Expr],
+    body: Block,
+    label: Option[String],
+) -> () {
+    json.begin_object();
+    json.write_key("While");
+    json.begin_object();
+    json.write_key("cond");
+    write_expr(json, *cond);
+    json.write_key("body");
+    write_block(json, body);
+    if label.is_some() {
+        json.write_key("label");
+        match label {
+            Some(value_1) => {
+                json.write_string(value_1);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_loop(json: RefMut[JsonText], body: Block, label: Option[String]) -> () {
+    json.begin_object();
+    json.write_key("Loop");
+    json.begin_object();
+    json.write_key("body");
+    write_block(json, body);
+    if label.is_some() {
+        json.write_key("label");
+        match label {
+            Some(value_1) => {
+                json.write_string(value_1);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_break(
+    json: RefMut[JsonText],
+    expr: Option[Box[Expr]],
+    label: Option[String],
+) -> () {
+    json.begin_object();
+    json.write_key("Break");
+    json.begin_object();
+    json.write_key("expr");
+    match expr {
+        Some(value_1) => {
+            write_expr(json, *value_1);
+        },
+        None => json.write_null(),
+    };
+    if label.is_some() {
+        json.write_key("label");
+        match label {
+            Some(value_2) => {
+                json.write_string(value_2);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_continue(json: RefMut[JsonText], label: Option[String]) -> () {
+    json.begin_object();
+    json.write_key("Continue");
+    json.begin_object();
+    if label.is_some() {
+        json.write_key("label");
+        match label {
+            Some(value_1) => {
+                json.write_string(value_1);
+            },
+            None => json.write_null(),
+        };
+    };
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_return(json: RefMut[JsonText], expr: Option[Box[Expr]]) -> () {
+    json.begin_object();
+    json.write_key("Return");
+    json.begin_object();
+    json.write_key("expr");
+    match expr {
+        Some(value_1) => {
+            write_expr(json, *value_1);
+        },
+        None => json.write_null(),
+    };
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_match(json: RefMut[JsonText], expr: Box[Expr], arms: Vec[MatchArm]) -> () {
+    json.begin_object();
+    json.write_key("Match");
+    json.begin_object();
+    json.write_key("expr");
+    write_expr(json, *expr);
+    json.write_key("arms");
+    json.begin_array();
+    for value_1 in arms {
+        write_match_arm(json, value_1);
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_binary(json: RefMut[JsonText], op: BinOp, lhs: Box[Expr], rhs: Box[Expr]) -> () {
+    json.begin_object();
+    json.write_key("Binary");
+    json.begin_object();
+    json.write_key("op");
+    write_bin_op(json, op);
+    json.write_key("lhs");
+    write_expr(json, *lhs);
+    json.write_key("rhs");
+    write_expr(json, *rhs);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_unary(json: RefMut[JsonText], op: UnaryOp, expr: Box[Expr]) -> () {
+    json.begin_object();
+    json.write_key("Unary");
+    json.begin_object();
+    json.write_key("op");
+    write_unary_op(json, op);
+    json.write_key("expr");
+    write_expr(json, *expr);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_borrow(json: RefMut[JsonText], mutable: Bool, expr: Box[Expr]) -> () {
+    json.begin_object();
+    json.write_key("Borrow");
+    json.begin_object();
+    json.write_key("mutable");
+    json.write_bool(mutable);
+    json.write_key("expr");
+    write_expr(json, *expr);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_await(json: RefMut[JsonText], expr: Box[Expr]) -> () {
+    json.begin_object();
+    json.write_key("Await");
+    json.begin_object();
+    json.write_key("expr");
+    write_expr(json, *expr);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_try(json: RefMut[JsonText], expr: Box[Expr]) -> () {
+    json.begin_object();
+    json.write_key("Try");
+    json.begin_object();
+    json.write_key("expr");
+    write_expr(json, *expr);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_unsafe_block(json: RefMut[JsonText], block: Block) -> () {
+    json.begin_object();
+    json.write_key("UnsafeBlock");
+    json.begin_object();
+    json.write_key("block");
+    write_block(json, block);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_block(json: RefMut[JsonText], block: Block) -> () {
+    json.begin_object();
+    json.write_key("Block");
+    json.begin_object();
+    json.write_key("block");
+    write_block(json, block);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_struct_init(
+    json: RefMut[JsonText],
+    name: String,
+    fields: Vec[(String, Expr, Span)],
+) -> () {
+    json.begin_object();
+    json.write_key("StructInit");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("fields");
+    json.begin_array();
+    for value_1 in fields {
+        json.begin_array();
+        json.write_string(value_1.0);
+        write_expr(json, value_1.1);
+        write_span(json, value_1.2);
+        json.end_array();
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_expr_kind_field_access(json: RefMut[JsonText], base: Box[Expr], field: String) -> () {
+    json.begin_object();
+    json.write_key("FieldAccess");
+    json.begin_object();
+    json.write_key("base");
+    write_expr(json, *base);
+    json.write_key("field");
+    json.write_string(field);
+    json.end_object();
+    json.end_object();
+}
+
+pub fn write_bin_op(json: RefMut[JsonText], node: BinOp) -> () {
+    match node {
+        BinOp::Add => json.write_string("Add"),
+        BinOp::Sub => json.write_string("Sub"),
+        BinOp::Mul => json.write_string("Mul"),
+        BinOp::Div => json.write_string("Div"),
+        BinOp::Mod => json.write_string("Mod"),
+        BinOp::BitAnd => json.write_string("BitAnd"),
+        BinOp::BitOr => json.write_string("BitOr"),
+        BinOp::BitXor => json.write_string("BitXor"),
+        BinOp::Shl => json.write_string("Shl"),
+        BinOp::Shr => json.write_string("Shr"),
+        BinOp::Ushr => json.write_string("Ushr"),
+        BinOp::Eq => json.write_string("Eq"),
+        BinOp::Ne => json.write_string("Ne"),
+        BinOp::Lt => json.write_string("Lt"),
+        BinOp::Le => json.write_string("Le"),
+        BinOp::Gt => json.write_string("Gt"),
+        BinOp::Ge => json.write_string("Ge"),
+        BinOp::And => json.write_string("And"),
+        BinOp::Or => json.write_string("Or"),
+    };
+}
+
+pub fn write_unary_op(json: RefMut[JsonText], node: UnaryOp) -> () {
+    match node {
+        UnaryOp::Neg => json.write_string("Neg"),
+        UnaryOp::Not => json.write_string("Not"),
+        UnaryOp::BitNot => json.write_string("BitNot"),
+    };
+}
+
+pub fn write_match_arm(json: RefMut[JsonText], node: MatchArm) -> () {
+    json.begin_object();
+    json.write_key("pattern");
+    write_pattern(json, node.pattern);
+    json.write_key("guard");
+    match node.guard {
+        Some(value_1) => {
+            write_expr(json, value_1);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("body");
+    write_expr(json, node.body);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_pattern(json: RefMut[JsonText], node: Pattern) -> () {
+    json.begin_object();
+    json.write_key("kind");
+    write_pattern_kind(json, node.kind);
+    json.write_key("span");
+    write_span(json, node.span);
+    json.end_object();
+}
+
+pub fn write_struct_pattern_field(json: RefMut[JsonText], node: StructPatternField) -> () {
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(node.name);
+    json.write_key("pattern");
+    write_pattern(json, node.pattern);
+    json.end_object();
+}
+
+pub fn write_range_bound(json: RefMut[JsonText], node: RangeBound) -> () {
+    match node {
+        RangeBound::Int(value_1) => write_range_bound_int(json, value_1),
+        RangeBound::Char(value_1) => write_range_bound_char(json, value_1),
+        RangeBound::Const { name, span } => write_range_bound_const(json, name, span),
+    };
+}
+
+fn write_range_bound_int(json: RefMut[JsonText], value_1: IntPatternValue) -> () {
+    json.begin_object();
+    json.write_key("Int");
+    write_int_pattern_value(json, value_1);
+    json.end_object();
+}
+
+fn write_range_bound_char(json: RefMut[JsonText], value_1: Char) -> () {
+    json.begin_object();
+    json.write_key("Char");
+    json.write_string(f"{value_1}");
+    json.end_object();
+}
+
+fn write_range_bound_const(json: RefMut[JsonText], name: String, span: Span) -> () {
+    json.begin_object();
+    json.write_key("Const");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("span");
+    write_span(json, span);
+    json.end_object();
+    json.end_object();
+}
+
+pub fn write_pattern_kind(json: RefMut[JsonText], node: PatternKind) -> () {
+    match node {
+        PatternKind::Wildcard => json.write_string("Wildcard"),
+        PatternKind::Var(value_1) => write_pattern_kind_var(json, value_1),
+        PatternKind::Int(value_1, value_2) => write_pattern_kind_int(json, value_1, value_2),
+        PatternKind::Bool(value_1) => write_pattern_kind_bool(json, value_1),
+        PatternKind::Char(value_1) => write_pattern_kind_char(json, value_1),
+        PatternKind::String(value_1) => write_pattern_kind_string(json, value_1),
+        PatternKind::Unit => json.write_string("Unit"),
+        PatternKind::Or { patterns } => write_pattern_kind_or(json, patterns),
+        PatternKind::Variant { name, args } => write_pattern_kind_variant(json, name, args),
+        PatternKind::Struct { name, fields, has_rest } => write_pattern_kind_struct(
+            json,
+            name,
+            fields,
+            has_rest,
+        ),
+        PatternKind::Float(value_1) => write_pattern_kind_float(json, value_1),
+        PatternKind::Range { start, end, inclusive } => write_pattern_kind_range(
+            json,
+            start,
+            end,
+            inclusive,
+        ),
+        PatternKind::Binding { name, pattern } => write_pattern_kind_binding(json, name, pattern),
+    };
+}
+
+fn write_pattern_kind_var(json: RefMut[JsonText], value_1: String) -> () {
+    json.begin_object();
+    json.write_key("Var");
+    json.write_string(value_1);
+    json.end_object();
+}
+
+fn write_pattern_kind_int(
+    json: RefMut[JsonText],
+    value_1: IntPatternValue,
+    value_2: Option[Box[IntLiteralMetadata]],
+) -> () {
+    json.begin_object();
+    json.write_key("Int");
+    json.begin_array();
+    write_int_pattern_value(json, value_1);
+    match value_2 {
+        Some(value_3) => {
+            write_int_literal_metadata(json, *value_3);
+        },
+        None => json.write_null(),
+    };
+    json.end_array();
+    json.end_object();
+}
+
+fn write_pattern_kind_bool(json: RefMut[JsonText], value_1: Bool) -> () {
+    json.begin_object();
+    json.write_key("Bool");
+    json.write_bool(value_1);
+    json.end_object();
+}
+
+fn write_pattern_kind_char(json: RefMut[JsonText], value_1: Char) -> () {
+    json.begin_object();
+    json.write_key("Char");
+    json.write_string(f"{value_1}");
+    json.end_object();
+}
+
+fn write_pattern_kind_string(json: RefMut[JsonText], value_1: String) -> () {
+    json.begin_object();
+    json.write_key("String");
+    json.write_string(value_1);
+    json.end_object();
+}
+
+fn write_pattern_kind_or(json: RefMut[JsonText], patterns: Vec[Pattern]) -> () {
+    json.begin_object();
+    json.write_key("Or");
+    json.begin_object();
+    json.write_key("patterns");
+    json.begin_array();
+    for value_1 in patterns {
+        write_pattern(json, value_1);
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_pattern_kind_variant(json: RefMut[JsonText], name: String, args: Vec[Pattern]) -> () {
+    json.begin_object();
+    json.write_key("Variant");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("args");
+    json.begin_array();
+    for value_1 in args {
+        write_pattern(json, value_1);
+    };
+    json.end_array();
+    json.end_object();
+    json.end_object();
+}
+
+fn write_pattern_kind_struct(
+    json: RefMut[JsonText],
+    name: String,
+    fields: Vec[StructPatternField],
+    has_rest: Bool,
+) -> () {
+    json.begin_object();
+    json.write_key("Struct");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("fields");
+    json.begin_array();
+    for value_1 in fields {
+        write_struct_pattern_field(json, value_1);
+    };
+    json.end_array();
+    json.write_key("has_rest");
+    json.write_bool(has_rest);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_pattern_kind_float(json: RefMut[JsonText], value_1: Float) -> () {
+    json.begin_object();
+    json.write_key("Float");
+    json.write_float(value_1);
+    json.end_object();
+}
+
+fn write_pattern_kind_range(
+    json: RefMut[JsonText],
+    start: Option[RangeBound],
+    end: Option[RangeBound],
+    inclusive: Bool,
+) -> () {
+    json.begin_object();
+    json.write_key("Range");
+    json.begin_object();
+    json.write_key("start");
+    match start {
+        Some(value_1) => {
+            write_range_bound(json, value_1);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("end");
+    match end {
+        Some(value_2) => {
+            write_range_bound(json, value_2);
+        },
+        None => json.write_null(),
+    };
+    json.write_key("inclusive");
+    json.write_bool(inclusive);
+    json.end_object();
+    json.end_object();
+}
+
+fn write_pattern_kind_binding(json: RefMut[JsonText], name: String, pattern: Box[Pattern]) -> () {
+    json.begin_object();
+    json.write_key("Binding");
+    json.begin_object();
+    json.write_key("name");
+    json.write_string(name);
+    json.write_key("pattern");
+    write_pattern(json, *pattern);
+    json.end_object();
+    json.end_object();
+}

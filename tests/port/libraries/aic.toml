@@ -4,6 +4,7 @@ version = "0.1.0"
 main = "src/main.aic"
 
 [dependencies]
+ast = { path = "../../../compiler/aicc/libs/ast" }
 diagnostics = { path = "../../../compiler/aicc/libs/diagnostics" }
 json_text = { path = "../../../compiler/aicc/libs/json_text" }
 source = { path = "../../../compiler/aicc/libs/source" }

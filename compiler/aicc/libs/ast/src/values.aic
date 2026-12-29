@@ -1,0 +1,79 @@
+/// The parts of the tree whose JSON does not follow from their declaration.
+module ast.values;
+
+import json_text;
+import source.span;
+import std.testing;
+import std.vec;
+
+/// The magnitude of the least `Int`.
+const LEAST_INT: UInt128 = 9223372036854775808u128;
+
+/// The value of an integer literal pattern, of a bound of a range pattern or of an integer
+/// constant: the exact magnitude and the sign. Every value of every integer type fits.
+#[derive(Eq)]
+pub struct IntPatternValue {
+    pub negative: Bool,
+    pub magnitude: UInt128,
+}
+
+impl IntPatternValue {
+    /// `-0` is `0`.
+    pub fn new(negative: Bool, magnitude: UInt128) -> IntPatternValue {
+        IntPatternValue {negative: negative && magnitude != 0u128, magnitude: magnitude}
+    }
+}
+
+/// A number when it fits an `Int`, and a decimal text otherwise, because many readers of JSON hold
+/// a number in 64 bits.
+pub fn write_int_pattern_value(json: RefMut[JsonText], value: IntPatternValue) -> () {
+    let IntPatternValue { negative, magnitude } = value;
+    match magnitude.checked_to_int() {
+        Some(number) => json.write_int(if negative {
+            -number
+        } else {
+            number
+        }),
+        None if negative && magnitude == LEAST_INT => json.write_int(-9223372036854775808),
+        None => json.write_string(if negative {
+            f"-{magnitude}"
+        } else {
+            f"{magnitude}"
+        }),
+    };
+}
+
+/// The magnitude of an integer literal: a number when it fits a `UInt64`, and a decimal text
+/// otherwise.
+pub fn write_magnitude(json: RefMut[JsonText], magnitude: UInt128) -> () {
+    match magnitude.checked_to_u64() {
+        Some(number) => json.write_uint(number),
+        None => json.write_string(f"{magnitude}"),
+    };
+}
+
+pub fn write_span(json: RefMut[JsonText], span: Span) -> () {
+    json.begin_object();
+    json.write_key("start");
+    json.write_int(span.start);
+    json.write_key("end");
+    json.write_int(span.end);
+    json.end_object();
+}
+
+#[test]
+fn test_a_large_number_is_a_text() -> () effects { panic } {
+    let mut json = JsonText::short();
+    json.begin_array();
+    for magnitude in [0u128, 9223372036854775807u128, LEAST_INT, LEAST_INT + 1u128] {
+        write_int_pattern_value(&mut json, IntPatternValue::new(true, magnitude));
+        write_int_pattern_value(&mut json, IntPatternValue::new(false, magnitude));
+    };
+    write_magnitude(&mut json, 18446744073709551615u128);
+    write_magnitude(&mut json, 18446744073709551616u128);
+    json.end_array();
+    assert_eq(
+        json.text,
+        "[0,0,-9223372036854775807,9223372036854775807,-9223372036854775808,\"9223372036854775808\",\"-9223372036854775809\",\"9223372036854775809\",18446744073709551615,\"18446744073709551616\"]",
+    );
+}

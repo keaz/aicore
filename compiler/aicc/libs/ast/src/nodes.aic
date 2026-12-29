@@ -1,0 +1,650 @@
+// `make port-tables` writes this file from the nodes in `src/ast.rs`. Do not edit.
+module ast.nodes;
+
+import ast.values;
+import source.span;
+import std.box;
+import std.option;
+import std.vec;
+
+#[derive(Eq)]
+pub enum Visibility {
+    Private,
+    Public,
+    Crate,
+}
+
+pub struct Program {
+    #[name("module")]
+    pub module_decl: Option[ModuleDecl],
+    pub imports: Vec[ImportDecl],
+    pub items: Vec[Item],
+    pub span: Span,
+}
+
+pub struct ModuleDecl {
+    pub path: Vec[String],
+    pub span: Span,
+}
+
+pub struct ImportDecl {
+    pub path: Vec[String],
+    pub span: Span,
+}
+
+pub enum Item {
+    Function(Function),
+    Struct(StructDef),
+    Enum(EnumDef),
+    Trait(TraitDef),
+    Impl(ImplDef),
+    Effect(EffectDef),
+}
+
+/// `effect db;`: an effect of the program, besides the ones of the language.
+pub struct EffectDef {
+    pub name: String,
+    pub visibility: Visibility,
+    /// From `effect` to the `;`.
+    pub span: Span,
+}
+
+pub struct GenericParam {
+    pub name: String,
+    pub bounds: Vec[String],
+    /// What the bounds say about associated types.
+    pub items: Vec[ItemBound[TypeExpr]],
+    pub span: Span,
+}
+
+/// What a bound or a `where` clause says about associated types. `T` is a type of the
+/// syntax tree or of the IR.
+pub struct ItemBound[T] {
+    /// `I` of `I: Iterator[Item = Int]`, or `I::Item` of `where I::Item: Show`.
+    pub owner: T,
+    /// The bounds of an associated type. Those of a type parameter are in its
+    /// `GenericParam`.
+    pub bounds: Vec[String],
+    pub equal: Vec[EqualType[T]],
+    pub span: Span,
+}
+
+/// `Item = Int` of the bound `Iterator[Item = Int]`.
+pub struct EqualType[T] {
+    pub bound: String,
+    pub name: String,
+    /// The associated type with this name: `Iterator[I]::Item`.
+    pub item: T,
+    pub ty: T,
+    pub span: Span,
+}
+
+/// The name of an effect in a type, or of an effect variable where a function
+/// declares it.
+pub struct EffectName {
+    pub name: String,
+    pub span: Span,
+}
+
+pub struct Function {
+    pub name: String,
+    pub visibility: Visibility,
+    pub attrs: Vec[Attribute],
+    pub is_async: Bool,
+    pub is_unsafe: Bool,
+    pub is_extern: Bool,
+    pub extern_abi: Option[String],
+    pub is_intrinsic: Bool,
+    pub intrinsic_abi: Option[String],
+    /// `total fn`: the function must provably return a value for every
+    /// input, without panicking or running forever (VERIFY-T2).
+    pub is_total: Bool,
+    /// A method of a trait with a body. An `impl` that leaves the method out
+    /// uses that body.
+    pub is_default: Bool,
+    /// `const NAME: Type` in a trait or an `impl`. The body has its value.
+    pub is_const: Bool,
+    pub generics: Vec[GenericParam],
+    /// `effect E` in the list of type parameters: a name for effects that each
+    /// call chooses.
+    pub effect_variables: Vec[EffectName],
+    pub params: Vec[Param],
+    pub ret_type: TypeExpr,
+    /// The names as they are written: `db`, or a path such as `app.storage.db`.
+    #[name("effects")]
+    pub effect_names: Vec[String],
+    #[name("capabilities")]
+    pub capability_names: Vec[String],
+    /// The precondition. Repeated `requires` clauses are folded into one
+    /// left-nested `&&` chain in source order, so every consumer checks all
+    /// of them (CORR-T14, #504).
+    #[name("requires")]
+    pub requires_expr: Option[Expr],
+    /// The postcondition, folded like `requires`.
+    #[name("ensures")]
+    pub ensures_expr: Option[Expr],
+    /// How many `requires` clauses the source wrote. Only the formatter and
+    /// per-clause diagnostics use it, to split the folded chain again; see
+    /// `ir::contract_clauses`.
+    pub requires_clause_count: Int,
+    /// How many `ensures` clauses the source wrote.
+    pub ensures_clause_count: Int,
+    pub body: Block,
+    pub span: Span,
+}
+
+pub struct Param {
+    pub name: String,
+    pub attrs: Vec[Attribute],
+    pub ty: TypeExpr,
+    /// `true` for a `&mut self` receiver: the method updates the caller's
+    /// value in place.
+    pub mutable_receiver: Bool,
+    pub span: Span,
+}
+
+pub struct ClosureParam {
+    pub name: String,
+    pub ty: Option[TypeExpr],
+    pub span: Span,
+}
+
+pub struct StructDef {
+    pub name: String,
+    /// `struct S { .. }`, `struct S(Int, Bool);`, `struct S;`, `newtype S = Int;` or
+    /// `type S = Int where self > 0;`.
+    pub shape: StructShape,
+    pub visibility: Visibility,
+    pub attrs: Vec[Attribute],
+    pub generics: Vec[GenericParam],
+    pub fields: Vec[Field],
+    /// The `invariant`, or the condition after `where` of a type with one value.
+    #[name("invariant")]
+    pub invariant_expr: Option[Expr],
+    pub span: Span,
+}
+
+/// How a struct is declared. Tuple struct fields are named `0`, `1`, ...;
+/// a unit struct has none, and a newtype or a refinement type has the one field `0`.
+#[derive(Eq)]
+pub enum StructShape {
+    Named,
+    Tuple,
+    Unit,
+    Newtype,
+    /// `type Port = Int where 1 <= self;`: each value is also one of the base type.
+    Refined,
+}
+
+pub struct Field {
+    pub name: String,
+    pub visibility: Visibility,
+    pub attrs: Vec[Attribute],
+    pub ty: TypeExpr,
+    pub default_value: Option[Expr],
+    pub span: Span,
+}
+
+pub struct EnumDef {
+    pub name: String,
+    pub visibility: Visibility,
+    pub attrs: Vec[Attribute],
+    pub generics: Vec[GenericParam],
+    pub variants: Vec[VariantDef],
+    pub span: Span,
+}
+
+pub struct TraitDef {
+    pub name: String,
+    pub visibility: Visibility,
+    pub attrs: Vec[Attribute],
+    pub generics: Vec[GenericParam],
+    /// `trait Solid[T]: Shape + Named`: the traits that a type has to implement
+    /// to implement this one.
+    pub supertraits: Vec[Supertrait[TypeExpr]],
+    /// `type Item: Show;`
+    pub types: Vec[AssociatedType[TypeExpr]],
+    pub methods: Vec[Function],
+    pub span: Span,
+}
+
+/// `type Item: Show;` of a trait, or `type Item = Int;` of an `impl`. `T` is a type of
+/// the syntax tree or of the IR.
+pub struct AssociatedType[T] {
+    pub name: String,
+    pub attrs: Vec[Attribute],
+    /// Only in a trait.
+    pub bounds: Vec[String],
+    /// Only in an `impl`.
+    pub ty: Option[T],
+    pub name_span: Span,
+    pub span: Span,
+}
+
+/// A trait after the `:` of a trait declaration. `T` is a type of the syntax tree
+/// or of the IR.
+pub struct Supertrait[T] {
+    pub name: String,
+    /// `[T, Int]` of `trait Meters[T]: Convert[T, Int]`. Empty when only the name
+    /// is written.
+    pub args: Vec[T],
+    pub span: Span,
+}
+
+/// An `impl` block. The name of its head decides what it is: `impl Show[Stack[Int]]`
+/// implements a trait, and `impl Stack[Int]` has methods of the type itself. The
+/// parser knows only the names of its file, so `crate::impl_heads` decides again
+/// for a loaded program.
+pub struct ImplDef {
+    /// The trait, or the type of an inherent `impl`.
+    pub trait_name: String,
+    /// `[T: Show]` of `impl[T: Show] Show[Stack[T]]`.
+    pub generics: Vec[GenericParam],
+    pub visibility: Visibility,
+    pub attrs: Vec[Attribute],
+    pub trait_args: Vec[TypeExpr],
+    pub target: Option[TypeExpr],
+    /// `type Item = Int;`
+    pub types: Vec[AssociatedType[TypeExpr]],
+    pub methods: Vec[Function],
+    pub is_inherent: Bool,
+    /// The type or trait after `impl[..]`, for the tools that show positions.
+    pub head: Span,
+    /// `false` for `impl Show[Stack[Int]];`, which only a trait can have.
+    pub has_block: Bool,
+    pub span: Span,
+}
+
+pub struct VariantDef {
+    pub name: String,
+    pub attrs: Vec[Attribute],
+    pub payload: Option[TypeExpr],
+    pub span: Span,
+}
+
+pub struct Attribute {
+    pub name: String,
+    pub args: Vec[AttributeArg],
+    pub span: Span,
+}
+
+pub enum AttributeArg {
+    Positional(AttributeValue),
+    Named {
+        name: String,
+        value: AttributeValue,
+        span: Span,
+    },
+}
+
+pub struct AttributeValue {
+    pub kind: AttributeValueKind,
+    pub span: Span,
+}
+
+pub enum AttributeValueKind {
+    String(String),
+    Int(Int),
+    Bool(BoolLiteral),
+    Ident(String),
+}
+
+#[derive(Eq)]
+pub enum BoolLiteral {
+    True,
+    False,
+}
+
+pub struct TypeExpr {
+    pub kind: TypeKind,
+    pub span: Span,
+}
+
+pub enum TypeKind {
+    Unit,
+    Named {
+        name: String,
+        args: Vec[TypeExpr],
+    },
+    /// `Int effects { io }` in `Fn(Int) -> Int effects { io }`. Only the result of
+    /// a `Fn` type can be this, and `effects` is not empty.
+    WithEffects {
+        result: Box[TypeExpr],
+        #[name("effects")] effect_names: Vec[EffectName],
+    },
+    DynTrait {
+        trait_name: String,
+    },
+    Hole,
+}
+
+#[derive(Eq)]
+pub enum IntLiteralSignedness {
+    Signed,
+    Unsigned,
+}
+
+#[derive(Eq)]
+pub enum IntLiteralWidth {
+    W8,
+    W16,
+    W32,
+    W64,
+    W128,
+}
+
+#[derive(Eq)]
+pub enum IntLiteralSuffix {
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+}
+
+#[derive(Eq)]
+pub struct IntLiteralKind {
+    pub signedness: IntLiteralSignedness,
+    pub width: IntLiteralWidth,
+}
+
+#[derive(Eq)]
+pub struct IntLiteralMetadata {
+    pub suffix: IntLiteralSuffix,
+    pub suffix_text: String,
+    pub kind: IntLiteralKind,
+    pub raw_value_span: Span,
+    pub raw_literal_text: String,
+}
+
+#[derive(Eq)]
+pub enum FloatLiteralWidth {
+    W32,
+    W64,
+}
+
+#[derive(Eq)]
+pub enum FloatLiteralSuffix {
+    F32,
+    F64,
+}
+
+#[derive(Eq)]
+pub struct FloatLiteralKind {
+    pub width: FloatLiteralWidth,
+}
+
+#[derive(Eq)]
+pub struct FloatLiteralMetadata {
+    pub suffix: FloatLiteralSuffix,
+    pub suffix_text: String,
+    pub kind: FloatLiteralKind,
+    pub raw_value_span: Span,
+    pub raw_literal_text: String,
+}
+
+pub struct Block {
+    pub stmts: Vec[Stmt],
+    pub tail: Option[Box[Expr]],
+    pub span: Span,
+}
+
+/// One step from a binding to the place an assignment writes.
+pub enum PlaceProjection {
+    /// A struct field, a tuple element when the name is a decimal index, or
+    /// the value a `Box` holds (`DEREF_FIELD`).
+    Field {
+        name: String,
+        span: Span,
+    },
+    /// A `Vec` element.
+    Index {
+        index: Expr,
+        span: Span,
+    },
+}
+
+pub enum Stmt {
+    Let {
+        name: String,
+        mutable: Bool,
+        ty: Option[TypeExpr],
+        /// The pattern of a destructuring `let`, on the `let` of its first
+        /// temporary. Only the checker reads it: each name that the pattern
+        /// binds has a `let` of its own after this one.
+        pattern: Option[Box[Pattern]],
+        expr: Expr,
+        span: Span,
+    },
+    /// `target = expr`, or a place assignment such as `target.a.0 = expr`
+    /// or `target[i].b = expr` when `path` is not empty, or a compound
+    /// assignment (`target.n += expr`) when `op` is set. `target` is the
+    /// root binding.
+    Assign {
+        target: String,
+        path: Vec[PlaceProjection],
+        /// The operator of a compound assignment (`place += expr`); `expr`
+        /// is then the right-hand operand.
+        op: Option[BinOp],
+        expr: Expr,
+        span: Span,
+    },
+    Expr {
+        expr: Expr,
+        span: Span,
+    },
+    Return {
+        expr: Option[Expr],
+        span: Span,
+    },
+    Assert {
+        expr: Expr,
+        message: String,
+        span: Span,
+    },
+}
+
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+pub enum ExprKind {
+    /// Integer literal: its exact magnitude as written (a `-` before it is
+    /// a separate `Unary` negation) and, when the literal has a type suffix
+    /// such as `65u8`, the suffix metadata.
+    Int(UInt128, Option[Box[IntLiteralMetadata]]),
+    /// Float literal; the metadata is present for `f32`/`f64` suffixes.
+    Float(Float, Option[Box[FloatLiteralMetadata]]),
+    Bool(Bool),
+    Char(Char),
+    String(String),
+    TemplateLiteral {
+        template: String,
+        args: Vec[Expr],
+    },
+    Unit,
+    Var(String),
+    Call {
+        callee: Box[Expr],
+        args: Vec[Expr],
+        arg_names: Vec[Option[String]],
+        /// Explicit generic arguments: `f::[Int](x)`.
+        type_args: Vec[TypeExpr],
+        /// `Stack::SIZE::[Int]`: without parentheses, because it names a constant.
+        is_path: Bool,
+    },
+    /// `|x: Int| -> Int { .. }`, `|x| { .. }` or `|x| x + 1`; without
+    /// `-> T` the checker infers the return type from the body.
+    Closure {
+        params: Vec[ClosureParam],
+        ret_type: Option[TypeExpr],
+        body: Block,
+    },
+    If {
+        cond: Box[Expr],
+        then_block: Block,
+        else_block: Block,
+    },
+    /// `'label: while cond { .. }`; `label` is the name without the quote.
+    While {
+        cond: Box[Expr],
+        body: Block,
+        label: Option[String],
+    },
+    Loop {
+        body: Block,
+        label: Option[String],
+    },
+    /// `break 'label value`: without a label it leaves the innermost loop.
+    Break {
+        expr: Option[Box[Expr]],
+        label: Option[String],
+    },
+    Continue {
+        label: Option[String],
+    },
+    /// `return` in expression position (match arms, branch tails). It never
+    /// produces a value: control leaves the enclosing function.
+    Return {
+        expr: Option[Box[Expr]],
+    },
+    Match {
+        expr: Box[Expr],
+        arms: Vec[MatchArm],
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box[Expr],
+        rhs: Box[Expr],
+    },
+    Unary {
+        op: UnaryOp,
+        expr: Box[Expr],
+    },
+    Borrow {
+        mutable: Bool,
+        expr: Box[Expr],
+    },
+    Await {
+        expr: Box[Expr],
+    },
+    Try {
+        expr: Box[Expr],
+    },
+    UnsafeBlock {
+        block: Block,
+    },
+    /// `{ stmts; tail }` used as an expression: a new scope whose value is
+    /// the tail (or `()` without one).
+    Block {
+        block: Block,
+    },
+    StructInit {
+        name: String,
+        fields: Vec[(String, Expr, Span)],
+    },
+    FieldAccess {
+        base: Box[Expr],
+        field: String,
+    },
+}
+
+#[derive(Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Ushr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Eq)]
+pub enum UnaryOp {
+    Neg,
+    Not,
+    BitNot,
+}
+
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub guard: Option[Expr],
+    pub body: Expr,
+    pub span: Span,
+}
+
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+pub struct StructPatternField {
+    pub name: String,
+    pub pattern: Pattern,
+}
+
+/// A bound of a range pattern.
+#[derive(Eq)]
+pub enum RangeBound {
+    Int(IntPatternValue),
+    Char(Char),
+    /// The name or the path of a constant. The checker puts its value here.
+    Const {
+        name: String,
+        span: Span,
+    },
+}
+
+pub enum PatternKind {
+    Wildcard,
+    Var(String),
+    /// Integer literal pattern; a `-` before the literal is part of the
+    /// value (`-128i8`).
+    Int(IntPatternValue, Option[Box[IntLiteralMetadata]]),
+    Bool(Bool),
+    Char(Char),
+    String(String),
+    Unit,
+    Or {
+        patterns: Vec[Pattern],
+    },
+    Variant {
+        name: String,
+        args: Vec[Pattern],
+    },
+    Struct {
+        name: String,
+        fields: Vec[StructPatternField],
+        has_rest: Bool,
+    },
+    /// A float literal pattern (`1.5`, `-0.25`); it matches by `==`.
+    Float(Float),
+    /// `lo..=hi`, `lo..hi`, `lo..` or `..=hi` over integers or chars.
+    Range {
+        start: Option[RangeBound],
+        end: Option[RangeBound],
+        inclusive: Bool,
+    },
+    /// `name @ pattern`: binds the whole value and matches `pattern`.
+    Binding {
+        name: String,
+        pattern: Box[Pattern],
+    },
+}

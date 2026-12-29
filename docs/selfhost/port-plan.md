@@ -120,6 +120,7 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 |---|---|---|
 | `libs/source` | A span, and the lines and columns of a source | `src/span.rs`, `Lines` in `src/diagnostics.rs` |
 | `libs/json_text` | JSON with the bytes of `serde_json`, in the short and in the long form | `src/json_text.rs` |
+| `libs/ast` | The nodes of the syntax tree and their JSON, see [The Nodes](#the-nodes) | `src/ast.rs` |
 | `libs/diagnostics` | A diagnostic, its text and its JSON | `src/diagnostics.rs`, `diagnostics_pretty` in `src/driver.rs` |
 | `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
 | `tools/aicc` | The program `aicc` | `src/main.rs` |
@@ -139,14 +140,14 @@ All four are parts of `make ci`.
 
 - Each file has the form of `aic fmt`.
 - `aic check --warn-unused` has no finding.
-- No function has more than 150 lines. This rule is not for `libs/tables`, which nobody writes by hand.
-- No text names a part of this repository: a file, a folder, a function, a module or a package. The frozen compiler had such names, and so it could compile itself and little else. `std` is not meant, and a word that is in a text of the reference is allowed, because the candidate writes the same texts. `libs/tables` is left out, because its texts are those of the reference.
+- No function has more than 150 lines. This rule is not for the files that `make port-tables` writes.
+- No text names a part of this repository: a file, a folder, a function, a module or a package. The frozen compiler had such names, and so it could compile itself and little else. `std` is not meant, and a word that is in a text of the reference is allowed, because the candidate writes the same texts. The files that `make port-tables` writes are left out, because their texts are those of the reference.
 
 The last rule reads the texts, also those in an f-string, and no comments.
 
 ### Tests Against The Reference
 
-`tests/port_libraries_tests.rs` sends JSON values and diagnostics to a program with these libraries, `tests/port/libraries`, and compares the answer with the bytes of the reference. A library that no command of `aicc` shows gets such a test. When a command shows it, the pairs of the ratchet list are the test.
+`tests/port_libraries_tests.rs` sends JSON values, trees and diagnostics to a program with these libraries, `tests/port/libraries`, and compares the answer with the bytes of the reference. A library that no command of `aicc` shows gets such a test. When a command shows it, the pairs of the ratchet list are the test.
 
 ## The Comparison
 
@@ -304,6 +305,25 @@ A new table needs three changes: its JSON in `src/port_tables.rs`, its form in `
 
 `removed_modules` names packages. That is the one table with such names, also in the reference (`Non-Negotiable Rule: Language Features Only` in [AGENTS.md](../../AGENTS.md)).
 
+## The Nodes
+
+The declarations in `src/ast.rs` are the only description of the syntax tree. `make port-tables` reads them too, and writes two files of the package `compiler/aicc/libs/ast/`:
+
+| Module | Content |
+|---|---|
+| `ast.nodes` | each struct and each enum of `src/ast.rs` that has a derived `Serialize`, with its comments |
+| `ast.written` | for each one a function that writes its JSON, such as `write_program` |
+| `ast.values` | written by hand: the two forms of a number with 128 bits, and the JSON of a span |
+
+**A change of a node needs new files**, as a change of a table does. `make port-tables-check` fails until `make port-tables` ran.
+
+- The JSON has the fields that `serde` writes, in the same order and with the same names. The tool knows the attributes `default`, `skip`, `skip_serializing_if` and `with`, and the types that the nodes have now. Each other attribute or type is an error, so nothing gets lost. Add its meaning to the lists at the start of `scripts/port/nodes.py`.
+- A field with the name of a keyword of AICore has another name in the source: `module_decl` for `module`. `#[name("module")]` in front of it says the name in the JSON. The list `FIELDS` in the tool has these names.
+- Each variant with parts has a writer of its own, so a node needs only the stack for its own parts. The deepest tree that the parser of the reference allows has 2,000 levels. The stack of the main thread is enough for it: on macOS a program without optimization writes an `else if` chain with 3,800 levels.
+- The functions of `src/ast.rs` that answer a question about a node are not in the package. The issue that needs one ports it.
+
+`tests/port_libraries_tests.rs` makes 1,000 random trees. `serde` itself tells the test the fields and the variants, so a new one is in the trees without a change of the test. The program with the libraries reads each tree and writes its JSON, and the bytes are those of the reference.
+
 ## Rules For Each Issue Of The Port
 
 1. The Definition of Done of [AGENTS.md](../../AGENTS.md) is valid for each issue. An issue is closed only when its pairs are on the ratchet list and `make ci` is green.
@@ -320,7 +340,7 @@ This rule is for each issue of the language, not only for the port:
 - Change the Rust compiler, `std` and the runtime. When the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit.
 - A Rust file with the state `in-work` belongs to an open issue of the port. Name your change in that issue, so that the port gets it too.
 - For each other state, nothing changes in the candidate.
-- A new file in `src/` needs an entry in [the ledger](#the-ledger), and a change of a shared list needs `make port-tables` ([The Tables](#the-tables)).
+- A new file in `src/` needs an entry in [the ledger](#the-ledger), and a change of a shared list or of a node of the syntax tree needs `make port-tables` ([The Tables](#the-tables), [The Nodes](#the-nodes)).
 - The [rules for the frozen compiler](port-decision.md#rules-for-each-roadmap-issue) stay valid until `#672`.
 
 ## Evidence In An Issue

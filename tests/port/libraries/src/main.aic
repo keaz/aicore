@@ -1,13 +1,19 @@
 /// Writes what `tests/port_libraries_tests.rs` sends, with the libraries of the new compiler.
 ///
 /// `values <form>`: each line has the steps that write one JSON value. The answer is that value.
+/// `trees`: each line has a tree. The answer is its JSON in the long form.
+/// `deep <shape> <levels>`: the answer is the short form of an expression with so many levels.
 /// `diagnostics`: the only line has a list of diagnostics without positions. The answer is their
 /// JSON with positions, and then their text.
 module port_libraries.main;
 
+import ast.nodes;
+import ast.written;
 import diagnostics.diagnostics;
 import diagnostics.written;
 import json_text;
+import source.span;
+import std.box;
 import std.env;
 import std.fs;
 import std.io;
@@ -26,6 +32,8 @@ fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
     let arguments = env.args();
     let done = match arguments[1] {
         "values" => write_values(arguments[2]),
+        "trees" => write_trees(),
+        "deep" => write_deep_tree(arguments[2], arguments[3]),
         _ => write_diagnostics(),
     };
     match done {
@@ -97,6 +105,66 @@ fn write_step(json: RefMut[JsonText], step: Step) -> Result[Int, String] {
         "end_object" => json.end_object(),
         name => return Err(f"no step has the name {name}"),
     };
+    Ok(0)
+}
+
+fn write_trees() -> Result[Int, String] effects { io } capabilities { io } {
+    while let Some(line) = next_line() {
+        let tree: Program = read(line)?;
+        let mut json = JsonText::long();
+        write_program(&mut json, tree);
+        println_str(json.text);
+    };
+    Ok(0)
+}
+
+fn expr(kind: ExprKind) -> Expr {
+    Expr {kind: kind, span: Span::new(1, 2)}
+}
+
+fn block(stmts: Vec[Stmt], tail: Option[Expr]) -> Block {
+    Block {stmts: stmts, tail: tail.map(|it: Expr| -> Box[Expr] {
+        box.new_box(it)
+    }), span: Span::new(3, 4)}
+}
+
+/// The same tree as `deep_tree` in the test.
+fn write_deep_tree(shape: String, levels: String) -> Result[Int, String]
+    effects { io }
+    capabilities { io }
+{
+    let mut tree = expr(ExprKind::Unit);
+    for level in 0..string.parse_int(levels)? {
+        tree = expr(match if shape == "else if" {
+            5
+        } else {
+            level % 6
+        } {
+            0 => ExprKind::Unary {op: UnaryOp::Neg, expr: box.new_box(tree)},
+            1 => ExprKind::Block {block: block([], Some(tree))},
+            2 => ExprKind::Match {
+                expr: box.new_box(expr(ExprKind::Unit)),
+                arms: [MatchArm {
+                    pattern: Pattern {kind: PatternKind::Wildcard, span: Span::new(5, 6)},
+                    guard: None,
+                    body: tree,
+                    span: Span::new(7, 8),
+                }],
+            },
+            3 => ExprKind::StructInit {name: "S", fields: [("x", tree, Span::new(9, 9))]},
+            4 => ExprKind::UnsafeBlock {
+                block: block([Stmt::Return {expr: Some(tree), span: Span::new(0, 1)}], None),
+            },
+            _ => ExprKind::If {
+                cond: box.new_box(expr(ExprKind::Unit)),
+                then_block: block([], None),
+                else_block: block([], Some(tree)),
+            },
+        });
+    };
+    let mut json = JsonText::short();
+    write_expr(&mut json, tree);
+    println_str(json.text);
     Ok(0)
 }
 

@@ -367,7 +367,8 @@ uses `if` and `exit 1`.
 
 - `scripts/port/candidate.py` checks the rules. The number of lines of a function comes from `aic metrics`. `texts_of` finds the texts of a source in AICore and in Rust: it follows the braces in an f-string, because the code in them is no text, but can have texts.
 - `scripts/port/candidate_tests.py` breaks each rule once in a small repository. `make port-rules-check` runs it first.
-- `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog.
+- `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog. It compares `libs/ast` with `serde_json` for 1,000 random trees and for two trees with 2,000 levels.
+- `tests/port/random_tree.rs` makes a random value of each type that `serde` can read, and the text that `std.json` reads as the same value. It takes the variant that was the least frequent until then. The test fails when a variant is in the trees fewer than 5 times, or when an optional field, a list or a `bool` always has the same content.
 - `scripts/ci/cached-builds.py` changes one file of `aicc` and builds it again: in less than 30 seconds, with objects from the cache, and with the same bytes as a build without it.
 
 ## The Ledger And The Shared Tables (SELF-T5, #664)
@@ -377,4 +378,5 @@ uses `if` and `exit 1`.
 - `scripts/port/ledger.py` checks, changes and reports `docs/selfhost/port-ledger.json`. It asks git for the files in `src/`, also for new ones that nobody added yet. `scripts/port/ledger_tests.py` tests it in a small repository.
 - `src/port_tables.rs` gives the tables as JSON, for the hidden command `aic port-tables`. Two lists have a new form for that: the macro `keywords!` in `src/lexer.rs` makes the list of the keywords and the `match` that finds one from the same lines, and `src/codegen/runtime_declarations.rs` has the text that `finish` writes into each module. The language server uses the same list of keywords.
 - `scripts/port/tables.py` writes AICore source from the JSON, and the formatter of the compiler gives it its form. A field that the tool does not know is an error, so no value can get lost.
-- `scripts/port/tables_tests.py` needs a compiler in `AIC`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. Another test builds a program that prints each row, and compares the rows with the JSON.
+- `scripts/port/nodes.py` (`#669`) reads the declarations in `src/ast.rs` for [the nodes](../../selfhost/port-plan.md#the-nodes). It counts each derived `Serialize` in the file, so a declaration that it cannot read is an error too.
+- `scripts/port/tables_tests.py` needs a compiler in `AIC`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. The same happens for a new field in a copy of `src/ast.rs`. Another test builds a program that prints each row, and compares the rows with the JSON.

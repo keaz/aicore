@@ -63,7 +63,7 @@ help:
 	@echo "  make port-equal-all Compare them for the whole corpus (REFERENCE, CANDIDATE, OPTIONS)"
 	@echo "  make port-status   Print the lines of Rust in each state of the port, and the share of equal pairs"
 	@echo "  make port-ledger-check Check that each file in src/ has an entry in the ledger of the port"
-	@echo "  make port-tables   Write the tables of the Rust compiler as AICore source for the new compiler"
+	@echo "  make port-tables   Write the tables and the nodes of the Rust compiler as AICore source for the new compiler"
 	@echo "  make port-tables-check Check that this source is what the Rust compiler has"
 	@echo "  make selfhost-frozen-check Check the frozen self-host compiler packages with the Rust compiler"
 	@echo "  make selfhost-parity Run reference/candidate compiler parity comparisons"
@@ -273,7 +273,7 @@ port-ledger-check:
 port-status:
 	@python3 scripts/port/ledger.py status
 
-# The tables that both compilers share, as AICore source in compiler/aicc/libs/tables/.
+# The tables and the nodes that both compilers share, as AICore source in compiler/aicc/libs/.
 port-tables:
 	$(COPY_AIC) && python3 scripts/port/tables.py write --aic "$$aic"
 

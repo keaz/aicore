@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import nodes
 import tables as tool
 from corpus import Unusable
 
@@ -74,6 +75,9 @@ class Tables(unittest.TestCase):
         self.folder = Path(os.path.realpath(folder.name))
         self.root = self.folder / "repository"
         self.package = self.root / tool.PACKAGE
+        self.source = self.root / nodes.SOURCE
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text((tool.ROOT / nodes.SOURCE).read_text())
 
     def compiler_with(self, tables: dict) -> str:
         """The compiler of a repository in which somebody changed a table."""
@@ -96,12 +100,13 @@ class Tables(unittest.TestCase):
         code, out = self.run_tool("check", aic)
         self.assertEqual(code, 1, out)
         named = [line.strip() for line in out.splitlines() if line.startswith("    compiler/")]
-        self.assertEqual(named, [str(tool.PACKAGE / name) for name in names])
+        paths = [Path(name) if name.startswith("compiler/") else tool.PACKAGE / name for name in names]
+        self.assertEqual(named, [str(path) for path in paths])
         self.assertIn("make port-tables\n", out)
 
     def test_new_files_pass_the_check(self) -> None:
         self.assertEqual(self.run_tool("write")[0], 0)
-        self.assertEqual(self.run_tool("check"), (0, "port-tables: ok (7 files)\n"))
+        self.assertEqual(self.run_tool("check"), (0, "port-tables: ok (9 files)\n"))
 
     def test_a_new_diagnostic_code_makes_the_files_old(self) -> None:
         self.run_tool("write")
@@ -123,6 +128,22 @@ class Tables(unittest.TestCase):
         self.assert_old(AIC, "aic.toml", "src/keywords.aic", "src/more.aic")
         self.run_tool("write")
         self.assertEqual(self.run_tool("check")[0], 0)
+
+    def test_a_new_field_of_a_node_makes_the_files_old(self) -> None:
+        self.run_tool("write")
+        by_hand = self.root / nodes.PACKAGE / "src/values.aic"
+        by_hand.write_text("module ast.values;\n")
+        self.assertEqual(self.run_tool("check")[0], 0)
+        source = self.source.read_text()
+        self.assertEqual(source.count("    pub tail: Option<Box<Expr>>,\n"), 1)
+        field = "    pub tail: Option<Box<Expr>>,\n    pub is_new: bool,\n"
+        self.source.write_text(source.replace("    pub tail: Option<Box<Expr>>,\n", field))
+        files = [str(nodes.PACKAGE / f"src/{name}.aic") for name in ("nodes", "written")]
+        self.assert_old(AIC, *files)
+        self.assertEqual(self.run_tool("write")[0], 0)
+        for file in files:
+            self.assertIn("is_new", (self.root / file).read_text())
+        self.assertTrue(by_hand.exists())
 
     def test_a_table_of_another_form_is_refused(self) -> None:
         row = {**self.tables["keywords"][0], "group": "items"}
@@ -176,6 +197,48 @@ def as_in_aicore(row: object) -> object:
             value = {"0": successor["address"], "1": successor["module"]}
             row["successor"] = {"tag": "Package", "value": value}
     return row
+
+
+class Nodes(unittest.TestCase):
+    """What `nodes.py` reads of a declaration, and what it refuses."""
+
+    HEAD = "#[derive(Debug, Serialize, Deserialize)]\n"
+
+    def sources(self, declaration: str) -> dict[str, str]:
+        return nodes.sources(self.HEAD + declaration, {"module", "requires", "type"})
+
+    def assert_refused(self, declaration: str, problem: str) -> None:
+        with self.assertRaises(Unusable) as error:
+            self.sources(declaration)
+        self.assertIn(problem, str(error.exception))
+
+    def test_the_attributes_say_what_is_in_the_json(self) -> None:
+        made = self.sources(
+            "pub struct A {\n    /// See [`B`].\n    #[serde(default)]\n    pub module: Vec<String>,\n"
+            '    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub b: Option<A>,\n'
+            "    #[serde(skip)]\n    pub c: bool, // no doc\n}\n"
+        )
+        self.assertIn(
+            'pub struct A {\n/// See `B`.\n#[name("module")]\npub module_decl: Vec[String],\n'
+            "pub b: Option[A],\npub c: Bool,\n}\n",
+            made["nodes"],
+        )
+        self.assertIn('json.write_key("module");\njson.begin_array();\n', made["written"])
+        self.assertIn('if node.b.is_some() {\njson.write_key("b");\n', made["written"])
+        self.assertNotIn("node.c", made["written"])
+
+    def test_what_it_does_not_know_is_an_error(self) -> None:
+        self.assert_refused("pub struct A {\n    pub a: HashMap<String, A>,\n}\n", "`HashMap`")
+        self.assert_refused("pub struct A {\n    pub a: u128,\n}\n", "a `u128`")
+        self.assert_refused("pub struct A {\n    pub type: bool,\n}\n", "the name of a keyword")
+        for attribute in ('rename = "b"', "flatten", 'skip_serializing_if = "is_small"'):
+            declaration = f"pub struct A {{\n    #[serde({attribute})]\n    pub a: bool,\n}}\n"
+            self.assert_refused(declaration, attribute.split()[0])
+        self.assert_refused("#[serde(untagged)]\npub enum A {\n    B,\n}\n", "1 nodes")
+        self.assert_refused("pub struct A(bool);\n", "1 nodes")
+        self.assert_refused("pub struct A {\n    pub a: &'static str,\n}\n", "is no name")
+        other = "pub struct A {\n    pub a: bool,\n}\n\nimpl Serialize for B {}\n"
+        self.assert_refused(other, "['B']")
 
 
 class Texts(unittest.TestCase):

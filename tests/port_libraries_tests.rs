@@ -1,6 +1,6 @@
-//! The libraries of the new compiler give the same bytes as the Rust compiler (`#667`).
+//! The libraries of the new compiler give the same bytes as the Rust compiler (`#667`, `#669`).
 //!
-//! `tests/port/libraries` is a program with these libraries. The tests send it values and
+//! `tests/port/libraries` is a program with these libraries. The tests send it values, trees and
 //! diagnostics, and compare its answer with `serde_json` and `diagnostics_pretty`.
 
 use std::fs;
@@ -9,18 +9,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use aicore::ast::{Block, Expr, ExprKind, MatchArm, Pattern, PatternKind, Program, Stmt, UnaryOp};
 use aicore::diagnostic_catalog::parse_catalog;
 use aicore::diagnostics::{
     attach_line_columns, Confidence, Diagnostic, DiagnosticSpan, Severity, TriedCall, TriedValue,
 };
 use aicore::driver::diagnostics_pretty;
 use aicore::json_text::to_indented;
+use aicore::span::Span;
 use serde_json::{json, Map, Number, Value};
 use tempfile::{tempdir, TempDir};
 
+#[path = "port/random_tree.rs"]
+mod random_tree;
 mod support;
 
-use support::library::driver::run_frontend;
+use random_tree::Random;
+use support::library::driver::{run_frontend, run_on_compiler_stack};
 
 fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -198,14 +203,114 @@ fn json_has_the_bytes_of_serde_json() {
     ];
     for (form, write) in forms {
         let answer = answer(&["values", form], &input);
-        let mut rest = answer.as_str();
-        for value in &values {
-            let expected = write(value).expect("JSON") + "\n";
-            let shown = &rest[..rest.floor_char_boundary(expected.len())];
-            assert_eq!(shown, expected, "{form}");
-            rest = &rest[expected.len()..];
-        }
-        assert_eq!(rest, "", "{form}");
+        let expected = values.iter().map(|value| write(value).expect("JSON"));
+        assert_answers(&answer, expected);
+    }
+}
+
+/// The program answered these texts, one after the other.
+fn assert_answers(answer: &str, expected: impl Iterator<Item = String>) {
+    let mut rest = answer;
+    for expected in expected.map(|text| text + "\n") {
+        let shown = &rest[..rest.floor_char_boundary(expected.len())];
+        assert_eq!(shown, expected);
+        rest = &rest[expected.len()..];
+    }
+    assert_eq!(rest, "");
+}
+
+/// `serde` gives the names of the fields and the variants, so each new one is in the trees.
+#[test]
+fn each_node_has_the_json_of_the_reference() {
+    let mut random = Random::new(669);
+    let (trees, lines): (Vec<Program>, Vec<String>) = (0..1000).map(|_| random.value()).unzip();
+
+    let variants: Vec<_> = (random.variants.iter())
+        .flat_map(|(node, counts)| counts.iter().map(move |it| (node, it)))
+        .collect();
+    assert!(variants.len() >= 100, "{}", variants.len());
+    for (node, (variant, count)) in variants {
+        assert!(
+            *count >= 5,
+            "{node}::{variant} is only {count} times in the trees"
+        );
+    }
+    for (place, contents) in &random.contents {
+        assert_eq!(contents.len(), 2, "{place} has always {contents:?}");
+    }
+
+    let answer = answer(&["trees"], &(lines.join("\n") + "\n"));
+    let expected = trees.iter().map(serde_json::to_string_pretty);
+    assert_answers(&answer, expected.map(|text| text.expect("JSON")));
+}
+
+fn expr(kind: ExprKind) -> Expr {
+    let span = Span::new(1, 2);
+    Expr { kind, span }
+}
+
+fn block(stmts: Vec<Stmt>, tail: Option<Expr>) -> Block {
+    Block {
+        stmts,
+        tail: tail.map(Box::new),
+        span: Span::new(3, 4),
+    }
+}
+
+/// The tree that `write_deep_tree` in `tests/port/libraries` makes.
+fn deep_tree(shape: &str, levels: usize) -> Expr {
+    let unit = || Box::new(expr(ExprKind::Unit));
+    (0..levels).fold(*unit(), |tree, level| {
+        let kind = if shape == "else if" { 5 } else { level % 6 };
+        expr(match kind {
+            0 => ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr: Box::new(tree),
+            },
+            1 => ExprKind::Block {
+                block: block(vec![], Some(tree)),
+            },
+            2 => ExprKind::Match {
+                expr: unit(),
+                arms: vec![MatchArm {
+                    pattern: Pattern {
+                        kind: PatternKind::Wildcard,
+                        span: Span::new(5, 6),
+                    },
+                    guard: None,
+                    body: tree,
+                    span: Span::new(7, 8),
+                }],
+            },
+            3 => ExprKind::StructInit {
+                name: "S".to_string(),
+                fields: vec![("x".to_string(), tree, Span::new(9, 9))],
+            },
+            4 => {
+                let expr = Some(tree);
+                let span = Span::new(0, 1);
+                ExprKind::UnsafeBlock {
+                    block: block(vec![Stmt::Return { expr, span }], None),
+                }
+            }
+            _ => ExprKind::If {
+                cond: unit(),
+                then_block: block(vec![], None),
+                else_block: block(vec![], Some(tree)),
+            },
+        })
+    })
+}
+
+/// The parser refuses a program with more levels (`MOST_LEVELS` in `src/parser/levels.rs`).
+#[test]
+fn the_deepest_tree_has_the_json_of_the_reference() {
+    for shape in ["mixed", "else if"] {
+        let expected = run_on_compiler_stack("deep tree", || {
+            serde_json::to_string(&deep_tree(shape, 2000)).expect("JSON")
+        });
+        let answer = answer(&["deep", shape, "2000"], "");
+        assert!(answer == expected.expect("a thread") + "\n", "{shape}");
     }
 }
 
