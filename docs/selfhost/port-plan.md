@@ -169,7 +169,7 @@ It prints the first ten pairs. `target/port-equal/report.json` has all of them.
 
 The report has the exit codes, the time and the peak memory of both compilers for each pair. For the whole run it has the two ratios:
 
-- Time: the sum of the times of the candidate, divided by the sum of the times of the reference. In one half of the pairs the candidate runs first, because the second run finds the files in the memory of the system.
+- Time: the sum of the times of the candidate, divided by the sum of the times of the reference. In one half of the pairs the candidate runs first, because the second run finds the files in the memory of the system. Both compilers start once before the measurement, because the first start of a new program is slow. With few small pairs this ratio says nothing: use a limit with the whole corpus.
 - Peak memory: the same with the sum of the peaks. The highest peak of each compiler is in the report too.
 
 On Linux, the system reports for a small program at least the memory of the process that started it. `least_peak` in the report is this number.

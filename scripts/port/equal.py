@@ -287,6 +287,21 @@ def environment(root: Path) -> dict[str, str]:
     return kept | {"AIC_STD_ROOT": str(root / "std"), "PYTHONDONTWRITEBYTECODE": "1"}
 
 
+def warm_up(options: Options, variables: dict[str, str]) -> None:
+    """The first start of a new program is slow: macOS checks the file. No pair pays for it."""
+    for command in (options.reference, options.candidate):
+        try:
+            subprocess.run(
+                [*command, "--version"],
+                env=variables,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=options.timeout,
+            )
+        except subprocess.TimeoutExpired:
+            pass  # Its pairs show it.
+
+
 def run_pairs(pairs: list[Pair], inputs: Inputs, options: Options, folder: Path) -> dict[str, Any]:
     """Runs both compilers for each pair, `jobs` pairs at the same time."""
     tasks: queue.SimpleQueue[int] = queue.SimpleQueue()
@@ -518,6 +533,7 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
     try:
         return run(given, root)
     except Unusable as error:
+        sys.stdout.flush()
         print(f"port-equal: {error}", file=sys.stderr)
         return 1
 
@@ -567,6 +583,7 @@ def run(given: argparse.Namespace, root: Path) -> int:
     work = root / FOLDER
     inputs = Inputs(corpus, Repository(root), work / "entries")
     inputs.write({pair.entry for pair in pairs})
+    warm_up(options, environment(root))
     ran = run_pairs(pairs, inputs, options, work)
     report = report_of(pairs, ran, exceptions, options)
     given.report.parent.mkdir(parents=True, exist_ok=True)
