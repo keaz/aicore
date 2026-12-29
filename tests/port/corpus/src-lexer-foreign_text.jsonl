@@ -1,0 +1,30 @@
+{"files": {"main.aic": "let a = f'a {b}';"}, "id": "0653e8659288cc1b5451"}
+{"files": {"main.aic": "fn f<'a, 'b: 'a, T>(x: &'a T, y: &'b mut T) -> R<'a> { 'x' }"}, "id": "0bb1d70207bee52ca9a2"}
+{"files": {"main.aic": "'a: loop { break 'a 'x'; }"}, "id": "0fc23087a7b7bb854920"}
+{"files": {"main.aic": "let a = \"say \\\"hi\\\"\";"}, "id": "130d1d9938450ca2062f"}
+{"files": {"main.aic": "let a = \"hello world\";"}, "id": "16062878d9af1ac994de"}
+{"files": {"main.aic": "let a = \"\"\"abc\"\"\";"}, "id": "186dcf83b56ec0dbe07f"}
+{"files": {"main.aic": "a + `b"}, "id": "1a01e5242ce3ff69d90a"}
+{"files": {"main.aic": "let a = `a ${ b + 1 }`;"}, "id": "25541d7d57f3550636f7"}
+{"files": {"main.aic": "let a = 'hello world';"}, "id": "25a5450be4ed2095d809"}
+{"files": {"main.aic": "let a = `{a} ${b}`;"}, "id": "2e0eca02189a28d52ee2"}
+{"files": {"main.aic": "let a = f\"a {b + 1}\";"}, "id": "2ee8da1eb85223529c7b"}
+{"files": {"main.aic": "'a : for x in v { continue 'a; }"}, "id": "32ca10518524f07c1814"}
+{"files": {"main.aic": "let a = 'it\\'s';"}, "id": "56172d87b891e4620454"}
+{"files": {"main.aic": "a `` b"}, "id": "577cff775f496e68bccf"}
+{"files": {"main.aic": "let a = 'say \"hi\"';"}, "id": "6dfde42cc4f5b248c587"}
+{"files": {"main.aic": "let a = r'abc';"}, "id": "6ecbd8c774c59a3eb4cd"}
+{"files": {"main.aic": "let a = `a ${b} c`;"}, "id": "8c1012f8f943d59b871c"}
+{"files": {"main.aic": "let a = f\"\\{a\\} {b}\";"}, "id": "97dd9999dcef65c9cd6e"}
+{"files": {"main.aic": "let a = `abc`;"}, "id": "9d4418af7fe5bb8d96a3"}
+{"files": {"main.aic": "let a = r\"abc\";"}, "id": "a178d4d4e4f3f38285fd"}
+{"files": {"main.aic": "let a = \"abc\";"}, "id": "a48c44a12ac6b30f3075"}
+{"files": {"main.aic": "let a = '';"}, "id": "ad70e6b5d20d87893557"}
+{"files": {"main.aic": "let a = \"\";"}, "id": "c1d9868bc68747b4d85c"}
+{"files": {"main.aic": "`a\nb`"}, "id": "c2472955b7ef62822f32"}
+{"files": {"main.aic": "let a = '''abc''';"}, "id": "c77d6435da55efffb6de"}
+{"files": {"main.aic": "let a = f\"a {b} c\";"}, "id": "cfce408ba1ab695f8488"}
+{"files": {"main.aic": "let a = f\"a {b}\";"}, "id": "e3db52f7d44c1a86dfe7"}
+{"files": {"main.aic": "let a = 'abc';"}, "id": "ec214dc4175ed8455e75"}
+{"files": {"main.aic": "let a = \"it's\";"}, "id": "ef67802205f7cad9ec77"}
+{"files": {"main.aic": "'a: loop { 'b: while x { break 'a; } }"}, "id": "f6c70fd8ebe73cf2b02f"}

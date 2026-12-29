@@ -1,0 +1,8 @@
+{"files": {"main.aic": "fn f(x: Int, y: Int) -> Int { -(x as Int) }"}, "id": "3c1c8633034df67f11fe"}
+{"files": {"main.aic": "fn f(a: Int) -> Int requires a >= 0 || a < 9 { a }"}, "id": "4a4d7c1df82a5ad2a4b1"}
+{"files": {"main.aic": "fn f(a: Int) -> Int requires a == 1 { a }"}, "id": "5a237aeb81db775f1e06"}
+{"files": {"main.aic": "fn f(x: Int, y: Int) -> Int { ((y & 255) >> 4) + (x >>> 10) }"}, "id": "9465371727d1c5a2fc7b"}
+{"files": {"main.aic": "fn f(x: Int, y: Int) -> Int { y >> 60 }"}, "id": "9ac24f13b6669338487d"}
+{"files": {"main.aic": "fn f(x: Int, y: Int) -> Int { x % 10 + (y & 255) * 3 - x / 1000 + 7 }"}, "id": "a9b8bd5e1718a7cf6274"}
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Int requires a >= 0 && a < 100 && 5 >= b { a }"}, "id": "dc6514af4abd689d990f"}
+{"files": {"main.aic": "fn f(a: Int) -> Int requires a >= 0 && a < 9 { a = 100; a }"}, "id": "ed935d74afd82010fff3"}

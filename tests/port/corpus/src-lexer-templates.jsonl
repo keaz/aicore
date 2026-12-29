@@ -1,0 +1,26 @@
+{"files": {"main.aic": "f\"{r}{f}{if a { \"}\" } else { \"{\" }}\""}, "id": "0212091f7e7a77081d32"}
+{"files": {"main.aic": "f\"{f\"{b\"}\""}, "id": "1d6b818c660d18888888"}
+{"files": {"main.aic": "f\"{pad(\\\"\\ta\\u{42}'{\\\", \"b\\\"c\")}\""}, "id": "20a54d48afb410d1c888"}
+{"files": {"main.aic": "f\"{x // c}\"; let y = 1;"}, "id": "28d0411be7e6f149ab42"}
+{"files": {"main.aic": "f\"{pad(\\\"\\\\n\\\")}\"; let y = 1;"}, "id": "2d7da36fdaccc89d6159"}
+{"files": {"main.aic": "f\"{ {'l: loop { break 'l 1 }} }\""}, "id": "39cb972051bed9630402"}
+{"files": {"main.aic": "f\"{pad(\\\"-)}\""}, "id": "3e353e8a76376b517f29"}
+{"files": {"main.aic": "f\"a {b\"; let y = 1;"}, "id": "3fd64186d167f167bd0d"}
+{"files": {"main.aic": "f\"a {x} {{b}} \\{c\\} \\u{41} {y}\""}, "id": "439024543329b0a4ff36"}
+{"files": {"main.aic": "f\"é {f\\\"{f\"{one}\"} {two}\\\"} {\"one\"} {one}\""}, "id": "4ebd53ffae4a0c908e1a"}
+{"files": {"main.aic": "f\"{pad(r#\\\"a\\\"#)}\"; let y = 1;"}, "id": "53e4d8263f761d75ed7d"}
+{"files": {"main.aic": "f\"{f\\\"\\\\n\\\"}\"; let y = 1;"}, "id": "660376b97130b0a0fea8"}
+{"files": {"main.aic": "$\"{pad(\\\"-\\\", \"}\")}\""}, "id": "6e7b22cf1a97f1ac629a"}
+{"files": {"main.aic": "f\"{pad(r\\\"a\\\")}\"; let y = 1;"}, "id": "73ee29ecdb8f88201a97"}
+{"files": {"main.aic": "f\"{ /* } \" */ x }{{ {y} }}\""}, "id": "87d57c10bfdbe1ae7cf3"}
+{"files": {"main.aic": "f\"{x /* a\nb */}\"; let y = 1;"}, "id": "99216a13986939c6a671"}
+{"files": {"main.aic": "f\"{pad(\\\"\\\"\\\"a\\\"\\\"\\\")}\"; let y = 1;"}, "id": "a62181a1c408794550c2"}
+{"files": {"main.aic": "f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{f\"{x}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\""}, "id": "af28c881a4408a7c06c2"}
+{"files": {"main.aic": "f\"a {b\nc\""}, "id": "b9b81d37adcf96bab6e2"}
+{"files": {"main.aic": "f\"{pad(\"-\", 3)}{pad(\"}\")}\""}, "id": "bc72be21b951076ae3ba"}
+{"files": {"main.aic": "f\"{pad(\"-)}\""}, "id": "cae5cc8d600aea75a68d"}
+{"files": {"main.aic": "f\"{pad(\n1)}\"; let y = 1;"}, "id": "d01e53733eb4839868b3"}
+{"files": {"main.aic": "f\"\\\"{f\"{x}\"}\\\"{f\\\"{\"}\"}\\\"}\""}, "id": "dbf7679555a564fcce54"}
+{"files": {"main.aic": "f\"{pad(\"\"\"a\nb\"\"\")}\"; let y = 1;"}, "id": "e6a86c06900d3f1b0449"}
+{"files": {"main.aic": "f\"{buf}{\"\"}{\\\"\\\"}é\""}, "id": "eef560962ce12e66a7c2"}
+{"files": {"main.aic": "f\"{a('\"', '}', '\\'', r#\"\"}\"#, \"\"\"\"}\"\"\")}\""}, "id": "f07390038b9f41bc919e"}

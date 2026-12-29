@@ -1,0 +1,12 @@
+{"files": {"main.aic": "fn f() -> Int { loop { break 1 } }"}, "id": "18e2545fa3eed85ed1ff"}
+{"files": {"main.aic": "fn f() -> Int { loop { () } }"}, "id": "2de442859865bbb00ee0"}
+{"files": {"main.aic": "fn f() -> Int { for i in 0..10 { () }; 0 }"}, "id": "47401b0d080986eb0102"}
+{"files": {"main.aic": "fn f() -> Int { let mut i = 0; while i < 3 { i = i + 1; }; i }"}, "id": "4c4289dd03c34fd2142c"}
+{"files": {"main.aic": "fn f() -> Int { loop { if true { break 2 } else { () }; } }"}, "id": "52b54b676aeec4182758"}
+{"files": {"main.aic": "fn f() -> Int { loop { loop { break; }; } }"}, "id": "6781c311d11fa51f96d3"}
+{"files": {"main.aic": "fn f() -> Int { for i in 0..10 { aic_for_range_cur_0 = 0; }; 0 }"}, "id": "97b577500551ba3c6706"}
+{"files": {"main.aic": "fn f() -> Int { for i in 0..=10 { () }; 0 }"}, "id": "a4fe60f296085f128bb9"}
+{"files": {"main.aic": "fn f(x: Option[Int]) -> Option[Int] { loop { let y = x?; } }"}, "id": "ad8e4b9fa576856246ac"}
+{"files": {"main.aic": "fn f() -> Int { loop { let g = |x: Int| -> Int { return x; }; } }"}, "id": "c1f589be01671035a0e7"}
+{"files": {"main.aic": "fn f() -> Int { loop { return 1; } }"}, "id": "d6909c39b5d42f60c14c"}
+{"files": {"main.aic": "fn f() -> Int { 'outer: loop { loop { break 'outer 1; } } }"}, "id": "f815de4ea3b193bf0562"}

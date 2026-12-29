@@ -1,0 +1,4 @@
+{"files": {"main.aic": "spec fn f() -> Int {\n    ensures result > 0\n}\n"}, "id": "3555d140186dfc0311f2"}
+{"files": {"main.aic": "fn f() -> Int { 1 }\n"}, "id": "6ca7d39d46101c807906"}
+{"files": {"main.aic": "fn f() -> Int {\n    1\n}\n"}, "id": "95a329b3c64ad051e3bc"}
+{"files": {"main.aic": "fn f( { }"}, "id": "be56f41228d50b1e7832"}

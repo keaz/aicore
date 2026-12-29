@@ -1,0 +1,14 @@
+{"files": {"main.aic": "effect db; fn f() -> () effects { time, nope, io, db, io } capabilities { time, db, io } { () }"}, "id": "24177cf39a7969d3659c"}
+{"files": {"main.aic": "fn f() -> () effects { oi } { () }"}, "id": "2d5d81b0e4b3b554e8f8"}
+{"files": {"main.aic": "fn f() -> () effects { panic } capabilities { panic } { () }"}, "id": "5b325fe904f7997a9343"}
+{"files": {"main.aic": "struct S { x: Int } trait T { fn f(self) -> (); } impl T[S] { fn f(self) -> () effects { nope, io, io } capabilities { wrong, io, io } { () } }"}, "id": "606d1da8a2c7905916cf"}
+{"files": {"main.aic": "struct S { x: Int } impl S { fn f(self) -> () effects { nope, io, io } capabilities { wrong, io, io } { () } }"}, "id": "6855ebe0d068b69d1b0a"}
+{"files": {"main.aic": "fn f(g: Fn() -> Int effects { change }) -> () { () }"}, "id": "74fe6fad2e40fe13d18f"}
+{"files": {"main.aic": "fn f() -> () effects { diverge, panic } { () }"}, "id": "78add26085f97309a711"}
+{"files": {"main.aic": "fn f() -> () effects { nope, io, io } capabilities { wrong, io, io } { () }"}, "id": "90d5fe18888cd3c029ee"}
+{"files": {"main.aic": "trait T { fn f(self) -> () effects { nope, io, io } capabilities { wrong, io, io }; }"}, "id": "ae34d8d1d3a98dba5d30"}
+{"files": {"main.aic": "extern \"C\" fn f() -> () effects { nope };"}, "id": "b4990c2031f2f6575e23"}
+{"files": {"main.aic": "trait T { fn f(self) -> () effects { nope, io, io } capabilities { wrong, io, io } { () } }"}, "id": "cb32e498e61fc65ec255"}
+{"files": {"main.aic": "fn f() -> () capabilities { change } { () }"}, "id": "db7e4d9f4100c6a1079c"}
+{"files": {"main.aic": "fn f() -> () effects { change, io } { () }"}, "id": "ddef2dbfe218f35c59f6"}
+{"files": {"main.aic": "effect ledger; fn f() -> () effects { legder } { () }"}, "id": "ef231502faaa49e61a1c"}

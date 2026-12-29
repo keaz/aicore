@@ -1,0 +1,3 @@
+{"files": {"main.aic": "\nextern \"C\" fn ffi_string_banner() -> String effects { };\n\nfn main() -> Int {\n    let _out = unsafe { ffi_string_banner() };\n    0\n}\n"}, "id": "c4801ec3d3f385293195"}
+{"files": {"main.aic": "\nextern \"C\" fn ffi_bad() -> Bytes effects { };\n\nfn main() -> Int {\n    0\n}\n"}, "id": "e1d0f63c024195b4ab08"}
+{"files": {"main.aic": "\nextern \"C\" fn ffi_string_repeat(seed: String, times: Int) -> String effects { };\n\nfn main() -> Int {\n    let _out = unsafe { ffi_string_repeat(\"ab\", 4) };\n    0\n}\n"}, "id": "e8d2248484cfb90d0d81"}

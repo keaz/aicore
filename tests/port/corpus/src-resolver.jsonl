@@ -1,0 +1,7 @@
+{"files": {"main.aic": "fn a() -> Int { 1 }\nfn a() -> Int { 2 }"}, "id": "0f8d51631da38e40bc18"}
+{"files": {"main.aic": "trait Order[T]; impl Order[Int]; impl Order[Int];"}, "id": "5fce6096becd6b1650e8"}
+{"files": {"main.aic": "import a.util;\nfn main() -> Int { 0 }"}, "id": "6518604ba5c007cfaa47"}
+{"files": {"main.aic": "fn a() -> Int { 1 }\nstruct S { x: Int }\nenum E { A, B }"}, "id": "93ac36493df4a21484f4"}
+{"files": {"main.aic": "struct Token { x: Int }\nenum Token { A }"}, "id": "c512a321a4e962cb7dff"}
+{"files": {"main.aic": "struct Token { x: Int }\nfn Token(x: Int) -> Int { x }"}, "id": "d310fb86d6bf959fea86"}
+{"files": {"main.aic": "import a.util;\nimport b.util;\nimport c.other;\nfn main() -> Int { 0 }"}, "id": "d9ab9dab4a797f685086"}

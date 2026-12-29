@@ -1,0 +1,38 @@
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { g(a, { a = g(1); 2 }) }"}, "id": "0ee76153c165a6cd7660"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { g(a, g(a)) }"}, "id": "149269f51c08c3eb236d"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { match a { Some(x) if g(x) => x, _ => b } }"}, "id": "15a1b76f56ec14f32b7a"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { g(a.p, a); a }"}, "id": "17b4f69e74af5db52a76"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let k = || -> S { a }; k() }"}, "id": "18fa7a298b9eee3fe705"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let x = g(a)?; a }"}, "id": "1b7b43a2f0f98f6e6d34"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let x = a.p; a.q }"}, "id": "1cf3c429ca7566e48b44"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { a.p = g(1); a.q }"}, "id": "1f67d02d997f045800ee"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let x = a.p; a.p = g(1); a }"}, "id": "285e3da678e370fc6075"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let k = || -> S { a }; a }"}, "id": "2d4869ccd60a82c8b0e2"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { while c { g(|| -> S { a }); }; b }"}, "id": "2eac6b9860e0e4ff9d90"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { if g(1) && g(a) { b } else { b } }"}, "id": "2f2fbe24ea8251ce6d40"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { while c { let x = g(1); g(x); g(x); }; b }"}, "id": "351968f9ab845897dadf"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { match a { Ok(x) | Err(x) => x } }"}, "id": "364c5cbd8b7e35750026"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { match a { Some(x) => g(x, a), None => b } }"}, "id": "45e7298fd84f909446b4"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let mut x = a; while c { g(x); x = g(1); }; x }"}, "id": "51c685ccb4364da323fa"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { g(a, b) }"}, "id": "51cdfdb514a0bf3015bc"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { P { x: a, y: a.p } }"}, "id": "6d32b0cac1c4ba76e45c"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { while c { if g(1) { continue; }; g(a); }; b }"}, "id": "76e49b26ae9af5ea689a"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { for x in a { g(x); g(x); }; b }"}, "id": "7b88c5bcfb06c5497b03"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { while c { g(a); }; b }"}, "id": "8550f6d1006bdfb2a94c"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { if g(1) && g(a) { a } else { b } }"}, "id": "970ad27e1e2510265950"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { match a { Some(x) => x, None => b } }"}, "id": "9e3eb6b51072a7262cbe"}
+{"files": {"main.aic": "impl S { fn put(&mut self, x: S) -> () { self.p = g(self.p, x); } }\nfn f(a: S, b: S) -> S { a.put(a.p); b }"}, "id": "a173bf378997fc796d5e"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let x = a; let y = a; y }"}, "id": "a861d1cde62d0b8d42f7"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { loop { if c { g(a); break; }; }; b }"}, "id": "bf4fbbdba830a79a988a"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { if c { a } else { b } }"}, "id": "bf982d682b2621f4298e"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { if g(1) { return a; }; g(a); b }"}, "id": "c0b89d4c5ac116a2f6cd"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { g(a, a) }"}, "id": "c1aef84f930bf0a1b1bc"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { for x in a { g(x); }; a }"}, "id": "d2291605bc380bb3a57d"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let x = a.p.q; a.p }"}, "id": "e171ef5fd3f4ed4e3753"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { 'outer: while c { while g(1) { g(a); break 'outer; }; }; b }"}, "id": "e74aa0bf49709dbb4e21"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let mut x = a; x = b; x }"}, "id": "e956853a4c9b875181fc"}
+{"files": {"main.aic": "impl S { fn put(&mut self, x: S) -> () { self.p = g(self.p, x); } }\nfn f(a: S, b: S) -> S { a.put(b); a }"}, "id": "f024ab8de25904143e76"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { match a { Some(Some(x)) => x, _ => b } }"}, "id": "f46634beba338e8d14e6"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { match a { Ok(x) | Err(x) => g(x, a) } }"}, "id": "f9a36561211db42e9c23"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { let x = a.p; a }"}, "id": "fe356886c3433438eae5"}
+{"files": {"main.aic": "fn f(a: S, b: S, c: Bool) -> S { if c { g(a); }; a }"}, "id": "fe86c638c66005356028"}

@@ -1,0 +1,2 @@
+{"files": {"main.aic": "fn main() -> Int {\n    42\n}\n"}, "id": "0e2e05aafdb2c225f944"}
+{"files": {"main.aic": "fn main() -> Int { 42 }"}, "id": "b71bc5931733522815cd"}

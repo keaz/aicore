@@ -1,0 +1,1 @@
+{"files": {"main.aic": "module metrics.fixture;\nfn beta(a: Int, b: Int) -> Int effects { io } {\n    if a > 0 && b > 0 {\n        if a > b { a } else { b }\n    } else {\n        0\n    }\n}\nfn alpha(v: Int) -> Int {\n    if v > 0 { v } else { 0 }\n}\n"}, "id": "510f4e20620ddec24b9c"}

@@ -1,0 +1,390 @@
+{"files": {"main.aic": "#[test] #[allocation_limit(-1)] fn a() { }"}, "id": "005448176f293fb2acab"}
+{"files": {"main.aic": "#[derive(+, Debg)] struct A { n: Int }"}, "id": "00ed3d0c3ec5c094e572"}
+{"files": {"main.aic": "#[test] #[allocation_limit] fn a() { }"}, "id": "018c09f62510b7e68539"}
+{"files": {"main.aic": "fn f() -> Int { for t in u {}.b; 0 }\n"}, "id": "028b508581cd426d32aa"}
+{"files": {"main.aic": "#[test] #[should_panic(\"x\")] fn a() -> () { }"}, "id": "029c994bd1f96a13ac18"}
+{"files": {"main.aic": "\nfn bad_int() -> Int { 1i33 }\nfn bad_float() -> Float { 1.5u8 }\n"}, "id": "038dae9d4c06132bc026"}
+{"files": {"main.aic": "struct Sq { s: Int }\nimpl Sq { const: Int = 3; fn one() -> Int { 1 } }\n"}, "id": "03a8db85bd2ae9508347"}
+{"files": {"main.aic": "fn f(p: P) -> Int { let P { x, y: (a, _), .. } = p; x }"}, "id": "04000ef157a707ff9211"}
+{"files": {"main.aic": "newtype Id;"}, "id": "051bfc0f30f6dba93350"}
+{"files": {"main.aic": "\n    intrinsic fn aic_bad_intrinsic() -> Int {\n        1\n    }\n    "}, "id": "053781d389ea09731e01"}
+{"files": {"main.aic": "#[property(iteration = 5)] fn a(n: Int) -> () { }"}, "id": "056ca7c5cc73cad124c3"}
+{"files": {"main.aic": "fn f(o: Option[Int]) -> Int { let Some(x) = o; x }"}, "id": "0586b18b5cd26eaf4b07"}
+{"files": {"main.aic": "trait A[T] { #[derive(Eq)] const N: Int; }"}, "id": "0635e0ea357b0963e2df"}
+{"files": {"main.aic": "#[derive(Eq, Eq)] struct A { n: Int }"}, "id": "064800ae4eb7c57d8682"}
+{"files": {"main.aic": "trait T[A] { fn g(&self,) -> Int; }"}, "id": "0659f357cb7cb3ce0464"}
+{"files": {"main.aic": "fn main() -> Int { let mut _ = 1; 0 }\n"}, "id": "06e9d9767e904891c8f8"}
+{"files": {"main.aic": "impl P { fn g(&self) -> Int { x } }"}, "id": "072521cc51a1a5e63ac0"}
+{"files": {"main.aic": "fn f(p: P) -> Int { let P { x: a, y: a } = p; a }"}, "id": "083920548cadc612878a"}
+{"files": {"main.aic": "fn f(x: Bool) -> Int { if x {} while x {} match x {} if x {} else if y {} else {} 0 }"}, "id": "08498f027b79cf090262"}
+{"files": {"main.aic": "#[derive] struct A { n: Int }"}, "id": "092a80ebff45d62f2cad"}
+{"files": {"main.aic": "fn f() -> Int { let a = x {}; g(x {}); x {} }"}, "id": "0963fe47f82d340ee57f"}
+{"files": {"main.aic": "trait T[A] { fn g(&self, #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "09b374c19593c5272d70"}
+{"files": {"main.aic": "fn f() -> Int { if match k { 1 if g(x {}) => x {}, _ => { x {} } }.on {} 0 }"}, "id": "0a05d98f14d7eeecbf7c"}
+{"files": {"main.aic": "struct A { n: Int } impl A { #[test] fn f(self) -> () { } }"}, "id": "0a3aa602143afdfd3948"}
+{"files": {"main.aic": "impl P { fn g(&self, x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "0af055765a2e4925bd12"}
+{"files": {"main.aic": "trait T[A] { fn f(self: A) -> Int { } } }"}, "id": "0b62ed697c0e84147462"}
+{"files": {"main.aic": "#[test(name = \"a\")] fn a() -> () { }"}, "id": "0bb366618473feb2c4da"}
+{"files": {"main.aic": "fn f() -> Int { for t in u {} u.b }\n"}, "id": "0c2d3ff489ce925d4e04"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self, x: Int, y: Int,) -> Int; }"}, "id": "0c85afe52d46ef287746"}
+{"files": {"main.aic": "struct S(pub(self) dyn Show);"}, "id": "0cc70c1a7d7d223f09ac"}
+{"files": {"main.aic": "impl P { fn g(self, #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "0d8cdf0a3853063b6403"}
+{"files": {"main.aic": "impl S { type const fn } fn main() -> Int { 0 }"}, "id": "0ebb97797fc05a4a4347"}
+{"files": {"main.aic": "#[derive(PartialOrd)] struct A { n: Int }"}, "id": "0ec8aca887f77d168f61"}
+{"files": {"main.aic": "impl P { fn g(self, x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "0efc29f94a74045c874f"}
+{"files": {"main.aic": "fn a(#[header(\"n\")] n: Int) -> Int { n }"}, "id": "102259a85a7c0163611d"}
+{"files": {"main.aic": "fn f(n: UInt64, m: Int, w: UInt128) -> Int {\nlet a = 18446744073709551615;\nlet b = -9223372036854775808;\nmatch n { 18446744073709551615 => 1, 9223372036854775808..=18446744073709551614 => 2, _ => 0 }\n+ match m { -9223372036854775808 => 1, _ => 0 }\n+ match w { 340282366920938463463374607431768211455 => 1, _ => 0 }\n}"}, "id": "10339a8761b315aaa947"}
+{"files": {"main.aic": "trait T[A] { fn g(self, x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "10340f52a6c29613c094"}
+{"files": {"main.aic": "trait T[A] { const }"}, "id": "110025729b1f1da447bc"}
+{"files": {"main.aic": "#[limit(order = -9223372036854775809)] struct A {}"}, "id": "11927942d8a70ac05f71"}
+{"files": {"main.aic": "fn f() -> Int { for t in f(U { a: 1 }) { }; 0 }\n"}, "id": "11c940ba3c59b3df2c4b"}
+{"files": {"main.aic": "\nfn f(x: Option[Int], ready: Bool) -> Int {\n    match x {\n        None | Some(v) if ready => 1,\n        _ => 0,\n    }\n}\n"}, "id": "1217edff09a381e0da09"}
+{"files": {"main.aic": "fn f() -> () { p.x == 1; p.go(); p.a.b < 2; }"}, "id": "127e92b99ae70c8e0265"}
+{"files": {"main.aic": "fn a(#[body] n: Int) -> Int { n }"}, "id": "13103b88447de7311c4d"}
+{"files": {"main.aic": "extern \"C\" fn puts(s: String) -> Int32;"}, "id": "13a8ff32c04b25b5bdf5"}
+{"files": {"main.aic": "#[derive(only = +, Debg)] struct A { n: Int }"}, "id": "15db705dcbf986bcf23e"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "15dcc67411f86d0117aa"}
+{"files": {"main.aic": "#[test] #[allocation_limit(LIMIT)] fn a() { }"}, "id": "15f6b361bb75f8a650a3"}
+{"files": {"main.aic": "struct S(Int)"}, "id": "16da57a3a1974a39f50f"}
+{"files": {"main.aic": "fn f() -> Int { if let Some(x) = (U { a: 1 }).a { }; 0 }\n"}, "id": "17c6291b6c7381ba73ec"}
+{"files": {"main.aic": "#[derive(only = Eq)] struct A { n: Int }"}, "id": "182621de082cd6fe3f05"}
+{"files": {"main.aic": "fn main() -> String {\n    f\"é {  left right}\"\n}\n"}, "id": "19045c791ab63054e086"}
+{"files": {"main.aic": "trait Shape[T] {\n    type Output[U];\n    fn area(self: T) -> Int;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "19287741ed4c4d798a1f"}
+{"files": {"main.aic": "fn f() -> Int { for i in (x {}) {} if let P { .. } = (x {}) {} 0 }"}, "id": "1b57ae352a361420915e"}
+{"files": {"main.aic": "#[must_end(end)] type Port = Int where self > 0;"}, "id": "1c50b4594d3efc1a0bb1"}
+{"files": {"main.aic": "impl P { fn g(self: P, #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "1ccc70fd3ded3f638f0c"}
+{"files": {"main.aic": "impl P { fn g(self #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "1f73cbf05318557ded19"}
+{"files": {"main.aic": "fn f() -> Int { 'a: while true { continue 'a; } 'b: for i in 0..3 { break 'b; } 'c: loop { break 'c 1; } }"}, "id": "1f75d21acedbe281b907"}
+{"files": {"main.aic": "fn f(v: Vec[Int]) -> () { let _ = g(); let _: Int = 2; for _ in 0..3 { h(); } for _ in 0..=3 { h(); } for _ in v { h(); }; }"}, "id": "217bc727d9d5faab3aea"}
+{"files": {"main.aic": "trait T[A] { fn g(&self x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "24b379438b208b997538"}
+{"files": {"main.aic": "trait A[T] { #[derive(Eq)] type N; }"}, "id": "25b23cd4bd4831e3eac1"}
+{"files": {"main.aic": "fn f() -> Int { while let Some(x) = U { a: 1 }.a { }; 0 }\n"}, "id": "25cc2e638b724f14e9f1"}
+{"files": {"main.aic": "\nfn f(x: Option[Int]) -> Int {\n    match x {\n        None => 0,\n        Some(v) => v,\n    }\n}\n"}, "id": "26bac020af9b03e258fc"}
+{"files": {"main.aic": "fn main() -> Int { let x = _; 0 }\n"}, "id": "275edc3bb131d7153bb7"}
+{"files": {"main.aic": "fn f() -> () { v[{0} = 1; }"}, "id": "2826107a3301a038fe8e"}
+{"files": {"main.aic": "enum A { #[derive(Eq)] B }"}, "id": "28b71a694cfe356aadb3"}
+{"files": {"main.aic": "fn f() -> Int { for t in m.U { tags: [1] }.tags { }; 0 }\n"}, "id": "28baeab1c347b2701327"}
+{"files": {"main.aic": "impl P { fn g(&mut self, x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "291ff05837138a756365"}
+{"files": {"main.aic": "fn f() -> Int { for t in U { tags: [1] }.tags { }; 0 }\n"}, "id": "293a5da28c40c040a746"}
+{"files": {"main.aic": "fn f(n: Int) -> Int { match n { ..5 => 1, _ => 0 } }"}, "id": "29ef03a50021854876cc"}
+{"files": {"main.aic": "\nfn main() -> Int {\n    let mut x = 1;\n    x = 2\n    x\n}\n"}, "id": "2aa87ae19724e47d1992"}
+{"files": {"main.aic": "fn f(p: P) -> Int { let x = match p { Meters(x) => x }; x }"}, "id": "2b559e4b33326f73d45a"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self, x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "2d124fad1358cec5c4d4"}
+{"files": {"main.aic": "\nmodule demo.main;\n\nfn add(x: Int, y: Int) -> Int {\n    x + y\n}\n"}, "id": "2d627dbf0579a65f755e"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P, x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "2f7b222de6e3bc3d3163"}
+{"files": {"main.aic": "fn main() -> String {\n    f\"é {size(names)} \\{ {  left + right }\"\n}\n"}, "id": "2fa4a0187190d7ad0f47"}
+{"files": {"main.aic": "impl P { fn g(&mut self) -> Int { x } }"}, "id": "2fcb15e96107ceefa8fd"}
+{"files": {"main.aic": "\nfn main() -> Int {\n    let a: Int8 = 1i8;\n    let b: UInt128 = 340282366920938463463374607431768211455u128;\n    match a {\n        1i8 => 1,\n        _ => 0,\n    }\n}\n"}, "id": "306c114173a8412468b9"}
+{"files": {"main.aic": "fn f() -> Int { if u == U { a: 1 } { }; 0 }\n"}, "id": "30e9b11ff40131fda6b4"}
+{"files": {"main.aic": "trait T[A] { fn g(&self, x: Int) -> Int; }"}, "id": "312be43a64f793ff01f6"}
+{"files": {"main.aic": "\nfn widths(a: Float32, b: Float64, c: Float) -> Float {\n    let _a: Float32 = a;\n    let _b: Float64 = b;\n    let _c: Float = c;\n    c\n}\n"}, "id": "32486cfc3960f32afd88"}
+{"files": {"main.aic": "fn f() -> Int { Stack::SIZE::[Int] + 1 }\n"}, "id": "3357b44fd37a633aca8c"}
+{"files": {"main.aic": "total extern \"C\" fn abs(x: Int32) -> Int32 effects { };"}, "id": "345c6cacfd30bf14e54a"}
+{"files": {"main.aic": "module std.new; #[unstable(since = 1)] fn a() -> Int { 0 }"}, "id": "34771368fee976b650cd"}
+{"files": {"main.aic": "fn f() -> Int { if let Some(x) = U { a: 1 }.a { }; 0 }\n"}, "id": "353b8daafa72bf423eb8"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:e} m\"\n}\n"}, "id": "36156f68f58eed5cb7b9"}
+{"files": {"main.aic": "enum E { #[default] A, B }"}, "id": "3679756b78c4eb01efd8"}
+{"files": {"main.aic": "fn f(t: (Int, (Int, Int))) -> Int { t.1.0 }"}, "id": "36ce6d77a760fd2f3ee9"}
+{"files": {"main.aic": "fn g(c: Char, x: Float64) -> Int { match c { 'a'..='z' => 1, _ => 0 } + match x { -0.5 => 1, 2.5 => 2, _ => 0 } }"}, "id": "36ce998ff8c47a19edcd"}
+{"files": {"main.aic": "trait struct enum impl type const fn"}, "id": "370f1252a76bbb988093"}
+{"files": {"main.aic": "fn f(o: Option[Int]) -> Int { let (Some(1), x) = o; x }"}, "id": "379cb39b32e09823d520"}
+{"files": {"main.aic": "\ntrait Limits[T] {\n    const MAX: Int;\n    /// The smallest one.\n    const MIN: Int = 3;\n    fn max(self: T) -> Int;\n}\nstruct Sq { s: Int }\nimpl Limits[Sq] { const MAX: Int = 9; fn max(self: Sq) -> Int { 1 } }\nimpl Sq { pub const SIDES: Int = 4; }\n"}, "id": "382ea469695b99a71d49"}
+{"files": {"main.aic": "pub newtype Id[T: Show] = pub(crate) Vec[T];\nnewtype newtype = Int;\nfn newtype(newtype: Int) -> Int { newtype }"}, "id": "38cbd9c5cf57c5d4875d"}
+{"files": {"main.aic": "trait T[A] { fn g(&self x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "38ccc0ca85e757f40dce"}
+{"files": {"main.aic": "fn f() -> Int { let a = |x: Int| -> Int { x }; let b = |x| { x }; let c = |x, y| x + y; let d = || 1; 0 }"}, "id": "38e78ef607548183d7c3"}
+{"files": {"main.aic": "type Pair[T, T] = Vec[T];"}, "id": "3a947e534bd9eeb16964"}
+{"files": {"main.aic": "\ntrait A[T];\ntrait B[T];\n\nfn pick[T](x: T) -> T where T: A + B {\n    x\n}\n"}, "id": "3ae1780f6361e24e86b5"}
+{"files": {"main.aic": "total async fn f() -> Int { 0 }"}, "id": "3ae36514f7ebf341f5f8"}
+{"files": {"main.aic": "trait T[A] { pub } struct S { x: Int }"}, "id": "3c307afc8491af57b9bc"}
+{"files": {"main.aic": "impl P { fn g(&self #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "3c809437a604089e681c"}
+{"files": {"main.aic": "struct A { #[derive(Eq)] n: Int }"}, "id": "3e0fe6d640766c6c26d2"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P) -> Int; }"}, "id": "3e68b32a7bd1f0b4d25f"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P, x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "3f4276774a4aeeff66d9"}
+{"files": {"main.aic": "#[unstable] fn a() -> Int { 0 }"}, "id": "3f5cbc065fdd05dc503e"}
+{"files": {"main.aic": "\nfn main() -> String {\n    f\"left \\{mid\\} right\"\n}\n"}, "id": "3ff92fdbbee4a9c20343"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P, x: Int) -> Int; }"}, "id": "410388a5120137798e14"}
+{"files": {"main.aic": "impl P { fn g(&mut self,) -> Int { x } }"}, "id": "428d2a2c0955b05c2c66"}
+{"files": {"main.aic": "#[test] #[allocation_limit(bytes = 5)] fn a() { }"}, "id": "42a0bc73f446fb8f60e2"}
+{"files": {"main.aic": "trait T[A] { fn g(self, x: Int) -> Int; }"}, "id": "445a687ab245a3b1712b"}
+{"files": {"main.aic": "pub type Port = Int where self > 0;"}, "id": "45afe3e19f9107c8047e"}
+{"files": {"main.aic": "#[test] fn a() -> () { }"}, "id": "463887d01a63373037ba"}
+{"files": {"main.aic": "fn f() -> Int { for t in (U { tags: [1] }).tags { }; 0 }\n"}, "id": "47048c8c50871b17cab5"}
+{"files": {"main.aic": "\ntrait Shape[T] {\n    type Output;\n    type Other: Show + Eq;\n    fn area(self: T) -> Int { 0 }\n}\n\nstruct Sq { s: Int }\n\nfn main() -> Int { 0 }\n"}, "id": "473d6fb719d596139a13"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "479c2a962d4d93a15322"}
+{"files": {"main.aic": "struct Sq { s: Int }\nimpl Sq { const MAX = 3; fn one() -> Int { 1 } }\n"}, "id": "47a50b64e060d4225671"}
+{"files": {"main.aic": "trait T[A] { fn g(self x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "481414e8bac1aa7a289d"}
+{"files": {"main.aic": "fn f() -> Int { match E::V { a: 1 } { _ => 1 }; 0 }\n"}, "id": "48b615f16a79186e4378"}
+{"files": {"main.aic": "pub priv pub"}, "id": "49024f750d9e4b52de55"}
+{"files": {"main.aic": "fn f(x: Bool) -> () requires x ensures x {} fn g() -> Int { 0 }"}, "id": "497d95b8296380be6e8c"}
+{"files": {"main.aic": "impl P { fn g(self, x: Int) -> Int { x } }"}, "id": "49aa784c806406edab3a"}
+{"files": {"main.aic": "#[test] async fn a() -> () { }"}, "id": "49ee925cf8fd09feafea"}
+{"files": {"main.aic": "struct A { n: Int } impl A { #[allocation_limit(5)] fn f(self) -> () { } }"}, "id": "4a65cb66684f01c3c1fa"}
+{"files": {"main.aic": "\npub total fn clamp(x: Int) -> Int { x }\ntotal unsafe fn raw(x: Int) -> Int { x }\nfn plain() -> Int { let total = 1; total }\nfn total() -> Int { 0 }\nimpl Point {\n    total fn norm(self: Point) -> Int { 0 }\n    fn other(self: Point) -> Int { 0 }\n}\nstruct Point { x: Int }\n"}, "id": "4a6fb6601dbd2acdf8b4"}
+{"files": {"main.aic": "#[test] #[allocation_limit(5, 6)] fn a() { }"}, "id": "4bba244174233a7562c0"}
+{"files": {"main.aic": "struct S(pub (Int, Int), pub(crate) Int, pub(crate) (Int, Int), pub (Int), pub (), pub ((Int, Int), Int), pub (Fn(Int) -> Int), pub Int, priv (Int, Int), (Int, Int),);"}, "id": "4c65a7378d70fc7feb7c"}
+{"files": {"main.aic": "#[delete(\"/a\")] fn a() -> Int { 0 }"}, "id": "4c97aba2d5dc70c70b73"}
+{"files": {"main.aic": "trait T[A] { 1 2 3 ; ; } fn main() -> Int { 0 }"}, "id": "4d265bf440caec58d536"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:} m\"\n}\n"}, "id": "4d37d55e7b4e68e62592"}
+{"files": {"main.aic": "#[should_panic] #[no_share] #[test] pub(crate) fn a() -> () { }"}, "id": "4d7a97f314a0bde56d64"}
+{"files": {"main.aic": "#[test] #[allocation_limit(0)] fn a() { }"}, "id": "4df09d68d125b8dc0409"}
+{"files": {"main.aic": "struct Meters(Int);\npub struct Pair[T](T, pub T) invariant 0 == 0;\nstruct Origin;\nstruct Named { x: Int }"}, "id": "50b8cfd9745372529de4"}
+{"files": {"main.aic": "\nfn parse(x: Int) -> Result[Int, Int] {\n    Ok(x)\n}\n\nfn bump(x: Int) -> Result[Int, Int] {\n    let v = parse(x)?;\n    Ok(v + 1)\n}\n"}, "id": "512bae50e52e6d150809"}
+{"files": {"main.aic": "impl P { fn g(self x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "512c48a19f1336d520ba"}
+{"files": {"main.aic": "\nasync fn ping() -> Int {\n    41\n}\n\nasync fn main() -> Int {\n    await ping() + 1\n}\n"}, "id": "51696453300981996772"}
+{"files": {"main.aic": "#[property] fn a(n: Int) -> () { }"}, "id": "517f957c983bce22352d"}
+{"files": {"main.aic": "fn f() -> Int { match x {} { _ => 1 } }"}, "id": "527988a7881b229afeea"}
+{"files": {"main.aic": "fn f(o: Option[Int]) -> Int { if let Some(x) = o { g(x); } while let Some(y) = o { break; } let Some(z) = o else { return 0; }; let (a, Some(b)) = (1, o) else { return 1; }; z }"}, "id": "52c247224e8ea4986a92"}
+{"files": {"main.aic": "module app.main; import a.b; // λ\nfn f(value: Int) -> Int { value }"}, "id": "54c06f4c54a1ba5ef65e"}
+{"files": {"main.aic": "#[test] #[allocation_limit(\"5\")] fn a() { }"}, "id": "55c2dea7ca4491b6001b"}
+{"files": {"main.aic": "fn f(n: Int) -> Int { match n { 1..='z' => 1, _ => 0 } }"}, "id": "560f15ccf9a6fba1a48d"}
+{"files": {"main.aic": "trait T[A] { type type type }"}, "id": "57c764d65d82e0563c38"}
+{"files": {"main.aic": "extern \"C\" fn f(x: Int) -> Int effects { } requires x > 0 capabilities { io };"}, "id": "587b0a96e997b91654e0"}
+{"files": {"main.aic": "module std.new; trait T[A] { #[unstable] type I; }"}, "id": "58a0c8f8303f4e7128be"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "5910a5455bbe07b9f1ef"}
+{"files": {"main.aic": "fn f() -> () { x + = 1; }"}, "id": "59dfe37239bd6fd674dd"}
+{"files": {"main.aic": "trait T[A] { #[doc] fn f(self: A) -> Int; }"}, "id": "59e37cac132c5838f921"}
+{"files": {"main.aic": "struct S(pub(crate));"}, "id": "5a2399b70cf6859ee86e"}
+{"files": {"main.aic": "\nfn main() -> Char {\n    '\\u{1F600}'\n}\n"}, "id": "5aee47438c56a94354da"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "5b8362537add6ce3e7ac"}
+{"files": {"main.aic": "fn f() -> Int { if (x {}).on {} if c(x {}) {} if [x {}][0].on {} 0 }"}, "id": "5bf52a5e94c66315b0e6"}
+{"files": {"main.aic": "fn main() -> String {\n    f\"é {  left + `}\"\n}\n"}, "id": "5c7b3ca133baad92ad91"}
+{"files": {"main.aic": "fn f(t: (Int, Int)) -> Int { let (a, _) = t; let (_, a) = t; a }"}, "id": "5d100416ae813546529d"}
+{"files": {"main.aic": "#[derive(Eq, Ord, Hash)] #[derive(Display, Debug, Clone)] struct A(Int);"}, "id": "5db83225e8ae6bb5c813"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P, #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "5e337ed777d313f2334f"}
+{"files": {"main.aic": "fn main() -> Int { for (_ in 0..3) { } 0 }\n"}, "id": "5f1d71f066a880b0a50a"}
+{"files": {"main.aic": "fn f(n: Int) -> Int { match n { 1..= => 1, _ => 0 } }"}, "id": "6055209eafdd1aa17b5e"}
+{"files": {"main.aic": "fn f() -> Int { size::[Int] }\n"}, "id": "60a300449b499366653f"}
+{"files": {"main.aic": "#[derive(Eq)] fn a() -> () { }"}, "id": "61affaa074974923a1da"}
+{"files": {"main.aic": "\nstruct Boxed {\n    value: _,\n}\n\nfn passthrough(x: _) -> _ {\n    let y: _ = x;\n    y\n}\n"}, "id": "620603d81acd0bbd6ad0"}
+{"files": {"main.aic": "fn f() -> Int { match (E::V { a: 1 }) { _ => 1 }; 0 }\n"}, "id": "626cd2327c05086fc5ef"}
+{"files": {"main.aic": "struct S[T, T] { a: T }"}, "id": "6325f9383f6ffcba3e16"}
+{"files": {"main.aic": "\nfn apply(f: Fn() -> Int) -> Int {\n    f()\n}\n\nfn main() -> Int {\n    let one = || -> Int { 1 };\n    apply(one)\n}\n"}, "id": "63921b8e559fdc1c7bc9"}
+{"files": {"main.aic": "\nfn main() -> Float {\n    3.125f32 + 2.5e-3f64\n}\n"}, "id": "63fbd5e92d4c77a7af20"}
+{"files": {"main.aic": "fn f(t: (Int, Int)) -> Int { let (a, a) = t; a }"}, "id": "6435652ba5d3058fb16c"}
+{"files": {"main.aic": "fn f() -> Int { if a && x {} if !x {} if a == x {} if p.x {} if E::V {} 0 }"}, "id": "6482a79ec3396e16dc8f"}
+{"files": {"main.aic": "impl P { fn g(&mut self, x: Int, y: Int,) -> Int { x } }"}, "id": "64958f68cb6d7346a6e0"}
+{"files": {"main.aic": "#[property] #[allocation_limit(5)] fn a(n: Int) { }"}, "id": "6546de7dbcc52e277635"}
+{"files": {"main.aic": "trait T[A] { fn g(self, #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "66867d4dc701cb8c43b6"}
+{"files": {"main.aic": "fn f(x: Bool) -> () requires x {}"}, "id": "67bc2c4a6a615c6ca1d2"}
+{"files": {"main.aic": "unsafe struct Bad { x: Int }"}, "id": "69199f0714f7674eddfb"}
+{"files": {"main.aic": "#[allocation_limit(5)] fn a() -> () { }"}, "id": "694b899252cc17112d29"}
+{"files": {"main.aic": "impl P { fn g(self, x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "6a05dd1d86591e7830f4"}
+{"files": {"main.aic": "fn f() -> Int { if u {} u.b }\n"}, "id": "6a94ab44e2fb132c8ef4"}
+{"files": {"main.aic": "impl P { fn g(self: P x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "6ad771c3dc75d53dcf37"}
+{"files": {"main.aic": "total intrinsic fn aic_x() -> Int effects { };"}, "id": "6c3a5be2d2c8b745e740"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self, x: Int) -> Int; }"}, "id": "6c8b63e26ee39835fcbc"}
+{"files": {"main.aic": "#[no_shared] fn a() -> () { }"}, "id": "6d9e2dbb01b3686c4714"}
+{"files": {"main.aic": "#[post(\"/a\")] async fn a() -> Int { 0 }"}, "id": "6edd6234af4e54964754"}
+{"files": {"main.aic": "fn f() -> () { v[{0}]; v[{0}] == 1; v[{0}].go(); g(v[{0}]); }"}, "id": "6f103f0f8b4f0a1a7124"}
+{"files": {"main.aic": "#[test] #[allocation_limit(true)] fn a() { }"}, "id": "6ffb72f4071b7a472251"}
+{"files": {"main.aic": "module std.new; struct A { #[unstable] n: Int }"}, "id": "700cac7cadc970345562"}
+{"files": {"main.aic": "fn f(p: P) -> Int { let P { x: a, x: b, .. } = p; a }"}, "id": "70d1325e84015538eced"}
+{"files": {"main.aic": "struct S(pub () Int);"}, "id": "71a656d3ed7c77640f7b"}
+{"files": {"main.aic": "fn f() -> Int { make::[Int] }"}, "id": "71fd210bc399b183a645"}
+{"files": {"main.aic": "#[derive(Eq)] impl A { }"}, "id": "72478e50382cc8d33d25"}
+{"files": {"main.aic": "\nfn widths(a: ISize, b: USize, c: UInt) -> UInt {\n    c\n}\n"}, "id": "725e33044f2c8c6c64d6"}
+{"files": {"main.aic": "trait T[A] { fn g(self, x: Int, y: Int,) -> Int; }"}, "id": "72bb34c7defe4112e31f"}
+{"files": {"main.aic": "fn f(x: Int) -> Int { let a = { let b = x; b + 1 }; if a > 1 { g(); } let c = match a { 1 => { let d = 2; d } _ => 0 }; while a > 9 { a; } { a; } c }"}, "id": "72e8449e444b3425669e"}
+{"files": {"main.aic": "\nstruct User {\n    name: String,\n    age: Int,\n}\n\nfn f(method: String, c: Char, u: User) -> Int {\n    let m = match method {\n        \"GET\" => 1,\n        \"POST\" => 2,\n        _ => 0,\n    };\n    let n = match c {\n        'a' => 10,\n        _ => 20,\n    };\n    match u {\n        User { name, age: years, .. } => m + n + years,\n    }\n}\n"}, "id": "7430203e6b721a904b9b"}
+{"files": {"main.aic": "trait A[T] { fn f(self: T) -> Int requires true }\n"}, "id": "74c704ded5d79c1ee365"}
+{"files": {"main.aic": "#[property(iterations = 0)] fn a(n: Int) -> () { }"}, "id": "74ec35bec50585f90c32"}
+{"files": {"main.aic": "struct S"}, "id": "7537ee0f628bd2de8a1d"}
+{"files": {"main.aic": "impl P { fn g(&mut self x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "761d5b853df3803a843c"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "76a79e305e34825a2df8"}
+{"files": {"main.aic": "fn f() -> Int { while let Some(x) = (U { a: 1 }).a { }; 0 }\n"}, "id": "773e92c81cec61f0f550"}
+{"files": {"main.aic": "fn f() -> Int {\n    return 1\n    let x = 2;\n    x\n}\n"}, "id": "79fa21e90612fe2d3a81"}
+{"files": {"main.aic": "#[derive(Debg)] struct A { n: Int }"}, "id": "7a3af81dfcf59b1521b6"}
+{"files": {"main.aic": "\nfn f(mut_n: Int) -> Int {\n    let mut n = mut_n;\n    while n > 0 {\n        if n == 2 {\n            n = n - 1;\n            continue;\n        } else {\n            ()\n        };\n        n = n - 1;\n    };\n    loop {\n        break 42\n    }\n}\n"}, "id": "7b298a17a5ceee37df11"}
+{"files": {"main.aic": "#[test] #[allocation_limit(9_223_372_036_854_775_808)] fn a() { }"}, "id": "7baf5ac73a91ac4fe822"}
+{"files": {"main.aic": "\n    intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };\n    "}, "id": "7bd75221faaa48060962"}
+{"files": {"main.aic": "newtype Id = Int where self > 0 fn f() -> Int { 1 }"}, "id": "7bde675d37ca39cf4638"}
+{"files": {"main.aic": "fn f(n: Int) -> Int { match n { 1.5..2.5 => 1, _ => 0 } }"}, "id": "7cbbb5755033847de870"}
+{"files": {"main.aic": "trait T[A] { fn g(&self #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "7d737bd82eef3d0bda15"}
+{"files": {"main.aic": "type Port = Int where 1 <= self && self <= 9;\npub newtype Id = pub Int where self > 0;\ntype Count = Int;"}, "id": "803469199ce34fa949f1"}
+{"files": {"main.aic": "#[derive(\"Eq\")] struct A { n: Int }"}, "id": "80c7b5cc326bc41d129a"}
+{"files": {"main.aic": "fn f() -> Int { let a = make::[Int](); let b = pair::[Int, Vec[Bool]](1, v); let c = x.m::[Int](2); let d = Box::Full::[Int](3); 0 }"}, "id": "8151bb0a97636ffa8034"}
+{"files": {"main.aic": "#[test] struct A { n: Int }"}, "id": "82a68cf9ab79f0505aa5"}
+{"files": {"main.aic": "impl P { fn g(&mut self, x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "82c268cde321b69e2ccd"}
+{"files": {"main.aic": "trait T[A] { fn g(self, x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "83532e6ec74a206b1d88"}
+{"files": {"main.aic": "#[derive()] enum A { B }"}, "id": "8408fbcc1d436939befd"}
+{"files": {"main.aic": "#[test] #[allocation_limit(1_000)] fn a() { }"}, "id": "84412de0baa69f8d6ef2"}
+{"files": {"main.aic": "fn f(x: Int) -> Int { x as }"}, "id": "866ebe9f373a19aafba3"}
+{"files": {"main.aic": "impl P { fn g(&mut self, #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "89065c6631a7b61d76c7"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:.3} m\"\n}\n"}, "id": "89133ab1a0bb9f284b88"}
+{"files": {"main.aic": "fn f() -> Int { make::[]() }"}, "id": "892792045db05d2be72f"}
+{"files": {"main.aic": "impl P { fn g(self: P #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "892920e99a71d170025b"}
+{"files": {"main.aic": "#[test] #[allocation_limit(0x10)] fn a() { }"}, "id": "89cb3fca555144dedbe8"}
+{"files": {"main.aic": "extern \"C\" fn f(x: Int) -> Int effects { } requires x > 0 requires x < 9 ensures result == old(x);"}, "id": "8a3b3a90cadea54978e8"}
+{"files": {"main.aic": "\nextern \"C\" fn c_abs(x: Int) -> Int effects { };\n\nfn wrap(x: Int) -> Int {\n    unsafe { c_abs(x) }\n}\n"}, "id": "8ae7f6476c51e1d2b59f"}
+{"files": {"main.aic": "\n    fn run() -> Int effects { io, fs } capabilities { io, fs } {\n        0\n    }\n    "}, "id": "8b13b3a3febedf624283"}
+{"files": {"main.aic": "#[test] #[allocation_limit()] fn a() { }"}, "id": "8b9c6f5fc8c20e2b78d8"}
+{"files": {"main.aic": "struct S();"}, "id": "8ba1ec1051d8fcab4f3d"}
+{"files": {"main.aic": "#[allocation_limit(5)] struct A { n: Int }"}, "id": "8c7d56e140b1984b54e6"}
+{"files": {"main.aic": "impl P { fn g(self: P, x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "8da70a568807c9677c46"}
+{"files": {"main.aic": "\ntrait Order[T];\nimpl Order[Int];\n\nfn pick[T: Order](a: T, b: T) -> T {\n    a\n}\n"}, "id": "8ebf38dfd41fcd7b89bf"}
+{"files": {"main.aic": "fn f() -> () { v[{0}] = 1; v[{0}] += 1; v[{ let i = 1; i }].x[{0}][g({ 1 })].0 = 2; v[if c { 0 } else { 1 }] = 3; v[match k { 1 => 0, _ => 1 }] -= 4; v[At { i: 1 }.i] = 5; v[At {}.i] = 6; v[{ w[{0}] = 7; 0 }] = 8; }"}, "id": "8f3e715ed2683046d168"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "8fd6cc29556f69680717"}
+{"files": {"main.aic": "trait Shape[T] {\n    pub type Output;\n    fn area(self: T) -> Int;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "8fe210e839ad353e8081"}
+{"files": {"main.aic": "fn a(#[path(\"n\")] n: Int) -> Int { n }"}, "id": "9002c4e5d4e6474505e8"}
+{"files": {"main.aic": "impl P { fn g(self: P, x: Int) -> Int { x } }"}, "id": "90150eab302ea5af6c6b"}
+{"files": {"main.aic": "\nfn main() -> Int {\n    let mut x = 1;\n    let r = &x;\n    x = x + 1;\n    x\n}\n"}, "id": "90e09ff1c64ac0abac14"}
+{"files": {"main.aic": "async struct Bad { x: Int }"}, "id": "910f458d7ac1c9430832"}
+{"files": {"main.aic": "extern \"C\" fn puts(s: String) -> Int32 effects { io };"}, "id": "926b81ffdf8f60633f24"}
+{"files": {"main.aic": "fn f(x: Int32, as: Int) -> Int64 { let a = -x as Int64; let b = as * x as Int; a }"}, "id": "926e9b85473ac09fd6e6"}
+{"files": {"main.aic": "#[derive(Eq)] type Port = Int where self > 0;"}, "id": "9562fd836727328a88d0"}
+{"files": {"main.aic": "fn f(v: Vec[Vec[Int]]) -> Int { let w = [1, 2, 3]; let e = []; v[0][1] }"}, "id": "95699a7125f7fcedf2c1"}
+{"files": {"main.aic": "module app; #[unstable] fn a() -> Int { 0 }"}, "id": "9587b756d473a18ecc0e"}
+{"files": {"main.aic": "#[tset] fn a() -> () { }"}, "id": "958d9c0ce16f380e36f2"}
+{"files": {"main.aic": "impl P { fn g(self: P, x: Int, y: Int,) -> Int { x } }"}, "id": "967f85d1b523464cd5c5"}
+{"files": {"main.aic": "fn f() -> () { p.x = 1; p.a.b = 2; t.0 = 3; t.1.0 = 4; v[i + 1] = 5; items[0].qty = 6; self.n |= 7; x = 8; }"}, "id": "9722bed8ce731743c56f"}
+{"files": {"main.aic": "struct C { n: Int } impl C { fn a(&mut self) -> () { } fn b(&self) -> () { } fn c(self) -> () { } }"}, "id": "9748203f2565370556b9"}
+{"files": {"main.aic": "fn f() -> Int { if x {}.on { 1 } else { 0 } }"}, "id": "9925347cc61d1ebe8dba"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P,) -> Int; }"}, "id": "99335fa1b8b2e6220e68"}
+{"files": {"main.aic": "module std.new; enum A { #[unstable] B }"}, "id": "9aaed2fbc0b7d35c1feb"}
+{"files": {"main.aic": "fn f(p: P) -> Int { let Meters(x) = p; let Two(a, P { b, .. }): Two = p; let Meters(_) = p; a }"}, "id": "9c12dac72667e9c906bc"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self,) -> Int; }"}, "id": "9f2ad47ab005416c2cc4"}
+{"files": {"main.aic": "module std.new;\n            #[unstable] pub fn a() -> Int { 0 }\n            #[unstable] pub async fn b() -> Int { 0 }\n            #[unstable] intrinsic fn c() -> Int;\n            #[unstable] pub struct D { n: Int }\n            #[unstable] pub enum E { A }\n            #[unstable] pub trait F[T] { #[unstable] fn f(self: T) -> Int; }\n            #[unstable] const G: Int = 1;\n            #[unstable] type H = Int;\n            #[unstable] type I = Int where self > 0;\n            #[unstable] newtype J = Int;\n            impl D { #[unstable] pub fn d(self) -> Int { 0 } }"}, "id": "9f6c9c38e1689cd2ded8"}
+{"files": {"main.aic": "trait T[A] { type }"}, "id": "9f6e1a5b317953977afe"}
+{"files": {"main.aic": "#[derive(Eq, }, Debg)] struct A { n: Int }"}, "id": "9faf3f0495400e3b1aa6"}
+{"files": {"main.aic": "fn f(a: Int, v: Vec[Int]) -> Int { let r = a + 1..a * 2; let s = v[2..]; let t = v[..=3]; let u = v[..]; let w = ..a; for i in 0..=a { }; 0 }"}, "id": "9fe2b8d9a7c1923d9f15"}
+{"files": {"main.aic": "fn f() -> Int { for t in (m.U { tags: [1] }).tags { }; 0 }\n"}, "id": "a1ed1a364988be325606"}
+{"files": {"main.aic": "fn f() -> Int { if let Some(a) = x {} while let Some(a) = x {} 0 }"}, "id": "a44bfe1e0c38ab589db6"}
+{"files": {"main.aic": "#[allocation_limit(5)] async fn a() -> () { }"}, "id": "a461d7cba736965437ac"}
+{"files": {"main.aic": "\nfn main() -> String {\n    f\"oops }\"\n}\n"}, "id": "a6128e1eaa20f807bd17"}
+{"files": {"main.aic": "\nfn apply(f: Fn(Int) -> Int, x: Int) -> Int {\n    f(x)\n}\n\nfn main() -> Int {\n    let inc = |x: Int| -> Int { x + 1 };\n    apply(inc, 41)\n}\n"}, "id": "a6af2250b43ab0ac03f9"}
+{"files": {"main.aic": "impl P { fn g(&self, x: Int, y: Int,) -> Int { x } }"}, "id": "a97a442282931c864c91"}
+{"files": {"main.aic": "fn f(t: (Int, (Int, Int))) -> Int { let (a, (b, _)) = t; a + b }"}, "id": "a9ef10c8c8edcde174b6"}
+{"files": {"main.aic": "struct S { pub (a): Int }"}, "id": "aa8910e60cea0217a2fc"}
+{"files": {"main.aic": "\n#[layout(order = 1)]\nstruct Users {\n    #[note(short)]\n    name: String,\n}\n\nenum Reply {\n    #[status(code = 200)]\n    Ok(String),\n}\n\n#[label(\"/:id\")]\nasync fn show_user(\n    #[from(\"id\")] id: String,\n    #[from(\"x-request-id\")] request_id: String\n) -> Int {\n    0\n}\n"}, "id": "ab268e6a4f42a5128cfd"}
+{"files": {"main.aic": "fn f() -> () { v[{0}) = 1; }"}, "id": "ac04eebca4a0bb2c7d6f"}
+{"files": {"main.aic": "\nfn connect(host: Int, port: Int, timeout_ms: Int, retry: Bool) -> Int {\n    if retry { host + port + timeout_ms } else { 0 }\n}\n\nfn main() -> Int {\n    connect(timeout_ms: 30, retry: true, host: 10, port: 2)\n}\n"}, "id": "ac3aea79e6645b4cba23"}
+{"files": {"main.aic": "struct S(pub(crate Int);"}, "id": "acabe7614c0fbd69b598"}
+{"files": {"main.aic": "#[derive(Eq)] #[derive(Ord, Eq)] struct A { n: Int }"}, "id": "acf194b6f3227e38e1ff"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:>8} m\"\n}\n"}, "id": "ad178560d24b1f9481e5"}
+{"files": {"main.aic": "impl P { fn g(&self x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "ad2e7c1510a39a0ade25"}
+{"files": {"main.aic": "struct S(pub (Int, Int);"}, "id": "ad4dd1afac596693278d"}
+{"files": {"main.aic": "impl P { fn g(&mut self #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "ad89e984dbdf8250979f"}
+{"files": {"main.aic": "fn f(x: Int) -> Int { match x { 1 => 2 _ => 3 } }"}, "id": "adb9ce2425293d7ec1dd"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self) -> Int; }"}, "id": "af1bafa2fc1876f5ab2a"}
+{"files": {"main.aic": "#[derive(Eq)] trait A[T] { }"}, "id": "af3acc667b86a41a318a"}
+{"files": {"main.aic": "fn f() -> Int { let g = |a: Int, a: Int| a; 1 }"}, "id": "afca3bb101fc1075f182"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {2.0 / x : .10f } m\"\n}\n"}, "id": "b091b1eb82dd1991f4d7"}
+{"files": {"main.aic": "trait T[A] { fn g(self x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "b125fe600b23721eea70"}
+{"files": {"main.aic": "impl P { fn g(&self, #[note] x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "b14e7ae1362aace46251"}
+{"files": {"main.aic": "#[derive(Eq)] type A = Int;"}, "id": "b1ed2fb4a3ea0b4b0869"}
+{"files": {"main.aic": "impl P { fn g(&self x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "b207c69964576dcef326"}
+{"files": {"main.aic": "\nfn widen(\n    a: Int8,\n    b: Int16,\n    c: Int32,\n    d: Int64,\n    i: Int128,\n    e: UInt8,\n    f: UInt16,\n    g: UInt32,\n    h: UInt64,\n) -> UInt128 {\n    h\n}\n"}, "id": "b234813b74531369174e"}
+{"files": {"main.aic": "\nfn main() -> String {\n    f\"left {{mid}} right\"\n}\n"}, "id": "b2cecc3b2294dd95eb1b"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:.3e} m\"\n}\n"}, "id": "b3d784004196bc7cbe42"}
+{"files": {"main.aic": "fn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\nfn main() -> Int { 0 }\n"}, "id": "b40d777f6fdf1736e95e"}
+{"files": {"main.aic": "impl P { fn g(self &self) -> Int { 0 } }"}, "id": "b41785d57bf0b9a30081"}
+{"files": {"main.aic": "fn f() -> Int { let a = |x: Int| -> Int x; 0 }"}, "id": "b4c1fd465bd1f842d5d2"}
+{"files": {"main.aic": "trait T[A] { fn g(self) -> Int; }"}, "id": "b5772b25231a35ce3a13"}
+{"files": {"main.aic": "\nfn main() -> Int {\n    1 | 2 ^ 3 & 4 << 1\n}\n"}, "id": "b5c25fa72e1afe248f04"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self, #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "b69e68555f8e224a8345"}
+{"files": {"main.aic": "trait Show { fn show[T, T](self: Self, a: T) -> Int; }"}, "id": "b8c1f9f07e3564712706"}
+{"files": {"main.aic": "struct S { x: Int }\nfn main() -> Int { let a = 1; let b = 2; a + b }\n"}, "id": "ba1d38fe6b3eaeb9f135"}
+{"files": {"main.aic": "#[derive(Shape)] struct A { n: Int }"}, "id": "bb47cb5b4596d58facfc"}
+{"files": {"main.aic": "impl P { fn g(self x) -> Int { 0 } }"}, "id": "bcb9025b10bf167e1fcc"}
+{"files": {"main.aic": "trait Shape[T] {\n    #[doc(\"x\")] type Output: Show = Int;\n    fn area(self: T) -> Int;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "bd2558d6b757c5e93efd"}
+{"files": {"main.aic": "struct S { a: Int } invariant a == x {}.a fn f() -> Int { 0 }"}, "id": "be1dcafaf927d721de9f"}
+{"files": {"main.aic": "fn f() -> () { v[a; b] = 1; }"}, "id": "beabcb9fb6a3d20b92ca"}
+{"files": {"main.aic": "#[inline] fn a() -> () { }"}, "id": "bf94f7f5f1f4aef52903"}
+{"files": {"main.aic": "\nstruct Config {\n    port: Int = 40 + 2,\n    enabled: Bool = true,\n    retries: Int,\n}\n"}, "id": "bfc9084acbff25179c9f"}
+{"files": {"main.aic": "impl P { fn g(&self, x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "c15b99a5415aa4a786f9"}
+{"files": {"main.aic": "impl P { fn g(&mut self, x: Int) -> Int { x } }"}, "id": "c379c82149295f719f31"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:#x} m\"\n}\n"}, "id": "c38f08f3ad2488942e14"}
+{"files": {"main.aic": "fn f() -> () { 'a: if true { } }"}, "id": "c5460caa3499cc5f651c"}
+{"files": {"main.aic": "\ntrait Half[T] {\n    fn half(self: T, n: Int) -> Int requires n > 0 ensures result < n { n / 2 }\n    fn plain(self: T) -> Int requires true requires false ensures true;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "c5fbabbe0a77915b19e4"}
+{"files": {"main.aic": "#[limit(order = 9223372036854775808)] struct A {}"}, "id": "c61bb43b506138b32aa5"}
+{"files": {"main.aic": "trait Shape[T] {\n    type Output = Int;\n    fn area(self: T) -> Int;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "c714c9dcbc3e369335ab"}
+{"files": {"main.aic": "fn f() -> Int { for i in if c { x { a: 1 }.items } else { x {}.items } {} 0 }"}, "id": "c77391f37d5833be2e81"}
+{"files": {"main.aic": "#[patch(\"/a\")] fn a() -> Int { 0 }"}, "id": "c7e3f3951d48c5d9d7c4"}
+{"files": {"main.aic": "impl P { fn g(self x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "c801512fe3aa0f2e518e"}
+{"files": {"main.aic": "extern \"C\" fn f(x: Int) -> Int effects { io } effects { fs };"}, "id": "c8e16b1920a21f00e911"}
+{"files": {"main.aic": "type Port = Int where self > 0 fn f() -> Int { 1 }"}, "id": "c96cc13e09eaa6136efb"}
+{"files": {"main.aic": "fn f(n: Int) -> Int { match n { -5..=-1 => 1, 0..10 => 2, 100.. => 3, ..=-6 => 4, x @ 10..=99 => x, -7 => 5, _ => 0 } }"}, "id": "ca5197e071e0b09468a8"}
+{"files": {"main.aic": "fn f() -> () { 'a while true { } }"}, "id": "caa09c941ba75ef13f62"}
+{"files": {"main.aic": "impl P { fn g(&self,) -> Int { x } }"}, "id": "cba42ebc389657173f39"}
+{"files": {"main.aic": "impl P { fn g(self,) -> Int { x } }"}, "id": "cc0deca6f001b6edbfc5"}
+{"files": {"main.aic": "\nfn f(x: Option[Int]) -> Int {\n    let a = match x {\n        Some(v) => v,\n        None => return 0,\n    };\n    if a > 1 { a } else { return -1 }\n}\n\nfn g() -> () {\n    if true { return } else { () }\n}\n"}, "id": "cc92f506e5f14703a7fb"}
+{"files": {"main.aic": "newtype Id = Int fn f() -> Int { 1 }"}, "id": "cd2b4b2f36b3b8470e51"}
+{"files": {"main.aic": "12_345u64"}, "id": "cd793010992b48ed1169"}
+{"files": {"main.aic": "trait T[A] { fn g(self #[note] x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "ce654d2726852b6e76b8"}
+{"files": {"main.aic": "module std.new; struct A { n: Int } #[unstable] impl A { }"}, "id": "cee072938bfbc303e5fc"}
+{"files": {"main.aic": "#[get(\"/a\")] fn a() -> Int { 0 }"}, "id": "d1372e9109cfa4891788"}
+{"files": {"main.aic": "enum Shape[T] { Rect(Int, T), Move { x: Int, y: T }, Empty } fn f(s: Shape[Int]) -> Int { match s { Rect(w, h) => w, Shape::Move { x, .. } => x, Empty => 0 } }"}, "id": "d13757c2e4c5f508e402"}
+{"files": {"main.aic": "trait T[A] { fn g(&self) -> Int; }"}, "id": "d164c30196614f14c3c2"}
+{"files": {"main.aic": "fn f[T](a: T) -> T { a }\nfn g[T](a: T) -> T { let h = |a: T| a; h(a) }"}, "id": "d1b0b284e5cc572020eb"}
+{"files": {"main.aic": "extern fn c_abs(x: Int) -> Int;"}, "id": "d1dbc77410e362ef2d9f"}
+{"files": {"main.aic": "fn f() -> Int { g() h() }"}, "id": "d34a9b43496b2a4f4065"}
+{"files": {"main.aic": "impl S { } } } type"}, "id": "d363605e028cf433e533"}
+{"files": {"main.aic": "fn f() -> Int { for i in xs {} for i in 0..n {} for _ in xs {} 0 }"}, "id": "d407c91a56108d9cfe55"}
+{"files": {"main.aic": "impl P { fn g(self: P) -> Int { x } }"}, "id": "d42fca60a1b9fbe5fb79"}
+{"files": {"main.aic": "\nfn connect(host: Int, port: Int, timeout_ms: Int, retry: Bool) -> Int {\n    if retry { host + port + timeout_ms } else { 0 }\n}\n\nfn main() -> Int {\n    connect(host: 10, 2, timeout_ms: 30, retry: true)\n}\n"}, "id": "d6e398d58a6d5250d811"}
+{"files": {"main.aic": "struct S(pub (Int, Int) Int);"}, "id": "d82349a0f1c25c4aca2d"}
+{"files": {"main.aic": "trait T[A] { fn g(&self, x: Int, y: Int,) -> Int; } fn h() -> Int { 0 }"}, "id": "d9000b8544db6546a817"}
+{"files": {"main.aic": "fn f() -> Int { if x { a: y {} } == z {} 0 }"}, "id": "d93c2dd4beaf6c5992e7"}
+{"files": {"main.aic": "#[property(iterations = 5)] fn a(n: Int) -> () { }"}, "id": "d9ae4676a31f28be10b1"}
+{"files": {"main.aic": "impl P { fn g(self, x: Int, y: Int,) -> Int { x } }"}, "id": "dace884fa04c35e2add4"}
+{"files": {"main.aic": "#[test] #[allocation_limit(5)] #[allocation_limit(5)] fn a() { }"}, "id": "db5145c5a6716151b1b1"}
+{"files": {"main.aic": "#[derive(-, Debg)] struct A { n: Int }"}, "id": "dc1e20704c8ad52ea1e7"}
+{"files": {"main.aic": "impl P { fn g(self: P, x: Int) -> Int { x } } fn h() -> Int { 0 }"}, "id": "dd9f05bc38fe03ae8439"}
+{"files": {"main.aic": "module std.new; #[unstable] effect db;"}, "id": "ddbdc33094aae0186009"}
+{"files": {"main.aic": "impl P { fn g(mut self) -> Int { 0 } }"}, "id": "ddbf93500a80bb3c3620"}
+{"files": {"main.aic": "impl P { fn g(&mut self x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "dddfd8def461c5cebd7d"}
+{"files": {"main.aic": "trait Show[T, T] { fn show(a: T) -> Int; }"}, "id": "ddf1142c09479e47b3a6"}
+{"files": {"main.aic": "\nimport std.vec;\n\nfn f(v: Vec[Int], n: Int) -> Int {\n    let mut acc = 0;\n    for item in v {\n        acc = acc + item;\n    };\n    for i in 0..n {\n        if i == 2 {\n            continue;\n        } else {\n            ()\n        };\n        acc = acc + i;\n    };\n    for j in range(0, n) {\n        if j == 3 {\n            break;\n        } else {\n            ()\n        };\n        acc = acc + j;\n    };\n    acc\n}\n"}, "id": "deccc909651438dcc996"}
+{"files": {"main.aic": "impl P { fn g(&self, x: Int) -> Int { x } }"}, "id": "e1448feb237dabc0c62c"}
+{"files": {"main.aic": "module std.new; trait T[A] { fn f(self: A) -> Int; } struct A { n: Int } impl T[A] { #[unstable] fn f(self) -> Int { 0 } }"}, "id": "e18659e8f5e7ea96ffa7"}
+{"files": {"main.aic": "fn f() -> () { x += 1; x -= 1; x *= 1; x /= 1; x %= 1; x &= 1; x |= 1; x ^= 1; x <<= 1; x >>= 1; x >>>= 1; v[0] += 1; x = 1; }"}, "id": "e2f52818197c18a8ce56"}
+{"files": {"main.aic": "module std.new; #[unstable] #[unstable] fn a() -> Int { 0 }"}, "id": "e40c9af0723524b583ea"}
+{"files": {"main.aic": "fn f[A, B, A](a: A, b: B) -> A { a }"}, "id": "e47e8cc629e70831ef9b"}
+{"files": {"main.aic": "module std.new; fn a(#[unstable] n: Int) -> Int { n }"}, "id": "e4aaedfebc696b9d1865"}
+{"files": {"main.aic": "#[test] #[allocation_limit(9_223_372_036_854_775_807)] fn a() { }"}, "id": "e55ed24cea3035e81cbc"}
+{"files": {"main.aic": "fn f() -> () { *b = 1; (*b).x += 2; (**b).v[0] = 3; if a { 1 } else { 2 }\n*b = 4; while a { x; } (*b).x = 5; if a { 1 } else { 2 }\n*b; x * *b; *b.x; }"}, "id": "e63e1b575e9542487934"}
+{"files": {"main.aic": "#[limit(order = -9223372036854775808)] struct A {}"}, "id": "e722d798af867bc11e81"}
+{"files": {"main.aic": "trait T[A] { fn g(&mut self, x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "e739414f945a5445f7b0"}
+{"files": {"main.aic": "impl P { fn g(self: P x: Int, y: Int,) -> Int { x } } fn h() -> Int { 0 }"}, "id": "e8187dbc40872b89d11d"}
+{"files": {"main.aic": "\ntrait Count[T] {\n    fn count(self: T) -> Int {\n        if true { 1 } else { match 2 { _ => { 3 } } }\n    }\n    async fn later(self: T) -> Int { 0 }\n    fn nothing(self: T) -> () {}\n    fn plain(self: T) -> Int;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "e8570b02240fbd727e37"}
+{"files": {"main.aic": "struct S(pub(crat) Int);"}, "id": "e869f0c0b819c76c0567"}
+{"files": {"main.aic": "fn f(t: (Int, Int)) -> Int { let (1, y) = t; y }"}, "id": "e8a64a8a15680afc0c49"}
+{"files": {"main.aic": "fn f[T, T](a: T) -> T { a }"}, "id": "e8b80968086399e7703f"}
+{"files": {"main.aic": "fn f(a: Int b: Int) -> Int { a }"}, "id": "e9818f74b83edb378abe"}
+{"files": {"main.aic": "newtype Id(Int);"}, "id": "e9c9782c0d26c3307fe3"}
+{"files": {"main.aic": "fn f(a: Int, a: Int) -> Int { a }"}, "id": "ea50558b5548acfba3d2"}
+{"files": {"main.aic": "\nfn main() -> String {\n    let name = \"Ada\";\n    f\"Hello, {name} {int_to_string(20 + 22)}\"\n}\n"}, "id": "ea61856e71dabf6fd529"}
+{"files": {"main.aic": "#[filter(order = 1)] struct A {}"}, "id": "eaf45e2240727d3bd74f"}
+{"files": {"main.aic": "\nstruct Sq { s: Int }\n\nimpl Sq {\n    type Output = Int;\n    const SIDES: Int = 4;\n    fn area(self: Sq) -> Int { self.s * self.s }\n}\n\nfn main() -> Int { 0 }\n"}, "id": "eb83fb41a5f2f7cc7a43"}
+{"files": {"main.aic": "impl S { fn f() -> Int { { { } } struct X { a: Int }"}, "id": "ebb9b3789f912337816f"}
+{"files": {"main.aic": "fn f(t: (Int, Int)) -> Int { let a @ (a, b) = t; b }"}, "id": "ecc6beda0bf2de0a1e88"}
+{"files": {"main.aic": "trait T[A] { total fn f(self: A) -> Int; }"}, "id": "ed9266668090488951d4"}
+{"files": {"main.aic": "extern \"C\" fn f(x: Int) -> Int effects { io } capabilities { io };"}, "id": "ee704e3f6a5fcde90ce6"}
+{"files": {"main.aic": "fn f() -> Int { let r = 1..=; 0 }"}, "id": "f046b71ca27305e5d917"}
+{"files": {"main.aic": "impl P { fn g(self) -> Int { x } }"}, "id": "f06b74e93fb8d70ec0dd"}
+{"files": {"main.aic": "#[should_panic] fn a() -> () { }"}, "id": "f0e8bd1fb11fd6f06c99"}
+{"files": {"main.aic": "fn bad(x: Int) Int { x }"}, "id": "f133648ce779dec4015d"}
+{"files": {"main.aic": "enum E[T, T] { A(T), B }"}, "id": "f175835fe9cdc94147f9"}
+{"files": {"main.aic": "#[put(\"/a\")] fn a() -> Int { 0 }"}, "id": "f268373ed88898e05af1"}
+{"files": {"main.aic": "impl A[Int] { #[derive(Eq)] type N = Int; }"}, "id": "f3362b5a53fd26bead5a"}
+{"files": {"main.aic": "\nfn main() -> Int {\n    let mut x = 0xFF;\n    x &= 0x0F;\n    x |= 0xF0;\n    x ^= 0xAA;\n    x <<= 1;\n    x >>= 1;\n    x >>>= 1;\n    x\n}\n"}, "id": "f452c8dac77ac609924f"}
+{"files": {"main.aic": "trait T[A] { #[x] } enum E { A }"}, "id": "f4675df35c61dd6f730c"}
+{"files": {"main.aic": "\ntrait Shape[T] {\n    type Output = Int;\n    fn area(self: T) -> Int;\n\nstruct Sq { s: Int }\n\nfn main() -> Int { 0 }\n"}, "id": "f46f7e9ef36037823189"}
+{"files": {"main.aic": "fn f() -> () { v[{0] = 1; }"}, "id": "f6925d955a00f68a1a7b"}
+{"files": {"main.aic": "trait T[A] { fn f(self: A) -> Int { "}, "id": "f6d71df0a744eb612095"}
+{"files": {"main.aic": "fn text(x: Float) -> String {\n    f\"é {x:.999999999999999999999} m\"\n}\n"}, "id": "f72cc44a9d7f62acaccc"}
+{"files": {"main.aic": "#[derived(Eq)] struct A { n: Int }"}, "id": "f77563529e8ed6664325"}
+{"files": {"main.aic": "struct Sq { s: Int }\nimpl Sq { const MAX: Int; fn one() -> Int { 1 } }\n"}, "id": "f84b94bbab17a0b33317"}
+{"files": {"main.aic": "\nfn bad() -> Int {\n    let x = ;\n    let y = ;\n    return 1\n    let z = 2;\n}\n\nfn ok() -> Int { 1 }\n"}, "id": "f89a780c7cef23998e0f"}
+{"files": {"main.aic": "struct A { #[validate(min = 1)] n: Int }"}, "id": "f8c827a6798b554a3c84"}
+{"files": {"main.aic": "trait T[A] { fn g(&self, x: Int) -> Int; } fn h() -> Int { 0 }"}, "id": "f94100bce88773d94f2c"}
+{"files": {"main.aic": "trait T[A] { fn g(self,) -> Int; }"}, "id": "f949f4ab076fa4933246"}
+{"files": {"main.aic": "trait T[A] { fn g(self: P, x: Int, y: Int,) -> Int; }"}, "id": "f9685c74850d25aba9a7"}
+{"files": {"main.aic": "trait T[A] { fn g(&self, x: Int, y: Int,) -> Int; }"}, "id": "f9ce2a5b22055bb4bbe4"}
+{"files": {"main.aic": "struct S { a: Int }\nimpl S { fn m(self, self: Int) -> Int { 1 } }"}, "id": "faa29f32b19ad0b08c37"}
+{"files": {"main.aic": "trait Shape[T] {\n    type Output: Iterator[Item = Int];\n    fn area(self: T) -> Int;\n}\n\nfn main() -> Int { 0 }\n"}, "id": "fb70760cdcf044b2aee8"}
+{"files": {"main.aic": "# [ # ["}, "id": "fb8b81aa9e385b55f774"}
+{"files": {"main.aic": "fn f(c: Color) -> Int { let d = Color::Red; match c { Color::Red => 1, Color::Blue(n) => n, Green => 2, other => 3 } }"}, "id": "fcdcfe3cdaaec0758068"}
+{"files": {"main.aic": "fn a(#[query(\"n\")] n: Int) -> Int { n }"}, "id": "fd1bc0062183d79405b3"}
+{"files": {"main.aic": "impl P { fn g(self: P,) -> Int { x } }"}, "id": "ff466e8916e4959cd48a"}
+{"files": {"main.aic": "struct S(pub(crat) (Int, Int));"}, "id": "fffb1821962d77053b25"}

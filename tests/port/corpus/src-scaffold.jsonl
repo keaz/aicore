@@ -1,0 +1,8 @@
+{"files": {"main.aic": "fn process_user(u: User) -> Result[Int, AppError] effects { io } requires true ensures true {\n    Ok(0)\n}"}, "id": "0d1d977c8b1f0cb05caa"}
+{"files": {"main.aic": "module scaffold.format_match;\n\nstruct User {\n    age: Int,\n}\n\nenum Option[T] {\n    None,\n    Some(T),\n}\n\nfn render_age(maybe_user: Option[User]) -> Int {\n    match maybe_user {\n        Some(v) => v.age,\n        None => 0,\n    }\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "46d07effec4e6f3c6d51"}
+{"files": {"main.aic": "fn process_user(u: User) -> Result[Int, AppError]\n    effects { io }\n    capabilities { io }\n    requires u.age >= 0\n    ensures true\n{\n    Ok(0)\n}\n"}, "id": "5dd0f9ba2c9d65686fa0"}
+{"files": {"main.aic": "fn process_user(u: User) -> Result[Int, AppError] effects { io } capabilities { io } requires u.age >= 0 ensures true {\n    Ok(0)\n}"}, "id": "8b812397ed6db9963e14"}
+{"files": {"main.aic": "fn value() -> User { }"}, "id": "932bd18a7b8bf5a1134e"}
+{"files": {"main.aic": "fn value() -> Result[Int, AppError] { }"}, "id": "abedae82ac239bd75521"}
+{"files": {"main.aic": "module scaffold.format_items;\n\nstruct User {\n    name: String,\n    age: Int,\n} invariant age >= 0\n\nenum AppError {\n    NotFound,\n    InvalidInput(String),\n}\n\nfn process_user(u: User) -> Result[Int, AppError]\n    effects { io }\n    capabilities { io }\n    requires u.age >= 0\n    ensures true\n{\n    Ok(0)\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "b1a6cff25cc1dba2ce69"}
+{"files": {"main.aic": "fn process_user(u: User) -> Result[Int, AppError] effects { io } requires true ensures true {\n    Ok(0)\n}\n"}, "id": "e2f400f9014a13236317"}

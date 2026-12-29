@@ -1,0 +1,37 @@
+{"files": {"main.aic": "fn main() -> Int { 9223372036854775807 + 1 }\n"}, "id": "05ddda637ce5d38efe7c"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(s: String) -> String requires string.contains(s, \"=\") { string.split(string.split(s, \"=\")[1], \",\")[1] }\nfn main() -> Int { 0 }\n"}, "id": "06ae4e9ba7aee1e043d0"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(n: Int) -> Int requires n * n == 1522756 { n / 0 }\nfn main() -> Int { 0 }\n"}, "id": "08670dd250f6f9a2dfe1"}
+{"files": {"main.aic": "import std.vec;\nfn sum(v: Vec[Int]) -> Int { let mut s = 0; for i in 0..=v.len() { s += v[i]; } s }\nfn main() -> Int { sum([1, 2]) }\n"}, "id": "183f7c59ef28e378f237"}
+{"files": {"main.aic": "fn main() -> Int { let z = 0; 10 / z }\n"}, "id": "1b5444cac79470c63322"}
+{"files": {"main.aic": "import std.vec;\nfn main() -> Int { let v = [1, 2]; v[-1] }\n"}, "id": "2da091e87a9a033c7068"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(v: Vec[Int], i: Int) -> Int { v[i] }\nfn main() -> Int { 0 }\n"}, "id": "39fc31c0e6b3b3056d44"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(s: String) -> Int { 1 / string.len(string.trim(s)) - 1 / string.len(s) }\nfn main() -> Int { 0 }\n"}, "id": "3c5932c468aa421f4142"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f() -> Int { let mut v = [[1]]; for i in 0..60 { v = vec.append(v, v); } v.len() }\nfn main() -> Int { 0 }\n"}, "id": "45f4a1f2828a9c78808f"}
+{"files": {"main.aic": "trait Limit[T] { fn most(n: Int) -> Int; }\nstruct Item { n: Int }\nimpl Limit[Item] { fn most(n: Int) -> Int { n } }\nfn main() -> Int { Item::most(1) }\n"}, "id": "4f228463789fbae36458"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f[T](x: T) -> Int { let v = [1]; v[1] }\nfn main() -> Int { 0 }\n"}, "id": "53b48023b13e43df80ee"}
+{"files": {"main.aic": "fn dec(n: Int) -> Int ensures result > n { n - 1 }\nfn main() -> Int { dec(1) }\n"}, "id": "573834a78ebf3c8d2dc7"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(n: Int) -> Int { f(n) }\nfn main() -> Int { 0 }\n"}, "id": "57a42d59dd591552009e"}
+{"files": {"main.aic": "fn main() -> Int { x }\n"}, "id": "69c3cc850ff908cc8bba"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f() -> Int { let mut i = 0; while i < 10 { i = (i + 1) % 7; } i }\nfn main() -> Int { 0 }\n"}, "id": "791509c140adcc9c182c"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f() -> Int effects { panic } { panic(\"no\"); 1 }\nfn main() -> Int { 0 }\n"}, "id": "823b84a52a94d097032b"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nfn line() -> String { let v = [-2]; let m = v[0] + 1; string.repeat(\"-\", m) }\nfn main() -> Int { string.len(line()) }\n"}, "id": "8a88351740b5c7f0206d"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f() -> Int { let mut i = 0; while i < 1000000 { i += 1; } 1 / (i - 1000000) }\nfn main() -> Int { 0 }\n"}, "id": "9c9ba593a9ae0693ba0a"}
+{"files": {"main.aic": "import std.io;\nfn average(total: Int, count: Int) -> Int { total / count }\nfn flip(b: Bool) -> Bool { !b }\nfn endless(n: Int) -> Int { endless(n) }\nfn first[T](a: T) -> T { a }\nfn main() -> Int effects { io } capabilities { io } { print_int(average(4, 2)); 0 }\n"}, "id": "a37d546e2e52ea5bea10"}
+{"files": {"main.aic": "import std.vec;\nfn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {\n    let mut out: Vec[Int] = [];\n    let mut i = v.len() - 1;\n    while i > 0 {\n        out = vec.push(out, v[i]);\n        i = i - 1;\n    };\n    out\n}\nfn main() -> Int { 0 }\n"}, "id": "a5e45887c1e6aad27949"}
+{"files": {"main.aic": "fn dec(n: Int) -> Int ensures result > n { n - 1 }\nfn main() -> Int { 0 }\n"}, "id": "ab85e642e2ad5544b143"}
+{"files": {"main.aic": "import std.vec;\nfn main() -> Int { let v = [1, 2, 3]; v[5] }\n"}, "id": "ac54e62e5efe370d67f7"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn limit() -> Int { 500 } fn f(n: Int) -> Int { 1 / (n / limit()) }\nfn main() -> Int { 0 }\n"}, "id": "b1ce79d619927aa2c2aa"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(v: Vec[Vec[Int]]) -> Int requires v.len() == 2 { v[1][4] }\nfn main() -> Int { 0 }\n"}, "id": "b7a666f0b638f80fcc2c"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(v: Vec[Int]) -> Int requires v.len() > 90 { v[90 * 90] }\nfn main() -> Int { 0 }\n"}, "id": "bc570d4c2bb5b4c0a9c4"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f() -> Int { let mut s = \"ab\"; for i in 0..100 { s = s + s; } string.len(s) }\nfn main() -> Int { 0 }\n"}, "id": "c01cdb9b343094a6f617"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(a: Int, b: Int) -> Int { a / b }\nfn main() -> Int { 0 }\n"}, "id": "c6589eb5480a20129d16"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(v: Vec[Int]) -> Int requires v.len() == 100 { v[99] / v[98] }\nfn main() -> Int { 0 }\n"}, "id": "c810256aadce320e9b49"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(n: Int) -> Int { n * n }\nfn main() -> Int { 0 }\n"}, "id": "cf66344cb8cc5f0f976a"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(v: Vec[Int]) -> Int { v[3 * 4] }\nfn main() -> Int { 0 }\n"}, "id": "d2c9d8a84c11e4c63108"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f() -> Int { 1 / math.floor(math.sin(0.5)) }\nfn main() -> Int { 0 }\n"}, "id": "d54ded1916680d5aa991"}
+{"files": {"main.aic": "import std.vec;\nfn main() -> Int { let v = [1, 2]; v[5] }\n"}, "id": "e0239cc7b1e1b483b2b3"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\n#[test] fn f() -> () { let v = [1]; let x = v[1]; }\nfn main() -> Int { 0 }\n"}, "id": "e7d120a2cbb1ef4eaa5c"}
+{"files": {"main.aic": "import std.vec;\nfn last(v: Vec[Int]) -> Int { v[v.len()] }\nfn main() -> Int { last([1, 2]) }\n"}, "id": "e92685045c1a2d7806a8"}
+{"files": {"main.aic": "import std.string;\nimport std.vec;\nimport std.math;\nimport std.io;\nfn f(v: Vec[Int]) -> Int { v[7] }\nfn main() -> Int { 0 }\n"}, "id": "e98c073d80746ec7e5f2"}
+{"files": {"main.aic": "import std.vec;\nfn a() -> Int { let v = [1]; v[1] }\nfn b() -> Int { a() }\nfn main() -> Int { b() }\n"}, "id": "f141249ec3262a5f7f04"}
+{"files": {"main.aic": "fn avg(total: Int, count: Int) -> Int { total / count }\nfn main() -> Int { avg(1, 0) }\n"}, "id": "f766ed136cbc11a4bc63"}

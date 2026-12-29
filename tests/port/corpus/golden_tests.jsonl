@@ -1,0 +1,15 @@
+{"files": {"main.aic": "fn main() -> Int {\n    let mut x = 1;\n    if x > 0 {\n        x = 2;\n    }\n    x = 3;\n    x\n}\n"}, "id": "0e5bf41f097a86502fa2"}
+{"files": {"main.aic": "fn main() -> Int {\n    let x = 1;\n    let y = 2;\n    x + y\n}\n"}, "id": "16a8916976df2992cdc3"}
+{"files": {"main.aic": "import std.io;\nfn main() -> Int {\n    println_str(\"hi\");\n    0\n}\n"}, "id": "1bb288cc3bd6948389e5"}
+{"files": {"main.aic": "trait Show[T] {\n    fn show(self: T) -> Int;\n}\n\nstruct Point {\n    x: Int,\n}\n\nimpl Show[Point] {\n    fn show(self: Point) -> Int {\n        self.x\n    }\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "23699bf3daa96ce515d1"}
+{"files": {"main.aic": "fn main() -> Int {\n    let n = 2;\n    if n == 1 {\n        10\n    } else if n == 2 {\n        20\n    } else {\n        30\n    }\n}\n"}, "id": "256b5a9c51cf9485bfac"}
+{"files": {"main.aic": "fn main() -> Int {\n    let mut up = 0;\n    let mut down = 5;\n    up += 1;\n    down -= 1;\n    up + down\n}\n"}, "id": "3bd068f7b043e2b825d2"}
+{"files": {"main.aic": "import std.vec;\nfn main() -> Int {\n    let v = [1, 2];\n    0\n}\n"}, "id": "44242a1205342bdc4577"}
+{"files": {"main.aic": "fn main() -> Int {\n    let mut count = 1;\n    count\n}\n"}, "id": "4d22b7e8e3b76aa09795"}
+{"files": {"main.aic": "fn main() -> Int {\n    let mut total = 0;\n    for i in 0..3 {\n        total += i;\n    }\n    total\n}\n"}, "id": "558919669966b4dd5b2f"}
+{"files": {"main.aic": "fn main() -> Int {\n    let s = f\"{1}\";\n    0\n}\n"}, "id": "5f7e179c75cf242407b5"}
+{"files": {"main.aic": "import std.vec;\n\nstruct User {\n    tags: Vec[Int],\n}\n\nfn main() -> Int {\n    let mut sum = 0;\n    for tag in (User { tags: [1, 2] }).tags {\n        sum += tag;\n    }\n    sum\n}\n"}, "id": "6c15a35c925698f7874b"}
+{"files": {"main.aic": "fn main() -> Int {\n    let o: Option[Int] = None;\n    0\n}\n"}, "id": "7ecf1290866e1112384e"}
+{"files": {"main.aic": "fn main()-> Int {\n    0\n}\n"}, "id": "e02be90a50340e414c6c"}
+{"files": {"main.aic": "enum Light {\n    Red,\n    Green,\n}\n\nfn main() -> Int {\n    match Light::Red {\n        Light::Red => 1,\n        Light::Green => 2,\n    }\n}\n"}, "id": "f5abf1dd108305af8580"}
+{"files": {"main.aic": "fn f(m: Map[String, Vec[Vec[Int]]]) -> Int {\n    0\n}\n\nfn main() -> Int {\n    0\n}\n"}, "id": "fcf3702f651212d4f896"}

@@ -1,0 +1,4 @@
+{"files": {"aic.lock": "{\n  \"schema_version\": 2\n}\n", "aic.toml": "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n", "src/main.aic": "module demo.checkpoint;\nfn main() -> Int {\n    0\n}\n"}, "id": "1254a4a3bff23d496a09"}
+{"files": {"main.aic": "module demo.checkpoint;\nfn main() -> Int {\n    0\n}\n"}, "id": "5c847cd27485b96d7a99"}
+{"files": {"main.aic": "module demo.checkpoint;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n"}, "id": "5e02dfc7584383741e39"}
+{"files": {"aic.lock": "{\n  \"schema_version\": 3\n}\n", "aic.toml": "[package]\nname = \"checkpoint_demo\"\nmain = \"src/main.aic\"\n", "src/main.aic": "module demo.checkpoint;\nfn helper() -> Int {\n    1\n}\nfn main() -> Int {\n    helper()\n}\n"}, "id": "c66e5e62c25beed7d468"}

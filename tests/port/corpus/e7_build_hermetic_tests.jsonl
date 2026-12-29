@@ -1,0 +1,6 @@
+{"files": {"main.aic": "import std.math;\n\nfn shorter(a: Float, b: Float) -> Float {\n    math.max_float(math.min_float(a, b), 1.0)\n}\n\nfn main() -> Int {\n    let size = if shorter(4.0, 3.0) == 3.0 { 3 } else { 0 };\n    math.max(math.min(size, 7), 1)\n}\n"}, "id": "28fc257ad76583709ef3"}
+{"files": {"main.aic": "import std.net;\nfn main() -> Int effects { net } capabilities { net } {\n    let _dial = tcp_connect(\"127.0.0.1:1\", 5);\n    0\n}\n"}, "id": "2a51747c37458d162aea"}
+{"files": {"main.aic": "import std.vec;\nfn main() -> Int {\n    let names = [f\"a{1}\", f\"b{2}\"];\n    vec_len(names) - 2\n}\n"}, "id": "5ceda6d41dd91330447f"}
+{"files": {"main.aic": "import std.io;\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(42);\n    0\n}\n"}, "id": "83e92a78f254ed99d150"}
+{"files": {"main.aic": "module hermetic.demo;\nfn main() -> Int {\n    0\n}\n"}, "id": "8c08565f0bd7905b7b50"}
+{"files": {"main.aic": "fn count(n: Int, acc: Int) -> Int {\n    match n {\n        0 => acc,\n        _ => count(n - 1, acc + 1),\n    }\n}\nfn main() -> Int {\n    count(3000000, 0) - 3000000\n}\n"}, "id": "fa8417dba3dab54e0bc3"}

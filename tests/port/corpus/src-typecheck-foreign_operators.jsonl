@@ -1,0 +1,8 @@
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 <= a && a != b }\n"}, "id": "2ff2fb0ef202cbbe80c1"}
+{"files": {"main.aic": "fn f() -> Int { let n = 2 ** 3; n }\n"}, "id": "34231f898f973cb29f65"}
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 <= a != b }\n"}, "id": "3b08717b5cca7e610927"}
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { a > b && b >= 1 }\n"}, "id": "59ba4532d4342b1fabb5"}
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 < a < 3 }\n"}, "id": "6eb851c759824ad86b11"}
+{"files": {"main.aic": "fn f() -> Int { let p = Some((1, 2)); p?.0 }\n"}, "id": "c787ccde7fe782c89d10"}
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { a > b >= 1 }\n"}, "id": "d78ccbd8b3a608ac4a2a"}
+{"files": {"main.aic": "fn f(a: Int, b: Int) -> Bool { 0 < a && a < 3 }\n"}, "id": "fefabf0fed9872caf573"}

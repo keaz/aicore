@@ -1,0 +1,5 @@
+{"files": {"main.aic": "fn f(x: UInt, y: Float, z: UInt) -> Float { y }"}, "id": "152c84fc606256270caf"}
+{"files": {"main.aic": "fn f(x: Int) -> Int { x }\nfn g(y: Int) -> Int { y }"}, "id": "30fb26d0866240b75765"}
+{"files": {"main.aic": "fn main() -> Int { let x = 1; x }"}, "id": "594d6e56fd9642fcbd4e"}
+{"files": {"main.aic": "\nfn id[T](x: T) -> T { x }\nstruct Box[T] { value: T }\nenum Pair[T, U] { Mk(Result[T, U]) }\n"}, "id": "c63c704ab8aa661cd20c"}
+{"files": {"main.aic": "\nstruct Config {\n    port: Int = 40 + 2,\n    enabled: Bool = true,\n}\n"}, "id": "c7a030429d9876e11fea"}

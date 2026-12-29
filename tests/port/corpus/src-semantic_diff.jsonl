@@ -1,0 +1,9 @@
+{"files": {"main.aic": "module demo.main;\npub effect db;\neffect mail;\npub(crate) effect log;\npub effect pay;\n"}, "id": "01a006bc491c7c19cea8"}
+{"files": {"demo/util.aic": "module demo.util;\nfn helper(x: Int) -> Int effects { io, fs } requires x >= 0 ensures result > 0 { x }\n", "main.aic": "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n"}, "id": "0243397ba8620b99bb97"}
+{"files": {"main.aic": "module demo.main;\nfn compute[T](x: T) -> Int effects { io } requires x == x ensures result >= 0 {\n    1\n}\nfn removed() -> Int { 0 }\n"}, "id": "279e550160ebfe0aa9b8"}
+{"files": {"main.aic": "module demo.util;\nfn helper(x: Int) -> Int effects { io, fs } requires x >= 0 ensures result > 0 { x }\n"}, "id": "640a9a745f08568b0fc3"}
+{"files": {"demo/util.aic": "module demo.util;\nfn helper(x: Int) -> Int effects { io } requires x > 0 ensures result > 0 { x }\n", "main.aic": "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n"}, "id": "7a1ef7f8d71170963ced"}
+{"files": {"main.aic": "module demo.util;\nfn helper(x: Int) -> Int effects { io } requires x > 0 ensures result > 0 { x }\n"}, "id": "8d71954423ba6104d7d3"}
+{"files": {"main.aic": "module demo.main;\npub effect db;\npub effect mail;\npub effect log;\neffect cache;\n"}, "id": "b905670e33bafbbca2c6"}
+{"files": {"main.aic": "module demo.main;\nimport demo.util;\nfn main() -> Int { 0 }\n"}, "id": "c0908ad657e862948e2f"}
+{"files": {"main.aic": "module demo.main;\nfn compute[T, U](x: T, y: U) -> Float effects { io, fs } requires x == x ensures result >= 0.0 {\n    1.0\n}\nfn added() -> Int { 0 }\n"}, "id": "f59fb8be3fa8be7ea568"}

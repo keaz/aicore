@@ -1,0 +1,31 @@
+{"files": {"main.aic": "fn main() -> Int {\n    let s = format!(\"{}\", 1);\n    0\n}\n"}, "id": "033e32ffe9ab06813dd3"}
+{"files": {"main.aic": "enum Option[T] { None, Some(T) }\n"}, "id": "12929e73cdfc1c682c9b"}
+{"files": {"main.aic": "fn main() -> Int {\n    let o: Option<Int> = None;\n    0\n}\n"}, "id": "15427999d26ed92b5f37"}
+{"files": {"main.aic": "module lsp_workspace.math;\n\npub fn base() -> Int {\n    21\n}\n"}, "id": "1ae503594eb890ace805"}
+{"files": {"src/deep/more.aic": "fn main() -> Int {\n    (1 & 2) | 3\n}\n", "src/main.aic": "fn main() -> Int {\n    (1 & 2) | 3\n}\n", "src/right.aic": "fn one() -> Int {\n    1\n}\n"}, "id": "1d72b3d4202f060b8546"}
+{"files": {"main.aic": "fn main() -> Int {\n    var count = 1;\n    count\n}\n"}, "id": "21990d0198772bab51f8"}
+{"files": {"main.aic": "module invalid_manifest.main;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "25760a51bc7be81fc7e9"}
+{"files": {"main.aic": "// note\nfn main() -> Int { 0 }\n"}, "id": "275bb60630d7848c8116"}
+{"files": {"src/deep/more.aic": "fn main() -> Int { (1 & 2) | 3 }\n", "src/main.aic": "fn main() -> Int { (1 & 2) | 3 }\n", "src/right.aic": "fn one() -> Int {\n    1\n}\n"}, "id": "2a3553441890e1e69cfa"}
+{"files": {"main.aic": "module newer_language.main;\n\nfn main() -> Int {\n    0\n}\n"}, "id": "55d7484899a4a0fcecb2"}
+{"files": {"main.aic": "// keep me\nfn plus_one(x: _) -> _ { x + 1 }\n\nfn main() -> Int {\n    plus_one(1) // call\n}\n"}, "id": "580df49550637ba25a4a"}
+{"files": {"main.aic": "fn add(x: Int, y: Int) -> Int {\n    x + y\n}\n"}, "id": "5e8ce2507bc60ac3a1f9"}
+{"files": {"main.aic": "module util_pkg.main;\n\npub fn value() -> Int { 42 }\n"}, "id": "5f36c3ff2a083c6b8025"}
+{"files": {"main.aic": "pub fn add(x: Int, y: Int) -> Int {\n    x + y\n}\n"}, "id": "6b72be7e77fcfdc3f159"}
+{"files": {"main.aic": "enum Boxed[T] {\n    Box(T),\n}\n"}, "id": "6d99198aee7c249c528b"}
+{"files": {"main.aic": {"base64": "//4="}}, "id": "7e52fc71cdd76c95f5a1"}
+{"files": {"main.aic": "fn plus_one(x: Int) -> Int {\n    x + 1\n}\n"}, "id": "844238de6509c402081b"}
+{"files": {"main.aic": "fn id[T](x: T) -> T { x }\n"}, "id": "8cc8a04bad80b9ad64b8"}
+{"files": {"main.aic": "fn main() -> Int {\n    let x = 1\n    let y = 2;\n    x + y\n}\n"}, "id": "97d24365ea30ca76ea2d"}
+{"files": {"main.aic": "fn main(): Int {\n    0\n}\n"}, "id": "a5d8024a33b8a09dda9e"}
+{"files": {"main.aic": "fn main() -> Int {\n    let v = vec![1, 2];\n    0\n}\n"}, "id": "bd38dc47883cb3eccb7b"}
+{"files": {"main.aic": "fn main() -> Int {\n    \"unterminated\n}\n"}, "id": "c2b0129bfc74db25c81b"}
+{"files": {"main.aic": "module inc_dep.main;\n\npub fn base() -> Int {\n    40\n}\n"}, "id": "ce65758370b411658500"}
+{"files": {"main.aic": "fn main() -> Int {\n    println!(\"hi\");\n    0\n}\n"}, "id": "d93294c3ec892c5edb79"}
+{"files": {"main.aic": "module agent.fixable;\nfn main() -> Int {\n    let x = 1\n    x\n}\n"}, "id": "d9d4381f03b5fc352e50"}
+{"files": {"main.aic": "fn main() -> Int {\n  missing_symbol\n}\n"}, "id": "e49319ffce71366328f6"}
+{"files": {"main.aic": "// note\nfn main( -> Int { 0 }\n"}, "id": "e8a6aa673d60c6cd82c9"}
+{"files": {"main.aic": "// keep me\nfn plus_one(x: _) -> _ {\n    x + 1\n}\n\nfn main() -> Int {\n    plus_one(1) // call\n}\n"}, "id": "ed68a850fc0073101e6b"}
+{"files": {"main.aic": "fn use_io() -> () {\n  print_int(1)\n}\n\nfn main() -> Int {\n  0\n}\n"}, "id": "f41ba4ca2ca4df0c0cca"}
+{"files": {"src/a_broken.aic": "fn main( -> Int { 0 }\n", "src/deep/more.aic": "fn main() -> Int {\n    (1 & 2) | 3\n}\n", "src/main.aic": "fn main() -> Int { (1 & 2) | 3 }\n", "src/right.aic": "fn one() -> Int {\n    1\n}\n"}, "id": "f55047495554d9077915"}
+{"files": {"main.aic": "fn main() -> Int {\n    match 1 {\n        1 => 1,\n}\n"}, "id": "f5e1cc1538a6677e0217"}
