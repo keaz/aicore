@@ -94,12 +94,32 @@ class Repository:
             str(folder) for name in self.files for folder in Path(name).parents if str(folder) != "."
         }
         self.by_text: dict[bytes, list[str]] = {}
-        self.newest = 0.0
+        # The last change of a file, and the file.
+        self.newest = (0.0, "")
+        same, moved = self.same_as_head()
         for name in sorted(self.files):
             path = root / name
-            self.newest = max(self.newest, path.stat().st_mtime)
+            changed = path.stat().st_mtime
+            if name in same:
+                changed = min(changed, moved)
+            self.newest = max(self.newest, (changed, name))
             digest = hashlib.sha256(path.read_bytes()).digest()
             self.by_text.setdefault(digest, []).append(name)
+
+    def same_as_head(self) -> tuple[set[str], float]:
+        """The files with the text of `HEAD`, and the time when `HEAD` moved to it.
+
+        A command can write a file again with the same text, as `aic lock` does. That is no
+        change, but the file gets a new time.
+        """
+        git = ["git", "-C", str(self.root)]
+        difference = [*git, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *SOURCES]
+        moves = [*git, "log", "-g", "-1", "--format=%gd", "--date=unix", "HEAD", "--"]
+        changed, moved = (subprocess.run(it, capture_output=True) for it in (difference, moves))
+        time = re.fullmatch(rb"HEAD@\{(\d+)\}\n", moved.stdout)
+        if changed.returncode or not time:
+            return set(), 0.0  # No commit, or no list of the moves: only the times count.
+        return self.files - set(map(os.fsdecode, changed.stdout.split(b"\0"))), float(time[1])
 
     def package_of(self, name: str) -> str | None:
         for folder in Path(name).parents:
@@ -154,7 +174,7 @@ class Record:
             program = os.stat(self.one("program")).st_mtime
         except OSError:
             return True
-        return self.path.stat().st_mtime < max(program, repository.newest)
+        return self.path.stat().st_mtime < max(program, repository.newest[0])
 
 
 # The name that the crate `tempfile` gives to a folder. A lockfile can have it without its path.
@@ -499,15 +519,18 @@ def check(corpus: Corpus, repository: Repository, folder: Path) -> int:
     texts = list(problems_of_texts(corpus, repository))
     problems = [*new_and_old_files(corpus, repository), *texts]
     missing: dict[str, set[str]] = {}
+    ran: set[Origin] = set()
+    old: list[Origin] = []
     seen = 0
     for record in read_records(folder):
+        origin = origin_of(record, repository.root)
         if record.is_older_than(repository):
-            record.path.unlink()
+            old.append(origin)
             continue
+        ran.add(origin)
         seen += 1
         name, _, _ = source_of(record, repository)
         if name not in corpus.entries:
-            origin = origin_of(record, repository.root)
             missing.setdefault(origin.file, set()).add(origin.test or "a thread without a name")
     for file, tests in sorted(missing.items()):
         problems.append(f"{file}: these tests compile a source that is not in the corpus:")
@@ -524,6 +547,16 @@ def check(corpus: Corpus, repository: Repository, folder: Path) -> int:
             file=sys.stderr,
         )
         return 1
+    if lost := sorted(it for it in set(old) - ran if is_there(it, repository.root)):
+        tests = "\n".join(f"    {it.file}: {it.test}" for it in lost)
+        print(
+            f"port-corpus-check: old records: {len(old)}. Each one is older than its test program, "
+            f"or than {repository.newest[1]}. So nothing is known about these tests, which did not "
+            f"run again:\n{tests}\n\nRun them again, or remove {folder} and run all tests that "
+            "you want to check.",
+            file=sys.stderr,
+        )
+        return 1
     if not seen:
         print(
             f"port-corpus-check: there is nothing in {folder}. Run tests with `make test-unit` "
@@ -532,7 +565,10 @@ def check(corpus: Corpus, repository: Repository, folder: Path) -> int:
         )
         return 1
     shutil.rmtree(folder / "records")
-    print(f"port-corpus-check: ok ({seen} inputs of tests, {len(corpus.entries)} entries)")
+    print(
+        f"port-corpus-check: ok ({seen} inputs of tests, {len(corpus.entries)} entries, "
+        f"old records: {len(old)})"
+    )
     return 0
 
 

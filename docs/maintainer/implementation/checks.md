@@ -349,7 +349,7 @@ uses `if` and `exit 1`.
 - `tests/support/corpus.rs` writes the records. It uses only `std`, because three programs contain it: the test files, the library in its unit tests (`src/lib.rs`, module `port_corpus`), and `tests/port/recorder.rs`.
 - `tests/port/recorder.rs` stands in front of the compiler. `tests/support/recording.rs` builds it with `rustc` in the folder of the records, and gives each test a link of its own to it. The file next to the link names the test.
 - `tests/support/library.rs` has the functions of the library that compile a source. Each one writes a record and calls the function of the same name.
-- `scripts/port/corpus.py` makes the corpus from the records and compares them. It ignores a record that is older than its test program or than a source of the repository. `scripts/port/corpus_tests.py` tests it.
+- `scripts/port/corpus.py` makes the corpus from the records and compares them. It ignores a record that is older than its test program or than the last change of a source, prints the number of these records, and fails when one of their tests did not run again. A file with the text of `HEAD` changed when `HEAD` moved the last time, and not when a command wrote it again: `aic lock` in the examples does that while the tests run. `scripts/port/corpus_tests.py` tests it.
 - `tests/port_corpus_tests.rs` shows that a new wrong program in a test makes the check fail until the update.
 
 ## The Comparison Of Two Compilers (SELF-T3, #662)

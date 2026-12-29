@@ -374,16 +374,76 @@ class Updates(Case):
 
 
 class Checks(Case):
-    def test_an_old_record_says_nothing(self) -> None:
+    def commit(self) -> None:
+        """All files are in a commit, and `HEAD` moves at the time 1,500,000."""
+        name = ["-c", "user.name=A Test", "-c", "user.email=test@example.invalid"]
+        for command in (["add", "."], ["commit", "-q", "--no-verify", "-m", "all"]):
+            subprocess.run(
+                ["git", "-C", str(self.root), *name, "-c", "commit.gpgsign=false", *command],
+                check=True,
+                env=os.environ | {"GIT_COMMITTER_DATE": "@1500000 +0000"},
+            )
+
+    def record_at(self, time: int, test: str = "first") -> Path:
+        path = self.text(self.TEXT, test=test)
+        os.utime(path, (time, time))
+        return path
+
+    TEXT = "fn a_source_of_a_test() -> Int { 1 }"
+
+    def corpus_with_the_text(self) -> tool.Corpus:
+        path = self.text(self.TEXT)
         corpus = self.updated()
-        path = self.text("fn a()")
-        self.assertEqual(self.check(corpus)[0], 1)
-        os.utime(self.program)
-        os.utime(path, (2_000_000, 2_000_000))
+        path.unlink()
+        return corpus
+
+    def test_a_file_that_is_written_again_makes_no_record_old(self) -> None:
+        corpus = self.corpus_with_the_text()
+        self.commit()
+        self.record_at(2_000_000)
+        os.utime(self.root / "one.aic", (3_000_000, 3_000_000))
+        code, output = self.check(corpus)
+        self.assertEqual(code, 0, output)
+        self.assertIn("ok (1 inputs of tests, ", output)
+        self.assertIn(", old records: 0)", output)
+
+    def test_a_changed_file_makes_the_records_before_it_old(self) -> None:
+        corpus = self.corpus_with_the_text()
+        self.commit()
+        self.record_at(2_000_000)
+        self.write("one.aic", "fn main() -> Int { 1 }\n")
+        os.utime(self.root / "one.aic", (3_000_000, 3_000_000))
         code, output = self.check(corpus)
         self.assertEqual(code, 1)
-        self.assertIn("there is nothing in", output)
-        self.assertFalse(path.exists())
+        self.assertIn("old records: 1. Each one is older than its test program, or than one.aic.", output)
+        # The same file in a commit: `HEAD` moved after the record.
+        self.commit()
+        os.utime(self.records / "records" / "0002.record", (1_400_000, 1_400_000))
+        self.assertEqual(self.check(corpus)[0], 1)
+
+    def test_an_old_record_does_not_pass_without_a_word(self) -> None:
+        corpus = self.corpus_with_the_text()
+        old = self.record_at(2_000_000)
+        os.utime(self.program, (3_000_000, 3_000_000))
+        self.record_at(4_000_000, test="second")
+        for _ in range(2):  # It stays, so a second check fails too.
+            code, output = self.check(corpus)
+            self.assertEqual(code, 1)
+            self.assertIn("    tests/a_tests.rs: first\n", output)
+            self.assertTrue(old.exists())
+        self.record_at(4_000_000)  # The test ran again.
+        code, output = self.check(corpus)
+        self.assertEqual(code, 0, output)
+        self.assertIn("ok (2 inputs of tests, ", output)
+        self.assertIn(", old records: 1)", output)
+
+    def test_the_old_record_of_a_test_that_is_gone_does_not_count(self) -> None:
+        corpus = self.corpus_with_the_text()
+        self.record_at(500_000, test="of_yesterday")
+        self.record_at(4_000_000)
+        code, output = self.check(corpus)
+        self.assertEqual(code, 0, output)
+        self.assertIn(", old records: 1)", output)
 
     def test_the_command_names_the_only_file(self) -> None:
         corpus = self.updated()
