@@ -58,7 +58,12 @@ in_parallel() {
   job_count=$((job_count + 1))
   local dir="$ARTIFACT_DIR/jobs/$job_count"
   mkdir -p "$dir/tmp"
-  echo "$*" >"$dir/command"
+  # On macOS the end of another check can interrupt this: "Interrupted system call".
+  local try
+  for try in 1 2 3 4 5; do
+    if echo "$*" >"$dir/command"; then break; fi
+    [ "$try" -lt 5 ]
+  done
   {
     set -m
     (
