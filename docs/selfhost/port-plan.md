@@ -88,7 +88,7 @@ The texts are lines of JSON and not thousands of small files for three reasons: 
 
 With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that folder. Without the variable, nothing changes for the tests.
 
-- `support::aic()` gives the path of a small program (`tests/port/recorder.rs`) in place of the compiler. It writes the sources of the command and becomes the compiler. For `aic lsp` and `aic daemon` it reads the messages.
+- `support::aic()` gives the path of a small program (`tests/port/recorder.rs`) in place of the compiler. It writes the sources of the command and becomes the compiler. For `aic lsp` and `aic daemon` it reads the messages. Each message gives the files as the server has them then, with the texts that are open in the editor. A test that changes a file waits for the answer to its last message first, because the message is recorded when the server gets it.
 - `support::library` has the functions of the library that compile a source. Use them, and not those of `aicore`. `tests/repo_hygiene_tests.rs` fails for a test that does not.
 - In the unit tests of `src/`, the parser and the loader of packages write the source. No test has to do something for it.
 - A thread that a test starts has no name of a test. Give it its work with `support::corpus::in_new_thread(work)`.

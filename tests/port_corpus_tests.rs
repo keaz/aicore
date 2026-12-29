@@ -188,6 +188,210 @@ fn asks_a_daemon() {
     assert!(text(&output).contains("E1208"), "{}", text(&output));
 }
 
+/// The project of an editor, and its messages for `aic lsp`: two files are opened directly after
+/// each other, one of them changes, and both are closed.
+fn project_and_messages(folder: &Path) -> Vec<Vec<u8>> {
+    let main = "import app.new;\nfn main() -> Int { 0 }\n";
+    write(
+        folder,
+        &[
+            ("aic.toml", "[package]\nname = \"app\"\n"),
+            ("src/main.aic", main),
+        ],
+    );
+    let uri = |name: &str| format!("file://{}/src/{name}", folder.display());
+    let document = |name: &str, text: &str| {
+        let document = serde_json::json!({"uri": uri(name), "text": text, "version": 1});
+        serde_json::json!({ "textDocument": document })
+    };
+    let place = |name: &str| {
+        serde_json::json!({
+            "textDocument": {"uri": uri(name)},
+            "position": {"line": 0, "character": 0}
+        })
+    };
+    let change = serde_json::json!({
+        "textDocument": {"uri": uri("new.aic"), "version": 2},
+        "contentChanges": [{"text": "wrong"}, {"text": NEW_TEXTS[1]}]
+    });
+    let messages = [
+        ("textDocument/didOpen", document("main.aic", MAIN_TEXT)),
+        ("textDocument/didOpen", document("new.aic", NEW_TEXTS[0])),
+        ("textDocument/didChange", change),
+        ("textDocument/hover", place("main.aic")),
+        ("textDocument/didClose", place("main.aic")),
+        ("textDocument/didClose", place("new.aic")),
+        ("shutdown", serde_json::Value::Null),
+        // The server has ended.
+        ("textDocument/didOpen", document("main.aic", "too late")),
+    ];
+    let messages = messages.into_iter().enumerate();
+    let texts = messages.map(|(id, (method, params))| {
+        let message = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": method, "params": params
+        });
+        let message = message.to_string();
+        format!("Content-Length: {}\r\n\r\n{message}", message.len()).into_bytes()
+    });
+    texts.collect()
+}
+
+const MAIN_TEXT: &str = "import app.new;\n// \u{e4} } \u{1f600}\nfn main() -> Int { 1 }\n";
+const NEW_TEXTS: [&str; 2] = [
+    "module app.new;\n",
+    "module app.new;\nfn a() -> Int { 1 }\n",
+];
+
+/// The same bytes in one piece, message by message, byte by byte, and with borders inside of
+/// the messages.
+fn in_pieces(messages: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
+    let all = messages.concat();
+    let of = |size: usize| all.chunks(size).map(<[u8]>::to_vec).collect::<Vec<_>>();
+    vec![vec![all.clone()], messages.to_vec(), of(1), of(97)]
+}
+
+/// Gives the pieces to a process of `aic <command>`. The records of each message, as names and
+/// texts of files, and all bytes for the process.
+fn states(folder: &Path, command: &str, pieces: &[Vec<u8>]) -> (Vec<Vec<String>>, Vec<u8>) {
+    let records = tempdir().expect("a folder");
+    let caller = support::corpus::Caller {
+        folder: records.path().to_path_buf(),
+        program: PathBuf::new(),
+        file: String::new(),
+        test: String::new(),
+        repository: PathBuf::from(ROOT),
+        temporary: vec![std::env::temp_dir()],
+    };
+    let mut known = Vec::new();
+    // What is new since the last call.
+    let mut new = || {
+        let files = fs::read_dir(records.path().join("records"));
+        let files = files.into_iter().flatten().map(|it| it.expect("a file"));
+        for file in files.map(|it| it.path()) {
+            if known.iter().any(|(path, _)| *path == file) {
+                continue;
+            }
+            let fields = support::corpus::decode(&fs::read(&file).expect("a record"));
+            let fields = fields.into_iter().filter(|(name, _)| name != "folder");
+            let texts = fields.map(|(name, value)| {
+                let value = String::from_utf8(value).expect("UTF-8");
+                format!("{name}: {value}")
+            });
+            known.push((file, texts.collect::<Vec<_>>()));
+        }
+        known.iter().map(|(_, texts)| texts.clone()).collect()
+    };
+    let arguments = [command.to_string()];
+    let conversation = support::corpus::Conversation::new(caller, folder, &arguments);
+    let mut conversation = conversation.expect("a command with messages");
+    let mut states: Vec<Vec<String>> = Vec::new();
+    let mut given = Vec::new();
+    for piece in pieces {
+        conversation.add(piece);
+        while let Some(message) = conversation.next_message() {
+            given.extend(message);
+            // The process has only now this message, and the record is there.
+            states = new();
+        }
+    }
+    given.extend(conversation.rest());
+    if !given.is_empty() {
+        states = new();
+    }
+    (states, given)
+}
+
+#[test]
+fn the_records_of_messages_do_not_depend_on_the_pieces() {
+    let folder = tempdir().expect("a folder");
+    let folder = folder.path().canonicalize().expect("the path");
+    let messages = project_and_messages(&folder);
+    let on_disk = fs::read_to_string(folder.join("src/main.aic")).expect("a file");
+    // `main.aic` and `new.aic` after each message that changes something. A request has the
+    // state of the message before it.
+    let expected = [
+        (MAIN_TEXT, None),
+        (MAIN_TEXT, Some(NEW_TEXTS[0])),
+        (MAIN_TEXT, Some(NEW_TEXTS[1])),
+        (&on_disk, Some(NEW_TEXTS[1])),
+        (&on_disk, None),
+    ];
+    for pieces in in_pieces(&messages) {
+        let (states, given) = states(&folder, "lsp", &pieces);
+        assert_eq!(given, messages.concat());
+        assert_eq!(states.len(), expected.len(), "{states:#?}");
+        for (state, (main, new)) in states.iter().zip(expected) {
+            let mut files = vec!["name: src/main.aic".to_string(), format!("text: {main}")];
+            files.extend(new.map(|_| "name: src/new.aic".to_string()));
+            files.extend(new.map(|text| format!("text: {text}")));
+            assert!(state.ends_with(&files), "{state:#?}\n{files:#?}");
+        }
+    }
+
+    // Lines for a daemon. The last one has no end, and the daemon takes it.
+    let folder = tempdir().expect("a folder");
+    let folder = folder.path();
+    write(
+        folder,
+        &[("a.aic", "fn a() -> Int { 1 }\n"), ("b.aic", "fn b() {}\n")],
+    );
+    let ask =
+        |file: &str| format!(r#"{{"id": 1, "method": "check", "params": {{"input": "{file}"}}}}"#);
+    let messages = [ask("a.aic") + "\n", "\n".to_string(), ask("b.aic")];
+    let messages = messages.map(String::into_bytes);
+    for pieces in in_pieces(&messages) {
+        let (states, given) = states(folder, "daemon", &pieces);
+        assert_eq!(given, messages.concat());
+        let files: Vec<_> = states.iter().map(|it| it.last().expect("a text")).collect();
+        assert_eq!(files, ["text: fn a() -> Int { 1 }\n", "text: fn b() {}\n"]);
+    }
+}
+
+#[test]
+fn a_message_without_a_length_does_not_wait() {
+    let lines = b"Content-Type: x\r\n\r\n{}".to_vec();
+    let folder = tempdir().expect("a folder");
+    let (states, given) = states(folder.path(), "lsp", &[lines.clone()]);
+    assert!(states.is_empty());
+    assert_eq!(given, lines);
+}
+
+#[test]
+#[ignore = "another test starts it"]
+fn opens_two_files_in_an_editor() {
+    let folder = tempdir().expect("a folder");
+    let folder = folder.path().canonicalize().expect("the path");
+    let messages = project_and_messages(&folder);
+    for pieces in in_pieces(&messages[..7]) {
+        let mut server = Command::new(support::aic())
+            .arg("lsp")
+            .current_dir(&folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the server");
+        let mut stdin = server.stdin.take().expect("stdin");
+        for piece in pieces {
+            std::io::Write::write_all(&mut stdin, &piece).expect("ask");
+        }
+        let output = server.wait_with_output().expect("the end of the server");
+        assert!(output.status.success(), "{}", text(&output));
+        // The answer for `shutdown`.
+        assert!(text(&output).contains(r#""id":6"#), "{}", text(&output));
+    }
+}
+
+#[test]
+fn an_entry_for_each_state_of_the_files_in_an_editor() {
+    let project = Project::new();
+    project.run_test("opens_two_files_in_an_editor");
+    let output = project.tool(&["update", "--from-records"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let found = project.commands_of("opens_two_files_in_an_editor");
+    let command = serde_json::json!([{"in": ".", "run": ["lsp"]}]);
+    assert_eq!(found, vec![("package".to_string(), command); 5]);
+}
+
 #[test]
 #[ignore = "another test starts it"]
 fn has_files_that_only_an_editor_has() {

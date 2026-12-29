@@ -28,13 +28,8 @@ fn main() {
     command.args(std::env::args_os().skip(1));
     // Without a working folder the compiler says what is wrong.
     if let Ok(folder) = std::env::current_dir() {
-        if arguments
-            .iter()
-            .any(|argument| argument == "daemon" || argument == "lsp")
-        {
-            serve(&mut command, move |messages| {
-                caller.messages(&folder, &arguments, messages);
-            });
+        if let Some(messages) = corpus::Conversation::new(caller.clone(), &folder, &arguments) {
+            serve(&mut command, messages);
         }
         caller.command(&folder, &arguments);
     }
@@ -42,9 +37,9 @@ fn main() {
     panic!("cannot start {compiler}: {error}");
 }
 
-/// Gives the messages to a compiler that goes on, and to `record` before that: a test can
-/// change its files as soon as it has the answer.
-fn serve(command: &mut Command, record: impl Fn(&str) + Send + 'static) -> ! {
+/// Gives the messages to a compiler that goes on. The record of a message is there before the
+/// compiler gets it: a test can change its files as soon as it has the answer.
+fn serve(command: &mut Command, mut messages: corpus::Conversation) -> ! {
     let mut server = command
         .stdin(Stdio::piped())
         .spawn()
@@ -52,21 +47,18 @@ fn serve(command: &mut Command, record: impl Fn(&str) + Send + 'static) -> ! {
     let mut input = server.stdin.take().expect("the input of the compiler");
     std::thread::spawn(move || {
         let mut part = vec![0; 1 << 20];
-        let mut messages = Vec::new();
         loop {
             let length = std::io::stdin().read(&mut part).unwrap_or(0);
             if length == 0 {
+                let _ = input.write_all(&messages.rest());
                 return;
             }
-            messages.extend(&part[..length]);
-            // A long message comes in parts, and the last one ends with `}`.
-            if messages.trim_ascii_end().ends_with(b"}") {
-                record(&String::from_utf8_lossy(&messages));
-                messages.clear();
-            }
-            // The compiler can stop before the test does.
-            if input.write_all(&part[..length]).is_err() {
-                return;
+            messages.add(&part[..length]);
+            while let Some(message) = messages.next_message() {
+                // The compiler can stop before the test does.
+                if input.write_all(&message).is_err() {
+                    return;
+                }
             }
         }
     });

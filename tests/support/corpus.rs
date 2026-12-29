@@ -212,34 +212,6 @@ impl Caller {
         });
     }
 
-    /// The messages that `aic daemon` or `aic lsp` got. `arguments` started it.
-    pub fn messages(&self, current: &Path, arguments: &[String], messages: &str) {
-        let command = |fields: &mut Fields| {
-            fields.push(("in".into(), path_bytes(&canonical(current))));
-            let arguments = arguments.iter();
-            fields.extend(arguments.map(|it| ("argument".to_string(), it.clone().into_bytes())));
-        };
-        let mut inputs = Vec::new();
-        let mut texts = BTreeMap::new();
-        let mut text = None;
-        for (key, value) in strings_of_json(messages) {
-            if key == "text" {
-                text = Some(value);
-                continue;
-            }
-            let path = current.join(value.strip_prefix("file://").unwrap_or(&value));
-            if is_input(&path) || (key == "uri" && is_source(&path)) {
-                if let Some(text) = text.take().filter(|_| key == "uri") {
-                    texts.insert(canonical(&path), text);
-                }
-                if !inputs.contains(&path) {
-                    inputs.push(path);
-                }
-            }
-        }
-        self.inputs_with(&inputs, &texts, command);
-    }
-
     fn inputs(&self, inputs: &[PathBuf], command: impl Fn(&mut Fields)) {
         self.inputs_with(inputs, &BTreeMap::new(), command);
     }
@@ -306,6 +278,161 @@ impl Caller {
             }
         }
     }
+}
+
+/// The messages of a test for one process of `aic lsp` or `aic daemon`.
+///
+/// A read of the input can end in the middle of a message, or have several of them. So the
+/// records come from whole messages only, one after the other.
+pub struct Conversation {
+    caller: Caller,
+    /// The working folder of the process, and its arguments.
+    folder: PathBuf,
+    arguments: Vec<String>,
+    is_lsp: bool,
+    /// What came and is not a whole message yet.
+    waiting: Vec<u8>,
+    /// The texts of the files that are open in the editor.
+    texts: BTreeMap<PathBuf, String>,
+    /// The folder that the editor shows.
+    root: Option<PathBuf>,
+    /// The process answers nothing more.
+    is_over: bool,
+}
+
+impl Conversation {
+    /// Nothing for a command that reads no messages.
+    pub fn new(caller: Caller, folder: &Path, arguments: &[String]) -> Option<Self> {
+        let has = |name: &str| arguments.iter().any(|argument| argument == name);
+        (has("lsp") || has("daemon")).then(|| Conversation {
+            caller,
+            folder: folder.to_path_buf(),
+            arguments: arguments.to_vec(),
+            is_lsp: has("lsp"),
+            waiting: Vec::new(),
+            texts: BTreeMap::new(),
+            root: None,
+            is_over: false,
+        })
+    }
+
+    /// The next bytes of the input. Take the messages with [`Conversation::next_message`].
+    pub fn add(&mut self, bytes: &[u8]) {
+        self.waiting.extend(bytes);
+    }
+
+    /// The bytes of the next whole message for the process. Its record is written already.
+    pub fn next_message(&mut self) -> Option<Vec<u8>> {
+        let (start, end) = match self.is_lsp {
+            true => lsp_message(&self.waiting)?,
+            false => (0, self.waiting.iter().position(|byte| *byte == b'\n')? + 1),
+        };
+        let bytes: Vec<u8> = self.waiting.drain(..end).collect();
+        self.message(&bytes[start..]);
+        Some(bytes)
+    }
+
+    /// The bytes behind the last whole message, at the end of the input.
+    pub fn rest(&mut self) -> Vec<u8> {
+        let bytes = std::mem::take(&mut self.waiting);
+        // `aic daemon` takes a last line without its end.
+        if !self.is_lsp {
+            self.message(&bytes);
+        }
+        bytes
+    }
+
+    /// Records what the process compiles for one message.
+    fn message(&mut self, message: &[u8]) {
+        if self.is_over {
+            return;
+        }
+        let strings = strings_of_json(&String::from_utf8_lossy(message));
+        let first = |name: &str| strings.iter().find(|(key, _)| key == name);
+        let method = first("method").map_or("", |(_, method)| method);
+        if matches!(method, "shutdown" | "exit") {
+            // Nobody reads a message behind it.
+            self.is_over = true;
+            return;
+        }
+        if let Some((_, uri)) = first("uri") {
+            let file = canonical(&self.path_of(uri));
+            let text = strings.iter().rfind(|(key, _)| key == "text");
+            match (method, text) {
+                (
+                    "textDocument/didOpen" | "textDocument/didChange" | "textDocument/didSave",
+                    Some((_, text)),
+                ) => {
+                    self.texts.insert(file, text.clone());
+                }
+                ("textDocument/didClose", _) => {
+                    self.texts.remove(&file);
+                }
+                _ => {}
+            }
+        }
+        if let Some((_, root)) = first("rootUri").filter(|_| method == "initialize") {
+            self.root = Some(self.path_of(root));
+        }
+        let mut inputs = Vec::new();
+        for (key, value) in strings.iter().filter(|(key, _)| key != "text") {
+            let path = self.path_of(value);
+            let is_named = is_input(&path) || (key == "uri" && is_source(&path));
+            if is_named && !inputs.contains(&path) {
+                inputs.push(path);
+            }
+        }
+        // It asks for the names of the whole folder, and has no path.
+        if method == "workspace/symbol" {
+            inputs.extend(self.root.clone().filter(|root| is_input(root)));
+        }
+        let command = |fields: &mut Fields| {
+            fields.push(("in".into(), path_bytes(&canonical(&self.folder))));
+            let arguments = self.arguments.iter();
+            fields.extend(arguments.map(|it| ("argument".to_string(), it.clone().into_bytes())));
+        };
+        self.caller.inputs_with(&inputs, &self.texts, command);
+    }
+
+    /// The file of a URI, or of a path as `aic daemon` gets it.
+    fn path_of(&self, value: &str) -> PathBuf {
+        let Some(path) = value.strip_prefix("file://") else {
+            return self.folder.join(value);
+        };
+        let mut bytes = Vec::with_capacity(path.len());
+        let mut rest = path.as_bytes();
+        while let Some((first, after)) = rest.split_first() {
+            // `%20` is one byte of the path.
+            let digits = after.get(..2).and_then(|it| std::str::from_utf8(it).ok());
+            let digits = digits.filter(|it| *first == b'%' && !it.starts_with('+'));
+            let byte = digits.and_then(|it| u8::from_str_radix(it, 16).ok());
+            bytes.push(byte.unwrap_or(*first));
+            rest = if byte.is_some() { &after[2..] } else { after };
+        }
+        PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// Where the text of the first message starts and ends, when all of it is there. The lines
+/// before it say how long it is.
+fn lsp_message(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut length = None;
+    let mut at = 0;
+    loop {
+        let end = at + bytes[at..].iter().position(|byte| *byte == b'\n')? + 1;
+        let line = String::from_utf8_lossy(&bytes[at..end]);
+        let line = line.trim_end_matches(['\r', '\n']);
+        at = end;
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    // Without a length `aic lsp` ends with an error, so it gets the lines at once.
+    let end = at + length.unwrap_or(0);
+    (bytes.len() >= end).then_some((at, end))
 }
 
 pub fn canonical(path: &Path) -> PathBuf {
