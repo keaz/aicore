@@ -122,7 +122,31 @@ def compare(task, files):
     return result
 
 
+def ending(code, error):
+    """How a program ended, and the first line of its errors."""
+    if code >= 0:
+        text = f"exit code {code}"
+    else:
+        try:
+            text = f"signal {-code} ({signal.Signals(-code).name})"
+        except ValueError:  # Real-time signals have no name.
+            text = f"signal {-code}"
+    with open(error, "rb", closefd=False) as file:
+        file.seek(0)
+        line = file.readline(WINDOW).strip().decode("utf-8", "backslashreplace")
+    return f"{text}, no errors" if not line else f"{text}, its errors start with {line!r}"
+
+
 def difference(result, files, given):
+    found = first_result(result, files, given)
+    codes = [result[name]["exit"][-1] for name in ("reference", "candidate")]
+    if found is not None and codes[0] != codes[1] and "timeout" not in codes:
+        # A program that stopped early says why at another place than the first difference.
+        found["end"] = {name: ending(code, files[name][1]) for name, code in zip(files, codes)}
+    return found
+
+
+def first_result(result, files, given):
     codes = [result[name]["exit"][-1] for name in ("reference", "candidate")]
     if "timeout" in codes:
         # Nobody knows what the program would have written.

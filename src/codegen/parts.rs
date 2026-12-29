@@ -41,6 +41,8 @@ const PANICS: [(&str, &[usize]); 3] = [
 const CALLER: &str = "aic_caller_place";
 /// The function that the system calls.
 const MAIN: &str = "main";
+/// In a table of distances.
+const DISTANCE: &str = " trunc (i64 sub (";
 /// Before the name of a function: the constant with its first line.
 const FIRST_LINE: &str = "aic_line.";
 
@@ -160,6 +162,8 @@ fn in_threads<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> V
 struct Definition<'ir> {
     name: &'ir str,
     lines: Vec<&'ir str>,
+    /// A constant that a table of the optimizer names by its distance.
+    is_in_table: bool,
 }
 
 impl Definition<'_> {
@@ -173,7 +177,7 @@ impl Definition<'_> {
 
     /// Whether it is a constant that has no address of its own.
     fn is_text(&self) -> bool {
-        self.lines[0].contains(" = private unnamed_addr constant ")
+        self.is_in_table || self.lines[0].contains(" = private unnamed_addr constant ")
     }
 
     /// Whether each part that uses it has a copy.
@@ -221,6 +225,7 @@ impl<'ir> Module<'ir> {
                 let mut definition = Definition {
                     name: name()?,
                     lines: std::iter::once(line).chain(body).collect(),
+                    is_in_table: false,
                 };
                 definition.lines.push("}");
                 module.functions.push(definition);
@@ -234,6 +239,7 @@ impl<'ir> Module<'ir> {
                 module.globals.push(Definition {
                     name: name()?,
                     lines: vec![line],
+                    is_in_table: false,
                 });
             } else if line.starts_with('%') {
                 module.types.insert(line.split_once(" = ")?.0, line);
@@ -248,7 +254,28 @@ impl<'ir> Module<'ir> {
                 return None;
             }
         }
+        if is_optimized {
+            module.mark_constants_in_tables()?;
+        }
         Some(module)
+    }
+
+    /// The optimizer makes tables with the distance from the table to each constant. The object
+    /// files of macOS have no distance to something in another file, so each part with such a
+    /// table needs the constants too. The optimizer took `unnamed_addr` away from them, for the
+    /// linker of Linux, but only texts of the generator come here, and they all had it.
+    fn mark_constants_in_tables(&mut self) -> Option<()> {
+        let tables = self.globals.iter().map(|it| it.lines[0]);
+        let tables = tables.filter(|line| line.contains(DISTANCE));
+        let named: HashSet<&str> = tables.flat_map(|line| names_in(line)).collect();
+        for global in &mut self.globals {
+            if named.contains(global.name) && !global.is_text() {
+                global.is_in_table = global.lines[0].contains(" = private constant ");
+            }
+        }
+        let texts = self.globals.iter().filter(|it| it.is_text());
+        let texts: HashSet<&str> = texts.map(|it| it.name).collect();
+        named.is_subset(&texts).then_some(())
     }
 }
 

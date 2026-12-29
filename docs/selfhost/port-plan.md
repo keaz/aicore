@@ -162,7 +162,7 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 ## The Comparison
 
-`scripts/port/equal.py` gives the same command and the same entry of the corpus to both compilers. It compares the bytes of standard output, the bytes of standard error and the exit code.
+`scripts/port/equal.py` gives the same command and the same entry of the corpus to both compilers. It compares the bytes of standard output, the bytes of standard error and the exit code. When the exit codes differ, it also says how each program ended, for example with `signal 11 (SIGSEGV)`, and shows the first line of its errors.
 
 - `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. The list has `tokens` (`#668`) and `syntax` (`#670`) for all entries.
 - `make port-equal-all` checks all pairs of the corpus, and prints the share of equal pairs for each command.

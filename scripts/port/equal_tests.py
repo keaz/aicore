@@ -179,6 +179,21 @@ class Comparison(Case):
                 result = self.run_tool("all", self.changed(old, new), "--command", CHECK)
                 self.assert_fails(result, "`check --json` for two: ", *texts)
 
+    def test_a_program_that_stops_early_says_how_it_ended(self) -> None:
+        # Nothing of its output is there, and the reason is in the errors.
+        stopped = "echo 'stack: 1' >&2; echo more >&2; kill -SEGV $$"
+        candidate = self.changed('cat "$input"', stopped)
+        self.assert_fails(
+            self.run_tool("all", candidate, "--command", CHECK),
+            "for two: standard output, line 2",
+            "candidate: (the output ends before this line)",
+            "the reference ended with exit code 1, its errors start with 'read main.aic'",
+            "the candidate ended with signal 11 (SIGSEGV), its errors start with 'stack: 1'",
+        )
+        # The end says nothing when it is the same.
+        candidate = self.changed('cat "$input"', "true")
+        self.assertNotIn("ended with", self.run_tool("all", candidate, "--command", CHECK)[1])
+
     def test_a_long_line_shows_the_place_of_the_difference(self) -> None:
         self.write_corpus({"long": "x" * 5000 + "a" + "y" * 5000})
         result = self.run_tool("all", self.changed('cat "$input"', 'tr a b < "$input"'), "--command", CHECK)

@@ -140,17 +140,38 @@ pub(super) fn with_old_layout(llvm_ir: &str) -> String {
     result
 }
 
+/// Whether a 128-bit integer starts at a multiple of 8 for this clang, and not of 16 as in C.
 pub(super) fn has_old_layout(target_triple: Option<&str>, clang: &ToolchainInfo) -> bool {
     let is_x86_64 = match target_triple {
         Some(target) => target.starts_with("x86_64"),
         None => cfg!(target_arch = "x86_64"),
     };
-    // Apple has version numbers of its own: 16 is LLVM 17, and 17 is LLVM 19.
-    let first_new = match clang.clang_version.contains("Apple") {
-        true => 17,
-        false => 18,
+    // Apple has version numbers of its own: 16 is LLVM 17, 17 is LLVM 19, and 21 is LLVM 21.
+    let is_apple = clang.clang_version.contains("Apple");
+    let first_new = match (is_x86_64, is_apple) {
+        (true, true) => 17,
+        (true, false) => 18,
+        (false, true) => 21,
+        (false, false) => 20,
     };
-    is_x86_64 && clang.llvm_major < first_new
+    (is_x86_64 || target_is_wasm(target_triple)) && clang.llvm_major < first_new
+}
+
+/// The line in front of a module for `clang`. Without it, LLVM reads the module with a layout
+/// of its own, and gives a place on the stack the alignment of that layout: 8 for a 128-bit
+/// integer. The optimizer then knows the layout of the target and uses instructions for a
+/// multiple of 16, which stop a program on x86-64. `clang` puts the whole layout of the target
+/// in place of this one, so it only has what decides an alignment.
+pub(super) fn data_layout(target_triple: Option<&str>, has_old_layout: bool) -> String {
+    let pointers = match target_is_wasm(target_triple) {
+        true => "-p:32:32",
+        false => "",
+    };
+    let int128 = match has_old_layout {
+        true => "",
+        false => "-i128:128",
+    };
+    format!("target datalayout = \"e{pointers}-i64:64{int128}\"\n")
 }
 
 /// The names that the compiler makes are not in the source.

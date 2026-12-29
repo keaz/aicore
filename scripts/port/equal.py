@@ -497,6 +497,8 @@ def explained(value: dict[str, Any], options: Options, inputs: Inputs) -> Iterat
     yield f"{pair}: {found['what']}{line}"
     yield f"    reference: {found['reference']}"
     yield f"    candidate: {found['candidate']}"
+    for side, text in found.get("end", {}).items():
+        yield f"    the {side} ended with {text}"
     where, _ = inputs.of(pair.entry)
     command = [*options.candidate, *pair.command.split(), found["input"]]
     yield f"    cd {shlex.quote(str(where))} && {shlex.join(command)}"

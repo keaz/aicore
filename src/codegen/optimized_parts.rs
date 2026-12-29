@@ -391,6 +391,47 @@ attributes #{flags} = {{ nounwind "frame-pointer"="non-leaf" }}
         );
     }
 
+    /// Mach-O has no distance to something in another object file, so `clang` stopped for
+    /// `x86_64-macos` (defect 239).
+    #[test]
+    fn a_table_of_distances_has_its_constants_in_the_same_part() {
+        let far = |name: &str| {
+            format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {name} to i64), i64 ptrtoint (ptr @switch.table.aic_g.31.rel to i64)) to i32)")
+        };
+        let program = |constant: &str| {
+            let table = [far("@.str.29"), far("@.str.30")].join(", ");
+            format!(
+                "@.str.29 = {constant} [2 x i8] c\"a\\00\"\n\
+                 @.str.30 = private unnamed_addr constant [2 x i8] c\"b\\00\"\n\
+                 @switch.table.aic_g.31.rel = private unnamed_addr constant [2 x i32] [{table}]\n\
+                 {}\
+                 define internal ptr @aic_g(i64 %arg0) {{\n  \
+                 %p = call ptr @llvm.load.relative.i64(ptr @switch.table.aic_g.31.rel, i64 %arg0)\n  \
+                 ret ptr %p\n}}\n\
+                 define internal ptr @aic_h() {{\n  ret ptr @.str.29\n}}\n\
+                 declare ptr @llvm.load.relative.i64(ptr, i64)\n",
+                optimized(20)
+            )
+        };
+        let parts = divide(&program("private constant"), 64).expect("parts");
+        let with = |text: &'static str| parts.iter().filter(move |part| part.contains(text));
+        assert_eq!(with(" trunc (i64 sub (").count(), 1);
+        for part in with(" trunc (i64 sub (") {
+            assert_eq!(part.matches(" = private constant [2 x i8] c\"a").count(), 1);
+            assert_eq!(part.matches("constant [2 x i8] c\"b").count(), 1);
+        }
+        // Each function has a part of its own here, and the other one uses the text too.
+        assert_eq!(with(" = private constant [2 x i8] c\"a").count(), 2);
+        assert_eq!(
+            with("@.str.")
+                .filter(|part| part.contains("external"))
+                .count(),
+            0
+        );
+        // A global that a program can change has one place, so the table cannot have a copy.
+        assert_eq!(divide(&program("internal global"), 64), None);
+    }
+
     #[test]
     fn a_program_with_something_new_is_not_divided() {
         for more in [

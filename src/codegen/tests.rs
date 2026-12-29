@@ -5227,6 +5227,104 @@ fn main() -> Int { 0 }
     }
 }
 
+/// Without the layout in front of the module, a place on the stack for a 128-bit integer had an
+/// alignment of 8, and a program could stop on x86-64 (defect 238).
+#[test]
+fn a_place_on_the_stack_has_the_alignment_of_the_target() {
+    let (clang, toolchain) = super::resolve_clang_binary().expect("clang");
+    let dir = tempdir().expect("tempdir");
+    // What `clang` makes of the module, or nothing when it does not know the target.
+    let read = |module: &str, target: Option<&str>| {
+        fs::write(dir.path().join("a.ll"), module).expect("write a module");
+        let mut command = std::process::Command::new(&clang);
+        command.args(target.map(|target| format!("--target={target}")));
+        command.args(["-O0", "-w", "-S", "-emit-llvm", "-o", "-", "a.ll"]);
+        let output = command.current_dir(dir.path()).output().expect("run clang");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        output.status.success().then_some(text)
+    };
+    let alignments = |text: &str| -> Vec<String> {
+        let ends = text.lines().filter_map(|line| line.split_once(", align "));
+        ends.map(|(_, align)| align.to_string()).collect()
+    };
+    let types = [
+        "i128",
+        "{ i8, i128 }",
+        "i64",
+        "{ i8, i8* }",
+        "double",
+        "i32",
+    ];
+    let code = types.iter().enumerate().map(|(at, ty)| {
+        format!("  %p{at} = alloca {ty}\n  %v{at} = load {ty}, {ty}* %p{at}\n  store {ty} %v{at}, {ty}* %p{at}\n")
+    });
+    let code: String = code.collect();
+    let module = format!("define i32 @main() {{\n{code}  ret i32 0\n}}\n");
+    let targets = [
+        None,
+        Some("x86_64-unknown-linux-gnu"),
+        Some("aarch64-unknown-linux-gnu"),
+        Some("x86_64-apple-darwin"),
+        Some("arm64-apple-darwin"),
+        Some("wasm32-unknown-unknown"),
+    ];
+    for target in targets {
+        let options = CompileOptions {
+            target_triple: target.map(str::to_string),
+            opt_level: OptimizationLevel::O2,
+            ..CompileOptions::default()
+        };
+        let input = super::ClangInput::new(
+            &module,
+            super::ArtifactKind::Exe,
+            &options,
+            RuntimeInstrumentationOptions::default(),
+            super::debug_types::has_old_layout(target, &toolchain),
+        );
+        let [(_, ours)] = &input.modules()[..] else {
+            panic!("one module");
+        };
+        let Some(found) = read(ours, target) else {
+            // The clang of Apple has no WebAssembly.
+            assert_eq!(target, Some("wasm32-unknown-unknown"));
+            continue;
+        };
+        // `clang` writes its own layout into the result.
+        let layout = found
+            .lines()
+            .find(|line| line.starts_with("target datalayout"));
+        let (_, rest) = ours.split_once('\n').expect("a line");
+        let wanted = read(&format!("{}\n{rest}", layout.expect("a layout")), target);
+        let wanted = alignments(&wanted.expect("the module with the layout of clang"));
+        assert!(wanted.len() >= 3 * types.len(), "{target:?}: {found}");
+        assert_eq!(alignments(&found), wanted, "{target:?}");
+    }
+}
+
+#[test]
+fn each_part_of_a_program_starts_with_the_layout() {
+    let function = |at: usize| {
+        let line = "  store i64 1, i64* %p\n".repeat(200);
+        format!("define internal void @aic_f{at}(i64* %p) {{\n{line}  ret void\n}}\n")
+    };
+    let calls = |at| format!("  call void @aic_f{at}(i64* null)\n");
+    let functions: String = (0..300).map(function).collect();
+    let calls: String = (0..300).map(calls).collect();
+    let module = format!("{functions}define i32 @main() {{\n{calls}  ret i32 0\n}}\n");
+    let options = CompileOptions {
+        target_triple: Some("x86_64-unknown-linux-gnu".to_string()),
+        ..CompileOptions::default()
+    };
+    let checks = RuntimeInstrumentationOptions::default();
+    let input = super::ClangInput::new(&module, super::ArtifactKind::Exe, &options, checks, false);
+    let modules = input.modules();
+    assert!(modules.len() > 1, "one module");
+    let layout = "target datalayout = \"e-i64:64-i128:128\"\n";
+    for (name, text) in modules {
+        assert!(text.starts_with(layout), "{name}: {text:.200}");
+    }
+}
+
 #[test]
 fn an_option_without_a_number_chooses_each_field_of_its_payload() {
     let llvm = emit_checked(

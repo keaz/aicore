@@ -4,7 +4,7 @@
 
 S1 is the first part of [the port](port-plan.md) and the test of the whole plan ([decision](port-decision.md#when-the-port-stops)). This record has the numbers, what the port found, and a place for the decision (`#671`).
 
-**In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
+**In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong and is corrected, but [not confirmed there yet](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
 
 ## What Was Measured
 
@@ -12,7 +12,7 @@ S1 is the first part of [the port](port-plan.md) and the test of the whole plan 
 - Both are release builds: `cargo build --release` and `aic build --release`.
 - The commands are `tokens` and `syntax`. `ast --json` has the results of later parts and belongs to S2 (`#680`).
 - The corpus has 11,880 entries. All 23,760 pairs are equal: output, errors and exit code.
-- The systems are macOS arm64 with 14 processors and Linux arm64 with 4 processors and 8 GB. The plan names `linux-x64` for a gate. It is **not measured** with release builds.
+- The systems are macOS arm64 with 14 processors and Linux arm64 with 4 processors and 8 GB. The plan names `linux-x64` for a gate. It is **not measured** with release builds, and the release build of `aicc` was wrong there, [see below](#on-x86-64).
 - `make port-gate` made the tables. Nothing else ran on the computer. [The plan](port-plan.md#the-comparison) describes the command.
 
 ## The Numbers
@@ -95,6 +95,19 @@ The comparison showed errors that no test had found:
 | The error for a name that starts with two underscores does not say what is wrong | issue: open | open |
 
 The missing check of imports can give a wrong result. When two modules have a public function `price`, and a third one calls `price()` without an import, the imports of `main` decide which one runs. With both imported, the compiler takes one of them without a message. The places that a correction would refuse are counted: none in `std/`, `examples/`, `compiler/aicc/` and `compiler/aic/`, and one in the corpus, a real mistake in a program of a test.
+
+### On x86-64
+
+The first comparison with a release build on `linux-x64` came after the measurements, on GitHub for `b535eb92`. `tokens` was equal for all 11,880 entries. For `syntax`, `aicc` stopped without output for 3,061 entries. Two defects of the Rust compiler were behind the release builds for x86-64, and both are corrected. No part of `aicc` was wrong.
+
+| Defect | Cause |
+|---|---|
+| A release build can stop on `linux-x64` | The compiler gave LLVM a program without the layout of the target. So a place on the stack for a value with a 128-bit integer got an alignment of 8, and later instructions needed 16. The parser has such a value for each field of a struct literal. |
+| A release build of a large program for `macos-x64` fails | The optimizer makes tables with the distance to a text. After the division of the program into parts, the text could be in another object file, and macOS has no such distance. |
+
+macOS arm64 and Linux arm64 gave no error, because arm64 allows these addresses. The numbers above are from before the correction.
+
+**The gate is not passed on `linux-x64`** until all pairs are equal there with the correction. The step "Equal results of the two compilers" of the job for x86-64 shows it.
 
 ### Exceptions
 

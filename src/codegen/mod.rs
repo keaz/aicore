@@ -2821,7 +2821,7 @@ impl ClangInput {
         let can_unwind = can_unwind(target_triple);
         let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
         let mut llvm_to_compile = llvm_ir.to_string();
-        if has_old_layout {
+        if options.debug_info && has_old_layout {
             llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
         }
         if options.debug_info && options.opt_level != OptimizationLevel::O0 {
@@ -2882,10 +2882,15 @@ impl ClangInput {
         // an optimizer finds between functions.
         let can_be_divided =
             artifact == ArtifactKind::Exe && can_unwind && opt_level == OptimizationLevel::O0;
-        let parts = match can_be_divided {
+        let mut parts = match can_be_divided {
             true => parts::divide(&llvm_to_compile),
             false => None,
         };
+        // LLVM needs it before everything else.
+        let layout = debug_types::data_layout(target_triple, has_old_layout);
+        for text in parts.iter_mut().flatten().chain([&mut llvm_to_compile]) {
+            text.insert_str(0, &layout);
+        }
         Self {
             text: llvm_to_compile,
             parts,
@@ -3003,8 +3008,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let runtime_path = work_dir.join("runtime.c");
     let can_unwind = can_unwind(target_triple);
     let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
-    let has_old_layout =
-        options.debug_info && debug_types::has_old_layout(target_triple, &toolchain);
+    let has_old_layout = debug_types::has_old_layout(target_triple, &toolchain);
     let input = ClangInput::new(llvm_ir, artifact, &options, runtime, has_old_layout);
     if input.has_variables {
         runtime_flags.push("-DAIC_RT_TRACE_LINES=1");
