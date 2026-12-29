@@ -142,6 +142,8 @@ examples/core/for_in_loop.aic prints 35
 examples/core/formatter_comments.aic fmt
 examples/core/formatter_comments.aic formatted
 examples/core/formatter_comments.aic prints 42
+examples/core/forms_before_a_bracket.aic fmt
+examples/core/forms_before_a_bracket.aic prints 42
 examples/core/fstring_expressions.aic fmt
 examples/core/fstring_expressions.aic prints C:\a\b 2 one
 examples/core/fstring_without_imports.aic exits 42

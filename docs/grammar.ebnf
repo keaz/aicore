@@ -11,7 +11,7 @@
      every word in quotes is a keyword or a contextual keyword;
    - programs generated from this grammar parse without errors;
    - the example and golden programs that the parser accepts match this
-     grammar.
+     grammar, and each rule is used by one of them.
 
    Notation (ISO-style EBNF): `name = ... ;` defines a rule. `|` separates
    alternatives and `( )` groups. A postfix `?` means optional, `*` means

@@ -760,8 +760,13 @@ impl Recognizer {
     }
 
     /// Earley recognition with the Aycock-Horspool fix for nullable
-    /// nonterminals.
-    fn recognize(&self, start: &str, tokens: &[TokenKind]) -> Result<(), RecognizeError> {
+    /// nonterminals. The rules that `tokens` use are added to `used`.
+    fn recognize(
+        &self,
+        start: &str,
+        tokens: &[TokenKind],
+        used: &mut BTreeSet<String>,
+    ) -> Result<(), RecognizeError> {
         let start = self.nonterminal_index[start];
         let kind_names: Vec<String> = tokens.iter().map(variant_name).collect();
         let matching: Vec<Vec<usize>> = tokens
@@ -813,10 +818,12 @@ impl Recognizer {
                 }
             }
         }
-        let accepted = sets[n].items.iter().any(|&(p, d, o)| {
+        let is_whole = |&(p, d, o): &Item| {
             o == 0 && self.productions[p].lhs == start && d == self.productions[p].rhs.len()
-        });
-        if accepted {
+        };
+        let accepted: Vec<Item> = sets[n].items.iter().copied().filter(is_whole).collect();
+        if !accepted.is_empty() {
+            self.add_used(&sets, accepted, used);
             return Ok(());
         }
         let position = (0..=n)
@@ -836,6 +843,50 @@ impl Recognizer {
             expected: expected.into_iter().collect(),
         })
     }
+
+    /// Adds the rules of each way to read the tokens: it goes back from the `whole` items of
+    /// the last set. An item that leads to no whole program is not on such a way.
+    fn add_used(&self, sets: &[EarleySet], whole: Vec<Item>, used: &mut BTreeSet<String>) {
+        let mut seen: HashSet<(usize, Item)> = HashSet::new();
+        let mut open: Vec<(usize, Item)> =
+            whole.into_iter().map(|it| (sets.len() - 1, it)).collect();
+        // The items that end in a set, by the nonterminal that they are.
+        let mut ended: HashMap<usize, HashMap<usize, Vec<Item>>> = HashMap::new();
+        while let Some((at, item)) = open.pop() {
+            if !seen.insert((at, item)) {
+                continue;
+            }
+            let (production, dot, origin) = item;
+            let rule = &self.productions[production];
+            if dot == rule.rhs.len() {
+                used.insert(self.nonterminals[rule.lhs].clone());
+            }
+            let Some(before) = dot.checked_sub(1) else {
+                continue;
+            };
+            let previous = (production, before, origin);
+            let Sym::N(part) = rule.rhs[before] else {
+                open.push((at - 1, previous));
+                continue;
+            };
+            let ended = ended.entry(at).or_insert_with(|| {
+                let mut by_lhs: HashMap<usize, Vec<Item>> = HashMap::new();
+                for &(p, d, o) in &sets[at].items {
+                    if d == self.productions[p].rhs.len() {
+                        let lhs = self.productions[p].lhs;
+                        by_lhs.entry(lhs).or_default().push((p, d, o));
+                    }
+                }
+                by_lhs
+            });
+            for &inner in ended.get(&part).into_iter().flatten() {
+                if sets[inner.2].seen.contains(&previous) {
+                    open.push((inner.2, previous));
+                    open.push((at, inner));
+                }
+            }
+        }
+    }
 }
 
 fn line_column(source: &str, offset: usize) -> (usize, usize) {
@@ -846,8 +897,12 @@ fn line_column(source: &str, offset: usize) -> (usize, usize) {
 }
 
 /// Recognizes one source file and the holes of its templates. Returns a
-/// message for the first part the grammar rejects.
-fn recognize_source(recognizer: &Recognizer, source: &str) -> Result<(), String> {
+/// message for the first part the grammar rejects. The rules that it uses are added to `used`.
+fn recognize_source(
+    recognizer: &Recognizer,
+    source: &str,
+    used: &mut BTreeSet<String>,
+) -> Result<(), String> {
     let (tokens, diagnostics) = lex(source, "corpus.aic");
     if !diagnostics.is_empty() {
         return Err(format!("lexer diagnostics: {diagnostics:?}"));
@@ -857,7 +912,7 @@ fn recognize_source(recognizer: &Recognizer, source: &str) -> Result<(), String>
         .filter(|t| t.kind != TokenKind::Eof)
         .collect();
     let kinds: Vec<TokenKind> = tokens.iter().map(|t| t.kind.clone()).collect();
-    if let Err(err) = recognizer.recognize(START, &kinds) {
+    if let Err(err) = recognizer.recognize(START, &kinds, used) {
         let (offset, found) = match tokens.get(err.position) {
             Some(token) => (
                 token.span.start,
@@ -883,7 +938,7 @@ fn recognize_source(recognizer: &Recognizer, source: &str) -> Result<(), String>
                 .map(|t| t.kind)
                 .filter(|k| *k != TokenKind::Eof)
                 .collect();
-            if recognizer.recognize("expr", &kinds).is_err() {
+            if recognizer.recognize("expr", &kinds, used).is_err() {
                 let (line, column) = line_column(source, token.span.start);
                 return Err(format!(
                     "{line}:{column}: template hole `{hole}` is not an expr"
@@ -920,6 +975,8 @@ struct CorpusReport {
     rejected_by_parser: Vec<String>,
     /// Relative path to the grammar's complaint, for parser-accepted files.
     failures: BTreeMap<String, String>,
+    /// The rules of the grammar that the accepted files use.
+    used: BTreeSet<String>,
 }
 
 fn check_corpus(dirs: &[(&str, bool)]) -> CorpusReport {
@@ -933,6 +990,7 @@ fn check_corpus(dirs: &[(&str, bool)]) -> CorpusReport {
         accepted: 0,
         rejected_by_parser: Vec::new(),
         failures: BTreeMap::new(),
+        used: BTreeSet::new(),
     };
     for path in files {
         let rel = path
@@ -950,7 +1008,7 @@ fn check_corpus(dirs: &[(&str, bool)]) -> CorpusReport {
             continue;
         }
         report.accepted += 1;
-        if let Err(message) = recognize_source(&recognizer, &source) {
+        if let Err(message) = recognize_source(&recognizer, &source, &mut report.used) {
             report.failures.insert(rel, message);
         }
     }
@@ -1518,6 +1576,43 @@ fn parser_accepted_corpus_matches_grammar() {
             "{path} is listed in RECOGNIZER_EXCEPTIONS but the grammar accepts it now"
         );
     }
+    // These files are in the corpus of the port, so the parser of `compiler/aicc` reads each rule.
+    let without_a_file: Vec<String> = syntactic_rules(&main_grammar())
+        .into_iter()
+        .filter(|rule| !report.used.contains(rule))
+        .collect();
+    assert!(
+        without_a_file.is_empty(),
+        "no file uses these rules, so add an example with them: {}",
+        without_a_file.join(", ")
+    );
+}
+
+#[test]
+fn the_rules_of_a_program_are_the_ones_of_its_parse() {
+    let recognizer = Recognizer::new(&main_grammar());
+    let used_by = |source: &str| {
+        let mut used = BTreeSet::new();
+        assert_eq!(recognize_source(&recognizer, source, &mut used), Ok(()));
+        used
+    };
+    let used = used_by("fn f(a: Int) -> Int { if a > 1 { a } else { 0 } }");
+    for rule in ["program", "param_list", "if_expr", "else_clause", "literal"] {
+        assert!(used.contains(rule), "{rule}");
+    }
+    // The recognizer starts these rules for the program too, but none of them ends in it.
+    for rule in [
+        "match_expr",
+        "struct_decl",
+        "generics",
+        "let_stmt",
+        "call_args",
+    ] {
+        assert!(!used.contains(rule), "{rule}");
+    }
+    // The rules in the hole of a template count too.
+    let used = used_by("fn f(a: Int) -> String { f\"{g(a)}\" }");
+    assert!(used.contains("call_args"));
 }
 
 #[test]
@@ -1541,7 +1636,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
     ] {
         let (_, diagnostics) = parse(source, "accepted.aic");
         assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
-        assert_eq!(recognize_source(&recognizer, source), Ok(()), "{source}");
+        assert_eq!(recognize_source(&recognizer, source, &mut BTreeSet::new()), Ok(()), "{source}");
     }
     // Each of these is also rejected by the parser.
     for source in [
@@ -1573,7 +1668,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
             "the parser now accepts `{source}`: update the grammar and this list"
         );
         assert!(
-            recognize_source(&recognizer, source).is_err(),
+            recognize_source(&recognizer, source, &mut BTreeSet::new()).is_err(),
             "grammar accepts `{source}`"
         );
     }
