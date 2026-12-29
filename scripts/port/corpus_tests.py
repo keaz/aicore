@@ -131,6 +131,32 @@ class Records(Case):
             list(commands.values()), [{"run": ["check", "{file}", "-o", "/temporary/1/out"]}]
         )
 
+    def test_a_repository_in_a_temporary_folder_keeps_its_name(self) -> None:
+        """Also with the temporary folder that tests have in the repository."""
+        for repository, temporary in (
+            ("/tmp/x/repository", "/tmp"),
+            ("/tmp/repository", "/tmp"),
+            ("/var/x/repository", "/var/x"),
+            ("/home/x/repository", "/tmp"),
+        ):
+            tests = f"{repository}/target/tmp"
+            self.root = Path(repository)
+            root = f"{temporary}/.tmpAbc123"
+            path = self.record(("temporary", temporary), ("temporary", tests), ("root", root))
+            places = tool.Places(tool.Record(path))
+            for text, expected in (
+                (f"{repository}/std/new.aic", "/repository/std/new.aic"),
+                (repository, "/repository"),
+                (f'"{temporary}/.tmpAbc123/m.aic"', '"/entry/m.aic"'),
+                (f"{temporary}/.tmpDef456/m.aic", "/temporary/1/m.aic"),
+                (f"{tests}/.tmpGhi789/m.aic", "/temporary/2/m.aic"),
+                (f"a={temporary}:{tests}", "a=/temporary:/temporary"),
+            ):
+                with self.subTest(repository=repository, text=text):
+                    self.assertEqual(places.without(text.encode()), expected.encode())
+            self.assertTrue(places.is_below_repository(f"{repository}/std/new.aic"))
+            self.assertFalse(places.is_below_repository(f"{tests}/a/new.aic"))
+
     def test_the_commits_of_a_test_are_replaced(self) -> None:
         for digit in "ab":
             self.record(

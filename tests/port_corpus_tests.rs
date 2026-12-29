@@ -92,6 +92,30 @@ fn write(folder: &Path, files: &[(&str, &str)]) {
 }
 
 #[test]
+fn a_repository_in_a_temporary_folder_has_its_own_files() {
+    let folder = tempdir().expect("a folder");
+    let folder = fs::canonicalize(folder.path()).expect("the path without links");
+    let repository = folder.join("repository");
+    let caller = support::corpus::Caller {
+        folder: folder.join("records"),
+        program: folder.join("program"),
+        file: String::new(),
+        test: String::new(),
+        temporary: vec![folder.clone(), repository.join("work")],
+        repository,
+    };
+    for (path, expected) in [
+        ("repository/std/new.aic", Some("std/new.aic")),
+        ("repository/work/.tmpA/main.aic", None),
+        ("repository/target/main.aic", None),
+        (".tmpA/main.aic", None),
+    ] {
+        let found = caller.in_repository(&folder.join(path));
+        assert_eq!(found.as_deref(), expected.map(Path::new), "{path}");
+    }
+}
+
+#[test]
 #[ignore = "another test starts it"]
 fn compiles_a_new_source() {
     let folder = tempdir().expect("a folder");

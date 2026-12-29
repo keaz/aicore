@@ -192,19 +192,19 @@ class Places:
 
     def __init__(self, record: Record):
         self.root = record.one("root")
-        self.fixed: list[tuple[bytes, bytes]] = []
         temporary = {path for raw in record.all("temporary") for path in forms(os.fsdecode(raw))}
-        if self.root:
-            for path in forms(self.root, temporary):
-                self.fixed.append((os.fsencode(path), b"/entry"))
-        for path in forms(record.one("repository")):
-            self.fixed.append((os.fsencode(path), b"/repository"))
-        self.fixed.sort(key=lambda pair: -len(pair[0]))
+        entry = longest_first(forms(self.root, temporary)) if self.root else []
+        # `/tmp/ab` is not the start of `/tmp/abc`.
+        self.entry = [re.compile(re.escape(path) + rb"(?![\w-]|\.\w)") for path in entry]
+        repository = forms(record.one("repository"))
+        self.repository = {os.fsencode(path) for path in repository}
         temporary.discard("/tmp")
-        self.temporary = [os.fsencode(path) for path in sorted(temporary, key=len, reverse=True)]
-        folders = b"|".join([*map(re.escape, self.temporary), SHARED_TEMPORARY.pattern])
-        # The first folder below has a name that changes with each run.
-        self.pattern = re.compile(b"(?:" + folders + rb")/+([^/\s\"'`\\;:,(){}<>]+)")
+        # The longest path counts: the repository can be in a temporary folder, and tests have a
+        # temporary folder in the repository. The first folder in a temporary one has a name that
+        # changes with each run.
+        folders = [*map(re.escape, longest_first(repository | temporary)), SHARED_TEMPORARY.pattern]
+        name = rb"(?:/+([^/\s\"'`\\;:,(){}<>]+))?"
+        self.pattern = re.compile(b"(" + b"|".join(folders) + b")" + name)
         self.names: dict[bytes, bytes] = {}
 
     def without_run(self, name: str, text: bytes) -> bytes:
@@ -217,25 +217,25 @@ class Places:
         return TEMPORARY_NAME.sub(b".temporary", text)
 
     def without(self, text: bytes) -> bytes:
-        for path, name in self.fixed:
-            if name == b"/entry":
-                # `/tmp/ab` is not the start of `/tmp/abc`.
-                text = re.sub(re.escape(path) + rb"(?![\w-]|\.\w)", name, text)
-        text = self.pattern.sub(self._temporary, text)
-        for path in self.temporary:
-            text = text.replace(path, b"/temporary")
-        text = SHARED_TEMPORARY.sub(b"/temporary", text)
-        for path, name in self.fixed:
-            if name == b"/repository":
-                text = text.replace(path, name)
-        return text
+        for path in self.entry:
+            text = path.sub(b"/entry", text)
+        return self.pattern.sub(self._shown, text)
 
     def is_below_repository(self, path: str) -> bool:
         return self.without(os.fsencode(path)).startswith(b"/repository/")
 
-    def _temporary(self, match: re.Match[bytes]) -> bytes:
+    def _shown(self, match: re.Match[bytes]) -> bytes:
+        folder, name = match.groups()
+        if folder in self.repository:
+            return b"/repository" + match[0][len(folder) :]
+        if name is None:
+            return b"/temporary"
         number = str(len(self.names) + 1).encode()
-        return b"/temporary/" + self.names.setdefault(match[1], number)
+        return b"/temporary/" + self.names.setdefault(name, number)
+
+
+def longest_first(paths: Iterable[str]) -> list[bytes]:
+    return [os.fsencode(path) for path in sorted(paths, key=lambda path: (-len(path), path))]
 
 
 def forms(path: str, folders: Iterable[str] = ()) -> set[str]:

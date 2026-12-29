@@ -113,14 +113,19 @@ impl Caller {
         }
     }
 
-    /// The source is under a folder of its own that a test made.
+    /// The source is under a folder of its own that a test made. The repository can be under a
+    /// temporary folder too. Then only a temporary folder inside it counts for its files.
     fn is_temporary(&self, folder: &Path) -> bool {
+        let repository = canonical(&self.repository);
         let mut roots = self.temporary.iter().map(|root| canonical(root));
-        roots.any(|root| folder != root && folder.starts_with(root))
+        roots.any(|root| {
+            let has_both = repository.starts_with(&root) && folder.starts_with(&repository);
+            folder != root && folder.starts_with(&root) && !has_both
+        })
     }
 
     /// The path of a file of the repository, but not of one that a build or a test wrote.
-    fn in_repository(&self, path: &Path) -> Option<PathBuf> {
+    pub fn in_repository(&self, path: &Path) -> Option<PathBuf> {
         let below = path.strip_prefix(canonical(&self.repository)).ok()?;
         (!below.starts_with("target") && !self.is_temporary(path)).then(|| below.to_path_buf())
     }
