@@ -671,6 +671,114 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_last_use_of_a_closure_preserves_a_sibling_read_and_a_thread_copy() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+struct Action { label: String, run: Fn(Int) -> String }
+fn make(label: String) -> Action {
+    Action { label: label, run: |i: Int| -> String { f"{label}:{i}" } }
+}
+fn pass[T](x: T) -> T { x }
+fn choose(a: Action, early: Bool) -> Action {
+    if early { return pass(a); };
+    a
+}
+fn describe(name: String, a: Action) -> String {
+    let next = choose(a, false);
+    f"{name}={next.run(3)}"
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let a = make(f"job{7}");
+    let again = a;
+    let Ok(task) = try_spawn(|| -> String {
+        let local = choose(again, true);
+        describe(local.label, local)
+    }) else { return 1; };
+    let local = choose(a, false);
+    println_str(f"{local.run(4)}");
+    println_str(match join_value(task) { Ok(v) => v, Err(_) => "failed" });
+    0
+}
+"#,
+        &["job7:4", "job7=job7:3"],
+    );
+}
+
+#[test]
+fn a_record_can_move_only_if_every_closure_can_end_early() {
+    assert_drop_order(
+        r#"
+struct Pair { first: Fn() -> Int effects { io }, last: Fn() -> Int effects { io } }
+fn plain(n: Int) -> (Fn() -> Int effects { io }) capabilities { io } {
+    || -> Int { n }
+}
+fn loud(v: Noisy) -> (Fn() -> Int effects { io }) capabilities { io } {
+    || -> Int { len(v.name) }
+}
+fn pass[T](x: T) -> T { x }
+fn sum(p: Pair) -> Int effects { io } capabilities { io } {
+    let q = pass(p);
+    q.first() + q.last()
+}
+fn main() -> Int effects { io } capabilities { io } {
+    {
+        let p = Pair { first: plain(1), last: loud(make("last")) };
+        let n = sum(p);
+        println_str(f"result {n}");
+    };
+    {
+        let p = Pair { first: loud(make("first")), last: plain(2) };
+        let n = sum(p);
+        println_str(f"result {n}");
+    };
+    println_str("done");
+    0
+}
+"#,
+        &["result 5", "drop last", "result 7", "drop first", "done"],
+    );
+}
+
+#[test]
+fn a_last_use_keeps_the_end_of_a_nested_capture_at_scope_exit() {
+    assert_drop_order(
+        r#"
+struct Action { run: Fn() -> Int effects { io } }
+fn wrap(value: Noisy) -> (Fn() -> Int effects { io }) capabilities { io } {
+    let inner = || -> Int { len(value.name) };
+    || -> Int { inner() + 1 }
+}
+fn pass[T](x: T) -> T { x }
+fn finish(a: Action) -> Int effects { io } capabilities { io } {
+    let copy = pass(a);
+    return copy.run();
+}
+fn main() -> Int effects { io } capabilities { io } {
+    {
+        let owned = wrap(make("outer"));
+        let alias = owned;
+        println_str(f"one {owned()}");
+        let last = Action { run: alias };
+        println_str(f"two {finish(last)}");
+        println_str("before scope end");
+    };
+    println_str("after scope end");
+    0
+}
+"#,
+        &[
+            "one 6",
+            "two 6",
+            "before scope end",
+            "drop outer",
+            "after scope end",
+        ],
+    );
+}
+
+#[test]
 fn closures_keep_their_captures_until_the_last_copy() {
     assert_drop_order(
         r#"
@@ -2779,6 +2887,7 @@ struct Peer { name: String, out: Sender[Int] }
 enum Link { Up(Sender[Int]), Down }
 fn say(r: Receiver[Int]) -> String effects { concurrency } capabilities { concurrency } { match try_recv(r) { Ok(n) => f"{n}", Err(Empty) => "open", Err(Closed) => "closed", Err(_) => "other" } }
 fn uses(tx: Sender[Int]) -> Int effects { concurrency } capabilities { concurrency } { match send(tx, 1) { Ok(_) => 1, Err(_) => 0 } }
+fn call_once(f: Fn() -> Int effects { concurrency }) -> Int effects { concurrency } capabilities { concurrency } { f() }
 fn keeps(tx: Sender[Int]) -> Vec[Sender[Int]] { [tx] }
 fn pair() -> (Sender[Int], Receiver[Int]) effects { concurrency, panic } capabilities { concurrency } {
     match try_buffered_channel::[Int](2) { Ok(ends) => ends, Err(_) => panic("no channel") }
@@ -2807,6 +2916,17 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
     let (h, rh) = pair();
     { let run = || -> Int { uses(h) }; let n = run(); };
     println_str(f"closure {say(rh)} {say(rh)}");
+    let watch = {
+        let (producer, watch) = {
+            let (sender, receiver) = pair();
+            let run = || -> Int { uses(sender) };
+            (run, receiver)
+        };
+        let n = call_once(producer);
+        println_str(f"producer {n} {say(watch)} {say(watch)}");
+        watch
+    };
+    println_str(f"after producer {say(watch)}");
     let (i, ri) = pair();
     let Ok(task) = try_spawn(|| -> Int { uses(i) }) else { return 3; };
     let mut got = 0;
@@ -2833,6 +2953,10 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
     };
     let normal = output(None);
     assert!(normal.contains("call that keeps closed\n"), "{normal}");
+    assert!(
+        normal.contains("producer 1 1 open\nafter producer closed\n"),
+        "{normal}"
+    );
     assert!(normal.ends_with("task 1\n"), "{normal}");
     assert_eq!(normal, output(Some("--count-every-copy")));
 }

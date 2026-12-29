@@ -38,8 +38,9 @@
 //! (ADR 0001, rule 4): the keeper gets the reference of the local instead of a
 //! new one. `last_use.rs` finds the last uses. A closure or `dyn` value that may
 //! run a `drop` method when it is released is left out, because `drop` has to
-//! run at the end of the local's scope (see
-//! [`Generator::type_is_transferable`]).
+//! run at the end of the local's scope. For a directly stored closure,
+//! [`Generator::take_closures_if_safe`] checks the concrete capture layout
+//! when [`Generator::type_is_transferable`] cannot prove its end is invisible.
 //!
 //! In an `async` function temporaries live in the frame, because a register
 //! does not survive a suspension. A frame slot is zero unless it owns a value,
@@ -540,6 +541,152 @@ impl<'a> Generator<'a> {
             Content::PossiblyUnique
         };
         !self.type_contains(ty, visible, &mut BTreeSet::new())
+    }
+
+    /// A signature cannot prove when a closure may end. Look through
+    /// directly stored records, stopping at anything whose active value or
+    /// ownership would need a second traversal. Each path names an environment.
+    fn closure_environments(
+        &mut self,
+        ty: &LType,
+        place: &ValuePlace,
+        fctx: &FnCtx,
+    ) -> Option<Vec<Vec<usize>>> {
+        if self.program.ownership.counts_every_copy
+            || place.root.indirect
+            || place.root.ptr == BY_REF_RECEIVER
+            || place.path.contains(&BOX_STEP)
+            || fctx.mem.aliases.contains_key(&place.root.ptr)
+            || fctx.mem.borrowed_slots.contains(&place.root.ptr)
+            || fctx.mem.reference_slots.contains(&place.root.ptr)
+            || self.type_is_counted(ty)
+        {
+            return None;
+        }
+        let mut paths = Vec::new();
+        self.collect_environments(ty, &mut Vec::new(), &mut paths)?;
+        (!paths.is_empty()).then_some(paths)
+    }
+
+    fn collect_environments(
+        &mut self,
+        ty: &LType,
+        path: &mut Vec<usize>,
+        paths: &mut Vec<Vec<usize>>,
+    ) -> Option<()> {
+        match ty {
+            LType::Fn(_) => {
+                path.push(FN_VALUE_ENV_INDEX);
+                paths.push(path.clone());
+                path.pop();
+            }
+            LType::Ref { .. } | LType::DynTrait(_) => return None,
+            LType::Struct(layout) if !is_box_type(ty) && !is_vec_type(ty) => {
+                if layout.drop_flag || handle_leaf(ty).is_some() {
+                    return None;
+                }
+                for (i, field) in layout.fields.iter().enumerate() {
+                    path.push(i);
+                    self.collect_environments(&field.ty, path, paths)?;
+                    path.pop();
+                }
+            }
+            // This also rejects any function hidden in a variant, Box or Vec.
+            _ if self.type_may_be_unique(ty) => return None,
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// Load the slot once. The references that pass the check must be the
+    /// references that leave it. No user code runs between the two steps.
+    fn take_closures_if_safe(
+        &mut self,
+        place: &ValuePlace,
+        ty: &LType,
+        paths: Vec<Vec<usize>>,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let ptr = self.place_ptr(place, fctx);
+        let llvm_ty = llvm_type(ty);
+        let key = format!("take closures {ty:?}");
+        let take = if let Some(name) = self.memory_ops_globals.get(&key) {
+            name.clone()
+        } else {
+            self.define_closure_can_end();
+            let name = format!("aic_mem_closure_take_{}", self.memory_ops_globals.len());
+            self.memory_ops_globals.insert(key, name.clone());
+            // Keep small checks next to the caller's stores so LLVM can
+            // remove redundant loads. Avoid expanding wide records at every use.
+            let inline = if paths.len() <= 4 {
+                "alwaysinline "
+            } else {
+                ""
+            };
+            let mut lines = vec![
+                format!("define internal {llvm_ty} @{name}({llvm_ty}* %slot) {inline}{{"),
+                "entry:".to_string(),
+                format!("  %v = load {llvm_ty}, {llvm_ty}* %slot"),
+            ];
+            debug_assert!(!paths.is_empty());
+            let mut can_take = "%safe0".to_string();
+            for (i, path) in paths.into_iter().enumerate() {
+                // Only the first use of this layout needs the LLVM indices.
+                let path = path
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.extend([
+                    format!("  %env{i} = extractvalue {llvm_ty} %v, {path}"),
+                    format!("  %safe{i} = call i1 @aic_mem_closure_can_end(i8* %env{i})"),
+                ]);
+                if i != 0 {
+                    lines.push(format!("  %all{i} = and i1 {can_take}, %safe{i}"));
+                    can_take = format!("%all{i}");
+                }
+            }
+            self.finish_take(ty, &can_take, lines);
+            name
+        };
+        let taken = self.new_temp();
+        fctx.lines.push(format!(
+            "  {taken} = call {llvm_ty} @{take}({llvm_ty}* {ptr})"
+        ));
+        Value {
+            ty: ty.clone(),
+            repr: Some(taken),
+        }
+    }
+
+    fn define_closure_can_end(&mut self) {
+        // The second word of a block header points to AicRtBoxOps. Its
+        // immutable final field records release_order_is_visible for the
+        // concrete captures. A borrowed block has a null operations pointer.
+        if self.null_checked_fns.insert("aic_mem_closure_can_end") {
+            self.deferred_fn_defs.push(vec![
+                "define internal i1 @aic_mem_closure_can_end(i8* %env) {".into(),
+                "entry:".into(),
+                "  %empty = icmp eq i8* %env, null".into(),
+                "  br i1 %empty, label %yes, label %block".into(),
+                "yes:".into(),
+                "  ret i1 true".into(),
+                "block:".into(),
+                "  %meta = getelementptr inbounds i8, i8* %env, i64 -8".into(),
+                format!("  %ptr = bitcast i8* %meta to {BOX_OPS_TYPE}**"),
+                format!("  %ops = load {BOX_OPS_TYPE}*, {BOX_OPS_TYPE}** %ptr"),
+                format!("  %unknown = icmp eq {BOX_OPS_TYPE}* %ops, null"),
+                "  br i1 %unknown, label %no, label %known".into(),
+                "no:".into(),
+                "  ret i1 false".into(),
+                "known:".into(),
+                format!("  %flag = getelementptr inbounds {BOX_OPS_TYPE}, {BOX_OPS_TYPE}* %ops, i32 0, i32 4"),
+                "  %ordered = load i64, i64* %flag".into(),
+                "  %safe = icmp eq i64 %ordered, 0".into(),
+                "  ret i1 %safe".into(),
+                "}".into(),
+            ]);
+        }
     }
 
     /// Whether `ty` or a type inside it is `content`. `seen` has the `Vec` and
@@ -2536,11 +2683,17 @@ impl<'a> Generator<'a> {
             }
             return self.take_from_place(value, &place, fctx);
         }
-        let takes = place.last_use.is_some_and(|last_use| {
-            (operands_are_evaluated || !last_use.after_operands)
-                && self.type_is_transferable(&value.ty, last_use.of_for_loop)
-        });
-        if !takes {
+        let Some(last_use) = place
+            .last_use
+            .filter(|last| operands_are_evaluated || !last.after_operands)
+        else {
+            return self.emit_retain(&value, fctx);
+        };
+        if !self.type_is_transferable(&value.ty, last_use.of_for_loop) {
+            if let Some(paths) = self.closure_environments(&value.ty, &place, fctx) {
+                fctx.mem.places.remove(&repr);
+                return self.take_closures_if_safe(&place, &value.ty, paths, fctx);
+            }
             return self.emit_retain(&value, fctx);
         }
         // The value is still valid here, but its place is empty.
@@ -3564,7 +3717,7 @@ impl<'a> Generator<'a> {
         (operands, taken)
     }
 
-    /// Whether whoever keeps `value` takes it, or a part of it, out of its
+    /// Whether whoever keeps `value` may take it, or a part of it, out of its
     /// place once all operands are evaluated.
     fn leaves_place(&mut self, value: &Value, fctx: &FnCtx) -> bool {
         let Some(place) = known_place(value, fctx) else {
@@ -3573,9 +3726,11 @@ impl<'a> Generator<'a> {
         if self.type_is_unique(&value.ty) {
             return !place.moved.is_empty();
         }
-        place
-            .last_use
-            .is_some_and(|last_use| self.type_is_transferable(&value.ty, last_use.of_for_loop))
+        // A sibling borrow must survive either outcome of a conditional take.
+        place.last_use.is_some_and(|last_use| {
+            self.type_is_transferable(&value.ty, last_use.of_for_loop)
+                || self.closure_environments(&value.ty, place, fctx).is_some()
+        })
     }
 
     /// An argument that the callee only uses. It is passed as it is when its
@@ -3594,9 +3749,13 @@ impl<'a> Generator<'a> {
             let copy = self.emit_retain(&value, fctx);
             return self.temp_value(copy, fctx);
         }
-        // A channel or lock that is only used stays open to the end of the scope.
-        let ends_here = !self.type_is_unique(&value.ty) && !self.type_is_counted(&value.ty);
-        if ends_here && self.leaves_place(&value, fctx) {
+        // A stable borrow needs no new owner. End a last use here only if we
+        // can transfer it outright. A conditional take would copy on failure.
+        // A channel or lock stays open to the end of the scope.
+        let last_use = known_place(&value, fctx).and_then(|place| place.last_use);
+        if last_use.is_some_and(|last| self.type_is_transferable(&value.ty, last.of_for_loop))
+            && !self.type_is_counted(&value.ty)
+        {
             let value = self.own_operand(value, fctx);
             return self.temp_value(value, fctx);
         }

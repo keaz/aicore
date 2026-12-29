@@ -5,12 +5,11 @@
 //! keeps the value there can take the local's reference instead of adding one,
 //! so that the local has nothing left to release.
 //!
-//! The pass only looks at names and control flow. The code generator decides
-//! by type whether a value may be handed over: moves of values with
-//! one owner (resource handles, types with a `drop` method) follow the
-//! ownership pass (`ownership.rs`), and a closure or `dyn` value, which may
-//! contain one, stays with its local, so that `drop` runs when the
-//! documentation says.
+//! This pass only looks at names and control flow. The generator follows
+//! the ownership pass for resource handles and types with a `drop` method.
+//! A `dyn` value stays with its local. A directly stored closure can give up
+//! its reference only if the concrete capture layout proves that its final
+//! release has no observable effect.
 //!
 //! Each function is first turned into a tree of [`Step`]s in evaluation order.
 //! A backward walk over the tree then tracks which places are still read
