@@ -49,6 +49,9 @@ MOST_EXCEPTIONS = 20
 EVERY = "*"
 VERSION = 1
 FOLDER = Path("target/port-equal")
+# Some entries have very deep code. `ast --json` writes 7 GB for one of them, because each level
+# has its own indentation, and that takes most of a minute.
+TIMEOUT = 300
 REASON = re.compile(r"^Ratchet-Removed: *\S", re.MULTILINE)
 SHOWN = 10
 
@@ -501,7 +504,7 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
         running.add_argument("--reference", required=True, help="the command of the compiler")
         running.add_argument("--candidate", required=True, help="the command of the other one")
         running.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-        running.add_argument("--timeout", type=float, default=60, help="seconds for one run")
+        running.add_argument("--timeout", type=float, default=TIMEOUT, help="seconds for one run")
         running.add_argument("--time-limit", type=float, help="the highest ratio of the times")
         running.add_argument("--memory-limit", type=float, help="the same for the peak memory")
         running.add_argument("--report", type=Path, default=root / FOLDER / "report.json")

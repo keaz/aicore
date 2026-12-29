@@ -127,6 +127,8 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 
 There is no candidate before `#667`. Until then, `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
 
+The whole corpus needs up to 14 GB of free disk space for each job, because `ast --json` writes 7 GB for an entry with very deep code.
+
 A gate needs release builds:
 
 ```bash
@@ -139,7 +141,7 @@ make port-equal-all REFERENCE=target/release/aic CANDIDATE=<file> OPTIONS="--tim
 | `--command "ast --json"` | Only this command. The option can be there more than once. Only for `make port-equal-all`. |
 | `--add` | Add the equal pairs to the ratchet list. Only for `make port-equal-all`. |
 | `--jobs <number>` | So many pairs run at the same time. Without it: one for each processor. |
-| `--timeout <seconds>` | The limit for one run, 60 without the option. A run without an end is a difference, also when both compilers have none. |
+| `--timeout <seconds>` | The limit for one run, 300 without the option. A run without an end is a difference, also when both compilers have none. |
 
 The commands that the tool knows are in `COMMANDS` at its start: `check --json`, `ast --json` and `ir --emit json`. An issue that ports another command adds it there.
 
