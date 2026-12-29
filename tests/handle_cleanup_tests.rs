@@ -3267,3 +3267,40 @@ fn main() -> Int effects { io } capabilities { io } {
          close 8",
     );
 }
+
+/// A name goes from one part of a value to the next one. The value keeps all of them.
+#[test]
+fn a_name_walks_down_a_value_that_stays_whole() {
+    assert_output(
+        r#"
+struct Tree { own: Res, parts: Vec[Tree] }
+fn tree(name: String, parts: Vec[Tree]) -> Tree { Tree { own: open(name), parts: parts } }
+fn walk(x: Tree) -> () effects { io } capabilities { io } {
+    let mut at = x;
+    while at.parts.len > 0 { at = at.parts[0]; };
+    look(at.own);
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let all = tree("top", [tree("mid", [tree("low", [])])]);
+    walk(all);
+    let mut at = all.parts[0];
+    while at.parts.len > 0 { at = at.parts[0]; };
+    look(at.own);
+    let mut one = tree("old", [tree("new", [])]);
+    one = match vec.take_at(one.parts, 0) { (Some(x), _) => x, (None, _) => tree("none", []) };
+    println_str("taken");
+    look(one.own);
+    0
+}
+"#,
+        "look low 0;
+         look low 0;
+         close old;
+         taken;
+         look new 0;
+         close new;
+         close top;
+         close mid;
+         close low",
+    );
+}

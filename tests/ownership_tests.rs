@@ -467,6 +467,56 @@ fn parts_move_on_their_own() {
     ]);
 }
 
+/// A variable or a field cannot get a value that its old value keeps: the old value ends,
+/// and the new one would end with it. A variable that is only a name can go on to the next
+/// part, because nothing ends then. A vector counts its owners, so it can stay.
+#[test]
+fn a_variable_cannot_get_a_part_that_its_old_value_keeps() {
+    let types = r#"
+struct Tree { own: Map[String, Int], parts: Vec[Tree] }
+struct End { id: Int, parts: Vec[End] }
+impl Drop[End] { fn drop(self: End) -> () { } }
+fn tree(parts: Vec[Tree]) -> Tree { Tree { own: open(), parts: parts } }
+"#;
+    let kept = "E1327 cannot move this value: it belongs to 'r.parts', which keeps it";
+    let of_y = "E1327 cannot move this value: it belongs to 'y.parts', which keeps it";
+    let of_field = "E1327 cannot move this value: it belongs to 'r.0.parts', which keeps it";
+    let refused = [
+        ("fn f(q: Tree) -> () { let mut r = tree([q]); r = r.parts[0]; }", kept),
+        ("fn f(q: Tree) -> () { let mut r = tree([q]); let a = r.parts[0]; r = a; }", kept),
+        ("fn f(q: Tree) -> () { let mut r = tree([q]); r = if flag() { r.parts[0] } else { tree([]) }; }", kept),
+        ("fn f(q: Tree) -> () { let mut r = tree([q]); r = match vec.get(r.parts, 0) { Some(x) => x, None => tree([]) }; }", kept),
+        ("fn f(q: Tree) -> () { let mut r = tree([q]); r = Tree { own: r.parts[0].own, parts: [] }; }", kept),
+        ("fn f(q: Tree) -> () { let mut r = (tree([q]), 1); r = (r.0.parts[0], 2); }", of_field),
+        ("fn f(q: Tree) -> () { let mut r = (tree([q]), 1); r.0 = r.0.parts[0]; }", of_field),
+        ("fn f(q: End) -> () { let mut r = End { id: 1, parts: [q] }; r = r.parts[0]; }", kept),
+        ("impl Tree { fn down(&mut self) -> () { self = self.parts[0]; } }", "E1327 cannot move this value: it belongs to 'self.parts', which keeps it"),
+        // The function owns the value on one path, or takes the parameter over.
+        ("fn f(x: Tree) -> () { let mut y = if flag() { x } else { tree([tree([])]) }; y = y.parts[0]; }", of_y),
+        ("fn f(x: Tree) -> () { let mut y = x; if flag() { y = tree([tree([])]); }; y = y.parts[0]; }", of_y),
+        ("fn f(x: Tree) -> () { let mut y = x; y.own = open(); y = y.parts[0]; }", of_y),
+    ];
+    let accepted = [
+        "fn f(x: Tree) -> Int { let mut y = x; while y.parts.len > 0 { y = y.parts[0]; }; map.size(y.own) }",
+        "fn f(x: Tree) -> Int { let mut y = if flag() { x } else { return 0; }; y = y.parts[0]; map.size(y.own) }",
+        "fn f(q: Tree) -> Int { let r = tree([q]); let mut y = r.parts[0]; while y.parts.len > 0 { y = y.parts[0]; }; map.size(y.own) }",
+        "fn f(q: Tree) -> Int { let r = tree([q]); let mut y = tree([]); y = r.parts[0]; map.size(y.own) }",
+        "fn f(q: Tree) -> Int { let mut r = tree([q]); r.parts = r.parts[0].parts; r.parts.len }",
+        "fn f(q: Tree) -> Int { let mut r = tree([q]); r.own = r.parts[0].own; map.size(r.own) }",
+        "fn f(q: Tree) -> Int { let mut r = tree([q]); r = match vec.take_at(r.parts, 0) { (Some(x), _) => x, (None, _) => tree([]) }; map.size(r.own) }",
+        "fn f(q: Tree) -> Int { let mut r = tree([]); for i in 0..3 { r = tree([r]); }; map.size(r.own) }",
+        "fn f() -> Int { let mut r = (open(), open()); r = (r.1, r.0); map.size(r.0) }",
+    ];
+    for (source, error) in refused {
+        let found = errors(&format!("{types}{source}"));
+        assert_eq!(found.len(), 1, "{source}: {found:#?}");
+        assert!(found[0].starts_with(error), "{source}: {found:#?}");
+    }
+    for source in accepted {
+        assert_eq!(errors(&format!("{types}{source}")), [""; 0], "{source}");
+    }
+}
+
 /// `p` is a name for a vector of `v` on one path, and owns a new vector on the other one. An
 /// element of the new vector ends with `p`.
 #[test]

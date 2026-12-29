@@ -458,6 +458,17 @@ pub fn check(
     diagnostics
 }
 
+/// The parts that [`Analysis::holds_at`] looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counted {
+    /// Handles, values with a `drop` method and values that must be ended.
+    All,
+    /// [`Self::All`] without the values that must be ended.
+    NotMustEnd,
+    /// [`Self::All`] without the elements of vectors.
+    OutsideOfVec,
+}
+
 /// Whether a type holds a handle or a part with a `drop` method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Holds {
@@ -738,6 +749,8 @@ struct Flow {
     views: Views,
     /// Handles of parameters inside an owned value.
     carried: BTreeSet<Carried>,
+    /// Whether that is so on one path only: on another one the value is new.
+    new_on_a_path: bool,
     /// What the value refers to, when it is a reference or a closure that
     /// captured one.
     borrows: Loans,
@@ -763,6 +776,10 @@ impl Flow {
     }
 
     fn join(&mut self, other: Flow) {
+        let is_new = |flow: &Flow| flow.owned && flow.carried.is_empty() && flow.views.is_empty();
+        self.new_on_a_path |= other.new_on_a_path
+            || (is_new(self) && !other.carried.is_empty())
+            || (is_new(&other) && !self.carried.is_empty());
         for (place, sources) in other.places {
             self.places.entry(place).or_default().extend(sources);
         }
@@ -789,6 +806,8 @@ struct State {
     /// Where bindings got a value of their own.
     own_at: BTreeMap<RootId, Span>,
     carried: BTreeMap<RootId, BTreeSet<Carried>>,
+    /// Those of them that have a new value on another path.
+    new_on_a_path: BTreeSet<RootId>,
     /// What the references refer to.
     loans: BTreeMap<RootId, Loans>,
     /// The references that must not be used any more.
@@ -815,6 +834,15 @@ impl State {
         let mixed: Vec<RootId> = mixed.copied().collect();
         self.may_own.extend(mixed);
         self.may_own.extend(&other.may_own);
+        // The same for the value of a parameter: it is a new one without a view.
+        let is_new = |state: &State, root: &RootId| {
+            !state.carried.contains_key(root) && !state.views.contains_key(root)
+        };
+        let names = self.carried.keys().chain(other.carried.keys());
+        let new = names.filter(|root| is_new(self, root) || is_new(&other, root));
+        let new: Vec<RootId> = new.copied().collect();
+        self.new_on_a_path.extend(new);
+        self.new_on_a_path.extend(&other.new_on_a_path);
         for (root, span) in other.own_at {
             self.own_at.entry(root).or_insert(span);
         }
@@ -849,6 +877,7 @@ impl State {
         self.may_own.remove(&root);
         self.own_at.remove(&root);
         self.carried.remove(&root);
+        self.new_on_a_path.remove(&root);
         self.loans.remove(&root);
         self.broken.remove(&root);
         self.owed.retain(|place, _| place.root != root);
@@ -1344,19 +1373,25 @@ impl<'a> Analysis<'a> {
             return holds.clone();
         }
         drop(known);
-        let holds = self.holds_at(ty, generics, true, &mut Vec::new());
+        let holds = self.holds_at(ty, generics, Counted::All, &mut Vec::new());
         let mut known = self.known_holds.borrow_mut();
         let types = known.entry(generics.clone()).or_default();
         types.insert(ty.to_string(), holds.clone());
         holds
     }
 
-    /// `must_end`: whether a value that must be ended counts, too.
+    /// Whether a value of type `ty` has a part with one owner outside of its vectors. A
+    /// vector counts its owners, so its elements stay until the last one goes.
+    fn has_lone_part(&self, ty: &str, generics: &BTreeSet<String>) -> bool {
+        self.holds_at(ty, generics, Counted::OutsideOfVec, &mut Vec::new())
+            .any()
+    }
+
     fn holds_at(
         &self,
         ty: &str,
         generics: &BTreeSet<String>,
-        must_end: bool,
+        counted: Counted,
         open: &mut Vec<String>,
     ) -> Holds {
         let ty = ty.trim();
@@ -1373,13 +1408,18 @@ impl<'a> Analysis<'a> {
             Some(_) => return Holds::No,
             None => {}
         }
-        if self.has_drop(ty, generics) || (must_end && self.must_be_ended(ty, generics)) {
+        if self.has_drop(ty, generics)
+            || (counted != Counted::NotMustEnd && self.must_be_ended(ty, generics))
+        {
             return Holds::Yes;
+        }
+        if short == "Vec" && counted == Counted::OutsideOfVec {
+            return Holds::No;
         }
         let args = type_args(ty);
         if matches!(short, "Vec" | "Tuple" | "Option" | "Result") {
             return args.iter().fold(Holds::No, |found, arg| {
-                found.join(self.holds_at(arg, generics, must_end, open))
+                found.join(self.holds_at(arg, generics, counted, open))
             });
         }
         if open.iter().any(|seen| seen == ty) || open.len() > 24 {
@@ -1388,7 +1428,7 @@ impl<'a> Analysis<'a> {
         open.push(ty.to_string());
         let parts = self.declared_parts(short, &args);
         let found = parts.iter().fold(Holds::No, |found, part| {
-            found.join(self.holds_at(part, generics, must_end, open))
+            found.join(self.holds_at(part, generics, counted, open))
         });
         open.pop();
         found
@@ -2934,12 +2974,14 @@ impl<'w, 'a> Walker<'w, 'a> {
             own_at: flow.own_at,
             views: flow.views,
             carried: flow.carried,
+            new_on_a_path: flow.new_on_a_path,
             borrows: flow.borrows,
             places: Places::new(),
             owes: flow.owes,
         };
         for (place, sources) in &flow.places {
             taken.carried.extend(self.carried_by(place));
+            taken.new_on_a_path |= self.state.new_on_a_path.contains(&place.root);
             taken.may_own |= self.may_own(place);
             join_views(&mut taken.views, self.views_of(place));
             let owed = self.move_place(place, sources, span, how);
@@ -3071,6 +3113,41 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.refuse_views("", ty, &flow.views, span, |owner| lost.contains(owner));
     }
 
+    /// Whether the value in `place` ends when the variable gets another one, on one path at
+    /// least. It does not when the variable is a name for the value of another owner or of
+    /// the caller.
+    fn owns_value(&self, place: &Place) -> bool {
+        let carried = self.carried_by(place);
+        if carried.is_empty() || self.state.new_on_a_path.contains(&place.root) {
+            return self.may_own(place);
+        }
+        // Only the end of the function tells whether it takes the parameter over. Then the
+        // analysis comes back to it.
+        let symbol = self.info.func.symbol;
+        self.analysis.summaries_read.borrow_mut().insert(symbol);
+        let known = &self.analysis.summaries[&symbol];
+        self.may_own(place) && carried.iter().any(|carried| known.takes(carried.param))
+    }
+
+    /// `place` gets a value of type `ty` that its old value keeps, as in `r = r.parts[0];`.
+    /// The old value would end, and take the new one with it. A `Vec` counts its owners, so
+    /// it can stay.
+    fn refuse_own_part(&mut self, place: &Place, ty: &str, views: &Views, span: Span) {
+        if views.is_empty()
+            || !self.analysis.has_lone_part(ty, &self.generics)
+            || !self.owns_value(place)
+        {
+            return;
+        }
+        let replaced = self.reached(place).0;
+        self.refuse_views("", ty, views, span, |owner| {
+            let Owner::Place(owner) = owner else {
+                return false;
+            };
+            replaced.iter().any(|place| owner.overlaps(place))
+        });
+    }
+
     fn is_moved(&self, place: &Place) -> bool {
         self.state.moved.keys().any(|moved| moved.overlaps(place))
     }
@@ -3107,6 +3184,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !flow.carried.is_empty() {
             self.note_name(root, NameFor::Argument);
             self.state.carried.insert(root, flow.carried);
+            if flow.new_on_a_path {
+                self.state.new_on_a_path.insert(root);
+            }
         }
     }
 
@@ -3282,6 +3362,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.refuse_boxed(&expr_ty, &place_ty, &owes, expr.span);
         }
         self.refuse_lost_views(&taken, &expr_ty, expr.span);
+        self.refuse_own_part(&assigned, &expr_ty, &taken.views, expr.span);
         if self.state.unreachable {
             return;
         }
@@ -3317,6 +3398,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.state.may_own.remove(&root);
             self.state.own_at.remove(&root);
             self.state.carried.remove(&root);
+            self.state.new_on_a_path.remove(&root);
             self.store_flow(
                 root,
                 Flow {
@@ -4137,6 +4219,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.owe(&Place::root(root), &owes, span);
         if !flow.carried.is_empty() {
             self.state.carried.insert(root, flow.carried);
+            if flow.new_on_a_path {
+                self.state.new_on_a_path.insert(root);
+            }
         }
         self.store_views(root, flow.views.clone(), flow.may_own);
         let mut places = flow.places;
@@ -4148,6 +4233,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             own_at: flow.own_at,
             views: flow.views,
             carried: BTreeSet::new(),
+            new_on_a_path: false,
             borrows: flow.borrows,
             owes: Duties::new(),
         }

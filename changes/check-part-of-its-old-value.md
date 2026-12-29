@@ -1,0 +1,1 @@
+- A variable or a field cannot get a value that its old value keeps, as in `node = node.parts[0]`, when the value has one owner (`E1327`). The old value ended and closed the new one, so a map in it was empty, and a `drop` method ran too early. `vec.take_at` takes the part out first ([memory](../docs/reference/memory.md)).

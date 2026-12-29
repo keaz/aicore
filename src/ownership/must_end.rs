@@ -289,7 +289,7 @@ impl<'a> Analysis<'a> {
         if self.protocols.is_empty() {
             return self.holds(ty, generics);
         }
-        self.holds_at(ty, generics, false, &mut Vec::new())
+        self.holds_at(ty, generics, Counted::NotMustEnd, &mut Vec::new())
     }
 
     /// Whether a value of `ty` holds one that must be ended.

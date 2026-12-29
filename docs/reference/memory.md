@@ -198,6 +198,7 @@ error[E1277]: use of moved value 'scores'
 - `self` in a `&mut self` method, unless the method assigns the part again before it returns
 - a `Vec` element read with `vec.get`, `first` or `last` (use it in place, or take it out with [`vec.take_at` or `vec.swap_remove`](#taking-values-out-of-a-vec))
 - an element of a `Vec` that a variable owns on one path only. After `let p = if known { all[0] } else { [open()] };`, `p` is a name for a vector of `all` on one path, and owns a new vector on the other one. So `p[0]` cannot outlive `p`, as if `p` always owned the vector. Declare `p` in an outer scope, or let the function return `p` and read the element afterwards. After `p = [open()];`, the use of an element from before is `E1277`.
+- the old value of a variable or a field that gets a new one. In `node = node.parts[0];`, the old `node` ends, and its parts end with it. Take the part out first: `vec.take_at(node.parts, 0)`. When `node` is only a name, as for a parameter or in `let mut node = tree.parts[0];`, nothing ends, so `node = node.parts[0];` goes on to the next part
 - the value inside an `Arc` or thread-local
 - a variable that a closure captured, because the closure can run again
 
