@@ -17,7 +17,11 @@ Two builds of the server get the same requests:
 
 - The normal build with `--release`. After each tenth of the requests, all
   clients wait and the script reads how much memory the process has. The last
-  value may be at most `--limit` percent above the first one.
+  value may be at most `--limit` percent above the first one. When it is higher,
+  the same server gets the same number of requests again, and its memory may not
+  grow by so much a second time. A leak grows with the requests, so it fails both
+  times. A single step of some pages, which macOS shows on a busy computer, does
+  not come again.
 - The same with `--check-leaks`. At its end the runtime reports each block that
   is not released and each handle that is still open, and there must be none.
 
@@ -47,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import example_programs as examples
@@ -277,12 +282,24 @@ def build(aic: str, scratch: Path, is_checked: bool) -> Path:
 
 
 def growth_of(sizes: list[int]) -> float:
-    """How much the memory grew from the first value to the last, in percent."""
-    return 100 * (sizes[-1] - sizes[0]) / sizes[0]
+    """How much the memory grew in the last round, in percent of the first value of all.
+    A second round starts where the first one ended."""
+    start = sizes[TENTHS - 1] if len(sizes) > TENTHS else sizes[0]
+    return 100 * (sizes[-1] - start) / sizes[0]
+
+
+def measured(after_a_tenth: Callable[[], int], limit: float) -> list[int]:
+    """The memory after each tenth of the requests, which `after_a_tenth` sends. When it
+    grew by more than `limit` percent, a second round follows."""
+    sizes = [after_a_tenth() for _ in range(TENTHS)]
+    if growth_of(sizes) > limit:
+        sizes += [after_a_tenth() for _ in range(TENTHS)]
+    return sizes
 
 
 def soak(program: Path, count: int, limit: float) -> list[int]:
-    """Sends `count` requests and returns the memory after each tenth."""
+    """Sends `count` requests and returns the memory after each tenth. When it grew by
+    more than `limit` percent, a second round follows with as many requests."""
     # A file, because nobody reads a pipe while the server writes its panics.
     log = program.with_suffix(".log")
     with log.open("w") as stderr:
@@ -303,12 +320,14 @@ def soak(program: Path, count: int, limit: float) -> list[int]:
         address = (host, int(port))
         per_connection = max(REQUESTS_PER_CONNECTION, count // MOST_CONNECTIONS)
         clients = [Client(number, address, per_connection) for number in range(CLIENTS)]
-        sizes = []
         with concurrent.futures.ThreadPoolExecutor(CLIENTS) as pool:
-            for _ in range(TENTHS):
+
+            def after_a_tenth() -> int:
                 each = count // TENTHS // CLIENTS
                 list(pool.map(lambda client: client.run(each), clients))
-                sizes.append(memory_of(server.pid))
+                return memory_of(server.pid)
+
+            sizes = measured(after_a_tenth, limit)
         if growth_of(sizes) > limit and sys.platform == "darwin":
             # Says which kind of memory grew: blocks, stacks or the pages of the program.
             subprocess.run(["vmmap", "-summary", str(server.pid)], stdout=sys.stderr, timeout=60)
@@ -365,9 +384,15 @@ def main() -> int:
                 return 1
             seconds = time.monotonic() - started
             growth = growth_of(sizes)
-            print(f"memory-soak: {build_name}: {options.requests} requests in {seconds:.0f} s")
-            print("  KiB after each tenth:", *(size // 1024 for size in sizes))
-            print(f"  from the first to the last: {growth:+.1f} %", flush=True)
+            sent = options.requests * len(sizes) // TENTHS
+            print(f"memory-soak: {build_name}: {sent} requests in {seconds:.0f} s")
+            print("  KiB after each tenth:", *(size // 1024 for size in sizes[:TENTHS]))
+            if len(sizes) > TENTHS:
+                print(f"  from the first to the last: {growth_of(sizes[:TENTHS]):+.1f} %")
+                print("  second round, KiB:", *(size // 1024 for size in sizes[TENTHS:]))
+                print(f"  more in the second round: {growth:+.1f} %", flush=True)
+            else:
+                print(f"  from the first to the last: {growth:+.1f} %", flush=True)
             if growth > options.limit:
                 print(f"memory-soak: FAILED {build_name}: the memory grows", file=sys.stderr)
                 is_good = False

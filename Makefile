@@ -430,6 +430,7 @@ packages-update:
 	python3 scripts/ci/packages.py --update
 
 memory-soak:
+	python3 scripts/ci/memory_soak_tests.py
 	python3 scripts/ci/memory-soak.py
 
 memory-soak-nightly:
