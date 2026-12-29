@@ -1,0 +1,92 @@
+/// The fix that adds an `import` to a file.
+module parser.import_fix;
+
+import diagnostics.diagnostics;
+import lexer.lexer;
+import lexer.tokens;
+import std.bytes;
+import std.option;
+import std.string;
+import std.vec;
+
+/// Where a new `import` line goes in `source`: after the last import before the first item,
+/// else after the `module` line, else at the start of the file.
+fn insertion_offset(source: String) -> Int {
+    let tokens = lex(source, "").tokens;
+    let mut offset = 0;
+    let mut at = 0;
+    while at < tokens.len() {
+        let is_module = at == 0 && tokens[at].kind == KwModule;
+        if !is_module && tokens[at].kind != KwImport {
+            break;
+        };
+        let mut end = at;
+        while end < tokens.len() && tokens[end].kind != Semi {
+            end += 1;
+        };
+        if end == tokens.len() {
+            break;
+        };
+        offset = tokens[end].span.end;
+        at = end + 1;
+    };
+    // The line goes on with a comment, or with an item that stays after the import.
+    let rest = bytes.byte_substring(source, offset, string.byte_length(source));
+    let line = match string.index_of(rest, "\n") {
+        Some(_) => string.split(rest, "\n")[0] + "\n",
+        None => rest,
+    };
+    let behind = string.trim(line);
+    if offset > 0 && (behind == "" || string.starts_with(behind, "//")) {
+        offset + string.byte_length(line)
+    } else {
+        offset
+    }
+}
+
+/// Puts `import <name>;` into the file with the text `source`.
+pub fn import_fix(source: String, name: String) -> SuggestedFix {
+    let offset = insertion_offset(source);
+    // A file that does not end in a newline needs one before the import.
+    let start = if offset > 0 && !string.ends_with(bytes.byte_substring(source, 0, offset), "\n") {
+        "\n"
+    } else {
+        ""
+    };
+    SuggestedFix {
+        message: f"add `import {name};`",
+        replacement: Some(f"{start}import {name};\n"),
+        start: Some(offset),
+        end: Some(offset),
+        confidence: Certain,
+    }
+}
+
+fn with_import(source: String) -> String {
+    let fix = import_fix(source, "std.math");
+    let at = fix.start.unwrap_or(-1);
+    let new = fix.replacement.unwrap_or("");
+    let end = string.byte_length(source);
+    f"{bytes.byte_substring(source, 0, at)}{new}{bytes.byte_substring(source, at, end)}"
+}
+
+#[test]
+fn test_the_import_comes_before_the_first_item() -> () effects { panic } {
+    let added = "import std.math;\n";
+    for parts in [
+        ("", "fn f() -> Int { 1 }\n"),
+        ("module a;\n", "\nfn f() -> Int { 1 }\n"),
+        ("import std.io; // text\n", "fn f() -> Int { 1 }\n"),
+        // A late import, and the line of a text.
+        ("import std.io;\n", "fn f() -> Int { 1 }\nimport std.vec;\n"),
+        ("import std.io;\n", "const A: String = \"\"\"\nimport b;\n\"\"\";\n"),
+    ] {
+        let (before, after) = parts;
+        assert(with_import(f"{before}{after}") == f"{before}{added}{after}");
+    };
+    assert(
+        with_import("import std.io; fn f() -> Int { 1 }")
+            == "import std.io;\nimport std.math;\n fn f() -> Int { 1 }",
+    );
+    assert(with_import("import std.io;") == "import std.io;\nimport std.math;\n");
+}

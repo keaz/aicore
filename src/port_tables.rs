@@ -9,9 +9,13 @@ use serde_json::{json, Value};
 
 use crate::codegen::runtime_declarations::IN_EACH_MODULE;
 use crate::codegen::{builtin_intrinsic_lowerings, intrinsic_binding_expectations};
+use crate::core_traits::CoreTrait;
+use crate::cost::contracts::CONTRACTS;
 use crate::diagnostic_catalog::catalog_row;
 use crate::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
 use crate::lexer::KEYWORDS;
+use crate::panic_setting;
+use crate::std_names::{constructor_of, words_for_modules, TYPES};
 use crate::std_policy::{
     Successor, DEPRECATED_APIS, REMOVED_FIELDS, REMOVED_ITEMS, REMOVED_MODULES,
 };
@@ -32,6 +36,11 @@ pub fn tables() -> anyhow::Result<Value> {
         "removed_modules": removed_modules(),
         "removed_items": removed_items(),
         "removed_fields": removed_fields(),
+        "std_constructors": std_constructors(),
+        "foreign_types": foreign_types(),
+        "core_traits": CoreTrait::ALL.map(CoreTrait::name),
+        "promises": CONTRACTS.iter().map(|it| it.attribute).collect::<Vec<_>>(),
+        "panic_kinds": panic_setting::kinds().collect::<Vec<_>>(),
     }))
 }
 
@@ -117,4 +126,18 @@ fn removed_fields() -> Vec<Value> {
         json!({ "module": module, "type": ty, "fields": fields, "help": help })
     })
     .collect()
+}
+
+/// Each word after `new` that means a type of `std`, with the function that makes a value.
+fn std_constructors() -> Vec<Value> {
+    let words = words_for_modules().into_iter();
+    words
+        .filter_map(|word| Some(json!({ "word": word, "function": constructor_of(word)? })))
+        .collect()
+}
+
+fn foreign_types() -> Vec<Value> {
+    let rows = TYPES.iter();
+    rows.map(|(name, words)| json!({ "name": name, "words": words }))
+        .collect()
 }

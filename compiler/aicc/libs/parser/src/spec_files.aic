@@ -1,0 +1,99 @@
+/// Files with `spec fn` declarations, which are for `synthesize` and no part of a program.
+module parser.spec_files;
+
+import lexer.lexer;
+import lexer.tokens;
+import std.string;
+import std.vec;
+
+/// Whether `source` has only `spec fn` declarations. The tools that read all files of a
+/// project leave such a file out. A file that has also code of a program, a `module` line or
+/// an `import` is no spec file, and its `spec fn` is an error.
+///
+/// A declaration with a mistake inside still counts: `synthesize` reports it.
+pub fn is_spec_file(source: String) -> Bool {
+    if !string.contains(source, "spec") {
+        return false;
+    };
+    let tokens = lex(source, "").tokens;
+    let mut at = 0;
+    while tokens[at].kind != Eof {
+        if tokens[at].kind != Ident("spec") || tokens[at + 1].kind != KwFn {
+            return false;
+        };
+        at += 2;
+        let mut depth = 0;
+        loop {
+            match tokens[at].kind {
+                LBrace => {
+                    depth += 1;
+                },
+                RBrace if depth <= 1 => {
+                    at += 1;
+                    break;
+                },
+                RBrace => {
+                    depth -= 1;
+                },
+                KwModule
+                    | KwImport
+                    | KwFn
+                    | KwStruct
+                    | KwEnum
+                    | KwTrait
+                    | KwImpl
+                    | KwConst
+                    | KwType
+                    | KwPub
+                    | KwAsync
+                    | KwUnsafe
+                    | KwExtern => {
+                    return false;
+                },
+                Eof => {
+                    return true;
+                },
+                _ => (),
+            };
+            at += 1;
+        };
+    };
+    at > 0
+}
+
+const SPEC: String = "spec fn f(x: Int) -> Int {\n    ensures result >= x\n}\n";
+
+#[test]
+fn test_a_file_with_only_specs_is_a_spec_file() -> () effects { panic } {
+    for source in [
+        "spec fn f(x: Int -> Int {\n}\n",
+        "spec fn f(x: Int) -> Int",
+        "spec fn f(x: Int) -> Int {\n    ensures result >=\n",
+        "spec fn",
+        SPEC,
+        f"// For `fn f`.\n{SPEC}\n/* struct */\n{SPEC}",
+        "spec fn f() -> Int {\n    effects { io }\n    ensures P { x: 1 }.x == 1\n}\n",
+    ] {
+        assert(is_spec_file(source));
+    };
+}
+
+#[test]
+fn test_a_file_with_code_or_without_a_spec_is_none() -> () effects { panic } {
+    let code = "fn main() -> Int {\n    0\n}\n";
+    for source in [
+        "",
+        "// spec fn f\n",
+        code,
+        "fn spec() -> Int {\n    0\n}\n",
+        "spec f() -> Int {\n}\n",
+        f"{code}{SPEC}",
+        f"{SPEC}{code}",
+        f"spec fn f() -> Int\n{code}",
+        f"module a.b;\n\n{SPEC}",
+        f"import std.io;\n\n{SPEC}",
+        f"#[test]\n{SPEC}",
+    ] {
+        assert(!is_spec_file(source));
+    };
+}

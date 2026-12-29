@@ -108,6 +108,8 @@ def sources(tables: dict[str, Any]) -> dict[str, str]:
         name: [{names.get(key, key): value for key, value in row.items()} for row in tables[name]]
         for name in ("deprecated_apis", "removed_modules", "removed_items", "removed_fields")
     }
+    constructor = struct("StdConstructor", {"word": text, "function": text})
+    foreign_type = struct("ForeignType", {"name": text, "words": texts})
     version = text(tables["compiler_version"])
     return {
         "version": f"""
@@ -199,6 +201,35 @@ pub struct RemovedFields {
                 list_of(policy, "removed_modules", "RemovedModule", module, "For `E2100`."),
                 list_of(policy, "removed_items", "RemovedItems", item, "For the help of a name."),
                 list_of(policy, "removed_fields", "RemovedFields", field, "The same for a field."),
+            ]
+        ),
+        "foreign_names": """
+/// A word of another language, or the name of a module of `std`, and the function that makes
+/// such a value: `map.new_map` for `HashMap`.
+pub struct StdConstructor { pub word: String, pub function: String }
+
+/// A type, and its names in other languages.
+pub struct ForeignType { pub name: String, pub words: Vec[String] }
+
+"""
+        + "\n".join(
+            [
+                list_of(tables, "std_constructors", "StdConstructor", constructor, "For `new X()`."),
+                list_of(tables, "foreign_types", "ForeignType", foreign_type, "For `int x = 1;`."),
+            ]
+        ),
+        "attribute_words": "\n"
+        + "\n".join(
+            [
+                list_of(tables, "core_traits", "String", text, "The traits of `#[derive(..)]`."),
+                list_of(
+                    tables,
+                    "promises",
+                    "String",
+                    text,
+                    "The attributes that promise what a function never does.",
+                ),
+                list_of(tables, "panic_kinds", "String", text, "The kinds of `#[may_panic(..)]`."),
             ]
         ),
     }

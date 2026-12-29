@@ -3,7 +3,7 @@
 //! The functions come from the files of the `std` that the compiler was built with, so the
 //! help never names one that does not exist. A module is parsed when a help needs it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use crate::ast::{self, Visibility};
@@ -223,7 +223,7 @@ pub const VALUES: &[(&str, &str, bool)] = &[
 
 /// The types of other languages, with the ones of AICore for the same values.
 #[rustfmt::skip]
-const TYPES: &[(&str, Names)] = &[
+pub(crate) const TYPES: &[(&str, Names)] = &[
     ("Int8", &["i8", "I8", "sbyte"]),
     ("Int16", &["i16", "I16", "short"]),
     ("Int32", &["i32", "I32"]),
@@ -485,6 +485,25 @@ pub fn modules_named(name: &str) -> Vec<&'static str> {
     }
     let rows = MODULES.iter().filter(|(_, names)| names.contains(&name));
     rows.filter_map(|(short, _)| named(short)).collect()
+}
+
+/// The words that mean a module of `std`: the last part of its name, and the names of other
+/// languages.
+pub(crate) fn words_for_modules() -> Vec<&'static str> {
+    let own = sources().keys().map(|module| alias_of(module));
+    let foreign = MODULES.iter().flat_map(|(_, names)| names.iter().copied());
+    let words: BTreeSet<&str> = own.chain(foreign).collect();
+    words.into_iter().collect()
+}
+
+/// The function that makes a value of the type `name`: `map.new_map` for `Map` and `HashMap`.
+pub(crate) fn constructor_of(name: &str) -> Option<String> {
+    let mut modules = modules_named(name).into_iter();
+    let function = modules.find_map(|module| {
+        let found = answers(Some(module), "new", None);
+        found.first().map(|it| it.function)
+    })?;
+    Some(format!("{}.{}", alias_of(function.module), function.name))
 }
 
 /// The last part of the name of a module: `map` for `std.map`.

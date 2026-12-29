@@ -434,15 +434,8 @@ fn new_value(view: &View, i: usize, _: &str) -> Option<Found> {
     if view.word(first) != Some("new") {
         return None;
     }
-    let mut modules = std_names::modules_named(name).into_iter();
-    let function = modules.find_map(|module| {
-        let found = std_names::answers(Some(module), "new", None);
-        found.first().map(|it| it.function)
-    });
-    let function = function.filter(|_| view.is(i + 1, TokenKind::LParen));
-    if let Some(function) = function {
-        let alias = std_names::alias_of(function.module);
-        let function = format!("{alias}.{}", function.name);
+    let is_call = view.is(i + 1, TokenKind::LParen);
+    if let Some(function) = std_names::constructor_of(name).filter(|_| is_call) {
         let message = format!("`new` is no keyword: write `{function}()`");
         return Some(Found::swap(first..i + 1, &function, message));
     }

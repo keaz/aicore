@@ -1,0 +1,105 @@
+/// "Did you mean": the nearest name by the number of edits.
+module parser.suggest;
+
+import std.char;
+import std.option;
+import std.string;
+import std.vec;
+
+/// The number of edits between two names, counted in characters. Two neighbours in the wrong
+/// order (`tset`) are one edit.
+pub fn edit_distance(a: String, b: String) -> Int {
+    let left = char.chars(a);
+    let right = char.chars(b);
+    let mut before_last: Vec[Int] = [];
+    let mut last = vec.range(0, right.len() + 1);
+    for i in 0..left.len() {
+        let mut row = [i + 1];
+        for j in 0..right.len() {
+            let cost = if left[i] == right[j] {
+                0
+            } else {
+                1
+            };
+            let mut least = smaller(smaller(row[j] + 1, last[j + 1] + 1), last[j] + cost);
+            if i > 0 && j > 0 && left[i] == right[j - 1] && left[i - 1] == right[j] {
+                least = smaller(least, before_last[j - 1] + 1);
+            };
+            row = row.push(least);
+        };
+        before_last = last;
+        last = row;
+    };
+    last[right.len()]
+}
+
+fn smaller(a: Int, b: Int) -> Int {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The most edits that a name of this length can have: 1 for names up to 4 characters, 2 up to
+/// 7, and 3 for longer ones.
+pub fn distance_limit(name: String) -> Int {
+    match string.char_count(name) {
+        0..=4 => 1,
+        5..=7 => 2,
+        _ => 3,
+    }
+}
+
+/// The name of a type with arguments, as the code generator writes it, has one of these letters.
+fn is_from_the_compiler(name: String) -> Bool {
+    vec.any(char.chars(name), |letter: Char| -> Bool {
+        letter == '\u{01C0}' || letter == '\u{01C1}' || letter == '\u{01C2}'
+    })
+}
+
+/// The candidate that is nearest to `name`, or `None` when all have more edits than
+/// `distance_limit`. A candidate that is equal without the case of the letters wins. Of two
+/// that are equally near, it is the first one in the order of the letters. `name` itself is
+/// never the answer, and neither is a name that only the compiler can write.
+pub fn closest_name(name: String, candidates: Vec[String]) -> Option[String] {
+    let lowered = string.to_lower(name);
+    let limit = distance_limit(name);
+    let mut best: Option[(Int, String)] = None;
+    for candidate in candidates {
+        if candidate == name || candidate == "" || is_from_the_compiler(candidate) {
+            continue;
+        };
+        let distance = edit_distance(lowered, string.to_lower(candidate));
+        let is_better = match best {
+            None => true,
+            Some(found) => distance < found.0 || distance == found.0 && candidate < found.1,
+        };
+        if distance <= limit && is_better {
+            best = Some((distance, candidate));
+        };
+    };
+    let (_, nearest) = best?;
+    Some(nearest)
+}
+
+#[test]
+fn test_the_distance_counts_each_edit() -> () effects { panic } {
+    assert(edit_distance("", "") == 0);
+    assert(edit_distance("age", "agee") == 1);
+    assert(edit_distance("count", "countr") == 1);
+    assert(edit_distance("kitten", "sitting") == 3);
+    assert(edit_distance("tset", "test") == 1);
+    assert(edit_distance("abcd", "badc") == 2);
+    assert(edit_distance("é", "e") == 1);
+}
+
+#[test]
+fn test_the_closest_name_has_a_limit_and_an_order() -> () effects { panic } {
+    assert(closest_name("agee", ["name", "age"]) == Some("age"));
+    assert(closest_name("xyz", ["name", "age"]) == None);
+    // Each of them is one edit away.
+    assert(closest_name("lamp", ["lump", "almp", "damp"]) == Some("almp"));
+    assert(closest_name("Count", ["count", "Coun"]) == Some("count"));
+    assert(closest_name("age", ["age"]) == None);
+}

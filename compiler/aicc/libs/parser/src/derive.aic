@@ -1,0 +1,33 @@
+/// `#[derive(..)]`: the traits that the declaration of a type asks for.
+module parser.derive;
+
+import ast.nodes;
+import source.span;
+import std.option;
+import std.vec;
+
+const DERIVE: String = "derive";
+
+/// A name in a `#[derive(..)]`, with its place.
+pub struct DerivedName {
+    pub name: String,
+    pub span: Span,
+}
+
+/// The names in the `#[derive(..)]` attributes.
+pub fn derived_names(attrs: Vec[Attribute]) -> Vec[DerivedName] {
+    let mut names = [];
+    for attr in attrs {
+        if attr.name != DERIVE {
+            continue;
+        };
+        for arg in attr.args {
+            if let Positional(value) = arg {
+                if let Ident(name) = value.kind {
+                    names = names.push(DerivedName {name: name, span: value.span});
+                };
+            };
+        };
+    };
+    names
+}

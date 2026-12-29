@@ -127,6 +127,7 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 | `libs/ast` | The nodes of the syntax tree and their JSON, see [The Nodes](#the-nodes) | `src/ast.rs` |
 | `libs/diagnostics` | A diagnostic, its text and its JSON, and the short names of files in them | `src/diagnostics.rs`, `src/machine_paths.rs`, `diagnostics_pretty` in `src/driver.rs` |
 | `libs/lexer` | The tokens of a source, those of the expressions in an f-string, and all errors of the lexer | `src/lexer.rs` and `src/lexer/` |
+| `libs/parser` | The syntax tree of a source, and all errors of the parser. In work with `#670` | `src/parser.rs`, `src/parser/` and small files that it uses |
 | `libs/forms` | The text forms of [port-interfaces.md](port-interfaces.md), and the files that a form is about | `src/port_forms.rs` |
 | `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
 | `tools/aicc` | The program `aicc` | `src/main.rs` |
@@ -297,6 +298,8 @@ Some parts of the reference are only lists. Nobody writes them a second time: `m
 | `tables.intrinsics` | `lowered_intrinsics` | the intrinsic functions with code of their own in the code generator | `BUILTIN_INTRINSIC_LOWERINGS` in `src/codegen/mod.rs` |
 | `tables.runtime_declarations` | `runtime_declarations` | the lines that declare functions of the C runtime in each LLVM module | `src/codegen/runtime_declarations.rs` |
 | `tables.std_policy` | `deprecated_apis`, `removed_modules`, `removed_items`, `removed_fields` | what a program must not use any more, and what to use | `src/std_policy.rs` |
+| `tables.attribute_words` | `core_traits`, `promises`, `panic_kinds` | the words that the parser knows in attributes | `src/core_traits.rs`, `src/cost/contracts.rs`, `src/contracts/places.rs` |
+| `tables.foreign_names` | `std_constructors`, `foreign_types` | the function for `new Map()`, and the type for `int` | `src/std_names.rs` |
 
 Some functions of the runtime are declared only in a module that calls them. These declarations are not in the table: their text can depend on a type, so it is a part of the code that writes the call.
 
@@ -311,6 +314,8 @@ Commit `compiler/aicc/libs/tables/` together with the change, and do not edit th
 Each function makes a new list, so call it once and keep the result. `aic port-tables` is a hidden command. It prints the tables as JSON for `scripts/port/tables.py`, and it is no part of the contract of the command line.
 
 A new table needs three changes: its JSON in `src/port_tables.rs`, its form in `sources` in `scripts/port/tables.py`, and its name in `NAMES` in `scripts/port/tables_tests.py`.
+
+`std_constructors` has only what the parser needs, because `src/std_names.rs` is not ported yet. `#673` ports it and can replace this table.
 
 `removed_modules` names packages. That is the one table with such names, also in the reference (`Non-Negotiable Rule: Language Features Only` in [AGENTS.md](../../AGENTS.md)).
 

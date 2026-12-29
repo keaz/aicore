@@ -24,7 +24,9 @@ import std.io;
 import std.json;
 import std.string;
 import std.vec;
+import tables.attribute_words;
 import tables.diagnostic_codes;
+import tables.foreign_names;
 import tables.intrinsics;
 import tables.keywords;
 import tables.runtime_declarations;
@@ -61,6 +63,11 @@ NAMES = [
     "removed_modules",
     "removed_items",
     "removed_fields",
+    "std_constructors",
+    "foreign_types",
+    "core_traits",
+    "promises",
+    "panic_kinds",
 ]
 
 
@@ -106,7 +113,7 @@ class Tables(unittest.TestCase):
 
     def test_new_files_pass_the_check(self) -> None:
         self.assertEqual(self.run_tool("write")[0], 0)
-        self.assertEqual(self.run_tool("check"), (0, "port-tables: ok (9 files)\n"))
+        self.assertEqual(self.run_tool("check"), (0, "port-tables: ok (11 files)\n"))
 
     def test_a_new_diagnostic_code_makes_the_files_old(self) -> None:
         self.run_tool("write")

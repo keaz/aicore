@@ -1,0 +1,118 @@
+/// Names that no source can have, or that a program should not write. The parser puts them into
+/// the tree for a form that has no node of its own, and later parts find them again.
+module ast.hidden_names;
+
+import std.option;
+import std.string;
+
+const TYPE_ALIAS_PREFIX: String = "__aic_type_alias__";
+
+const CONST_PREFIX: String = "__aic_const__";
+
+/// `type Name = ..;` is a function with this name.
+pub fn encode_internal_type_alias(name: String) -> String {
+    f"{TYPE_ALIAS_PREFIX}{name}"
+}
+
+pub fn decode_internal_type_alias(name: String) -> Option[String] {
+    without_prefix(name, TYPE_ALIAS_PREFIX)
+}
+
+/// `const NAME: Type = ..;` is a function with this name.
+pub fn encode_internal_const(name: String) -> String {
+    f"{CONST_PREFIX}{name}"
+}
+
+pub fn decode_internal_const(name: String) -> Option[String] {
+    without_prefix(name, CONST_PREFIX)
+}
+
+fn without_prefix(name: String, prefix: String) -> Option[String] {
+    if string.starts_with(name, prefix) {
+        Some(string.substring(name, string.char_count(prefix), string.char_count(name)))
+    } else {
+        None
+    }
+}
+
+/// `UInt` and `Float` are other names of a type.
+pub fn canonical_primitive_type_name(name: String) -> String {
+    match name {
+        "UInt" => "USize",
+        "Float" => "Float64",
+        _ => name,
+    }
+}
+
+/// The struct for the fields of the variant `Enum::Variant { .. }`.
+pub fn struct_variant_payload_name(enum_name: String, variant_name: String) -> String {
+    f"{enum_name}__{variant_name}"
+}
+
+/// `x as UInt8` is `$as:UInt8(x)`.
+const CAST_BUILTIN_PREFIX: String = "$as:";
+
+/// `a..b` is `$range(a, b)`. The open forms are only for a slice.
+const RANGE_BUILTIN: String = "$range";
+
+const RANGE_INCLUSIVE_BUILTIN: String = "$range_inclusive";
+
+const RANGE_FROM_BUILTIN: String = "$range_from";
+
+const RANGE_TO_BUILTIN: String = "$range_to";
+
+const RANGE_TO_INCLUSIVE_BUILTIN: String = "$range_to_inclusive";
+
+const RANGE_FULL_BUILTIN: String = "$range_full";
+
+/// The step of the counter of `for x in a..b`: `cur = $for_range_step(cur)`. It runs only while
+/// `cur` is below the end of the range, so it never passes the largest value of the type.
+const FOR_RANGE_STEP_BUILTIN: String = "$for_range_step";
+
+/// The discard of `for _ in items`: `$for_discard_item(item, iter)` cleans up an item that needs
+/// it.
+const FOR_DISCARD_ITEM_BUILTIN: String = "$for_discard_item";
+
+/// The name of the binding of `let _ = expr;` and of `for _ in items`.
+const DISCARD_BINDING: String = "_";
+
+/// `base[index]` is `$index(base, index)`.
+const INDEX_BUILTIN: String = "$index";
+
+/// `[a, b]` is `$vec_literal(a, b)`.
+const VEC_LITERAL_BUILTIN: String = "$vec_literal";
+
+/// The `else` of `if let P = e { .. } else { .. }`, which is a `match` with this arm.
+const IF_LET_ELSE_BINDING: String = "_$if_let_else";
+
+/// The end of `while let P = e { .. }`, which is a `loop` with a `match`.
+const WHILE_LET_END_BINDING: String = "_$while_let_end";
+
+/// The `else` of `let P = e else { .. };`.
+const LET_ELSE_BINDING: String = "_$let_else";
+
+/// Starts the name of the value with all bindings of such a `let`.
+const LET_ELSE_TMP_PREFIX: String = "_$let_else_value_";
+
+/// The name in the matched value `{ let _$let_whole: T = e; _$let_whole }` of a `let P: T = e;`
+/// that is a `match`.
+const LET_WHOLE_BINDING: String = "_$let_whole";
+
+/// `old(e)` in an `ensures` clause is `{ let _$old_12 = e; _$old_12 }`.
+const OLD_VALUE_PREFIX: String = "_$old_";
+
+/// `*b` is the field access `b.*`.
+const DEREF_FIELD: String = "*";
+
+/// `text` with its braces doubled, for the template of an f-string.
+pub fn escape_template_text(text: String) -> String {
+    string.replace(string.replace(text, "{", "{{"), "}", "}}")
+}
+
+#[test]
+fn test_a_hidden_name_gives_the_written_one_back() -> () effects { panic } {
+    assert(decode_internal_type_alias(encode_internal_type_alias("Größe")) == Some("Größe"));
+    assert(decode_internal_const(encode_internal_const("MAX")) == Some("MAX"));
+    assert(decode_internal_const(encode_internal_type_alias("Id")) == None);
+    assert(escape_template_text("{0} }") == "{{0}} }}");
+}

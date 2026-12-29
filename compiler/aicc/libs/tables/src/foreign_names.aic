@@ -1,0 +1,110 @@
+// `make port-tables` writes this file from a table of the Rust compiler. Do not edit.
+module tables.foreign_names;
+
+import std.vec;
+
+/// A word of another language, or the name of a module of `std`, and the function that makes
+/// such a value: `map.new_map` for `HashMap`.
+pub struct StdConstructor {
+    pub word: String,
+    pub function: String,
+}
+
+/// A type, and its names in other languages.
+pub struct ForeignType {
+    pub name: String,
+    pub words: Vec[String],
+}
+
+/// For `new X()`.
+pub fn std_constructors() -> Vec[StdConstructor] {
+    [
+        StdConstructor {word: "Arc", function: "box.new_box"},
+        StdConstructor {word: "Array", function: "vec.new_vec"},
+        StdConstructor {word: "BTreeMap", function: "map.new_map"},
+        StdConstructor {word: "BTreeSet", function: "set.new_set"},
+        StdConstructor {word: "Box", function: "box.new_box"},
+        StdConstructor {word: "Deque", function: "deque.new_deque"},
+        StdConstructor {word: "HashMap", function: "map.new_map"},
+        StdConstructor {word: "HashSet", function: "set.new_set"},
+        StdConstructor {word: "List", function: "vec.new_vec"},
+        StdConstructor {word: "Map", function: "map.new_map"},
+        StdConstructor {word: "Rc", function: "box.new_box"},
+        StdConstructor {word: "RegExp", function: "regex.compile"},
+        StdConstructor {word: "Regex", function: "regex.compile"},
+        StdConstructor {word: "Set", function: "set.new_set"},
+        StdConstructor {word: "Vec", function: "vec.new_vec"},
+        StdConstructor {word: "VecDeque", function: "deque.new_deque"},
+        StdConstructor {word: "box", function: "box.new_box"},
+        StdConstructor {word: "deque", function: "deque.new_deque"},
+        StdConstructor {word: "dict", function: "map.new_map"},
+        StdConstructor {word: "list", function: "vec.new_vec"},
+        StdConstructor {word: "map", function: "map.new_map"},
+        StdConstructor {word: "maps", function: "map.new_map"},
+        StdConstructor {word: "re", function: "regex.compile"},
+        StdConstructor {word: "regex", function: "regex.compile"},
+        StdConstructor {word: "regexp", function: "regex.compile"},
+        StdConstructor {word: "set", function: "set.new_set"},
+        StdConstructor {word: "slices", function: "vec.new_vec"},
+        StdConstructor {word: "vec", function: "vec.new_vec"},
+        StdConstructor {word: "vector", function: "vec.new_vec"},
+    ]
+}
+
+/// For `int x = 1;`.
+pub fn foreign_types() -> Vec[ForeignType] {
+    [
+        ForeignType {name: "Int8", words: ["i8", "I8", "sbyte"]},
+        ForeignType {name: "Int16", words: ["i16", "I16", "short"]},
+        ForeignType {name: "Int32", words: ["i32", "I32"]},
+        ForeignType {name: "Int64", words: ["i64", "I64", "long", "Long"]},
+        ForeignType {name: "Int128", words: ["i128", "I128"]},
+        ForeignType {name: "UInt8", words: ["u8", "U8", "byte", "Byte"]},
+        ForeignType {name: "UInt16", words: ["u16", "U16", "ushort"]},
+        ForeignType {name: "UInt32", words: ["u32", "U32"]},
+        ForeignType {name: "UInt64", words: ["u64", "U64", "ulong"]},
+        ForeignType {name: "UInt128", words: ["u128", "U128"]},
+        ForeignType {name: "ISize", words: ["isize"]},
+        ForeignType {name: "USize", words: ["usize"]},
+        ForeignType {name: "UInt", words: ["uint"]},
+        ForeignType {name: "Float32", words: ["f32", "F32"]},
+        ForeignType {name: "Float64", words: ["f64", "F64", "double", "Double"]},
+        ForeignType {name: "Int", words: ["int", "integer", "Integer"]},
+        ForeignType {name: "Float", words: ["float"]},
+        ForeignType {name: "Bool", words: ["bool", "boolean", "Boolean"]},
+        ForeignType {name: "String", words: ["str", "string", "Str"]},
+        ForeignType {name: "Char", words: ["char", "rune", "Character"]},
+        ForeignType {name: "()", words: ["Unit", "unit", "void", "Void"]},
+        ForeignType {
+            name: "Vec",
+            words: [
+                "List",
+                "Array",
+                "list",
+                "vector",
+                "Vector",
+                "ArrayList",
+                "MutableList",
+                "Slice",
+            ],
+        },
+        ForeignType {
+            name: "Map",
+            words: [
+                "HashMap",
+                "Dict",
+                "Dictionary",
+                "dict",
+                "map",
+                "BTreeMap",
+                "TreeMap",
+                "MutableMap",
+            ],
+        },
+        ForeignType {name: "Set", words: ["HashSet", "set", "BTreeSet", "TreeSet", "MutableSet"]},
+        ForeignType {name: "Deque", words: ["VecDeque", "ArrayDeque", "deque"]},
+        ForeignType {name: "Option", words: ["Optional", "Maybe"]},
+        ForeignType {name: "Bytes", words: ["bytes", "Uint8Array"]},
+        ForeignType {name: "Async", words: ["Promise", "Awaitable", "Coroutine"]},
+    ]
+}

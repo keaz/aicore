@@ -1,0 +1,42 @@
+// `make port-tables` writes this file from a table of the Rust compiler. Do not edit.
+module tables.attribute_words;
+
+import std.vec;
+
+/// The traits of `#[derive(..)]`.
+pub fn core_traits() -> Vec[String] {
+    [
+        "Eq",
+        "Ord",
+        "Hash",
+        "Display",
+        "Debug",
+        "Clone",
+        "Serialize",
+        "Deserialize",
+        "Arbitrary",
+    ]
+}
+
+/// The attributes that promise what a function never does.
+pub fn promises() -> Vec[String] {
+    [
+        "no_alloc",
+        "no_copy",
+        "no_rc",
+        "no_panic",
+    ]
+}
+
+/// The kinds of `#[may_panic(..)]`.
+pub fn panic_kinds() -> Vec[String] {
+    [
+        "overflow",
+        "index",
+        "division",
+        "shift",
+        "requires",
+        "ensures",
+        "invariant",
+    ]
+}

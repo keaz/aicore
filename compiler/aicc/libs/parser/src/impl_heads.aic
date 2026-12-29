@@ -1,0 +1,68 @@
+/// What the head of an `impl` names: a trait or a type.
+///
+/// `impl[T] Show[Stack[T]] { .. }` and `impl[T] Stack[T] { .. }` have one form, and only the
+/// name of the head tells them apart. The parser knows the types of its own file.
+module parser.impl_heads;
+
+import ast.hidden_names;
+import ast.nodes;
+import std.option;
+import std.set;
+import std.vec;
+
+/// Whether the name of the head can be one of a type. An `impl` without a block says that a
+/// type has a trait.
+fn can_be_inherent(def: ImplDef) -> Bool {
+    !def.is_inherent && def.has_block && !vec.is_empty(def.trait_args)
+}
+
+/// The inherent `impl` of the type that the head names.
+fn as_inherent(def: ImplDef) -> ImplDef {
+    let mut inherent = def;
+    inherent.target = Some(
+        TypeExpr {
+            kind: Named {name: def.trait_name, args: def.trait_args},
+            span: def.head,
+        },
+    );
+    inherent.trait_args = [];
+    inherent.is_inherent = true;
+    inherent
+}
+
+/// The name of the type that `item` declares.
+fn declared_type(item: Item) -> Option[String] {
+    match item {
+        Struct(def) => Some(def.name),
+        Enum(def) => Some(def.name),
+        Function(func) => decode_internal_type_alias(func.name),
+        _ => None,
+    }
+}
+
+/// Decides for the items of one file, as far as its own types tell.
+pub fn decide_in_file(items: Vec[Item]) -> Vec[Item] {
+    let is_open = |item: Item| -> Bool {
+        match item {
+            Impl(def) => can_be_inherent(def),
+            _ => false,
+        }
+    };
+    if !vec.any(items, is_open) {
+        return items;
+    };
+    let mut types: Set[String] = set.new_set();
+    for item in items {
+        if let Some(name) = declared_type(item) {
+            types = set.add(types, name);
+        };
+    };
+    vec.map_vec(items, |item: Item| -> Item {
+        match item {
+            Impl(def) if can_be_inherent(def) && set.has(types, def.trait_name) => {
+                Impl(as_inherent(def))
+            },
+            _ => item,
+        }
+    })
+}

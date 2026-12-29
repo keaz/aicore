@@ -1,0 +1,22 @@
+/// `#[name("userId")]`: the name that a field has in written data.
+module parser.field_names;
+
+import ast.nodes;
+import std.option;
+import std.vec;
+
+const NAME: String = "name";
+
+/// The text in `#[name("..")]`, when the attribute has the right form.
+pub fn renamed(attr: Attribute) -> Option[String] {
+    if attr.args.len() != 1 {
+        return None;
+    };
+    match attr.args[0] {
+        Positional(value) => match value.kind {
+            String(name) if name != "" => Some(name),
+            _ => None,
+        },
+        Named { .. } => None,
+    }
+}
