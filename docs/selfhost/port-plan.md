@@ -122,14 +122,18 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 
 | Package | Content | Place in the reference |
 |---|---|---|
-| `libs/source` | A span, and the lines and columns of a source | `src/span.rs`, `Lines` in `src/diagnostics.rs` |
+| `libs/source` | A span and its JSON, and the lines and columns of a source | `src/span.rs`, `Lines` in `src/diagnostics.rs` |
 | `libs/json_text` | JSON with the bytes of `serde_json`, in the short and in the long form | `src/json_text.rs` |
 | `libs/ast` | The nodes of the syntax tree and their JSON, see [The Nodes](#the-nodes) | `src/ast.rs` |
-| `libs/diagnostics` | A diagnostic, its text and its JSON | `src/diagnostics.rs`, `diagnostics_pretty` in `src/driver.rs` |
+| `libs/diagnostics` | A diagnostic, its text and its JSON, and the short names of files in them | `src/diagnostics.rs`, `src/machine_paths.rs`, `diagnostics_pretty` in `src/driver.rs` |
+| `libs/lexer` | The tokens of a source, those of the expressions in an f-string, and all errors of the lexer | `src/lexer.rs` and `src/lexer/` |
+| `libs/forms` | The text forms of [port-interfaces.md](port-interfaces.md), and the files that a form is about | `src/port_forms.rs` |
 | `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
 | `tools/aicc` | The program `aicc` | `src/main.rs` |
 
-`aicc` has only `--version`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command.
+`aicc` has `--version` and `tokens`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command. `--relative-paths` is allowed and changes nothing for `tokens`, because a form always has such paths. `std/` stands for the folder in `AIC_STD_ROOT`, which the comparison sets. The other places of `std` come with the loader of packages (`#673`).
+
+`libs/lexer` looks at the bytes of a source and not at its letters, because no byte of a letter outside of ASCII can be a sign of the language. Its tests are in the module `lexer.lexer_tests`: the tests of f-strings and of text in other quotes need the whole lexer, and the lexer imports the modules of both, so tests in these modules would be a circle of imports.
 
 | Command | What it does |
 |---|---|
@@ -157,7 +161,7 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 `scripts/port/equal.py` gives the same command and the same entry of the corpus to both compilers. It compares the bytes of standard output, the bytes of standard error and the exit code.
 
-- `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. While the list is empty, it runs only the tests of the tool and the checks of the two lists.
+- `make port-equal` checks each pair of the ratchet list. It is a part of `make ci`. The list has `tokens` for all entries (`#668`).
 - `make port-equal-all` checks all pairs of the corpus, and prints the share of equal pairs for each command.
 
 | Variable | Meaning |
@@ -318,7 +322,7 @@ The declarations in `src/ast.rs` are the only description of the syntax tree. `m
 |---|---|
 | `ast.nodes` | each struct and each enum of `src/ast.rs` that has a derived `Serialize`, with its comments |
 | `ast.written` | for each one a function that writes its JSON, such as `write_program` |
-| `ast.values` | written by hand: the two forms of a number with 128 bits, and the JSON of a span |
+| `ast.values` | written by hand: the two forms of a number with 128 bits |
 
 **A change of a node needs new files**, as a change of a table does. `make port-tables-check` fails until `make port-tables` ran.
 

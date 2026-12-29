@@ -5,5 +5,6 @@ main = "src/main.aic"
 
 [dependencies]
 diagnostics = { path = "../../libs/diagnostics" }
+forms = { path = "../../libs/forms" }
 source = { path = "../../libs/source" }
 tables = { path = "../../libs/tables" }

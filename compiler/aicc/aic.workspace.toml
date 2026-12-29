@@ -1,2 +1,2 @@
 [workspace]
-members = ["libs/tables", "libs/source", "libs/json_text", "libs/ast", "libs/diagnostics", "tools/aicc"]
+members = ["libs/tables", "libs/source", "libs/json_text", "libs/ast", "libs/diagnostics", "libs/lexer", "libs/forms", "tools/aicc"]

@@ -1,0 +1,111 @@
+/// The files that a form is about.
+module forms.files;
+
+import diagnostics.diagnostics;
+import diagnostics.short_names;
+import source.span;
+import std.bytes;
+import std.fs;
+import std.option;
+import std.path;
+import std.result;
+import std.string;
+import std.vec;
+
+/// Why there is no form.
+pub enum FormError {
+    /// The user can correct this.
+    Refused(Diagnostic),
+    /// A file cannot be read.
+    Unreadable(String),
+}
+
+pub struct SourceFile {
+    pub path: String,
+    pub text: String,
+}
+
+/// `input`, or each source below it in the order of the paths.
+pub fn sources_of(input: String) -> Result[Vec[SourceFile], FormError]
+    effects { env, fs }
+    capabilities { env, fs }
+{
+    if !fs.exists(input) {
+        return Err(Refused(missing(input)));
+    };
+    let mut paths = [input];
+    if is_folder(input) {
+        paths = collect_aic_files(input);
+    };
+    let mut sources = [];
+    for path in paths {
+        sources = vec.push(sources, SourceFile {path: path, text: source_text(path)?});
+    };
+    Ok(sources)
+}
+
+fn missing(input: String) -> Diagnostic {
+    let error = Diagnostic::error(
+        "E2131",
+        f"there is no file or folder `{input}`",
+        input,
+        Span::new(0, 0),
+    );
+    if path.is_abs(input) {
+        error
+    } else {
+        error.with_help("the path is relative to the folder in which `aic` runs")
+    }
+}
+
+fn is_folder(path: String) -> Bool effects { fs } capabilities { fs } {
+    match fs.metadata(path) {
+        Ok(found) => found.is_dir,
+        Err(_) => false,
+    }
+}
+
+fn source_text(path: String) -> Result[String, FormError] effects { fs } capabilities { fs } {
+    match fs.read_bytes(path) {
+        Ok(data) => match bytes.to_string(data) {
+            Ok(text) => Ok(text),
+            Err(_) => Err(Unreadable("stream did not contain valid UTF-8")),
+        },
+        Err(NotFound) => Err(Unreadable("No such file or directory (os error 2)")),
+        Err(PermissionDenied) => Err(Unreadable("Permission denied (os error 13)")),
+        Err(_) => Err(Unreadable(f"cannot read `{path}`")),
+    }
+}
+
+/// Each `.aic` file below a folder, without hidden files and without `target` and `node_modules`.
+fn collect_aic_files(root: String) -> Vec[String] effects { env, fs } capabilities { env, fs } {
+    let mut found = [];
+    let mut visited: Vec[String] = [];
+    // The paths that come next, from the last one to the first one.
+    let mut left = [root];
+    while let Some(next) = vec.last(left) {
+        left = vec.pop(left);
+        if !is_folder(next) {
+            if path.extension(next) == "aic" {
+                found = vec.push(found, next);
+            };
+            continue;
+        };
+        let whole = whole_path(next);
+        if vec.contains(visited, whole) {
+            continue;
+        };
+        visited = vec.push(visited, whole);
+        let names = vec.sort(fs.list_dir(next).unwrap_or([]), |one: String, other: String| -> Bool {
+            other < one
+        });
+        for name in names {
+            let below = path.join(next, name);
+            let is_left_out = (name == "target" || name == "node_modules") && is_folder(below);
+            if !string.starts_with(name, ".") && !is_left_out {
+                left = vec.push(left, below);
+            };
+        };
+    };
+    found
+}

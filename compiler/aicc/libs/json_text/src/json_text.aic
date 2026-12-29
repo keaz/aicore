@@ -89,6 +89,11 @@ impl JsonText {
         self.scalar(f"{value}");
     }
 
+    /// A number with 128 bits, with all its digits.
+    pub fn write_wide(&mut self, value: UInt128) -> () {
+        self.scalar(f"{value}");
+    }
+
     /// A number that is infinite or not a number is `null`.
     pub fn write_float(&mut self, value: Float) -> () {
         self.scalar(float_text(value));

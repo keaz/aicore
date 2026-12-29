@@ -1,0 +1,114 @@
+/// The bytes that mean something to the lexer.
+///
+/// A source is UTF-8, so no byte of a letter outside of ASCII is one of these. The lexer looks at
+/// bytes where that is enough, because it is faster than to look at each letter.
+module lexer.letters;
+
+import std.bytes;
+import std.result;
+
+const TAB: UInt8 = 9;
+
+const LINE_FEED: UInt8 = 10;
+
+const CARRIAGE_RETURN: UInt8 = 13;
+
+const SPACE: UInt8 = 32;
+
+const QUOTE: UInt8 = 34;
+
+const HASH: UInt8 = 35;
+
+const DOLLAR: UInt8 = 36;
+
+const APOSTROPHE: UInt8 = 39;
+
+const STAR: UInt8 = 42;
+
+const PLUS: UInt8 = 43;
+
+const MINUS: UInt8 = 45;
+
+const DOT: UInt8 = 46;
+
+const SLASH: UInt8 = 47;
+
+const DIGIT_0: UInt8 = 48;
+
+const DIGIT_9: UInt8 = 57;
+
+const UNDERSCORE: UInt8 = 95;
+
+const BACKSLASH: UInt8 = 92;
+
+const BACKTICK: UInt8 = 96;
+
+const SMALL_F: UInt8 = 102;
+
+const SMALL_R: UInt8 = 114;
+
+const SMALL_U: UInt8 = 117;
+
+const OPEN_BRACE: UInt8 = 123;
+
+const CLOSE_BRACE: UInt8 = 125;
+
+/// The first byte that is no ASCII.
+const FIRST_OF_LONG: UInt8 = 128;
+
+/// The byte at a place, and 0 behind the end.
+pub(crate) fn byte_or_zero(data: Bytes, at: Int) -> UInt8 {
+    bytes.byte_at(data, at).unwrap_or(0u8)
+}
+
+/// Whether `word` is at the place `at`.
+pub(crate) fn has_at(data: Bytes, at: Int, word: String) -> Bool {
+    let word = bytes.from_string(word);
+    let len = bytes.byte_len(word);
+    if at + len > bytes.byte_len(data) {
+        return false;
+    };
+    for index in 0..len {
+        if byte_or_zero(data, at + index) != byte_or_zero(word, index) {
+            return false;
+        };
+    };
+    true
+}
+
+pub(crate) fn is_digit(byte: UInt8) -> Bool {
+    byte >= DIGIT_0 && byte <= DIGIT_9
+}
+
+pub(crate) fn is_letter(byte: UInt8) -> Bool {
+    match byte {
+        // `A` to `Z`, `a` to `z`.
+        65..=90 | 97..=122 => true,
+        _ => false,
+    }
+}
+
+/// Whether a name can go on with this byte.
+pub(crate) fn is_word(byte: UInt8) -> Bool {
+    is_letter(byte) || is_digit(byte) || byte == UNDERSCORE
+}
+
+/// The value of a digit in base 16, and 16 for all else.
+pub(crate) fn digit_value(byte: UInt8) -> UInt8 {
+    match byte {
+        48..=57 => byte - 48,
+        65..=70 => byte - 55,
+        97..=102 => byte - 87,
+        _ => 16,
+    }
+}
+
+/// How many bytes the letter has that starts with this byte.
+pub(crate) fn letter_len(byte: UInt8) -> Int {
+    match byte {
+        0..=127 => 1,
+        128..=223 => 2,
+        224..=239 => 3,
+        _ => 4,
+    }
+}

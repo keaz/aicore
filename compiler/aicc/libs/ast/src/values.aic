@@ -2,7 +2,6 @@
 module ast.values;
 
 import json_text;
-import source.span;
 import std.testing;
 import std.vec;
 
@@ -50,15 +49,6 @@ pub fn write_magnitude(json: RefMut[JsonText], magnitude: UInt128) -> () {
         Some(number) => json.write_uint(number),
         None => json.write_string(f"{magnitude}"),
     };
-}
-
-pub fn write_span(json: RefMut[JsonText], span: Span) -> () {
-    json.begin_object();
-    json.write_key("start");
-    json.write_int(span.start);
-    json.write_key("end");
-    json.write_int(span.end);
-    json.end_object();
 }
 
 #[test]

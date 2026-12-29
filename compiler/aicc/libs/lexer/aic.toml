@@ -1,0 +1,10 @@
+[package]
+name = "lexer"
+version = "0.1.0"
+main = "src/lexer.aic"
+
+[dependencies]
+diagnostics = { path = "../diagnostics" }
+json_text = { path = "../json_text" }
+source = { path = "../source" }
+tables = { path = "../tables" }

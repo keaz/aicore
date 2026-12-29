@@ -1,0 +1,494 @@
+/// The tokens of a source.
+module lexer.tokens;
+
+import json_text;
+import source.span;
+import std.option;
+import std.testing;
+import tables.keywords;
+
+#[derive(Eq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub span: Span,
+}
+
+impl Token {
+    /// Moves the places of a token that was read from a part of a file.
+    pub fn moved_by(self: Token, offset: Int) -> Token {
+        Token {
+            kind: match self.kind {
+                Int(literal) => {
+                    let mut literal = literal;
+                    literal.raw_value_span = moved(literal.raw_value_span, offset);
+                    TokenKind::Int(literal)
+                },
+                Float(literal) => {
+                    let mut literal = literal;
+                    literal.raw_value_span = moved(literal.raw_value_span, offset);
+                    TokenKind::Float(literal)
+                },
+                kind => kind,
+            },
+            span: moved(self.span, offset),
+        }
+    }
+}
+
+fn moved(span: Span, offset: Int) -> Span {
+    Span::new(span.start + offset, span.end + offset)
+}
+
+#[derive(Eq)]
+pub enum IntLiteralSuffixToken {
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+}
+
+const INT_SUFFIXES: String = "i8, i16, i32, i64, i128, u8, u16, u32, u64, u128";
+
+impl IntLiteralSuffixToken {
+    pub fn parse(text: String) -> Option[IntLiteralSuffixToken] {
+        match text {
+            "i8" => Some(I8),
+            "i16" => Some(I16),
+            "i32" => Some(I32),
+            "i64" => Some(I64),
+            "i128" => Some(I128),
+            "u8" => Some(U8),
+            "u16" => Some(U16),
+            "u32" => Some(U32),
+            "u64" => Some(U64),
+            "u128" => Some(U128),
+            _ => None,
+        }
+    }
+
+    fn name(self: IntLiteralSuffixToken) -> String {
+        match self {
+            I8 => "I8",
+            I16 => "I16",
+            I32 => "I32",
+            I64 => "I64",
+            I128 => "I128",
+            U8 => "U8",
+            U16 => "U16",
+            U32 => "U32",
+            U64 => "U64",
+            U128 => "U128",
+        }
+    }
+}
+
+#[derive(Eq)]
+pub enum FloatLiteralSuffixToken {
+    F32,
+    F64,
+}
+
+const FLOAT_SUFFIXES: String = "f32, f64";
+
+impl FloatLiteralSuffixToken {
+    pub fn parse(text: String) -> Option[FloatLiteralSuffixToken] {
+        match text {
+            "f32" => Some(F32),
+            "f64" => Some(F64),
+            _ => None,
+        }
+    }
+
+    fn name(self: FloatLiteralSuffixToken) -> String {
+        match self {
+            F32 => "F32",
+            F64 => "F64",
+        }
+    }
+}
+
+#[derive(Eq)]
+pub struct IntLiteralToken {
+    /// The exact value of the digits. The type checker checks whether it fits the type of the
+    /// literal (`E1204`).
+    pub value: UInt128,
+    pub raw_value_span: Span,
+    pub raw_text: String,
+    pub suffix: Option[IntLiteralSuffixToken],
+}
+
+#[derive(Eq)]
+pub struct FloatLiteralToken {
+    pub value: Float,
+    pub raw_value_span: Span,
+    pub raw_text: String,
+    pub suffix: Option[FloatLiteralSuffixToken],
+}
+
+/// A `//` or a `/* */` comment, for tools that write it again. The text starts with `//` or `/*`,
+/// and has no line break and no space behind it.
+#[derive(Eq)]
+pub struct Comment {
+    pub text: String,
+    pub span: Span,
+}
+
+#[derive(Eq)]
+pub enum TokenKind {
+    Ident(String),
+    Int(IntLiteralToken),
+    Float(FloatLiteralToken),
+    String(String),
+    /// An f-string, without its quotes.
+    Template(String),
+    Char(Char),
+    /// The label of a loop, `'outer`, without the quote.
+    Label(String),
+    KwModule,
+    KwImport,
+    KwAsync,
+    KwExtern,
+    KwIntrinsic,
+    KwUnsafe,
+    KwPub,
+    KwPriv,
+    KwCrate,
+    KwFn,
+    KwType,
+    KwConst,
+    KwStruct,
+    KwEnum,
+    KwTrait,
+    KwImpl,
+    KwDyn,
+    KwLet,
+    KwMut,
+    KwReturn,
+    KwIf,
+    KwElse,
+    KwMatch,
+    KwFor,
+    KwIn,
+    KwWhile,
+    KwLoop,
+    KwBreak,
+    KwContinue,
+    KwTrue,
+    KwFalse,
+    KwRequires,
+    KwEnsures,
+    KwWhere,
+    KwInvariant,
+    KwEffects,
+    KwCapabilities,
+    KwNull,
+    KwAwait,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Semi,
+    Dot,
+    DotDot,
+    /// `..=`, a range with its end.
+    DotDotEq,
+    /// `@`, a name for a pattern.
+    At,
+    Arrow,
+    FatArrow,
+    ColonColon,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Caret,
+    Tilde,
+    Eq,
+    EqEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    LShift,
+    RShift,
+    URShift,
+    LShiftEq,
+    RShiftEq,
+    URShiftEq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    AndAnd,
+    Ampersand,
+    Pipe,
+    OrOr,
+    Bang,
+    Hash,
+    Question,
+    Underscore,
+    Eof,
+}
+
+/// The token of a word that is no name.
+pub fn keyword(text: String) -> Option[TokenKind] {
+    match text {
+        "module" => Some(KwModule),
+        "import" => Some(KwImport),
+        "async" => Some(KwAsync),
+        "extern" => Some(KwExtern),
+        "intrinsic" => Some(KwIntrinsic),
+        "unsafe" => Some(KwUnsafe),
+        "pub" => Some(KwPub),
+        "priv" => Some(KwPriv),
+        "crate" => Some(KwCrate),
+        "fn" => Some(KwFn),
+        "type" => Some(KwType),
+        "const" => Some(KwConst),
+        "struct" => Some(KwStruct),
+        "enum" => Some(KwEnum),
+        "trait" => Some(KwTrait),
+        "impl" => Some(KwImpl),
+        "dyn" => Some(KwDyn),
+        "let" => Some(KwLet),
+        "mut" => Some(KwMut),
+        "return" => Some(KwReturn),
+        "if" => Some(KwIf),
+        "else" => Some(KwElse),
+        "match" => Some(KwMatch),
+        "for" => Some(KwFor),
+        "in" => Some(KwIn),
+        "while" => Some(KwWhile),
+        "loop" => Some(KwLoop),
+        "break" => Some(KwBreak),
+        "continue" => Some(KwContinue),
+        "true" => Some(KwTrue),
+        "false" => Some(KwFalse),
+        "requires" => Some(KwRequires),
+        "ensures" => Some(KwEnsures),
+        "where" => Some(KwWhere),
+        "invariant" => Some(KwInvariant),
+        "effects" => Some(KwEffects),
+        "capabilities" => Some(KwCapabilities),
+        "null" => Some(KwNull),
+        "await" => Some(KwAwait),
+        _ => None,
+    }
+}
+
+/// The name of a token without a value.
+pub(crate) fn name_of(kind: TokenKind) -> String {
+    match kind {
+        KwModule => "KwModule",
+        KwImport => "KwImport",
+        KwAsync => "KwAsync",
+        KwExtern => "KwExtern",
+        KwIntrinsic => "KwIntrinsic",
+        KwUnsafe => "KwUnsafe",
+        KwPub => "KwPub",
+        KwPriv => "KwPriv",
+        KwCrate => "KwCrate",
+        KwFn => "KwFn",
+        KwType => "KwType",
+        KwConst => "KwConst",
+        KwStruct => "KwStruct",
+        KwEnum => "KwEnum",
+        KwTrait => "KwTrait",
+        KwImpl => "KwImpl",
+        KwDyn => "KwDyn",
+        KwLet => "KwLet",
+        KwMut => "KwMut",
+        KwReturn => "KwReturn",
+        KwIf => "KwIf",
+        KwElse => "KwElse",
+        KwMatch => "KwMatch",
+        KwFor => "KwFor",
+        KwIn => "KwIn",
+        KwWhile => "KwWhile",
+        KwLoop => "KwLoop",
+        KwBreak => "KwBreak",
+        KwContinue => "KwContinue",
+        KwTrue => "KwTrue",
+        KwFalse => "KwFalse",
+        KwRequires => "KwRequires",
+        KwEnsures => "KwEnsures",
+        KwWhere => "KwWhere",
+        KwInvariant => "KwInvariant",
+        KwEffects => "KwEffects",
+        KwCapabilities => "KwCapabilities",
+        KwNull => "KwNull",
+        KwAwait => "KwAwait",
+        LParen => "LParen",
+        RParen => "RParen",
+        LBrace => "LBrace",
+        RBrace => "RBrace",
+        LBracket => "LBracket",
+        RBracket => "RBracket",
+        Comma => "Comma",
+        Colon => "Colon",
+        Semi => "Semi",
+        Dot => "Dot",
+        DotDot => "DotDot",
+        DotDotEq => "DotDotEq",
+        At => "At",
+        Arrow => "Arrow",
+        FatArrow => "FatArrow",
+        ColonColon => "ColonColon",
+        Plus => "Plus",
+        Minus => "Minus",
+        Star => "Star",
+        Slash => "Slash",
+        Percent => "Percent",
+        Caret => "Caret",
+        Tilde => "Tilde",
+        Eq => "Eq",
+        EqEq => "EqEq",
+        AmpEq => "AmpEq",
+        PipeEq => "PipeEq",
+        CaretEq => "CaretEq",
+        PlusEq => "PlusEq",
+        MinusEq => "MinusEq",
+        StarEq => "StarEq",
+        SlashEq => "SlashEq",
+        PercentEq => "PercentEq",
+        LShift => "LShift",
+        RShift => "RShift",
+        URShift => "URShift",
+        LShiftEq => "LShiftEq",
+        RShiftEq => "RShiftEq",
+        URShiftEq => "URShiftEq",
+        Ne => "Ne",
+        Lt => "Lt",
+        Le => "Le",
+        Gt => "Gt",
+        Ge => "Ge",
+        AndAnd => "AndAnd",
+        Ampersand => "Ampersand",
+        Pipe => "Pipe",
+        OrOr => "OrOr",
+        Bang => "Bang",
+        Hash => "Hash",
+        Question => "Question",
+        Underscore => "Underscore",
+        Eof => "Eof",
+        Ident(_) => "Ident",
+        Int(_) => "Int",
+        Float(_) => "Float",
+        String(_) => "String",
+        Template(_) => "Template",
+        Char(_) => "Char",
+        Label(_) => "Label",
+    }
+}
+
+/// The JSON of `serde` for the token of the reference.
+pub fn write_token(json: RefMut[JsonText], token: Token) -> () {
+    json.begin_object();
+    json.write_key("kind");
+    write_kind(json, token.kind);
+    json.write_key("span");
+    write_span(json, token.span);
+    json.end_object();
+}
+
+pub fn write_comment(json: RefMut[JsonText], comment: Comment) -> () {
+    json.begin_object();
+    json.write_key("text");
+    json.write_string(comment.text);
+    json.write_key("span");
+    write_span(json, comment.span);
+    json.end_object();
+}
+
+fn write_kind(json: RefMut[JsonText], kind: TokenKind) -> () {
+    match kind {
+        Ident(text) | String(text) | Template(text) | Label(text) => {
+            json.begin_object();
+            json.write_key(name_of(kind));
+            json.write_string(text);
+            json.end_object();
+        },
+        Char(letter) => {
+            json.begin_object();
+            json.write_key("Char");
+            json.write_string(f"{letter}");
+            json.end_object();
+        },
+        Int(literal) => {
+            json.begin_object();
+            json.write_key("Int");
+            json.begin_object();
+            json.write_key("value");
+            json.write_wide(literal.value);
+            write_literal(
+                json,
+                literal.raw_value_span,
+                literal.raw_text,
+                literal.suffix.map(
+                    IntLiteralSuffixToken::name,
+                ),
+            );
+            json.end_object();
+            json.end_object();
+        },
+        Float(literal) => {
+            json.begin_object();
+            json.write_key("Float");
+            json.begin_object();
+            json.write_key("value");
+            json.write_float(literal.value);
+            write_literal(
+                json,
+                literal.raw_value_span,
+                literal.raw_text,
+                literal.suffix.map(
+                    FloatLiteralSuffixToken::name,
+                ),
+            );
+            json.end_object();
+            json.end_object();
+        },
+        _ => json.write_string(name_of(kind)),
+    };
+}
+
+fn write_literal(
+    json: RefMut[JsonText],
+    span: Span,
+    text: String,
+    suffix: Option[String],
+) -> () {
+    json.write_key("raw_value_span");
+    write_span(json, span);
+    json.write_key("raw_text");
+    json.write_string(text);
+    json.write_key("suffix");
+    match suffix {
+        Some(name) => json.write_string(name),
+        None => json.write_null(),
+    };
+}
+
+#[test]
+fn test_each_keyword_of_the_table_has_its_token() -> () effects { panic } {
+    for word in keywords() {
+        assert_eq(keyword(word.word).map(name_of).unwrap_or(word.word), word.token);
+    };
+    assert(keyword("name").is_none());
+}

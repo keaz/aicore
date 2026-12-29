@@ -1,0 +1,563 @@
+/// Where an f-string ends, and where the code between its braces is.
+///
+/// The code between `{` and `}` is code of the program: strings, chars, comments and other
+/// f-strings in it can have quotes and braces of their own. A string in it can also stand
+/// between `\"`, as in `f"{pad(\"-\")}"`, for a writer who takes the whole f-string for one
+/// string. Outside of the braces `\"` is a quote of the text, as in each string.
+module lexer.templates;
+
+import diagnostics.diagnostics;
+import lexer.letters;
+import source.span;
+import std.bytes;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+/// `{` without a `}` could take the rest of a file. No written expression is longer.
+const MAX_LINE_BREAKS: Int = 50;
+
+/// The f-strings that can be inside of each other.
+const MAX_NESTED: Int = 50;
+
+const LET_FIRST: String = "bind the value with `let` first, and write its name between the braces";
+
+/// Why an f-string is wrong.
+#[derive(Eq)]
+pub(crate) struct Fault {
+    at: Span,
+    kind: FaultKind,
+}
+
+#[derive(Eq)]
+enum FaultKind {
+    /// No `}`.
+    Open,
+    /// The expression goes over more than one line.
+    LineBreak,
+    /// `//` hides the `}`.
+    Comment,
+    /// A string starts with `\"` and has no `\"` at its end.
+    OpenString,
+    /// `\\` in a string between `\"`: one backslash, or the start of `\\n`?
+    Backslash,
+    /// More than `MAX_NESTED` f-strings.
+    Nested,
+    /// `r\"..\"` or `\"\"\"..\"\"\"`.
+    SpecialString,
+}
+
+impl Fault {
+    /// The fault of an f-string that ends at `end`. It has at least one byte.
+    pub(crate) fn ending_at(self: Fault, end: Int) -> Fault {
+        let mut last = if end > self.at.start {
+            end
+        } else {
+            self.at.start + 1
+        };
+        if self.at.end < last {
+            last = self.at.end;
+        };
+        Fault {at: Span::new(self.at.start, last), kind: self.kind}
+    }
+
+    pub(crate) fn diagnostic(self: Fault, file: String) -> Diagnostic {
+        let (message, helps) = match self.kind {
+            Open => (
+                "unterminated interpolation expression",
+                ["close the expression with `}`, or write `{{` for a brace of the text"],
+            ),
+            LineBreak => (
+                "an expression in an f-string cannot go over more than one line",
+                [LET_FIRST],
+            ),
+            Comment => (
+                "a `//` comment in an f-string hides the end of the expression",
+                ["write the comment outside of the f-string"],
+            ),
+            OpenString => (
+                "the string that starts with `\\\"` has no `\\\"` at its end",
+                ["a string between the braces can have plain quotes: `f\"{pad(\"-\")}\"`"],
+            ),
+            Backslash => (
+                "`\\\\` in a string between `\\\"` can mean one backslash or two",
+                [
+                    "take plain quotes for this string: `f\"{pad(\"\\\\\")}\"` has one backslash",
+                    LET_FIRST,
+                ],
+            ),
+            Nested => ("too many f-strings inside of each other", [LET_FIRST]),
+            SpecialString => (
+                "a raw or multiline string between the braces of an f-string needs plain quotes",
+                ["write `r\"..\"` or `\"\"\"..\"\"\"` without `\\`", LET_FIRST],
+            ),
+        };
+        let mut error = Diagnostic::error("E1001", message, file, self.at);
+        for help in helps {
+            error = error.with_help(help);
+        };
+        error
+    }
+}
+
+/// What the scan is in, from the outside to the inside.
+enum Part {
+    /// The text of an f-string that starts at `start`. With `escaped`, `\"` ends it.
+    Text { start: Int, escaped: Bool },
+    /// The code after the `{` at `start`, in `depth` more braces.
+    Code { start: Int, depth: Int },
+}
+
+/// Where the outermost part ends, and the first fault that does not hide the end.
+pub(crate) struct Scanned {
+    pub(crate) end: Int,
+    pub(crate) fault: Option[Fault],
+}
+
+struct Scan {
+    text: Bytes,
+    len: Int,
+    /// Where the outermost part starts.
+    start: Int,
+    at: Int,
+    open: Vec[Part],
+    /// The first fault that does not hide the end.
+    fault: Option[Fault],
+    line_breaks: Int,
+}
+
+/// Goes on, or stops with the fault that hides the end.
+type Step = Result[(), Fault];
+
+/// The same, with the place of the quote or the brace that ends the innermost part.
+type End = Result[Option[Int], Fault];
+
+impl Scan {
+    fn new(text: Bytes, at: Int, part: Part) -> Scan {
+        Scan {
+            text: text,
+            len: bytes.byte_len(text),
+            start: at,
+            at: at,
+            open: [part],
+            fault: None,
+            line_breaks: 0,
+        }
+    }
+
+    /// The place of the quote or the brace that ends the outermost part.
+    fn run(&mut self) -> Result[Int, Fault] {
+        loop {
+            let closed_at = match self.open[self.open.len() - 1] {
+                Text { start, escaped } => self.text(start, escaped)?,
+                Code { .. } => self.code()?,
+            };
+            if let Some(end) = closed_at {
+                self.open = vec.pop(self.open);
+                if self.open.len() == 0 {
+                    return Ok(end);
+                };
+            };
+        }
+    }
+
+    fn byte(&self) -> UInt8 {
+        byte_or_zero(self.text, self.at)
+    }
+
+    fn is_at_end(&self) -> Bool {
+        self.at >= self.len
+    }
+
+    fn has(&self, word: String) -> Bool {
+        has_at(self.text, self.at, word)
+    }
+
+    /// Notes a fault that does not hide the end of the f-string.
+    fn note(&mut self, start: Int, end: Int, kind: FaultKind) -> () {
+        if self.fault.is_none() {
+            self.fault = Some(Fault {at: Span::new(start, end), kind: kind});
+        };
+    }
+
+    fn stopped(&self, start: Int, kind: FaultKind) -> Fault {
+        // Behind a `{` without `}`, a line break says nothing.
+        if let Some(first) = self.fault {
+            if first.kind != LineBreak {
+                return first;
+            };
+        };
+        let mut end = if self.at < self.len {
+            self.at
+        } else {
+            self.len
+        };
+        if end < start {
+            end = start;
+        };
+        Fault {at: Span::new(start, end), kind: kind}
+    }
+
+    /// The text ends inside of an expression.
+    fn never_closed(&self) -> Fault {
+        for back in 1..=self.open.len() {
+            if let Code { start, .. } = self.open[self.open.len() - back] {
+                return self.stopped(start, Open);
+            };
+        };
+        self.stopped(self.start, Open)
+    }
+
+    /// One step in the text of an f-string, or the place of the quote that ends it.
+    fn text(&mut self, start: Int, escaped: Bool) -> End {
+        let at = self.at;
+        if self.is_at_end() {
+            return Err(self.never_closed());
+        };
+        match self.byte() {
+            LINE_FEED => return Err(self.never_closed()),
+            QUOTE if escaped => return Err(self.stopped(start, OpenString)),
+            QUOTE => {
+                self.at += 1;
+                return Ok(Some(at));
+            },
+            BACKSLASH if escaped && self.has("\\\"") => {
+                self.at += 2;
+                return Ok(Some(at));
+            },
+            BACKSLASH => self.escape(escaped),
+            OPEN_BRACE if self.has("{{") => {
+                self.at += 2;
+            },
+            OPEN_BRACE => {
+                self.at += 1;
+                self.open = vec.push(self.open, Code {start: at, depth: 0});
+            },
+            _ => {
+                self.at += 1;
+            },
+        };
+        Ok(None)
+    }
+
+    /// Goes behind an escape. `escaped` says that it is between `\"`.
+    fn escape(&mut self, escaped: Bool) -> () {
+        if escaped && self.has("\\\\") {
+            self.note(self.at, self.at + 2, Backslash);
+        };
+        if !self.has("\\u{") {
+            self.at += 2;
+            return;
+        };
+        self.at += 3;
+        while digit_value(self.byte()) < 16 {
+            self.at += 1;
+        };
+        if self.byte() == CLOSE_BRACE {
+            self.at += 1;
+        };
+    }
+
+    /// One step in the code, or the place of the `}` that ends it.
+    fn code(&mut self) -> End {
+        let at = self.at;
+        if self.is_at_end() {
+            return Err(self.never_closed());
+        };
+        let next = byte_or_zero(self.text, at + 1);
+        match self.byte() {
+            LINE_FEED => {
+                self.at += 1;
+                self.line_break(at)?;
+            },
+            QUOTE if self.has("\"\"\"") => self.long(3, "\"\"\"", true)?,
+            QUOTE => self.string()?,
+            BACKSLASH if self.has("\\\"\\\"\\\"") => self.special(6, "\\\"\\\"\\\"")?,
+            BACKSLASH if self.has("\\\"") => self.escaped_string()?,
+            APOSTROPHE => self.char_or_label(),
+            SMALL_F | DOLLAR if next == QUOTE => {
+                self.at += 2;
+                self.nested(at, false)?;
+            },
+            SMALL_F | DOLLAR if has_at(self.text, at + 1, "\\\"") => {
+                self.at += 3;
+                self.nested(at, true)?;
+            },
+            SMALL_R if self.raw_string()? => (),
+            SLASH if next == SLASH => {
+                self.at += 2;
+                return Err(self.stopped(at, Comment));
+            },
+            SLASH if next == STAR => self.comment()?,
+            OPEN_BRACE => {
+                self.at += 1;
+                self.change_depth(1);
+            },
+            CLOSE_BRACE => {
+                self.at += 1;
+                if self.change_depth(-1) < 0 {
+                    return Ok(Some(at));
+                };
+            },
+            // The `f` at the end of a name starts no f-string.
+            byte if is_word(byte) => while is_word(self.byte()) {
+                self.at += 1;
+            },
+            _ => {
+                self.at += 1;
+            },
+        };
+        Ok(None)
+    }
+
+    /// Changes the number of open braces in the code of the innermost part, and returns it.
+    fn change_depth(&mut self, change: Int) -> Int {
+        let last = self.open.len() - 1;
+        match self.open[last] {
+            Code { start, depth } => {
+                self.open[last] = Code {start: start, depth: depth + change};
+                depth + change
+            },
+            Text { .. } => 0,
+        }
+    }
+
+    /// An f-string in the code.
+    fn nested(&mut self, start: Int, escaped: Bool) -> Step {
+        self.open = vec.push(self.open, Text {start: start, escaped: escaped});
+        // Between two of them is the code of the outer one.
+        if self.open.len() > 2 * MAX_NESTED {
+            Err(self.stopped(start, Nested))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn line_break(&mut self, at: Int) -> Step {
+        self.note(at, at + 1, LineBreak);
+        self.line_breaks += 1;
+        if self.line_breaks > MAX_LINE_BREAKS {
+            Err(self.never_closed())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Goes behind a part that can have line breaks: `start` bytes, and all up to `end`.
+    fn long(&mut self, start: Int, end: String, has_escapes: Bool) -> Step {
+        self.at += start;
+        while !self.has(end) {
+            if self.is_at_end() {
+                return Err(self.never_closed());
+            };
+            match self.byte() {
+                LINE_FEED => {
+                    self.line_break(self.at)?;
+                    self.at += 1;
+                },
+                BACKSLASH if has_escapes => {
+                    self.at += 2;
+                },
+                _ => {
+                    self.at += 1;
+                },
+            };
+        };
+        self.at += string.byte_count(end);
+        Ok(())
+    }
+
+    /// `".."`.
+    fn string(&mut self) -> Step {
+        self.at += 1;
+        loop {
+            if self.is_at_end() {
+                return Err(self.never_closed());
+            };
+            match self.byte() {
+                LINE_FEED => return Err(self.never_closed()),
+                QUOTE => break,
+                BACKSLASH => self.escape(false),
+                _ => {
+                    self.at += 1;
+                },
+            };
+        };
+        self.at += 1;
+        Ok(())
+    }
+
+    /// `\"..\"`.
+    fn escaped_string(&mut self) -> Step {
+        let start = self.at;
+        self.at += 2;
+        while !self.has("\\\"") {
+            if self.is_at_end() {
+                return Err(self.stopped(start, OpenString));
+            };
+            match self.byte() {
+                LINE_FEED | QUOTE => return Err(self.stopped(start, OpenString)),
+                BACKSLASH => self.escape(true),
+                _ => {
+                    self.at += 1;
+                },
+            };
+        };
+        self.at += 2;
+        Ok(())
+    }
+
+    /// A raw or multiline string between `\"`, which starts here with `len` bytes.
+    fn special(&mut self, len: Int, end: String) -> Step {
+        self.note(self.at, self.at + len, SpecialString);
+        self.long(len, end, false)
+    }
+
+    /// Whether a raw string starts here. Then the scan goes behind it.
+    fn raw_string(&mut self) -> Result[Bool, Fault] {
+        let mut hashes = 0;
+        while byte_or_zero(self.text, self.at + 1 + hashes) == HASH {
+            hashes += 1;
+        };
+        let quote = self.at + 1 + hashes;
+        let end = string.repeat("#", hashes);
+        if byte_or_zero(self.text, quote) == QUOTE {
+            self.long(hashes + 2, f"\"{end}", false)?;
+            return Ok(true);
+        };
+        if has_at(self.text, quote, "\\\"") {
+            self.special(hashes + 3, f"\\\"{end}")?;
+            return Ok(true);
+        };
+        Ok(false)
+    }
+
+    /// The same as `Lexer.lex_char`.
+    fn char_or_label(&mut self) -> () {
+        self.at += 1;
+        let start = self.at;
+        let mut end = start;
+        while is_word(byte_or_zero(self.text, end)) {
+            end += 1;
+        };
+        let starts_name = end > start && !is_digit(self.byte());
+        if starts_name && byte_or_zero(self.text, end) != APOSTROPHE {
+            self.at = end;
+            return;
+        };
+        if !self.is_at_end() {
+            match self.byte() {
+                BACKSLASH => self.escape(false),
+                APOSTROPHE | LINE_FEED => (),
+                _ => {
+                    self.at += 1;
+                },
+            };
+        };
+        while !self.is_at_end() && self.byte() != APOSTROPHE && self.byte() != LINE_FEED {
+            self.at += 1;
+        };
+        if self.byte() == APOSTROPHE {
+            self.at += 1;
+        };
+    }
+
+    /// `/* .. */` with the comments in it.
+    fn comment(&mut self) -> Step {
+        let mut depth = 0;
+        loop {
+            if self.has("/*") {
+                depth += 1;
+                self.at += 2;
+            } else if self.has("*/") {
+                depth -= 1;
+                self.at += 2;
+                if depth == 0 {
+                    return Ok(());
+                };
+            } else if self.is_at_end() {
+                return Err(self.never_closed());
+            } else {
+                if self.byte() == LINE_FEED {
+                    self.line_break(self.at)?;
+                };
+                self.at += 1;
+            };
+        }
+    }
+}
+
+/// The end of the text of an f-string that starts at `start` in `source`. With `escaped`, `\"` ends
+/// it.
+pub(crate) fn end_of_template(source: Bytes, start: Int, escaped: Bool) -> Result[Scanned, Fault] {
+    let mut scan = Scan::new(source, start, Text {start: start, escaped: escaped});
+    let end = scan.run()?;
+    Ok(Scanned {end: end, fault: scan.fault})
+}
+
+/// The places of the expressions in `raw`, the text of a `TokenKind::Template`.
+pub fn template_expressions(raw: String) -> Vec[Span] {
+    let mut scan = Scan::new(bytes.from_string(raw), 0, Text {start: 0, escaped: false});
+    let mut found = [];
+    while !scan.is_at_end() {
+        let was_open = scan.open.len();
+        if scan.text(0, false).is_err() {
+            break;
+        };
+        if scan.open.len() > was_open {
+            scan.open = vec.pop(scan.open);
+            let start = scan.at;
+            let Some(end) = end_of_expression(raw, start) else {
+                break
+            };
+            found = vec.push(found, Span::new(start, end));
+            scan.at = end + 1;
+        };
+    };
+    found
+}
+
+/// The place of the `}` that ends the expression at `start` in the text of an f-string.
+pub fn end_of_expression(raw: String, start: Int) -> Option[Int] {
+    let brace = if start > 0 {
+        start - 1
+    } else {
+        0
+    };
+    let mut scan = Scan::new(bytes.from_string(raw), start, Code {start: brace, depth: 0});
+    match scan.run() {
+        Ok(end) => Some(end),
+        Err(_) => None,
+    }
+}
+
+/// Where the text of an f-string token starts in it: behind `f"` or, in an expression of
+/// another f-string, behind `f\"`.
+pub fn template_text_start(token: Span, raw: String) -> Int {
+    let quotes = token.end - token.start - string.byte_count(raw) - 1;
+    1 + if quotes > 0 {
+        quotes / 2
+    } else {
+        0
+    }
+}
+
+/// The first quote from `start` on in the line that is not `\"`: the end of an f-string whose braces do not
+/// say where it is.
+pub(crate) fn first_quote(data: Bytes, start: Int) -> Option[Int] {
+    let mut at = start;
+    while at < bytes.byte_len(data) {
+        match byte_or_zero(data, at) {
+            LINE_FEED => return None,
+            QUOTE => return Some(at),
+            BACKSLASH => {
+                at += 2;
+            },
+            _ => {
+                at += 1;
+            },
+        };
+    };
+    None
+}

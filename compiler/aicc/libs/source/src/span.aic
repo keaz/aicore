@@ -1,6 +1,8 @@
 /// The place of a part of a source.
 module source.span;
 
+import json_text;
+
 /// The bytes from `start` to the one before `end`.
 #[derive(Eq)]
 pub struct Span {
@@ -28,6 +30,15 @@ impl Span {
             },
         }
     }
+}
+
+pub fn write_span(json: RefMut[JsonText], span: Span) -> () {
+    json.begin_object();
+    json.write_key("start");
+    json.write_int(span.start);
+    json.write_key("end");
+    json.write_int(span.end);
+    json.end_object();
 }
 
 #[test]

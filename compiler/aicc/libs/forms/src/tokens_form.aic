@@ -1,0 +1,61 @@
+/// The form of the tokens.
+module forms.tokens_form;
+
+import diagnostics.diagnostics;
+import diagnostics.short_names;
+import forms.files;
+import forms.records;
+import json_text;
+import lexer.lexer;
+import lexer.tokens;
+import std.option;
+import std.result;
+
+const TOKENS_VERSION: Int = 1;
+
+/// Prints the tokens of each source, with its comments and the errors of the lexer. An f-string is
+/// one token. The tokens of its expressions follow it. The result says whether there is no error.
+pub fn print_tokens(input: String, names: ShortNames) -> Result[Bool, FormError]
+    effects { env, fs, io }
+    capabilities { env, fs, io }
+{
+    let sources = sources_of(input)?;
+    let mut records = Records::new("tokens", TOKENS_VERSION);
+    for source in sources {
+        let file = names.of_file(source.path);
+        records.record("file", |json: RefMut[JsonText]| -> () {
+            json.write_string(file);
+        });
+        let lexed = lex_with_comments(source.text, file);
+        for token in lexed.tokens {
+            print_token(&mut records, "token", token);
+            if let Template(_) = token.kind {
+                for inner in tokens_in_template(source.text, token) {
+                    print_token(&mut records, "token_in_template", inner);
+                };
+            };
+        };
+        for comment in lexed.comments {
+            records.record("comment", |json: RefMut[JsonText]| -> () {
+                write_comment(json, comment);
+            });
+        };
+        let shown = attach_line_columns(lexed.diagnostics, |_file: String| -> Option[String] {
+            Some(source.text)
+        });
+        for diagnostic in shown {
+            records.diagnostic(names.in_diagnostic(diagnostic));
+        };
+    };
+    records.print();
+    Ok(!records.has_errors)
+}
+
+fn print_token(records: RefMut[Records], kind: String, token: Token) -> ()
+    effects { io }
+    capabilities { io }
+{
+    records.record(kind, |json: RefMut[JsonText]| -> () {
+        write_token(json, token);
+    });
+}

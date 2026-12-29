@@ -2,3 +2,6 @@
 name = "source"
 version = "0.1.0"
 main = "src/span.aic"
+
+[dependencies]
+json_text = { path = "../json_text" }

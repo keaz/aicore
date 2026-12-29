@@ -1,0 +1,101 @@
+/// Text in the quotes of another language: `'abc'`, `'''abc'''`, `f'{x}'` and `` `abc ${x}` ``.
+///
+/// The error has a fix with a string of this language, and the parser gets the tokens of that
+/// string. So it reports nothing about the text itself.
+module lexer.foreign_text;
+
+import lexer.letters;
+import std.bytes;
+import std.option;
+import std.string;
+
+/// The bytes before the first `quote` that has no `\` in front.
+pub(crate) fn end_of_text(text: String, quote: String) -> Option[Int] {
+    let data = bytes.from_string(text);
+    let mut at = 0;
+    while at < bytes.byte_len(data) {
+        if has_at(data, at, quote) {
+            return Some(at);
+        };
+        at += if byte_or_zero(data, at) == BACKSLASH {
+            2
+        } else {
+            1
+        };
+    };
+    None
+}
+
+/// The text for double quotes: `"` needs a `\` there, and `quote` does not.
+pub(crate) fn with_escaped_quotes(text: String, quote: UInt8) -> String {
+    let data = bytes.from_string(text);
+    let len = bytes.byte_len(data);
+    let mut result = "";
+    // The bytes from here on are not in the result yet.
+    let mut start = 0;
+    let mut at = 0;
+    while at < len {
+        match byte_or_zero(data, at) {
+            BACKSLASH => {
+                if at + 1 < len && byte_or_zero(data, at + 1) == quote {
+                    result += bytes.byte_substring(text, start, at);
+                    start = at + 1;
+                };
+                at += 2;
+            },
+            QUOTE => {
+                result += bytes.byte_substring(text, start, at) + "\\";
+                start = at;
+                at += 1;
+            },
+            _ => {
+                at += 1;
+            },
+        };
+    };
+    result + bytes.byte_substring(text, start, len)
+}
+
+/// `a {b}` for `a ${b}`.
+pub(crate) fn template(text: String) -> Option[String] {
+    let mut result = "";
+    let mut rest = text;
+    while let Some(at) = string.index_of(rest, "${") {
+        result += with_braces(bytes.byte_substring(rest, 0, at));
+        let inner = behind(rest, at + 2);
+        let end = end_of_braces(inner)?;
+        result += f"{{{string.trim(bytes.byte_substring(inner, 0, end))}}}";
+        rest = behind(inner, end + 1);
+    };
+    Some(result + with_braces(rest))
+}
+
+fn behind(text: String, start: Int) -> String {
+    bytes.byte_substring(text, start, string.byte_count(text))
+}
+
+/// The place of the `}` for a `{` before the text.
+fn end_of_braces(text: String) -> Option[Int] {
+    let data = bytes.from_string(text);
+    let mut depth = 1;
+    for at in 0..bytes.byte_len(data) {
+        match byte_or_zero(data, at) {
+            OPEN_BRACE => {
+                depth += 1;
+            },
+            CLOSE_BRACE => {
+                depth -= 1;
+            },
+            _ => (),
+        };
+        if depth == 0 {
+            return Some(at);
+        };
+    };
+    None
+}
+
+fn with_braces(text: String) -> String {
+    let text = with_escaped_quotes(text, BACKTICK);
+    string.replace(string.replace(text, "{", "\\{"), "}", "\\}")
+}

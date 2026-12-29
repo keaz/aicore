@@ -2,24 +2,62 @@
 module aicc.main;
 
 import diagnostics.diagnostics;
+import diagnostics.short_names;
 import diagnostics.written;
+import forms.files;
+import forms.tokens_form;
 import source.span;
 import std.env;
 import std.io;
+import std.result;
 import std.vec;
 import tables.version;
 
-/// The exit code for a wrong command line.
+const EXIT_OK: Int = 0;
+
+const EXIT_DIAGNOSTIC_ERROR: Int = 1;
+
 const EXIT_USAGE_ERROR: Int = 2;
 
-fn main() -> Int effects { env, io } capabilities { env, io } {
-    let arguments = env.args();
-    if arguments.len() == 2 && arguments[1] == "--version" {
-        println_str(f"aicc {COMPILER_VERSION}");
-        return 0;
-    };
-    eprint_str(diagnostics_pretty([unknown_command()]));
-    EXIT_USAGE_ERROR
+const EXIT_INTERNAL_ERROR: Int = 3;
+
+/// Without a path, a command takes the program of the package in the current folder.
+const USUAL_INPUT: String = "src/main.aic";
+
+fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
+    // A form always has such paths, and no other command here has a path in its output.
+    let arguments = vec.filter_vec(env.args(), |argument: String| -> Bool {
+        argument != "--relative-paths"
+    });
+    match vec.get(arguments, 1).unwrap_or("") {
+        "--version" if arguments.len() == 2 => {
+            println_str(f"aicc {COMPILER_VERSION}");
+            EXIT_OK
+        },
+        "tokens" if arguments.len() <= 3 => {
+            tokens(vec.get(arguments, 2).unwrap_or(USUAL_INPUT))
+        },
+        _ => {
+            eprint_str(diagnostics_pretty([unknown_command()]));
+            EXIT_USAGE_ERROR
+        },
+    }
+}
+
+fn tokens(input: String) -> Int effects { env, fs, io } capabilities { env, fs, io } {
+    let names = ShortNames::here();
+    match print_tokens(input, names) {
+        Ok(true) => EXIT_OK,
+        Ok(false) => EXIT_DIAGNOSTIC_ERROR,
+        Err(Refused(diagnostic)) => {
+            eprint_str(diagnostics_pretty([names.in_diagnostic(diagnostic)]));
+            EXIT_DIAGNOSTIC_ERROR
+        },
+        Err(Unreadable(reason)) => {
+            eprint_str(f"internal error: {names.in_text(reason)}\n");
+            EXIT_INTERNAL_ERROR
+        },
+    }
 }
 
 fn unknown_command() -> Diagnostic {
@@ -31,5 +69,7 @@ fn unknown_command() -> Diagnostic {
     );
     // The command line is no file.
     diagnostic.spans = [];
-    diagnostic.with_help("it has only `--version` until the commands of `aic` are ported to it")
+    diagnostic.with_help(
+        "it has only `tokens` and `--version` until the commands of `aic` are ported to it",
+    )
 }

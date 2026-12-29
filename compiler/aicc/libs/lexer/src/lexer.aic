@@ -1,0 +1,1043 @@
+/// From the text of a source to its tokens.
+module lexer.lexer;
+
+import diagnostics.diagnostics;
+import lexer.foreign_text;
+import lexer.letters;
+import lexer.templates;
+import lexer.tokens;
+import source.span;
+import std.bytes;
+import std.char;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+const LARGEST_NUMBER: UInt128 = 340282366920938463463374607431768211455;
+
+const ONE_CHARACTER: String = "char literal must contain exactly one Unicode codepoint";
+
+/// The value of the digits of an integer literal as the source has them: decimal, `0x`, `0b` or
+/// `0o`, with `_` between them (`1_000`, `0xFF_FF`, `0b1010_0101`).
+pub fn parse_int_literal_text(text: String) -> Option[UInt128] {
+    let data = bytes.from_string(string.trim(text));
+    let radix = radix_at(data, 0);
+    let mut value = 0u128;
+    let mut has_digit = false;
+    let start = if radix == 10 {
+        0
+    } else {
+        2
+    };
+    for at in start..bytes.byte_len(data) {
+        let byte = byte_or_zero(data, at);
+        if byte == UNDERSCORE {
+            continue;
+        };
+        let digit = digit_value(byte);
+        if digit >= radix {
+            return None;
+        };
+        value = value.checked_mul(radix as UInt128)?.checked_add(digit as UInt128)?;
+        has_digit = true;
+    };
+    if has_digit {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// The base of the integer literal at a place.
+fn radix_at(data: Bytes, at: Int) -> UInt8 {
+    if byte_or_zero(data, at) != DIGIT_0 {
+        return 10;
+    };
+    match byte_or_zero(data, at + 1) {
+        // `x`, `b` and `o`, small or large.
+        120 | 88 => 16,
+        98 | 66 => 2,
+        111 | 79 => 8,
+        _ => 10,
+    }
+}
+
+/// The value of a multiline string from its raw contents: see `Lexer.lex_multiline_string`.
+fn dedent_multiline(raw: String) -> String {
+    let body = if string.starts_with(raw, "\r\n") {
+        without_start(raw, 2)
+    } else if string.starts_with(raw, "\n") {
+        without_start(raw, 1)
+    } else {
+        raw
+    };
+    let Some(last_break) = string.last_index_of(body, "\n") else {
+        return body
+    };
+    let indent = without_start(body, last_break + 1);
+    if string.replace(string.replace(indent, " ", ""), "\t", "") != "" {
+        return body;
+    };
+    let mut end = last_break;
+    if string.ends_with(bytes.byte_substring(body, 0, end), "\r") {
+        end -= 1;
+    };
+    let mut lines = [];
+    for line in string.split(bytes.byte_substring(body, 0, end), "\n") {
+        lines = vec.push(lines, if string.starts_with(line, indent) {
+            without_start(line, string.byte_count(indent))
+        } else {
+            line
+        });
+    };
+    string.join(lines, "\n")
+}
+
+fn without_start(text: String, len: Int) -> String {
+    bytes.byte_substring(text, len, string.byte_count(text))
+}
+
+/// The tokens of a source and its errors.
+pub struct Lexed {
+    pub tokens: Vec[Token],
+    /// Only `lex_with_comments` fills them.
+    pub comments: Vec[Comment],
+    pub diagnostics: Vec[Diagnostic],
+}
+
+pub fn lex(source: String, file: String) -> Lexed {
+    let mut lexer = Lexer::new(source, file);
+    lexer.scan(false);
+    lexer.lexed()
+}
+
+/// Like `lex`, and also gives the comments in the order of the source.
+pub fn lex_with_comments(source: String, file: String) -> Lexed {
+    let mut lexer = Lexer::new(source, file);
+    lexer.keep_comments = true;
+    lexer.scan(false);
+    lexer.lexed()
+}
+
+/// Lexes an expression of an f-string, where a string can stand between `\"`.
+pub fn lex_template_expression(source: String, file: String) -> Lexed {
+    let mut lexer = Lexer::new(source, file);
+    lexer.in_template = true;
+    lexer.scan(false);
+    lexer.lexed()
+}
+
+/// The tokens up to the first item. The lexer still handles comments, keywords and wrong tokens
+/// exactly as for the full parser.
+pub fn declarations(source: String) -> Vec[Token] {
+    let mut lexer = Lexer::new(source, "");
+    lexer.scan(true);
+    lexer.tokens
+}
+
+/// The tokens of all expressions in the f-string `token` of `source`, also those of an f-string in
+/// an expression, with their places in `source`.
+pub fn tokens_in_template(source: String, token: Token) -> Vec[Token] {
+    let mut found = [];
+    let mut left = [token];
+    while let Some(token) = vec.last(left) {
+        left = vec.pop(left);
+        let Template(raw) = token.kind else {
+            continue
+        };
+        let text = token.span.start + template_text_start(token.span, raw);
+        for expression in template_expressions(raw) {
+            let offset = text + expression.start;
+            let code = bytes.byte_substring(source, offset, text + expression.end);
+            for inner in lex_template_expression(code, "").tokens {
+                match inner.kind {
+                    Eof => (),
+                    Template(_) => {
+                        left = vec.push(left, inner.moved_by(offset));
+                    },
+                    _ => {
+                        found = vec.push(found, inner.moved_by(offset));
+                    },
+                };
+            };
+        };
+    };
+    vec.sort(found, |one: Token, other: Token| -> Bool {
+        one.span.start < other.span.start
+    })
+}
+
+struct Lexer {
+    source: String,
+    data: Bytes,
+    len: Int,
+    file: String,
+    offset: Int,
+    diagnostics: Vec[Diagnostic],
+    tokens: Vec[Token],
+    keep_comments: Bool,
+    comments: Vec[Comment],
+    /// The source is an expression of an f-string, where a string can stand between `\"`.
+    in_template: Bool,
+}
+
+impl Lexer {
+    fn new(source: String, file: String) -> Lexer {
+        Lexer {
+            source: source,
+            data: bytes.from_string(source),
+            len: string.byte_count(source),
+            file: file,
+            offset: 0,
+            diagnostics: [],
+            tokens: [],
+            keep_comments: false,
+            comments: [],
+            in_template: false,
+        }
+    }
+
+    fn lexed(self) -> Lexed {
+        Lexed {tokens: self.tokens, comments: self.comments, diagnostics: self.diagnostics}
+    }
+
+    /// With `only_declarations`, it stops at the first item.
+    fn scan(&mut self, only_declarations: Bool) -> () {
+        let mut at_start = true;
+        while !self.is_at_end() {
+            let before = self.tokens.len();
+            self.next_token();
+            if only_declarations && self.tokens.len() > before {
+                let kind = self.tokens[before].kind;
+                let is_item = match kind {
+                    KwModule | KwImport => false,
+                    KwFn | KwPub | KwStruct | KwEnum | KwTrait | KwImpl | KwConst => true,
+                    _ => at_start,
+                };
+                if is_item {
+                    break;
+                };
+                at_start = kind == Semi;
+            };
+        };
+        self.push(Eof, self.offset);
+    }
+
+    /// Goes behind the next token, comment or space.
+    fn next_token(&mut self) -> () {
+        let next = self.byte(1);
+        match self.byte(0) {
+            SPACE | LINE_FEED | CARRIAGE_RETURN | TAB => {
+                self.offset += 1;
+            },
+            SLASH if next == SLASH => self.lex_line_comment(),
+            SLASH if next == STAR => self.lex_block_comment(),
+            SMALL_F | DOLLAR if next == QUOTE
+                || self.at_escaped_quote(1) => self.lex_template_string(),
+            BACKSLASH if self.at_escaped_quote(0) => self.lex_escaped_string(),
+            // `r"..."`, `r#"..."#`: raw strings.
+            SMALL_R if next == QUOTE || next == HASH && self.raw_string_hashes().is_some() => {
+                self.lex_raw_string();
+            },
+            UNDERSCORE if next == UNDERSCORE || !is_word(next) => self.push_next(Underscore, 1),
+            byte if is_letter(byte) || byte == UNDERSCORE => self.lex_ident_or_keyword(),
+            DIGIT_0..=DIGIT_9 => self.lex_number(),
+            QUOTE if self.has("\"\"\"") => self.lex_multiline_string(),
+            QUOTE => self.lex_string(),
+            APOSTROPHE => self.lex_char(),
+            BACKTICK if self.report_backtick_text() => (),
+            _ => match self.symbol() {
+                Some(kind, len) => self.push_next(kind, len),
+                None => {
+                    let start = self.offset;
+                    let letter = self.letter_text();
+                    self.offset += string.byte_count(letter);
+                    self.error("E0001", f"unexpected character '{letter}'", start);
+                },
+            },
+        };
+    }
+
+    /// The operator or the bracket at the offset, and its length.
+    fn symbol(&self) -> Option[(TokenKind, Int)] {
+        let second = self.symbol_letter(1);
+        Some(match self.symbol_letter(0) {
+            '(' => (LParen, 1),
+            ')' => (RParen, 1),
+            '{' => (LBrace, 1),
+            '}' => (RBrace, 1),
+            '[' => (LBracket, 1),
+            ']' => (RBracket, 1),
+            ',' => (Comma, 1),
+            '@' => (At, 1),
+            ';' => (Semi, 1),
+            '~' => (Tilde, 1),
+            '#' => (Hash, 1),
+            '?' => (Question, 1),
+            '.' if second != '.' => (Dot, 1),
+            '.' if self.symbol_letter(2) == '=' => (DotDotEq, 3),
+            '.' => (DotDot, 2),
+            ':' if second == ':' => (ColonColon, 2),
+            ':' => (Colon, 1),
+            '+' if second == '=' => (PlusEq, 2),
+            '+' => (Plus, 1),
+            '-' if second == '>' => (Arrow, 2),
+            '-' if second == '=' => (MinusEq, 2),
+            '-' => (Minus, 1),
+            '*' if second == '=' => (StarEq, 2),
+            '*' => (Star, 1),
+            '/' if second == '=' => (SlashEq, 2),
+            '/' => (Slash, 1),
+            '%' if second == '=' => (PercentEq, 2),
+            '%' => (Percent, 1),
+            '^' if second == '=' => (CaretEq, 2),
+            '^' => (Caret, 1),
+            '=' if second == '=' => (EqEq, 2),
+            '=' if second == '>' => (FatArrow, 2),
+            '=' => (Eq, 1),
+            '!' if second == '=' => (Ne, 2),
+            '!' => (Bang, 1),
+            '&' if second == '&' => (AndAnd, 2),
+            '&' if second == '=' => (AmpEq, 2),
+            '&' => (Ampersand, 1),
+            '|' if second == '|' => (OrOr, 2),
+            '|' if second == '=' => (PipeEq, 2),
+            '|' => (Pipe, 1),
+            '<' if second == '<' && self.symbol_letter(2) == '=' => (LShiftEq, 3),
+            '<' if second == '<' => (LShift, 2),
+            '<' if second == '=' => (Le, 2),
+            '<' => (Lt, 1),
+            '>' if self.has(">>>=") => (URShiftEq, 4),
+            '>' if self.has(">>>") => (URShift, 3),
+            '>' if self.has(">>=") => (RShiftEq, 3),
+            '>' if second == '>' => (RShift, 2),
+            '>' if second == '=' => (Ge, 2),
+            '>' => (Gt, 1),
+            _ => return None,
+        })
+    }
+
+    /// The ASCII letter that is `ahead` bytes from here. Each other one is no symbol.
+    fn symbol_letter(&self, ahead: Int) -> Char {
+        char.int_to_char(self.byte(ahead) as Int).unwrap_or('\0')
+    }
+
+    fn lex_line_comment(&mut self) -> () {
+        let start = self.offset;
+        self.offset = self.end_of_line(start);
+        if self.keep_comments {
+            let text = string.trim_end(self.text_from(start));
+            self.comments = vec.push(
+                self.comments,
+                Comment {text: text, span: Span::new(start, start + string.byte_count(text))},
+            );
+        };
+    }
+
+    /// `/* ... */`, nested comments included; kept as one comment.
+    fn lex_block_comment(&mut self) -> () {
+        let start = self.offset;
+        self.offset += 2;
+        let mut depth = 1;
+        while depth > 0 {
+            if self.is_at_end() {
+                self.error("E0002", "unterminated block comment: missing `*/`", start);
+                return;
+            };
+            match (self.byte(0), self.byte(1)) {
+                (STAR, SLASH) => {
+                    self.offset += 2;
+                    depth -= 1;
+                },
+                (SLASH, STAR) => {
+                    self.offset += 2;
+                    depth += 1;
+                },
+                _ => {
+                    self.offset += 1;
+                },
+            };
+        };
+        if self.keep_comments {
+            self.comments = vec.push(
+                self.comments,
+                Comment {text: self.text_from(start), span: Span::new(start, self.offset)},
+            );
+        };
+    }
+
+    fn lex_ident_or_keyword(&mut self) -> () {
+        let start = self.offset;
+        self.skip_word();
+        let text = self.text_from(start);
+        self.push(keyword(text).unwrap_or(TokenKind::Ident(text)), start);
+    }
+
+    /// Goes behind the digits of base `radix` and the `_` between them. `false`, with an error
+    /// (`E0003`): there is no digit, or one that is too large for the base.
+    fn lex_digit_run(&mut self, radix: UInt8, literal_start: Int) -> Bool {
+        let mut has_digits = false;
+        let mut is_valid = true;
+        loop {
+            let byte = self.byte(0);
+            if byte == UNDERSCORE {
+                self.offset += 1;
+            } else if digit_value(byte) < radix {
+                has_digits = true;
+                self.offset += 1;
+            } else if is_digit(byte) {
+                let at = self.offset;
+                self.offset += 1;
+                let digit = self.text_from(at);
+                self.error("E0003", f"digit '{digit}' is not valid in a base-{radix} literal", at);
+                has_digits = true;
+                is_valid = false;
+            } else {
+                break;
+            };
+        };
+        if !has_digits {
+            let text = self.text_from(literal_start);
+            self.error("E0003", f"number literal '{text}' has no digits", literal_start);
+        };
+        is_valid && has_digits
+    }
+
+    fn lex_number(&mut self) -> () {
+        let start = self.offset;
+        let radix = radix_at(self.data, start);
+        if radix != 10 {
+            self.offset += 2;
+            if self.lex_digit_run(radix, start) {
+                self.push_int_literal(start);
+            };
+            return;
+        };
+        self.lex_digit_run(10, start);
+        let mut is_float = false;
+        if self.byte(0) == DOT && is_digit(self.byte(1)) {
+            is_float = true;
+            self.offset += 1;
+            self.lex_digit_run(10, start);
+        };
+        // `e` and `E`.
+        if self.byte(0) == 101 || self.byte(0) == 69 {
+            let sign = match self.byte(1) {
+                PLUS | MINUS => 1,
+                _ => 0,
+            };
+            if is_digit(self.byte(1 + sign)) {
+                is_float = true;
+                self.offset += 1 + sign;
+                self.lex_digit_run(10, start);
+            };
+        };
+        if is_float {
+            self.push_float_literal(start);
+        } else {
+            self.push_int_literal(start);
+        };
+    }
+
+    /// Reads the suffix behind a literal, and pushes the token.
+    fn push_float_literal(&mut self, start: Int) -> () {
+        let raw_text = self.text_from(start);
+        let raw_value_span = Span::new(start, self.offset);
+        let suffix = self.lex_float_suffix();
+        // The digits are right, so the only error is a number that is too large.
+        let digits = string.replace(raw_text, "_", "");
+        let value = string.parse_float(digits).unwrap_or(1.0 / 0.0);
+        self.push_literal(
+            TokenKind::Float(
+                FloatLiteralToken {
+                    value: value,
+                    raw_value_span: raw_value_span,
+                    raw_text: raw_text,
+                    suffix: suffix,
+                },
+            ),
+            raw_value_span,
+            suffix.is_some(),
+        );
+    }
+
+    /// The same for an integer. Every value up to the maximum of `UInt128` is a token. The type
+    /// checker reports a value that its type does not have (`E1204`).
+    fn push_int_literal(&mut self, start: Int) -> () {
+        let raw_text = self.text_from(start);
+        let raw_value_span = Span::new(start, self.offset);
+        let suffix = self.lex_integer_suffix();
+        let Some(value) = parse_int_literal_text(raw_text) else {
+            self.report(
+                Diagnostic::error(
+                    "E0004",
+                    f"invalid integer literal '{raw_text}'",
+                    self.file,
+                    raw_value_span,
+                ).with_help(
+                    f"an integer literal must be at most {LARGEST_NUMBER} (`UInt128`'s maximum)",
+                ),
+            );
+            return;
+        };
+        self.push_literal(
+            TokenKind::Int(
+                IntLiteralToken {
+                    value: value,
+                    raw_value_span: raw_value_span,
+                    raw_text: raw_text,
+                    suffix: suffix,
+                },
+            ),
+            raw_value_span,
+            suffix.is_some(),
+        );
+    }
+
+    /// A wrong suffix is no part of the token.
+    fn push_literal(&mut self, kind: TokenKind, digits: Span, has_suffix: Bool) -> () {
+        let end = if has_suffix {
+            self.offset
+        } else {
+            digits.end
+        };
+        self.tokens = vec.push(
+            self.tokens,
+            Token {kind: kind, span: Span::new(digits.start, end)},
+        );
+    }
+
+    fn lex_integer_suffix(&mut self) -> Option[IntLiteralSuffixToken] {
+        let start = self.offset;
+        let text = self.suffix_text()?;
+        let suffix = IntLiteralSuffixToken::parse(text);
+        if suffix.is_none() {
+            let message = f"invalid integer literal suffix '{text}'";
+            self.report_suffix("E0009", message, start, INT_SUFFIXES);
+        };
+        suffix
+    }
+
+    fn lex_float_suffix(&mut self) -> Option[FloatLiteralSuffixToken] {
+        let start = self.offset;
+        let text = self.suffix_text()?;
+        let suffix = FloatLiteralSuffixToken::parse(text);
+        if suffix.is_none() {
+            let message = f"invalid float literal suffix '{text}'";
+            self.report_suffix("E0010", message, start, FLOAT_SUFFIXES);
+        };
+        suffix
+    }
+
+    fn suffix_text(&mut self) -> Option[String] {
+        let start = self.offset;
+        if !self.is_at_name() {
+            return None;
+        };
+        self.skip_word();
+        Some(self.text_from(start))
+    }
+
+    fn report_suffix(&mut self, code: String, message: String, start: Int, allowed: String) -> () {
+        self.report(
+            Diagnostic::error(code, message, self.file, Span::new(start, self.offset)).with_help(
+                f"use one of: {allowed}",
+            ),
+        );
+    }
+
+    fn lex_string(&mut self) -> () {
+        let start = self.offset;
+        self.offset += 1;
+        match self.text_until("\"", true) {
+            Some(text) => self.push(TokenKind::String(text), start),
+            None => {
+                self.error("E0006", "unterminated string literal", start);
+            },
+        };
+    }
+
+    /// `\"..\"` in an expression of an f-string.
+    fn lex_escaped_string(&mut self) -> () {
+        let start = self.offset;
+        self.offset += 2;
+        match self.text_until("\\\"", false) {
+            Some(text) => self.push(TokenKind::String(text), start),
+            None => self.error("E0006", "unterminated string literal", start),
+        };
+    }
+
+    /// `""".."""`: may span lines and contain `"`; escapes work as in `"..."`. A line break right
+    /// after the opening quotes is dropped, and when the closing quotes start their own line, that
+    /// line's indentation is removed from every line (and the final line break is dropped).
+    fn lex_multiline_string(&mut self) -> () {
+        let start = self.offset;
+        self.offset += 3;
+        match self.text_until("\"\"\"", false) {
+            Some(text) => self.push(TokenKind::String(dedent_multiline(text)), start),
+            None => self.error(
+                "E0006",
+                "unterminated multiline string literal: missing `\"\"\"`",
+                start,
+            ),
+        };
+    }
+
+    /// The text up to `end` with the values of its escapes. Then the offset is behind `end`.
+    /// `None`: the source, or with `in_one_line` the line, ends before.
+    fn text_until(&mut self, end: String, in_one_line: Bool) -> Option[String] {
+        let mut text = "";
+        // The bytes from here on are not in the text yet.
+        let mut start = self.offset;
+        while !self.is_at_end() {
+            if self.has(end) {
+                text += self.text_from(start);
+                self.offset += string.byte_count(end);
+                return Some(text);
+            };
+            match self.byte(0) {
+                LINE_FEED if in_one_line => return None,
+                BACKSLASH => {
+                    text += self.text_from(start);
+                    self.offset += 1;
+                    if let Some(letter) = self.lex_escape_sequence() {
+                        text += f"{letter}";
+                    };
+                    start = self.offset;
+                },
+                _ => {
+                    self.offset += 1;
+                },
+            };
+        };
+        None
+    }
+
+    /// The number of `#` of a raw string starting here (`r"`, `r#"`).
+    fn raw_string_hashes(&self) -> Option[Int] {
+        let mut hashes = 0;
+        while self.byte(1 + hashes) == HASH {
+            hashes += 1;
+        };
+        if self.byte(1 + hashes) == QUOTE {
+            Some(hashes)
+        } else {
+            None
+        }
+    }
+
+    /// `r"C:\dir"` or `r#"say "hi""#`: no escapes; the closing quote is followed by as many `#` as
+    /// the opening one.
+    fn lex_raw_string(&mut self) -> () {
+        let start = self.offset;
+        let hashes = self.raw_string_hashes().unwrap_or(0);
+        self.offset += 1 + hashes + 1; // r, #..., "
+        let content_start = self.offset;
+        let closing = f"\"{string.repeat("#", hashes)}";
+        while !self.is_at_end() {
+            if self.has(closing) {
+                let value = self.text_from(content_start);
+                self.offset += string.byte_count(closing);
+                self.push(TokenKind::String(value), start);
+                return;
+            };
+            self.offset += 1;
+        };
+        self.error("E0006", f"unterminated raw string literal: missing `{closing}`", start);
+    }
+
+    fn lex_char(&mut self) -> () {
+        let start = self.offset;
+        self.offset += 1; // opening quote
+
+        // `'name` not closed by a quote is a loop label (`'a'` stays a char).
+        let mut len = 0;
+        while is_word(self.byte(len)) {
+            len += 1;
+        };
+        if self.is_at_name() && self.byte(len) != APOSTROPHE && !self.is_quoted_text(len) {
+            self.offset += len;
+            let name = bytes.byte_substring(self.source, start + 1, self.offset);
+            self.push(TokenKind::Label(name), start);
+            return;
+        };
+        let value = match self.byte(0) {
+            APOSTROPHE => {
+                self.report_quoted_text(start);
+                return;
+            },
+            byte if byte == LINE_FEED || self.is_at_end() => {
+                self.error("E0006", "unterminated char literal", start);
+                return;
+            },
+            BACKSLASH => {
+                self.offset += 1;
+                self.lex_escape_sequence()
+            },
+            _ => {
+                let letter = self.letter_text();
+                self.offset += string.byte_count(letter);
+                vec.first(char.chars(letter))
+            },
+        };
+        if self.byte(0) != APOSTROPHE {
+            self.report_quoted_text(start);
+            return;
+        };
+        self.offset += 1;
+        if let Some(letter) = value {
+            self.push(TokenKind::Char(letter), start);
+        };
+    }
+
+    /// The letter that an escape stands for. The offset is behind the `\`.
+    fn lex_escape_sequence(&mut self) -> Option[Char] {
+        if self.is_at_end() {
+            return None;
+        };
+        let letter = self.letter_text();
+        let value = match letter {
+            "n" => '\n',
+            "r" => '\r',
+            "t" => '\t',
+            "0" => '\0',
+            "\"" => '"',
+            "'" => '\'',
+            "\\" => '\\',
+            "u" => return self.lex_unicode_escape(),
+            _ => {
+                let start = self.offset - 1;
+                self.offset += string.byte_count(letter);
+                self.error("E0005", f"unsupported escape sequence '\\{letter}'", start);
+                return None;
+            },
+        };
+        self.offset += 1;
+        Some(value)
+    }
+
+    fn lex_unicode_escape(&mut self) -> Option[Char] {
+        let start = self.offset - 1; // include '\\'
+        match self.unicode_escape() {
+            Ok(letter) => Some(letter),
+            Err(message) => {
+                self.error("E0005", f"invalid Unicode {message}", start);
+                None
+            },
+        }
+    }
+
+    /// `u{...}`, or what is wrong with it.
+    fn unicode_escape(&mut self) -> Result[Char, String] {
+        self.offset += 1; // consume 'u'
+        if self.byte(0) != OPEN_BRACE {
+            return Err("escape, expected `\\u{...}`");
+        };
+        self.offset += 1;
+        let start = self.offset;
+        let mut codepoint = 0;
+        while digit_value(self.byte(0)) < 16 {
+            // More than 6 digits are an error in any case.
+            if self.offset - start < 6 {
+                codepoint = codepoint * 16 + digit_value(self.byte(0)) as Int;
+            };
+            self.offset += 1;
+        };
+        let digits = self.offset - start;
+        if self.byte(0) != CLOSE_BRACE {
+            return Err("escape, expected closing `}`");
+        };
+        self.offset += 1;
+        if digits == 0 {
+            return Err("escape, missing codepoint digits");
+        };
+        if digits > 6 {
+            return Err("escape, codepoint has too many hex digits");
+        };
+        char.int_to_char(codepoint).ok_or("codepoint in escape sequence")
+    }
+
+    /// Whether `\"` is `skip` bytes from here, in an expression of an f-string.
+    fn at_escaped_quote(&self, skip: Int) -> Bool {
+        self.in_template && self.byte(skip) == BACKSLASH && self.byte(skip + 1) == QUOTE
+    }
+
+    fn lex_template_string(&mut self) -> () {
+        let start = self.offset;
+        let escaped = self.at_escaped_quote(1);
+        let quote = if escaped {
+            2
+        } else {
+            1
+        };
+        let text = start + 1 + quote;
+        let (end, fault) = match end_of_template(self.data, text, escaped) {
+            Ok(scanned) => (Some(scanned.end), scanned.fault),
+            Err(fault) => (first_quote(self.data, text), Some(fault)),
+        };
+        let Some(end) = end else {
+            self.offset = self.end_of_line(text);
+            self.error("E0006", "unterminated template string literal", start);
+            return;
+        };
+        self.offset = end + quote;
+        let Some(fault) = fault else {
+            let raw = bytes.byte_substring(self.source, text, end);
+            self.push(TokenKind::Template(raw), start);
+            return;
+        };
+        self.report(fault.ending_at(end).diagnostic(self.file));
+        // The code around the f-string is right, as far as the lexer knows.
+        self.push(TokenKind::String(""), start);
+    }
+
+    /// Whether the name with `len` bytes after a `'` is the start of a text such as `'hello world'`,
+    /// and not a label.
+    fn is_quoted_text(&self, len: Int) -> Bool {
+        if let Some(last) = vec.last(self.tokens) {
+            if last.kind == KwBreak || last.kind == KwContinue {
+                return false;
+            };
+        };
+        let rest = self.line_at(self.offset + len);
+        if !string.contains(rest, "'") || self.is_lifetime(rest) {
+            return false;
+        };
+        // The offset is after the `'`.
+        if self.text_prefix(self.offset - 1).is_some() {
+            return true;
+        };
+        let mut after = string.trim_start(rest);
+        if string.starts_with(after, ":") {
+            if string.starts_with(string.trim_start(without_start(after, 1)), "{") {
+                return false;
+            };
+        };
+        while string.starts_with(after, ":") {
+            after = without_start(after, 1);
+        };
+        after = string.trim_start(after);
+        !starts_with_one_of(after, ["loop", "while", "for"])
+    }
+
+    /// Whether the name after a `'` is the lifetime of `&'a T` or `<'a, 'b: 'a>` in Rust. `rest` is
+    /// the text after the name.
+    fn is_lifetime(&self, rest: String) -> Bool {
+        let Some(last) = vec.last(self.tokens) else {
+            return false
+        };
+        // The offset is after the `'`.
+        let touches = last.span.end + 1 == self.offset;
+        let is_in_list = starts_with_one_of(string.trim_start(rest), [",", ">", ":", "+"]);
+        match last.kind {
+            Ampersand => touches,
+            Lt => touches && is_in_list,
+            Comma | Colon | Plus => match vec.get(self.tokens, self.tokens.len() - 2) {
+                Some(Token { kind: Label(_), .. }) => is_in_list,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The letter before a quote at `start`, `f'{x}'` or `r'\d'`. It is a name for the lexer.
+    fn text_prefix(&self, start: Int) -> Option[String] {
+        match vec.last(self.tokens) {
+            Some(Token { kind: Ident(name), span }) if span.end == start
+                && (name == "f" || name == "r") => {
+                Some(name)
+            },
+            _ => None,
+        }
+    }
+
+    /// Reports the text in single quotes from `start` on, and reads to its end.
+    fn report_quoted_text(&mut self, start: Int) -> () {
+        let is_long = has_at(self.data, start, "'''");
+        let quotes = if is_long {
+            3
+        } else {
+            1
+        };
+        let line = self.line_at(start + quotes);
+        let place = if is_long {
+            without_start(self.source, start + quotes)
+        } else {
+            line
+        };
+        let Some(len) = end_of_text(place, string.repeat("'", quotes)) else {
+            self.offset = start + quotes + string.byte_count(line);
+            self.error("E0008", ONE_CHARACTER, start);
+            return;
+        };
+        let text = bytes.byte_substring(place, 0, len);
+        self.offset = start + 2 * quotes + len;
+        let prefix = self.text_prefix(start).unwrap_or("");
+        if prefix != "" {
+            self.tokens = vec.pop(self.tokens);
+        };
+        let quote = string.repeat("\"", quotes);
+        let text = if prefix == "r" {
+            text
+        } else {
+            with_escaped_quotes(text, APOSTROPHE)
+        };
+        self.report_text(
+            start - string.byte_count(prefix),
+            "E0008",
+            ONE_CHARACTER,
+            "a text has double quotes: `\"abc\"`",
+            Some(f"{prefix}{quote}{text}{quote}"),
+        );
+    }
+
+    /// Reports the text between two `` ` `` at the offset. `false`: there is none.
+    fn report_backtick_text(&mut self) -> Bool {
+        let start = self.offset;
+        let rest = without_start(self.source, start + 1);
+        let len = end_of_text(rest, "`").unwrap_or(0);
+        if len == 0 {
+            return false;
+        };
+        let text = bytes.byte_substring(rest, 0, len);
+        self.offset = start + len + 2;
+        let replacement = if string.contains(text, "\n") {
+            None
+        } else if string.contains(text, "${") {
+            template(text).map(|it: String| -> String {
+                f"f\"{it}\""
+            })
+        } else {
+            Some(f"\"{with_escaped_quotes(text, BACKTICK)}\"")
+        };
+        let help = if replacement.is_some() {
+            "a text has double quotes: `\"abc\"`, or `f\"a {b}\"` with a value in it"
+        } else {
+            "a text on several lines is between `\"\"\"` and `\"\"\"`"
+        };
+        self.report_text(start, "E0001", "unexpected character '`'", help, replacement);
+        true
+    }
+
+    /// Reports the text from `start` to the offset, and goes on as if it was `replacement`.
+    fn report_text(
+        &mut self,
+        start: Int,
+        code: String,
+        message: String,
+        help: String,
+        replacement: Option[String],
+    ) -> () {
+        let span = Span::new(start, self.offset);
+        let mut error = Diagnostic::error(code, message, self.file, span).with_help(help);
+        let mut kind = TokenKind::String("");
+        if let Some(replacement) = replacement {
+            let lexed = lex(replacement, self.file);
+            let is_one_token = lexed.diagnostics.len() == 0 && lexed.tokens.len() == 2;
+            if is_one_token {
+                kind = lexed.tokens[0].kind;
+            };
+            error = error.with_fix(
+                SuggestedFix {
+                    message: f"write `{replacement}`",
+                    replacement: Some(replacement),
+                    start: Some(span.start),
+                    end: Some(span.end),
+                    // An escape can have another meaning, or none.
+                    confidence: if is_one_token && !string.contains(replacement, "\\") {
+                        Certain
+                    } else {
+                        Guess
+                    },
+                },
+            );
+        };
+        self.report(error);
+        self.push(kind, start);
+    }
+
+    fn is_at_end(&self) -> Bool {
+        self.offset >= self.len
+    }
+
+    /// The byte that is `ahead` bytes from here, and 0 behind the end.
+    fn byte(&self, ahead: Int) -> UInt8 {
+        byte_or_zero(self.data, self.offset + ahead)
+    }
+
+    fn has(&self, word: String) -> Bool {
+        has_at(self.data, self.offset, word)
+    }
+
+    fn is_at_name(&self) -> Bool {
+        is_word(self.byte(0)) && !is_digit(self.byte(0))
+    }
+
+    fn skip_word(&mut self) -> () {
+        while is_word(self.byte(0)) {
+            self.offset += 1;
+        };
+    }
+
+    /// The letter at the offset, which can have more than one byte.
+    fn letter_text(&self) -> String {
+        let end = self.offset + letter_len(self.byte(0));
+        bytes.byte_substring(self.source, self.offset, end)
+    }
+
+    /// The text from `start` to the offset.
+    fn text_from(&self, start: Int) -> String {
+        bytes.byte_substring(self.source, start, self.offset)
+    }
+
+    /// The place of the next line break, or the end of the source.
+    fn end_of_line(&self, start: Int) -> Int {
+        let mut end = start;
+        while end < self.len && byte_or_zero(self.data, end) != LINE_FEED {
+            end += 1;
+        };
+        end
+    }
+
+    /// The text from `start` to the end of its line, without the line break.
+    fn line_at(&self, start: Int) -> String {
+        let end = self.end_of_line(start);
+        let line = bytes.byte_substring(self.source, start, end);
+        if end < self.len && string.ends_with(line, "\r") {
+            bytes.byte_substring(line, 0, string.byte_count(line) - 1)
+        } else {
+            line
+        }
+    }
+
+    /// Pushes the token with the next `len` bytes.
+    fn push_next(&mut self, kind: TokenKind, len: Int) -> () {
+        let start = self.offset;
+        self.offset += len;
+        self.push(kind, start);
+    }
+
+    /// Pushes a token from `start` to the offset.
+    fn push(&mut self, kind: TokenKind, start: Int) -> () {
+        self.tokens = vec.push(
+            self.tokens,
+            Token {kind: kind, span: Span::new(start, self.offset)},
+        );
+    }
+
+    /// An error from `start` to the offset.
+    fn error(&mut self, code: String, message: String, start: Int) -> () {
+        self.report(Diagnostic::error(code, message, self.file, Span::new(start, self.offset)));
+    }
+
+    fn report(&mut self, diagnostic: Diagnostic) -> () {
+        self.diagnostics = vec.push(self.diagnostics, diagnostic);
+    }
+}
+
+fn starts_with_one_of(text: String, words: Vec[String]) -> Bool {
+    vec.any(words, |word: String| -> Bool {
+        string.starts_with(text, word)
+    })
+}

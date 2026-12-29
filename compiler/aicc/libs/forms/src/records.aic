@@ -1,0 +1,62 @@
+/// The text forms of the results between two parts of the compiler. Each one is JSON with one record
+/// in a line, without spaces, and starts with its name and its version.
+module forms.records;
+
+import diagnostics.diagnostics;
+import diagnostics.written;
+import json_text;
+import std.io;
+import std.string;
+
+/// So many bytes wait before they are printed.
+const PART: Int = 65536;
+
+/// The records of a form that are not printed yet.
+pub struct Records {
+    json: JsonText,
+    pub has_errors: Bool,
+}
+
+impl Records {
+    pub fn new(form: String, version: Int) -> Records {
+        let mut json = JsonText::short();
+        json.begin_object();
+        json.write_key("form");
+        json.write_string(form);
+        json.write_key("version");
+        json.write_int(version);
+        json.end_object();
+        json.text += "\n";
+        Records {json: json, has_errors: false}
+    }
+
+    /// Writes a record: its kind, and what `write` writes.
+    pub fn record(&mut self, kind: String, write: Fn(RefMut[JsonText]) -> ()) -> ()
+        effects { io }
+        capabilities { io }
+    {
+        self.json.begin_object();
+        self.json.write_key(kind);
+        write(&mut self.json);
+        self.json.end_object();
+        self.json.text += "\n";
+        if string.byte_count(self.json.text) >= PART {
+            self.print();
+        };
+    }
+
+    pub fn diagnostic(&mut self, diagnostic: Diagnostic) -> () effects { io } capabilities { io } {
+        if diagnostic.is_error() {
+            self.has_errors = true;
+        };
+        self.record("diagnostic", |json: RefMut[JsonText]| -> () {
+            write_diagnostic(json, diagnostic);
+        });
+    }
+
+    /// Prints what waits.
+    pub fn print(&mut self) -> () effects { io } capabilities { io } {
+        print_str(self.json.text);
+        self.json.text = "";
+    }
+}
