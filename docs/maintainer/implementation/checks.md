@@ -341,3 +341,13 @@ uses `if` and `exit 1`.
 - What the compiler can and cannot do is a table in `docs/selfhost/README.md`. `scripts/selfhost/check_statements.py` reads the commands and the expected results from that table and runs them. A new statement about the compiler goes into the table, with its command. The programs are in `tests/selfhost/statements/`.
 - `aic build`: `run_selfhost_build` in `src/main.rs` refuses the modes `selfhost`, `supported` and `default` for inputs outside of `compiler/aic/` (exit code 2), and prints a warning for `experimental`.
 - Tests: `selfhost_statements_of_the_documents_are_true`, `no_document_presents_the_selfhost_compiler_as_a_choice_for_programs` and `selfhost_scope_decision_is_recorded_and_enforced` in `tests/selfhost_parity_tests.rs`, and `build_refuses_the_selfhost_compiler_for_programs` in `tests/e9_release_ops_tests.rs`.
+
+## One Corpus With All Inputs Of The Comparison (SELF-T2, #661)
+
+[The plan of the port](../../selfhost/port-plan.md#the-corpus) describes the corpus, and how a test gets into it. The parts:
+
+- `tests/support/corpus.rs` writes the records. It uses only `std`, because three programs contain it: the test files, the library in its unit tests (`src/lib.rs`, module `port_corpus`), and `tests/port/recorder.rs`.
+- `tests/port/recorder.rs` stands in front of the compiler. `tests/support/recording.rs` builds it with `rustc` in the folder of the records, and gives each test a link of its own to it. The file next to the link names the test.
+- `tests/support/library.rs` has the functions of the library that compile a source. Each one writes a record and calls the function of the same name.
+- `scripts/port/corpus.py` makes the corpus from the records and compares them. It ignores a record that is older than its test program or than a source of the repository. `scripts/port/corpus_tests.py` tests it.
+- `tests/port_corpus_tests.rs` shows that a new wrong program in a test makes the check fail until the update.

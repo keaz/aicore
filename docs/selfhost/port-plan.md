@@ -26,7 +26,7 @@ Decided on 2026-12-29:
 - **Reference:** the Rust compiler in `src/`, the program `aic`.
 - **Candidate:** the new compiler in AICore, in `compiler/aicc/`. Its program is `aicc` until it becomes `aic` (`#695`).
 - **Frozen compiler:** the demonstrator in `compiler/aic/`. It is not the start of the candidate. It stays until `#672` removes it.
-- **Corpus:** all inputs of the comparison (`#661`).
+- **Corpus:** all inputs of the comparison (`#661`), see [below](#the-corpus).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal (`#662`). An issue adds pairs. No change removes a pair without a reason in the commit message.
 - **Ledger:** the file that names the state of each Rust file: `not-started`, `in-work`, `equal`, `removed` or `stays-in-rust` (`#664`).
@@ -59,6 +59,58 @@ A ratio is the number of the candidate divided by the number of the reference, o
 These commands do not exist yet. `#662` adds `make port-equal` and `make port-equal-all`: the report has both ratios, and a limit for each is an option of the tool. `#694` adds `make port-speed`. No gate can pass before its command exists.
 
 The equal bytes of [port-decision.md](port-decision.md#milestones) are a condition of each gate too. A change of a number needs a decision of the owner and a line in this record.
+
+## The Corpus
+
+`tests/port/corpus.json` lists all inputs of the comparison (`#661`): each `.aic` file that git tracks, and each source that a Rust test compiles.
+
+**A test with a new source needs a new corpus.** `make ci` fails and names the command. For the tests of one file it is:
+
+```bash
+make port-corpus TEST=ownership_tests
+```
+
+`TEST=lib` is for the unit tests in `src/`. Without `TEST`, all tests run. The command runs these tests, writes `tests/port/`, and leaves the entries of all other tests as they are. Commit `tests/port/` together with the test. A new or removed `.aic` file needs a new corpus too, and `TEST=none` is enough for it: that runs no test. Then `used` does not name each test that reads all examples until all tests run again. The check does not ask for that.
+
+### The Files
+
+- `tests/port/corpus.json` has one line for each entry. The key is the identifier: the path for a file or a folder of the repository, and a checksum of the names and texts for all others.
+  - `kind`: `file`, `package` (a folder with more than one file, or with `aic.toml`) or `workspace` (with `aic.workspace.toml`).
+  - `package`: for a file of the repository, the folder of its package.
+  - `used`: the Rust file, the test, and the commands of the test. `run` has the arguments of `aic`, and `call` has the function of the library. `{file}` is the only file of the entry, and `{entry}` is its folder. `{host}` is the target of the computer, and `{other}` is Linux on the other processor (`x86_64-linux` or `aarch64-linux`). `in` is the working folder inside the entry. `of` is the input of a function. When it is a path without `{entry}`, the entry is a new file for that place of the repository, such as a new module of `std`. A tracked file that no test compiles has no `used`.
+- `tests/port/corpus/<test file>.jsonl` has the texts of the entries that are not in the repository, one line for each entry. When tests of more files use an entry, it is in the first one. A file with the same text as a tracked file is only `same_as` with its path. So a change of `std` does not change the packages that have a copy of it.
+
+`python3 scripts/port/corpus.py extract <folder>` writes these entries as normal files, each in a folder with its identifier.
+
+The texts are lines of JSON and not thousands of small files for three reasons: git and all tools that look for `.aic` files stay fast, no such tool takes a wrong program of a test for a program of this repository, and two branches that both add entries merge without a conflict (`merge=union` in `.gitattributes`). After a merge, two lines can have the same identifier, or the order can be wrong. That is no error, and the next `make port-corpus` corrects it.
+
+### How The Tests Write It
+
+With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that folder. Without the variable, nothing changes for the tests.
+
+- `support::aic()` gives the path of a small program (`tests/port/recorder.rs`) in place of the compiler. It writes the sources of the command and becomes the compiler. For `aic lsp` and `aic daemon` it reads the messages.
+- `support::library` has the functions of the library that compile a source. Use them, and not those of `aicore`. `tests/repo_hygiene_tests.rs` fails for a test that does not.
+- In the unit tests of `src/`, the parser and the loader of packages write the source. No test has to do something for it.
+- A thread that a test starts has no name of a test. Give it its work with `support::corpus::in_new_thread(work)`.
+- Some work is done once for all tests of a file, by the test that is the first one. Put it into `support::corpus::for_all_tests("name_of_the_function", work)`, because another test is the first one in the next run.
+
+`make ci` sets the variable for its test runs, so no test runs twice. Then `make port-corpus-check` compares what the tests wrote with the corpus.
+
+### Equal On Each Computer
+
+- The folder of a test is `/entry` in the texts, another temporary folder is `/temporary/1`, and the repository is `/repository`. `/tmp` in a source is `/temporary` too, because on Linux nothing tells such a text from the folder of a test. The corpus has no path of a computer, no time and no name of a user.
+- Some tests make a repository of git, and a commit has the time in its checksum. So the commits, and the checksums of the packages from git, are zeros in `aic.toml`, `aic.lock` and the arguments. The same is true for an argument that a test takes from an answer and that the compiler makes from a path: a cursor of `aic context` and the identifier of a replay.
+- A test must compile the same source in each run. A source with a port, a process number, a time or a new key is an error of the test. Give the value to the program as an argument or in its environment, or put it into a module that the test adds to `std`. `make port-corpus` refuses a private key.
+- A test for one system does not run on the others. Its entries stay as long as the function of the test is in its file. The same is true for tests that need `z3` or a debugger that is not there. To add such a test, run `make port-corpus TEST=<file>` on that system.
+
+### What Is Not In It
+
+- Random programs, and files that a generator changes: `aicore::fuzzing`, `run_randomized_roundtrip` and `parse_with_stats`. `#693` compares random programs. `LIBRARY_WITHOUT_SOURCES` in `tests/repo_hygiene_tests.rs` lists these functions.
+- Texts that the compiler makes from an entry: the output of the formatter, the variants of `aic review`, the tests of `aic testgen`. The comparison gets them when it runs the command.
+- Parts of a source, such as the signature or the expression that a unit test gives to a function inside the compiler.
+- `std` as a part of an entry. A program is compiled with the `std` of this repository, also when its test changed a copy.
+- Packages from git or from a registry that a test makes. The entry has the project, and its commands can fail without them.
+- Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.aic`.
 
 ## Rules For Each Issue Of The Port
 

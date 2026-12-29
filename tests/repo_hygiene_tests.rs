@@ -301,3 +301,197 @@ fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
         "use $(COPY_AIC) and \"$$aic\" in the Makefile"
     );
 }
+
+/// The functions and modules of the library that tests use and that get no source: they work
+/// on a result, on a name or on numbers. The last ones get sources that the corpus of the
+/// port does not have (`docs/selfhost/port-plan.md`).
+const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
+    "ast",
+    "ast::contract_clauses",
+    "checks::program_checks",
+    "codegen",
+    "codegen::compile_with_clang",
+    "codegen::compile_with_clang_artifact",
+    "codegen::compile_with_clang_artifact_with_options",
+    "codegen::emit_llvm",
+    "codegen::emit_llvm_with_resolution_and_options",
+    "conformance::load_catalog",
+    "contracts::check_with_solver",
+    "contracts::trial::check_by_running",
+    "contracts::trial::run_without_arguments",
+    "contracts::verify_static",
+    "cost",
+    "cost::analyze",
+    "cost::calls::unknown_callbacks",
+    "cost::runtime",
+    "diag_fixes::apply_safe_fixes",
+    "diag_fixes::apply_text_edits",
+    "diag_fixes::collect_safe_fix_plan",
+    "diagnostic_catalog::parse_catalog",
+    "diagnostic_catalog::parse_selfhost_meanings",
+    "diagnostic_catalog::program_of",
+    "diagnostic_catalog::split_cells",
+    "diagnostic_codes::is_registered",
+    "diagnostic_explain::explain",
+    "diagnostics::offset_to_line_col",
+    "docgen::generate_docs",
+    "driver::has_errors",
+    "driver::sort_and_cap_diagnostics",
+    "execution_matrix::load_definition",
+    "formatter::format_program",
+    "ir",
+    "ir_builder::build",
+    // One expression of an f-string, and the test has the whole program too.
+    "lexer::lex_template_expression",
+    "lexer::template_expressions",
+    "metrics::apply_thresholds",
+    "metrics::resolve_thresholds",
+    "package_registry::install",
+    "package_workflow::compute_package_checksum_for_path",
+    "perf_gate::baseline_for_target",
+    "perf_gate::build_trend_report",
+    "perf_gate::host_target_label",
+    "perf_gate::load_budget",
+    "perf_gate::load_target_baselines",
+    "perf_gate::write_report",
+    "perf_gate::write_trend_report",
+    "project::init_project",
+    "resolver",
+    "resolver::resolve",
+    "telemetry::read_events",
+    "type_names",
+    "type_names::separate",
+    "typecheck::check",
+    "unused_analysis::analyze_unused_warnings",
+    "unused_analysis::unused_variables",
+    // Random programs and changes of files by a generator: #693.
+    "differential::run_randomized_roundtrip",
+    "fuzzing::load_corpus",
+    "fuzzing::release_gate_ok",
+    "fuzzing::replay_regressions",
+    "fuzzing::run_seeded_fuzz",
+    "fuzzing::write_crash_repro_artifacts",
+    "parser::parse_with_stats",
+    // Reads files of the repository, which are in the corpus without a test.
+    "perf_gate::run_perf_gate",
+];
+
+/// The paths of a `use` tree or of an expression, without `aicore::`.
+fn paths_of_library(text: &str) -> BTreeSet<String> {
+    fn expand(prefix: &str, tree: &str, paths: &mut BTreeSet<String>) {
+        let Some(open) = tree.find('{') else {
+            let name = tree.split(" as ").next().unwrap_or(tree).trim();
+            let path = format!("{prefix}{name}");
+            paths.insert(path.strip_suffix("::self").unwrap_or(&path).to_string());
+            return;
+        };
+        let prefix = format!("{prefix}{}", tree[..open].trim());
+        let inner = &tree[open + 1..tree.rfind('}').expect("the end of a `use` tree")];
+        let mut depth = 0;
+        let parts = inner.split(|c| {
+            depth += i32::from(c == '{') - i32::from(c == '}');
+            c == ',' && depth == 0
+        });
+        for part in parts.filter(|part| !part.trim().is_empty()) {
+            expand(&prefix, part.trim(), paths);
+        }
+    }
+    let mut paths = BTreeSet::new();
+    for (at, name) in text.match_indices("aicore::") {
+        let before = &text[..at];
+        if before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '"') {
+            continue;
+        }
+        let rest = &text[at + name.len()..];
+        let is_use = before.trim_end().ends_with("use");
+        let end = match is_use {
+            true => rest.find(';'),
+            false => rest.find(|c: char| !c.is_alphanumeric() && c != '_' && c != ':'),
+        };
+        expand("", &rest[..end.unwrap_or(rest.len())], &mut paths);
+    }
+    // Types and constants begin with a capital letter.
+    let of_function = |path: &String| {
+        let mut parts = path.split("::");
+        parts.all(|part| part.starts_with(|c: char| c.is_ascii_lowercase() || c == '*'))
+    };
+    paths.into_iter().filter(of_function).collect()
+}
+
+#[test]
+fn tests_compile_with_the_functions_that_record_the_source() {
+    let mut wrong = Vec::new();
+    for entry in std::fs::read_dir(repo_root().join("tests")).expect("read tests/") {
+        let path = entry.expect("read an entry of tests/").path();
+        // This file has the paths only as texts.
+        let is_test_file = path.extension().is_some_and(|extension| extension == "rs");
+        if is_test_file && !path.ends_with("repo_hygiene_tests.rs") {
+            let text = std::fs::read_to_string(&path).expect("read a test file");
+            let paths = paths_of_library(&text);
+            let unknown = paths
+                .iter()
+                .filter(|path| !LIBRARY_WITHOUT_SOURCES.contains(&path.as_str()));
+            wrong.extend(unknown.map(|it| format!("{}: aicore::{it}", path.display())));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "each source that a test compiles is an input of the port. Use the function of the same \
+         name in `support::library` (tests/support/library.rs), or add it there. When it gets \
+         no source, add it to `LIBRARY_WITHOUT_SOURCES`:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Which test is the first one changes with each run, so the corpus would change too.
+#[test]
+fn work_for_all_tests_of_a_file_is_recorded_for_none_of_them() {
+    let shared = ["Once", "Lock"].concat();
+    let lazy = ["Lazy", "Lock"].concat();
+    let mut wrong = Vec::new();
+    for entry in
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")).expect("tests")
+    {
+        let path = entry.expect("a file").path();
+        if path.extension().is_none_or(|it| it != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read a test file");
+        let is_shared = |line: &&str| {
+            line.trim_start().starts_with("static ")
+                && (line.contains(&shared) || line.contains(&lazy))
+                // A lock does no work.
+                && !line.contains("Mutex<()>")
+        };
+        let count = text.lines().filter(is_shared).count();
+        if count > text.matches("corpus::for_all_tests(").count() {
+            wrong.push(path.display().to_string());
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "a value that the first test makes for all tests of a file needs \
+         `support::corpus::for_all_tests`:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn the_paths_of_the_library_are_found_in_each_form() {
+    let source = "use aicore::driver::{\n    self, has_errors, FrontendOutput};\n\
+                  use aicore::{ir, cost::{calls::unknown, Settings}, parser::parse as p};\n\
+                  fn f() { aicore::lexer::lex(\"\", \"\"); aicore::ir::Program::new(); }\n\
+                  use support::library::driver::build;\n";
+    let expected = [
+        "cost::calls::unknown",
+        "driver",
+        "driver::has_errors",
+        "ir",
+        "lexer::lex",
+        "parser::parse",
+    ];
+    assert_eq!(
+        paths_of_library(source).into_iter().collect::<Vec<_>>(),
+        expected
+    );
+}
