@@ -37,8 +37,8 @@ What it can and cannot do is in [README.md](README.md#what-it-can-and-cannot-do)
 | Milestone | Content | Gate |
 |---|---|---|
 | S0 | This record, and true documents (`#563`) | Each statement of the documents has a command that proves it |
-| S1 | Lexer, parser, syntax tree | `aic ast --json` and all parse errors are equal, at most 3 times slower than Rust |
-| S2 | Names, types, ownership, contracts, intermediate form | `aic ir --emit json` and all diagnostics are equal |
+| S1 | Lexer, parser, syntax tree | `aic tokens`, `aic syntax` and all parse errors are equal, at most 3 times slower than Rust |
+| S2 | Names, types, ownership, contracts, intermediate form | `aic ast --json`, `aic ir --emit json` and all diagnostics are equal |
 | S3 | Code generation | The LLVM text is equal |
 | S4 | Packages, driver, `check`, `build`, `test`, `run` | Stage 2 and stage 3 are equal bytes, and all tests of `make ci` pass with the new compiler |
 | S5 | The new compiler is the default | One release with both compilers and no reported difference. Then `#419` is decided |

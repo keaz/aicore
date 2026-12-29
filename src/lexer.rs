@@ -1,3 +1,5 @@
+use serde::Serialize;
+
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
@@ -7,7 +9,7 @@ mod templates;
 pub(crate) use templates::{end_of_expression, template_text_start, tokens_in_template};
 pub use templates::{lex_template_expression, template_expressions};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
@@ -26,7 +28,7 @@ impl Token {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum IntLiteralSuffixToken {
     I8,
     I16,
@@ -62,7 +64,7 @@ impl IntLiteralSuffixToken {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum FloatLiteralSuffixToken {
     F32,
     F64,
@@ -82,7 +84,7 @@ impl FloatLiteralSuffixToken {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IntLiteralToken {
     /// The exact value of the digits (`u128`); whether it fits the
     /// literal's type is checked by the type checker (`E1204`).
@@ -92,7 +94,7 @@ pub struct IntLiteralToken {
     pub suffix: Option<IntLiteralSuffixToken>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FloatLiteralToken {
     pub value: f64,
     pub raw_value_span: Span,
@@ -100,7 +102,7 @@ pub struct FloatLiteralToken {
     pub suffix: Option<FloatLiteralSuffixToken>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum TokenKind {
     Ident(String),
     Int(IntLiteralToken),
@@ -270,7 +272,7 @@ keywords! {
 /// A `//` line comment kept as trivia so tools such as the formatter can
 /// re-emit it. `text` starts with `//` and excludes the line terminator and
 /// trailing whitespace; `span` covers exactly `text`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Comment {
     pub text: String,
     pub span: Span,

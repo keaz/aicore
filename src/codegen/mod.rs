@@ -2796,21 +2796,132 @@ impl Steps {
     }
 }
 
-pub fn compile_with_clang_artifact_with_options_and_runtime(
-    llvm_ir: &str,
-    output_path: &Path,
-    work_dir: &Path,
-    artifact: ArtifactKind,
-    mut options: CompileOptions,
-    runtime: RuntimeInstrumentationOptions,
-) -> anyhow::Result<PathBuf> {
-    if options.debug_info || runtime.is_observed() {
-        options.opt_level = options.opt_level.of_observed_program();
+/// What `clang` gets for a program: the text after all passes that follow the generator.
+struct ClangInput {
+    text: String,
+    /// The text as several modules, for a large program.
+    parts: Option<Vec<String>>,
+    can_be_divided: bool,
+    /// Never [`OptimizationLevel::Debug`].
+    opt_level: OptimizationLevel,
+    /// The text has what a trace needs to find the lines when the program runs.
+    has_variables: bool,
+}
+
+impl ClangInput {
+    fn new(
+        llvm_ir: &str,
+        artifact: ArtifactKind,
+        options: &CompileOptions,
+        runtime: RuntimeInstrumentationOptions,
+        has_old_layout: bool,
+    ) -> Self {
+        let target_triple = options.target_triple.as_deref();
+        let wasm_target = target_is_wasm(target_triple);
+        let can_unwind = can_unwind(target_triple);
+        let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
+        let mut llvm_to_compile = llvm_ir.to_string();
+        if has_old_layout {
+            llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
+        }
+        if options.debug_info && options.opt_level != OptimizationLevel::O0 {
+            llvm_to_compile = debug_info::without_partial_values(&llvm_to_compile);
+        }
+        if wasm_target || runtime.check_leaks || runtime.asan || runtime.count_memory {
+            llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
+        }
+        if let Some(attribute) = runtime.sanitizer_attribute() {
+            llvm_to_compile = add_function_attribute(&llvm_to_compile, attribute);
+        }
+        if wasm_target {
+            llvm_to_compile = rewrite_wasm_entry_wrapper(&llvm_to_compile);
+        }
+        if artifact != ArtifactKind::Exe {
+            llvm_to_compile = add_library_memory_fallback(&llvm_to_compile);
+            // Second, because the first one writes a message with it.
+            llvm_to_compile = add_library_panic_fallback(
+                &llvm_to_compile,
+                target_is_windows(options.target_triple.as_deref()),
+            );
+        } else if can_unwind {
+            llvm_to_compile = unwind::run_main_in_runtime(&llvm_to_compile);
+        }
+        if target_is_macos(options.target_triple.as_deref()) {
+            llvm_to_compile = add_function_attribute(&llvm_to_compile, KEEP_FRAME_POINTER);
+        }
+        // Last, because the other passes look for `call`.
+        llvm_to_compile = if can_unwind {
+            unwind::add_cleanup(&llvm_to_compile)
+        } else {
+            unwind::without_cleanup(&llvm_to_compile)
+        };
+
+        llvm_to_compile = reach::only_reached(&llvm_to_compile);
+        let mut opt_level = options.opt_level;
+        if opt_level == OptimizationLevel::Debug {
+            // The limit for parts too. `clang` needs several times as long for a large program
+            // with `-O1`, and parts would lose most of what it finds.
+            opt_level = match parts::is_large(&llvm_to_compile) {
+                true => OptimizationLevel::O0,
+                false => OptimizationLevel::O1,
+            };
+            if opt_level == OptimizationLevel::O1 {
+                llvm_to_compile = reach::keep_calls(&llvm_to_compile);
+            }
+        }
+        if has_variables && target_is_linux(target_triple) {
+            llvm_to_compile.push_str(&debug_printers::section_for_gdb());
+        }
+
+        if !options.debug_info {
+            // Otherwise it is the path of `main.ll`, which is another one in each build.
+            llvm_to_compile.insert_str(0, "source_filename = \"main.ll\"\n");
+        }
+
+        // `can_unwind` is false for the systems that have no hidden symbols. A part loses what
+        // an optimizer finds between functions.
+        let can_be_divided =
+            artifact == ArtifactKind::Exe && can_unwind && opt_level == OptimizationLevel::O0;
+        let parts = match can_be_divided {
+            true => parts::divide(&llvm_to_compile),
+            false => None,
+        };
+        Self {
+            text: llvm_to_compile,
+            parts,
+            can_be_divided,
+            opt_level,
+            has_variables,
+        }
     }
+
+    /// The files for `clang` with their names.
+    fn modules(&self) -> Vec<(String, &str)> {
+        match &self.parts {
+            Some(parts) => {
+                let texts = parts.iter().map(String::as_str);
+                let name = |(number, text): (usize, _)| (name_of_part(number), text);
+                texts.enumerate().map(name).collect()
+            }
+            None => vec![("main.ll".to_string(), &self.text)],
+        }
+    }
+}
+
+fn can_unwind(target_triple: Option<&str>) -> bool {
+    !target_is_wasm(target_triple) && !target_is_windows(target_triple)
+}
+
+/// Refuses options that cannot work together.
+fn check_options(
+    artifact: ArtifactKind,
+    options: &CompileOptions,
+    runtime: RuntimeInstrumentationOptions,
+) -> anyhow::Result<()> {
+    let wasm_target = target_is_wasm(options.target_triple.as_deref());
     if options.static_link && artifact != ArtifactKind::Exe {
         anyhow::bail!("--static-link is only supported for executable artifacts");
     }
-    let wasm_target = target_is_wasm(options.target_triple.as_deref());
     if wasm_target && artifact != ArtifactKind::Exe {
         anyhow::bail!("wasm32 target currently supports executable artifacts only");
     }
@@ -2836,6 +2947,50 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             target_triple.unwrap_or("host target")
         );
     }
+    Ok(())
+}
+
+/// The version of the text of [`llvm_text`], without the changes of the generated code.
+pub const LLVM_TEXT_VERSION: u32 = 1;
+
+/// The LLVM text that `clang` gets for a build with these options, for `aic build --emit-llvm`.
+/// This starts no `clang`, so debug information has the form for a new one.
+pub fn llvm_text(
+    llvm_ir: &str,
+    artifact: ArtifactKind,
+    mut options: CompileOptions,
+    runtime: RuntimeInstrumentationOptions,
+) -> anyhow::Result<String> {
+    if options.debug_info || runtime.is_observed() {
+        options.opt_level = options.opt_level.of_observed_program();
+    }
+    check_options(artifact, &options, runtime)?;
+    let input = ClangInput::new(llvm_ir, artifact, &options, runtime, false);
+    let level = input.opt_level.clang_flag();
+    let mut text = format!("; llvm text, version {LLVM_TEXT_VERSION}, for clang {level}\n");
+    for (name, module) in input.modules() {
+        text.push_str(&format!("; file {name}\n{module}"));
+        if !module.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    Ok(text)
+}
+
+pub fn compile_with_clang_artifact_with_options_and_runtime(
+    llvm_ir: &str,
+    output_path: &Path,
+    work_dir: &Path,
+    artifact: ArtifactKind,
+    mut options: CompileOptions,
+    runtime: RuntimeInstrumentationOptions,
+) -> anyhow::Result<PathBuf> {
+    if options.debug_info || runtime.is_observed() {
+        options.opt_level = options.opt_level.of_observed_program();
+    }
+    check_options(artifact, &options, runtime)?;
+    let target_triple = options.target_triple.as_deref();
+    let wasm_target = target_is_wasm(target_triple);
     let _backend = telemetry::work::phase("backend");
     let prepare = telemetry::work::phase("prepare");
     let started = Instant::now();
@@ -2846,94 +3001,27 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     ensure_parent_dir(output_path)?;
 
     let runtime_path = work_dir.join("runtime.c");
-    let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
+    let can_unwind = can_unwind(target_triple);
     let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
-    let has_variables = options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES);
-    if has_variables {
+    let has_old_layout =
+        options.debug_info && debug_types::has_old_layout(target_triple, &toolchain);
+    let input = ClangInput::new(llvm_ir, artifact, &options, runtime, has_old_layout);
+    if input.has_variables {
         runtime_flags.push("-DAIC_RT_TRACE_LINES=1");
     }
-    let mut llvm_to_compile = llvm_ir.to_string();
-    if options.debug_info && debug_types::has_old_layout(target_triple, &toolchain) {
-        llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
-    }
-    if options.debug_info && options.opt_level != OptimizationLevel::O0 {
-        llvm_to_compile = debug_info::without_partial_values(&llvm_to_compile);
-    }
-    if wasm_target || runtime.check_leaks || runtime.asan || runtime.count_memory {
-        llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
-    }
-    if let Some(attribute) = runtime.sanitizer_attribute() {
-        llvm_to_compile = add_function_attribute(&llvm_to_compile, attribute);
-    }
-    if wasm_target {
-        llvm_to_compile = rewrite_wasm_entry_wrapper(&llvm_to_compile);
-    }
-    if artifact != ArtifactKind::Exe {
-        llvm_to_compile = add_library_memory_fallback(&llvm_to_compile);
-        // Second, because the first one writes a message with it.
-        llvm_to_compile = add_library_panic_fallback(
-            &llvm_to_compile,
-            target_is_windows(options.target_triple.as_deref()),
-        );
-    } else if can_unwind {
-        llvm_to_compile = unwind::run_main_in_runtime(&llvm_to_compile);
-    }
-    if target_is_macos(options.target_triple.as_deref()) {
-        llvm_to_compile = add_function_attribute(&llvm_to_compile, KEEP_FRAME_POINTER);
-    }
-    // Last, because the other passes look for `call`.
-    llvm_to_compile = if can_unwind {
-        unwind::add_cleanup(&llvm_to_compile)
-    } else {
-        unwind::without_cleanup(&llvm_to_compile)
-    };
-
-    llvm_to_compile = reach::only_reached(&llvm_to_compile);
-    if options.opt_level == OptimizationLevel::Debug {
-        // The limit for parts too. `clang` needs several times as long for a large program
-        // with `-O1`, and parts would lose most of what it finds.
-        options.opt_level = match parts::is_large(&llvm_to_compile) {
-            true => OptimizationLevel::O0,
-            false => OptimizationLevel::O1,
-        };
-        if options.opt_level == OptimizationLevel::O1 {
-            llvm_to_compile = reach::keep_calls(&llvm_to_compile);
-        }
-    }
-    if has_variables && target_is_linux(target_triple) {
-        llvm_to_compile.push_str(&debug_printers::section_for_gdb());
-    }
-
-    if !options.debug_info {
-        // Otherwise it is the path of `main.ll`, which is another one in each build.
-        llvm_to_compile.insert_str(0, "source_filename = \"main.ll\"\n");
-    }
+    options.opt_level = input.opt_level;
+    let llvm_to_compile = &input.text;
 
     let has_runtime = !wasm_target && artifact != ArtifactKind::Obj;
     let tls_user = match has_runtime {
-        true => reach::first_user_of(&llvm_to_compile, &TLS_STREAM_MAKERS),
+        true => reach::first_user_of(llvm_to_compile, &TLS_STREAM_MAKERS),
         false => None,
     };
     let tls_flags = match tls_user {
         Some(user) => openssl_flags(user)?,
         None => RuntimeTlsCompileFlags::without_openssl(),
     };
-    // `can_unwind` is false for the systems that have no hidden symbols. A part loses what
-    // an optimizer finds between functions.
-    let can_be_divided =
-        artifact == ArtifactKind::Exe && can_unwind && options.opt_level == OptimizationLevel::O0;
-    let parts = match can_be_divided {
-        true => parts::divide(&llvm_to_compile),
-        false => None,
-    };
-    let modules: Vec<(String, &str)> = match &parts {
-        Some(parts) => {
-            let name = |(number, text): (usize, _)| (name_of_part(number), text);
-            let texts = parts.iter().map(String::as_str);
-            texts.enumerate().map(name).collect()
-        }
-        None => vec![("main.ll".to_string(), &llvm_to_compile)],
-    };
+    let modules = input.modules();
     if has_runtime {
         // The preprocessor needs the real source path and all headers for this build.
         fs::write(&runtime_path, runtime_c_source())?;
@@ -3006,8 +3094,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let mut objects = Objects::new(&clang_bin, work_dir, cache.as_ref());
     let files = objects.all(&sources)?;
     // A program that could not be divided works, but its builds are slow.
-    let wanted = match can_be_divided {
-        true => parts::number_for(&llvm_to_compile),
+    let wanted = match input.can_be_divided {
+        true => parts::number_for(llvm_to_compile),
         false => objects.number_of_parts(&sources[0]),
     };
     // The other sources have one object each.
@@ -3048,7 +3136,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 }
                 if target_is_macos(target_triple) {
                     command.arg("-Wl,-stack_size,0x4000000").args(
-                        c_callers::flags_for_shared_libraries(&llvm_to_compile, &options.link),
+                        c_callers::flags_for_shared_libraries(llvm_to_compile, &options.link),
                     );
                 }
                 if target_is_linux(target_triple) {

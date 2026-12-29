@@ -18,14 +18,15 @@ use crate::contracts::proved_steps::ProvedSteps;
 use crate::contracts::{self, lower_with_proofs, VerifiedClauses};
 use crate::cost;
 use crate::diagnostics::{
-    attach_line_columns, attach_positions, Diagnostic, DiagnosticError, Severity, SuggestedFix,
+    attach_line_columns, attach_positions, short_paths_in, shown_file, Diagnostic, DiagnosticError,
+    Severity, SuggestedFix,
 };
 use crate::ir;
 use crate::ir_builder;
 use crate::machine_paths;
 use crate::ownership;
 use crate::package_loader;
-use crate::package_loader::{LoadOptions, LoadRequest, Sources, ON_DISK};
+use crate::package_loader::{LoadOptions, LoadRequest, PackageLoadResult, Sources, ON_DISK};
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::panic_setting::{self, Product};
 use crate::program_tests::{self, Additions};
@@ -713,6 +714,149 @@ fn run_frontend_and_keep_costs(
     Ok(front)
 }
 
+/// What the loader and the resolver know about a program, for `aic names`.
+pub struct NamedProgram {
+    /// Nothing when the compiler read no program.
+    pub(crate) names: Option<(ir::Program, Resolution)>,
+    pub(crate) module_order: Vec<Vec<String>>,
+    pub(crate) item_modules: Vec<Option<Vec<String>>>,
+    /// Without the errors about types.
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+
+impl NamedProgram {
+    pub fn read(path: &Path, options: FrontendOptions) -> anyhow::Result<Self> {
+        let file = machine_paths::canonical_machine_path(&entry_of(path)?);
+        let load = LoadOptions {
+            offline: options.offline,
+        };
+        let mut load = LoadRequest::single(&ON_DISK).load_entry(path, load)?;
+        let mut diagnostics = std::mem::take(&mut load.diagnostics);
+        let loaded = diagnostics.len();
+        let load_failed = has_errors(&diagnostics);
+        let named = load.program.take().map(|mut ast| {
+            resolve_names(
+                &mut ast,
+                &load,
+                &file,
+                Tests::Checked,
+                &ON_DISK,
+                &mut diagnostics,
+                &mut FrontendTimings::default(),
+            )
+        });
+        if load_failed {
+            // Like `aic check`: the others are mostly results of the first ones.
+            diagnostics.truncate(loaded);
+        }
+        let mut item_modules = Vec::new();
+        let names = named.map(|named| {
+            diagnostics.retain(|it| !named.type_errors.contains(it));
+            item_modules = named.item_modules;
+            (named.ir, named.resolution)
+        });
+        sort_diagnostics(&mut diagnostics);
+        let spans = diagnostics.iter_mut().flat_map(|it| &mut it.spans);
+        attach_positions(spans, &ON_DISK);
+        Ok(Self {
+            names,
+            module_order: load.module_order,
+            item_modules,
+            diagnostics,
+        })
+    }
+}
+
+/// The file where the program at `path` starts.
+fn entry_of(path: &Path) -> anyhow::Result<PathBuf> {
+    match package_loader::resolve_entry_path(path) {
+        // The load reports the error of the manifest.
+        Err(err) if err.is::<DiagnosticError>() => Ok(path.join("aic.toml")),
+        entry => entry,
+    }
+}
+
+/// A program after the resolver, before the type checker changes it.
+struct Named {
+    ir: ir::Program,
+    resolution: Resolution,
+    item_modules: Vec<Option<Vec<String>>>,
+    has_tests: bool,
+    traits_of_paths: associated_types::TraitsOfPaths,
+    /// The errors about associated types. `diagnostics` has them too.
+    type_errors: Vec<Diagnostic>,
+}
+
+/// Builds the IR of a loaded program and resolves its names.
+fn resolve_names(
+    ast: &mut ast::Program,
+    load: &PackageLoadResult,
+    file: &str,
+    tests: Tests,
+    sources: &Sources,
+    diagnostics: &mut Vec<Diagnostic>,
+    timings: &mut FrontendTimings,
+) -> Named {
+    let mut item_modules = load.item_modules.clone();
+    let entry = ast.module.as_ref().map(|module| module.path.clone());
+    let kept = (tests == Tests::OfEntry).then_some(&entry);
+    let had_tests = tests != Tests::Checked
+        && program_tests::leave_out(ast, &mut item_modules, &load.module_imports, kept);
+
+    let ir_phase = telemetry::work::phase("ir");
+    let ir_build_started = Instant::now();
+    let modules = type_names::Modules {
+        of_items: &item_modules,
+        imports: &load.module_imports,
+        packages: &load.module_packages,
+        files: &load.module_files,
+        entry_file: file,
+    };
+    let mut separated = type_names::separate(ast, &modules, sources);
+    diagnostics.extend(separated.diagnostics);
+    let program = separated.program.as_mut().unwrap_or(ast);
+    let (originals, type_errors) = associated_types::resolve(program, &modules, sources);
+    diagnostics.extend(type_errors.iter().cloned());
+    let written_items = program.items.len();
+    let mut additions = Additions::find(program, &item_modules, &load.module_imports);
+    additions.add_to(program, &mut item_modules);
+    let mut ir = ir_builder::build_loaded(program, &item_modules, &load.module_imports);
+    additions.complete(&mut ir);
+    let has_tests = had_tests || additions.has_tests();
+    ir_builder::add_modules_of_default_functions(program, &mut item_modules);
+    program.items.truncate(written_items);
+    let traits_of_paths = originals.restore(program);
+    timings.ir_build_ms = elapsed_ms(ir_build_started);
+    drop(ir_phase);
+    let effects_phase = telemetry::work::phase("effects");
+    let normalize_started = Instant::now();
+    crate::effects::normalize(&mut ir);
+    timings.effect_normalize_ms = elapsed_ms(normalize_started);
+    drop(effects_phase);
+
+    let resolve_phase = telemetry::work::phase("resolve");
+    let resolve_started = Instant::now();
+    let (resolution, resolve_diags) = resolver::resolve_with_package_context(
+        &ir,
+        file,
+        Some(&item_modules),
+        Some(&load.module_imports),
+        Some(&load.module_files),
+        Some(&load.module_packages),
+    );
+    timings.resolve_ms = elapsed_ms(resolve_started);
+    drop(resolve_phase);
+    diagnostics.extend(resolve_diags);
+    Named {
+        ir,
+        resolution,
+        item_modules,
+        has_tests,
+        traits_of_paths,
+        type_errors,
+    }
+}
+
 fn run_frontend_passes(
     path: &Path,
     options: FrontendOptions,
@@ -722,12 +866,7 @@ fn run_frontend_passes(
     verified: Option<&mut VerifiedClauses>,
 ) -> anyhow::Result<FrontendOutput> {
     let sources = request.sources;
-    let entry = match package_loader::resolve_entry_path(path) {
-        // The load below reports the error of the manifest.
-        Err(err) if err.is::<DiagnosticError>() => path.join("aic.toml"),
-        entry => entry?,
-    };
-    let file = machine_paths::canonical_machine_path(&entry);
+    let file = machine_paths::canonical_machine_path(&entry_of(path)?);
     let mut timings = FrontendTimings::default();
     let load_phase = telemetry::work::phase("load");
     let load_started = Instant::now();
@@ -748,7 +887,7 @@ fn run_frontend_passes(
     let load_diagnostic_count = diagnostics.len();
     let load_failed = has_errors(&diagnostics);
 
-    let mut ast = if let Some(ast) = load.program {
+    let mut ast = if let Some(ast) = load.program.take() {
         ast
     } else {
         return Ok(FrontendOutput {
@@ -826,56 +965,22 @@ fn run_frontend_passes(
             has_data_analysis: false,
         });
     };
-    let mut item_modules = load.item_modules.clone();
-    let entry = ast.module.as_ref().map(|module| module.path.clone());
-    let kept = (tests == Tests::OfEntry).then_some(&entry);
-    let had_tests = tests != Tests::Checked
-        && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports, kept);
-
-    let ir_phase = telemetry::work::phase("ir");
-    let ir_build_started = Instant::now();
-    let modules = type_names::Modules {
-        of_items: &item_modules,
-        imports: &load.module_imports,
-        packages: &load.module_packages,
-        files: &load.module_files,
-        entry_file: &file,
-    };
-    let mut separated = type_names::separate(&ast, &modules, sources);
-    diagnostics.extend(separated.diagnostics);
-    let program = separated.program.as_mut().unwrap_or(&mut ast);
-    let (originals, type_errors) = associated_types::resolve(program, &modules, sources);
-    diagnostics.extend(type_errors.iter().cloned());
-    let written_items = program.items.len();
-    let mut additions = Additions::find(program, &item_modules, &load.module_imports);
-    additions.add_to(program, &mut item_modules);
-    let mut ir = ir_builder::build_loaded(program, &item_modules, &load.module_imports);
-    additions.complete(&mut ir);
-    let has_tests = had_tests || additions.has_tests();
-    ir_builder::add_modules_of_default_functions(program, &mut item_modules);
-    program.items.truncate(written_items);
-    let traits_of_paths = originals.restore(program);
-    timings.ir_build_ms = elapsed_ms(ir_build_started);
-    drop(ir_phase);
-    let effects_phase = telemetry::work::phase("effects");
-    let normalize_started = Instant::now();
-    crate::effects::normalize(&mut ir);
-    timings.effect_normalize_ms = elapsed_ms(normalize_started);
-    drop(effects_phase);
-
-    let resolve_phase = telemetry::work::phase("resolve");
-    let resolve_started = Instant::now();
-    let (resolution, resolve_diags) = resolver::resolve_with_package_context(
-        &ir,
+    let Named {
+        mut ir,
+        resolution,
+        item_modules,
+        has_tests,
+        traits_of_paths,
+        type_errors,
+    } = resolve_names(
+        &mut ast,
+        &load,
         &file,
-        Some(&item_modules),
-        Some(&load.module_imports),
-        Some(&load.module_files),
-        Some(&load.module_packages),
+        tests,
+        sources,
+        &mut diagnostics,
+        &mut timings,
     );
-    timings.resolve_ms = elapsed_ms(resolve_started);
-    drop(resolve_phase);
-    diagnostics.extend(resolve_diags);
 
     // A stopped check reports E1381 even after a load error. Do not discard
     // that check, or a partial check requested by a client such as the editor.
@@ -2468,23 +2573,25 @@ pub fn diagnostics_pretty(diags: &[Diagnostic]) -> String {
             Severity::Warning => "warning",
             Severity::Note => "note",
         };
-        out.push_str(&format!("{}[{}]: {}\n", sev, d.code, d.message));
+        out.push_str(&format!(
+            "{sev}[{}]: {}\n",
+            d.code,
+            short_paths_in(&d.message)
+        ));
         for span in &d.spans {
+            let file = shown_file(&span.file);
             match (span.start_line, span.start_column) {
                 (Some(line), Some(column)) => {
-                    out.push_str(&format!("  --> {}:{}:{}\n", span.file, line, column))
+                    out.push_str(&format!("  --> {file}:{line}:{column}\n"))
                 }
-                _ => out.push_str(&format!(
-                    "  --> {}:{}-{}\n",
-                    span.file, span.start, span.end
-                )),
+                _ => out.push_str(&format!("  --> {file}:{}-{}\n", span.start, span.end)),
             }
             if let Some(label) = &span.label {
-                out.push_str(&format!("      = {}\n", label));
+                out.push_str(&format!("      = {}\n", short_paths_in(label)));
             }
         }
         for help in &d.help {
-            out.push_str(&format!("      help: {}\n", help));
+            out.push_str(&format!("      help: {}\n", short_paths_in(help)));
         }
     }
     out

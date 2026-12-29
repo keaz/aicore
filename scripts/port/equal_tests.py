@@ -115,6 +115,23 @@ class Case(unittest.TestCase):
 
 
 class Comparison(Case):
+    def test_the_candidate_runs_in_another_checkout(self) -> None:
+        second = self.root.parent / "second"
+        shutil.copytree(self.root, second)
+        options = ("--command", CHECK, "--second-folder", str(second))
+        self.compiler = self.changed('"$1 $2"', '"$1 $2 $(basename "$AIC_STD_ROOT")"')
+        code, output = self.run_tool("all", self.compiler, *options)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.report()["candidate"], [self.compiler, tool.RELATIVE])
+        # A compiler that writes its folder, and one that writes the folder of `std`.
+        for written in ('"$PWD"', '"$AIC_STD_ROOT"'):
+            self.compiler = self.changed('"$1 $2"', written)
+            result = self.run_tool("all", self.compiler, *options)
+            self.assert_fails(result, "standard output, line 1", "/repository", "/second")
+        for wrong in (self.root, self.root.parent):
+            result = self.run_tool("all", self.copy, "--second-folder", str(wrong))
+            self.assert_fails(result, "is not another checkout of this repository")
+
     def test_the_reference_is_equal_to_itself(self) -> None:
         code, output = self.run_tool("all", self.compiler)
         self.assertEqual(code, 0, output)
@@ -240,7 +257,7 @@ class Lists(Case):
             ("{", "equal.json: "),
             ('{"version": 2}', "this tool reads version 1, not 2"),
             ('{"one": "check --json"}', "one needs a list of commands"),
-            ('{"one": ["check"]}', "`check` for one: `equal.py` does not know this command"),
+            ('{"one": ["run"]}', "`run` for one: `equal.py` does not know this command"),
             ('{"gone": ["ast --json"]}', "`ast --json` for gone: the corpus has no such entry"),
         ):
             with self.subTest(text=text):

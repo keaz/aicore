@@ -7,7 +7,7 @@ use crate::diagnostics::Diagnostic;
 use crate::ir;
 use crate::ir_builder::TRY_NEW;
 
-const ROOT_MODULE: &str = "<root>";
+pub(crate) const ROOT_MODULE: &str = "<root>";
 
 #[derive(Debug, Clone)]
 pub struct Resolution {

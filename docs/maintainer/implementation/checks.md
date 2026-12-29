@@ -361,6 +361,15 @@ uses `if` and `exit 1`.
 - `scripts/port/equal_tests.py` tests both with small test compilers in shell: one that is equal, and others with one planted difference. `make port-equal` runs it first.
 - The job `tests-linux-full` of CI and the first job of the release get all commits (`fetch-depth: 0`), because the tool reads the history of the list.
 
+## The Forms Of The Results Between Two Parts (SELF-T4, #663)
+
+[port-interfaces.md](../../selfhost/port-interfaces.md) has the table of the forms and their rules. The parts:
+
+- `src/port_forms.rs` writes the tokens, the syntax tree and the names, one record in each line. The names come from `NamedProgram` in `src/driver.rs`. It runs `resolve_names`, the same function as each check, and stops before the type checker.
+- `llvm_text` in `src/codegen/mod.rs` gives the text for `aic build --emit-llvm`. `ClangInput` has all passes over the text before `clang`, and a build uses it too, so the two cannot differ.
+- `show_relative_paths` in `src/diagnostics.rs` is for `--relative-paths`. It changes only how a diagnostic is written, its places and its texts, and not the diagnostic.
+- `tests/port_forms_tests.rs` tests each form with a right program and one with an error, in two folders. It also compares the table with `COMMANDS` in `scripts/port/equal.py` and with the versions that the compiler writes.
+
 ## The Rules For The New Compiler (SELF-T8, #667)
 
 [The plan of the port](../../selfhost/port-plan.md#the-workspace-of-the-candidate) describes the packages, the commands and the rules. The parts:

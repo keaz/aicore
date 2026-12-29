@@ -1,10 +1,15 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::span::Span;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::diagnostic_reasoning::DiagnosticReasoning;
+use crate::machine_paths::{canonical_machine_path_buf, normalize_separators_path};
 use crate::package_loader::{source_text, Sources, ON_DISK};
+use crate::toolchain::std_import_roots;
 use crate::type_names::{shown_string, written};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,11 +22,13 @@ pub enum Severity {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticSpan {
+    #[serde(serialize_with = "serialize_file")]
     pub file: String,
     /// Byte offset of the first byte of the span.
     pub start: usize,
     /// Byte offset just past the last byte of the span (exclusive).
     pub end: usize,
+    #[serde(serialize_with = "serialize_label")]
     pub label: Option<String>,
     /// 1-based line of `start`. Filled by [`attach_line_columns`] when the
     /// source text is available.
@@ -36,6 +43,92 @@ pub struct DiagnosticSpan {
     /// 1-based column of `end` (exclusive, like `end`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_column: Option<usize>,
+}
+
+/// The folders whose files have a shorter name, and what stands for each folder.
+static SHORT_FOLDERS: OnceLock<Vec<(PathBuf, &'static str)>> = OnceLock::new();
+
+/// From now on, the output has the name of a file from the current folder, and `std/` for the
+/// folder of the standard library. The comparison of two compilers needs the same output in
+/// each folder.
+pub fn show_relative_paths() {
+    SHORT_FOLDERS.get_or_init(|| {
+        let here = (canonical_machine_path_buf(Path::new(".")), "");
+        let of_std = std_import_roots().into_iter().map(|root| (root, "std"));
+        let mut folders: Vec<_> = std::iter::once(here).chain(of_std).collect();
+        // A folder can be inside of another one.
+        folders.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.as_os_str().len()));
+        folders
+    });
+}
+
+/// The name of `file` in the output, see [`show_relative_paths`].
+pub(crate) fn shown_file(file: &str) -> Cow<'_, str> {
+    let Some(folders) = SHORT_FOLDERS.get() else {
+        return Cow::Borrowed(file);
+    };
+    let whole = canonical_machine_path_buf(Path::new(file));
+    let mut inside = folders.iter().filter_map(|(folder, name)| {
+        let rest = whole.strip_prefix(folder).ok()?;
+        Some(normalize_separators_path(&Path::new(name).join(rest)))
+    });
+    inside.next().map_or(Cow::Borrowed(file), Cow::Owned)
+}
+
+/// A text of the output, such as a message, with the same short names in it.
+pub fn short_paths_in(text: &str) -> Cow<'_, str> {
+    match SHORT_FOLDERS.get() {
+        Some(folders) => Cow::Owned(with_short_folders(text, folders)),
+        None => Cow::Borrowed(text),
+    }
+}
+
+fn with_short_folders(text: &str, folders: &[(PathBuf, &str)]) -> String {
+    let mut text = text.to_string();
+    for (folder, name) in folders.iter().filter(|(it, _)| it.parent().is_some()) {
+        let folder = normalize_separators_path(folder);
+        let mut shown = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(&folder) {
+            let after = &rest[at + folder.len()..];
+            shown.push_str(&rest[..at]);
+            match after.chars().next() {
+                // `.../app/src/main.aic`
+                Some('/') => {
+                    shown.push_str(name);
+                    rest = if name.is_empty() { &after[1..] } else { after };
+                }
+                // `.../app2` is another folder.
+                Some(next) if next.is_alphanumeric() || "_-".contains(next) => {
+                    shown.push_str(&folder);
+                    rest = after;
+                }
+                _ => {
+                    shown.push_str(if name.is_empty() { "." } else { name });
+                    rest = after;
+                }
+            }
+        }
+        shown.push_str(rest);
+        text = shown;
+    }
+    text
+}
+
+fn serialize_file<S: Serializer>(file: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&shown_file(file))
+}
+
+fn serialize_text<S: Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&short_paths_in(text))
+}
+
+fn serialize_label<S: Serializer>(text: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
+    text.as_deref().map(short_paths_in).serialize(to)
+}
+
+fn serialize_texts<S: Serializer>(texts: &[String], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(texts.iter().map(|text| short_paths_in(text)))
 }
 
 /// Converts a byte offset into a 1-based `(line, column)` pair. Columns count
@@ -164,6 +257,7 @@ impl Confidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuggestedFix {
+    #[serde(serialize_with = "serialize_text")]
     pub message: String,
     pub replacement: Option<String>,
     pub start: Option<usize>,
@@ -176,8 +270,10 @@ pub struct SuggestedFix {
 pub struct Diagnostic {
     pub code: String,
     pub severity: Severity,
+    #[serde(serialize_with = "serialize_text")]
     pub message: String,
     pub spans: Vec<DiagnosticSpan>,
+    #[serde(serialize_with = "serialize_texts")]
     pub help: Vec<String>,
     pub suggested_fixes: Vec<SuggestedFix>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -398,9 +494,31 @@ mod tests {
 
     use super::{
         attach_line_columns, attach_line_columns_with_source, dedup_diagnostics,
-        offset_to_line_col, Diagnostic, DiagnosticSpan,
+        offset_to_line_col, with_short_folders, Diagnostic, DiagnosticSpan,
     };
     use crate::span::Span;
+
+    #[test]
+    fn short_folders_replace_whole_names_only() {
+        let folders = [("/work/app/std".into(), "std"), ("/work/app".into(), "")];
+        for (text, expected) in [
+            (
+                "'/work/app/src/main.aic' is wrong",
+                "'src/main.aic' is wrong",
+            ),
+            ("/work/app/std/io.aic, /work/app/a.aic", "std/io.aic, a.aic"),
+            ("/work/app/../http", "../http"),
+            ("in /work/app", "in ."),
+            ("'/work/app' and '/work/app/std'", "'.' and 'std'"),
+            (
+                "/work/app2/a.aic /work/app-b",
+                "/work/app2/a.aic /work/app-b",
+            ),
+            ("nothing", "nothing"),
+        ] {
+            assert_eq!(with_short_folders(text, &folders), expected);
+        }
+    }
 
     #[test]
     fn offset_to_line_col_is_one_based_and_counts_characters() {

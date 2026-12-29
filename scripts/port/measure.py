@@ -23,12 +23,14 @@ def peak_of(usage):
     return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 
 
-def run(command, folder, seconds, output, error):
+def run(side, given, seconds, output, error):
     """The exit code (or `timeout`), the time and the peak memory of one program."""
+    command = [*side["command"], given]
+    variables = {**os.environ, "AIC_STD_ROOT": side["std"]}
     for file in (output, error):
         os.ftruncate(file, 0)
         os.lseek(file, 0, os.SEEK_SET)
-    os.chdir(folder)
+    os.chdir(side["folder"])
     actions = [
         (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
         (os.POSIX_SPAWN_DUP2, output, 1),
@@ -36,7 +38,7 @@ def run(command, folder, seconds, output, error):
     ]
     start = time.monotonic()
     # A group of its own, so that the limit also ends what the program started.
-    child = os.posix_spawn(command[0], command, os.environ, file_actions=actions, setpgroup=0)
+    child = os.posix_spawn(command[0], command, variables, file_actions=actions, setpgroup=0)
     is_late = False
 
     def stop(*_):
@@ -100,8 +102,7 @@ def compare(task, files):
     order = names[::-1] if task["candidate_first"] else names
     for given in task["inputs"]:
         for name in order:
-            command = [*task[name], given]
-            one = run(command, task["folder"], task["timeout"], *files[name])
+            one = run(task[name], given, task["timeout"], *files[name])
             side = result[name]
             side["exit"].append(one["exit"])
             side["seconds"] += one["seconds"]

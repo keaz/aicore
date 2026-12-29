@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufWriter, StdoutLock, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitStatus, Stdio};
@@ -24,8 +24,8 @@ use aicore::cli_contract::{
 };
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
-    emit_llvm_from_lowered, ArtifactKind, CodegenOptions, CompileOptions, EnumStorage, FunctionSet,
-    LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
+    emit_llvm_from_lowered, llvm_text, ArtifactKind, CodegenOptions, CompileOptions, EnumStorage,
+    FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::contracts::trial::Trial;
@@ -37,7 +37,9 @@ use aicore::count_memory;
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};
-use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
+use aicore::diagnostics::{
+    short_paths_in, show_relative_paths, Diagnostic, DiagnosticError, Severity,
+};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
     diagnostics_pretty, has_errors, run_frontend_for_build, run_frontend_with_options,
@@ -70,6 +72,7 @@ use aicore::patch_protocol::{self, PatchMode};
 use aicore::perf_gate::{
     build_trend_report, host_target_label, load_budget, load_compare_baseline, run_perf_gate,
 };
+use aicore::port_forms;
 use aicore::port_tables;
 use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
@@ -115,6 +118,10 @@ const AST_RESPONSE_VERSION: &str = "1.0";
 #[derive(Parser)]
 #[command(name = "aic", version, about = "AICore compiler")]
 struct Cli {
+    /// Only for the comparison of two compilers: the files of diagnostics have names from the
+    /// current folder, and `std/` for those of the standard library
+    #[arg(long, global = true, hide = true)]
+    relative_paths: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -419,6 +426,18 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Only for the comparison of two compilers: the tokens of a file, or of each file below a
+    /// folder
+    #[command(hide = true)]
+    Tokens(FormArgs),
+    /// Only for the comparison of two compilers: the syntax tree of a file, or of each file
+    /// below a folder, without the results of later steps
+    #[command(hide = true)]
+    Syntax(FormArgs),
+    /// Only for the comparison of two compilers: the modules of a program and what their names
+    /// stand for
+    #[command(hide = true)]
+    Names(FormArgs),
     Ir {
         #[arg(default_value = "src/main.aic")]
         input: PathBuf,
@@ -484,6 +503,10 @@ enum Command {
         /// blocks or replace the allocator. Without it, small blocks come from the runtime
         #[arg(long)]
         system_allocator: bool,
+        /// Only for the comparison of two compilers: print the LLVM text that `clang` gets for
+        /// this build, and do not start `clang`
+        #[arg(long, hide = true, conflicts_with_all = ["output", "verify_hash", "manifest", "count_memory"])]
+        emit_llvm: bool,
         /// Only for the maintainers of AICore: the compiler that builds the source of the self-host demonstrator. Every program needs `reference`, which is the default
         #[arg(long, value_enum)]
         compiler_mode: Option<BuildCompilerModeArg>,
@@ -755,6 +778,12 @@ impl LevelArgs {
         let release = self.release.then_some(OptimizationLevel::O2);
         self.opt_level.or(release)
     }
+}
+
+#[derive(Args)]
+struct FormArgs {
+    #[arg(default_value = "src/main.aic")]
+    input: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1176,7 +1205,7 @@ fn main() {
                 EXIT_DIAGNOSTIC_ERROR
             }
             None => {
-                eprintln!("internal error: {err:#}");
+                eprintln!("internal error: {}", short_paths_in(&format!("{err:#}")));
                 EXIT_INTERNAL_ERROR
             }
         },
@@ -1679,8 +1708,22 @@ fn input_of(command: &Command) -> Option<&Path> {
     }
 }
 
+/// Runs a command that only writes a form of `port_forms`, always with relative paths.
+fn print_form(
+    write: impl FnOnce(BufWriter<StdoutLock>) -> anyhow::Result<bool>,
+) -> anyhow::Result<i32> {
+    show_relative_paths();
+    Ok(match write(BufWriter::new(std::io::stdout().lock()))? {
+        true => EXIT_OK,
+        false => EXIT_DIAGNOSTIC_ERROR,
+    })
+}
+
 fn run_cli() -> anyhow::Result<i32> {
     let cli = Cli::parse();
+    if cli.relative_paths {
+        show_relative_paths();
+    }
     if let Some(input) = input_of(&cli.command) {
         check_input(input)?;
     }
@@ -2542,6 +2585,15 @@ fn run_cli() -> anyhow::Result<i32> {
             }
             code
         }
+        Command::Tokens(FormArgs { input }) => {
+            print_form(|out| port_forms::write_tokens(&input, out))?
+        }
+        Command::Syntax(FormArgs { input }) => {
+            print_form(|out| port_forms::write_syntax(&input, out))?
+        }
+        Command::Names(FormArgs { input }) => {
+            print_form(|out| port_forms::write_names(&input, FrontendOptions::default(), out))?
+        }
         Command::Ir {
             input,
             emit,
@@ -2778,9 +2830,11 @@ fn run_cli() -> anyhow::Result<i32> {
             manifest,
             count_memory,
             system_allocator,
+            emit_llvm,
             compiler_mode,
         } => {
             let allow_controlled_default = !all_functions
+                && !emit_llvm
                 && !count_memory
                 && !system_allocator
                 && build_request_supports_controlled_selfhost_default(
@@ -2805,6 +2859,10 @@ fn run_cli() -> anyhow::Result<i32> {
             if build_mode_uses_selfhost(effective_compiler_mode) {
                 if all_functions {
                     eprintln!("self-host compiler build mode does not support --all-functions");
+                    return Ok(EXIT_USAGE_ERROR);
+                }
+                if emit_llvm {
+                    eprintln!("--emit-llvm needs --compiler-mode reference");
                     return Ok(EXIT_USAGE_ERROR);
                 }
                 if count_memory {
@@ -2958,6 +3016,19 @@ fn run_cli() -> anyhow::Result<i32> {
                                     return Ok(EXIT_DIAGNOSTIC_ERROR);
                                 }
                             };
+                            let compile = CompileOptions {
+                                debug_info,
+                                opt_level: effective_opt_level,
+                                target_triple: target_triple.clone(),
+                                static_link: false,
+                                link,
+                            };
+                            if emit_llvm {
+                                let artifact = workspace_artifact.to_codegen();
+                                println!("; package {}", member.name);
+                                print!("{}", llvm_text(&llvm.llvm_ir, artifact, compile, runtime)?);
+                                continue;
+                            }
                             let out = workspace_output_path(
                                 &plan.root,
                                 &member.name,
@@ -2975,13 +3046,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 &made,
                                 work.path(),
                                 workspace_artifact.to_codegen(),
-                                CompileOptions {
-                                    debug_info,
-                                    opt_level: effective_opt_level,
-                                    target_triple: target_triple.clone(),
-                                    static_link: false,
-                                    link,
-                                },
+                                compile,
                             )?;
                             // The file stays as it is when it is the same, also its time.
                             let made = std::fs::read(&made)?;
@@ -3029,6 +3094,18 @@ fn run_cli() -> anyhow::Result<i32> {
                                 }
                             };
 
+                            let compile = CompileOptions {
+                                debug_info,
+                                opt_level: effective_opt_level,
+                                target_triple: target_triple.clone(),
+                                static_link,
+                                link: link.clone(),
+                            };
+                            if emit_llvm {
+                                let artifact = artifact.to_codegen();
+                                print!("{}", llvm_text(&llvm.llvm_ir, artifact, compile, runtime)?);
+                                return Ok(EXIT_OK);
+                            }
                             let out = output.unwrap_or_else(|| {
                                 default_build_output_name(&input, artifact, target)
                             });
@@ -3051,13 +3128,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 &out,
                                 work.path(),
                                 artifact.to_codegen(),
-                                CompileOptions {
-                                    debug_info,
-                                    opt_level: effective_opt_level,
-                                    target_triple: target_triple.clone(),
-                                    static_link,
-                                    link,
-                                },
+                                compile,
                                 runtime,
                             )?;
                             if let Some(message) = process_built_artifact(
@@ -3116,6 +3187,18 @@ fn run_cli() -> anyhow::Result<i32> {
                         }
                     };
 
+                    let compile = CompileOptions {
+                        debug_info,
+                        opt_level: effective_opt_level,
+                        target_triple: target_triple.clone(),
+                        static_link,
+                        link: link.clone(),
+                    };
+                    if emit_llvm {
+                        let artifact = artifact.to_codegen();
+                        print!("{}", llvm_text(&llvm.llvm_ir, artifact, compile, runtime)?);
+                        return Ok(EXIT_OK);
+                    }
                     let out = output
                         .unwrap_or_else(|| default_build_output_name(&input, artifact, target));
                     let work = WorkDir::new("build")?;
@@ -3137,13 +3220,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         &out,
                         work.path(),
                         artifact.to_codegen(),
-                        CompileOptions {
-                            debug_info,
-                            opt_level: effective_opt_level,
-                            target_triple,
-                            static_link,
-                            link,
-                        },
+                        compile,
                         runtime,
                     )?;
                     if let Some(message) = process_built_artifact(

@@ -77,6 +77,7 @@ pub mod perf_gate;
 #[cfg(test)]
 #[path = "../tests/support/corpus.rs"]
 mod port_corpus;
+pub mod port_forms;
 pub mod port_tables;
 mod program_guard;
 mod program_tests;

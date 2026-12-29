@@ -39,7 +39,26 @@ from corpus import MANIFEST, ROOT, WORKSPACE, Corpus, Repository, Unusable
 
 # The commands that can be compared, as they are in the lists. Each one gets an input of the
 # entry as its last argument, and must not write into the folder of the entry.
-COMMANDS = ("check --json", "ast --json", "ir --emit json")
+# docs/selfhost/port-interfaces.md describes what each one writes.
+COMMANDS = (
+    "tokens",
+    "syntax",
+    "names",
+    "check",
+    "check --json",
+    "ast --json",
+    "check --report-ownership=full --json",
+    "check --show-checks=all --json",
+    "check --trust --json",
+    "ir --emit json",
+    "build --emit-llvm",
+    "build --emit-llvm -O0",
+    "build --emit-llvm -O1",
+    "build --emit-llvm -O2",
+    "build --emit-llvm -O3",
+)
+# For runs in two folders: without it, a diagnostic has the whole path of a file.
+RELATIVE = "--relative-paths"
 LIST = "equal.json"
 EXCEPTIONS = "exceptions.json"
 # With more exceptions the comparison proves nothing: "When The Port Stops" in
@@ -281,6 +300,17 @@ class Options(NamedTuple):
     timeout: float
 
 
+class Places(NamedTuple):
+    """Where each compiler runs. That is the same folder, or one in each of two checkouts."""
+
+    reference: Inputs
+    candidate: Inputs
+
+    def write(self, names: set[str]) -> None:
+        for inputs in {id(it): it for it in self}.values():
+            inputs.write(names)
+
+
 def environment(root: Path) -> dict[str, str]:
     """Both compilers use the `std` of this repository, and no setting of the user."""
     kept = {name: value for name, value in os.environ.items() if not name.startswith("AIC_")}
@@ -302,7 +332,7 @@ def warm_up(options: Options, variables: dict[str, str]) -> None:
             pass  # Its pairs show it.
 
 
-def run_pairs(pairs: list[Pair], inputs: Inputs, options: Options, folder: Path) -> dict[str, Any]:
+def run_pairs(pairs: list[Pair], places: Places, options: Options, folder: Path) -> dict[str, Any]:
     """Runs both compilers for each pair, `jobs` pairs at the same time."""
     tasks: queue.SimpleQueue[int] = queue.SimpleQueue()
     for at in range(len(pairs)):
@@ -317,7 +347,7 @@ def run_pairs(pairs: list[Pair], inputs: Inputs, options: Options, folder: Path)
             [*program, str(folder / name)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env=environment(inputs.repository.root),
+            env=environment(places.reference.repository.root),
             text=True,
             encoding="utf-8",
         ) as process:
@@ -328,16 +358,18 @@ def run_pairs(pairs: list[Pair], inputs: Inputs, options: Options, folder: Path)
                 except queue.Empty:
                     break
                 pair = pairs[at]
-                where, given = inputs.of(pair.entry)
                 task = {
                     "number": at,
-                    "folder": str(where),
-                    "inputs": given,
                     "timeout": options.timeout,
                     "candidate_first": at % 2 == 1,
-                    "reference": [*options.reference, *pair.command.split()],
-                    "candidate": [*options.candidate, *pair.command.split()],
                 }
+                for side, inputs, compiler in zip(places._fields, places, options):
+                    where, task["inputs"] = inputs.of(pair.entry)
+                    task[side] = {
+                        "command": [*compiler, *pair.command.split()],
+                        "folder": str(where),
+                        "std": str(inputs.repository.root / "std"),
+                    }
                 process.stdin.write(json.dumps(task) + "\n")
                 process.stdin.flush()
                 answer = process.stdout.readline()
@@ -528,6 +560,13 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
             running.add_argument(
                 "--add", action="store_true", help="add the equal pairs to the ratchet list"
             )
+            running.add_argument(
+                "--second-folder",
+                type=Path,
+                metavar="CHECKOUT",
+                help="run the candidate in this other checkout of the same commit, "
+                f"and both compilers with {RELATIVE}",
+            )
     commands.add_parser("prune")
     given = parser.parse_args(arguments)
     try:
@@ -582,9 +621,17 @@ def run(given: argparse.Namespace, root: Path) -> int:
         print("port-equal: the reference is on both sides: are its bytes the same in two runs?")
     work = root / FOLDER
     inputs = Inputs(corpus, Repository(root), work / "entries")
-    inputs.write({pair.entry for pair in pairs})
+    places = Places(inputs, inputs)
+    if given.what == "all" and given.second_folder:
+        second = given.second_folder.resolve()
+        if second == root.resolve() or not (second / "std").is_dir():
+            raise Unusable(f"{second} is not another checkout of this repository")
+        places = Places(inputs, Inputs(corpus, Repository(second), second / FOLDER / "entries"))
+        both = [[*it, RELATIVE] for it in (options.reference, options.candidate)]
+        options = options._replace(reference=both[0], candidate=both[1])
+    places.write({pair.entry for pair in pairs})
     warm_up(options, environment(root))
-    ran = run_pairs(pairs, inputs, options, work)
+    ran = run_pairs(pairs, places, options, work)
     report = report_of(pairs, ran, exceptions, options)
     given.report.parent.mkdir(parents=True, exist_ok=True)
     corpora.write(given.report, json.dumps(report, indent=1) + "\n")
@@ -595,7 +642,7 @@ def run(given: argparse.Namespace, root: Path) -> int:
         corpora.write(file, text_of_list(new))
         print(f"port-equal: {number(len(new - listed), 'new line')} in {file}")
     limits = {"time_ratio": given.time_limit, "memory_ratio": given.memory_limit}
-    if problems := problems_of_report(report, limits, inputs, options):
+    if problems := problems_of_report(report, limits, places.candidate, options):
         raise Unusable("not equal:\n" + "\n".join(problems))
     return 0
 

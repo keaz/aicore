@@ -18,6 +18,8 @@ Decided on 2026-12-29:
 | Which numbers does a gate have? | At most 3.0 for S1, 2.0 for S2 to S4, and 1.5 for S5, for time and for peak memory. |
 | Which commands are ported? | All commands of `aic`. |
 | Where is the new compiler? | In `compiler/aicc/`. The program is `aicc`. |
+| What does the gate of S1 compare? | `aic tokens` and `aic syntax` (`#663`). `aic ast --json` follows in S2. |
+| How deep does `aic ast --json` indent? | At most 100 levels, as `aic ir --emit json` does (`#663`). The text of a source of 45 kB with very deep code had 6.9 GB, and has 84 MB with the limit. The value of the JSON stays the same. |
 
 [port-decision.md](port-decision.md) puts the whole port after version 1.0, because the language changes until then. Phase A changes tests, scripts and general features of the language, and phase B needs only the lexer and the parser. So these two do not wait. From phase C on, each change of the type checker goes into two compilers. So phase C waits for the tag.
 
@@ -50,7 +52,7 @@ A ratio is the number of the candidate divided by the number of the reference, o
 
 | Gate | Time | Peak memory | What is measured | Command |
 |---|---|---|---|---|
-| S1 (`#671`) | 3.0 | 3.0 | `tokens` and `ast --json` for the corpus | `make port-equal-all` |
+| S1 (`#671`) | 3.0 | 3.0 | `tokens` and `syntax` for the corpus | `make port-equal-all` |
 | S2 (`#680`) | 2.0 | 2.0 | `check` and `ir` for the corpus, `std` and the candidate | `make port-equal-all` |
 | S3 (`#685`) | 2.0 | 2.0 | `build` for the corpus | `make port-equal-all` |
 | S4 (`#691`) | 2.0 | 2.0 | the commands of S4 for the corpus | `make port-equal-all` |
@@ -59,6 +61,8 @@ A ratio is the number of the candidate divided by the number of the reference, o
 [The comparison](#the-comparison) describes `make port-equal-all`. Its report has both ratios, and a limit for each is an option. `make port-speed` does not exist yet: `#694` adds it, and the gate of S5 cannot pass before.
 
 The equal bytes of [port-decision.md](port-decision.md#milestones) are a condition of each gate too. A change of a number needs a decision of the owner and a line in this record.
+
+S1 measures `aic syntax`, and not `aic ast --json`. `aic ast --json` also has the types, the effects and the errors of later parts, so a compiler with only a parser cannot write it. It has to be equal in S2.
 
 ## The Corpus
 
@@ -164,7 +168,7 @@ The last rule reads the texts, also those in an f-string, and no comments.
 
 `CANDIDATE=target/debug/aic` with `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
 
-The whole corpus needs up to 14 GB of free disk space for each job, because `ast --json` writes 7 GB for an entry with very deep code.
+The whole corpus needs up to 1 GB of free disk space for each job, because `ast --json` writes 250 MB for each side of the largest program.
 
 A gate needs release builds:
 
@@ -177,10 +181,11 @@ make port-equal-all REFERENCE=target/release/aic CANDIDATE=<file> OPTIONS="--tim
 | `--time-limit <ratio>`, `--memory-limit <ratio>` | Fail when the ratio is above this number. |
 | `--command "ast --json"` | Only this command. The option can be there more than once. Only for `make port-equal-all`. |
 | `--add` | Add the equal pairs to the ratchet list. Only for `make port-equal-all`. |
+| `--second-folder <checkout>` | Run the candidate in this other checkout of the same commit, and both compilers with `--relative-paths`. It shows that no output depends on the folder. Only for `make port-equal-all`. |
 | `--jobs <number>` | So many pairs run at the same time. Without it: one for each processor. |
 | `--timeout <seconds>` | The limit for one run, 300 without the option. A run without an end is a difference, also when both compilers have none. |
 
-The commands that the tool knows are in `COMMANDS` at its start: `check --json`, `ast --json` and `ir --emit json`. An issue that ports another command adds it there.
+The commands that the tool knows are in `COMMANDS` at its start. [port-interfaces.md](port-interfaces.md) says what each one writes. An issue that ports another command adds it to both.
 
 ### What A Compiler Gets
 

@@ -295,11 +295,11 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Problem.** Rust source: `src/parser.rs` and `src/parser/` (15,548 lines). The parser also continues after an error, limits the depth of the source, and proposes corrections for forms of other languages (#552).
 
-**Scope.** `compiler/aicc/libs/parser` and the command `aicc ast --json`. All items, statements, expressions, patterns, types, attributes and contracts. The same recovery after an error, the same limits of depth (`src/parser/levels.rs`), the same help texts and fixes.
+**Scope.** `compiler/aicc/libs/parser` and the command `aicc syntax`. All items, statements, expressions, patterns, types, attributes and contracts. The same recovery after an error, the same limits of depth (`src/parser/levels.rs`), the same help texts and fixes.
 
 **Acceptance criteria.**
 
-- [ ] `ast --json` is equal for all entries of the corpus. All pairs are on the ratchet list.
+- [ ] `syntax` is equal for all entries of the corpus. All pairs are on the ratchet list.
 - [ ] The diagnostics of the parser are equal as text and as JSON for all entries with a parse error, with all codes, spans, help texts and fixes.
 - [ ] The cases of `tests/deep_code_tests.rs` give the same result with the candidate.
 - [ ] `docs/grammar.ebnf`: each rule has at least one entry of the corpus. The issue lists the rules that had none, and adds entries.
@@ -313,7 +313,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 **Scope.**
 
-- Measure `tokens` and `ast --json` for the whole corpus and for the five largest files, on Linux and macOS: time, peak memory, and the size of `aicc`.
+- Measure `tokens` and `syntax` for the whole corpus and for the five largest files, on Linux and macOS: time, peak memory, and the size of `aicc`.
 - For a ratio above the limit, find the cause with a profile, and name the planned change of the compiler or of `std` that corrects it.
 - A record `docs/selfhost/s1-result.md` with the numbers, the list of gaps that S1 found (each with its issue), the number of exceptions, and the decision of the owner: continue, or stop as `port-decision.md` describes.
 
@@ -459,6 +459,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 **Acceptance criteria.**
 
 - [ ] `ir --emit json` is equal for all entries of the corpus, and the output passes the schema of `docs/ir-schema.md`.
+- [ ] `ast --json` is equal for all entries of the corpus. It has the intermediate form, the types and the effects, so S1 cannot compare it.
 - [ ] `check`, as text and as JSON, with each option that changes the output, is equal for **all** entries of the corpus. The ratchet list has them all.
 - [ ] The list of exceptions has at most 20 entries, each with an issue.
 - [ ] Time and memory ratio of `check` are at most the number of SELF-T1 for: the whole corpus, `std`, and the candidate itself.
