@@ -149,6 +149,9 @@ jobs:
           sudo apt-get install -y gdb
           make debugger-check
 
+      - name: Corpus of the port
+        run: make port-corpus-check
+
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 

@@ -7,3 +7,8 @@
 # `scripts/ci/example_results.py`, which also refuses a wrong order.
 docs/errors/catalog.md merge=union
 scripts/ci/example-results.txt merge=union
+
+# One line for each entry. `scripts/port/corpus.py` reads two lines for one entry as one, and
+# `make port-corpus` writes them in order again.
+tests/port/corpus.json merge=union
+tests/port/corpus/*.jsonl merge=union

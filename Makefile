@@ -53,6 +53,8 @@ help:
 	@echo "  make test-e8-nightly-fuzz Run long-running E8 fuzz stress tests"
 	@echo "  make test-e9       Run E9 release/security operations tests"
 	@echo "  make test-selfhost Run self-hosting parity harness tests"
+	@echo "  make port-corpus   Write the corpus of the port again: all inputs of the tests (TEST=<file in tests/>, lib or none for a part)"
+	@echo "  make port-corpus-check Check that the corpus has each source that the last tests compiled"
 	@echo "  make selfhost-frozen-check Check the frozen self-host compiler packages with the Rust compiler"
 	@echo "  make selfhost-parity Run reference/candidate compiler parity comparisons"
 	@echo "  make selfhost-parity-candidate Build aic_selfhost and compare it against the Rust reference"
@@ -122,7 +124,7 @@ hooks-uninstall:
 	@echo "removed local git hooks"
 
 # These two are last: without a debugger or `z3`, the last lines say what did not run.
-ci: fmt-check lint check debugger-check solver-check
+ci: fmt-check lint check debugger-check solver-check port-corpus-check-after-tests
 
 ci-fast: fmt-check build test-unit test-golden
 
@@ -205,6 +207,22 @@ test-e8-rest-runtime-soak:
 
 test-e8-concurrency-stress:
 	$(CARGO) test --locked --test e8_concurrency_stress_tests
+
+# The tests write down what they compile, for `port-corpus-check`.
+CORPUS_TESTS = test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost solver-check debugger-check
+$(CORPUS_TESTS): export AIC_RECORD_CORPUS ?= $(CURDIR)/target/port-corpus
+
+port-corpus-check-after-tests: $(CORPUS_TESTS)
+	$(MAKE) port-corpus-check
+
+port-corpus-check:
+	python3 scripts/port/corpus_tests.py
+	python3 scripts/port/corpus.py check
+
+# TEST=ownership_tests: only the tests of tests/ownership_tests.rs. TEST=lib: only those of src/.
+# TEST=none: no test, for a new or removed .aic file.
+port-corpus:
+	CARGO="$(CARGO)" python3 scripts/port/corpus.py update$(if $(TEST), --test "$(TEST)",)
 
 solver-check:
 	CARGO="$(CARGO)" ./scripts/ci/solver-check.sh
