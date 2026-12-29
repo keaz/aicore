@@ -61,6 +61,7 @@ help:
 	@echo "  make port-names-check Check that no text in it names a part of this repository"
 	@echo "  make port-equal    Check that each pair of the ratchet list is equal for the reference and the candidate"
 	@echo "  make port-equal-all Compare them for the whole corpus (REFERENCE, CANDIDATE, OPTIONS)"
+	@echo "  make port-gate     Measure both for the record of a gate (REFERENCE, CANDIDATE, OPTIONS)"
 	@echo "  make port-status   Print the lines of Rust in each state of the port, and the share of equal pairs"
 	@echo "  make port-ledger-check Check that each file in src/ has an entry in the ledger of the port"
 	@echo "  make port-tables   Write the tables and the nodes of the Rust compiler as AICore source for the new compiler"
@@ -251,9 +252,20 @@ port-names-check:
 # another compiler takes the place of the candidate.
 port-equal port-equal-all: $(if $(CANDIDATE),,port-build)
 
+# docs/selfhost/port-plan.md, "The Limits Of `make port-equal`", says why.
+PORT_LIMITS := --time-limit 3 --memory-limit 3
+
 port-equal:
 	python3 scripts/port/equal_tests.py
+	python3 scripts/port/gate_tests.py
 	$(COPY_AIC) && python3 scripts/port/equal.py list --reference "$(or $(REFERENCE),$$aic)" \
+		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(PORT_LIMITS) $(OPTIONS)
+
+# The numbers for the record of a gate, for example docs/selfhost/s1-result.md. Both compilers
+# have to be release builds, and nothing else may run on the machine.
+port-gate: $(if $(CANDIDATE),,port-build)
+	@test -n "$(REFERENCE)" || { echo "port-gate: needs REFERENCE=<release build of aic>" >&2; exit 2; }
+	$(COPY_AIC) && python3 scripts/port/gate.py --reference "$(REFERENCE)" \
 		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(OPTIONS)
 
 port-equal-all:

@@ -5,6 +5,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -219,6 +221,41 @@ class Comparison(Case):
         self.assert_fails(result, "the memory ratio is ", ", and the limit is 0.01")
         limits = ["--time-limit", "10000", "--memory-limit", "100"]
         self.assertEqual(self.run_tool("all", candidate, *options, *limits)[0], 0)
+
+    def limits_of_make(self) -> list[str]:
+        """The limits that `make port-equal` gives to the tool."""
+        listed = subprocess.run(
+            ["make", "-n", "-C", str(corpora.ROOT), "port-equal", "CANDIDATE=x"],
+            check=True, capture_output=True, text=True,
+        )
+        [command] = re.findall(r"equal\.py list .*?(--time-limit \S+ --memory-limit \S+)",
+                               listed.stdout, re.DOTALL)
+        return command.split()
+
+    def test_a_slower_candidate_and_one_with_more_memory_fail(self) -> None:
+        limits = self.limits_of_make()
+        self.write_list({name: [CHECK] for name in TEXTS})
+        self.commit("Add pairs")
+        slow = self.changed("exit 1", "sleep 2; exit 1")
+        self.assert_fails(self.run_tool("list", slow, *limits), "the time ratio is ")
+        python = shlex.quote(sys.executable)
+        large = self.changed("exit 1", f"{python} -c 'b\"x\" * 300_000_000'; exit 1")
+        self.assert_fails(self.run_tool("list", large, *limits), "the memory ratio is ")
+
+    def test_the_large_files_have_ratios_of_their_own(self) -> None:
+        """Many short files hide that a compiler is slow for a long one."""
+        long = "fn wrong()\n" * (tool.LARGE // 10)
+        self.write_corpus({**{f"short{at}": "fn a()\n" for at in range(20)}, "long": long})
+        slow = self.changed("exit 1", "sleep 0.3; exit 1")
+        code, output = self.run_tool("all", slow, "--command", CHECK)
+        self.assertEqual(code, 0, output)
+        self.assertIn("time of 1 pairs from 100 KB: ", output)
+        report = self.report()
+        all_pairs, large = report["time_ratio"], report["large"]["time_ratio"]
+        self.assertGreater(large, all_pairs)
+        limits = {"time_ratio": (all_pairs + large) / 2}
+        [problem] = tool.problems_of_report(report, limits, None, None)
+        self.assertTrue(problem.startswith("the time ratio of the large files is "), problem)
 
     def test_a_program_that_is_not_there_is_an_error(self) -> None:
         self.assert_fails(self.run_tool("all", "target/debug/nothing"), "there is no program")

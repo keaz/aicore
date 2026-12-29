@@ -71,6 +71,9 @@ FOLDER = Path("target/port-equal")
 # Some entries have very deep code. `ast --json` writes 7 GB for one of them, because each level
 # has its own indentation, and that takes most of a minute.
 TIMEOUT = 300
+# Most entries are short, so the ratios of the corpus show how fast a compiler starts. The ratios
+# of the files with at least so many bytes show how fast it works.
+LARGE = 100_000
 REASON = re.compile(r"^Ratchet-Removed: *\S", re.MULTILINE)
 SHOWN = 10
 
@@ -405,17 +408,43 @@ def ratio(candidate: float, reference: float) -> float | None:
     return candidate / reference if reference else None
 
 
-def report_of(
-    pairs: list[Pair], ran: dict[str, Any], exceptions: Iterable[Pair], options: Options
-) -> dict[str, Any]:
-    results = ran["results"]
-    sides: dict[str, dict[str, float]] = {}
-    for side in ("reference", "candidate"):
-        sides[side] = {
+def bytes_of_files(corpus: Corpus, root: Path) -> dict[str, int]:
+    """The size of each entry that is one file."""
+    return {
+        name: sum(map(len, entry.files.values()))
+        if entry.files is not None
+        else (root / name).stat().st_size
+        for name, entry in corpus.entries.items()
+        if entry.kind == "file"
+    }
+
+
+def sums_of(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """What both compilers need for these pairs, and the two ratios."""
+    sides = {
+        side: {
             "seconds": sum(it[side]["seconds"] for it in results),
             "sum_of_peaks": sum(it[side]["peak"] for it in results),
             "highest_peak": max((it[side]["peak"] for it in results), default=0),
         }
+        for side in ("reference", "candidate")
+    }
+    reference, candidate = sides["reference"], sides["candidate"]
+    return {
+        "sides": sides,
+        "time_ratio": ratio(candidate["seconds"], reference["seconds"]),
+        "memory_ratio": ratio(candidate["sum_of_peaks"], reference["sum_of_peaks"]),
+    }
+
+
+def report_of(
+    pairs: list[Pair],
+    ran: dict[str, Any],
+    exceptions: Iterable[Pair],
+    options: Options,
+    sizes: dict[str, int],
+) -> dict[str, Any]:
+    results = ran["results"]
     commands: dict[str, Any] = {}
     for pair, result in zip(pairs, results):
         of = commands.setdefault(pair.command, {"pairs": 0, "equal": 0, "reference_exit": Counter()})
@@ -425,16 +454,15 @@ def report_of(
     for of in commands.values():
         of["share"] = of["equal"] / of["pairs"]
     excepted = set(exceptions)
-    reference, candidate = sides["reference"], sides["candidate"]
+    large = [it for pair, it in zip(pairs, results) if sizes.get(pair.entry, 0) >= LARGE]
     return {
         "version": VERSION,
         "reference": options.reference,
         "candidate": options.candidate,
         "jobs": options.jobs,
         "commands": commands,
-        "sides": sides,
-        "time_ratio": ratio(candidate["seconds"], reference["seconds"]),
-        "memory_ratio": ratio(candidate["sum_of_peaks"], reference["sum_of_peaks"]),
+        **sums_of(results),
+        "large": {"least_bytes": LARGE, "pairs": len(large), **sums_of(large)},
         # Linux reports no lower peak than this.
         "least_peak": ran["least_peak"],
         "pairs": [
@@ -481,16 +509,20 @@ def print_summary(report: dict[str, Any]) -> None:
             f"port-equal: `{command}`: {of['equal']} of {of['pairs']} pairs are equal "
             f"({percent(of['equal'], of['pairs'])}); exit codes of the reference: {codes}"
         )
-    sides = report["sides"]
-    for what, key, unit, size in (
-        ("time", "seconds", "s", 1),
-        ("peak memory of all pairs", "sum_of_peaks", "MB", 1e6),
-    ):
-        name = "time_ratio" if key == "seconds" else "memory_ratio"
-        print(
-            f"port-equal: {what}: reference {sides['reference'][key] / size:.1f} {unit}, "
-            f"candidate {sides['candidate'][key] / size:.1f} {unit}, ratio {report[name]:.3f}"
-        )
+    large = report["large"]
+    parts = [("all pairs", report)]
+    if large["pairs"]:
+        parts.append((f"{large['pairs']} pairs from {LARGE // 1000} KB", large))
+    for which, of in parts:
+        for what, key, name, unit, size in (
+            ("time", "seconds", "time_ratio", "s", 1),
+            ("peak memory", "sum_of_peaks", "memory_ratio", "MB", 1e6),
+        ):
+            print(
+                f"port-equal: {what} of {which}: "
+                f"reference {of['sides']['reference'][key] / size:.1f} {unit}, "
+                f"candidate {of['sides']['candidate'][key] / size:.1f} {unit}, ratio {of[name]:.3f}"
+            )
 
 
 def problems_of_report(
@@ -507,9 +539,10 @@ def problems_of_report(
             pair = Pair(value["command"], value["entry"])
             problems.append(f"{EXCEPTIONS}: {pair} is equal, so take the exception away")
     for name, limit in limits.items():
-        if limit is not None and report[name] is not None and report[name] > limit:
-            what = name.replace("_", " ")
-            problems.append(f"the {what} is {report[name]:.3f}, and the limit is {limit:g}")
+        what = name.replace("_", " ")
+        for of, which in ((report, ""), (report["large"], " of the large files")):
+            if limit is not None and of[name] is not None and of[name] > limit:
+                problems.append(f"the {what}{which} is {of[name]:.3f}, and the limit is {limit:g}")
     return problems
 
 
@@ -632,7 +665,7 @@ def run(given: argparse.Namespace, root: Path) -> int:
     places.write({pair.entry for pair in pairs})
     warm_up(options, environment(root))
     ran = run_pairs(pairs, places, options, work)
-    report = report_of(pairs, ran, exceptions, options)
+    report = report_of(pairs, ran, exceptions, options, bytes_of_files(corpus, root))
     given.report.parent.mkdir(parents=True, exist_ok=True)
     corpora.write(given.report, json.dumps(report, indent=1) + "\n")
     print_summary(report)
