@@ -452,13 +452,24 @@ impl<'a> Generator<'a> {
         let name = format!("aic_mem_box_take_{}", self.memory_ops_globals.len());
         self.memory_ops_globals.insert(key, name.clone());
         let llvm_ty = llvm_type(ty);
-        let mut lines = vec![
+        let lines = vec![
             format!("define internal {llvm_ty} @{name}({llvm_ty}* %slot, i1 %is_own) {{"),
             "entry:".to_string(),
             format!("  %v = load {llvm_ty}, {llvm_ty}* %slot"),
-            "  br i1 %is_own, label %own, label %shared".to_string(),
-            "own:".to_string(),
         ];
+        self.finish_take(ty, "%is_own", lines);
+        name
+    }
+
+    /// Both the owner check and the closure check decide whether the caller
+    /// may take the value `%v` just loaded from `%slot`. Only a successful
+    /// transfer can empty the slot before scope cleanup.
+    pub(super) fn finish_take(&mut self, ty: &LType, can_take: &str, mut lines: Vec<String>) {
+        let llvm_ty = llvm_type(ty);
+        lines.extend([
+            format!("  br i1 {can_take}, label %own, label %shared"),
+            "own:".to_string(),
+        ]);
         let emptied = self.push_emptied(ty, "%v", &mut lines);
         lines.extend([
             format!("  store {llvm_ty} {emptied}, {llvm_ty}* %slot"),
@@ -468,7 +479,6 @@ impl<'a> Generator<'a> {
         let copy = self.push_retain(ty, "%v", &mut lines);
         lines.extend([format!("  ret {llvm_ty} {copy}"), "}".to_string()]);
         self.deferred_fn_defs.push(lines);
-        name
     }
 
     /// `define i1 @aic_mem_is_unshared(i8* %ptr)`: whether the block has one
