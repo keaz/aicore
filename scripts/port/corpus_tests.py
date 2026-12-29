@@ -207,18 +207,18 @@ class Records(Case):
         with_path = TRACKED + '// "/tmp"\n'
         self.write("lib/src/path.aic", with_path)
         subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
-        source = 'fn main() -> Int { f("/tmp", "/tmp/x", "/var/tmp/x", "%s/y") }'
+        source = 'fn main() -> Int { f("/tmp", "/tmp/x", "/var/tmp/x", "%s/y", "a%%20%s/z") }'
         for folder in (self.folder / "temporary", Path("/tmp")):
             # The recorder names the root without links.
             root = Path(os.path.realpath(folder)) / ".tmpAbc123"
-            for text in (source % (folder / ".tmpDef456"), with_path):
+            for text in (source % ((folder / ".tmpDef456",) * 2), with_path):
                 self.record(
                     ("temporary", folder), ("root", root), ("in", root), ("argument", "check"),
                     ("argument", root / "m.aic"), ("name", "m.aic"), ("text", text),
                 )
         corpus = self.updated()
         [entry] = self.of_tests(corpus).values()
-        shown = 'f("/temporary", "/temporary/1", "/var/tmp/x", "/temporary/2/y")'
+        shown = 'f("/temporary", "/temporary/1", "/var/tmp/x", "/temporary/2/y", "a%20/temporary/2/z")'
         self.assertEqual(entry.files, {"main.aic": f"fn main() -> Int {{ {shown} }}".encode()})
         # The copy of a file is found by the text that the file has.
         [commands] = corpus.entries["lib/src/path.aic"].used.values()

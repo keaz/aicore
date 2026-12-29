@@ -171,8 +171,9 @@ FROM_AN_ANSWER = re.compile(r"\b[0-9a-f]{16}\b")
 
 
 # The folder for temporary files on Linux. A source can have this path as a text of its own, and
-# nothing tells it from the folder of a test there. So it is replaced on each system.
-SHARED_TEMPORARY = re.compile(rb"(?<![a-z0-9])/tmp(?![\w.-])")
+# nothing tells it from the folder of a test there. So it is replaced on each system. In an address
+# it can come after a code such as `%20`.
+SHARED_TEMPORARY = re.compile(rb"(?:(?<![a-z0-9])|(?<=%[0-9A-Fa-f]{2}))/tmp(?![\w.-])")
 
 
 def targets_of(system: str, machine: str) -> dict[str, str]:
