@@ -10,15 +10,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-CORE = Path(__file__).resolve().parents[1] / "core"
+EXAMPLES = Path(__file__).resolve().parents[1]
 
 
 def run_example(name, expected):
-    path = CORE / name
+    path = EXAMPLES / name
     result = subprocess.run(["aic", "run", path], check=True, text=True, stdout=subprocess.PIPE)
     if result.stdout.splitlines() != expected.split():
         raise SystemExit(f"{name} printed {result.stdout!r}, expected {expected}")
-    print(f"{name}: {expected}")
+    print(f"{path.name}: {expected}")
     return path.read_text()
 
 
@@ -35,9 +35,22 @@ def check_error(path, source, code):
 
 
 def main():
-    original = run_example("batch_size.aic", "16 40 0")
-    progress = run_example("batch_size_progress.aic", "16 40 0 8 3")
-    queue = run_example("queue.aic", "24")
+    # Without a manifest, context searches the whole directory of the entry file.
+    # Each version must resolve its own batch_size without finding the other one.
+    for worker in ("core/batch_size.aic", "verify/batch_size_progress.aic"):
+        context = json.loads(subprocess.check_output([
+            "aic", "context", "--project", EXAMPLES / worker,
+            "--for", "function", "batch_size", "--ownership", "--json",
+        ]))
+        has_progress = "result > 0" in context["contracts"]["ensures"]
+        if has_progress != (worker == "verify/batch_size_progress.aic"):
+            raise SystemExit(f"Wrong contract for {worker}: {context['contracts']}")
+        if {"attribute": "no_alloc", "status": "kept"} not in context["ownership"]["promises"]:
+            raise SystemExit(f"Expected no_alloc on {worker}")
+
+    original = run_example("core/batch_size.aic", "16 40 0")
+    progress = run_example("verify/batch_size_progress.aic", "16 40 0 8 3")
+    queue = run_example("verify/queue.aic", "24")
     with TemporaryDirectory() as folder:
         path = Path(folder) / "worker.aic"
         missing = original.replace("Interactive, Background", "Interactive, Background, Maintenance")

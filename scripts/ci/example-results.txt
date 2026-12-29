@@ -35,7 +35,6 @@ examples/core/async_ping.aic prints 42
 examples/core/async_trait_methods.aic prints 42
 examples/core/await_in_expressions.aic prints 42
 examples/core/batch_size.aic prints 0
-examples/core/batch_size_progress.aic prints 3
 examples/core/block_expressions.aic fmt
 examples/core/block_expressions.aic prints 42
 examples/core/borrow_call_move_reinit.aic prints 42
@@ -227,7 +226,6 @@ examples/core/private_items/src/account.aic fmt
 examples/core/private_items/src/main.aic fmt
 examples/core/pub_crate_boundary/app prints 42
 examples/core/pub_crate_boundary/app_invalid fails
-examples/core/queue.aic prints 24
 examples/core/ranges_and_patterns.aic fmt
 examples/core/ranges_and_patterns.aic prints 42
 examples/core/references.aic fmt
@@ -553,6 +551,7 @@ examples/types/int128_counter.aic prints 42
 examples/types/u128_id_roundtrip.aic prints 42
 examples/types/uint_counter_policy.aic runs
 examples/types/usize_indexing.aic runs
+examples/verify/batch_size_progress.aic prints 3
 examples/verify/capability_protocol_ok.aic check
 examples/verify/checked_calls.aic check
 examples/verify/checked_calls.aic formatted
@@ -596,6 +595,7 @@ examples/verify/old_and_quantifiers_invalid.aic formatted
 examples/verify/quantifier_violation.aic check
 examples/verify/quantifier_violation.aic formatted
 examples/verify/quantifier_violation.aic stops requires failed in total for `price` = -4
+examples/verify/queue.aic prints 24
 examples/verify/qv_contract_proof_fixed.aic prints 7
 examples/verify/range_proofs.aic prints 5
 examples/verify/refinement_facts.aic formatted
