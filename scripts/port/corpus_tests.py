@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -451,6 +452,35 @@ class Checks(Case):
         self.assertIn("    make port-corpus TEST=a_tests\n", self.check(corpus)[1])
         self.text("fn b()", file="", test="parser::tests::parses")
         self.assertIn("    make port-corpus\n", self.check(corpus)[1])
+
+
+class Targets(unittest.TestCase):
+    """The check knows nothing about tests that do not write down what they compile."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def setUp(self) -> None:
+        makefile = (self.ROOT / "Makefile").read_text(encoding="utf-8")
+        rules = re.findall(r"^([\w-]+):(?!=)(.*)\n((?:\t.*\n)*)", makefile, re.MULTILINE)
+        self.rules = {name: (needs.split(), recipe) for name, needs, recipe in rules}
+        self.recorded = set(re.search(r"^CORPUS_TESTS = (.*)$", makefile, re.MULTILINE)[1].split())
+
+    def test_each_target_of_the_ci_with_tests_writes_records(self) -> None:
+        found, new = set(), {"ci"}
+        while new:
+            found |= new
+            new = {need for name in new for need in self.rules.get(name, ((), ""))[0]} - found
+        with_tests = {name for name in found if "$(CARGO) test" in self.rules.get(name, ((), ""))[1]}
+        self.assertIn("test-unit", with_tests)
+        self.assertEqual(with_tests - self.recorded, set())
+
+    def test_github_compares_the_corpus_after_the_tests(self) -> None:
+        workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = next(job for job in re.split(r"^  (?=[\w-]+:$)", workflow, flags=re.MULTILINE)
+                   if "make port-corpus-check" in job)
+        before, after = job.split("make port-corpus-check")
+        self.assertIn("docs-check", re.findall(r"make ([\w-]+)", before))
+        self.assertEqual(self.recorded & set(re.findall(r"make ([\w-]+)", after)), set())
 
 
 if __name__ == "__main__":

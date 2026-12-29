@@ -149,9 +149,6 @@ jobs:
           sudo apt-get install -y gdb
           make debugger-check
 
-      - name: Corpus of the port
-        run: make port-corpus-check
-
       - name: Ledger of the port, and the tables of both compilers
         run: make port-ledger-check port-tables-check
 
@@ -188,6 +185,10 @@ jobs:
 
       - name: Docs checks
         run: make docs-check
+
+      # After each step with tests, because it compares what they compiled.
+      - name: Corpus of the port
+        run: make port-corpus-check
 
       - name: Security audit
         run: make security-audit

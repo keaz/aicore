@@ -219,7 +219,7 @@ test-e8-concurrency-stress:
 	$(CARGO) test --locked --test e8_concurrency_stress_tests
 
 # The tests write down what they compile, for `port-corpus-check`.
-CORPUS_TESTS = test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost solver-check debugger-check
+CORPUS_TESTS = test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost solver-check debugger-check docs-check
 $(CORPUS_TESTS): export AIC_RECORD_CORPUS ?= $(CURDIR)/target/port-corpus
 
 port-corpus-check-after-tests: $(CORPUS_TESTS)

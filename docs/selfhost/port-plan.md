@@ -98,7 +98,7 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 - A thread that a test starts has no name of a test. Give it its work with `support::corpus::in_new_thread(work)`.
 - Some work is done once for all tests of a file, by the test that is the first one. Put it into `support::corpus::for_all_tests("name_of_the_function", work)`, because another test is the first one in the next run.
 
-`make ci` sets the variable for its test runs, so no test runs twice. Then `make port-corpus-check` compares what the tests wrote with the corpus. When a source changed after a test, the check fails until the test runs again.
+`make ci` sets the variable for its test runs, so no test runs twice. `CORPUS_TESTS` in the `Makefile` names these targets. A target with tests that is missing there fails `scripts/port/corpus_tests.py`. Then `make port-corpus-check` compares what the tests wrote with the corpus. When a source changed after a test, the check fails until the test runs again.
 
 ### Equal On Each Computer
 
