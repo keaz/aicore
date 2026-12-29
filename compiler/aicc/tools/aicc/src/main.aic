@@ -1,0 +1,35 @@
+/// The compiler for AICore in AICore.
+module aicc.main;
+
+import diagnostics.diagnostics;
+import diagnostics.written;
+import source.span;
+import std.env;
+import std.io;
+import std.vec;
+import tables.version;
+
+/// The exit code for a wrong command line.
+const EXIT_USAGE_ERROR: Int = 2;
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let arguments = env.args();
+    if arguments.len() == 2 && arguments[1] == "--version" {
+        println_str(f"aicc {COMPILER_VERSION}");
+        return 0;
+    };
+    eprint_str(diagnostics_pretty([unknown_command()]));
+    EXIT_USAGE_ERROR
+}
+
+fn unknown_command() -> Diagnostic {
+    let mut diagnostic = Diagnostic::error(
+        "E5200",
+        "`aicc` does not have this command",
+        "",
+        Span::new(0, 0),
+    );
+    // The command line is no file.
+    diagnostic.spans = [];
+    diagnostic.with_help("it has only `--version` until the commands of `aic` are ported to it")
+}

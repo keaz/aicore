@@ -28,6 +28,7 @@ import tables.intrinsics;
 import tables.keywords;
 import tables.runtime_declarations;
 import tables.std_policy;
+import tables.version;
 
 fn show[T: Serialize](rows: Vec[T]) -> Result[Int, JsonError] effects { io } capabilities { io } {
     for row in rows {
@@ -38,6 +39,7 @@ fn show[T: Serialize](rows: Vec[T]) -> Result[Int, JsonError] effects { io } cap
 }
 
 fn show_all() -> Result[Int, JsonError] effects { io } capabilities { io } {
+    println_str(COMPILER_VERSION);
 SHOWN
 }
 
@@ -99,7 +101,7 @@ class Tables(unittest.TestCase):
 
     def test_new_files_pass_the_check(self) -> None:
         self.assertEqual(self.run_tool("write")[0], 0)
-        self.assertEqual(self.run_tool("check"), (0, "port-tables: ok (6 files)\n"))
+        self.assertEqual(self.run_tool("check"), (0, "port-tables: ok (7 files)\n"))
 
     def test_a_new_diagnostic_code_makes_the_files_old(self) -> None:
         self.run_tool("write")
@@ -152,8 +154,10 @@ class Tables(unittest.TestCase):
         (app / "src/main.aic").write_text(PROGRAM.replace("SHOWN", shown + "    Ok(0)"))
         done = subprocess.run([AIC, "run", str(app)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout[-500:] + done.stderr)
-        printed = [table.splitlines() for table in done.stdout.removesuffix("\n\n").split("\n\n")]
-        self.assertEqual({"version", *NAMES}, tables.keys())
+        version, _, lists = done.stdout.partition("\n")
+        self.assertEqual(version, tables["compiler_version"])
+        printed = [table.splitlines() for table in lists.removesuffix("\n\n").split("\n\n")]
+        self.assertEqual({"version", "compiler_version", *NAMES}, tables.keys())
         for name, lines in zip(NAMES, printed, strict=True):
             rows = [json.loads(line) for line in lines]
             self.assertEqual(rows, [as_in_aicore(row) for row in tables[name]], name)

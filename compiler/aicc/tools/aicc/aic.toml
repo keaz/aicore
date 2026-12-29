@@ -1,0 +1,9 @@
+[package]
+name = "aicc"
+version = "0.1.0"
+main = "src/main.aic"
+
+[dependencies]
+diagnostics = { path = "../../libs/diagnostics" }
+source = { path = "../../libs/source" }
+tables = { path = "../../libs/tables" }

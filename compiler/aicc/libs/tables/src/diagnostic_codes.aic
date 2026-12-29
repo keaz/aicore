@@ -3092,8 +3092,8 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E5200",
             mode: "selfhost",
-            description: "The self-host driver received an unsupported command or malformed command shape (unknown command, missing path, `ir` without `--emit json`, or `build` without `-o`).",
-            trigger: "Produced by `aic_selfhost fmt file.aic` or `aic_selfhost build file.aic` without `-o <path>`; exercised by `tests/selfhost_parity_tests.rs::aic_selfhost_driver_tool_handles_supported_and_negative_commands`.",
+            description: "The self-host driver received an unsupported command or malformed command shape (unknown command, missing path, `ir` without `--emit json`, or `build` without `-o`), or the new compiler `aicc` got a command that it does not have.",
+            trigger: "Produced by `aicc check file.aic`, `aic_selfhost fmt file.aic` or `aic_selfhost build file.aic` without `-o <path>`; exercised by `tests/selfhost_parity_tests.rs::aic_selfhost_driver_tool_handles_supported_and_negative_commands`.",
             fix: "Use `check <path>`, `ir <path> --emit json`, `build <path> -o <artifact>` or `run <path>`.",
         },
         DiagnosticCode {

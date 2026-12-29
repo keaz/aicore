@@ -64,7 +64,7 @@ Only a maintainer who may publish does this. A tag starts the release, and a pub
    gh run list --repo keaz/aicore --workflow release.yml --limit 1
    ```
 
-3. Set the version in `Cargo.toml`. Then move the files of [`changes/`](../../changes/README.md) into `CHANGELOG.md`, with the date of the release, and read the new section. The second command shows the text of the release, and fails when something is missing:
+3. Set the version in `Cargo.toml`, and run `make port-tables`, because the new compiler has the version too. Then move the files of [`changes/`](../../changes/README.md) into `CHANGELOG.md`, with the date of the release, and read the new section. The second command shows the text of the release, and fails when something is missing:
 
    ```bash
    python3 scripts/release/release_files.py collect --version v0.1.0 --date 2026-12-27

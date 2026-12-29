@@ -333,8 +333,10 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "diagnostic_catalog::split_cells",
     "diagnostic_codes::is_registered",
     "diagnostic_explain::explain",
+    "diagnostics::attach_line_columns",
     "diagnostics::offset_to_line_col",
     "docgen::generate_docs",
+    "driver::diagnostics_pretty",
     "driver::has_errors",
     "driver::sort_and_cap_diagnostics",
     "execution_matrix::load_definition",
@@ -342,6 +344,7 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "ir",
     "ir_builder::build",
     // One expression of an f-string, and the test has the whole program too.
+    "json_text::to_indented",
     "lexer::lex_template_expression",
     "lexer::template_expressions",
     "metrics::apply_thresholds",

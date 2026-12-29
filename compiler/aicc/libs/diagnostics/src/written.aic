@@ -1,0 +1,185 @@
+/// Diagnostics as text and as JSON.
+module diagnostics.written;
+
+import diagnostics.diagnostics;
+import json_text;
+import std.vec;
+
+/// The text for a reader. Fill the positions with `attach_line_columns` first: a span without them shows
+/// its bytes.
+pub fn diagnostics_pretty(diagnostics: Vec[Diagnostic]) -> String {
+    let mut text = "";
+    for diagnostic in diagnostics {
+        text += f"{severity_name(diagnostic.severity)}[{diagnostic.code}]: {diagnostic.message}\n";
+        for span in diagnostic.spans {
+            text += match span.start_position {
+                Some(at) => f"  --> {span.file}:{at.line}:{at.column}\n",
+                None => f"  --> {span.file}:{span.start}-{span.end}\n",
+            };
+            if let Some(label) = span.label {
+                text += f"      = {label}\n";
+            };
+        };
+        for help in diagnostic.help {
+            text += f"      help: {help}\n";
+        };
+    };
+    text
+}
+
+/// The JSON of `--json`.
+pub fn diagnostics_json(diagnostics: Vec[Diagnostic]) -> String {
+    let mut json = JsonText::long();
+    json.begin_array();
+    for diagnostic in diagnostics {
+        write_diagnostic(&mut json, diagnostic);
+    };
+    json.end_array();
+    json.text
+}
+
+pub fn write_diagnostic(json: RefMut[JsonText], diagnostic: Diagnostic) -> () {
+    json.begin_object();
+    write_field(json, "code", diagnostic.code);
+    write_field(json, "severity", severity_name(diagnostic.severity));
+    write_field(json, "message", diagnostic.message);
+    json.write_key("spans");
+    json.begin_array();
+    for span in diagnostic.spans {
+        write_span(json, span);
+    };
+    json.end_array();
+    write_texts(json, "help", diagnostic.help);
+    json.write_key("suggested_fixes");
+    json.begin_array();
+    for fix in diagnostic.suggested_fixes {
+        write_fix(json, fix);
+    };
+    json.end_array();
+    if let Some(reasoning) = diagnostic.reasoning {
+        json.write_key("reasoning");
+        write_reasoning(json, reasoning);
+    };
+    if let Some(call) = diagnostic.tried_call {
+        json.write_key("tried_call");
+        write_tried_call(json, call);
+    };
+    json.end_object();
+}
+
+fn write_span(json: RefMut[JsonText], span: DiagnosticSpan) -> () {
+    json.begin_object();
+    write_field(json, "file", span.file);
+    write_number(json, "start", span.start);
+    write_number(json, "end", span.end);
+    write_optional_text(json, "label", span.label);
+    if let Some(at) = span.start_position {
+        write_number(json, "start_line", at.line);
+        write_number(json, "start_column", at.column);
+    };
+    if let Some(at) = span.end_position {
+        write_number(json, "end_line", at.line);
+        write_number(json, "end_column", at.column);
+    };
+    json.end_object();
+}
+
+fn write_fix(json: RefMut[JsonText], fix: SuggestedFix) -> () {
+    json.begin_object();
+    write_field(json, "message", fix.message);
+    write_optional_text(json, "replacement", fix.replacement);
+    write_optional_number(json, "start", fix.start);
+    write_optional_number(json, "end", fix.end);
+    write_field(json, "confidence", match fix.confidence {
+        Certain => "certain",
+        Guess => "guess",
+    });
+    json.end_object();
+}
+
+fn write_reasoning(json: RefMut[JsonText], reasoning: DiagnosticReasoning) -> () {
+    json.begin_object();
+    write_field(json, "schema_version", reasoning.schema_version);
+    write_field(json, "strategy", reasoning.strategy);
+    write_field(json, "summary", reasoning.summary);
+    write_number(json, "confidence", reasoning.confidence);
+    write_texts(json, "evidence", reasoning.evidence);
+    json.write_key("hypotheses");
+    json.begin_array();
+    for hypothesis in reasoning.hypotheses {
+        json.begin_object();
+        write_field(json, "kind", hypothesis.kind);
+        write_field(json, "title", hypothesis.title);
+        write_field(json, "detail", hypothesis.detail);
+        write_number(json, "confidence", hypothesis.confidence);
+        json.end_object();
+    };
+    json.end_array();
+    write_texts(json, "next_actions", reasoning.next_actions);
+    write_texts(json, "spec_refs", reasoning.spec_refs);
+    json.end_object();
+}
+
+fn write_tried_call(json: RefMut[JsonText], call: TriedCall) -> () {
+    json.begin_object();
+    write_field(json, "function", call.function);
+    json.write_key("arguments");
+    json.begin_array();
+    for argument in call.arguments {
+        json.begin_object();
+        write_field(json, "name", argument.name);
+        write_field(json, "value", argument.value);
+        json.end_object();
+    };
+    json.end_array();
+    if let Some(result) = call.result {
+        write_field(json, "result", result);
+    };
+    if let Some(reason) = call.reason {
+        write_field(json, "reason", reason);
+    };
+    json.end_object();
+}
+
+fn severity_name(severity: Severity) -> String {
+    match severity {
+        Error => "error",
+        Warning => "warning",
+        Note => "note",
+    }
+}
+
+fn write_field(json: RefMut[JsonText], name: String, value: String) -> () {
+    json.write_key(name);
+    json.write_string(value);
+}
+
+fn write_number(json: RefMut[JsonText], name: String, value: Int) -> () {
+    json.write_key(name);
+    json.write_int(value);
+}
+
+fn write_texts(json: RefMut[JsonText], name: String, values: Vec[String]) -> () {
+    json.write_key(name);
+    json.begin_array();
+    for value in values {
+        json.write_string(value);
+    };
+    json.end_array();
+}
+
+fn write_optional_text(json: RefMut[JsonText], name: String, value: Option[String]) -> () {
+    json.write_key(name);
+    match value {
+        Some(value) => json.write_string(value),
+        None => json.write_null(),
+    };
+}
+
+fn write_optional_number(json: RefMut[JsonText], name: String, value: Option[Int]) -> () {
+    json.write_key(name);
+    match value {
+        Some(value) => json.write_int(value),
+        None => json.write_null(),
+    };
+}

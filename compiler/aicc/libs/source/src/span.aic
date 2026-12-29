@@ -1,0 +1,37 @@
+/// The place of a part of a source.
+module source.span;
+
+/// The bytes from `start` to the one before `end`.
+#[derive(Eq)]
+pub struct Span {
+    pub start: Int,
+    pub end: Int,
+}
+
+impl Span {
+    pub fn new(start: Int, end: Int) -> Span {
+        Span {start: start, end: end}
+    }
+
+    /// The smallest span with both.
+    pub fn join(self: Span, other: Span) -> Span {
+        Span {
+            start: if other.start < self.start {
+                other.start
+            } else {
+                self.start
+            },
+            end: if other.end > self.end {
+                other.end
+            } else {
+                self.end
+            },
+        }
+    }
+}
+
+#[test]
+fn test_a_joined_span_has_both() -> () effects { panic } {
+    assert(Span::new(4, 9).join(Span::new(1, 6)) == Span::new(1, 9));
+    assert(Span::new(1, 2).join(Span::new(5, 8)) == Span::new(1, 8));
+}

@@ -106,7 +106,12 @@ def sources(tables: dict[str, Any]) -> dict[str, str]:
         name: [{names.get(key, key): value for key, value in row.items()} for row in tables[name]]
         for name in ("deprecated_apis", "removed_modules", "removed_items", "removed_fields")
     }
+    version = text(tables["compiler_version"])
     return {
+        "version": f"""
+/// The version of the compiler, as in `Cargo.toml`.
+const COMPILER_VERSION: String = {version};
+""",
         "keywords": """
 /// A word that is no name, and the name of its token.
 pub struct Keyword { pub word: String, pub token: String }
@@ -213,7 +218,7 @@ def files_of(aic: str) -> dict[str, str]:
         made = {}
         for name, source in sources(tables).items():
             path = Path(folder) / f"{name}.aic"
-            imports = "import std.vec;\n"
+            imports = "import std.vec;\n" if "Vec[" in source else ""
             corpora.write(path, f"{HEADER}module tables.{name};\n\n{imports}{source}")
             run(aic, "fmt", str(path))
             made[f"src/{name}.aic"] = path.read_text(encoding="utf-8")

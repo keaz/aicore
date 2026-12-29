@@ -22,6 +22,7 @@ const VERSION: u32 = 1;
 pub fn tables() -> anyhow::Result<Value> {
     Ok(json!({
         "version": VERSION,
+        "compiler_version": env!("CARGO_PKG_VERSION"),
         "keywords": keywords(),
         "diagnostic_codes": diagnostic_codes()?,
         "runtime_intrinsics": runtime_intrinsics(),

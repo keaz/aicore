@@ -1,0 +1,2 @@
+[workspace]
+members = ["libs/tables", "libs/source", "libs/json_text", "libs/diagnostics", "tools/aicc"]

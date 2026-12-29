@@ -1,0 +1,104 @@
+/// The lines and the columns of a source.
+module source.lines;
+
+import std.bytes;
+import std.string;
+import std.vec;
+
+/// A line and a column, both counted from 1. A column is a character and no byte.
+#[derive(Eq)]
+pub struct Position {
+    pub line: Int,
+    pub column: Int,
+}
+
+/// A source with the starts of its lines, for many lookups.
+pub struct Lines {
+    source: String,
+    starts: Vec[Int],
+}
+
+impl Lines {
+    pub fn new(source: String) -> Lines {
+        let mut starts = [0];
+        let mut start = 0;
+        for line in string.split(source, "\n") {
+            start += string.byte_count(line) + 1;
+            starts = vec.push(starts, start);
+        };
+        // The last part has no line break behind it.
+        Lines {source: source, starts: vec.pop(starts)}
+    }
+
+    /// The position of a byte. A number behind the end counts as the end, and one inside of a
+    /// character as that character.
+    pub fn position(self: Lines, offset: Int) -> Position {
+        let len = string.byte_count(self.source);
+        let mut offset = if offset > len {
+            len
+        } else {
+            offset
+        };
+        let source = bytes.from_string(self.source);
+        while offset < len && is_inside_character(bytes.byte_at(source, offset).unwrap_or(0u8)) {
+            offset -= 1;
+        };
+        let line = self.line_of(offset);
+        let before = bytes.byte_substring(self.source, self.starts[line - 1], offset);
+        Position {line: line, column: string.char_count(before) + 1}
+    }
+
+    /// How many lines start at `offset` or before it.
+    fn line_of(self: Lines, offset: Int) -> Int {
+        let mut first = 0;
+        let mut end = self.starts.len();
+        while first < end {
+            let middle = first + (end - first) / 2;
+            if self.starts[middle] <= offset {
+                first = middle + 1;
+            } else {
+                end = middle;
+            };
+        };
+        first
+    }
+}
+
+/// Whether a byte of UTF-8 is not the first one of its character.
+fn is_inside_character(byte: UInt8) -> Bool {
+    byte >= 128u8 && byte < 192u8
+}
+
+/// The position of one byte. Use `Lines` for more than one.
+pub fn offset_to_line_col(source: String, offset: Int) -> Position {
+    Lines::new(source).position(offset)
+}
+
+fn at(line: Int, column: Int) -> Position {
+    Position {line: line, column: column}
+}
+
+#[test]
+fn test_positions_start_at_one_and_count_characters() -> () effects { panic } {
+    let lines = Lines::new("fn a() {}\nlet é = 1;\n\nend");
+    assert(lines.position(0) == at(1, 1));
+    assert(lines.position(3) == at(1, 4));
+    // A line break is still in its line.
+    assert(lines.position(9) == at(1, 10));
+    assert(lines.position(10) == at(2, 1));
+    // `é` has two bytes, and is one column.
+    assert(lines.position(14) == at(2, 5));
+    assert(lines.position(15) == at(2, 5));
+    assert(lines.position(16) == at(2, 6));
+    assert(lines.position(23) == at(4, 1));
+    assert(lines.position(26) == at(4, 4));
+    // Behind the end.
+    assert(lines.position(76) == at(4, 4));
+    assert(offset_to_line_col("", 7) == at(1, 1));
+}
+
+#[test]
+fn test_a_windows_line_break_is_one_break() -> () effects { panic } {
+    assert(offset_to_line_col("a\r\nbc", 3) == at(2, 1));
+    assert(offset_to_line_col("a\r\nbc", 4) == at(2, 2));
+}

@@ -1,0 +1,111 @@
+/// Writes what `tests/port_libraries_tests.rs` sends, with the libraries of the new compiler.
+///
+/// `values <form>`: each line has the steps that write one JSON value. The answer is that value.
+/// `diagnostics`: the only line has a list of diagnostics without positions. The answer is their
+/// JSON with positions, and then their text.
+module port_libraries.main;
+
+import diagnostics.diagnostics;
+import diagnostics.written;
+import json_text;
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.string;
+import std.vec;
+
+/// A step has the name of a function of `JsonText`, and its argument as text.
+#[derive(Deserialize)]
+struct Step {
+    name: String,
+    argument: String,
+}
+
+fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
+    let arguments = env.args();
+    let done = match arguments[1] {
+        "values" => write_values(arguments[2]),
+        _ => write_diagnostics(),
+    };
+    match done {
+        Ok(_) => 0,
+        Err(problem) => {
+            eprint_str(f"{problem}\n");
+            1
+        },
+    }
+}
+
+/// The next line of the input, or `None` after the last one.
+fn next_line() -> Option[String] effects { io } capabilities { io } {
+    match read_line() {
+        Ok(line) if !string.is_empty(line) => Some(line),
+        _ => None,
+    }
+}
+
+fn read[T](line: String) -> Result[T, String] {
+    let marker: Option[T] = None;
+    match json.parse(line) {
+        Ok(value) => json.decode_with(value, marker).map_err(json_problem),
+        Err(problem) => Err(json_problem(problem)),
+    }
+}
+
+fn json_problem(problem: JsonError) -> String {
+    match problem {
+        InvalidJson => "no JSON",
+        InvalidType(at) => f"another type at {at}",
+        MissingField(at) => f"no field {at}",
+        InvalidNumber(at) => f"a wrong number at {at}",
+        InvalidString(at) => f"a wrong text at {at}",
+        InvalidInput(at) => f"a wrong value at {at}",
+        _ => "a wrong variant",
+    }
+}
+
+fn write_values(form: String) -> Result[Int, String] effects { io } capabilities { io } {
+    while let Some(line) = next_line() {
+        let steps: Vec[Step] = read(line)?;
+        let mut json = match form {
+            "short" => JsonText::short(),
+            "long" => JsonText::long(),
+            _ => JsonText::long_with_limit(),
+        };
+        for step in steps {
+            write_step(&mut json, step)?;
+        };
+        println_str(json.text);
+    };
+    Ok(0)
+}
+
+fn write_step(json: RefMut[JsonText], step: Step) -> Result[Int, String] {
+    let argument = step.argument;
+    match step.name {
+        "null" => json.write_null(),
+        "bool" => json.write_bool(argument == "true"),
+        "int" => json.write_int(string.parse_int(argument)?),
+        "uint" => json.write_uint(read(argument)?),
+        "float" => json.write_float(string.parse_float(argument)?),
+        "string" => json.write_string(argument),
+        "key" => json.write_key(argument),
+        "begin_array" => json.begin_array(),
+        "end_array" => json.end_array(),
+        "begin_object" => json.begin_object(),
+        "end_object" => json.end_object(),
+        name => return Err(f"no step has the name {name}"),
+    };
+    Ok(0)
+}
+
+fn write_diagnostics() -> Result[Int, String] effects { fs, io } capabilities { fs, io } {
+    let sent: Vec[Diagnostic] = read(next_line().unwrap_or(""))?;
+    let diagnostics = attach_line_columns(sent, |file: String| -> Option[String] {
+        fs.read_text(file).ok()
+    });
+    println_str(diagnostics_json(diagnostics));
+    print_str(diagnostics_pretty(diagnostics));
+    Ok(0)
+}

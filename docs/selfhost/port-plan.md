@@ -112,6 +112,42 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 - Packages from git or from a registry that a test makes. The entry has the project, and its commands can fail without them.
 - Files that are no input of the check, such as C sources and objects for the linker, also when a test calls a program `tool.aic`.
 
+## The Workspace Of The Candidate
+
+`compiler/aicc/` is a workspace. An issue that ports a part adds its package to `aic.workspace.toml`.
+
+| Package | Content | Place in the reference |
+|---|---|---|
+| `libs/source` | A span, and the lines and columns of a source | `src/span.rs`, `Lines` in `src/diagnostics.rs` |
+| `libs/json_text` | JSON with the bytes of `serde_json`, in the short and in the long form | `src/json_text.rs` |
+| `libs/diagnostics` | A diagnostic, its text and its JSON | `src/diagnostics.rs`, `diagnostics_pretty` in `src/driver.rs` |
+| `libs/tables` | The shared lists, see [The Tables](#the-tables) | |
+| `tools/aicc` | The program `aicc` | `src/main.rs` |
+
+`aicc` has only `--version`. It refuses each other command with `E5200` and the exit code 2, until an issue ports the command.
+
+| Command | What it does |
+|---|---|
+| `make port-build` | Builds `target/port/aicc` with the reference, as a release build |
+| `make port-test` | Runs `aic test` for all packages |
+| `make port-rules-check` | Checks the form of the source, see below |
+| `make port-names-check` | Checks the texts in the source, see below |
+
+All four are parts of `make ci`.
+
+### Rules For The Source
+
+- Each file has the form of `aic fmt`.
+- `aic check --warn-unused` has no finding.
+- No function has more than 150 lines. This rule is not for `libs/tables`, which nobody writes by hand.
+- No text names a part of this repository: a file, a folder, a function, a module or a package. The frozen compiler had such names, and so it could compile itself and little else. `std` is not meant, and a word that is in a text of the reference is allowed, because the candidate writes the same texts. `libs/tables` is left out, because its texts are those of the reference.
+
+The last rule reads the texts, also those in an f-string, and no comments.
+
+### Tests Against The Reference
+
+`tests/port_libraries_tests.rs` sends JSON values and diagnostics to a program with these libraries, `tests/port/libraries`, and compares the answer with the bytes of the reference. A library that no command of `aicc` shows gets such a test. When a command shows it, the pairs of the ratchet list are the test.
+
 ## The Comparison
 
 `scripts/port/equal.py` gives the same command and the same entry of the corpus to both compilers. It compares the bytes of standard output, the bytes of standard error and the exit code.
@@ -122,10 +158,10 @@ With `AIC_RECORD_CORPUS=<folder>`, each test writes what it compiles into that f
 | Variable | Meaning |
 |---|---|
 | `REFERENCE` | The command of the reference. Without it: a copy of `target/debug/aic`. |
-| `CANDIDATE` | The command of the candidate. Without it: the reference. |
+| `CANDIDATE` | The command of the candidate. Without it, `make port-build` builds `target/port/aicc` first. |
 | `OPTIONS` | More options of the tool, see below. |
 
-There is no candidate before `#667`. Until then, `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
+`CANDIDATE=target/debug/aic` with `make port-equal-all` compares two runs of the reference. That shows that the reference gives the same bytes in each run. `make port-equal` refuses the reference as the candidate as soon as the list has a pair, because that comparison proves nothing.
 
 The whole corpus needs up to 14 GB of free disk space for each job, because `ast --json` writes 7 GB for an entry with very deep code.
 
@@ -244,6 +280,7 @@ Some parts of the reference are only lists. Nobody writes them a second time: `m
 
 | Module | Function | Content | Place in the reference |
 |---|---|---|---|
+| `tables.version` | `COMPILER_VERSION`, a constant | the version that `aicc --version` prints | `Cargo.toml` |
 | `tables.keywords` | `keywords` | each keyword with the name of its token | `KEYWORDS` in `src/lexer.rs` |
 | `tables.diagnostic_codes` | `diagnostic_codes` | each code with its row of the catalog | `src/diagnostic_codes.rs`, `docs/errors/catalog.md` |
 | `tables.intrinsics` | `runtime_intrinsics` | each intrinsic function that is one call of the C runtime: that function, and the types | `INTRINSIC_BINDING_EXPECTATIONS` in `src/codegen/mod.rs` |
@@ -271,7 +308,7 @@ A new table needs three changes: its JSON in `src/port_tables.rs`, its form in `
 
 1. The Definition of Done of [AGENTS.md](../../AGENTS.md) is valid for each issue. An issue is closed only when its pairs are on the ratchet list and `make ci` is green.
 2. The candidate has the design of the reference: the same parts, the same order of steps, the same names where AICore allows it. A cleaner design waits until the reference is gone.
-3. No part of the candidate knows a name of its own source, of a test or of a package. `make port-names-check` proves it, from `#667` on.
+3. No part of the candidate knows a name of its own source, of a test or of a package. `make port-names-check` looks for such names in all texts of its source.
 4. A change of a Rust file with the state `equal` changes the candidate in the same commit. The ratchet list in `make ci` enforces that.
 5. A gap of the language or of `std` becomes an issue of its own, with the general feature in the title and not the compiler. The rule "Language Features Only" of [AGENTS.md](../../AGENTS.md) is valid.
 6. Windows is out of scope. The systems are `linux-x64` and `macos-arm64`.

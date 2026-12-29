@@ -155,6 +155,9 @@ jobs:
       - name: Ledger of the port, and the tables of both compilers
         run: make port-ledger-check port-tables-check
 
+      - name: The new compiler, its rules and its tests
+        run: make port-rules-check port-names-check port-build port-test
+
       - name: Equal results of the two compilers
         run: make port-equal
 
@@ -432,6 +435,11 @@ jobs:
 
       - name: Execution tests at both levels
         run: make test-exec-levels
+
+      # Linux has this in the first job, with the rules for the source.
+      - name: The new compiler and its tests
+        if: matrix.os == 'macos-latest'
+        run: make port-build port-test
 
   selfhost-bootstrap:
     name: Self-Host Bootstrap (${{ matrix.os }})

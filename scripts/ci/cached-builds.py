@@ -11,6 +11,8 @@ build without it.
 Each program is built in parts, as a large program is, so the gate also checks this
 division: the program in parts must do the same as the one that `aic run` makes.
 
+A full run also changes one file of the new compiler, and builds it again with the cache.
+
 `tests/build_cache_tests.rs` has the other half: what a build uses again after a change,
 and what happens to a broken cache.
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -69,6 +72,14 @@ SELECTED = [
     "examples/verify/method_contract_violation.aic",
     "examples/verify/quantifier_violation.aic",
 ]
+
+COMPILER = "compiler/aicc"
+# A change in one of its files, and what the program does then.
+CHANGED_FILE = "tools/aicc/src/main.aic"
+CHANGE = ("EXIT_USAGE_ERROR: Int = 2;", "EXIT_USAGE_ERROR: Int = 3;")
+CHANGED_EXIT = 3
+# The work on the compiler needs a build in this time after a change.
+REBUILD_SECONDS = 30
 
 IN_PARTS = {"AIC_BUILD_PARTS": "8"}
 
@@ -137,6 +148,38 @@ def check(aic: str, program: str, options: list[str]) -> tuple[str, str, str]:
     return program, "same", ""
 
 
+def check_change(aic: str, name: str, options: list[str]) -> tuple[str, str, str]:
+    """`check` for the new compiler: a build after a change is short, and is right."""
+    with examples.scratch_folder("aic-change.") as scratch:
+        workspace = scratch / "workspace"
+        shutil.copytree(examples.ROOT / name, workspace, ignore=shutil.ignore_patterns("target"))
+        target, file = str(workspace / "tools/aicc"), workspace / CHANGED_FILE
+        cache = {**IN_PARTS, "AIC_BUILD_CACHE": str(scratch / "cache")}
+        try:
+            build(aic, target, scratch, cache, options)
+            before = file.read_text(encoding="utf-8")
+            if before.count(CHANGE[0]) != 1:
+                return name, "failed", f"{CHANGED_FILE} does not have `{CHANGE[0]}` once"
+            file.write_text(before.replace(*CHANGE), encoding="utf-8")
+            started = time.monotonic()
+            changed, about = build(aic, target, scratch, cache, options)
+            seconds = time.monotonic() - started
+            if not 0 < about["objects_from_cache"] < about["objects"]:
+                return name, "failed", f"the change of one file made these objects: {about}"
+            if seconds >= REBUILD_SECONDS:
+                return name, "failed", f"a build after a change of one file needs {seconds:.0f} s"
+            if (code := run(scratch)[0]) != CHANGED_EXIT:
+                return name, "failed", f"the changed program ends with {code}"
+            no_cache = {**IN_PARTS, "AIC_BUILD_CACHE": "off"}
+            if build(aic, target, scratch, no_cache, options)[0] != changed:
+                return name, "failed", "another program when a changed file is built with the cache"
+        except subprocess.TimeoutExpired:
+            return name, "failed", f"no result after {examples.TIMEOUT_SECONDS} s"
+        except RuntimeError as error:
+            return name, "failed", str(error)
+    return name, "same", ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("programs", nargs="*", help="check only these files")
@@ -154,11 +197,16 @@ def main() -> int:
         left_out |= set(examples.SKIPPED)
         selected = [name for name in examples.find_programs() if name not in left_out]
 
+    if not options.programs:
+        selected = [COMPILER, *selected]
+
     aic = examples.compiler(options)
     started = time.monotonic()
     counts: dict[str, int] = {}
     results = examples.map_parallel(
-        lambda name: check(aic, name, options.option), selected, options.jobs
+        lambda name: (check_change if name == COMPILER else check)(aic, name, options.option),
+        selected,
+        options.jobs,
     )
     for name, status, problem in results:
         counts[status] = counts.get(status, 0) + 1

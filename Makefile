@@ -55,6 +55,10 @@ help:
 	@echo "  make test-selfhost Run self-hosting parity harness tests"
 	@echo "  make port-corpus   Write the corpus of the port again: all inputs of the tests (TEST=<file in tests/>, lib or none for a part)"
 	@echo "  make port-corpus-check Check that the corpus has each source that the last tests compiled"
+	@echo "  make port-build    Build the new compiler with the Rust compiler, to target/port/aicc"
+	@echo "  make port-test     Run the unit tests of its packages"
+	@echo "  make port-rules-check Check that its source is formatted, uses all that it has, and has no long function"
+	@echo "  make port-names-check Check that no text in it names a part of this repository"
 	@echo "  make port-equal    Check that each pair of the ratchet list is equal for the reference and the candidate"
 	@echo "  make port-equal-all Compare them for the whole corpus (REFERENCE, CANDIDATE, OPTIONS)"
 	@echo "  make port-status   Print the lines of Rust in each state of the port, and the share of equal pairs"
@@ -134,7 +138,7 @@ ci: fmt-check lint check debugger-check solver-check port-corpus-check-after-tes
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-ledger-check port-tables-check port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-ledger-check port-tables-check port-rules-check port-names-check port-build port-test port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -225,18 +229,36 @@ port-corpus-check:
 	python3 scripts/port/corpus_tests.py
 	python3 scripts/port/corpus.py check
 
+# The candidate: the compiler in compiler/aicc/, built with the reference.
+PORT_CANDIDATE := target/port/aicc
+
+port-build:
+	@mkdir -p $(dir $(PORT_CANDIDATE))
+	$(COPY_AIC) && "$$aic" build compiler/aicc/tools/aicc --release -o $(PORT_CANDIDATE)
+
+port-test:
+	$(COPY_AIC) && "$$aic" test compiler/aicc
+
+port-rules-check:
+	$(COPY_AIC) && AIC="$$aic" python3 scripts/port/candidate_tests.py \
+		&& python3 scripts/port/candidate.py rules --aic "$$aic"
+
+port-names-check:
+	python3 scripts/port/candidate.py names
+
 # The comparison of the reference with the candidate, two commands of a compiler. OPTIONS are
-# more options of the tool, such as `--time-limit 3 --memory-limit 3`.
-# There is no candidate before #667. Until then the ratchet list is empty, and `port-equal-all`
-# compares two runs of the reference.
+# more options of the tool, such as `--time-limit 3 --memory-limit 3`. With `CANDIDATE=<command>`
+# another compiler takes the place of the candidate.
+port-equal port-equal-all: $(if $(CANDIDATE),,port-build)
+
 port-equal:
 	python3 scripts/port/equal_tests.py
 	$(COPY_AIC) && python3 scripts/port/equal.py list --reference "$(or $(REFERENCE),$$aic)" \
-		--candidate "$(or $(CANDIDATE),$$aic)" $(OPTIONS)
+		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(OPTIONS)
 
 port-equal-all:
 	$(COPY_AIC) && python3 scripts/port/equal.py all --reference "$(or $(REFERENCE),$$aic)" \
-		--candidate "$(or $(CANDIDATE),$$aic)" $(OPTIONS)
+		--candidate "$(or $(CANDIDATE),$(PORT_CANDIDATE))" $(OPTIONS)
 
 # TEST=ownership_tests: only the tests of tests/ownership_tests.rs. TEST=lib: only those of src/.
 # TEST=none: no test, for a new or removed .aic file.

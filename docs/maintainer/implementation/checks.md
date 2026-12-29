@@ -361,6 +361,15 @@ uses `if` and `exit 1`.
 - `scripts/port/equal_tests.py` tests both with small test compilers in shell: one that is equal, and others with one planted difference. `make port-equal` runs it first.
 - The job `tests-linux-full` of CI and the first job of the release get all commits (`fetch-depth: 0`), because the tool reads the history of the list.
 
+## The Rules For The New Compiler (SELF-T8, #667)
+
+[The plan of the port](../../selfhost/port-plan.md#the-workspace-of-the-candidate) describes the packages, the commands and the rules. The parts:
+
+- `scripts/port/candidate.py` checks the rules. The number of lines of a function comes from `aic metrics`. `texts_of` finds the texts of a source in AICore and in Rust: it follows the braces in an f-string, because the code in them is no text, but can have texts.
+- `scripts/port/candidate_tests.py` breaks each rule once in a small repository. `make port-rules-check` runs it first.
+- `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog.
+- `scripts/ci/cached-builds.py` changes one file of `aicc` and builds it again: in less than 30 seconds, with objects from the cache, and with the same bytes as a build without it.
+
 ## The Ledger And The Shared Tables (SELF-T5, #664)
 
 [The plan of the port](../../selfhost/port-plan.md#the-ledger) describes the states of the ledger and [the tables](../../selfhost/port-plan.md#the-tables). The parts:

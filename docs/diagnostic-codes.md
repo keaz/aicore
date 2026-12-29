@@ -21,7 +21,7 @@ Codes that are registered but not reported by the Rust compiler:
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060`, `E1071`, `E1096` and `E1097` are emitted only by the self-host parser (with self-host
-  meanings), and `E5101`-`E5105`, `E5200`-`E5205` only by the self-host backend and driver.
+  meanings), and `E5101`-`E5105`, `E5200`-`E5205` only by the self-host backend and driver. `aicc` writes `E5200` too.
 - Shared with another meaning: the self-host IR library reuses `E5001`-`E5004` and `E5010`-`E5013`.
   The self-host compiler is frozen, so the codes are not renumbered; the catalog's "Self-host
   meanings of shared codes" table records the self-host meaning as an alias.
@@ -368,7 +368,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E5103` | Self-host LLVM backend received invalid native-link metadata. | Preserve non-empty native link names and required object/search-path paths from the package manifest or driver. |
 | `E5104` | Self-host LLVM backend received invalid artifact input, such as an empty artifact name or missing required entry point. | Provide a deterministic artifact name and lower a checked program with the requested entry point. |
 | `E5105` | Native object, archive, or executable materialization was requested from the LLVM-text backend package. | Emit LLVM text through `compiler.backend_llvm`, then let the driver materialize native artifacts. |
-| `E5200` | Self-host driver received an unsupported command or malformed command shape. | Use `check`, `ir <path> --emit json`, `build <path> -o <artifact>`, or `run` when the documented driver mode supports it. |
+| `E5200` | Self-host driver received an unsupported command or malformed command shape, or `aicc` got a command that is not ported yet. | Use `check`, `ir <path> --emit json`, `build <path> -o <artifact>`, or `run` when the documented driver mode supports it. |
 | `E5201` | Self-host driver could not parse an entry program from the provided source set. | Provide a readable `.aic` file or package manifest with a main source file. |
 | `E5202` | `aic_selfhost` could not read the requested source input. | Check the file or package path and filesystem permissions. |
 | `E5203` | `aic_selfhost build` could not write the requested backend artifact. | Check the output directory and filesystem permissions. |
