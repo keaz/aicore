@@ -331,19 +331,21 @@ impl<'t> View<'t> {
         0
     }
 
-    /// The first token after the block or the `;` that ends the statement at `start`.
+    /// The first token after the block or the `;` that ends the statement at `start`. The end of
+    /// the file belongs to no statement: without it, the parser does not stop.
     fn end_of_statement(&self, start: usize) -> usize {
+        let end = self.tokens.len().saturating_sub(1);
         let mut i = start;
-        while i < self.tokens.len() {
+        while i < end {
             match self.kind(i) {
                 TokenKind::Semi => return i + 1,
-                TokenKind::Eof | TokenKind::RBrace => return i,
-                TokenKind::LBrace => return self.closer(i).map_or(self.tokens.len(), |it| it + 1),
-                kind if opens(kind) => i = self.closer(i).unwrap_or(self.tokens.len()) + 1,
+                TokenKind::RBrace => return i,
+                TokenKind::LBrace => return self.closer(i).map_or(end, |it| it + 1),
+                kind if opens(kind) => i = self.closer(i).unwrap_or(end) + 1,
                 _ => i += 1,
             }
         }
-        self.tokens.len()
+        end
     }
 
     /// The parts of the list in the brackets at `open`, without the commas.

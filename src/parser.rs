@@ -11339,6 +11339,26 @@ fn main() -> Int { 0 }
         assert_eq!(item_names(&program), vec!["struct Sq", "fn main"]);
     }
 
+    /// The error covers the rest of the file, and the parser still sees its end.
+    #[test]
+    fn forms_of_other_languages_without_their_end_terminate() {
+        let cases = [
+            "class C { a: Int",
+            "class C { fn f(self) -> Int { 1 }",
+            "interface I { fn f(self) -> Int;",
+            "type I interface { fn f() -> Int;",
+            "let x = f(1",
+            "fn main() -> Int { try { f();",
+            "fn main() -> Int { delete x.a[0",
+            "fn main() -> Int { go f(1",
+            "fn main() -> Int { defer { f();",
+        ];
+        for src in cases {
+            let (_program, codes) = parse_terminating(src);
+            assert!(codes.contains(&"E1325".to_string()), "{src:?} {codes:?}");
+        }
+    }
+
     #[test]
     fn malformed_trait_and_impl_members_terminate() {
         let cases = [
