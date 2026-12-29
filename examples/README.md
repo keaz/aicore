@@ -42,6 +42,8 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `e7/bug_fix/` - a calculator without `*` and its repair with two tests, of which only one fails before the repair; `review.txt` has what `aic review --bug-fix` says
 - `e7/ownership_patch/` and `agent/check_costs_of_patch.py` - an agent applies a patch that keeps the result and costs more, finds the place from the fields of the answers, and checks the repair; `costs.txt` has what the script prints
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
+- `core/batch_size.aic` - named arguments, exhaustive matching, a bounded result and a heap allocation restriction for a worker queue
+- `core/parcel_quote.aic` - propagate a claim for review with `Result` and `?` before calculating a price
 - `core/no_alloc.aic` - functions marked `#[no_alloc]`, which never ask for heap memory, also not in the functions that they call; `core/no_alloc_invalid.aic` shows the errors, with the calls that lead to the memory
 - `core/cost_promises.aic` - functions marked `#[no_copy]` and `#[no_rc]`, alone and together with `#[no_alloc]`; `core/cost_promises_invalid.aic` shows the errors
 - `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them

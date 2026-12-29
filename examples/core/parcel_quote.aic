@@ -1,0 +1,32 @@
+import std.vec;
+import std.io;
+
+enum Delivery { OnTime, Late, Lost }
+enum Claim { NeedsReview }
+
+#[no_alloc]
+fn discount(d: Delivery) -> Result[Int, Claim] {
+    match d {
+        OnTime => Ok(0),
+        Late => Ok(25),
+        Lost => Err(NeedsReview),
+    }
+}
+
+#[no_alloc]
+fn quote(cents: Int, status: Delivery) -> Result[Int, Claim]
+    requires cents >= 0 && cents <= 1000000
+{
+    let pct = discount(status)?;
+    Ok(cents - cents * pct / 100)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for d in [OnTime, Late, Lost] {
+        match quote(cents: 200, status: d) {
+            Ok(n) => print_int(n),
+            Err(NeedsReview) => print_str("Needs review"),
+        };
+    };
+    0
+}
