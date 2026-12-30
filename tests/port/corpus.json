@@ -663,6 +663,7 @@
 "0f59739ac3a0fd31509c": {"kind": "file", "used": {"tests/ownership_tests.rs": {"shared_values_are_never_reported": [{"call": "driver::run_frontend"}]}}},
 "0f5bd1731ecd556192ef": {"kind": "file", "used": {"tests/contract_proof_tests.rs": {"solver_verdicts_agree_with_real_runs": [{"call": "driver::run_frontend"}]}}},
 "0f608edd7f7fad03462e": {"kind": "file", "used": {"tests/diagnostic_catalog_tests.rs": {"runnable_catalog_rows_trigger_their_code_and_fixes_are_clean": [{"call": "driver::run_frontend"}]}}},
+"0f6fe0428b4780e8724d": {"kind": "file", "used": {"src/contracts/places.rs": {"contracts::places::tests::a_long_sum_of_calls_has_bounded_work_in_the_reports": [{"call": "package_loader"}]}}},
 "0f749c0c9cdd32be596c": {"kind": "file", "used": {"tests/check_build_parity_tests.rs": {"lets_typed_by_a_later_use_build": [{"call": "driver::run_frontend"}]}}},
 "0f85032debea2eee54c3": {"kind": "file", "used": {"tests/show_checks_tests.rs": {"a_saturating_function_has_its_limits_as_its_result": [{"run": ["check", "{file}", "--show-checks=all", "--json"]}]}}},
 "0f882e6f97103c369d26": {"kind": "file", "used": {"src/typecheck.rs": {"typecheck::try_error_type_tests::every_widening_or_narrowing_error_type_is_rejected": [{"call": "parser::parse"}]}}},
