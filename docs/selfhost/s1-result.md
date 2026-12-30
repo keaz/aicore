@@ -90,7 +90,7 @@ The comparison showed errors that no test had found:
 | The digits of a number in an f-string have a wrong place in `ast --json` | `#663` | corrected in `f519bbff` |
 | The compiler never ends for a form of another language without its closing bracket | `#670` | corrected in `6faac36d` |
 | A match arm without a comma is refused before a pattern that starts with `(`, `-` or `..=` | `#670` | corrected in `2f1b5bb8` |
-| A module can call a function of another module by its bare name without the `import`, also a private one. Only the module with `main` was checked. The result could be wrong, see below | `#762` | corrected in `64a8f9d8` |
+| A module can call a function of another module by its bare name without the `import`, also a private one. Only the module with `main` was checked. The result could be wrong, see below | `#762` | corrected in `b2c26a8f` |
 | `check --trust --json` and `check --show-checks=all --json` need 270 s for one program with very many calls. This is a matter of speed only, the results are right | `#764` | open |
 | The error for a name that starts with two underscores does not say what is wrong | `#763` | open |
 
