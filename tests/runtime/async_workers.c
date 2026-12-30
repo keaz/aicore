@@ -1,6 +1,6 @@
 /* Count actual launches and make one fail without a switch in the runtime.
- * Exercise the TLS worker even without OpenSSL. An invalid stream handle
- * gives a known error from the worker, after a successful submission. */
+ * The operations of TLS have one thread for all of them, also without OpenSSL. An invalid
+ * stream handle gives a known error as the result, after a successful submission. */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
@@ -179,12 +179,10 @@ int main(int argc, char** argv) {
     atomic_store(&reject, 0);
     test_limit();
     assert(test_idle(&aic_rt_fs_workers) <= 4);
-    for (int i = 0; i < 250 && (test_idle(&aic_rt_fs_workers) ||
-                               test_idle(&aic_rt_tls_workers)); ++i) {
+    for (int i = 0; i < 250 && test_idle(&aic_rt_fs_workers); ++i) {
         aic_rt_time_sleep_ms(20);
     }
     assert(test_idle(&aic_rt_fs_workers) == 0);
-    assert(test_idle(&aic_rt_tls_workers) == 0);
 
     atomic_store(&blocked, 1);
     atomic_store(&entered, 0);
@@ -224,7 +222,7 @@ int main(int argc, char** argv) {
     test_pressure(0);
     assert(atomic_load(&aic_rt_conc_task_count) == 0);
     assert(atomic_load(&aic_rt_conc_thread_count) == 0);
-    assert(atomic_load(&aic_rt_tls_async_threads) == 0);
+    assert(!aic_rt_async_loops[0].is_running);
     puts("workers released");
     return 0;
 }

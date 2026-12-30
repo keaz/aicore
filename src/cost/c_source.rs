@@ -45,8 +45,6 @@ const PRIMITIVES: &[(&str, &[Operation])] = &[
     ("aic_rt_conc_sender_end", &[Operation::Release]),
     ("aic_rt_conc_receiver_retain", &[Operation::Retain]),
     ("aic_rt_conc_receiver_end", &[Operation::Release]),
-    ("aic_rt_net_async_op_retain", &[Operation::Retain]),
-    ("aic_rt_net_async_op_end", &[Operation::Release]),
     ("aic_rt_async_op_retain", &[Operation::Retain]),
     ("aic_rt_async_op_end", &[Operation::Release]),
     // The maps that have one storage together, after `read_lock` or `arc_get`.
@@ -395,10 +393,13 @@ const OTHER_NUMBERS: &[&str] = &[
     "&aic_rt_conc_task_count",
     "&aic_rt_conc_thread_count",
     "&aic_rt_fs_async_count",
-    "&aic_rt_tls_async_threads",
+    "&aic_rt_net_async_drains",
     "*threads",
     "&slot->value",
     "&kept->len",
+    "&news->changes",
+    "&news->waiting",
+    "&socket->count",
 ];
 
 /// They copy what their arguments say, see `copies_a_payload`. The second one is a copy

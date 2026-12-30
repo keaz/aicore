@@ -443,6 +443,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_async_poll_*` maps pending ops to `Ok(None())` using zero-timeout wait probes.
 - `tls_async_wait_many_*` returns the first-ready result with deterministic index selection across arbitrary operation sets.
 - `tls_async_wait_any_*` remains a compatibility wrapper over `tls_async_wait_many_*`.
+- For thousands of connections, put the operations into an `AsyncReadySet` of `std.net` with `async_ready_add_int` and `async_ready_add_string`. See [Thousands of connections](../async-event-loop.md#thousands-of-connections).
 - `tls_async_runtime_pressure` reports slot-backed runtime load snapshots for adaptive orchestration (`queue_depth` mirrors occupied TLS async slots and `queue_limit` mirrors the configured TLS async slot limit).
 - Phase-1 fixed-width wrappers (`*_u32`) migrate non-negative byte-count, frame-length, selection-index, and pressure-counter domains.
 - `tls_async_wait_int` / `tls_async_wait_string` timeout returns `TlsError::Timeout` while keeping the operation pending for retry.

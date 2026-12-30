@@ -287,7 +287,7 @@ program does not have to wait for an operation. The last copy ends it, and never
 - Call `async_cancel_int` first to end a send early. The peer can have a part of the
   data then.
 - Data that goes back keeps its place in the stream, also when several receives give
-  theirs back in another order. A receive that waits already gets it within about 50 ms.
+  theirs back in another order. A receive that waits already gets it at once.
 - Give a thread that waits a copy of the operation. The number inside of it belongs to
   `std` (`E2102`).
 - A future that is dropped while it waits cancels its operation, also a send, and does
@@ -315,8 +315,8 @@ have this effect:
 | `ByteBuffer` | One call at a time. All threads share one position. |
 | `FileHandle` | Calls run one after the other, in any order. `file_close` ends the handle at once; a call that already runs finishes first. |
 | `ProcHandle` | One thread gets the result of `wait`; the others get `UnknownProcess`. `kill` and `is_running` work while another thread waits. After `is_running` returned `Ok(false)`, `wait` still gives the status. The end of the owner does not stop the process or a thread that waits for it. |
-| TCP and UDP sockets, listeners | Calls run at the same time. A close, also by the end of the owner, wakes the threads that wait for the socket; they return `ConnectionClosed` within about 50 ms. |
-| `TlsStream` | One thread can send while another one receives. Two messages are sent one after the other. A close, also by the end of the owner, ends waiting calls with `ConnectionClosed`. |
+| TCP and UDP sockets, listeners | Calls run at the same time. A close, also by the end of the owner, wakes the threads that wait for the socket; they return `ConnectionClosed`. See [Threads that wait for a socket](#threads-that-wait-for-a-socket). |
+| `TlsStream` | One thread can send while another one receives. Two messages are sent one after the other. A close, also by the end of the owner, wakes waiting calls at once; they return `ConnectionClosed`. |
 | Async operations of `std.net` and `std.tls` | Any thread can wait, poll or cancel. One waiting thread gets the result. |
 | `Task` | One `join` gets the result; the others get `NotFound`. |
 | `Sender`, `Receiver`, `Mutex`, `RwLock`, `Arc`, atomics, `ThreadLocal`, `Scope` | Made to be shared. |
@@ -324,6 +324,21 @@ have this effect:
 
 Mock input and output, the log level and the random numbers can be used from all
 threads. A line of `print` or of the log is never mixed with another line.
+
+### Threads that wait for a socket
+
+A thread in `tcp_recv`, `tcp_send`, `tcp_accept`, `udp_recv_from`, `tls_recv` or `tls_send`
+sleeps until its socket is ready, the time is over, or another thread closes the handle. It
+does not look again and again, so a server with thousands of quiet connections uses no
+processor time for them.
+
+- A close wakes the thread at once. A thread that began to wait less than 50 ms ago can need
+  the rest of these 50 ms for a UDP socket.
+- The runtime needs up to 32 file descriptors for these wake-ups in the whole process, and none
+  for a connection. When the process has no descriptor left, and on Windows, a thread looks for
+  a close every 50 ms.
+- An async operation of `std.net` or `std.tls` needs no thread while it waits, and a close ends
+  it at once. See [Async event loop](async-event-loop.md).
 
 ### Lock order
 
@@ -333,8 +348,8 @@ no call takes them in another order.
 1. The lock of the queue of async operations, or the lock of a scope.
 2. The lock of one object: a channel, an async operation, a TLS
    stream, an `Arc` or a payload.
-3. The lock of a map or buffer, and the lock for the non-blocking mode of
-   sockets.
+3. The lock of a map or buffer, the lock for the non-blocking mode of
+   sockets, and the lock of a group of threads that wait for sockets.
 4. The lock of the environment or of the mock streams.
 5. The lock of the leak check (`--check-leaks`).
 

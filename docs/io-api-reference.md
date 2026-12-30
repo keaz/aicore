@@ -437,6 +437,10 @@ struct AsyncStringOp {
     pub(crate) handle: Int,
 }
 
+struct AsyncReadySet {
+    pub(crate) handle: Int,
+}
+
 struct AsyncAcceptSelection {
     index: Int,
     stream: TcpStream,
@@ -565,6 +569,11 @@ fn async_wait_any_string(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int
 fn async_wait_any_string_u32(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[AsyncStringSelectionU32, NetError] effects { net, concurrency, time }
 fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net }
 fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net }
+fn async_ready_set() -> Result[AsyncReadySet, NetError] effects { net, concurrency }
+fn async_ready_add_accept(set: AsyncReadySet, op: AsyncAcceptOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_ready_add_int(set: AsyncReadySet, op: AsyncIntOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_ready_add_string(set: AsyncReadySet, op: AsyncStringOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_ready_next(set: AsyncReadySet, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net }
 fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
 fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
@@ -598,10 +607,9 @@ Notes:
 - The tables of files, processes, sockets and TLS streams grow as needed.
 - Runtime handle limits are configurable at process start (invalid/out-of-range values fall back to defaults):
   - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
-  - `AIC_RT_LIMIT_NET_ASYNC_OPS` (default/max: `512`)
-  - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default/max: `64`)
-  - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default: `1`, max: `32`, clamped to the async op limit)
-  - `AIC_RT_LIMIT_TLS_ASYNC_OPS` (default/max: `256`)
+  - `AIC_RT_LIMIT_NET_ASYNC_OPS`, `AIC_RT_LIMIT_TLS_ASYNC_OPS` (default: no fixed limit)
+  - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default: `64`; `async_runtime_pressure` reports it, and it limits nothing, because each operation starts at once)
+  - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (the event loops of `std.net` and `std.tls`; default: `1`, max: `32`)
   - `AIC_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
   - `AIC_RT_LIMIT_CONC_TASKS` / `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
   - Tasks, channels and locks end with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves`).
@@ -633,11 +641,12 @@ Notes:
   - `async_wait_many_*` returns the winning operation index and payload/value across arbitrary in-flight op sets.
   - `async_wait_any_*` is a compatibility wrapper over `async_wait_many_*` for two-op selection.
   - `async_runtime_pressure` exposes active/queued snapshot metrics and configured limits for adaptive submit gating.
-  - Net async pressure is aggregated across the worker pool; `queue_depth` / `queue_limit` describe the shared submission queue, not a per-worker queue.
+  - `queue_depth` of `std.net` is always 0, because each operation starts at once.
+  - `async_ready_set` is for thousands of operations of `std.net` and `std.tls`: [Thousands of connections](async-event-loop.md#thousands-of-connections).
   - Phase-1 fixed-width wrappers expose non-negative domains via `UInt32` (`*_u32` APIs) without breaking legacy `Int` signatures.
 - Recommended baseline for protocol clients: enable `tcp_set_nodelay(..., true)` for request/response latency and `tcp_set_keepalive(..., true)` for pooled long-lived connections, then tune buffer sizes with measured traffic.
 - Tune keepalive probes with `tcp_set_keepalive_idle_secs`, `tcp_set_keepalive_interval_secs`, and `tcp_set_keepalive_count` when idle-failure detection latency matters.
-- Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS` to peak in-flight async ops per process, size `AIC_RT_LIMIT_NET_ASYNC_QUEUE` to absorb expected burst submissions, and raise `AIC_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
+- Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async operations, count [the memory for each connection](async-event-loop.md#thousands-of-connections), and raise `AIC_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
 - Failover baseline: call `dns_lookup_all(host)` once per retry window, then iterate returned addresses in order while applying your per-attempt timeout budget.
 - For unsupported socket options/platforms, socket-tuning APIs return `NetError::Io` deterministically.
 - Socket-control calls on a socket that the program closed return `NetError::ConnectionClosed`. A shutdown of a stream that the peer closed can return it too: that depends on the platform.

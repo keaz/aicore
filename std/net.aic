@@ -154,6 +154,13 @@ struct AsyncStringOp {
     pub(crate) handle: Int,
 }
 
+/// Async operations, and which of them are over. `async_ready_set` makes one. It has one owner, and
+/// it ends with it. An operation stays in the set until `async_ready_next` returns its tag, or until
+/// the set ends.
+struct AsyncReadySet {
+    pub(crate) handle: Int,
+}
+
 /// The connection that `async_wait_many_accept` got, and the index of its accept.
 struct AsyncAcceptSelection {
     index: Int,
@@ -184,10 +191,12 @@ struct AsyncStringSelectionU32 {
     payload: Bytes,
 }
 
-/// How much the async operations have to do. `active_ops` counts those that are not over, and
-/// `queue_depth` those of them that did not start yet. At `op_limit` a new operation returns `Io`,
-/// and at `queue_limit` it returns `Timeout`. The variables `AIC_RT_LIMIT_NET_ASYNC_OPS` and
-/// `AIC_RT_LIMIT_NET_ASYNC_QUEUE` lower the limits.
+/// How much the async operations have to do. `active_ops` counts those that are not over. At
+/// `op_limit` a new operation returns `Io`. The variable `AIC_RT_LIMIT_NET_ASYNC_OPS` sets this
+/// limit, and without it only the memory and the open files limit a program.
+///
+/// Each operation of this module starts at once, so `queue_depth` is 0 and `queue_limit` limits
+/// nothing. `tls_async_runtime_pressure` tells what the numbers mean for `std.tls`.
 struct AsyncRuntimePressure {
     active_ops: Int,
     queue_depth: Int,
@@ -287,12 +296,18 @@ intrinsic fn aic_net_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: 
 intrinsic fn aic_net_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency };
 /// The runtime part of `async_cancel_string`.
 intrinsic fn aic_net_async_cancel_string_intrinsic(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `async_ready_set`.
+intrinsic fn aic_net_async_set_new_intrinsic() -> Result[Int, NetError] effects { net, concurrency };
+/// The runtime part of `async_ready_add_accept`, `async_ready_add_int` and `async_ready_add_string`.
+intrinsic fn aic_net_async_set_add_intrinsic(set: Int, op: Int, tag: Int) -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `async_ready_next`.
+intrinsic fn aic_net_async_set_next_intrinsic(set: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
 /// The runtime part of `async_shutdown`.
 intrinsic fn aic_net_async_shutdown_intrinsic() -> Result[Bool, NetError] effects { net, concurrency };
 /// The runtime part of `async_runtime_pressure`.
 intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency };
-/// The runtime part of `tcp_listen`, `tcp_accept`, `tcp_connect`, `udp_bind` and
-/// `async_wait_accept`.
+/// The runtime part of `tcp_listen`, `tcp_accept`, `tcp_connect`, `udp_bind`, `async_wait_accept`
+/// and `async_ready_set`.
 intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
 
 /// Waits for connections at `addr`. An empty host, as in `:8080`, takes connections from
@@ -1966,8 +1981,8 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 /// `timeout_ms` milliseconds. `async_wait_accept` waits for its connection, or `await` in an `async
 /// fn`.
 ///
-/// `InvalidInput` for a negative time, `Timeout` when too many operations wait for their start, and
-/// `Io` when there are too many in all. See `AsyncRuntimePressure`.
+/// `InvalidInput` for a negative time, `Io` when there are more operations than the limit of
+/// `AsyncRuntimePressure` allows, and `Timeout` while `async_shutdown` runs.
 ///
 /// ## Example
 /// ```aic
@@ -2178,23 +2193,22 @@ fn async_wait_many_accept(
     if timeout_ms < 0 || ops.len == 0 {
         return Err(InvalidInput());
     };
-    let deadline_ms = own_deadline(timeout_ms);
-    loop {
-        for i in 0..ops.len {
-            match aic_vec_get_intrinsic(ops, i) {
-                Some(op) => match async_poll_accept(op)? {
-                    Some(stream) => {
-                        return Ok(AsyncAcceptSelection { index: i, stream: stream });
-                    },
-                    None => (),
-                },
-                None => (),
-            };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
         };
-        if own_time_left(deadline_ms) <= 0 {
-            return Err(net_timeout_error());
-        };
-        own_pause();
+    };
+    let index = own_first_over(handles, timeout_ms)?;
+    match aic_vec_get_intrinsic(ops, index) {
+        Some(op) => match async_wait_accept(op, 0) {
+            Ok(stream) => Ok(AsyncAcceptSelection { index: index, stream: stream }),
+            Err(err) => Err(err),
+        },
+        None => Err(NotFound()),
     }
 }
 
@@ -2337,57 +2351,24 @@ fn async_wait_many_int(
     timeout_ms: Int,
 ) -> Result[AsyncIntSelection, NetError] effects { net, concurrency, time } {
     if timeout_ms < 0 || ops.len == 0 {
-        Err(InvalidInput())
-    } else {
-        let deadline_ms = own_deadline(timeout_ms);
-        let mut done = false;
-        let mut selected = AsyncIntSelection { index: 0, value: 0 };
-        let mut failed = false;
-        let mut failure: NetError = net_timeout_error();
-
-        while !done && !failed {
-            let mut i = 0;
-            while i < ops.len && !done && !failed {
-                match aic_vec_get_intrinsic(ops, i) {
-                    Some(op) => match async_poll_int(AsyncIntOp { handle: op.handle }) {
-                        Ok(state) => match state {
-                            Some(value) => if true {
-                                done = true;
-                                selected = AsyncIntSelection { index: i, value: value };
-                            } else {
-                                ()
-                            },
-                            None => (),
-                        },
-                        Err(err) => if true {
-                            failed = true;
-                            failure = err;
-                        } else {
-                            ()
-                        },
-                    },
-                    None => (),
-                };
-                i = i + 1;
-            };
-
-            if !done && !failed {
-                if own_time_left(deadline_ms) <= 0 {
-                    failed = true;
-                    failure = net_timeout_error();
-                } else {
-                    own_pause();
-                };
-            } else {
-                ()
-            };
+        return Err(InvalidInput());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
         };
-
-        if done {
-            Ok(selected)
-        } else {
-            Err(failure)
-        }
+    };
+    let index = own_first_over(handles, timeout_ms)?;
+    match aic_vec_get_intrinsic(ops, index) {
+        Some(op) => match async_wait_int(op, 0) {
+            Ok(value) => Ok(AsyncIntSelection { index: index, value: value }),
+            Err(err) => Err(err),
+        },
+        None => Err(NotFound()),
     }
 }
 
@@ -2448,57 +2429,24 @@ fn async_wait_many_string(
     timeout_ms: Int,
 ) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time } {
     if timeout_ms < 0 || ops.len == 0 {
-        Err(InvalidInput())
-    } else {
-        let deadline_ms = own_deadline(timeout_ms);
-        let mut done = false;
-        let mut selected = AsyncStringSelection { index: 0, payload: empty() };
-        let mut failed = false;
-        let mut failure: NetError = net_timeout_error();
-
-        while !done && !failed {
-            let mut i = 0;
-            while i < ops.len && !done && !failed {
-                match aic_vec_get_intrinsic(ops, i) {
-                    Some(op) => match async_poll_string(AsyncStringOp { handle: op.handle }) {
-                        Ok(state) => match state {
-                            Some(payload) => if true {
-                                done = true;
-                                selected = AsyncStringSelection { index: i, payload: payload };
-                            } else {
-                                ()
-                            },
-                            None => (),
-                        },
-                        Err(err) => if true {
-                            failed = true;
-                            failure = err;
-                        } else {
-                            ()
-                        },
-                    },
-                    None => (),
-                };
-                i = i + 1;
-            };
-
-            if !done && !failed {
-                if own_time_left(deadline_ms) <= 0 {
-                    failed = true;
-                    failure = net_timeout_error();
-                } else {
-                    own_pause();
-                };
-            } else {
-                ()
-            };
+        return Err(InvalidInput());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
         };
-
-        if done {
-            Ok(selected)
-        } else {
-            Err(failure)
-        }
+    };
+    let index = own_first_over(handles, timeout_ms)?;
+    match aic_vec_get_intrinsic(ops, index) {
+        Some(op) => match async_wait_string(op, 0) {
+            Ok(payload) => Ok(AsyncStringSelection { index: index, payload: payload }),
+            Err(err) => Err(err),
+        },
+        None => Err(NotFound()),
     }
 }
 
@@ -2629,8 +2577,160 @@ fn async_wait_any_string_u32(
     async_wait_many_string_u32(ops, timeout_ms)
 }
 
-/// Waits for the end of all async operations of this module, and ends the threads that did the
-/// work. Meanwhile a new operation returns `Timeout`. After it, a new operation starts the threads
+/// The index of the first of these operations that is over, for the functions that wait for many.
+/// `NotFound` when one of them has no result any more, and none of those before it is over.
+pub(crate) fn own_first_over(ops: Vec[Int], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    let set = async_ready_set()?;
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => match aic_net_async_set_add_intrinsic(set.handle, op, i) {
+                Ok(_) => (),
+                Err(gone) => {
+                    return match async_ready_next(set, 0) {
+                        Ok(index) => Ok(index),
+                        Err(_) => Err(gone),
+                    };
+                },
+            },
+            None => (),
+        };
+    };
+    async_ready_next(set, timeout_ms)
+}
+
+/// A set for many async operations. One thread adds thousands of them once, and then
+/// `async_ready_next` tells for each one when it is over. The time for a result does not depend on
+/// the number of operations that still wait. The operations of `std.tls` go into the same set.
+///
+/// `async_wait_many_string` and the similar functions are easier for a few operations: they look at
+/// each operation in each call.
+///
+/// `Io` when the system has no memory for it.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 60000) else { panic("not started") };
+/// assert(net.async_ready_add_string(set, op, 7).is_ok());
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(tag) = net.async_ready_next(set, 1000) else { panic("no result") };
+/// assert_eq(tag, 7);
+/// let Ok(data) = net.async_wait_string(op, 0) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(data), "hello");
+/// ```
+fn async_ready_set() -> Result[AsyncReadySet, NetError] effects { net, concurrency } {
+    match aic_net_async_set_new_intrinsic() {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(AsyncReadySet { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Adds an accept to a set. `async_ready_next` returns `tag` once, when the accept is over. The tag
+/// is any number: the place of the accept in a list, for example. Several operations can have the
+/// same tag.
+///
+/// The set is one more owner, so the accept goes on when the program has no copy of it. `NotFound`
+/// when a call took the result already.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_accept_submit(listener, 60000) else { panic("not started") };
+/// assert(net.async_ready_add_accept(set, op, 0).is_ok());
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_ready_next(set, 1000).is_ok());
+/// assert(net.async_wait_accept(op, 0).is_ok());
+/// ```
+fn async_ready_add_accept(set: AsyncReadySet, op: AsyncAcceptOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_set_add_intrinsic(set.handle, op.handle, tag)
+}
+
+/// The same as `async_ready_add_accept`, for a send of `async_tcp_send_submit` or
+/// `tls.tls_async_send_submit`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert(net.async_ready_add_int(set, op, 0).is_ok());
+/// assert(net.async_ready_next(set, 1000).is_ok());
+/// assert_eq(net.async_wait_int(op, 0).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
+fn async_ready_add_int(set: AsyncReadySet, op: AsyncIntOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_set_add_intrinsic(set.handle, op.handle, tag)
+}
+
+/// The same as `async_ready_add_accept`, for a receive of `async_tcp_recv_submit` or
+/// `tls.tls_async_recv_submit`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// for number in 1..4 {
+///     let Ok(op) = net.async_tcp_recv_submit(server, 100, 60000) else { panic("not started") };
+///     assert(net.async_ready_add_string(set, op, number).is_ok());
+///     assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+///     assert_eq(net.async_ready_next(set, 1000).unwrap_or(0), number);
+///     assert(net.async_wait_string(op, 0).is_ok());
+/// }
+/// ```
+fn async_ready_add_string(set: AsyncReadySet, op: AsyncStringOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_set_add_intrinsic(set.handle, op.handle, tag)
+}
+
+/// Waits until an operation of the set is over, at most `timeout_ms` milliseconds, and returns its
+/// tag. The operation leaves the set with it. An operation that failed, or that a call cancelled,
+/// is over too, so take the result with `async_wait_string` and a time of 0. The operations come in
+/// the order in which they ended.
+///
+/// `NotFound` when the set is empty, `Timeout` when none was over in time, and `InvalidInput` for a
+/// negative time. Several tasks can wait for one set, and each tag goes to one of them.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(set) = net.async_ready_set() else { panic("no set") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 60000) else { panic("not started") };
+/// assert(net.async_ready_add_string(set, op, 0).is_ok());
+/// match net.async_ready_next(set, 0) {
+///     Err(NetError::Timeout) => (),
+///     _ => panic("another result"),
+/// }
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// assert(net.async_ready_next(set, 1000).is_ok());
+/// match net.async_ready_next(set, 1000) {
+///     Err(NetError::NotFound) => (),
+///     _ => panic("another result"),
+/// }
+/// ```
+fn async_ready_next(set: AsyncReadySet, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    aic_net_async_set_next_intrinsic(set.handle, timeout_ms)
+}
+
+/// Waits for the end of all async operations of this module, and ends the thread that did the
+/// work. Meanwhile a new operation returns `Timeout`. After it, a new operation starts the thread
 /// again. A program does not have to call this.
 ///
 /// ## Example

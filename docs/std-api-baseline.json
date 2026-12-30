@@ -2684,7 +2684,22 @@
     {
       "module": "std.fs",
       "kind": "enum",
+      "signature": "FileAccess { ReadOnly, ReadWrite, AppendOnly }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "enum",
+      "signature": "FileCreate { ExistingOnly, CreateMissing, CreateNew, CreateEmpty }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "enum",
       "signature": "FsError { NotFound, PermissionDenied, AlreadyExists, InvalidInput, Timeout, Cancelled, Io }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "enum",
+      "signature": "LockError { Locked, Fs(FsError) }"
     },
     {
       "module": "std.fs",
@@ -2695,6 +2710,11 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "Dir::create_dir(self: Self, name: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::create_private_dir(self: Self, name: String) -> Result[Bool, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -2714,7 +2734,17 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "Dir::lock(self: Self) -> Result[Bool, LockError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "Dir::open_read(self: Self, name: String) -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::open_with(self: Self, name: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -2740,6 +2770,16 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "Dir::sync_dir(self: Self, name: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::try_lock(self: Self) -> Result[Bool, LockError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::unlock(self: Self) -> Result[Bool, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -2835,6 +2875,14 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_dir_create_private_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_dir_delete_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "dir": "borrows"
@@ -2865,6 +2913,14 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "aic_fs_dir_open_read_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_open_with_intrinsic(dir: FileHandle, name: String, access: Int, create: Int, private: Bool) -> Result[FileHandle, FsError] effects { fs }",
       "modes": {
         "dir": "borrows"
       }
@@ -2946,6 +3002,38 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_file_length_intrinsic(file: FileHandle) -> Result[Int, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_file_lock_intrinsic(file: FileHandle, wait: Bool) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_file_read_at_intrinsic(file: FileHandle, offset: Int, max_bytes: Int) -> Result[String, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_file_read_bytes_intrinsic(file: FileHandle, max_bytes: Int) -> Result[String, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], FsError] effects { fs }",
       "modes": {
         "file": "borrows"
@@ -2954,7 +3042,31 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_file_set_length_intrinsic(file: FileHandle, length: Int) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_file_sync_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_file_unlock_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_file_write_at_intrinsic(file: FileHandle, offset: Int, data: String) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "file": "borrows"
       }
@@ -2990,6 +3102,11 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_mkdir_private_intrinsic(path: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_move_intrinsic(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }"
     },
     {
@@ -3001,6 +3118,11 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "aic_fs_open_read_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_open_with_intrinsic(path: String, access: Int, create: Int, private: Bool) -> Result[FileHandle, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -3256,6 +3378,38 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "file_length(file: FileHandle) -> Result[Int, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_read_at(file: FileHandle, offset: Int, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_read_bytes(file: FileHandle, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }",
       "modes": {
         "file": "borrows"
@@ -3264,7 +3418,47 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "file_set_length(file: FileHandle, length: Int) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_try_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_unlock(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_write_at(file: FileHandle, offset: Int, data: Bytes) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "file_write_bytes(file: FileHandle, data: Bytes) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "file": "borrows"
       }
@@ -3345,6 +3539,12 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "lock_result(result: Result[Bool, FsError]) -> Result[Bool, LockError]",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabilities { fs }"
     },
     {
@@ -3356,6 +3556,11 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
@@ -3375,7 +3580,23 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "open_numbers(options: OpenOptions) -> Tuple[Int, Int]",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "open_options() -> OpenOptions"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "open_with(path: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
@@ -3479,15 +3700,20 @@
       "modes": {
         "append_text.self": "borrows",
         "create_dir.self": "borrows",
+        "create_private_dir.self": "borrows",
         "delete.self": "borrows",
         "exists.self": "borrows",
         "list.self": "borrows",
+        "lock.self": "borrows",
         "open_read.self": "borrows",
+        "open_with.self": "borrows",
         "open_write.self": "borrows",
         "read_only.self": "borrows",
         "read_text.self": "borrows",
         "subdir.self": "borrows",
         "sync_dir.self": "borrows",
+        "try_lock.self": "borrows",
+        "unlock.self": "borrows",
         "write_text.self": "borrows"
       }
     },
@@ -3567,6 +3793,11 @@
       "module": "std.fs",
       "kind": "struct",
       "signature": "FsMetadata { is_file: Bool, is_dir: Bool, size: Int }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "struct",
+      "signature": "OpenOptions { access: FileAccess, create: FileCreate, private: Bool }"
     },
     {
       "module": "std.fs",
@@ -5523,6 +5754,21 @@
     {
       "module": "std.net",
       "kind": "fn",
+      "signature": "aic_net_async_set_add_intrinsic(set: Int, op: Int, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_async_set_new_intrinsic() -> Result[Int, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_async_set_next_intrinsic(set: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
       "signature": "aic_net_async_shutdown_intrinsic() -> Result[Bool, NetError] effects { net, concurrency }"
     },
     {
@@ -5782,6 +6028,43 @@
     {
       "module": "std.net",
       "kind": "fn",
+      "signature": "async_ready_add_accept(set: AsyncReadySet, op: AsyncAcceptOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }",
+      "modes": {
+        "set": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "async_ready_add_int(set: AsyncReadySet, op: AsyncIntOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }",
+      "modes": {
+        "set": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "async_ready_add_string(set: AsyncReadySet, op: AsyncStringOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }",
+      "modes": {
+        "set": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "async_ready_next(set: AsyncReadySet, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }",
+      "modes": {
+        "set": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "async_ready_set() -> Result[AsyncReadySet, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
       "signature": "async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
@@ -5996,6 +6279,12 @@
       "module": "std.net",
       "kind": "fn",
       "signature": "net_zero_u8() -> UInt8"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "own_first_over(ops: Vec[Int], timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.net",
@@ -6699,6 +6988,14 @@
       "module": "std.net",
       "kind": "struct",
       "signature": "AsyncIntSelectionU32 { index: UInt32, value: Int }"
+    },
+    {
+      "module": "std.net",
+      "kind": "struct",
+      "signature": "AsyncReadySet { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
@@ -8840,6 +9137,11 @@
     {
       "module": "std.tls",
       "kind": "enum",
+      "signature": "TlsClientCheck { NoClientCheck, OptionalClientCheck, RequiredClientCheck }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "enum",
       "signature": "TlsError { HandshakeFailed, CertificateInvalid, CertificateExpired, HostnameMismatch, ProtocolError, ConnectionClosed, Cancelled, Io, Timeout, ServerNameMissing }"
     },
     {
@@ -8920,10 +9222,20 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "aic_tls_export_intrinsic(handle: Int, label: String, context: String, has_context: Bool, length: Int) -> Result[String, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "aic_tls_own_handle_intrinsic[T](handle: T) -> T",
       "modes": {
         "handle": "takes"
       }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_peer_certificate_intrinsic(handle: Int) -> Result[String, TlsError] effects { net }"
     },
     {
       "module": "std.tls",
@@ -8939,6 +9251,11 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "aic_tls_peer_issuer_intrinsic(handle: Int) -> Result[String, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_peer_name_intrinsic(handle: Int) -> Result[Vec[String], TlsError] effects { net }"
     },
     {
       "module": "std.tls",
@@ -8969,6 +9286,21 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "aic_tls_send_timeout_intrinsic(handle: Int, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_server_accept_intrinsic(server: Int, tcp_fd: Int, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_server_new_intrinsic(certificate_pem: String, key_pem: String, client_check: Int, client_ca_pem: String, session_seconds: Int) -> Result[Int, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_session_reused_intrinsic(handle: Int) -> Result[Bool, TlsError] effects { net }"
     },
     {
       "module": "std.tls",
@@ -9314,6 +9646,14 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "tls_export(stream: TlsStream, label: String, context: Option[Bytes], length: Int) -> Result[Bytes, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "tls_int_to_u32(value: Int) -> Result[UInt32, TlsError]"
     },
     {
@@ -9339,6 +9679,14 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "tls_peer_certificate(stream: TlsStream) -> Result[Option[Bytes], TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "tls_peer_cn(stream: TlsStream) -> Result[String, TlsError] effects { net }",
       "modes": {
         "stream": "borrows"
@@ -9356,6 +9704,14 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_peer_name(stream: TlsStream) -> Result[Option[Vec[TlsNamePart]], TlsError] effects { net }",
       "modes": {
         "stream": "borrows"
       }
@@ -9475,6 +9831,33 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "tls_server(config: TlsServerConfig) -> Result[TlsServer, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_server_accept(server: TlsServer, stream: TcpStream, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "server": "borrows",
+        "stream": "takes"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_server_config(certificate_pem: String, key_pem: String) -> TlsServerConfig"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_session_reused(stream: TlsStream) -> Result[Bool, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "tls_timeout_error() -> TlsError"
     },
     {
@@ -9560,6 +9943,24 @@
       "module": "std.tls",
       "kind": "struct",
       "signature": "TlsConfig { verify_server: Bool, ca_cert_pem: Option[String], client_cert_pem: Option[String], client_key_pem: Option[String], server_name: Option[String] }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "struct",
+      "signature": "TlsNamePart { kind: String, value: String, group: Int }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "struct",
+      "signature": "TlsServer { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
+    },
+    {
+      "module": "std.tls",
+      "kind": "struct",
+      "signature": "TlsServerConfig { certificate_pem: String, key_pem: String, client_check: TlsClientCheck, client_ca_pem: Option[String], session_seconds: Int }"
     },
     {
       "module": "std.tls",

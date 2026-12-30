@@ -769,7 +769,6 @@ extern const char aic_count_output[];
 extern const char aic_count_places[];
 
 static _Atomic int64_t aic_rt_conc_thread_count;
-static atomic_int aic_rt_tls_async_threads;
 static int aic_rt_panic_runs(void);
 
 /* What runs while a panic leaves functions has counters of its own. A number above
@@ -1073,8 +1072,7 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
 static int aic_rt_count_threads_run(void) {
     struct timespec moment = {0, 1000 * 1000};
     for (int waited_ms = 0; waited_ms < 1000; ++waited_ms) {
-        if (atomic_load(&aic_rt_conc_thread_count) == 0 &&
-            atomic_load(&aic_rt_tls_async_threads) == 0) {
+        if (atomic_load(&aic_rt_conc_thread_count) == 0) {
             return 0;
         }
         (void)nanosleep(&moment, NULL);
@@ -1944,6 +1942,13 @@ static void* aic_rt_slot_enter(AicSlotTable* table, int64_t handle) {
     return aic_rt_slot_enter_with(table, handle, 0);
 }
 
+/* Enters a slot once more. It has a user that does not leave before this returns: the caller,
+ * or an object that the caller has locked. */
+static void aic_rt_slot_enter_again(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    (void)atomic_fetch_add_explicit(&header->state, 1, memory_order_relaxed);
+}
+
 /* Ends the handle. Exactly one caller gets the slot; it has entered it, and
  * leaves it like every other thread. */
 static void* aic_rt_slot_close(AicSlotTable* table, int64_t handle) {
@@ -2672,14 +2677,12 @@ static void aic_rt_leak_trace(const AicRtTrack* track) {
 
 static void aic_rt_release_process_values(void);
 static int aic_rt_report_open_handles(void);
-static void aic_rt_wait_for_cancelled_threads(void);
 
 static void aic_rt_leak_report_if_needed(void) {
     if (aic_rt_leak_report_disabled) {
         return;
     }
     aic_rt_release_process_values();
-    aic_rt_wait_for_cancelled_threads();
     size_t leak_count = 0;
     size_t leak_bytes = 0;
     const char* first_site = "unknown";
@@ -11026,11 +11029,11 @@ typedef struct {
     size_t sent;           /* how many of them the system has */
     int has_failed;        /* the system refused the rest the last time */
     int lost;              /* the `errno` of a failed `file_sync`, see part02.c, or 0 */
+    int adds_at_end;       /* the handle can read too, so a write must not move the position */
+    int is_stale;          /* the file is not what `file` has read ahead any more */
 } AicFsFileSlot;
 static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
 static int64_t aic_rt_fs_file_table_limit = AIC_RT_SLOT_MAX;
-    int adds_at_end;       /* the handle can read too, so a write must not move the position */
-    int is_stale;          /* the file is not what `file` has read ahead any more */
 static pthread_once_t aic_rt_fs_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_fs_limits_init(void) {
@@ -11058,6 +11061,8 @@ static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
     return 0;
 }
 #else
+#define AIC_RT_FS_CALL_BYTES ((size_t)1 << 30) /* macOS refuses more than 2 GiB in one call */
+
 /* Gives `len` bytes to the system and adds what it took to `*sent`. Returns 0 or the `errno`. */
 static int aic_rt_fs_write_out(
     AicFsFileSlot* slot,
@@ -11066,8 +11071,6 @@ static int aic_rt_fs_write_out(
     size_t* sent
 ) {
     int fd = fileno(slot->file);
-#define AIC_RT_FS_CALL_BYTES ((size_t)1 << 30) /* macOS refuses more than 2 GiB in one call */
-
     while (*sent < len) {
         size_t rest = len - *sent;
         size_t count = rest < AIC_RT_FS_CALL_BYTES ? rest : AIC_RT_FS_CALL_BYTES;
@@ -11110,9 +11113,6 @@ static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
 }
 #endif
 
-/* See `Dir` and `ReadDir` in `part03.c`. */
-static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir);
-
 /* Comes before each read of `file`, so that the read sees all earlier writes. Returns 0 or the
  * `errno`. The caller has the lock of the file. */
 static int aic_rt_fs_before_read(AicFsFileSlot* slot) {
@@ -11132,6 +11132,9 @@ static int aic_rt_fs_before_read(AicFsFileSlot* slot) {
 #endif
     return err;
 }
+
+/* See `Dir` and `ReadDir` in `part03.c`. */
+static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir);
 
 /* The last thread that leaves a closed file writes the rest and closes it. Returns the
  * `errno` of what failed, or 0. */
@@ -11204,11 +11207,11 @@ static int64_t aic_rt_fs_store_file(
     slot->sent = 0;
     slot->has_failed = 0;
     slot->lost = 0;
+    slot->adds_at_end = 0;
+    slot->is_stale = 0;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
-    slot->adds_at_end = 0;
-    slot->is_stale = 0;
     }
     return 0;
 }

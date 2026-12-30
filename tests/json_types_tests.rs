@@ -85,13 +85,14 @@ const HANDLES: &[&str] = &[
     "std.map.Map",
     "std.net.AsyncAcceptOp",
     "std.net.AsyncIntOp",
+    "std.net.AsyncReadySet",
     "std.net.AsyncStringOp",
     "std.net.TcpListener",
     "std.net.TcpStream",
     "std.net.UdpSocket",
     "std.proc.ProcHandle",
-    "std.tls.TlsStream",
     "std.tls.TlsServer",
+    "std.tls.TlsStream",
 ];
 
 /// The lists for which JSON has no form: a `Vec` has one.
@@ -128,9 +129,9 @@ const NUMBERS: &[&str] = &[
     "std.tls.TlsAsyncIntSelectionU32",
     "std.tls.TlsAsyncStringSelection",
     "std.tls.TlsAsyncStringSelectionU32",
-    "std.vec.IndexedValue",
     "std.tls.TlsNamePart",
     "std.tls.TlsServerConfig",
+    "std.vec.IndexedValue",
 ];
 
 struct StdStruct {

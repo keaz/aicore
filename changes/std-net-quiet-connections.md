@@ -1,0 +1,1 @@
+- A thread that waits in a call of `std.net` or `std.tls` uses no processor time any more, and a close wakes it at once. A server with 1,000 quiet connections needed 22 % of a core over TCP and 41 % over TLS before ([rules](../docs/io-concurrency-runtime.md#threads-that-wait-for-a-socket)).

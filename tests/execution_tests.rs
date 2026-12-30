@@ -12146,8 +12146,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => return 1,
     };
 
-    // The operations keep their places while the program holds them. There are 512
-    // places, so some are refused also when the queue of 64 empties in time.
+    // The operations keep their places while the program holds them.
     let mut pending: Vec[AsyncAcceptOp] = vec.new_vec();
     let mut i = 0;
     let mut timeout_errs = 0;
@@ -12168,17 +12167,22 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => 0,
     };
 
-    if timeout_errs > 0 && shutdown_ok == 1 && closed == 1 {
-        print_int(42);
+    if shutdown_ok == 1 && closed == 1 {
+        print_int(timeout_errs);
     } else {
-        print_int(0);
+        print_int(-1);
     };
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "42\n");
+    // Without a limit, all 600 start (#753).
+    let limit = [("AIC_RT_LIMIT_NET_ASYNC_OPS", "512")];
+    for (envs, refused) in [(&limit[..], "88\n"), (&[], "0\n")] {
+        let (code, stdout, stderr) =
+            compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", envs, |_| {});
+        assert_eq!(code, 0, "stderr={stderr}");
+        assert_eq!(stdout, refused, "{envs:?}");
+    }
 }
 
 #[cfg(not(target_os = "windows"))]

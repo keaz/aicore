@@ -1,0 +1,75 @@
+// One thread serves many connections. Most of them are quiet, and the set tells which one has a
+// request, without a look at the others.
+import std.bytes;
+import std.io;
+import std.net;
+import std.vec;
+
+/// Waits for the next request of the connection. Its place in the list is the tag.
+fn listen_again(
+    set: AsyncReadySet,
+    stream: TcpStream,
+    place: Int,
+) -> Result[AsyncStringOp, NetError]
+    effects { concurrency, net }
+    capabilities { concurrency, net }
+{
+    let receive = net.async_tcp_recv_submit(stream, 1024, 60000)?;
+    net.async_ready_add_string(set, receive, place)?;
+    Ok(receive)
+}
+
+/// Sends back what comes, until it has answered so many requests.
+fn serve(streams: Vec[TcpStream], requests: Int) -> Result[Int, NetError]
+    effects { concurrency, net }
+    capabilities { concurrency, net }
+{
+    let set = net.async_ready_set()?;
+    let mut receives: Vec[AsyncStringOp] = vec.new_vec();
+    for place in 0..streams.len {
+        receives = receives.push(listen_again(set, streams[place], place)?);
+    };
+    let mut answered = 0;
+    while answered < requests {
+        let place = net.async_ready_next(set, 5000)?;
+        // The receive is over, so this does not wait.
+        let request = net.async_wait_string(receives[place], 0)?;
+        net.tcp_send(streams[place], request)?;
+        receives[place] = listen_again(set, streams[place], place)?;
+        answered = answered + 1;
+    };
+    Ok(answered)
+}
+
+fn talk() -> Result[Int, NetError]
+    effects { concurrency, net, time }
+    capabilities { concurrency, net, time }
+{
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let address = net.tcp_local_addr(listener)?;
+    let mut clients: Vec[TcpStream] = vec.new_vec();
+    let mut streams: Vec[TcpStream] = vec.new_vec();
+    for _ in 0..50 {
+        clients = clients.push(net.tcp_connect(address, 5000)?);
+        streams = streams.push(net.tcp_accept(listener, 5000)?);
+    };
+    for speaker in [7, 31, 48] {
+        net.tcp_send(clients[speaker], bytes.from_string("hello"))?;
+    };
+    let answered = serve(streams, 3)?;
+    for speaker in [7, 31, 48] {
+        net.tcp_stream_recv_exact(clients[speaker], 5, 5000)?;
+    };
+    Ok(answered)
+}
+
+fn main() -> Int
+    effects { concurrency, io, net, time }
+    capabilities { concurrency, io, net, time }
+{
+    match talk() {
+        Ok(answered) => io.println_str(f"{answered} answers for 50 connections"),
+        Err(_) => io.println_str("the network failed"),
+    };
+    0
+}

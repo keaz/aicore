@@ -8,6 +8,16 @@ use tempfile::tempdir;
 /// Builds `tests/runtime/<program>.c` together with the runtime, runs it once for each
 /// expected line, with the arguments in front of it, and compares what it prints.
 fn assert_prints(program: &str, options: &[&str], runs: &[(&[&str], &str)]) {
+    assert_prints_with(program, options, &[], runs);
+}
+
+/// The same with more libraries.
+fn assert_prints_with(
+    program: &str,
+    options: &[&str],
+    libraries: &[&str],
+    runs: &[(&[&str], &str)],
+) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempdir().expect("tempdir");
     // `small_blocks.c` is the last part of the runtime, see `src/codegen/runtime.rs`.
@@ -27,6 +37,7 @@ fn assert_prints(program: &str, options: &[&str], runs: &[(&[&str], &str)]) {
         .arg("-I")
         .arg(dir.path())
         .arg(root.join(format!("tests/runtime/{program}.c")))
+        .args(libraries)
         .args(["-lm", "-lpthread", "-o"])
         .arg(&binary)
         .output()
@@ -41,6 +52,8 @@ fn assert_prints(program: &str, options: &[&str], runs: &[(&[&str], &str)]) {
             .args(*args)
             .output()
             .expect("run the program");
+        // For `--nocapture`: what a program measured.
+        print!("{}", String::from_utf8_lossy(&run.stderr));
         assert_eq!(
             (
                 String::from_utf8_lossy(&run.stdout).as_ref(),
@@ -164,6 +177,41 @@ fn async_network_readiness_stays_with_its_socket() {
         runs,
     );
     assert_prints("async_reactor", &["-fsanitize=thread"], runs);
+    assert_prints("async_reactor", &["-DAIC_RT_CHECK_LEAKS"], runs);
+}
+
+/// 10,000 receives wait over TCP and 10,000 over TLS, without a thread for each (#753).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn one_thread_waits_for_twenty_thousand_connections() {
+    let flags = |kind| {
+        let openssl = Command::new("pkg-config").args([kind, "openssl"]).output();
+        let openssl = openssl.expect("run pkg-config");
+        assert!(openssl.status.success(), "install the OpenSSL headers");
+        String::from_utf8(openssl.stdout).expect("flags as text")
+    };
+    let (headers, libraries) = (flags("--cflags"), flags("--libs"));
+    let mut options = vec!["-DAIC_RT_TLS_OPENSSL=1"];
+    options.extend(headers.split_whitespace());
+    assert_prints_with(
+        "async_many",
+        &options,
+        &libraries.split_whitespace().collect::<Vec<_>>(),
+        &[(&[], "one thread for 20000 connections\n")],
+    );
+}
+
+/// Counts the calls of `poll`, and wakes threads in each kind of call (#748).
+#[cfg(unix)]
+#[test]
+fn a_thread_that_waits_for_a_socket_sleeps_until_something_happens() {
+    let runs: &[(&[&str], &str)] = &[(&[], "every thread woke\n")];
+    assert_prints(
+        "socket_waits",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        runs,
+    );
+    assert_prints("socket_waits", &["-fsanitize=thread"], runs);
 }
 
 /// Count actual thread launches, force failures and race service completion against

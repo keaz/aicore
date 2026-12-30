@@ -54,6 +54,10 @@ struct AsyncStringOp {
     pub(crate) handle: Int,
 }
 
+struct AsyncReadySet {
+    pub(crate) handle: Int,
+}
+
 struct AsyncAcceptSelection {
     index: Int,
     stream: TcpStream,
@@ -150,6 +154,11 @@ fn async_wait_any_int(op1: AsyncIntOp, op2: AsyncIntOp, timeout_ms: Int) -> Resu
 fn async_wait_any_string(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time }
 fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net }
 fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net }
+fn async_ready_set() -> Result[AsyncReadySet, NetError] effects { net, concurrency }
+fn async_ready_add_accept(set: AsyncReadySet, op: AsyncAcceptOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_ready_add_int(set: AsyncReadySet, op: AsyncIntOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_ready_add_string(set: AsyncReadySet, op: AsyncStringOp, tag: Int) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_ready_next(set: AsyncReadySet, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net }
 fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
 fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
@@ -201,15 +210,16 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
   - `async_wait_many_*` provides deterministic N-op selection helpers.
   - `async_wait_any_*` remains a compatibility wrapper over `async_wait_many_*`.
   - `async_runtime_pressure` reports active/queued snapshots and configured limits for adaptive submit gating.
-  - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` scales socket progress beyond a single worker thread while keeping the async API surface unchanged.
-  - `queue_depth` / `queue_limit` stay process-wide because the worker pool shares a single bounded submit queue.
-  - Parallel async accept workers allocate stream handles through the synchronized net handle table so each accepted socket has a unique public handle.
+  - `async_ready_set` tells which of thousands of operations is over: [Thousands of connections](../async-event-loop.md#thousands-of-connections).
+  - One event loop serves all operations. `AIC_RT_LIMIT_NET_ASYNC_WORKERS` sets a higher number while keeping the async API surface unchanged.
+  - `queue_depth` is always 0, because each operation starts at once.
+  - Parallel async accepts allocate stream handles through the synchronized net handle table so each accepted socket has a unique public handle.
 - Recommended protocol-client defaults:
   - Request/response clients (PostgreSQL, Redis, RPC) usually start with `tcp_set_nodelay(..., true)`.
   - Long-lived pooled connections usually start with `tcp_set_keepalive(..., true)`.
   - Tune keepalive probes with `tcp_set_keepalive_idle_secs`, `tcp_set_keepalive_interval_secs`, and `tcp_set_keepalive_count` when idle-failure detection latency matters.
   - Start buffer sizing with moderate values (for example `8192`-`65536`) and tune by measured throughput/latency.
-  - Size `AIC_RT_LIMIT_NET_ASYNC_OPS` for peak in-flight async requests, `AIC_RT_LIMIT_NET_ASYNC_QUEUE` for expected submit bursts, and `AIC_RT_LIMIT_NET_ASYNC_WORKERS` for the amount of cross-core async socket progress you want per process.
+  - Set `AIC_RT_LIMIT_NET_ASYNC_OPS` when the process must refuse work above a number of in-flight async requests, and `AIC_RT_LIMIT_NET_ASYNC_WORKERS` for the amount of cross-core async socket progress you want per process.
 - Sustained-load lifecycle verification is CI-gated:
   - `exec_runtime_net_async_lifecycle_sustained_churn_is_leak_free`
   - `exec_runtime_net_async_multi_worker_service_load_is_stable`

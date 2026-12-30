@@ -45,6 +45,7 @@ Windows coverage in this document is intentionally low-level: the supported subs
 - `async_wait_many_string(ops, timeout_ms) -> Result[AsyncStringSelection, NetError]`
 - `async_wait_any_int(op1, op2, timeout_ms) -> Result[AsyncIntSelection, NetError]`
 - `async_wait_any_string(op1, op2, timeout_ms) -> Result[AsyncStringSelection, NetError]`
+- `async_ready_set() -> Result[AsyncReadySet, NetError]`, `async_ready_add_accept`, `async_ready_add_int` and `async_ready_add_string`, and `async_ready_next(set, timeout_ms) -> Result[Int, NetError]`: [Thousands of connections](#thousands-of-connections)
 - `async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError]`
 - `async_shutdown() -> Result[Bool, NetError]`
 - Convenience wrappers: `async_accept`, `async_tcp_send`, `async_tcp_recv`
@@ -140,8 +141,8 @@ Language-level bridge:
 - TLS async wait follows the same retry model; timeout maps to `TlsError::Timeout`.
 - `async_cancel_*` / `tls_async_cancel_*` are idempotent and report whether cancellation was applied via `Bool`.
 - `async_poll_*` / `tls_async_poll_*` perform zero-timeout probes and return `Option` without blocking.
-- Receives of `std.net` that wait at the same time on one stream get its data in the order in which they were submitted. This holds for the one worker of the default setting (`AIC_RT_LIMIT_NET_ASYNC_WORKERS`). With more workers, and for a TLS stream, start the next receive after the result of the one before.
-- `async_wait_many_*` / `tls_async_wait_many_*` scan operations in deterministic index order and return the winning index plus payload/value.
+- Receives that wait at the same time on one stream get its data in the order in which they were submitted, over TCP and over TLS. Sends on one stream go out in that order too, each one complete.
+- `async_wait_many_*` / `tls_async_wait_many_*` return the index and the result of the first operation that is over. When several are over already, it is the one with the lowest index. When an operation ended with an error, also with a timeout of its own, they return this error. Each call looks at each operation once, and then the thread sleeps.
 - `async_wait_any_*` / `tls_async_wait_any_*` remain compatibility wrappers over `wait_many_*` for two-op selection.
 
 ## Await Submit Bridge Semantics
@@ -174,55 +175,73 @@ A connection always comes from a function of `std`, such as `tcp_connect` or an 
 
 ## Runtime Architecture
 
-- Queue capacity is configurable at process start via `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (bounded by compile-time hard maximum) and enforced on submit.
-- Worker-pool size is configurable at process start via `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default `1`, max `32`, clamped to the async op limit).
-- Submit paths enqueue opaque operation handles and operation metadata into a shared bounded queue.
-- A worker pool activates operations from the shared queue and advances them through per-thread reactors.
-- A worker groups operations on the same socket and checks them in start order when the socket is ready. You can submit both a read and a write on one stream before waiting, as in the [event loop example](../examples/io/async_net_event_loop.aic).
-- A descriptor number can be reused as soon as the socket closes. The worker checks the socket generation as well as its descriptor. It keeps the socket open during registration and reuses registrations only while the same sockets in the same order still need the same events. When the worker goes idle, it closes its poller.
-- If creating the poller or registering a socket fails, the worker keeps the sockets open through the fallback wait. A close can then take effect up to 25 ms later.
+- One thread, the event loop, waits for all operations of `std.net` and `std.tls`. It starts with the first operation and sleeps while nothing happens. The number of threads does not depend on the number of connections or operations.
+- `AIC_RT_LIMIT_NET_ASYNC_WORKERS` sets the number of event loops (default `1`, max `32`), for programs whose async traffic needs more than one core. A connection belongs to one loop, so its operations keep their order.
+- An operation starts at once, in the thread that submits it. When the socket is ready already, it is over before the submit returns. Otherwise the loop registers the socket and finishes the operation when the socket gets ready.
+- You can submit both a read and a write on one stream before waiting, as in the [event loop example](../examples/io/async_net_event_loop.aic).
+- A descriptor number can be reused as soon as the socket closes. An event names the handle of its socket and not the descriptor, so an old event never reaches a new socket.
+- A close ends the operations of the socket with `ConnectionClosed` before it returns.
+- If the system refuses a poller or the registration of a socket, the loop uses `poll` for all sockets until no operation is left.
 - Accepted TCP sockets are registered through the synchronized net handle table, so parallel async accept workers cannot publish duplicate or lost stream handles.
 - Reactor backends:
   - Linux: `epoll`
   - macOS/BSD: `kqueue`
   - Other Unix systems and the Unix fallback use `poll`. Windows uses `select`.
 - Active sockets are temporarily switched to non-blocking mode while an async op is in flight and restored when the op completes.
-- Completion data is published through per-operation condition variables.
+- Completion data is published through per-operation condition variables, and through the ready sets that have the operation.
 - Cancelled operations resolve as typed cancellation errors (`NetError::Cancelled` / `TlsError::Cancelled`).
-- Cancelling a net operation while it is still queued removes it from the bounded queue immediately, so follow-up pressure snapshots and submissions do not observe stale queued work.
+- A cancelled operation is over when the call returns, so the next pressure snapshot does not count it.
 - `async_shutdown` enters drain mode:
   - new submissions are rejected with deterministic `NetError`,
-  - queued + active operations are completed/drained,
-  - worker is joined before returning.
+  - active operations are completed/drained,
+  - the thread of the event loop ends before the function returns, unless operations of `std.tls` still need it.
 
-## File and TLS workers
+## Thousands of connections
 
-Each accepted file or TLS operation gets a worker immediately. An idle worker can take the next operation. When all workers are busy, the runtime starts another thread within the existing operation limits. Up to four idle threads per service wait for one second before exiting. A slow file and a slow TLS peer occupy separate workers, and neither service consumes the workers of `std.net`. TLS needs the OpenSSL backend. On Windows a file worker uses the system stack size.
+For a server with many quiet connections, submit one receive for each connection and put them into an `AsyncReadySet`. `async_ready_next` sleeps until one of them is over and returns the tag that you gave it, for example the place of the connection in a list. Then take the result with a time of 0, answer, submit the next receive and add it. The set holds operations of `std.net` and `std.tls` together. The time for a result does not depend on the number of connections, because nothing looks at the quiet ones. [`examples/io/async_ready_set.aic`](../examples/io/async_ready_set.aic) is a complete echo server.
+
+`async_wait_many_*` is easier for a few operations. It puts all of them into a new set in each call, so its time grows with their number.
+
+A program can have as many operations as its memory and the open files of the system allow. Measured on macOS with 10,000 connections of each kind that wait for their next bytes:
+
+| | Memory of the process for each connection | Threads |
+|---|---|---|
+| TCP | 0.7 KB | 1 for all |
+| TLS 1.3 | 50 KB, most of it of OpenSSL | the same one |
+
+The numbers leave out the buffers of the system. Raise the limit for open files (`ulimit -n`) above the number of connections. To set a limit of your own, use `AIC_RT_LIMIT_NET_ASYNC_OPS` and `AIC_RT_LIMIT_TLS_ASYNC_OPS`.
+
+## File workers
+
+Each accepted file operation gets a worker immediately. An idle worker can take the next operation. When all workers are busy, the runtime starts another thread within the existing operation limits. Up to four idle threads wait for one second before exiting. The workers have nothing to do with the event loop of `std.net` and `std.tls`. On Windows a file worker uses the system stack size.
 
 The six `fs.async_*_submit` calls use the file workers. Explicit calls to `fs.spawn_*` and `concurrent.spawn_named` still start individual tasks. An explicit task whose name begins with `fs.` contributes to file pressure, including when you choose the name yourself. The operation limit applies when submitting async file operations. An explicit task can raise the count above that limit.
 
-`fs.async_shutdown` retires idle workers and rejects later file submissions with `Cancelled`. Accepted file operations finish. `tls_async_shutdown` retires idle TLS workers and cancels outstanding operations. Later TLS submissions can start new workers. Wait for a write to finish before starting another if their order matters.
+`fs.async_shutdown` retires idle workers and rejects later file submissions with `Cancelled`. Accepted file operations finish. Wait for a write to finish before starting another if their order matters.
+
+`tls_async_shutdown` cancels the operations of `std.tls`. A later one can start.
 
 ## Backpressure and Determinism
 
-- Queue-full submission returns `NetError::Timeout`.
+- Without a setting there is no fixed limit for the operations of `std.net` and `std.tls`. Above `AIC_RT_LIMIT_NET_ASYNC_OPS`, a submit returns `NetError::Io`, and above `AIC_RT_LIMIT_TLS_ASYNC_OPS` it returns `TlsError::Timeout`. An operation has its place until the program takes its result, or until its last copy goes away.
+- During `async_shutdown`, a submit returns `NetError::Timeout`.
 - Wait calls are single-consumer per operation handle.
 - Timeout while waiting does not destroy the in-flight operation; later wait can retry with the same value. The wrappers that submit and wait in one call cancel it.
 - Fs async submission is bounded by `AIC_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
 - `async_runtime_pressure` snapshots expose `active_ops`, `queue_depth`, `op_limit`, and `queue_limit`.
-- Net async pressure remains process-wide over the worker pool:
-  - `active_ops` aggregates in-flight operations across all workers.
-  - `queue_depth` / `queue_limit` describe the shared bounded submission queue rather than a per-worker queue.
+- Net async pressure is process-wide:
+  - `active_ops` counts the operations that are not over.
+  - `queue_depth` is always 0, because each operation starts at once. `queue_limit` tells the value of `AIC_RT_LIMIT_NET_ASYNC_QUEUE`, which limits nothing any more.
 - `std.fs.async_runtime_pressure` snapshots expose active fs task count and configured fs async op limit; current task-backed backend reports `queue_depth = 0` and `queue_limit = 0`.
 - `tls_async_runtime_pressure` snapshots expose active in-flight ops plus occupied-slot pressure.
-- TLS uses slot-backed worker capacity rather than the net reactor queue, so `queue_depth` mirrors occupied TLS async slots and `queue_limit` mirrors the configured TLS async slot limit.
+- TLS operations have no queue either: `queue_depth` mirrors occupied TLS async slots and `queue_limit` mirrors the configured TLS async slot limit.
 - All failures map through existing `NetError` code mapping.
 
 ## CI and Perf Gate Mapping
 
 - Regression tests in `tests/execution_tests.rs` cover:
   - multi-connection async flow (`exec_net_async_event_loop_multi_connection`)
-  - queue saturation + shutdown (`exec_net_async_queue_backpressure_and_shutdown`)
+  - operation limit + shutdown (`exec_net_async_queue_backpressure_and_shutdown`)
   - multi-worker concurrent service load (`exec_runtime_net_async_multi_worker_service_load_is_stable`)
   - 1000 concurrent accepts on a single thread (`exec_net_async_accept_1000_connections_single_thread`)
   - async submit+await bridge polling (`exec_async_await_submit_bridge_drives_reactor_without_task_spawn`)

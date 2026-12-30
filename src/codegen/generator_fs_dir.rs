@@ -1,6 +1,7 @@
 //! Calls of the runtime that need no code of their own: `runtime_call` names the function and
-//! what it writes. The calls behind `Dir` and `ReadDir` of `std.fs` are here, those that force
-//! data to disk, and those for the server and the certificates of `std.tls`.
+//! what it writes. Here are the calls behind `Dir` and `ReadDir` of `std.fs`, those that force
+//! data to disk, those for bytes at a position, private files and locks, the sets of async
+//! operations of `std.net`, and those for the server and the certificates of `std.tls`.
 
 use super::*;
 
@@ -43,7 +44,6 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_fs_dir_sync_intrinsic" => ("aic_rt_fs_dir_sync", PLAIN, Output::Done),
         "aic_fs_sync_dir_intrinsic" => ("aic_rt_fs_sync_dir", PLAIN, Output::Done),
         "aic_fs_file_sync_intrinsic" => ("aic_rt_fs_file_sync", PLAIN, Output::Done),
-        "aic_tls_server_new_intrinsic" => ("aic_rt_tls_server_new", PLAIN, Output::Number),
         "aic_fs_open_with_intrinsic" => ("aic_rt_fs_open_with", PLAIN, Output::Handle),
         "aic_fs_dir_open_with_intrinsic" => ("aic_rt_fs_dir_open_with", PLAIN, Output::Handle),
         "aic_fs_mkdir_private_intrinsic" => ("aic_rt_fs_mkdir_private", PLAIN, Output::Done),
@@ -57,6 +57,10 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_fs_file_set_length_intrinsic" => ("aic_rt_fs_file_set_length", PLAIN, Output::Done),
         "aic_fs_file_lock_intrinsic" => ("aic_rt_fs_file_lock", PLAIN, Output::Flag),
         "aic_fs_file_unlock_intrinsic" => ("aic_rt_fs_file_unlock", PLAIN, Output::Done),
+        "aic_net_async_set_new_intrinsic" => ("aic_rt_net_async_set_new", PLAIN, Output::Number),
+        "aic_net_async_set_add_intrinsic" => ("aic_rt_net_async_set_add", PLAIN, Output::Done),
+        "aic_net_async_set_next_intrinsic" => ("aic_rt_net_async_set_next", PLAIN, Output::Number),
+        "aic_tls_server_new_intrinsic" => ("aic_rt_tls_server_new", PLAIN, Output::Number),
         "aic_tls_server_accept_intrinsic" => ("aic_rt_tls_server_accept", PLAIN, Output::Number),
         "aic_tls_session_reused_intrinsic" => ("aic_rt_tls_session_reused", PLAIN, Output::Flag),
         "aic_tls_peer_certificate_intrinsic" => {
@@ -209,6 +213,8 @@ impl Generator<'_> {
         };
         if name.starts_with("aic_tls_") {
             self.wrap_tls_result(&result_ty, payload, &status, span, fctx)
+        } else if name.starts_with("aic_net_") {
+            self.wrap_net_result(&result_ty, payload, &status, span, fctx)
         } else {
             self.wrap_fs_result(&result_ty, payload, &status, span, fctx)
         }

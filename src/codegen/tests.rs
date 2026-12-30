@@ -2967,7 +2967,7 @@ fn panic_runtime_and_ir_abi_match() {
         "    if (!aic_rt_slot_end(slot)) {\n        (void)aic_rt_net_socket_leave(slot);\n        return 8;\n    }"
     ));
     assert!(runtime_c_source().contains(
-        "static int aic_rt_net_socket_give_away(AicNetSlot* slot) {\n    if (!aic_rt_slot_end(slot)) {\n        return 0;\n    }\n    aic_rt_slot_wait_alone(slot);"
+        "static int aic_rt_net_socket_give_away(AicNetSlot* slot) {\n    if (!aic_rt_slot_end(slot)) {\n        return 0;\n    }\n    aic_rt_net_tell(&slot->news);\n    aic_rt_async_close(&slot->async);\n    aic_rt_slot_wait_alone(slot);"
     ));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_accept_submit("));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_send_submit("));
@@ -2976,7 +2976,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_wait_string("));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_shutdown(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_pressure("));
-    assert!(runtime_c_source().contains("static int aic_rt_net_async_remove_queued_op_locked("));
+    assert!(runtime_c_source().contains("static int aic_rt_net_async_step("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_connect("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_connect_addr("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_accept("));
@@ -2989,8 +2989,10 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_wait_string("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_shutdown(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_pressure("));
-    assert!(runtime_c_source().contains("AIC_RT_TLS_ASYNC_OP_CAP"));
-    assert!(runtime_c_source().contains("return wait_rc == ETIMEDOUT ? 8 : 7;"));
+    assert!(runtime_c_source().contains("\"AIC_RT_LIMIT_TLS_ASYNC_OPS\""));
+    assert!(
+        runtime_c_source().contains("{.closed = 6, .timeout = 8, .not_found = 5, .invalid = 5}")
+    );
     assert!(runtime_c_source().contains("op->claimed = 0;"));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_close("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_peer_subject("));
@@ -4495,7 +4497,7 @@ static int test_kevent(const struct kevent* changes, struct kevent* events) {
     return 1;
 }
 static int test_accept(void) {
-    errno = EINVAL;
+    errno = atomic_load(&is_shut_down) ? EINVAL : EAGAIN;
     return -1;
 }
 #define kevent(kq, changes, len, events, cap, timeout) test_kevent(changes, events)
@@ -4552,7 +4554,7 @@ int main(void) {
     check_call("accept", accepts, open_listener(), aic_rt_net_tcp_close);
     check_call("receive", receives, udp, aic_rt_net_udp_close);
 
-    /* The worker waits for the first listener, so the second operation stays in the queue. */
+    /* The loop waits for the first listener when the second operation starts. */
     int64_t listeners[2] = {open_listener(), open_listener()};
     int64_t ops[2] = {0, 0};
     int64_t client = 0;

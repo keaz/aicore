@@ -463,6 +463,7 @@ examples/io/async_nested_futures.aic prints 42
 examples/io/async_net_event_loop.aic prints 42
 examples/io/async_net_worker_pool.aic prints 42
 examples/io/async_ops_end_themselves.aic prints 4004 0 7
+examples/io/async_ready_set.aic prints 3 answers for 50 connections
 examples/io/async_runtime_pressure_gating.aic prints 42
 examples/io/atomic_counter_vs_mutex.aic prints 42
 examples/io/channel_slot_reuse.aic prints 42
@@ -477,8 +478,8 @@ examples/io/exact_reads.aic prints the connection ended
 examples/io/exit_codes.aic formatted
 examples/io/ffi_string_view_return_demo check
 examples/io/file_flush.aic prints 42
-examples/io/file_processor.aic prints 42
 examples/io/file_pages.aic prints 42
+examples/io/file_processor.aic prints 42
 examples/io/fs_all_ops.aic prints 42
 examples/io/fs_async_await_bridge.aic check
 examples/io/fs_async_runtime_controls.aic check

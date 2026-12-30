@@ -87,6 +87,7 @@ pub use report::{
 pub const HANDLE_TYPES: &[&str] = &[
     "Arc",
     "Async",
+    "AsyncReadySet",
     "ByteBuffer",
     "FileHandle",
     "IntMutex",

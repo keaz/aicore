@@ -403,6 +403,7 @@ declare i64 @aic_rt_net_async_wait_int(i64, i64, i64*)
 declare i64 @aic_rt_net_async_wait_string(i64, i64, i8**, i64*)
 declare i64 @aic_rt_net_async_cancel(i64, i64*)
 declare i64 @aic_rt_net_async_shutdown()
+declare i64 @aic_rt_net_async_set_close(i64)
 
 declare i64 @aic_rt_net_async_pressure(i64*, i64*, i64*, i64*)
 

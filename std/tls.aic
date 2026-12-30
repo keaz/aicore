@@ -945,7 +945,7 @@ fn tls_recv_bytes_u32(
     }
 }
 
-/// Starts to send all bytes of `data` and returns at once. A worker sends them.
+/// Starts to send all bytes of `data` and returns at once.
 /// `tls_async_wait_int` waits for the end. The send ends with `Timeout` after `timeout_ms`
 /// milliseconds.
 ///
@@ -964,7 +964,7 @@ fn tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Res
     aic_tls_async_send_submit_intrinsic(stream.handle, data.data, timeout_ms)
 }
 
-/// Starts to wait for bytes, at most `max_bytes`, and returns at once. A worker reads them.
+/// Starts to wait for bytes, at most `max_bytes`, and returns at once.
 /// `tls_async_wait_string` waits for the result, which is that of `tls_recv_bytes`. The
 /// receive ends with `Timeout` after `timeout_ms` milliseconds.
 ///
@@ -1147,57 +1147,28 @@ fn tls_async_wait_many_int(
     timeout_ms: Int,
 ) -> Result[TlsAsyncIntSelection, TlsError] effects { net, concurrency, time } {
     if timeout_ms < 0 || ops.len == 0 {
-        Err(ProtocolError())
-    } else {
-        let deadline_ms = own_deadline(timeout_ms);
-        let mut done = false;
-        let mut selected = TlsAsyncIntSelection { index: 0, value: 0 };
-        let mut failed = false;
-        let mut failure: TlsError = tls_timeout_error();
-
-        while !done && !failed {
-            let mut i = 0;
-            while i < ops.len && !done && !failed {
-                match aic_vec_get_intrinsic(ops, i) {
-                    Some(op) => match tls_async_poll_int(AsyncIntOp { handle: op.handle }) {
-                        Ok(state) => match state {
-                            Some(value) => if true {
-                                done = true;
-                                selected = TlsAsyncIntSelection { index: i, value: value };
-                            } else {
-                                ()
-                            },
-                            None => (),
-                        },
-                        Err(err) => if true {
-                            failed = true;
-                            failure = err;
-                        } else {
-                            ()
-                        },
-                    },
-                    None => (),
-                };
-                i = i + 1;
-            };
-
-            if !done && !failed {
-                if own_time_left(deadline_ms) <= 0 {
-                    failed = true;
-                    failure = tls_timeout_error();
-                } else {
-                    own_pause();
-                };
-            } else {
-                ()
-            };
+        return Err(ProtocolError());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
         };
-
-        if done {
-            Ok(selected)
-        } else {
-            Err(failure)
-        }
+    };
+    match own_first_over(handles, timeout_ms) {
+        Ok(index) => match aic_vec_get_intrinsic(ops, index) {
+            Some(op) => match tls_async_wait_int(op, 0) {
+                Ok(value) => Ok(TlsAsyncIntSelection { index: index, value: value }),
+                Err(err) => Err(err),
+            },
+            None => Err(ProtocolError()),
+        },
+        Err(NetError::Timeout) => Err(Timeout()),
+        Err(NetError::Io) => Err(Io()),
+        Err(_) => Err(ProtocolError()),
     }
 }
 
@@ -1253,57 +1224,28 @@ fn tls_async_wait_many_string(
     timeout_ms: Int,
 ) -> Result[TlsAsyncStringSelection, TlsError] effects { net, concurrency, time } {
     if timeout_ms < 0 || ops.len == 0 {
-        Err(ProtocolError())
-    } else {
-        let deadline_ms = own_deadline(timeout_ms);
-        let mut done = false;
-        let mut selected = TlsAsyncStringSelection { index: 0, payload: empty() };
-        let mut failed = false;
-        let mut failure: TlsError = tls_timeout_error();
-
-        while !done && !failed {
-            let mut i = 0;
-            while i < ops.len && !done && !failed {
-                match aic_vec_get_intrinsic(ops, i) {
-                    Some(op) => match tls_async_poll_string(AsyncStringOp { handle: op.handle }) {
-                        Ok(state) => match state {
-                            Some(payload) => if true {
-                                done = true;
-                                selected = TlsAsyncStringSelection { index: i, payload: payload };
-                            } else {
-                                ()
-                            },
-                            None => (),
-                        },
-                        Err(err) => if true {
-                            failed = true;
-                            failure = err;
-                        } else {
-                            ()
-                        },
-                    },
-                    None => (),
-                };
-                i = i + 1;
-            };
-
-            if !done && !failed {
-                if own_time_left(deadline_ms) <= 0 {
-                    failed = true;
-                    failure = tls_timeout_error();
-                } else {
-                    own_pause();
-                };
-            } else {
-                ()
-            };
+        return Err(ProtocolError());
+    };
+    let mut handles: Vec[Int] = aic_vec_new_intrinsic();
+    for i in 0..ops.len {
+        match aic_vec_get_intrinsic(ops, i) {
+            Some(op) => {
+                handles = aic_vec_push_intrinsic(handles, op.handle);
+            },
+            None => (),
         };
-
-        if done {
-            Ok(selected)
-        } else {
-            Err(failure)
-        }
+    };
+    match own_first_over(handles, timeout_ms) {
+        Ok(index) => match aic_vec_get_intrinsic(ops, index) {
+            Some(op) => match tls_async_wait_string(op, 0) {
+                Ok(payload) => Ok(TlsAsyncStringSelection { index: index, payload: payload }),
+                Err(err) => Err(err),
+            },
+            None => Err(ProtocolError()),
+        },
+        Err(NetError::Timeout) => Err(Timeout()),
+        Err(NetError::Io) => Err(Io()),
+        Err(_) => Err(ProtocolError()),
     }
 }
 
@@ -1416,8 +1358,8 @@ fn tls_async_wait_any_string_u32(
     tls_async_wait_many_string_u32(ops, timeout_ms)
 }
 
-/// Sends all bytes of `data` on a worker, waits for the end, and returns their number.
-/// `tls_send_bytes_timeout` does the same without a thread. The errors are those of
+/// Sends all bytes of `data`, waits for the end, and returns their number.
+/// `tls_send_bytes_timeout` does the same in one step. The errors are those of
 /// `tls_send_timeout`.
 ///
 /// ## Example
@@ -1435,8 +1377,8 @@ fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int
     }
 }
 
-/// Receives bytes on a worker and waits for them. `tls_recv_bytes` does the same
-/// without a thread and has the same errors.
+/// Receives bytes and waits for them. `tls_recv_bytes` does the same in one step and has the
+/// same errors.
 ///
 /// ## Example
 /// ```aic
@@ -1541,8 +1483,9 @@ fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } c
 }
 
 /// How much the async operations of this module have to do, and their limits. `active_ops` counts
-/// those that are not over, and `queue_depth` also those whose result nobody took yet.
-/// An idle worker takes no operation slot.
+/// those that are not over, and `queue_depth` also those whose result nobody took yet. A new
+/// operation returns `Timeout` when `queue_depth` is at the limit, which the variable
+/// `AIC_RT_LIMIT_TLS_ASYNC_OPS` sets.
 ///
 /// ## Example
 /// ```aic

@@ -10033,6 +10033,7 @@ fn doc_command_std_net_json_includes_all_declared_functions() {
         .filter_map(|line| {
             let rest = line
                 .strip_prefix("fn ")
+                .or_else(|| line.strip_prefix("pub(crate) fn "))
                 .or_else(|| line.strip_prefix("intrinsic fn "))?;
             let (name, _) = rest.split_once(['(', '['])?;
             Some(name.trim().to_string())

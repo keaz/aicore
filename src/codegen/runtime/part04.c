@@ -851,9 +851,68 @@ static uint64_t aic_rt_kept_take_exact(
     return 0;
 }
 
+/* How long a thread can miss the news of its socket while it waits inside of a read, or without
+ * aic_rt_net_group_enter. */
+#define AIC_RT_NET_CLOSE_CHECK_MS 50
+
+/*
+ * What the threads that wait for a socket cannot see in `poll`: that bytes went back into the
+ * stream, that another reader left bytes in the SSL object, and on some systems that a listener
+ * or a UDP socket was closed. See aic_rt_net_wait_news.
+ */
+typedef struct {
+    atomic_uint changes; /* counts all of this */
+    atomic_int waiting;  /* threads that wait for the socket */
+} AicNetNews;
+
 #define AIC_RT_NET_KIND_TCP_LISTENER 1
 #define AIC_RT_NET_KIND_TCP_STREAM 2
 #define AIC_RT_NET_KIND_UDP 3
+
+/* The operations that wait for one socket. A socket slot and a TLS slot have one each. */
+typedef struct AicAsyncOp AicAsyncOp;
+
+typedef struct {
+    AicAsyncOp* first;
+    AicAsyncOp* last;
+} AicAsyncQueue;
+
+typedef struct AicAsyncSocket {
+    /* These do not change while the handle is open. */
+    void* slot; /* the AicNetSlot or the AicTlsSlot around this */
+    int64_t handle;
+    aic_rt_socket_t fd;
+    int is_tls;
+    atomic_int count;       /* the operations in `queues`; only the loop changes it */
+    atomic_int was_watched; /* the poller of a loop knew the socket */
+    /* The mutex of the loop guards the rest. The first queue has the receives and accepts, the
+     * second one the sends, each in the order of their start. */
+    AicAsyncQueue queues[2];
+    int watched; /* what the poller reports, when `poller_use` is that of the loop */
+    uint64_t poller_use;
+    struct AicAsyncSocket* previous; /* in `sockets` of the loop */
+    struct AicAsyncSocket* next;
+} AicAsyncSocket;
+
+static void aic_rt_async_socket_init(
+    AicAsyncSocket* socket,
+    void* slot,
+    aic_rt_socket_t fd,
+    int is_tls
+) {
+    socket->slot = slot;
+    socket->fd = fd;
+    socket->is_tls = is_tls;
+    atomic_store(&socket->count, 0);
+    atomic_store(&socket->was_watched, 0);
+    memset(socket->queues, 0, sizeof(socket->queues));
+    socket->watched = 0;
+    socket->poller_use = 0;
+}
+
+/* Both take the mutex of a loop, so the caller holds no lock of a socket or of a stream. */
+static void aic_rt_async_look(AicAsyncSocket* socket);
+static void aic_rt_async_close(AicAsyncSocket* socket);
 
 typedef struct {
     AicSlotHeader header;
@@ -870,6 +929,8 @@ typedef struct {
     int reading;
     _Atomic int read_limit; /* see aic_rt_net_read_can_wait */
     AicKeptBytes kept;
+    AicNetNews news;
+    AicAsyncSocket async;
 } AicNetSlot;
 
 static AicSlotTable aic_rt_net_sockets = AIC_RT_SLOT_TABLE_INIT(AicNetSlot);
@@ -1026,6 +1087,114 @@ static int64_t aic_rt_net_call_error(AicNetSlot* slot, int err) {
     return aic_rt_slot_is_closing(slot) ? 8 : aic_rt_net_map_errno(err);
 }
 
+/* Threads that wait for a socket also wait for the pipe of a group, so that another thread can
+ * wake them. All sockets of the process share these few pipes: a wake-up is rare, and it is
+ * no problem that it reaches threads with other sockets. They look and wait again. */
+#define AIC_RT_NET_WAIT_GROUPS 16
+
+typedef struct {
+    pthread_mutex_t mutex; /* guards the other fields */
+    int is_open;
+    int read_end;
+    int write_end;
+    int sleeping; /* threads that watch `read_end` */
+    int is_woken; /* `read_end` has a byte, until the last of these threads has left */
+} AicNetWaitGroup;
+
+static AicNetWaitGroup aic_rt_net_wait_groups[AIC_RT_NET_WAIT_GROUPS];
+static pthread_once_t aic_rt_net_wait_groups_once = PTHREAD_ONCE_INIT;
+
+static void aic_rt_net_wait_groups_init(void) {
+    for (int i = 0; i < AIC_RT_NET_WAIT_GROUPS; ++i) {
+        (void)pthread_mutex_init(&aic_rt_net_wait_groups[i].mutex, NULL);
+    }
+}
+
+static AicNetWaitGroup* aic_rt_net_wait_group(const AicNetNews* news) {
+    (void)pthread_once(&aic_rt_net_wait_groups_once, aic_rt_net_wait_groups_init);
+    return &aic_rt_net_wait_groups[((uintptr_t)news >> 6) % AIC_RT_NET_WAIT_GROUPS];
+}
+
+/* Joins a group. Returns the descriptor to watch, or -1 when there is none: Windows cannot
+ * wait for a pipe, and a process can have no descriptor left. `*out_slice_ms` is then how long
+ * the thread may sleep before it looks again. */
+static int aic_rt_net_group_enter(AicNetWaitGroup* group, int64_t* out_slice_ms) {
+    int watched = -1;
+    *out_slice_ms = AIC_RT_NET_CLOSE_CHECK_MS;
+#ifndef _WIN32
+    pthread_mutex_lock(&group->mutex);
+    if (!group->is_open) {
+        int ends[2] = {-1, -1};
+        if (aic_rt_proc_pipe_pair(ends) == 0) {
+            group->read_end = ends[0];
+            group->write_end = ends[1];
+            group->is_open = 1;
+        } else {
+            aic_rt_proc_drop_fd(&ends[0]);
+            aic_rt_proc_drop_fd(&ends[1]);
+        }
+    }
+    if (group->is_woken) {
+        /* The threads from before the wake-up are about to leave. */
+        *out_slice_ms = 1;
+    } else if (group->is_open) {
+        group->sleeping += 1;
+        watched = group->read_end;
+    }
+    pthread_mutex_unlock(&group->mutex);
+#else
+    (void)group;
+#endif
+    return watched;
+}
+
+static void aic_rt_net_group_leave(AicNetWaitGroup* group, int watched) {
+#ifndef _WIN32
+    if (watched < 0) {
+        return;
+    }
+    pthread_mutex_lock(&group->mutex);
+    group->sleeping -= 1;
+    if (group->sleeping == 0 && group->is_woken) {
+        char byte = 0;
+        while (read(group->read_end, &byte, 1) < 0 && errno == EINTR) {
+        }
+        group->is_woken = 0;
+    }
+    pthread_mutex_unlock(&group->mutex);
+#else
+    (void)group;
+    (void)watched;
+#endif
+}
+
+static void aic_rt_net_group_wake(AicNetWaitGroup* group) {
+#ifndef _WIN32
+    pthread_mutex_lock(&group->mutex);
+    if (group->sleeping > 0 && !group->is_woken) {
+        char byte = 1;
+        ssize_t written = 0;
+        do {
+            written = write(group->write_end, &byte, 1);
+        } while (written < 0 && errno == EINTR);
+        group->is_woken = written == 1;
+    }
+    pthread_mutex_unlock(&group->mutex);
+#else
+    (void)group;
+#endif
+}
+
+/* Comes after each change that `poll` does not see. A thread first counts itself in `waiting`
+ * and then reads `changes`, and this function does it the other way round. So at least one of
+ * the two sees the other. */
+static void aic_rt_net_tell(AicNetNews* news) {
+    (void)atomic_fetch_add(&news->changes, 1);
+    if (atomic_load(&news->waiting) > 0) {
+        aic_rt_net_group_wake(aic_rt_net_wait_group(news));
+    }
+}
+
 /* Gives bytes back to the stream. `pos` is the position of the first one, from
  * aic_rt_net_read_now. Returns 0 or a network error code. */
 static int64_t aic_rt_net_keep(int64_t handle, int64_t pos, const char* bytes, size_t len) {
@@ -1036,6 +1205,8 @@ static int64_t aic_rt_net_keep(int64_t handle, int64_t pos, const char* bytes, s
     pthread_mutex_lock(&slot->read_mutex);
     aic_rt_kept_put(&slot->kept, pos, bytes, len);
     pthread_mutex_unlock(&slot->read_mutex);
+    aic_rt_net_tell(&slot->news);
+    aic_rt_async_look(&slot->async);
     return 0;
 }
 
@@ -1074,22 +1245,29 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
     slot->nonblocking_users = 0;
     slot->nonblocking_before = 0;
     aic_rt_kept_init(&slot->kept);
+    atomic_store(&slot->news.changes, 0);
+    atomic_store(&slot->news.waiting, 0);
+    aic_rt_async_socket_init(&slot->async, slot, fd, 0);
     int64_t handle = aic_rt_slot_open(slot);
+    slot->async.handle = handle; /* nobody else has it yet */
     if (out_handle != NULL) {
         *out_handle = handle;
     }
     return 0;
 }
 
-/* Wakes the threads that wait in a call on `fd`. A listener or a UDP socket
- * does not wake on every platform; its waits are short, see
- * aic_rt_net_wait_open. */
-static void aic_rt_net_wake_users(aic_rt_socket_t fd) {
+/* Wakes the threads that wait in a call on `fd`, whose handle is closed. The end of a
+ * connection reaches each of them. For a listener or a UDP socket this depends on the system,
+ * so they get the news too. */
+static void aic_rt_net_wake_users(aic_rt_socket_t fd, int is_connection, AicNetNews* news) {
 #ifdef SHUT_RDWR
-    (void)shutdown(fd, SHUT_RDWR);
+    int rc = shutdown(fd, SHUT_RDWR);
 #else
-    (void)shutdown(fd, SD_BOTH);
+    int rc = shutdown(fd, SD_BOTH);
 #endif
+    if (rc != 0 || !is_connection) {
+        aic_rt_net_tell(news);
+    }
 }
 
 static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {
@@ -1104,8 +1282,9 @@ static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {
         return 8;
     }
     if (aic_rt_slot_is_shared(slot)) {
-        aic_rt_net_wake_users(slot->fd);
+        aic_rt_net_wake_users(slot->fd, slot->kind == AIC_RT_NET_KIND_TCP_STREAM, &slot->news);
     }
+    aic_rt_async_close(&slot->async);
     return aic_rt_net_socket_leave(slot);
 }
 
@@ -1116,6 +1295,8 @@ static int aic_rt_net_socket_give_away(AicNetSlot* slot) {
     if (!aic_rt_slot_end(slot)) {
         return 0;
     }
+    aic_rt_net_tell(&slot->news);
+    aic_rt_async_close(&slot->async);
     aic_rt_slot_wait_alone(slot);
     slot->fd = AIC_RT_INVALID_SOCKET;
     return 1;
@@ -1196,15 +1377,21 @@ static int64_t aic_rt_net_time_left(int64_t deadline_ms) {
     return now_ms >= deadline_ms ? 0 : deadline_ms - now_ms;
 }
 
-static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t timeout_ms) {
-    if (timeout_ms < 0) {
-        return 6;
-    }
+/* One wait for `fd`, and for the descriptor of a group when `watched` is one. Returns 0 when
+ * `fd` is ready, 4 when nothing happened in time, AIC_RT_NET_NEWS when the thread has to look
+ * again, or a network error code. */
+#define AIC_RT_NET_NEWS (-1)
+static int64_t aic_rt_net_wait_fd(
+    aic_rt_socket_t fd,
+    int want_read,
+    int watched,
+    int64_t timeout_ms
+) {
     if (!aic_rt_net_socket_ensure_initialized()) {
         return 7;
     }
-
 #ifdef _WIN32
+    (void)watched;
     fd_set wanted;
     FD_ZERO(&wanted);
     FD_SET(fd, &wanted);
@@ -1212,21 +1399,73 @@ static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t tim
     tv.tv_sec = (time_t)(timeout_ms / 1000);
     tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
     int rc = select(0, want_read ? &wanted : NULL, want_read ? NULL : &wanted, NULL, &tv);
+    int is_ready = rc > 0;
 #else
-    /* Not `select`: a program can have more than FD_SETSIZE descriptors. */
-    struct pollfd poller = {fd, want_read ? POLLIN : POLLOUT, 0};
-    int rc = poll(&poller, 1, timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms);
-    if (rc > 0 && (poller.revents & POLLNVAL) != 0) {
+    /* Not `select`: a program can have more than FD_SETSIZE descriptors. `poll` leaves out a
+     * descriptor below 0. */
+    struct pollfd pollers[2] = {{fd, want_read ? POLLIN : POLLOUT, 0}, {watched, POLLIN, 0}};
+    nfds_t count = watched < 0 ? 1 : 2;
+    int rc = poll(pollers, count, timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms);
+    if (rc > 0 && (pollers[0].revents & POLLNVAL) != 0) {
         return aic_rt_net_map_errno(EBADF);
     }
-#endif
-    if (rc == 0) {
-        return 4;
+    int is_ready = rc > 0 && pollers[0].revents != 0;
+    if (rc < 0 && errno == EINTR) {
+        return AIC_RT_NET_NEWS;
     }
+#endif
     if (rc < 0) {
         return aic_rt_net_map_errno(aic_rt_net_last_socket_error());
     }
-    return 0;
+    return is_ready ? 0 : rc == 0 ? 4 : AIC_RT_NET_NEWS;
+}
+
+/* Waits for `fd`, which belongs to the entered slot `slot` of any table. The thread sleeps
+ * until the socket is ready (0), the time is over (4), or another thread closed the handle (8).
+ * With `seen`, it also ends with AIC_RT_NET_NEWS when `news->changes` is not `*seen` any more:
+ * the caller reads that number before it looks for what it waits for. */
+static int64_t aic_rt_net_wait_news(
+    void* slot,
+    AicNetNews* news,
+    const unsigned* seen,
+    aic_rt_socket_t fd,
+    int want_read,
+    int64_t timeout_ms
+) {
+    if (timeout_ms < 0) {
+        return 6;
+    }
+    AicNetWaitGroup* group = aic_rt_net_wait_group(news);
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    int64_t result = AIC_RT_NET_NEWS;
+    (void)atomic_fetch_add(&news->waiting, 1);
+    while (result == AIC_RT_NET_NEWS) {
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t slice = 0;
+        int watched = aic_rt_net_group_enter(group, &slice);
+        /* In this order: the number tells whether the handle is closed too. */
+        unsigned changes = atomic_load(&news->changes);
+        int has_news = seen != NULL && changes != *seen;
+        if (aic_rt_slot_is_closing(slot)) {
+            result = 8;
+        } else if (!has_news) {
+            int64_t limit = watched < 0 && slice < left ? slice : left;
+            result = aic_rt_net_wait_fd(fd, want_read, watched, limit);
+            if (result == 4 && limit < left) {
+                result = AIC_RT_NET_NEWS;
+            }
+        }
+        aic_rt_net_group_leave(group, watched);
+        if (has_news) {
+            break;
+        }
+    }
+    (void)atomic_fetch_sub(&news->waiting, 1);
+    return result;
+}
+
+static int64_t aic_rt_net_wait_open(AicNetSlot* slot, int want_read, int64_t timeout_ms) {
+    return aic_rt_net_wait_news(slot, &slot->news, NULL, slot->fd, want_read, timeout_ms);
 }
 
 /* Another thread can take the data between the wait and the read. The read must
@@ -1276,32 +1515,6 @@ static ssize_t aic_rt_net_read_now(
     return n;
 }
 
-/* How long a wait can miss that another thread closed the object, or that bytes went
- * back into the stream. */
-#define AIC_RT_NET_CLOSE_CHECK_MS 50
-
-/* Waits for `fd`, which belongs to the entered slot `slot` of any table. Ends
- * with 8 (ConnectionClosed) soon after another thread closed the handle. */
-static int64_t aic_rt_net_wait_open(
-    void* slot,
-    aic_rt_socket_t fd,
-    int want_read,
-    int64_t timeout_ms
-) {
-    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
-    for (;;) {
-        if (aic_rt_slot_is_closing(slot)) {
-            return 8;
-        }
-        int64_t left = aic_rt_net_time_left(deadline_ms);
-        int64_t slice = left > AIC_RT_NET_CLOSE_CHECK_MS ? AIC_RT_NET_CLOSE_CHECK_MS : left;
-        int64_t waited = aic_rt_net_wait_fd(fd, want_read, slice);
-        if (waited != 4 || slice == left) {
-            return waited;
-        }
-    }
-}
-
 /* Whether a read of the socket can wait for the data itself, which saves the call of
  * aic_rt_net_wait_open before it. The system ends such a read after
  * AIC_RT_NET_CLOSE_CHECK_MS, and that is not exact, so the call must have more time `left`. */
@@ -1327,7 +1540,7 @@ static int aic_rt_net_read_can_wait(AicNetSlot* slot, int64_t left) {
 
 /* Reads the next bytes of a TCP stream like aic_rt_net_read_now, and waits for them for a
  * short time. The error is EAGAIN when none came, or when the read cannot wait: the caller
- * then waits with aic_rt_net_wait_open. With `keeps`, the bytes stay in the stream. */
+ * then waits with aic_rt_net_wait_news. With `keeps`, the bytes stay in the stream. */
 static ssize_t aic_rt_net_read_waiting(
     AicNetSlot* slot,
     char* buffer,
@@ -1359,12 +1572,17 @@ static ssize_t aic_rt_net_read_waiting(
     slot->kept.next_pos += (int64_t)len;
     if (keeps) {
         aic_rt_kept_put(&slot->kept, pos, buffer, len);
+        aic_rt_net_tell(&slot->news);
     } else if (atomic_load(&slot->kept.len) > 0) {
         /* Bytes from before these went back into the stream during the wait. */
         aic_rt_kept_put(&slot->kept, pos, buffer, len);
         n = (ssize_t)aic_rt_kept_take(&slot->kept, buffer, cap, &pos);
+        aic_rt_net_tell(&slot->news);
     }
     pthread_mutex_unlock(&slot->read_mutex);
+    if (atomic_load(&slot->kept.len) > 0) {
+        aic_rt_async_look(&slot->async);
+    }
     *out_pos = pos;
     return n;
 }
@@ -1526,17 +1744,19 @@ int64_t aic_rt_tls_recv(
     int64_t* out_len
 );
 
-#define AIC_RT_NET_ASYNC_OP_CAP 512
-#define AIC_RT_NET_ASYNC_QUEUE_CAP 64
-/* A worker watches at most one socket for each of its operations. */
-#define AIC_RT_NET_ASYNC_WATCHER_CAP AIC_RT_NET_ASYNC_OP_CAP
 #define AIC_RT_NET_ASYNC_WORKER_CAP 32
-#define AIC_RT_NET_ASYNC_OP_ACCEPT 1
-#define AIC_RT_NET_ASYNC_OP_SEND 2
-#define AIC_RT_NET_ASYNC_OP_RECV 3
-#define AIC_RT_NET_ASYNC_EVENT_READ 1
-#define AIC_RT_NET_ASYNC_EVENT_WRITE 2
-#define AIC_RT_NET_ASYNC_EVENT_ERROR 4
+/* What a program without a setting gets, see aic_rt_net_async_pressure. */
+#define AIC_RT_NET_ASYNC_QUEUE_DEFAULT 64
+#define AIC_RT_ASYNC_OP_SEND 1
+#define AIC_RT_ASYNC_OP_RECV 2
+#define AIC_RT_ASYNC_OP_ACCEPT 3
+/* The events of a socket. An error is one for everybody. */
+#define AIC_RT_ASYNC_READ 1
+#define AIC_RT_ASYNC_WRITE 2
+#define AIC_RT_ASYNC_ERROR 4
+#define AIC_RT_ASYNC_ALL (AIC_RT_ASYNC_READ | AIC_RT_ASYNC_WRITE | AIC_RT_ASYNC_ERROR)
+/* A send over TLS waits until another thread has sent its message. */
+#define AIC_RT_ASYNC_TURN 8
 
 /*
  * An `AsyncIntOp` or `AsyncStringOp` can stand for an operation of `std.net` or of
@@ -1547,74 +1767,131 @@ int64_t aic_rt_tls_recv(
 #define AIC_RT_ASYNC_OP_TABLE_INIT(type) \
     {.slot_size = sizeof(type), .use_mask = AIC_RT_HANDLE_USE_MASK >> 1}
 
-/* An operation that a worker thread runs. `mutex` guards every field after it.
- * A thread that uses the operation has entered its slot. The owners are the values of
- * the program; without them the operation is abandoned, and only a caller that waits
- * at that moment can still get the result. */
+/* The error codes that differ between `std.net` and `std.tls`. Both have 7 for an error of the
+ * system and 9 for a cancelled operation. */
 typedef struct {
-    AicOwnedSlot owned_slot;
+    int64_t closed;
+    int64_t timeout;
+    int64_t not_found;
+    int64_t invalid;
+} AicAsyncCodes;
+
+static const AicAsyncCodes aic_rt_async_codes[2] = {
+    {.closed = 8, .timeout = 4, .not_found = 1, .invalid = 6},
+    {.closed = 6, .timeout = 8, .not_found = 5, .invalid = 5},
+};
+
+typedef struct AicAsyncSet AicAsyncSet;
+
+/* An operation in a set, see aic_rt_async_set_add. */
+typedef struct AicAsyncNote {
+    struct AicAsyncNote* next;   /* in `notes` of the operation, or in `over` of the set */
+    struct AicAsyncNote* before; /* in `waiting` of the set */
+    struct AicAsyncNote* after;
+    AicAsyncSet* set;
+    int64_t op_id; /* the note counts as one owner of the operation */
+    int64_t key;
+} AicAsyncNote;
+
+/* Operations of which a thread waits for the next one that is over. `mutex` guards the lists.
+ * Take it after the mutex of an operation. */
+struct AicAsyncSet {
+    AicSlotHeader header;
     pthread_mutex_t mutex;
     pthread_cond_t cond;
-    int queued;
-    int done;
-    int claimed; /* one caller waits for the result, or took it */
-    int abandoned;
-    int op_kind;
-    int64_t arg0;
-    int64_t arg1;
-    int64_t arg2;
+    AicAsyncNote* waiting;
+    AicAsyncNote* over; /* in the order in which the operations ended */
+    AicAsyncNote* over_last;
+};
+
+/* An operation of `std.net` or `std.tls` that goes on while the program does something else.
+ * The owners are the values of the program; without them the operation is abandoned, and only a
+ * caller that waits at that moment can still get the result. A thread that uses the operation
+ * has entered its slot, and its loop enters it until the operation is over. */
+struct AicAsyncOp {
+    AicOwnedSlot owned_slot;
+    /* These do not change. */
+    int is_tls;
+    int kind;
+    int64_t handle; /* of the socket or the TLS stream */
+    int64_t max_bytes;
     char* payload_ptr;
     int64_t payload_len;
+    /* `mutex` guards the fields up to `notes`. Before `done`, the loop writes the result. */
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    int done;
+    int claimed; /* one caller waits for the result, or took it */
+    int gives_up; /* that caller waits without a limit, and only as long as there is an owner */
+    int abandoned;
     int64_t err_code;
     int64_t out_int; /* for a receive, the position of the text in the stream */
     char* out_string_ptr;
     int64_t out_string_len;
-    int64_t closed_error; /* the result when the socket is closed before a worker starts */
-    AicNetSlot* socket; /* entered and non-blocking while a worker runs the operation */
-    int reactor_events;
-    int64_t send_progress;
-    int64_t deadline_ms;
-} AicNetAsyncOp;
+    AicAsyncNote* notes;
+    /* The mutex of the loop guards the rest. */
+    AicAsyncSocket* socket; /* its slot is entered; NULL when the operation is over */
+    AicAsyncOp* previous;
+    AicAsyncOp* next;
+    int events;   /* what the operation waits for, or 0 before its first try */
+    int has_mode; /* the socket is in non-blocking mode for this operation */
+    int has_turn; /* a send over TLS that has `writing` of the stream */
+    int64_t sent;
+    int64_t deadline_ms; /* INT64_MAX without a limit */
+    size_t deadline_index;
+};
 
-/* One worker owns a reactor. Its watchers and the operations of each watcher
- * are in order of first appearance in active_ops. Only the poller can survive
- * a turn, and only while its registrations still describe these watchers. */
+/*
+ * A loop is a thread that waits for all sockets with operations at the same time. A socket
+ * belongs to one loop, so its operations keep their order.
+ *
+ * `mutex` guards the loop and the operations of its sockets. Each thread that starts, cancels
+ * or closes something takes it and does the work itself, also the first try to read or write.
+ * The thread of the loop is only there for sockets that get ready and for limits of time. It
+ * does not hold the mutex while it sleeps. No call under this mutex waits for a peer.
+ *
+ * Take it before the mutex of an operation, of a TLS stream, or of the reads of a socket.
+ */
 typedef struct {
-    aic_rt_socket_t fd;
-    int64_t handle; /* includes the socket generation */
-    int events;
+    pthread_mutex_t mutex;
+    pthread_cond_t changed; /* an operation is over, or the thread has ended */
+    pthread_t thread;
+    int is_running;
+    int has_to_stop;
+    int poller;        /* epoll or kqueue, or -1 */
+    int needs_poll;    /* the system refused a socket: use `poll` until nothing waits */
+    uint64_t poller_use; /* another number for each poller */
+    int wake_ends[2];  /* a pipe that wakes the thread, or -1 */
+    int is_woken;      /* the pipe has a byte */
+    int64_t sleeps_until; /* 0 while the thread works */
+    AicAsyncSocket* sockets; /* those with operations */
+    int64_t net_ops;
+    int64_t tls_ops;
+    AicAsyncOp** deadlines; /* a heap: the first one ends first */
+    size_t deadline_count;
+    size_t deadline_cap;
+} AicAsyncLoop;
+
+typedef struct {
+    uint64_t data; /* from aic_rt_async_event_data */
     int ready;
-    int registered; /* interests installed in the poller */
-    AicNetSlot* held; /* entered during registration and through a poll or select wait */
-    int16_t first;
-    int16_t last;
-} AicNetAsyncWatcher;
+} AicAsyncEvent;
 
-typedef struct {
-    AicNetAsyncWatcher watchers[AIC_RT_NET_ASYNC_WATCHER_CAP];
-    int64_t len;
-    int64_t deadline_ms;
-    int poller; /* -1 for a new reactor or a fallback wait */
-    int16_t next[AIC_RT_NET_ASYNC_OP_CAP]; /* active_ops index, or -1 */
-} AicNetAsyncReactor;
+/* How many events a thread takes at a time from epoll or kqueue. */
+#define AIC_RT_ASYNC_EVENT_CAP 256
+/* The longest sleep of a thread that nobody can wake, and of any other thread: a system can
+ * refuse a longer time. */
+#define AIC_RT_ASYNC_SLICE_MS 25
+#define AIC_RT_ASYNC_DAY_MS 86400000
 
-static AicSlotTable aic_rt_net_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicNetAsyncOp);
-/* aic_rt_net_async_queue_mutex guards the queue, the workers and the shutdown.
- * It is locked before the mutex of an operation. */
-static int64_t aic_rt_net_async_queue[AIC_RT_NET_ASYNC_QUEUE_CAP];
-static int64_t aic_rt_net_async_queue_head = 0;
-static int64_t aic_rt_net_async_queue_tail = 0;
-static int64_t aic_rt_net_async_queue_len = 0;
-static pthread_mutex_t aic_rt_net_async_queue_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t aic_rt_net_async_queue_not_empty = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t aic_rt_net_async_queue_not_full = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t aic_rt_net_async_stopped = PTHREAD_COND_INITIALIZER;
-static pthread_t aic_rt_net_async_workers[AIC_RT_NET_ASYNC_WORKER_CAP];
-static int aic_rt_net_async_workers_started = 0;
-static int64_t aic_rt_net_async_worker_count = 0;
-static int aic_rt_net_async_shutdown_requested = 0;
-static int64_t aic_rt_net_async_op_limit = AIC_RT_NET_ASYNC_OP_CAP;
-static int64_t aic_rt_net_async_queue_limit = AIC_RT_NET_ASYNC_QUEUE_CAP;
+static AicSlotTable aic_rt_net_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicAsyncOp);
+static AicSlotTable aic_rt_tls_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicAsyncOp);
+static AicSlotTable aic_rt_async_sets = AIC_RT_SLOT_TABLE_INIT(AicAsyncSet);
+static AicAsyncLoop aic_rt_async_loops[AIC_RT_NET_ASYNC_WORKER_CAP];
+static atomic_int aic_rt_net_async_drains = 0;
+static int64_t aic_rt_net_async_op_limit = AIC_RT_SLOT_MAX;
+static int64_t aic_rt_net_async_queue_limit = AIC_RT_NET_ASYNC_QUEUE_DEFAULT;
+static int64_t aic_rt_tls_async_op_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_net_async_worker_limit = 1;
 static pthread_once_t aic_rt_net_async_limits_once = PTHREAD_ONCE_INIT;
 
@@ -1622,15 +1899,21 @@ static void aic_rt_net_async_limits_init(void) {
     aic_rt_net_limits_ensure();
     aic_rt_net_async_op_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_NET_ASYNC_OPS",
-        AIC_RT_NET_ASYNC_OP_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_NET_ASYNC_OP_CAP
+        AIC_RT_SLOT_MAX
     );
     aic_rt_net_async_queue_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_NET_ASYNC_QUEUE",
-        AIC_RT_NET_ASYNC_QUEUE_CAP,
+        AIC_RT_NET_ASYNC_QUEUE_DEFAULT,
         1,
-        AIC_RT_NET_ASYNC_QUEUE_CAP
+        AIC_RT_SLOT_MAX
+    );
+    aic_rt_tls_async_op_limit = aic_rt_env_parse_bounded_long(
+        "AIC_RT_LIMIT_TLS_ASYNC_OPS",
+        AIC_RT_SLOT_MAX,
+        1,
+        AIC_RT_SLOT_MAX
     );
     aic_rt_net_async_worker_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_NET_ASYNC_WORKERS",
@@ -1638,8 +1921,13 @@ static void aic_rt_net_async_limits_init(void) {
         1,
         AIC_RT_NET_ASYNC_WORKER_CAP
     );
-    if (aic_rt_net_async_worker_limit > aic_rt_net_async_op_limit) {
-        aic_rt_net_async_worker_limit = aic_rt_net_async_op_limit;
+    for (int64_t i = 0; i < aic_rt_net_async_worker_limit; ++i) {
+        AicAsyncLoop* loop = &aic_rt_async_loops[i];
+        (void)pthread_mutex_init(&loop->mutex, NULL);
+        (void)pthread_cond_init(&loop->changed, NULL);
+        loop->poller = -1;
+        loop->wake_ends[0] = -1;
+        loop->wake_ends[1] = -1;
     }
 }
 
@@ -1647,15 +1935,13 @@ static void aic_rt_net_async_limits_ensure(void) {
     (void)pthread_once(&aic_rt_net_async_limits_once, aic_rt_net_async_limits_init);
 }
 
-static void aic_rt_net_async_release_socket(AicNetSlot* socket) {
-    if (socket != NULL) {
-        aic_rt_net_nonblocking_end(socket);
-        (void)aic_rt_net_socket_leave(socket);
-    }
+static AicAsyncLoop* aic_rt_async_loop_of(int64_t handle) {
+    aic_rt_net_async_limits_ensure();
+    return &aic_rt_async_loops[(uint32_t)handle % (uint32_t)aic_rt_net_async_worker_limit];
 }
 
-static void aic_rt_net_async_op_leave(AicNetAsyncOp** op_ptr) {
-    AicNetAsyncOp* op = *op_ptr;
+static void aic_rt_async_op_leave(AicAsyncOp** op_ptr) {
+    AicAsyncOp* op = *op_ptr;
     *op_ptr = NULL;
     if (op == NULL || !aic_rt_slot_leave(op)) {
         return;
@@ -1666,37 +1952,18 @@ static void aic_rt_net_async_op_leave(AicNetAsyncOp** op_ptr) {
     op->out_string_ptr = NULL;
     pthread_cond_destroy(&op->cond);
     pthread_mutex_destroy(&op->mutex);
-    aic_rt_slot_put(&aic_rt_net_async_ops, op);
+    aic_rt_slot_put(op->is_tls ? &aic_rt_tls_async_ops : &aic_rt_net_async_ops, op);
 }
 
-#define AIC_RT_USE_NET_OP(op, handle) \
-    AicNetAsyncOp* op AIC_RT_ON_EXIT(aic_rt_net_async_op_leave) = \
-        (AicNetAsyncOp*)aic_rt_slot_enter(&aic_rt_net_async_ops, handle)
-
-/* Stores the result and wakes the waiting thread. Nobody asks for the result of an
- * abandoned operation, so that one ends here. The caller holds `op->mutex`; after the
- * unlock it passes the returned socket to aic_rt_net_async_release_socket. */
-static AicNetSlot* aic_rt_net_async_finish_locked(
-    AicNetAsyncOp* op,
-    int64_t err_code,
-    int64_t out_int,
-    char* out_ptr,
-    int64_t out_len
-) {
-    op->err_code = err_code;
-    op->out_int = out_int;
-    op->out_string_ptr = out_ptr;
-    op->out_string_len = out_len;
-    op->done = 1;
-    op->queued = 0;
-    AicNetSlot* socket = op->socket;
-    op->socket = NULL;
-    pthread_cond_broadcast(&op->cond);
-    if (op->abandoned) {
-        (void)aic_rt_slot_end(op);
-    }
-    return socket;
+/* `id` is the number that the program has. */
+static AicAsyncOp* aic_rt_async_op_enter(int64_t id) {
+    return (AicAsyncOp*)(id > AIC_RT_TLS_OP_MARK
+                             ? aic_rt_slot_enter(&aic_rt_tls_async_ops, id - AIC_RT_TLS_OP_MARK)
+                             : aic_rt_slot_enter(&aic_rt_net_async_ops, id));
 }
+
+#define AIC_RT_USE_ASYNC_OP(op, id) \
+    AicAsyncOp* op AIC_RT_ON_EXIT(aic_rt_async_op_leave) = aic_rt_async_op_enter(id)
 
 static int aic_rt_net_async_make_deadline(int64_t timeout_ms, struct timespec* out_deadline) {
     if (timeout_ms < 0 || out_deadline == NULL) {
@@ -1714,1026 +1981,959 @@ static int aic_rt_net_async_make_deadline(int64_t timeout_ms, struct timespec* o
     return 0;
 }
 
-static int64_t aic_rt_net_async_now_ms(void) {
-#ifdef CLOCK_MONOTONIC
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
-        int64_t sec_ms = (int64_t)now.tv_sec * 1000L;
-        int64_t nsec_ms = (int64_t)(now.tv_nsec / 1000000L);
-        return sec_ms + nsec_ms;
-    }
-#endif
-    return 0;
-}
-
-static int64_t aic_rt_net_async_deadline_for_timeout(int64_t timeout_ms) {
-    if (timeout_ms < 0) {
-        return -1;
-    }
-    int64_t now_ms = aic_rt_net_async_now_ms();
-    if (timeout_ms > INT64_MAX - now_ms) {
-        return INT64_MAX;
-    }
-    return now_ms + timeout_ms;
-}
-
-static void aic_rt_net_async_fail_op(int64_t op_handle, int64_t err_code) {
-    AIC_RT_USE_NET_OP(op, op_handle);
-    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-        return;
-    }
-    AicNetSlot* socket =
-        op->done ? NULL : aic_rt_net_async_finish_locked(op, err_code, 0, NULL, 0);
-    pthread_mutex_unlock(&op->mutex);
-    aic_rt_net_async_release_socket(socket);
-}
-
-/* Prepares an operation that a worker took from the queue. Returns 1 when the
- * worker has to run it. */
-static int aic_rt_net_async_activate_op(int64_t op_handle) {
-    AIC_RT_USE_NET_OP(op, op_handle);
-    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-        return 0;
-    }
-    if (op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return 0;
-    }
-    op->queued = 0;
-    int kind = op->op_kind;
-    int wanted = kind == AIC_RT_NET_ASYNC_OP_ACCEPT ? AIC_RT_NET_KIND_TCP_LISTENER
-                                                    : AIC_RT_NET_KIND_TCP_STREAM;
-    AicNetSlot* socket = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, op->arg0);
-    int64_t err = socket == NULL ? op->closed_error : socket->kind != wanted ? 6 : 0;
-    if (err == 0) {
-        err = aic_rt_net_nonblocking_begin(socket);
-    }
-    if (err != 0) {
-        (void)aic_rt_net_async_finish_locked(op, err, 0, NULL, 0);
-        pthread_mutex_unlock(&op->mutex);
-        (void)aic_rt_net_socket_leave(socket);
-        return 0;
-    }
-    op->socket = socket;
-    op->reactor_events = kind == AIC_RT_NET_ASYNC_OP_SEND ? AIC_RT_NET_ASYNC_EVENT_WRITE
-                                                          : AIC_RT_NET_ASYNC_EVENT_READ;
-    op->deadline_ms = -1;
-    if (kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
-        op->deadline_ms = aic_rt_net_async_deadline_for_timeout(op->arg1);
-    } else if (kind == AIC_RT_NET_ASYNC_OP_RECV) {
-        op->deadline_ms = aic_rt_net_async_deadline_for_timeout(op->arg2);
-    }
-    pthread_mutex_unlock(&op->mutex);
-    return 1;
-}
-
-/* Keep the nearest deadline while building the watchers. Compute the remaining
- * time after registration, so even a slow registration counts against it. */
-static int64_t aic_rt_net_async_wait_timeout(int64_t deadline_ms) {
-    if (deadline_ms < 0) {
-        return 25;
-    }
-    int64_t remaining = deadline_ms - aic_rt_net_async_now_ms();
-    return remaining <= 0 ? 0 : remaining > 25 ? 25 : remaining;
-}
+/* ---- The poller: epoll, kqueue, or `poll` and `select` ---- */
 
 #if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
-#define AIC_RT_NET_ASYNC_KQUEUE 1
+#define AIC_RT_ASYNC_KQUEUE 1
 #endif
 
-/* The object of the system that waits for several sockets, or -1 when there is none.
- * Then the worker waits with `poll` or `select`. */
-static int aic_rt_net_async_poller_open(void) {
+/* The system gives this number back with each event. It has the use counter of the slot, so an
+ * event for a socket that is closed by now reaches nobody. 0 is the pipe of the loop. */
+static uint64_t aic_rt_async_event_data(const AicAsyncSocket* socket) {
+    return (uint64_t)socket->handle << 1 | (uint64_t)socket->is_tls;
+}
+
+static int aic_rt_async_poller_open(void) {
 #if defined(__linux__)
     return epoll_create1(EPOLL_CLOEXEC);
-#elif defined(AIC_RT_NET_ASYNC_KQUEUE)
+#elif defined(AIC_RT_ASYNC_KQUEUE)
     return kqueue();
 #else
     return -1;
 #endif
 }
 
-/* Adds a socket to the poller, or changes what it waits for there. A closed socket
- * leaves the poller by itself. Returns 0 when the system refuses the socket. */
-static int aic_rt_net_async_poller_add(int poller, const AicNetAsyncWatcher* watcher, int64_t index) {
-#if defined(__linux__)
-    struct epoll_event ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.events = EPOLLERR | EPOLLHUP;
-    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_READ) {
-        ev.events |= EPOLLIN;
-    }
-    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-        ev.events |= EPOLLOUT;
-    }
-    ev.data.u64 = (uint64_t)index;
-    int rc = epoll_ctl(poller, EPOLL_CTL_ADD, watcher->fd, &ev);
-    if (rc != 0 && errno == EEXIST) {
-        rc = epoll_ctl(poller, EPOLL_CTL_MOD, watcher->fd, &ev);
-    }
-    return rc == 0;
-#elif defined(AIC_RT_NET_ASYNC_KQUEUE)
-    struct kevent changes[2];
-    int len = 0;
-    void* data = (void*)(intptr_t)index;
-    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_READ) {
-        EV_SET(&changes[len], watcher->fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, data);
-        len += 1;
-    }
-    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-        EV_SET(&changes[len], watcher->fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, data);
-        len += 1;
-    }
-    return kevent(poller, changes, len, NULL, 0, NULL) == 0;
-#else
-    (void)poller;
-    (void)watcher;
-    (void)index;
-    return 0;
-#endif
-}
-
-static void aic_rt_net_async_poller_reset(AicNetAsyncReactor* reactor) {
-#ifndef _WIN32
-    if (reactor->poller >= 0) {
-        close(reactor->poller);
-        reactor->poller = -1;
-    }
-#else
-    (void)reactor;
-#endif
-}
-
-/* Collect all interests before registering anything. The index is at most
- * half full, with zero for an empty bucket and watcher index + 1 otherwise.
- * The socket stays open even if the operation is cancelled during this turn. */
-static void aic_rt_net_async_build_watchers(
-    const int64_t* active_ops,
-    int64_t active_len,
-    AicNetAsyncReactor* reactor
-) {
-    enum { buckets = 2 * AIC_RT_NET_ASYNC_WATCHER_CAP };
-    int16_t index[buckets] = {0};
-    int64_t previous_len = reactor->len;
-    int same = reactor->poller >= 0;
-    reactor->len = 0;
-    reactor->deadline_ms = -1;
-    for (int64_t i = 0; i < active_len; ++i) {
-        AIC_RT_USE_NET_OP(op, active_ops[i]);
-        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-            continue;
-        }
-        if (op->socket == NULL || op->reactor_events == 0) {
-            pthread_mutex_unlock(&op->mutex);
-            continue;
-        }
-        if (op->deadline_ms >= 0 &&
-            (reactor->deadline_ms < 0 || op->deadline_ms < reactor->deadline_ms)) {
-            reactor->deadline_ms = op->deadline_ms;
-        }
-
-        aic_rt_socket_t fd = op->socket->fd;
-        uint32_t generation = (uint32_t)((uint64_t)op->arg0 >> 32);
-        uint32_t bucket = ((uint32_t)fd ^ generation) % buckets;
-        AicNetAsyncWatcher* watcher = NULL;
-        while (index[bucket] != 0) {
-            AicNetAsyncWatcher* entry = &reactor->watchers[index[bucket] - 1];
-            if (entry->fd == fd && entry->handle == op->arg0) {
-                watcher = entry;
-                break;
-            }
-            bucket = (bucket + 1) % buckets;
-        }
-        if (watcher == NULL) {
-            AicNetSlot* held = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, op->arg0);
-            if (held == NULL) {
-                /* Closed since the last check. The next check finishes the operation. */
-                pthread_mutex_unlock(&op->mutex);
-                continue;
-            }
-            watcher = &reactor->watchers[reactor->len];
-            /* Kernel events carry a watcher index. That position must still
-             * name the same descriptor AND the same use of its socket slot. */
-            if (same && (reactor->len >= previous_len || watcher->fd != fd ||
-                         watcher->handle != op->arg0)) {
-                same = 0;
-            }
-            ++reactor->len;
-            index[bucket] = (int16_t)reactor->len;
-            watcher->fd = fd;
-            watcher->handle = op->arg0;
-            watcher->events = 0;
-            watcher->ready = 0;
-            watcher->held = held;
-            watcher->first = (int16_t)i;
-        } else {
-            reactor->next[watcher->last] = (int16_t)i;
-        }
-        watcher->last = (int16_t)i;
-        reactor->next[i] = -1;
-        watcher->events |= op->reactor_events;
-        pthread_mutex_unlock(&op->mutex);
-    }
-    if (reactor->poller >= 0) {
-        for (int64_t w = 0; same && w < reactor->len; ++w) {
-            const AicNetAsyncWatcher* watcher = &reactor->watchers[w];
-            same = watcher->events == watcher->registered;
-        }
-        if (!same || previous_len != reactor->len) {
-            aic_rt_net_async_poller_reset(reactor);
-        }
-    }
-}
-
-/* Waits until a socket is ready, at most `timeout_ms`, and marks it. Returns 0 when the
- * system cannot wait. */
-static int aic_rt_net_async_poller_wait(
+/* Changes the events that the poller reports for `fd`. Returns 0 when the system refuses it. */
+static int aic_rt_async_poller_change(
     int poller,
-    AicNetAsyncWatcher* watchers,
-    int64_t watcher_len,
-    int64_t timeout_ms
+    aic_rt_socket_t fd,
+    uint64_t data,
+    int before,
+    int after
 ) {
 #if defined(__linux__)
-    struct epoll_event ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP];
-    int ready_n = epoll_wait(poller, ready_events, AIC_RT_NET_ASYNC_WATCHER_CAP, (int)timeout_ms);
-    if (ready_n < 0) {
-        return errno == EINTR;
+    struct epoll_event event;
+    memset(&event, 0, sizeof(event));
+    event.events = ((after & AIC_RT_ASYNC_READ) != 0 ? EPOLLIN : 0) |
+                   ((after & AIC_RT_ASYNC_WRITE) != 0 ? EPOLLOUT : 0);
+    event.data.u64 = data;
+    if (after == 0) {
+        return before == 0 || epoll_ctl(poller, EPOLL_CTL_DEL, fd, &event) == 0 || errno == ENOENT;
     }
-    for (int i = 0; i < ready_n; ++i) {
-        uint64_t index = ready_events[i].data.u64;
-        uint32_t ev = ready_events[i].events;
-        if (index >= (uint64_t)watcher_len) {
+    return epoll_ctl(poller, before == 0 ? EPOLL_CTL_ADD : EPOLL_CTL_MOD, fd, &event) == 0;
+#elif defined(AIC_RT_ASYNC_KQUEUE)
+    static const int events[2] = {AIC_RT_ASYNC_READ, AIC_RT_ASYNC_WRITE};
+    static const int filters[2] = {EVFILT_READ, EVFILT_WRITE};
+    for (int i = 0; i < 2; ++i) {
+        if (((before ^ after) & events[i]) == 0) {
             continue;
         }
-        if (ev & (EPOLLIN | EPOLLPRI)) {
-            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-        }
-        if (ev & EPOLLOUT) {
-            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-        }
-        if (ev & (EPOLLERR | EPOLLHUP)) {
-            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-        }
-    }
-    return 1;
-#elif defined(AIC_RT_NET_ASYNC_KQUEUE)
-    struct kevent ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP * 2];
-    struct timespec timeout = {
-        (time_t)(timeout_ms / 1000),
-        (long)((timeout_ms % 1000) * 1000000L)
-    };
-    int ready_n = kevent(poller, NULL, 0, ready_events, AIC_RT_NET_ASYNC_WATCHER_CAP * 2, &timeout);
-    if (ready_n < 0) {
-        return errno == EINTR;
-    }
-    for (int i = 0; i < ready_n; ++i) {
-        int64_t index = (int64_t)(intptr_t)ready_events[i].udata;
-        if (index < 0 || index >= watcher_len) {
-            continue;
-        }
-        if (ready_events[i].filter == EVFILT_READ) {
-            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-        }
-        if (ready_events[i].filter == EVFILT_WRITE) {
-            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-        }
-        if (ready_events[i].flags & (EV_EOF | EV_ERROR)) {
-            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-        }
-    }
-    return 1;
-#else
-    (void)poller;
-    (void)watchers;
-    (void)watcher_len;
-    (void)timeout_ms;
-    return 0;
-#endif
-}
-
-/* The same without a poller. */
-static int aic_rt_net_async_poll_wait(
-    AicNetAsyncWatcher* watchers,
-    int64_t watcher_len,
-    int64_t timeout_ms
-) {
-#ifdef _WIN32
-    fd_set read_set;
-    fd_set write_set;
-    fd_set error_set;
-    FD_ZERO(&read_set);
-    FD_ZERO(&write_set);
-    FD_ZERO(&error_set);
-    for (int64_t i = 0; i < watcher_len; ++i) {
-        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
-            FD_SET(watchers[i].fd, &read_set);
-        }
-        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-            FD_SET(watchers[i].fd, &write_set);
-        }
-        FD_SET(watchers[i].fd, &error_set);
-    }
-    struct timeval timeout_tv;
-    struct timeval* timeout_ptr = NULL;
-    if (timeout_ms >= 0) {
-        timeout_tv.tv_sec = (int64_t)(timeout_ms / 1000);
-        timeout_tv.tv_usec = (int64_t)((timeout_ms % 1000) * 1000);
-        timeout_ptr = &timeout_tv;
-    }
-    int ready_n = select(0, &read_set, &write_set, &error_set, timeout_ptr);
-    if (ready_n < 0) {
-        int err = aic_rt_net_last_socket_error();
-        if (err == WSAEINTR) {
-            return 1;
-        }
-        return 0;
-    }
-    for (int64_t i = 0; i < watcher_len; ++i) {
-        if (FD_ISSET(watchers[i].fd, &read_set)) {
-            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-        }
-        if (FD_ISSET(watchers[i].fd, &write_set)) {
-            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-        }
-        if (FD_ISSET(watchers[i].fd, &error_set)) {
-            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-        }
-    }
-    return 1;
-#else
-    struct pollfd pollers[AIC_RT_NET_ASYNC_WATCHER_CAP];
-    memset(pollers, 0, sizeof(pollers));
-    for (int64_t i = 0; i < watcher_len; ++i) {
-        pollers[i].fd = watchers[i].fd;
-        pollers[i].events = 0;
-        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
-            pollers[i].events |= POLLIN;
-        }
-        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-            pollers[i].events |= POLLOUT;
-        }
-    }
-    int ready_n = poll(pollers, (nfds_t)watcher_len, (int)timeout_ms);
-    if (ready_n < 0) {
-        if (errno == EINTR) {
-            return 1;
-        }
-        return 0;
-    }
-    for (int64_t i = 0; i < watcher_len; ++i) {
-        short ev = pollers[i].revents;
-        if (ev & POLLIN) {
-            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-        }
-        if (ev & POLLOUT) {
-            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-        }
-        if (ev & (POLLERR | POLLHUP | POLLNVAL)) {
-            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-        }
-    }
-    return 1;
-#endif
-}
-
-static void aic_rt_net_async_release_watchers(AicNetAsyncReactor* reactor) {
-    for (int64_t w = 0; w < reactor->len; ++w) {
-        (void)aic_rt_net_socket_leave(reactor->watchers[w].held);
-        reactor->watchers[w].held = NULL;
-    }
-}
-
-/* Only one registration per socket, including when both reads and writes
- * are pending. Discard a partial poller without rebuilding the index or
- * dropping the socket references needed by poll or select. */
-static int aic_rt_net_async_reactor_wait(
-    const int64_t* active_ops,
-    int64_t active_len,
-    AicNetAsyncReactor* reactor
-) {
-    aic_rt_net_async_build_watchers(active_ops, active_len, reactor);
-    if (reactor->len != 0 && reactor->poller < 0) {
-        reactor->poller = aic_rt_net_async_poller_open();
-        for (int64_t w = 0; reactor->poller >= 0 && w < reactor->len; ++w) {
-            AicNetAsyncWatcher* watcher = &reactor->watchers[w];
-            if (!aic_rt_net_async_poller_add(reactor->poller, watcher, w)) {
-                aic_rt_net_async_poller_reset(reactor);
-                break;
-            }
-            watcher->registered = watcher->events;
-        }
-    }
-    int64_t timeout_ms = aic_rt_net_async_wait_timeout(reactor->deadline_ms);
-    if (reactor->len == 0) {
-        if (timeout_ms > 0) {
-            aic_rt_time_sleep_ms(timeout_ms);
-        }
-        return 1;
-    }
-    if (reactor->poller >= 0) {
-        /* epoll and kqueue can track a socket that closes during the wait.
-         * Never keep a socket entered across turns. */
-        aic_rt_net_async_release_watchers(reactor);
-        int ok = aic_rt_net_async_poller_wait(
-            reactor->poller, reactor->watchers, reactor->len, timeout_ms
-        );
-        if (!ok) {
-            aic_rt_net_async_poller_reset(reactor);
-        }
-        return ok;
-    }
-    int ok = aic_rt_net_async_poll_wait(reactor->watchers, reactor->len, timeout_ms);
-    aic_rt_net_async_release_watchers(reactor);
-    return ok;
-}
-
-/* Runs the operation as far as it goes. The caller holds `op->mutex`: the
- * socket is in non-blocking mode, so no call waits here. Returns 1 when the
- * operation has a result, which is in the out parameters. */
-static int aic_rt_net_async_progress_locked(
-    AicNetAsyncOp* op,
-    int64_t* out_err,
-    int64_t* out_int,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    aic_rt_socket_t fd = op->socket->fd;
-    if (op->op_kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
-        struct sockaddr_storage peer;
-        socklen_t peer_len = (socklen_t)sizeof(peer);
-        aic_rt_socket_t client_fd = accept(fd, (struct sockaddr*)&peer, &peer_len);
-        if (client_fd == AIC_RT_INVALID_SOCKET) {
-            int err = aic_rt_net_last_socket_error();
-            if (err == EINTR || aic_rt_net_is_would_block(err)) {
-                return 0;
-            }
-            *out_err = aic_rt_net_call_error(op->socket, err);
-            return 1;
-        }
-        /* The new socket can inherit the non-blocking mode of the listener. */
-        (void)aic_rt_net_set_nonblocking_state(client_fd, 0);
-        *out_err = aic_rt_net_alloc_handle(client_fd, AIC_RT_NET_KIND_TCP_STREAM, out_int);
-        return 1;
-    }
-
-    if (op->op_kind == AIC_RT_NET_ASYNC_OP_SEND) {
-        if (op->payload_len <= 0 || op->send_progress >= op->payload_len) {
-            *out_int = op->payload_len;
-            return 1;
-        }
-        int send_flags = 0;
-#ifdef MSG_NOSIGNAL
-        send_flags |= MSG_NOSIGNAL;
-#endif
-#ifdef MSG_DONTWAIT
-        send_flags |= MSG_DONTWAIT;
-#endif
-        const char* cursor = op->payload_ptr + op->send_progress;
-        size_t remaining = (size_t)(op->payload_len - op->send_progress);
-        ssize_t n = send(fd, cursor, remaining, send_flags);
-        if (n > 0) {
-            op->send_progress += (int64_t)n;
-            *out_int = op->send_progress;
-            return op->send_progress >= op->payload_len;
-        }
-        if (n == 0) {
-            *out_int = op->send_progress;
-            return 1;
-        }
-        int err = aic_rt_net_last_socket_error();
-        if (err == EINTR || aic_rt_net_is_would_block(err)) {
+        int is_new = (after & events[i]) != 0;
+        struct kevent change;
+        EV_SET(&change, fd, filters[i], is_new ? EV_ADD : EV_DELETE, 0, 0, (void*)(uintptr_t)data);
+        if (kevent(poller, &change, 1, NULL, 0, NULL) != 0 && (is_new || errno != ENOENT)) {
             return 0;
         }
-        *out_err = aic_rt_net_call_error(op->socket, err);
-        return 1;
     }
+    return 1;
+#else
+    (void)poller;
+    (void)fd;
+    (void)data;
+    (void)before;
+    (void)after;
+    return 0;
+#endif
+}
 
-    size_t cap = aic_rt_net_read_size(op->arg1);
-    if (cap == 0) {
-        /* A read of 0 bytes looks like the end of the stream. */
-        *out_ptr = aic_rt_copy_bytes("", 0);
-        return 1;
+/* Sleeps until something happens, at most `timeout_ms` (below 0: no limit). Returns the number
+ * of events, or -1 when the poller does not work. */
+static int aic_rt_async_poller_wait(int poller, int64_t timeout_ms, AicAsyncEvent* events) {
+    int count = 0;
+#if defined(__linux__)
+    struct epoll_event found[AIC_RT_ASYNC_EVENT_CAP];
+    int len = epoll_wait(poller, found, AIC_RT_ASYNC_EVENT_CAP, (int)timeout_ms);
+    if (len < 0) {
+        return errno == EINTR ? 0 : -1;
     }
-    char* buffer = (char*)malloc(cap + 1);
+    for (int i = 0; i < len; ++i) {
+        uint32_t all = found[i].events;
+        events[count].data = found[i].data.u64;
+        events[count].ready = ((all & (EPOLLIN | EPOLLPRI)) != 0 ? AIC_RT_ASYNC_READ : 0) |
+                              ((all & EPOLLOUT) != 0 ? AIC_RT_ASYNC_WRITE : 0) |
+                              ((all & (EPOLLERR | EPOLLHUP)) != 0 ? AIC_RT_ASYNC_ERROR : 0);
+        count += 1;
+    }
+#elif defined(AIC_RT_ASYNC_KQUEUE)
+    struct kevent found[AIC_RT_ASYNC_EVENT_CAP];
+    struct timespec limit = {(time_t)(timeout_ms / 1000), (long)(timeout_ms % 1000) * 1000000L};
+    int len = kevent(
+        poller, NULL, 0, found, AIC_RT_ASYNC_EVENT_CAP, timeout_ms < 0 ? NULL : &limit
+    );
+    if (len < 0) {
+        return errno == EINTR ? 0 : -1;
+    }
+    for (int i = 0; i < len; ++i) {
+        events[count].data = (uint64_t)(uintptr_t)found[i].udata;
+        events[count].ready =
+            found[i].filter == EVFILT_WRITE ? AIC_RT_ASYNC_WRITE : AIC_RT_ASYNC_READ;
+        count += 1;
+    }
+#else
+    (void)poller;
+    (void)timeout_ms;
+    (void)events;
+#endif
+    return count;
+}
+
+/* ---- The operations of a loop. The caller of each function holds the mutex of the loop. ---- */
+
+static void aic_rt_async_wake(AicAsyncLoop* loop) {
+#ifndef _WIN32
+    if (loop->sleeps_until == 0 || loop->is_woken || loop->wake_ends[1] < 0) {
+        return;
+    }
+    char byte = 1;
+    ssize_t written = 0;
+    do {
+        written = write(loop->wake_ends[1], &byte, 1);
+    } while (written < 0 && errno == EINTR);
+    loop->is_woken = written == 1;
+#else
+    (void)loop;
+#endif
+}
+
+static void aic_rt_async_deadline_place(AicAsyncLoop* loop, AicAsyncOp* op, size_t index) {
+    loop->deadlines[index] = op;
+    op->deadline_index = index;
+}
+
+/* Moves `op` from the free place `index` to where it belongs. */
+static void aic_rt_async_deadline_move(AicAsyncLoop* loop, AicAsyncOp* op, size_t index) {
+    while (index > 0) {
+        size_t parent = (index - 1) / 2;
+        if (loop->deadlines[parent]->deadline_ms <= op->deadline_ms) {
+            break;
+        }
+        aic_rt_async_deadline_place(loop, loop->deadlines[parent], index);
+        index = parent;
+    }
+    for (;;) {
+        size_t child = 2 * index + 1;
+        if (child + 1 < loop->deadline_count &&
+            loop->deadlines[child + 1]->deadline_ms < loop->deadlines[child]->deadline_ms) {
+            child += 1;
+        }
+        if (child >= loop->deadline_count ||
+            loop->deadlines[child]->deadline_ms >= op->deadline_ms) {
+            break;
+        }
+        aic_rt_async_deadline_place(loop, loop->deadlines[child], index);
+        index = child;
+    }
+    aic_rt_async_deadline_place(loop, op, index);
+}
+
+static void aic_rt_async_deadline_add(AicAsyncLoop* loop, AicAsyncOp* op) {
+    if (op->deadline_ms == INT64_MAX) {
+        return;
+    }
+    if (loop->deadline_count == loop->deadline_cap) {
+        loop->deadline_cap = loop->deadline_cap == 0 ? 64 : 2 * loop->deadline_cap;
+        loop->deadlines = (AicAsyncOp**)aic_rt_sys_realloc(
+            loop->deadlines, loop->deadline_cap * sizeof(loop->deadlines[0])
+        );
+    }
+    loop->deadline_count += 1;
+    aic_rt_async_deadline_move(loop, op, loop->deadline_count - 1);
+}
+
+static void aic_rt_async_deadline_remove(AicAsyncLoop* loop, AicAsyncOp* op) {
+    if (op->deadline_ms == INT64_MAX) {
+        return;
+    }
+    loop->deadline_count -= 1;
+    AicAsyncOp* last = loop->deadlines[loop->deadline_count];
+    if (last != op) {
+        aic_rt_async_deadline_move(loop, last, op->deadline_index);
+    }
+}
+
+static AicAsyncQueue* aic_rt_async_queue_of(AicAsyncSocket* socket, const AicAsyncOp* op) {
+    return &socket->queues[op->kind == AIC_RT_ASYNC_OP_SEND];
+}
+
+static void aic_rt_async_link(AicAsyncLoop* loop, AicAsyncSocket* socket, AicAsyncOp* op) {
+    AicAsyncQueue* queue = aic_rt_async_queue_of(socket, op);
+    op->socket = socket;
+    op->previous = queue->last;
+    op->next = NULL;
+    *(queue->last == NULL ? &queue->first : &queue->last->next) = op;
+    queue->last = op;
+    if (atomic_fetch_add(&socket->count, 1) == 0) {
+        socket->previous = NULL;
+        socket->next = loop->sockets;
+        if (loop->sockets != NULL) {
+            loop->sockets->previous = socket;
+        }
+        loop->sockets = socket;
+    }
+    *(op->is_tls ? &loop->tls_ops : &loop->net_ops) += 1;
+    aic_rt_async_deadline_add(loop, op);
+}
+
+static void aic_rt_async_unlink(AicAsyncLoop* loop, AicAsyncOp* op) {
+    AicAsyncSocket* socket = op->socket;
+    AicAsyncQueue* queue = aic_rt_async_queue_of(socket, op);
+    *(op->previous == NULL ? &queue->first : &op->previous->next) = op->next;
+    *(op->next == NULL ? &queue->last : &op->next->previous) = op->previous;
+    if (atomic_fetch_sub(&socket->count, 1) == 1) {
+        *(socket->previous == NULL ? &loop->sockets : &socket->previous->next) = socket->next;
+        if (socket->next != NULL) {
+            socket->next->previous = socket->previous;
+        }
+    }
+    *(op->is_tls ? &loop->tls_ops : &loop->net_ops) -= 1;
+    aic_rt_async_deadline_remove(loop, op);
+    op->socket = NULL;
+}
+
+static AicAsyncSocket* aic_rt_tls_async_enter(int64_t handle);
+static void aic_rt_tls_async_leave(AicAsyncSocket* socket);
+static void aic_rt_tls_async_turn_ends(AicAsyncSocket* socket);
+static int aic_rt_tls_async_step(AicAsyncOp* op);
+static void aic_rt_tls_async_keep(int64_t handle, int64_t pos, const char* bytes, size_t len);
+static int64_t aic_rt_tls_handle_error(int64_t handle);
+
+static AicAsyncSocket* aic_rt_async_socket_enter(int is_tls, int64_t handle) {
+    if (is_tls) {
+        return aic_rt_tls_async_enter(handle);
+    }
+    AicNetSlot* slot = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle);
+    return slot == NULL ? NULL : &slot->async;
+}
+
+static void aic_rt_async_socket_leave(AicAsyncSocket** socket_ptr) {
+    AicAsyncSocket* socket = *socket_ptr;
+    *socket_ptr = NULL;
+    if (socket != NULL && socket->is_tls) {
+        aic_rt_tls_async_leave(socket);
+    } else if (socket != NULL) {
+        (void)aic_rt_net_socket_leave((AicNetSlot*)socket->slot);
+    }
+}
+
+#define AIC_RT_USE_ASYNC_SOCKET(socket, is_tls, handle) \
+    AicAsyncSocket* socket AIC_RT_ON_EXIT(aic_rt_async_socket_leave) = \
+        aic_rt_async_socket_enter(is_tls, handle)
+
+static void aic_rt_async_set_notify(AicAsyncNote* note);
+
+/* Gives the result to the program. Without an owner and without a caller that waits, the
+ * operation ends here. Then it was a send, or it has no result, see aic_rt_async_abandon. */
+static void aic_rt_async_publish(AicAsyncOp* op) {
+    pthread_mutex_lock(&op->mutex);
+    op->done = 1;
+    while (op->notes != NULL) {
+        AicAsyncNote* note = op->notes;
+        op->notes = note->next;
+        aic_rt_async_set_notify(note);
+    }
+    pthread_cond_broadcast(&op->cond);
+    if (op->abandoned && !op->claimed) {
+        op->claimed = 1;
+        (void)aic_rt_slot_end(op);
+    }
+    pthread_mutex_unlock(&op->mutex);
+}
+
+/* The operation is over, and its result is in it. A caller that takes the result waits until
+ * this thread has left the operation, and then the socket is free too. */
+static void aic_rt_async_finish(AicAsyncLoop* loop, AicAsyncOp* op) {
+    AicAsyncSocket* socket = op->socket;
+    aic_rt_async_unlink(loop, op);
+    if (op->has_turn) {
+        op->has_turn = 0;
+        aic_rt_tls_async_turn_ends(socket);
+    }
+    if (op->has_mode) {
+        op->has_mode = 0;
+        aic_rt_net_nonblocking_end((AicNetSlot*)socket->slot);
+    }
+    aic_rt_async_publish(op);
+    aic_rt_async_socket_leave(&socket);
+    aic_rt_async_op_leave(&op);
+    (void)pthread_cond_broadcast(&loop->changed);
+}
+
+/* Runs an operation of `std.net` as far as it goes. No call waits here. Returns 1 when the
+ * operation is over. */
+static int aic_rt_net_async_step(AicAsyncOp* op) {
+    AicNetSlot* slot = (AicNetSlot*)op->socket->slot;
     int err = 0;
-    ssize_t n = aic_rt_net_read_now(op->socket, buffer, cap, out_int, &err);
-    if (n > 0) {
-        buffer[(size_t)n] = '\0';
-        *out_ptr = buffer;
-        *out_len = (int64_t)n;
-        return 1;
-    }
-    free(buffer);
-    if (n == 0) {
-        *out_err = 8;
-        return 1;
+    if (op->kind == AIC_RT_ASYNC_OP_ACCEPT) {
+        op->events = AIC_RT_ASYNC_READ;
+        struct sockaddr_storage peer;
+        socklen_t peer_len = (socklen_t)sizeof(peer);
+        aic_rt_socket_t client_fd = accept(slot->fd, (struct sockaddr*)&peer, &peer_len);
+        if (client_fd != AIC_RT_INVALID_SOCKET) {
+            /* The new socket can inherit the non-blocking mode of the listener. */
+            (void)aic_rt_net_set_nonblocking_state(client_fd, 0);
+            op->err_code =
+                aic_rt_net_alloc_handle(client_fd, AIC_RT_NET_KIND_TCP_STREAM, &op->out_int);
+            return 1;
+        }
+        err = aic_rt_net_last_socket_error();
+    } else if (op->kind == AIC_RT_ASYNC_OP_SEND) {
+        op->events = AIC_RT_ASYNC_WRITE;
+        int flags = 0;
+#ifdef MSG_NOSIGNAL
+        flags |= MSG_NOSIGNAL;
+#endif
+#ifdef MSG_DONTWAIT
+        flags |= MSG_DONTWAIT;
+#endif
+        size_t left = (size_t)(op->payload_len - op->sent);
+        ssize_t count = left == 0 ? 0 : send(slot->fd, op->payload_ptr + op->sent, left, flags);
+        if (count >= 0) {
+            op->sent += (int64_t)count;
+            op->out_int = op->sent;
+            return op->sent >= op->payload_len;
+        }
+        err = aic_rt_net_last_socket_error();
+    } else {
+        op->events = AIC_RT_ASYNC_READ;
+        size_t cap = aic_rt_net_read_size(op->max_bytes);
+        if (cap == 0) {
+            /* A read of 0 bytes looks like the end of the stream. */
+            op->out_string_ptr = aic_rt_copy_bytes("", 0);
+            return 1;
+        }
+        char* buffer = (char*)malloc(cap + 1);
+        ssize_t count = aic_rt_net_read_now(slot, buffer, cap, &op->out_int, &err);
+        if (count > 0) {
+            buffer[(size_t)count] = '\0';
+            op->out_string_ptr = buffer;
+            op->out_string_len = (int64_t)count;
+            return 1;
+        }
+        free(buffer);
+        if (count == 0) {
+            op->err_code = 8;
+            return 1;
+        }
     }
     if (err == EINTR || aic_rt_net_is_would_block(err)) {
         return 0;
     }
-    *out_err = aic_rt_net_call_error(op->socket, err);
+    op->err_code = aic_rt_net_call_error(slot, err);
     return 1;
 }
 
-/* One step of an operation. When that was the last one, `op->done` is set, and the
- * caller releases the returned socket like that of aic_rt_net_async_finish_locked. */
-static AicNetSlot* aic_rt_net_async_step_locked(AicNetAsyncOp* op) {
-    int64_t err = 0;
-    int64_t value = 0;
-    char* text = NULL;
-    int64_t text_len = 0;
-    if (!aic_rt_net_async_progress_locked(op, &err, &value, &text, &text_len)) {
-        return NULL;
+/* Makes the poller report the events `wanted`. It keeps the others, because the next operation
+ * often waits for the same event, until one of them comes and nobody wants it (`is_useless`). */
+static void aic_rt_async_watch(
+    AicAsyncLoop* loop,
+    AicAsyncSocket* socket,
+    int is_useless,
+    int wanted
+) {
+    int watched = socket->poller_use == loop->poller_use ? socket->watched : 0;
+    is_useless = is_useless && (watched & ~wanted) != 0;
+    if (!is_useless && (wanted & ~watched) == 0) {
+        return;
     }
-    return aic_rt_net_async_finish_locked(op, err, value, text, text_len);
-}
-
-/* Returns 1 when the worker is done with the operation. */
-static int aic_rt_net_async_try_progress(int64_t op_handle, const AicNetAsyncWatcher* watcher) {
-    AIC_RT_USE_NET_OP(op, op_handle);
-    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-        return 1;
-    }
-    if (op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (op->arg0 != watcher->handle || op->socket == NULL || op->socket->fd != watcher->fd ||
-        (watcher->ready & (op->reactor_events | AIC_RT_NET_ASYNC_EVENT_ERROR)) == 0) {
-        pthread_mutex_unlock(&op->mutex);
-        return 0;
-    }
-    AicNetSlot* socket = aic_rt_net_async_step_locked(op);
-    int done = op->done;
-    pthread_mutex_unlock(&op->mutex);
-    aic_rt_net_async_release_socket(socket);
-    return done;
-}
-
-/* Looks at what the socket does not tell: bytes that went back into the stream, the
- * end of the time, and a socket that another thread closed. Returns 1 when the worker is
- * done with the operation. */
-static int aic_rt_net_async_check(int64_t op_handle, int64_t now_ms) {
-    AIC_RT_USE_NET_OP(op, op_handle);
-    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-        return 1;
-    }
-    AicNetSlot* socket = NULL;
-    if (!op->done && op->op_kind == AIC_RT_NET_ASYNC_OP_RECV &&
-        atomic_load(&op->socket->kept.len) != 0) {
-        socket = aic_rt_net_async_step_locked(op);
-    }
-    if (!op->done && aic_rt_slot_is_closing(op->socket)) {
-        socket = aic_rt_net_async_finish_locked(op, 8, 0, NULL, 0);
-    } else if (!op->done && op->deadline_ms >= 0 && now_ms >= op->deadline_ms) {
-        socket = aic_rt_net_async_finish_locked(op, 4, 0, NULL, 0);
-    }
-    int done = op->done;
-    pthread_mutex_unlock(&op->mutex);
-    aic_rt_net_async_release_socket(socket);
-    return done;
-}
-
-/* The caller holds aic_rt_net_async_queue_mutex. */
-static int64_t aic_rt_net_async_worker_target_locked(void) {
-    int64_t worker_count = aic_rt_net_async_worker_count;
-    if (worker_count <= 1) {
-        return aic_rt_net_async_op_limit;
-    }
-    int64_t target = aic_rt_net_async_op_limit / worker_count;
-    if ((aic_rt_net_async_op_limit % worker_count) != 0) {
-        target += 1;
-    }
-    if (target < 1) {
-        target = 1;
-    }
-    if (target > aic_rt_net_async_op_limit) {
-        target = aic_rt_net_async_op_limit;
-    }
-    return target;
-}
-
-/* Do not move active_ops while a watcher still names its positions. A zero
- * marks a completed operation for the next stable compaction. */
-static void aic_rt_net_async_dispatch(int64_t* active_ops, const AicNetAsyncReactor* reactor) {
-    for (int64_t w = 0; w < reactor->len; ++w) {
-        const AicNetAsyncWatcher* watcher = &reactor->watchers[w];
-        if (watcher->ready == 0) {
-            continue;
+    if (loop->poller >= 0 && !loop->needs_poll) {
+        int after = is_useless ? wanted : watched | wanted;
+        if (aic_rt_async_poller_change(
+                loop->poller, socket->fd, aic_rt_async_event_data(socket), watched, after
+            )) {
+            socket->watched = after;
+            socket->poller_use = loop->poller_use;
+            atomic_store(&socket->was_watched, 1);
+            return;
         }
-        for (int i = watcher->first; i >= 0; i = reactor->next[i]) {
-            if (aic_rt_net_async_try_progress(active_ops[i], watcher)) {
-                active_ops[i] = 0;
-            }
-        }
+        loop->needs_poll = 1;
     }
+    aic_rt_async_wake(loop);
 }
 
-static int64_t aic_rt_net_async_compact(int64_t* active_ops, int64_t len) {
-    int64_t kept = 0;
-    for (int64_t i = 0; i < len; ++i) {
-        if (active_ops[i] != 0) {
-            if (i != kept) {
-                active_ops[kept] = active_ops[i];
-            }
-            ++kept;
-        }
-    }
-    return kept;
-}
-
-static int64_t aic_rt_net_async_check_active(int64_t* active_ops, int64_t len) {
-    int64_t now_ms = aic_rt_net_async_now_ms();
-    int removed = 0;
-    for (int64_t i = 0; i < len; ++i) {
-        if (active_ops[i] == 0 || aic_rt_net_async_check(active_ops[i], now_ms)) {
-            active_ops[i] = 0;
-            removed = 1;
-        }
-    }
-    return removed ? aic_rt_net_async_compact(active_ops, len) : len;
-}
-
-static void* aic_rt_net_async_worker_main(void* raw) {
-    (void)raw;
-    aic_rt_net_async_limits_ensure();
-    int64_t active_ops[AIC_RT_NET_ASYNC_OP_CAP];
-    int64_t active_len = 0;
-    AicNetAsyncReactor reactor = {.poller = -1};
-
-    for (;;) {
-        if (active_len == 0) {
-            aic_rt_net_async_poller_reset(&reactor);
-        }
-        for (;;) {
-            int64_t queued_op = 0;
-            int should_exit = 0;
-            int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-            if (lock_rc != 0) {
-                aic_rt_net_async_poller_reset(&reactor);
-                return NULL;
-            }
-            while (aic_rt_net_async_queue_len == 0
-                && active_len == 0
-                && !aic_rt_net_async_shutdown_requested) {
-                pthread_cond_wait(
-                    &aic_rt_net_async_queue_not_empty,
-                    &aic_rt_net_async_queue_mutex
-                );
-            }
-            if (aic_rt_net_async_queue_len > 0 &&
-                active_len < aic_rt_net_async_worker_target_locked()) {
-                queued_op = aic_rt_net_async_queue[aic_rt_net_async_queue_head];
-                aic_rt_net_async_queue_head =
-                    (aic_rt_net_async_queue_head + 1) % aic_rt_net_async_queue_limit;
-                aic_rt_net_async_queue_len -= 1;
-                pthread_cond_signal(&aic_rt_net_async_queue_not_full);
-            } else if (active_len == 0
-                && aic_rt_net_async_shutdown_requested
-                && aic_rt_net_async_queue_len == 0) {
-                should_exit = 1;
-            }
-            pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-            if (should_exit) {
-                return NULL;
-            }
-            if (queued_op == 0) {
+/* Lets the operations of a socket go on, in the order of their start. `ready` says what
+ * happened at the socket. An operation that was not tried yet gets its try in each case. The
+ * caller has entered the slot of the socket itself. */
+static void aic_rt_async_run(AicAsyncLoop* loop, AicAsyncSocket* socket, int ready) {
+    int wanted_before = 0;
+    int wanted = 0;
+    for (int i = 0; i < 2; ++i) {
+        AicAsyncOp* op = socket->queues[i].first;
+        wanted_before |= op == NULL ? 0 : op->events;
+        while ((op = socket->queues[i].first) != NULL) {
+            if (aic_rt_slot_is_closing(socket->slot)) {
+                op->err_code = aic_rt_async_codes[op->is_tls].closed;
+            } else if (op->events != 0 &&
+                       (ready & (op->events | AIC_RT_ASYNC_ERROR)) == 0) {
+                break;
+            } else if (!(op->is_tls ? aic_rt_tls_async_step(op) : aic_rt_net_async_step(op))) {
                 break;
             }
-            if (aic_rt_net_async_activate_op(queued_op)) {
-                active_ops[active_len] = queued_op;
-                active_len += 1;
+            aic_rt_async_finish(loop, op);
+        }
+        wanted |= op == NULL ? 0 : op->events & AIC_RT_ASYNC_ALL;
+    }
+    aic_rt_async_watch(loop, socket, ready != 0 && (ready & wanted_before) == 0, wanted);
+}
+
+/* Ends an operation without a result. */
+static void aic_rt_async_stop(AicAsyncLoop* loop, AicAsyncOp* op, int64_t err) {
+    AicAsyncSocket* socket = op->socket;
+    AicAsyncQueue* queue = aic_rt_async_queue_of(socket, op);
+    int was_first = queue->first == op;
+    aic_rt_slot_enter_again(socket->slot);
+    op->err_code = err;
+    aic_rt_async_finish(loop, op);
+    if (was_first && queue->first != NULL) {
+        aic_rt_async_run(loop, socket, AIC_RT_ASYNC_ALL);
+    }
+    aic_rt_async_socket_leave(&socket);
+}
+
+static void aic_rt_async_poller_stop(AicAsyncLoop* loop) {
+    if (loop->poller >= 0) {
+        (void)aic_rt_net_close_fd((aic_rt_socket_t)loop->poller);
+        loop->poller = -1;
+    }
+    loop->poller_use += 1;
+}
+
+/* Without a poller, the loop waits with `poll` or `select`. */
+static void aic_rt_async_poller_start(AicAsyncLoop* loop) {
+    aic_rt_async_poller_stop(loop);
+    loop->needs_poll = 0;
+#ifndef _WIN32
+    loop->poller = aic_rt_async_poller_open();
+    if (loop->poller >= 0 && loop->wake_ends[0] >= 0 &&
+        !aic_rt_async_poller_change(
+            loop->poller, loop->wake_ends[0], 0, 0, AIC_RT_ASYNC_READ
+        )) {
+        aic_rt_async_poller_stop(loop);
+    }
+#endif
+}
+
+/* ---- The thread of a loop ---- */
+
+/* The same as aic_rt_async_poller_wait, with `poll` or `select`. The caller holds the mutex,
+ * and this function gives it up while it waits. A socket that closes meanwhile has no
+ * operations any more, so its event reaches nobody. */
+static int aic_rt_async_poll_wait(
+    AicAsyncLoop* loop,
+    int64_t timeout_ms,
+    AicAsyncEvent** events_ptr,
+    size_t* cap_ptr
+) {
+    size_t len = 1;
+    for (AicAsyncSocket* socket = loop->sockets; socket != NULL; socket = socket->next) {
+        len += 1;
+    }
+    if (len > *cap_ptr) {
+        *cap_ptr = 2 * len;
+        *events_ptr =
+            (AicAsyncEvent*)aic_rt_sys_realloc(*events_ptr, *cap_ptr * sizeof(AicAsyncEvent));
+    }
+    AicAsyncEvent* events = *events_ptr;
+#ifdef _WIN32
+    fd_set wanted[3];
+    for (int i = 0; i < 3; ++i) {
+        FD_ZERO(&wanted[i]);
+    }
+    aic_rt_socket_t* sockets = (aic_rt_socket_t*)aic_rt_sys_malloc(len * sizeof(aic_rt_socket_t));
+#else
+    struct pollfd* pollers = (struct pollfd*)aic_rt_sys_calloc(len, sizeof(struct pollfd));
+#endif
+    size_t used = 0;
+#ifndef _WIN32
+    pollers[used].fd = loop->wake_ends[0];
+    pollers[used].events = POLLIN;
+    events[used].data = 0;
+    used += 1;
+#endif
+    for (AicAsyncSocket* socket = loop->sockets; socket != NULL; socket = socket->next) {
+        int all = 0;
+        for (int i = 0; i < 2; ++i) {
+            all |= socket->queues[i].first == NULL ? 0 : socket->queues[i].first->events;
+        }
+        all &= AIC_RT_ASYNC_ALL;
+        events[used].data = aic_rt_async_event_data(socket);
+#ifdef _WIN32
+        /* `select` takes only so many sockets. The others get a try after each wait. */
+        int fits = used < FD_SETSIZE;
+        events[used].ready = fits ? 0 : AIC_RT_ASYNC_ALL;
+        sockets[used] = socket->fd;
+        if (fits) {
+            if ((all & AIC_RT_ASYNC_READ) != 0) {
+                FD_SET(socket->fd, &wanted[0]);
+            }
+            if ((all & AIC_RT_ASYNC_WRITE) != 0) {
+                FD_SET(socket->fd, &wanted[1]);
+            }
+            FD_SET(socket->fd, &wanted[2]);
+        }
+#else
+        /* `poll` reports errors also without another event. With nothing to wait for, that
+         * would be again and again. */
+        pollers[used].fd = all == 0 ? -1 : socket->fd;
+        pollers[used].events = (short)(((all & AIC_RT_ASYNC_READ) != 0 ? POLLIN : 0) |
+                                       ((all & AIC_RT_ASYNC_WRITE) != 0 ? POLLOUT : 0));
+#endif
+        used += 1;
+    }
+    pthread_mutex_unlock(&loop->mutex);
+    int count = 0;
+#ifdef _WIN32
+    if (used == 0) {
+        aic_rt_time_sleep_ms(timeout_ms);
+    } else {
+        struct timeval limit = {(long)(timeout_ms / 1000), (long)(timeout_ms % 1000) * 1000};
+        if (select(0, &wanted[0], &wanted[1], &wanted[2], &limit) < 0) {
+            for (int i = 0; i < 3; ++i) {
+                FD_ZERO(&wanted[i]);
             }
         }
-
-        if (active_len == 0) {
-            continue;
-        }
-
-        active_len = aic_rt_net_async_check_active(active_ops, active_len);
-        if (active_len == 0) {
-            continue;
-        }
-        if (!aic_rt_net_async_reactor_wait(active_ops, active_len, &reactor)) {
-            for (int64_t i = 0; i < active_len; ++i) {
-                aic_rt_net_async_fail_op(active_ops[i], 7);
+        for (size_t i = 0; i < used; ++i) {
+            for (int kind = 0; i < FD_SETSIZE && kind < 3; ++kind) {
+                events[i].ready |= FD_ISSET(sockets[i], &wanted[kind]) ? 1 << kind : 0;
             }
-        } else {
-            aic_rt_net_async_dispatch(active_ops, &reactor);
+            if (events[i].ready != 0) {
+                events[count++] = events[i];
+            }
         }
-        active_len = aic_rt_net_async_check_active(active_ops, active_len);
+    }
+    aic_rt_sys_free(sockets);
+#else
+    int found = poll(pollers, (nfds_t)used, (int)timeout_ms);
+    for (size_t i = 0; found > 0 && i < used; ++i) {
+        short all = pollers[i].revents;
+        if (all != 0) {
+            events[count].data = events[i].data;
+            events[count].ready = ((all & POLLIN) != 0 ? AIC_RT_ASYNC_READ : 0) |
+                                  ((all & POLLOUT) != 0 ? AIC_RT_ASYNC_WRITE : 0) |
+                                  ((all & ~(POLLIN | POLLOUT)) != 0 ? AIC_RT_ASYNC_ERROR : 0);
+            count += 1;
+        }
+    }
+    aic_rt_sys_free(pollers);
+#endif
+    pthread_mutex_lock(&loop->mutex);
+    return count;
+}
+
+/* One sleep of the thread of a loop, and the work after it. */
+static void aic_rt_async_turn(AicAsyncLoop* loop, AicAsyncEvent** events_ptr, size_t* cap_ptr) {
+    int64_t until = loop->deadline_count > 0 ? loop->deadlines[0]->deadline_ms : INT64_MAX;
+    int64_t timeout_ms = until == INT64_MAX ? -1 : aic_rt_net_time_left(until);
+    timeout_ms = timeout_ms > AIC_RT_ASYNC_DAY_MS ? AIC_RT_ASYNC_DAY_MS : timeout_ms;
+    if (loop->wake_ends[0] < 0 && (timeout_ms < 0 || timeout_ms > AIC_RT_ASYNC_SLICE_MS)) {
+        timeout_ms = AIC_RT_ASYNC_SLICE_MS;
+    }
+    if (loop->poller >= 0 && loop->needs_poll) {
+        aic_rt_async_poller_stop(loop);
+    } else if (loop->poller < 0 && loop->sockets == NULL) {
+        aic_rt_async_poller_start(loop);
+    }
+    int count = 0;
+    loop->sleeps_until = until;
+    if (loop->poller >= 0) {
+        pthread_mutex_unlock(&loop->mutex);
+        count = aic_rt_async_poller_wait(loop->poller, timeout_ms, *events_ptr);
+        pthread_mutex_lock(&loop->mutex);
+        loop->needs_poll |= count < 0;
+    } else {
+        count = aic_rt_async_poll_wait(loop, timeout_ms, events_ptr, cap_ptr);
+    }
+    loop->sleeps_until = 0;
+    for (int i = 0; i < count; ++i) {
+        AicAsyncEvent event = (*events_ptr)[i];
+        if (event.data == 0) {
+#ifndef _WIN32
+            char byte = 0;
+            while (read(loop->wake_ends[0], &byte, 1) < 0 && errno == EINTR) {
+            }
+#endif
+            loop->is_woken = 0;
+            continue;
+        }
+        /* This thread is in the slot only while it has the mutex. So a close, which takes the
+         * mutex too, returns after the descriptor is closed. */
+        AicAsyncSocket* socket =
+            aic_rt_async_socket_enter((int)(event.data & 1), (int64_t)(event.data >> 1));
+        if (socket != NULL) {
+            aic_rt_async_run(loop, socket, event.ready);
+            aic_rt_async_socket_leave(&socket);
+        }
+        /* The threads of the program want to start and to cancel operations too. */
+        pthread_mutex_unlock(&loop->mutex);
+        pthread_mutex_lock(&loop->mutex);
+    }
+    while (loop->deadline_count > 0 &&
+           aic_rt_net_time_left(loop->deadlines[0]->deadline_ms) == 0) {
+        AicAsyncOp* op = loop->deadlines[0];
+        aic_rt_async_stop(loop, op, aic_rt_async_codes[op->is_tls].timeout);
     }
 }
 
-static int aic_rt_net_async_ensure_workers_locked(void) {
-    if (aic_rt_net_async_workers_started) {
-        return aic_rt_net_async_worker_count > 0;
+static void* aic_rt_async_loop_main(void* raw) {
+    AicAsyncLoop* loop = (AicAsyncLoop*)raw;
+    size_t cap = AIC_RT_ASYNC_EVENT_CAP;
+    AicAsyncEvent* events = (AicAsyncEvent*)aic_rt_sys_malloc(cap * sizeof(AicAsyncEvent));
+    pthread_mutex_lock(&loop->mutex);
+    while (!loop->has_to_stop) {
+        aic_rt_async_turn(loop, &events, &cap);
     }
-    if (aic_rt_net_async_shutdown_requested) {
+    pthread_mutex_unlock(&loop->mutex);
+    aic_rt_sys_free(events);
+    return NULL;
+}
+
+/* What a loop has besides its thread. The caller holds the mutex. */
+static void aic_rt_async_loop_release(AicAsyncLoop* loop) {
+    aic_rt_async_poller_stop(loop);
+#ifndef _WIN32
+    aic_rt_proc_drop_fd(&loop->wake_ends[0]);
+    aic_rt_proc_drop_fd(&loop->wake_ends[1]);
+#endif
+    loop->is_woken = 0;
+    aic_rt_sys_free(loop->deadlines);
+    loop->deadlines = NULL;
+    loop->deadline_cap = 0;
+}
+
+/* Starts the thread when there is none. The caller holds the mutex. Returns 0 when the system
+ * gives no thread. */
+static int aic_rt_async_loop_start(AicAsyncLoop* loop) {
+    while (loop->has_to_stop) {
+        pthread_cond_wait(&loop->changed, &loop->mutex);
+    }
+    if (loop->is_running) {
+        return 1;
+    }
+    if (!aic_rt_net_socket_ensure_initialized()) {
         return 0;
     }
-    int64_t started_workers = 0;
-    for (int64_t i = 0; i < aic_rt_net_async_worker_limit; ++i) {
-        int rc = pthread_create(
-            &aic_rt_net_async_workers[i],
-            NULL,
-            aic_rt_net_async_worker_main,
-            NULL
+#ifndef _WIN32
+    if (aic_rt_proc_pipe_pair(loop->wake_ends) != 0) {
+        aic_rt_proc_drop_fd(&loop->wake_ends[0]);
+        aic_rt_proc_drop_fd(&loop->wake_ends[1]);
+    }
+#endif
+    aic_rt_async_poller_start(loop);
+    if (pthread_create(&loop->thread, NULL, aic_rt_async_loop_main, loop) != 0) {
+        aic_rt_async_loop_release(loop);
+        return 0;
+    }
+    loop->is_running = 1;
+    return 1;
+}
+
+/* Ends the thread of a loop without operations. */
+static void aic_rt_async_loop_stop(AicAsyncLoop* loop) {
+    pthread_mutex_lock(&loop->mutex);
+    while (loop->has_to_stop) {
+        pthread_cond_wait(&loop->changed, &loop->mutex);
+    }
+    if (loop->is_running && loop->sockets == NULL) {
+        loop->has_to_stop = 1;
+        aic_rt_async_wake(loop);
+        pthread_mutex_unlock(&loop->mutex);
+        (void)pthread_join(loop->thread, NULL);
+        pthread_mutex_lock(&loop->mutex);
+        aic_rt_async_loop_release(loop);
+        loop->is_running = 0;
+        loop->has_to_stop = 0;
+        pthread_cond_broadcast(&loop->changed);
+    }
+    pthread_mutex_unlock(&loop->mutex);
+}
+
+/* ---- What threads of the program call ---- */
+
+/* Another thread changed something that the poller does not see, such as bytes that went back
+ * into the stream. The caller has entered the slot of the socket. */
+static void aic_rt_async_look(AicAsyncSocket* socket) {
+    if (atomic_load(&socket->count) == 0) {
+        return;
+    }
+    AicAsyncLoop* loop = aic_rt_async_loop_of(socket->handle);
+    pthread_mutex_lock(&loop->mutex);
+    aic_rt_async_run(loop, socket, AIC_RT_ASYNC_ALL);
+    pthread_mutex_unlock(&loop->mutex);
+}
+
+/* The handle of the socket is closed. Ends the operations and takes the socket out of the
+ * poller: the system does that itself only when no process has the descriptor any more. The
+ * caller has entered the slot. */
+static void aic_rt_async_close(AicAsyncSocket* socket) {
+    if (!aic_rt_slot_is_shared(socket->slot) && atomic_load(&socket->was_watched) == 0) {
+        return;
+    }
+    AicAsyncLoop* loop = aic_rt_async_loop_of(socket->handle);
+    pthread_mutex_lock(&loop->mutex);
+    aic_rt_async_run(loop, socket, AIC_RT_ASYNC_ALL);
+    if (loop->poller >= 0 && socket->poller_use == loop->poller_use && socket->watched != 0) {
+        (void)aic_rt_async_poller_change(
+            loop->poller, socket->fd, aic_rt_async_event_data(socket), socket->watched, 0
         );
-        if (rc != 0) {
-            break;
-        }
-        started_workers += 1;
+        socket->watched = 0;
     }
-    aic_rt_net_async_worker_count = started_workers;
-    aic_rt_net_async_workers_started = started_workers > 0;
-    return started_workers > 0;
+    pthread_mutex_unlock(&loop->mutex);
 }
 
-static int aic_rt_net_async_remove_queued_op_locked(int64_t op_handle) {
-    if (op_handle <= 0 || aic_rt_net_async_queue_len <= 0 || aic_rt_net_async_queue_limit <= 0) {
+/* Prepares the socket for an operation. Returns 0 or the error of the operation. */
+static int64_t aic_rt_async_check_socket(AicAsyncOp* op, AicAsyncSocket* socket) {
+    if (op->is_tls) {
+        return socket == NULL ? aic_rt_tls_handle_error(op->handle) : 0;
+    }
+    if (socket == NULL) {
+        return aic_rt_net_handle_error(NULL, op->handle);
+    }
+    AicNetSlot* slot = (AicNetSlot*)socket->slot;
+    int is_accept = op->kind == AIC_RT_ASYNC_OP_ACCEPT;
+    if (slot->kind != (is_accept ? AIC_RT_NET_KIND_TCP_LISTENER : AIC_RT_NET_KIND_TCP_STREAM)) {
+        return 6;
+    }
+    /* A call under the mutex of the loop must not wait. MSG_DONTWAIT is enough for `recv`, and
+     * on Linux for `send`. macOS ignores it there. */
+#if defined(__linux__)
+    if (!is_accept) {
         return 0;
     }
-
-    int64_t old_len = aic_rt_net_async_queue_len;
-    int64_t read = aic_rt_net_async_queue_head;
-    int64_t write = aic_rt_net_async_queue_head;
-    int removed = 0;
-
-    for (int64_t i = 0; i < old_len; ++i) {
-        int64_t queued_op = aic_rt_net_async_queue[read];
-        read = (read + 1) % aic_rt_net_async_queue_limit;
-        if (!removed && queued_op == op_handle) {
-            removed = 1;
-            continue;
-        }
-        aic_rt_net_async_queue[write] = queued_op;
-        write = (write + 1) % aic_rt_net_async_queue_limit;
+#elif defined(MSG_DONTWAIT)
+    if (op->kind == AIC_RT_ASYNC_OP_RECV) {
+        return 0;
     }
-
-    if (removed) {
-        aic_rt_net_async_queue_tail = write;
-        aic_rt_net_async_queue_len = old_len - 1;
-        pthread_cond_signal(&aic_rt_net_async_queue_not_full);
-    }
-    return removed;
+#endif
+    int64_t err = aic_rt_net_nonblocking_begin(slot);
+    op->has_mode = err == 0;
+    return err;
 }
 
-/* Puts a new operation into the queue. `payload` belongs to the operation, or
- * is released here on failure. */
-static int64_t aic_rt_net_async_submit(
-    int op_kind,
-    int64_t arg0,
-    int64_t arg1,
-    int64_t arg2,
+/* Starts an operation, and tries at once whether it can go on. Below 0, `timeout_ms` means that
+ * there is no limit. `payload` belongs to the operation, or is released here on failure. An
+ * error of the socket is the result of the operation. */
+static int64_t aic_rt_async_submit(
+    int is_tls,
+    int kind,
+    int64_t handle,
+    int64_t max_bytes,
+    int64_t timeout_ms,
     char* payload,
     int64_t payload_len,
     int64_t* out_op
 ) {
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (lock_rc != 0) {
-        free(payload);
-        return aic_rt_net_map_errno(lock_rc);
-    }
+    AicAsyncLoop* loop = aic_rt_async_loop_of(handle);
+    AicSlotTable* table = is_tls ? &aic_rt_tls_async_ops : &aic_rt_net_async_ops;
+    int64_t limit = is_tls ? aic_rt_tls_async_op_limit : aic_rt_net_async_op_limit;
     int64_t err = 0;
-    AicNetAsyncOp* op = NULL;
-    if (aic_rt_net_async_shutdown_requested) {
+    AicAsyncOp* op = NULL;
+    pthread_mutex_lock(&loop->mutex);
+    if (!is_tls && atomic_load(&aic_rt_net_async_drains) > 0) {
         err = 4;
-    } else if (!aic_rt_net_async_ensure_workers_locked()) {
+    } else if (!aic_rt_async_loop_start(loop)) {
         err = 7;
-    } else if (aic_rt_net_async_queue_len >= aic_rt_net_async_queue_limit) {
-        err = 4;
     } else {
-        op = (AicNetAsyncOp*)aic_rt_slot_take(&aic_rt_net_async_ops, aic_rt_net_async_op_limit);
-        if (op == NULL) {
-            err = 7;
-        } else if (pthread_mutex_init(&op->mutex, NULL) != 0) {
-            aic_rt_slot_put(&aic_rt_net_async_ops, op);
-            err = 7;
-        } else if (pthread_cond_init(&op->cond, NULL) != 0) {
-            pthread_mutex_destroy(&op->mutex);
-            aic_rt_slot_put(&aic_rt_net_async_ops, op);
-            err = 7;
-        }
+        op = (AicAsyncOp*)aic_rt_slot_take(table, limit);
+        err = op != NULL ? 0 : is_tls ? 8 : 7;
+    }
+    if (op != NULL && pthread_mutex_init(&op->mutex, NULL) != 0) {
+        aic_rt_slot_put(table, op);
+        err = 7;
+    } else if (op != NULL && pthread_cond_init(&op->cond, NULL) != 0) {
+        pthread_mutex_destroy(&op->mutex);
+        aic_rt_slot_put(table, op);
+        err = 7;
     }
     if (err != 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
+        pthread_mutex_unlock(&loop->mutex);
         free(payload);
         return err;
     }
-    AIC_RT_USE_SOCKET(socket, arg0);
     atomic_store(&op->owned_slot.owners, 1);
-    op->queued = 1;
-    op->done = 0;
-    op->claimed = 0;
-    op->abandoned = 0;
-    op->op_kind = op_kind;
-    op->arg0 = arg0;
-    op->arg1 = arg1;
-    op->arg2 = arg2;
+    op->is_tls = is_tls;
+    op->kind = kind;
+    op->handle = handle;
+    op->max_bytes = max_bytes;
     op->payload_ptr = payload;
     op->payload_len = payload_len;
+    op->done = 0;
+    op->claimed = 0;
+    op->gives_up = 0;
+    op->abandoned = 0;
     op->err_code = 0;
     op->out_int = 0;
     op->out_string_ptr = NULL;
     op->out_string_len = 0;
-    op->closed_error = socket == NULL ? aic_rt_net_handle_error(NULL, arg0) : 8;
+    op->notes = NULL;
     op->socket = NULL;
-    op->reactor_events = 0;
-    op->send_progress = 0;
-    op->deadline_ms = -1;
-    int64_t op_handle = aic_rt_slot_open(op);
-    aic_rt_net_async_queue[aic_rt_net_async_queue_tail] = op_handle;
-    aic_rt_net_async_queue_tail =
-        (aic_rt_net_async_queue_tail + 1) % aic_rt_net_async_queue_limit;
-    aic_rt_net_async_queue_len += 1;
-    if (aic_rt_net_async_worker_count > 1) {
-        pthread_cond_broadcast(&aic_rt_net_async_queue_not_empty);
-    } else {
-        pthread_cond_signal(&aic_rt_net_async_queue_not_empty);
-    }
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
+    op->events = 0;
+    op->has_mode = 0;
+    op->has_turn = 0;
+    op->sent = 0;
+    op->deadline_ms = timeout_ms < 0 ? INT64_MAX : aic_rt_net_deadline(timeout_ms);
+    int64_t handle_of_op = aic_rt_slot_open(op);
     if (out_op != NULL) {
-        *out_op = op_handle;
+        *out_op = handle_of_op + (is_tls ? AIC_RT_TLS_OP_MARK : 0);
     }
+    /* The loop leaves the operation when it is over. That can be before this returns. */
+    aic_rt_slot_enter_again(op);
+    AIC_RT_USE_ASYNC_SOCKET(socket, is_tls, handle);
+    op->err_code = aic_rt_async_check_socket(op, socket);
+    if (op->err_code != 0) {
+        aic_rt_async_publish(op);
+        aic_rt_async_op_leave(&op);
+    } else {
+        aic_rt_slot_enter_again(socket->slot);
+        aic_rt_async_link(loop, socket, op);
+        aic_rt_async_run(loop, socket, 0);
+        if (loop->deadline_count > 0 && loop->deadlines[0]->deadline_ms < loop->sleeps_until) {
+            aic_rt_async_wake(loop);
+        }
+    }
+    pthread_mutex_unlock(&loop->mutex);
     return 0;
 }
 
-int64_t aic_rt_net_async_accept_submit(int64_t listener, int64_t timeout_ms, int64_t* out_op) {
-    AIC_RT_SANDBOX_BLOCK_NET("async_accept_submit", 2);
-    aic_rt_net_async_limits_ensure();
-    if (out_op != NULL) {
-        *out_op = 0;
+/* Puts what an operation got from the peer back into the stream, and closes a connection that
+ * it accepted. Nothing changes the operation any more. */
+static void aic_rt_async_give_back(const AicAsyncOp* op) {
+    if (op->err_code != 0 || op->kind == AIC_RT_ASYNC_OP_SEND) {
+        return;
     }
-    if (timeout_ms < 0) {
-        return 6;
-    }
-    return aic_rt_net_async_submit(
-        AIC_RT_NET_ASYNC_OP_ACCEPT,
-        listener,
-        timeout_ms,
-        0,
-        NULL,
-        0,
-        out_op
-    );
-}
-
-int64_t aic_rt_net_async_send_submit(
-    int64_t handle,
-    const char* payload_ptr,
-    int64_t payload_len,
-    int64_t payload_cap,
-    int64_t* out_op
-) {
-    (void)payload_cap;
-    AIC_RT_SANDBOX_BLOCK_NET("async_send_submit", 2);
-    aic_rt_net_async_limits_ensure();
-    if (out_op != NULL) {
-        *out_op = 0;
-    }
-    if (payload_len < 0 || (payload_len > 0 && payload_ptr == NULL)) {
-        return 6;
-    }
-    char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-    return aic_rt_net_async_submit(
-        AIC_RT_NET_ASYNC_OP_SEND,
-        handle,
-        0,
-        0,
-        payload,
-        payload_len,
-        out_op
-    );
-}
-
-int64_t aic_rt_net_async_recv_submit(int64_t handle, int64_t max_bytes, int64_t timeout_ms, int64_t* out_op) {
-    AIC_RT_SANDBOX_BLOCK_NET("async_recv_submit", 2);
-    aic_rt_net_async_limits_ensure();
-    if (out_op != NULL) {
-        *out_op = 0;
-    }
-    if (max_bytes < 0 || timeout_ms < 0) {
-        return 6;
-    }
-    return aic_rt_net_async_submit(
-        AIC_RT_NET_ASYNC_OP_RECV,
-        handle,
-        max_bytes,
-        timeout_ms,
-        NULL,
-        0,
-        out_op
-    );
-}
-
-/* No value stands for the operation any more. A send goes on, and its place is free
- * after it. Any other operation ends now: what it got from the peer goes back into the
- * stream, and a connection that it accepted is closed. This does not wait for the
- * worker. While a caller waits for the result, that caller ends the operation. The
- * caller has entered the slot. */
-static void aic_rt_net_async_abandon(AicNetAsyncOp* op, int64_t op_handle) {
-    pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    pthread_mutex_lock(&op->mutex);
-    AicNetSlot* socket = NULL;
-    int has_result = 0;
-    op->abandoned = 1;
-    if (!op->claimed && op->done) {
-        op->claimed = 1;
-        has_result = op->err_code == 0;
-        (void)aic_rt_slot_end(op);
-    } else if (!op->claimed && op->op_kind != AIC_RT_NET_ASYNC_OP_SEND) {
-        op->claimed = 1;
-        if (op->queued) {
-            (void)aic_rt_net_async_remove_queued_op_locked(op_handle);
-        }
-        socket = aic_rt_net_async_finish_locked(op, 9, 0, NULL, 0);
-    }
-    pthread_mutex_unlock(&op->mutex);
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-    aic_rt_net_async_release_socket(socket);
-    /* Nothing changes the result of a claimed operation. */
-    if (has_result && op->op_kind == AIC_RT_NET_ASYNC_OP_RECV) {
-        (void)aic_rt_net_keep(
-            op->arg0, op->out_int, op->out_string_ptr, (size_t)op->out_string_len
-        );
-    } else if (has_result && op->op_kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
+    if (op->kind == AIC_RT_ASYNC_OP_ACCEPT) {
         (void)aic_rt_net_socket_close(
             op->out_int, AIC_RT_NET_KIND_TCP_STREAM, AIC_RT_NET_KIND_TCP_STREAM
         );
+        return;
+    }
+    size_t len = (size_t)op->out_string_len;
+    if (op->is_tls) {
+        aic_rt_tls_async_keep(op->handle, op->out_int, op->out_string_ptr, len);
+    } else {
+        (void)aic_rt_net_keep(op->handle, op->out_int, op->out_string_ptr, len);
     }
 }
 
-static void aic_rt_net_async_op_retain(int64_t op_handle) {
-    AIC_RT_USE_NET_OP(op, op_handle);
+/* No value stands for the operation any more. A send goes on, and its place is free after it.
+ * Any other operation ends now, and what it got goes back. While a caller waits for the
+ * result, that caller calls this again when it gives up, with `has_waited`. The caller has
+ * entered the slot. */
+static void aic_rt_async_abandon(AicAsyncOp* op, int has_waited) {
+    AicAsyncLoop* loop = aic_rt_async_loop_of(op->handle);
+    pthread_mutex_lock(&loop->mutex);
+    pthread_mutex_lock(&op->mutex);
+    op->abandoned = 1;
+    if (has_waited) {
+        op->claimed = 0;
+    } else if (op->claimed && op->gives_up) {
+        pthread_cond_broadcast(&op->cond);
+    }
+    int is_free = !op->claimed;
+    int is_done = op->done;
+    if (is_free && is_done) {
+        op->claimed = 1;
+        (void)aic_rt_slot_end(op);
+    }
+    pthread_mutex_unlock(&op->mutex);
+    if (is_free && !is_done && op->kind != AIC_RT_ASYNC_OP_SEND) {
+        aic_rt_async_stop(loop, op, 9);
+    }
+    pthread_mutex_unlock(&loop->mutex);
+    if (is_free && is_done) {
+        aic_rt_async_give_back(op);
+    }
+}
+
+/* A copy of an `AsyncIntOp` or `AsyncStringOp`. */
+void aic_rt_async_op_retain(int64_t id) {
+    AIC_RT_USE_ASYNC_OP(op, id);
     if (op != NULL) {
         aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
         (void)atomic_fetch_add_explicit(&op->owned_slot.owners, 1, memory_order_relaxed);
     }
 }
 
-static void aic_rt_net_async_op_end(int64_t op_handle) {
-    AIC_RT_USE_NET_OP(op, op_handle);
+/* An `AsyncIntOp` or `AsyncStringOp` goes away. */
+int64_t aic_rt_async_op_end(int64_t id) {
+    AIC_RT_USE_ASYNC_OP(op, id);
     if (op != NULL && atomic_fetch_sub(&op->owned_slot.owners, 1) == 1) {
-        aic_rt_net_async_abandon(op, op_handle);
+        aic_rt_async_abandon(op, 0);
     }
+    return 0;
 }
 
-/* Takes the result of an operation and closes its handle. `want_text` says which
- * result the caller expects; for a text, `*out_value` is its position in the stream.
- * With `timeout_ms` below 0 it does not wait: it returns -1 while there is no result. */
-static int64_t aic_rt_net_async_take_result(
-    int64_t op_handle,
+/* The time limits of aic_rt_async_take besides a number of milliseconds. */
+#define AIC_RT_ASYNC_NO_WAIT (-1)
+#define AIC_RT_ASYNC_NO_LIMIT INT64_MAX
+
+/* Takes the result of an operation and closes its handle. `want_text` says which result the
+ * caller expects. With AIC_RT_ASYNC_NO_WAIT it returns -1 while there is no result. */
+static int64_t aic_rt_async_take(
+    int is_tls,
+    int64_t id,
     int want_text,
     int64_t timeout_ms,
     int64_t* out_value,
     char** out_ptr,
     int64_t* out_len
 ) {
-    if (aic_rt_handle_index(op_handle, aic_rt_net_async_op_limit) < 0) {
-        return 6;
+    const AicAsyncCodes* codes = &aic_rt_async_codes[is_tls];
+    if (is_tls ? id < AIC_RT_TLS_OP_MARK
+               : aic_rt_handle_index(id, aic_rt_net_async_op_limit) < 0) {
+        return codes->invalid;
     }
-    AIC_RT_USE_NET_OP(op, op_handle);
+    AIC_RT_USE_ASYNC_OP(op, id);
     if (op == NULL) {
-        return 1;
+        return codes->not_found;
     }
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
+    pthread_mutex_lock(&op->mutex);
+    int64_t err = 0;
+    if ((op->kind == AIC_RT_ASYNC_OP_RECV) != want_text) {
+        err = codes->invalid;
+    } else if (op->claimed || op->abandoned) {
+        err = codes->not_found;
+    } else if (!op->done && timeout_ms == AIC_RT_ASYNC_NO_WAIT) {
+        err = -1;
     }
-    if ((op->op_kind == AIC_RT_NET_ASYNC_OP_RECV) != want_text) {
+    if (err != 0) {
         pthread_mutex_unlock(&op->mutex);
-        return 6;
+        return err;
     }
-    if (op->claimed || op->abandoned) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (timeout_ms < 0) {
-        if (!op->done) {
-            pthread_mutex_unlock(&op->mutex);
-            return -1;
+    op->claimed = 1;
+    int wait_rc = 0;
+    if (timeout_ms == AIC_RT_ASYNC_NO_LIMIT) {
+        op->gives_up = 1;
+        while (!op->done && !op->abandoned) {
+            pthread_cond_wait(&op->cond, &op->mutex);
         }
-        op->claimed = 1;
-    } else {
-        op->claimed = 1;
+        op->gives_up = 0;
+        wait_rc = ETIMEDOUT;
+    } else if (!op->done) {
         struct timespec deadline;
-        int wait_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
+        wait_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
         while (wait_rc == 0 && !op->done) {
             wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
         }
-        if (!op->done) {
-            op->claimed = 0;
-            int abandoned = op->abandoned;
-            pthread_mutex_unlock(&op->mutex);
-            if (abandoned) {
-                aic_rt_net_async_abandon(op, op_handle);
-            }
-            return wait_rc == ETIMEDOUT ? 4 : aic_rt_net_map_errno(wait_rc);
-        }
     }
-
-    int64_t err = op->err_code;
+    if (!op->done) {
+        int is_abandoned = op->abandoned;
+        op->claimed = is_abandoned;
+        pthread_mutex_unlock(&op->mutex);
+        if (is_abandoned) {
+            aic_rt_async_abandon(op, 1);
+        }
+        return wait_rc == ETIMEDOUT ? codes->timeout : 7;
+    }
+    err = op->err_code;
     if (err == 0 && out_value != NULL) {
         *out_value = op->out_int;
     }
@@ -2745,23 +2945,101 @@ static int64_t aic_rt_net_async_take_result(
         *out_len = op->out_string_len;
     }
     pthread_mutex_unlock(&op->mutex);
-    /* The worker leaves the socket and then the operation. When this call
-     * returns, both slots are free for the next call of this thread. */
+    /* The thread that finished the operation leaves the socket and then the operation. When this
+     * call returns, both slots are free for the next call of this thread. */
     (void)aic_rt_slot_end(op);
     aic_rt_slot_wait_alone(op);
     return err;
 }
 
+static int64_t aic_rt_async_cancel(int is_tls, int64_t id, int64_t* out_cancelled) {
+    AIC_RT_USE_ASYNC_OP(op, id);
+    if (op == NULL) {
+        return aic_rt_async_codes[is_tls].not_found;
+    }
+    AicAsyncLoop* loop = aic_rt_async_loop_of(op->handle);
+    pthread_mutex_lock(&loop->mutex);
+    if (op->socket != NULL) {
+        aic_rt_async_stop(loop, op, 9);
+        if (out_cancelled != NULL) {
+            *out_cancelled = 1;
+        }
+    }
+    pthread_mutex_unlock(&loop->mutex);
+    return 0;
+}
+
+static int64_t aic_rt_async_active(int is_tls) {
+    aic_rt_net_async_limits_ensure();
+    int64_t active = 0;
+    for (int64_t i = 0; i < aic_rt_net_async_worker_limit; ++i) {
+        AicAsyncLoop* loop = &aic_rt_async_loops[i];
+        pthread_mutex_lock(&loop->mutex);
+        active += is_tls ? loop->tls_ops : loop->net_ops;
+        pthread_mutex_unlock(&loop->mutex);
+    }
+    return active;
+}
+
+int64_t aic_rt_net_async_accept_submit(int64_t listener, int64_t timeout_ms, int64_t* out_op) {
+    AIC_RT_SANDBOX_BLOCK_NET("async_accept_submit", 2);
+    if (out_op != NULL) {
+        *out_op = 0;
+    }
+    if (timeout_ms < 0) {
+        return 6;
+    }
+    return aic_rt_async_submit(0, AIC_RT_ASYNC_OP_ACCEPT, listener, 0, timeout_ms, NULL, 0, out_op);
+}
+
+int64_t aic_rt_net_async_send_submit(
+    int64_t handle,
+    const char* payload_ptr,
+    int64_t payload_len,
+    int64_t payload_cap,
+    int64_t* out_op
+) {
+    (void)payload_cap;
+    AIC_RT_SANDBOX_BLOCK_NET("async_send_submit", 2);
+    if (out_op != NULL) {
+        *out_op = 0;
+    }
+    if (payload_len < 0 || (payload_len > 0 && payload_ptr == NULL)) {
+        return 6;
+    }
+    char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
+    return aic_rt_async_submit(
+        0, AIC_RT_ASYNC_OP_SEND, handle, 0, -1, payload, payload_len, out_op
+    );
+}
+
+int64_t aic_rt_net_async_recv_submit(
+    int64_t handle,
+    int64_t max_bytes,
+    int64_t timeout_ms,
+    int64_t* out_op
+) {
+    AIC_RT_SANDBOX_BLOCK_NET("async_recv_submit", 2);
+    if (out_op != NULL) {
+        *out_op = 0;
+    }
+    if (max_bytes < 0 || timeout_ms < 0) {
+        return 6;
+    }
+    return aic_rt_async_submit(
+        0, AIC_RT_ASYNC_OP_RECV, handle, max_bytes, timeout_ms, NULL, 0, out_op
+    );
+}
+
 int64_t aic_rt_net_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t* out_value) {
     AIC_RT_SANDBOX_BLOCK_NET("async_wait_int", 2);
-    aic_rt_net_async_limits_ensure();
     if (out_value != NULL) {
         *out_value = 0;
     }
     if (timeout_ms < 0) {
         return 6;
     }
-    return aic_rt_net_async_take_result(op_handle, 0, timeout_ms, out_value, NULL, NULL);
+    return aic_rt_async_take(0, op_handle, 0, timeout_ms, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_net_async_wait_string(
@@ -2772,86 +3050,42 @@ int64_t aic_rt_net_async_wait_string(
 ) {
     AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("async_wait_string", 2);
-    aic_rt_net_async_limits_ensure();
     if (out_len != NULL) {
         *out_len = 0;
     }
     if (timeout_ms < 0) {
         return 6;
     }
-    return aic_rt_net_async_take_result(op_handle, 1, timeout_ms, NULL, out_ptr, out_len);
+    return aic_rt_async_take(0, op_handle, 1, timeout_ms, NULL, out_ptr, out_len);
 }
 
 int64_t aic_rt_net_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
     AIC_RT_SANDBOX_BLOCK_NET("async_cancel", 2);
-    aic_rt_net_async_limits_ensure();
     if (out_cancelled != NULL) {
         *out_cancelled = 0;
     }
     if (aic_rt_handle_index(op_handle, aic_rt_slot_table_len(&aic_rt_net_async_ops)) < 0) {
         return 6;
     }
-    AIC_RT_USE_NET_OP(op, op_handle);
-    if (op == NULL) {
-        return 1;
-    }
-    int queue_lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (queue_lock_rc != 0) {
-        return aic_rt_net_map_errno(queue_lock_rc);
-    }
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    AicNetSlot* socket = NULL;
-    if (!op->done) {
-        if (op->queued) {
-            (void)aic_rt_net_async_remove_queued_op_locked(op_handle);
-        }
-        socket = aic_rt_net_async_finish_locked(op, 9, 0, NULL, 0);
-        if (out_cancelled != NULL) {
-            *out_cancelled = 1;
-        }
-    }
-    pthread_mutex_unlock(&op->mutex);
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-    aic_rt_net_async_release_socket(socket);
-    return 0;
+    return aic_rt_async_cancel(0, op_handle, out_cancelled);
 }
 
+/* Waits for the operations of `std.net` that run, and refuses new ones until then. Then it ends
+ * the threads, except one that still has operations of `std.tls`. */
 int64_t aic_rt_net_async_shutdown(void) {
     AIC_RT_SANDBOX_BLOCK_NET("async_shutdown", 2);
     aic_rt_net_async_limits_ensure();
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
+    (void)atomic_fetch_add(&aic_rt_net_async_drains, 1);
+    for (int64_t i = 0; i < aic_rt_net_async_worker_limit; ++i) {
+        AicAsyncLoop* loop = &aic_rt_async_loops[i];
+        pthread_mutex_lock(&loop->mutex);
+        while (loop->net_ops > 0) {
+            pthread_cond_wait(&loop->changed, &loop->mutex);
+        }
+        pthread_mutex_unlock(&loop->mutex);
+        aic_rt_async_loop_stop(loop);
     }
-    while (aic_rt_net_async_shutdown_requested) {
-        /* Another thread joins the workers. */
-        pthread_cond_wait(&aic_rt_net_async_stopped, &aic_rt_net_async_queue_mutex);
-    }
-    if (!aic_rt_net_async_workers_started || aic_rt_net_async_worker_count <= 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 0;
-    }
-    aic_rt_net_async_shutdown_requested = 1;
-    pthread_cond_broadcast(&aic_rt_net_async_queue_not_empty);
-    int64_t worker_count = aic_rt_net_async_worker_count;
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-
-    for (int64_t i = 0; i < worker_count; ++i) {
-        pthread_join(aic_rt_net_async_workers[i], NULL);
-    }
-
-    lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (lock_rc == 0) {
-        aic_rt_net_async_workers_started = 0;
-        aic_rt_net_async_worker_count = 0;
-        aic_rt_net_async_shutdown_requested = 0;
-        pthread_cond_broadcast(&aic_rt_net_async_stopped);
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-    }
+    (void)atomic_fetch_sub(&aic_rt_net_async_drains, 1);
     return 0;
 }
 
@@ -2862,12 +3096,12 @@ int64_t aic_rt_net_async_pressure(
     int64_t* out_queue_limit
 ) {
     AIC_RT_SANDBOX_BLOCK_NET("async_pressure", 2);
-    aic_rt_net_async_limits_ensure();
-
+    int64_t active_ops = aic_rt_async_active(0);
     if (out_active_ops != NULL) {
-        *out_active_ops = 0;
+        *out_active_ops = active_ops;
     }
     if (out_queue_depth != NULL) {
+        /* Each operation starts at once. */
         *out_queue_depth = 0;
     }
     if (out_op_limit != NULL) {
@@ -2876,49 +3110,189 @@ int64_t aic_rt_net_async_pressure(
     if (out_queue_limit != NULL) {
         *out_queue_limit = aic_rt_net_async_queue_limit;
     }
+    return 0;
+}
 
-    int64_t active_ops = 0;
-    int64_t queue_depth = 0;
-    int64_t op_limit = aic_rt_net_async_op_limit;
-    int64_t queue_limit = aic_rt_net_async_queue_limit;
+/* ---- Sets of operations, for the next one that is over ---- */
 
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
+/* The operation of `note` is over. The caller holds the mutex of the operation, and the note is
+ * not in the list of the operation any more. */
+static void aic_rt_async_set_notify(AicAsyncNote* note) {
+    AicAsyncSet* set = note->set;
+    pthread_mutex_lock(&set->mutex);
+    *(note->before == NULL ? &set->waiting : &note->before->after) = note->after;
+    if (note->after != NULL) {
+        note->after->before = note->before;
     }
-    queue_depth = aic_rt_net_async_queue_len;
-    op_limit = aic_rt_net_async_op_limit;
-    queue_limit = aic_rt_net_async_queue_limit;
+    note->next = NULL;
+    *(set->over == NULL ? &set->over : &set->over_last->next) = note;
+    set->over_last = note;
+    pthread_cond_signal(&set->cond);
+    pthread_mutex_unlock(&set->mutex);
+}
 
-    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_net_async_ops); ++i) {
-        AIC_RT_USE_NET_OP(op, aic_rt_slot_handle_at(&aic_rt_net_async_ops, i));
-        if (op == NULL) {
-            continue;
+/* Takes the first operation that is over out of the set, or returns NULL. The caller holds the
+ * mutex of the set. */
+static AicAsyncNote* aic_rt_async_set_pop(AicAsyncSet* set) {
+    AicAsyncNote* note = set->over;
+    if (note != NULL) {
+        set->over = note->next;
+    }
+    return note;
+}
+
+/* Takes an operation out of the set that is not over. Does nothing when it ends meanwhile: then
+ * it is in the other list. The set is closed, so nobody else removes notes. */
+static void aic_rt_async_set_forget(AicAsyncNote* note, int64_t op_id) {
+    AIC_RT_USE_ASYNC_OP(op, op_id);
+    if (op == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&op->mutex);
+    AicAsyncNote** place = &op->notes;
+    while (*place != NULL && *place != note) {
+        place = &(*place)->next;
+    }
+    int is_there = *place != NULL;
+    if (is_there) {
+        *place = note->next;
+        aic_rt_async_set_notify(note);
+    }
+    pthread_mutex_unlock(&op->mutex);
+}
+
+static void aic_rt_async_set_leave(AicAsyncSet** set_ptr) {
+    AicAsyncSet* set = *set_ptr;
+    *set_ptr = NULL;
+    if (set == NULL || !aic_rt_slot_leave(set)) {
+        return;
+    }
+    for (;;) {
+        pthread_mutex_lock(&set->mutex);
+        AicAsyncNote* note = aic_rt_async_set_pop(set);
+        AicAsyncNote* waiting = note == NULL ? set->waiting : NULL;
+        int64_t op_id = waiting == NULL ? 0 : waiting->op_id;
+        pthread_mutex_unlock(&set->mutex);
+        if (note != NULL) {
+            (void)aic_rt_async_op_end(note->op_id);
+            free(note);
+        } else if (waiting != NULL) {
+            aic_rt_async_set_forget(waiting, op_id);
+        } else {
+            break;
         }
-        int op_lock_rc = pthread_mutex_lock(&op->mutex);
-        if (op_lock_rc != 0) {
-            pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-            return aic_rt_net_map_errno(op_lock_rc);
-        }
-        if (!op->done) {
-            active_ops += 1;
-        }
-        pthread_mutex_unlock(&op->mutex);
     }
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
+    pthread_cond_destroy(&set->cond);
+    pthread_mutex_destroy(&set->mutex);
+    aic_rt_slot_put(&aic_rt_async_sets, set);
+}
 
-    if (out_active_ops != NULL) {
-        *out_active_ops = active_ops;
+#define AIC_RT_USE_ASYNC_SET(set, handle) \
+    AicAsyncSet* set AIC_RT_ON_EXIT(aic_rt_async_set_leave) = \
+        (AicAsyncSet*)aic_rt_slot_enter(&aic_rt_async_sets, handle)
+
+int64_t aic_rt_net_async_set_new(int64_t* out_set) {
+    if (out_set != NULL) {
+        *out_set = 0;
     }
-    if (out_queue_depth != NULL) {
-        *out_queue_depth = queue_depth;
+    AicAsyncSet* set = (AicAsyncSet*)aic_rt_slot_take(&aic_rt_async_sets, AIC_RT_SLOT_MAX);
+    if (set == NULL) {
+        return 7;
     }
-    if (out_op_limit != NULL) {
-        *out_op_limit = op_limit;
+    if (pthread_mutex_init(&set->mutex, NULL) != 0) {
+        aic_rt_slot_put(&aic_rt_async_sets, set);
+        return 7;
     }
-    if (out_queue_limit != NULL) {
-        *out_queue_limit = queue_limit;
+    if (pthread_cond_init(&set->cond, NULL) != 0) {
+        pthread_mutex_destroy(&set->mutex);
+        aic_rt_slot_put(&aic_rt_async_sets, set);
+        return 7;
     }
+    set->waiting = NULL;
+    set->over = NULL;
+    set->over_last = NULL;
+    int64_t handle = aic_rt_slot_open(set);
+    if (out_set != NULL) {
+        *out_set = handle;
+    }
+    return 0;
+}
+
+/* Adds an operation. The set has an owner of it until aic_rt_net_async_set_next returns `key`,
+ * once, after the operation is over. */
+int64_t aic_rt_net_async_set_add(int64_t set_handle, int64_t op_id, int64_t key) {
+    AIC_RT_USE_ASYNC_SET(set, set_handle);
+    if (set == NULL) {
+        return 6;
+    }
+    AIC_RT_USE_ASYNC_OP(op, op_id);
+    if (op == NULL) {
+        int is_invalid = op_id < AIC_RT_TLS_OP_MARK &&
+            aic_rt_handle_index(op_id, aic_rt_net_async_op_limit) < 0;
+        return is_invalid ? 6 : 1;
+    }
+    AicAsyncNote* note = (AicAsyncNote*)malloc(sizeof(AicAsyncNote));
+    note->next = NULL;
+    note->before = NULL;
+    note->set = set;
+    note->op_id = op_id;
+    note->key = key;
+    aic_rt_async_op_retain(op_id);
+    pthread_mutex_lock(&op->mutex);
+    pthread_mutex_lock(&set->mutex);
+    note->after = set->waiting;
+    if (set->waiting != NULL) {
+        set->waiting->before = note;
+    }
+    set->waiting = note;
+    pthread_mutex_unlock(&set->mutex);
+    if (op->done) {
+        aic_rt_async_set_notify(note);
+    } else {
+        note->next = op->notes;
+        op->notes = note;
+    }
+    pthread_mutex_unlock(&op->mutex);
+    return 0;
+}
+
+/* Waits until an operation of the set is over, and takes it out of the set. */
+int64_t aic_rt_net_async_set_next(int64_t set_handle, int64_t timeout_ms, int64_t* out_key) {
+    if (out_key != NULL) {
+        *out_key = 0;
+    }
+    AIC_RT_USE_ASYNC_SET(set, set_handle);
+    struct timespec deadline;
+    if (set == NULL || timeout_ms < 0 ||
+        aic_rt_net_async_make_deadline(timeout_ms, &deadline) != 0) {
+        return 6;
+    }
+    pthread_mutex_lock(&set->mutex);
+    AicAsyncNote* note = aic_rt_async_set_pop(set);
+    int wait_rc = 0;
+    while (note == NULL && set->waiting != NULL && wait_rc == 0) {
+        wait_rc = pthread_cond_timedwait(&set->cond, &set->mutex, &deadline);
+        note = aic_rt_async_set_pop(set);
+    }
+    int is_empty = note == NULL && set->waiting == NULL;
+    pthread_mutex_unlock(&set->mutex);
+    if (note == NULL) {
+        return is_empty ? 1 : wait_rc == ETIMEDOUT ? 4 : 7;
+    }
+    if (out_key != NULL) {
+        *out_key = note->key;
+    }
+    (void)aic_rt_async_op_end(note->op_id);
+    free(note);
+    return 0;
+}
+
+int64_t aic_rt_net_async_set_close(int64_t set_handle) {
+    AicAsyncSet* set = (AicAsyncSet*)aic_rt_slot_close(&aic_rt_async_sets, set_handle);
+    if (set == NULL) {
+        return 1;
+    }
+    aic_rt_async_set_leave(&set);
     return 0;
 }
 
@@ -3032,7 +3406,7 @@ int64_t aic_rt_net_tcp_accept(int64_t listener, int64_t timeout_ms, int64_t* out
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     for (;;) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
-        err = aic_rt_net_wait_open(slot, slot->fd, 1, left);
+        err = aic_rt_net_wait_open(slot, 1, left);
         if (err != 0) {
             break;
         }
@@ -3291,7 +3665,7 @@ int64_t aic_rt_net_tcp_send(
             }
             /* Another call can have the socket in non-blocking mode. */
             if (aic_rt_net_is_would_block(err)) {
-                int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 0, INT64_MAX);
+                int64_t waited = aic_rt_net_wait_open(slot, 0, INT64_MAX);
                 if (waited == 0) {
                     continue;
                 }
@@ -3350,7 +3724,7 @@ int64_t aic_rt_net_tcp_send_timeout(
     while (total < len) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
         /* The first part goes out without a wait: the system mostly has room for it. */
-        result = left == 0 ? 4 : is_full ? aic_rt_net_wait_open(slot, slot->fd, 0, left) : 0;
+        result = left == 0 ? 4 : is_full ? aic_rt_net_wait_open(slot, 0, left) : 0;
         if (result != 0) {
             break;
         }
@@ -3413,10 +3787,11 @@ int64_t aic_rt_net_tcp_recv(
     }
     while (n < 0) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
+        unsigned seen = atomic_load(&slot->news.changes);
         if (atomic_load(&slot->kept.len) == 0) {
-            int64_t slice = left > AIC_RT_NET_CLOSE_CHECK_MS ? AIC_RT_NET_CLOSE_CHECK_MS : left;
-            int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, slice);
-            if (waited == 4 && slice < left) {
+            int64_t waited =
+                aic_rt_net_wait_news(slot, &slot->news, &seen, slot->fd, 1, left);
+            if (waited == AIC_RT_NET_NEWS) {
                 continue;
             }
             if (waited != 0) {
@@ -3492,11 +3867,18 @@ int64_t aic_rt_net_tcp_recv_exact(
             int64_t pos = slot->kept.next_pos;
             size_t cap = missing < sizeof(bytes) ? (size_t)missing : sizeof(bytes);
             n = aic_rt_net_read_new(slot, bytes, cap, &err);
-            aic_rt_kept_put(&slot->kept, pos, bytes, n > 0 ? (size_t)n : 0);
+            if (n > 0) {
+                aic_rt_kept_put(&slot->kept, pos, bytes, (size_t)n);
+                aic_rt_net_tell(&slot->news);
+            }
         }
+        unsigned seen = atomic_load(&slot->news.changes);
         pthread_mutex_unlock(&slot->read_mutex);
         if (missing == 0) {
             return 0;
+        }
+        if (n > 0) {
+            aic_rt_async_look(&slot->async);
         }
         if (is_ready && n == 0) {
             return 8;
@@ -3508,7 +3890,6 @@ int64_t aic_rt_net_tcp_recv_exact(
         if (n > 0 && (uint64_t)n == missing) {
             continue;
         }
-        /* The wait is short, because another reader can give bytes back. */
         int64_t left = aic_rt_net_time_left(deadline_ms);
         if (left == 0 && aic_rt_exact_is_late(&late, n, aic_rt_net_available(slot->fd))) {
             return 4;
@@ -3527,9 +3908,8 @@ int64_t aic_rt_net_tcp_recv_exact(
             }
             left = aic_rt_net_time_left(deadline_ms);
         }
-        int64_t slice = left > AIC_RT_NET_CLOSE_CHECK_MS ? AIC_RT_NET_CLOSE_CHECK_MS : left;
-        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, slice);
-        if (waited != 0 && (waited != 4 || slice == left)) {
+        int64_t waited = aic_rt_net_wait_news(slot, &slot->news, &seen, slot->fd, 1, left);
+        if (waited != 0 && waited != AIC_RT_NET_NEWS) {
             return waited;
         }
         is_ready = waited == 0;
@@ -4158,7 +4538,7 @@ int64_t aic_rt_net_udp_recv_from(
     int waits_in_read = aic_rt_net_read_can_wait(slot, timeout_ms);
     while (got < 0) {
         int64_t left = aic_rt_net_time_left(deadline_ms);
-        int64_t waited = waits_in_read ? 0 : aic_rt_net_wait_open(slot, slot->fd, 1, left);
+        int64_t waited = waits_in_read ? 0 : aic_rt_net_wait_open(slot, 1, left);
         if (waited != 0) {
             free(payload);
             return waited;
@@ -4441,10 +4821,6 @@ int64_t aic_rt_net_dns_reverse(
     return 0;
 }
 
-#define AIC_RT_TLS_ASYNC_OP_CAP 256
-#define AIC_RT_TLS_ASYNC_OP_SEND 1
-#define AIC_RT_TLS_ASYNC_OP_RECV 2
-
 /* The socket of a stream is always in non-blocking mode. OpenSSL forbids two
  * calls at a time with one SSL object, so every call holds `mutex`. No thread
  * holds it while it waits for the peer. */
@@ -4457,33 +4833,13 @@ typedef struct {
     aic_rt_socket_t fd;
     pthread_mutex_t mutex;
     int writing; /* a thread sends a message; guarded by `mutex` */
+    pthread_cond_t write_turn; /* `writing` ended, or somebody has to stop */
     int64_t write_error; /* what ended the writes, or 0; guarded by `mutex` */
+    int write_waits;     /* OpenSSL holds a part of a message; guarded by `mutex` */
     AicKeptBytes kept;   /* guarded by `mutex` */
+    AicNetNews news;
+    AicAsyncSocket async;
 } AicTlsSlot;
-
-/* A send or a receive with a worker of its own until completion. `mutex` guards every field after
- * it. A thread that uses the operation has entered its slot. The owners have the same
- * meaning as for AicNetAsyncOp. */
-typedef struct {
-    AicOwnedSlot owned_slot;
-    pthread_mutex_t mutex;
-    pthread_cond_t cond;
-    int done;
-    int claimed; /* one caller waits for the result, or took it */
-    int abandoned;
-    int worker_running;
-    uint64_t worker_generation;
-    int op_kind;
-    int64_t tls_handle;
-    int64_t max_bytes;
-    int64_t timeout_ms;
-    char* payload_ptr; /* does not change while the worker runs */
-    int64_t payload_len;
-    int64_t err_code;
-    int64_t out_int; /* for a receive, the position of the text in the stream */
-    char* out_string_ptr;
-    int64_t out_string_len;
-} AicTlsAsyncOp;
 
 /* The settings of a server for many connections. `ctx` does not change after the start, and
  * each stream has an owner of it of its own. */
@@ -4497,11 +4853,7 @@ typedef struct {
 
 static AicSlotTable aic_rt_tls_streams = AIC_RT_SLOT_TABLE_INIT(AicTlsSlot);
 static AicSlotTable aic_rt_tls_servers = AIC_RT_SLOT_TABLE_INIT(AicTlsServerSlot);
-static AicSlotTable aic_rt_tls_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicTlsAsyncOp);
 static int64_t aic_rt_tls_table_limit = AIC_RT_SLOT_MAX;
-static int64_t aic_rt_tls_async_op_limit = AIC_RT_TLS_ASYNC_OP_CAP;
-static atomic_int aic_rt_tls_async_threads = 0;
-static AicWorkers aic_rt_tls_workers = {.mutex = PTHREAD_MUTEX_INITIALIZER};
 static pthread_once_t aic_rt_tls_limits_once = PTHREAD_ONCE_INIT;
 #if AIC_RT_TLS_OPENSSL
 static pthread_once_t aic_rt_tls_init_once = PTHREAD_ONCE_INIT;
@@ -4515,12 +4867,6 @@ static void aic_rt_tls_limits_init(void) {
         AIC_RT_SLOT_MAX,
         1,
         AIC_RT_SLOT_MAX
-    );
-    aic_rt_tls_async_op_limit = aic_rt_env_parse_bounded_long(
-        "AIC_RT_LIMIT_TLS_ASYNC_OPS",
-        AIC_RT_TLS_ASYNC_OP_CAP,
-        1,
-        AIC_RT_TLS_ASYNC_OP_CAP
     );
 }
 
@@ -4559,6 +4905,7 @@ static int64_t aic_rt_tls_stream_leave(AicTlsSlot* slot) {
     aic_rt_socket_t fd = slot->fd;
     slot->fd = AIC_RT_INVALID_SOCKET;
     aic_rt_kept_clear(&slot->kept);
+    pthread_cond_destroy(&slot->write_turn);
     pthread_mutex_destroy(&slot->mutex);
     aic_rt_slot_put(&aic_rt_tls_streams, slot);
     aic_rt_tls_discard_input(fd);
@@ -4601,9 +4948,15 @@ static int64_t aic_rt_tls_adopt(
         aic_rt_slot_put(&aic_rt_tls_streams, slot);
         return 7;
     }
+    if (pthread_cond_init(&slot->write_turn, NULL) != 0) {
+        pthread_mutex_destroy(&slot->mutex);
+        aic_rt_slot_put(&aic_rt_tls_streams, slot);
+        return 7;
+    }
     aic_rt_socket_t fd = net_slot->fd;
     if (!aic_rt_net_socket_give_away(net_slot)) {
         /* Another thread closed the socket during the handshake. */
+        pthread_cond_destroy(&slot->write_turn);
         pthread_mutex_destroy(&slot->mutex);
         aic_rt_slot_put(&aic_rt_tls_streams, slot);
         return 6;
@@ -4614,8 +4967,13 @@ static int64_t aic_rt_tls_adopt(
     slot->fd = fd;
     slot->writing = 0;
     slot->write_error = 0;
+    slot->write_waits = 0;
     aic_rt_kept_init(&slot->kept);
+    atomic_store(&slot->news.changes, 0);
+    atomic_store(&slot->news.waiting, 0);
+    aic_rt_async_socket_init(&slot->async, slot, fd, 1);
     int64_t handle = aic_rt_slot_open(slot);
+    slot->async.handle = handle; /* nobody else has it yet */
     if (out_tls_handle != NULL) {
         *out_tls_handle = handle;
     }
@@ -4667,47 +5025,6 @@ static int64_t aic_rt_tls_map_net_error(int64_t net_error) {
         return 9;
     }
     return 7;
-}
-
-static void aic_rt_tls_async_op_leave(AicTlsAsyncOp** op_ptr) {
-    AicTlsAsyncOp* op = *op_ptr;
-    *op_ptr = NULL;
-    if (op == NULL || !aic_rt_slot_leave(op)) {
-        return;
-    }
-    free(op->payload_ptr);
-    op->payload_ptr = NULL;
-    free(op->out_string_ptr);
-    op->out_string_ptr = NULL;
-    pthread_cond_destroy(&op->cond);
-    pthread_mutex_destroy(&op->mutex);
-    aic_rt_slot_put(&aic_rt_tls_async_ops, op);
-}
-
-/* `id` is the number that the program has. */
-#define AIC_RT_USE_TLS_OP(op, id) \
-    AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = \
-        (AicTlsAsyncOp*)aic_rt_slot_enter(&aic_rt_tls_async_ops, aic_rt_tls_op_handle(id))
-
-static int64_t aic_rt_tls_op_handle(int64_t id) {
-    return id > AIC_RT_TLS_OP_MARK ? id - AIC_RT_TLS_OP_MARK : 0;
-}
-
-/* The id of the open operation in the slot with this index, or 0. */
-static int64_t aic_rt_tls_op_id_at(int64_t index) {
-    int64_t handle = aic_rt_slot_handle_at(&aic_rt_tls_async_ops, index);
-    return handle == 0 ? 0 : handle + AIC_RT_TLS_OP_MARK;
-}
-
-/* How long a wait can miss that another thread cancelled the operation or
- * closed the stream. */
-#define AIC_RT_TLS_WAIT_SLICE_MS 25
-
-/* Ends an operation that has no result yet. The caller holds `op->mutex`. */
-static void aic_rt_tls_async_cancel_locked(AicTlsAsyncOp* op) {
-    op->err_code = 9;
-    op->done = 1;
-    pthread_cond_broadcast(&op->cond);
 }
 
 #if AIC_RT_TLS_OPENSSL
@@ -4777,6 +5094,10 @@ static int aic_rt_tls_io_locked(
 ) {
     *out_want_read = 1;
     *out_error = 7;
+    if (is_write && slot->write_error != 0) {
+        *out_error = slot->write_error;
+        return -1;
+    }
     AIC_RT_TLS_NO_SIGPIPE();
     /* SSL_get_error also reads the errors that other streams left in this thread. */
     ERR_clear_error();
@@ -4799,15 +5120,19 @@ static int aic_rt_tls_io_locked(
             /* The close of another thread already ended the stream with SSL_shutdown. */
             *out_error = 6;
         }
-        if (is_write && *out_error != 0) {
+        if (is_write) {
             /* OpenSSL gives the reason only once. */
-            if (slot->write_error == 0) {
-                slot->write_error = *out_error;
-            }
-            *out_error = slot->write_error;
+            slot->write_error = *out_error;
+            slot->write_waits = *out_error == 0 && !*out_want_read;
         }
-    } else if (!is_write) {
+    } else if (is_write) {
+        slot->write_waits = 0;
+    } else {
         slot->kept.next_pos += rc;
+        if (SSL_pending(slot->ssl) > 0) {
+            /* The socket is empty, so another reader would wait for these bytes. */
+            aic_rt_net_tell(&slot->news);
+        }
     }
     return rc;
 }
@@ -4842,79 +5167,68 @@ static int aic_rt_tls_io(
     return rc;
 }
 
-/* Why the caller must stop to wait: an error code, or 0. `op` is the operation
- * that the caller runs, or NULL. */
-static int64_t aic_rt_tls_stop_reason(AicTlsSlot* slot, AicTlsAsyncOp* op, int64_t deadline_ms) {
-    if (op != NULL) {
-        if (pthread_mutex_lock(&op->mutex) != 0) {
-            return 7;
-        }
-        int64_t err = op->done ? op->err_code : 0;
-        pthread_mutex_unlock(&op->mutex);
-        if (err != 0) {
-            return err;
-        }
-    }
+/* Why the caller must stop to wait: an error code, or 0. */
+static int64_t aic_rt_tls_stop_reason(AicTlsSlot* slot, int64_t deadline_ms) {
     if (aic_rt_slot_is_closing(slot)) {
         return 6;
     }
     return aic_rt_net_time_left(deadline_ms) == 0 ? 8 : 0;
 }
 
-/* Waits until the socket is ready or the caller must stop. A receive also goes on when
- * bytes went back into the stream: `seen` is the number that it saw there. It is NULL for
- * a send. */
+/* Waits until it can make sense to try again. Returns 0 then, or why the caller must stop.
+ * `seen` is the number in `slot->news.changes` from before the last try. */
 static int64_t aic_rt_tls_wait_ready(
     AicTlsSlot* slot,
-    AicTlsAsyncOp* op,
-    const size_t* seen,
+    unsigned seen,
     int want_read,
     int64_t deadline_ms
 ) {
-    for (;;) {
-        int64_t stop = aic_rt_tls_stop_reason(slot, op, deadline_ms);
-        if (stop != 0) {
-            return stop;
-        }
-        if (seen != NULL && atomic_load(&slot->kept.len) != *seen) {
-            return 0;
-        }
-        int64_t left = aic_rt_net_time_left(deadline_ms);
-        int64_t waited = aic_rt_net_wait_fd(
-            slot->fd,
-            want_read,
-            left > AIC_RT_TLS_WAIT_SLICE_MS ? AIC_RT_TLS_WAIT_SLICE_MS : left
-        );
-        if (waited != 4) {
-            return aic_rt_tls_map_net_error(waited);
-        }
+    int64_t stop = aic_rt_tls_stop_reason(slot, deadline_ms);
+    if (stop != 0) {
+        return stop;
     }
+    int64_t left = aic_rt_net_time_left(deadline_ms);
+    int64_t waited = aic_rt_net_wait_news(slot, &slot->news, &seen, slot->fd, want_read, left);
+    return waited == AIC_RT_NET_NEWS ? 0 : aic_rt_tls_map_net_error(waited);
 }
 
 /* OpenSSL must finish one message before the next one starts, so a second
  * sender waits for its turn. */
-static int64_t aic_rt_tls_write_begin(AicTlsSlot* slot, AicTlsAsyncOp* op, int64_t deadline_ms) {
-    for (;;) {
-        if (pthread_mutex_lock(&slot->mutex) != 0) {
-            return 7;
-        }
-        int busy = slot->writing;
-        slot->writing = 1;
-        pthread_mutex_unlock(&slot->mutex);
-        if (!busy) {
-            return 0;
-        }
-        int64_t stop = aic_rt_tls_stop_reason(slot, op, deadline_ms);
-        if (stop != 0) {
-            return stop;
-        }
-        aic_rt_slot_lock_wait(128);
+static int64_t aic_rt_tls_write_begin(AicTlsSlot* slot, int64_t deadline_ms) {
+    if (pthread_mutex_lock(&slot->mutex) != 0) {
+        return 7;
     }
+    int64_t stop = 0;
+    while (slot->writing) {
+        stop = aic_rt_tls_stop_reason(slot, deadline_ms);
+        if (stop != 0) {
+            break;
+        }
+        /* An hour is no limit for the caller: the loop goes on after it. */
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        struct timespec until;
+        if (aic_rt_net_async_make_deadline(left < 3600000 ? left : 3600000, &until) != 0) {
+            stop = 7;
+            break;
+        }
+        (void)pthread_cond_timedwait(&slot->write_turn, &slot->mutex, &until);
+    }
+    if (stop == 0) {
+        slot->writing = 1;
+    }
+    pthread_mutex_unlock(&slot->mutex);
+    return stop;
 }
 
 static void aic_rt_tls_write_end(AicTlsSlot* slot) {
     if (pthread_mutex_lock(&slot->mutex) == 0) {
         slot->writing = 0;
+        if (slot->write_waits && slot->write_error == 0) {
+            /* The sender gave up in the middle of a message. OpenSSL still has the rest and the
+             * address of the buffer, so nothing can follow. */
+            slot->write_error = 7;
+        }
+        pthread_cond_signal(&slot->write_turn);
         pthread_mutex_unlock(&slot->mutex);
     }
 }
@@ -4923,7 +5237,6 @@ static void aic_rt_tls_write_end(AicTlsSlot* slot) {
 /* `timeout_ms` below 0 means no timeout. `*out_sent` is right after an error
  * too. */
 static int64_t aic_rt_tls_send_all(
-    AicTlsAsyncOp* op,
     int64_t tls_handle,
     const char* payload_ptr,
     int64_t payload_len,
@@ -4936,20 +5249,20 @@ static int64_t aic_rt_tls_send_all(
         return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
-    (void)op;
     (void)payload_ptr;
     (void)payload_len;
     (void)timeout_ms;
     return 5;
 #else
     int64_t deadline_ms = timeout_ms < 0 ? INT64_MAX : aic_rt_net_deadline(timeout_ms);
-    int64_t err = aic_rt_tls_write_begin(slot, op, deadline_ms);
+    int64_t err = aic_rt_tls_write_begin(slot, deadline_ms);
     if (err != 0) {
         return err;
     }
     while (err == 0 && *out_sent < payload_len) {
         int64_t remaining = payload_len - *out_sent;
         int want_read = 0;
+        unsigned seen = atomic_load(&slot->news.changes);
         int rc = aic_rt_tls_io(
             slot,
             (void*)(payload_ptr + *out_sent),
@@ -4962,19 +5275,16 @@ static int64_t aic_rt_tls_send_all(
             *out_sent += rc;
             err = 0;
         } else if (err == 0) {
-            err = aic_rt_tls_wait_ready(slot, op, NULL, want_read, deadline_ms);
+            err = aic_rt_tls_wait_ready(slot, seen, want_read, deadline_ms);
         }
     }
     aic_rt_tls_write_end(slot);
+    aic_rt_async_look(&slot->async);
     return err;
 #endif
 }
 
-/* With an operation, the text goes to `op->out_string_ptr` and the operation is done
- * together with the read. So a cancel comes before the read, and the data stays in
- * the stream, or it comes too late. */
 static int64_t aic_rt_tls_recv_some(
-    AicTlsAsyncOp* op,
     int64_t tls_handle,
     int64_t max_bytes,
     int64_t timeout_ms,
@@ -4990,7 +5300,6 @@ static int64_t aic_rt_tls_recv_some(
         return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
-    (void)op;
     (void)max_bytes;
     (void)timeout_ms;
     return 5;
@@ -5003,41 +5312,23 @@ static int64_t aic_rt_tls_recv_some(
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     size_t cap = aic_rt_net_read_size(max_bytes);
     char* buffer = (char*)malloc(cap + 1);
-    size_t nothing = 0;
     for (;;) {
         /* Reads before it waits: another reader can have moved the data from the
          * socket into the SSL object. */
+        unsigned seen = atomic_load(&slot->news.changes);
         int want_read = 1;
         int64_t err = 0;
-        int rc = 0;
-        if (op != NULL) {
-            pthread_mutex_lock(&op->mutex);
-            err = op->done ? op->err_code : 0;
-        }
-        if (err == 0) {
-            rc = aic_rt_tls_io(
-                slot,
-                buffer,
-                (int)cap,
-                out_pos,
-                &want_read,
-                &err
-            );
-        }
+        int rc = aic_rt_tls_io(slot, buffer, (int)cap, out_pos, &want_read, &err);
         if (rc > 0) {
             buffer[(size_t)rc] = '\0';
             *out_ptr = buffer;
             *out_len = rc;
-        }
-        if (op != NULL) {
-            op->done |= rc > 0;
-            pthread_mutex_unlock(&op->mutex);
-        }
-        if (rc > 0) {
+            /* OpenSSL can have more bytes now, for an operation that waits. */
+            aic_rt_async_look(&slot->async);
             return 0;
         }
         if (err == 0) {
-            err = aic_rt_tls_wait_ready(slot, op, &nothing, want_read, deadline_ms);
+            err = aic_rt_tls_wait_ready(slot, seen, want_read, deadline_ms);
         }
         if (err != 0) {
             free(buffer);
@@ -5047,146 +5338,96 @@ static int64_t aic_rt_tls_recv_some(
 #endif
 }
 
-static void aic_rt_tls_async_thread_ends(atomic_int** threads) {
-    (void)atomic_fetch_sub(*threads, 1);
+/* ---- The operations of `std.tls`, see AicAsyncLoop ---- */
+
+/* How much a send gives to OpenSSL at a time, so that other operations get their turn. */
+#define AIC_RT_TLS_ASYNC_SEND_MAX (256 * 1024)
+
+static AicAsyncSocket* aic_rt_tls_async_enter(int64_t handle) {
+    AicTlsSlot* slot = (AicTlsSlot*)aic_rt_slot_enter(&aic_rt_tls_streams, handle);
+    return slot == NULL ? NULL : &slot->async;
 }
 
-/* The submitting thread entered the operation for this worker. */
-static int aic_rt_tls_async_work(AicTlsAsyncOp* raw, AicIdleWorker* worker) {
-    /* Runs last, when the thread holds nothing any more. */
-    atomic_int* threads AIC_RT_ON_EXIT(aic_rt_tls_async_thread_ends) = &aic_rt_tls_async_threads;
-    (void)threads;
-    AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = raw;
+static void aic_rt_tls_async_leave(AicAsyncSocket* socket) {
+    (void)aic_rt_tls_stream_leave((AicTlsSlot*)socket->slot);
+}
+
+/* Gives bytes back to the stream, like aic_rt_net_keep. */
+static void aic_rt_tls_async_keep(int64_t handle, int64_t pos, const char* bytes, size_t len) {
+    AIC_RT_USE_TLS(slot, handle);
+    if (slot == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&slot->mutex);
+    aic_rt_kept_put(&slot->kept, pos, bytes, len);
+    pthread_mutex_unlock(&slot->mutex);
+    aic_rt_net_tell(&slot->news);
+    aic_rt_async_look(&slot->async);
+}
+
+#if AIC_RT_TLS_OPENSSL
+static void aic_rt_tls_async_turn_ends(AicAsyncSocket* socket) {
+    aic_rt_tls_write_end((AicTlsSlot*)socket->slot);
+}
+
+/* See aic_rt_net_async_step. */
+static int aic_rt_tls_async_step(AicAsyncOp* op) {
+    AicTlsSlot* slot = (AicTlsSlot*)op->socket->slot;
     int64_t err = 0;
-    int64_t sent = 0;
-    if (op->op_kind == AIC_RT_TLS_ASYNC_OP_SEND) {
-        err = aic_rt_tls_send_all(
-            op,
-            op->tls_handle,
-            op->payload_ptr,
-            op->payload_len,
-            op->timeout_ms,
-            &sent
-        );
+    int want_read = 1;
+    int rc = 0;
+    if (op->kind == AIC_RT_ASYNC_OP_SEND) {
+        int64_t left = op->payload_len - op->sent;
+        int len = (int)(left < AIC_RT_TLS_ASYNC_SEND_MAX ? left : AIC_RT_TLS_ASYNC_SEND_MAX);
+        pthread_mutex_lock(&slot->mutex);
+        op->has_turn |= !slot->writing;
+        slot->writing = 1;
+        if (op->has_turn && len > 0) {
+            char* next = op->payload_ptr + op->sent;
+            rc = aic_rt_tls_io_locked(slot, next, len, 1, &want_read, &err);
+        }
+        pthread_mutex_unlock(&slot->mutex);
+        if (!op->has_turn) {
+            op->events = AIC_RT_ASYNC_TURN;
+            return 0;
+        }
+        op->sent += rc > 0 ? rc : 0;
+        op->out_int = op->sent;
+        want_read = want_read && rc <= 0;
+        if (op->sent >= op->payload_len) {
+            return 1;
+        }
     } else {
-        err = aic_rt_tls_recv_some(
-            op,
-            op->tls_handle,
-            op->max_bytes,
-            op->timeout_ms,
-            &op->out_string_ptr,
-            &op->out_string_len,
-            &op->out_int
-        );
+        size_t cap = aic_rt_net_read_size(op->max_bytes);
+        if (cap == 0) {
+            /* A read of 0 bytes looks like the end of the stream. */
+            op->out_string_ptr = aic_rt_copy_bytes("", 0);
+            return 1;
+        }
+        char* buffer = (char*)malloc(cap + 1);
+        rc = aic_rt_tls_io(slot, buffer, (int)cap, &op->out_int, &want_read, &err);
+        if (rc > 0) {
+            buffer[(size_t)rc] = '\0';
+            op->out_string_ptr = buffer;
+            op->out_string_len = rc;
+            return 1;
+        }
+        free(buffer);
     }
-    pthread_mutex_lock(&op->mutex);
-    if (!op->done) {
-        op->err_code = err;
-        op->out_int = sent;
-        op->done = 1;
-    }
-    int keep = aic_rt_worker_offer(&aic_rt_tls_workers, worker, op->worker_generation);
-    op->worker_running = 0;
-    pthread_cond_broadcast(&op->cond);
-    if (op->abandoned) {
-        (void)aic_rt_slot_end(op);
-    }
-    pthread_mutex_unlock(&op->mutex);
-    return keep;
+    op->err_code = rc > 0 ? 0 : err;
+    op->events = want_read ? AIC_RT_ASYNC_READ : AIC_RT_ASYNC_WRITE;
+    return op->err_code != 0;
+}
+#else
+static void aic_rt_tls_async_turn_ends(AicAsyncSocket* socket) {
+    (void)socket;
 }
 
-static void* aic_rt_tls_async_worker_main(void* raw) {
-    AicIdleWorker worker = {.wake = PTHREAD_COND_INITIALIZER};
-    AicTlsAsyncOp* op = (AicTlsAsyncOp*)raw;
-    while (op != NULL) {
-        uint64_t generation = op->worker_generation;
-        if (!aic_rt_tls_async_work(op, &worker)) {
-            break;
-        }
-        op = (AicTlsAsyncOp*)aic_rt_worker_next(&aic_rt_tls_workers, &worker, generation);
-    }
-    pthread_cond_destroy(&worker.wake);
-    return NULL;
+static int aic_rt_tls_async_step(AicAsyncOp* op) {
+    op->err_code = 5;
+    return 1;
 }
-
-/* A slot for a new operation, or NULL. The thread of a receive that was cancelled gives
- * its slot back when it sees that, so a full table can have a free slot soon. */
-static AicTlsAsyncOp* aic_rt_tls_async_take_slot(void) {
-    for (int waited_ms = 0;; ++waited_ms) {
-        AicTlsAsyncOp* op =
-            (AicTlsAsyncOp*)aic_rt_slot_take(&aic_rt_tls_async_ops, aic_rt_tls_async_op_limit);
-        if (op != NULL || waited_ms >= 4 * AIC_RT_TLS_WAIT_SLICE_MS) {
-            return op;
-        }
-        int64_t open = 0;
-        for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_tls_async_ops); ++i) {
-            open += aic_rt_tls_op_id_at(i) != 0;
-        }
-        if (open >= aic_rt_tls_async_op_limit) {
-            return NULL;
-        }
-        aic_rt_time_sleep_ms(1);
-    }
-}
-
-/* `payload` belongs to the operation, or is released here on failure. */
-static int64_t aic_rt_tls_async_submit(
-    int op_kind,
-    int64_t tls_handle,
-    int64_t max_bytes,
-    int64_t timeout_ms,
-    char* payload,
-    int64_t payload_len,
-    int64_t* out_op
-) {
-    AicTlsAsyncOp* op = aic_rt_tls_async_take_slot();
-    if (op == NULL) {
-        free(payload);
-        return 8;
-    }
-    int has_mutex = pthread_mutex_init(&op->mutex, NULL) == 0;
-    if (!has_mutex || pthread_cond_init(&op->cond, NULL) != 0) {
-        if (has_mutex) {
-            pthread_mutex_destroy(&op->mutex);
-        }
-        aic_rt_slot_put(&aic_rt_tls_async_ops, op);
-        free(payload);
-        return 7;
-    }
-    atomic_store(&op->owned_slot.owners, 1);
-    op->done = 0;
-    op->claimed = 0;
-    op->abandoned = 0;
-    op->worker_running = 1;
-    op->op_kind = op_kind;
-    op->tls_handle = tls_handle;
-    op->max_bytes = max_bytes;
-    op->timeout_ms = timeout_ms;
-    op->payload_ptr = payload;
-    op->payload_len = payload_len;
-    op->err_code = 0;
-    op->out_int = 0;
-    op->out_string_ptr = NULL;
-    op->out_string_len = 0;
-
-    int64_t op_id = aic_rt_slot_open(op) + AIC_RT_TLS_OP_MARK;
-    AIC_RT_USE_TLS_OP(for_worker, op_id);
-    (void)atomic_fetch_add(&aic_rt_tls_async_threads, 1);
-    if (!aic_rt_worker_reuse(&aic_rt_tls_workers, for_worker, &op->worker_generation)) {
-        pthread_t worker;
-        if (pthread_create(&worker, NULL, aic_rt_tls_async_worker_main, for_worker) != 0) {
-            (void)atomic_fetch_sub(&aic_rt_tls_async_threads, 1);
-            (void)aic_rt_slot_end(op);
-            return 7;
-        }
-        (void)pthread_detach(worker);
-    }
-    for_worker = NULL;
-    if (out_op != NULL) {
-        *out_op = op_id;
-    }
-    return 0;
-}
+#endif
 
 int64_t aic_rt_tls_async_send_submit(
     int64_t tls_handle,
@@ -5206,14 +5447,8 @@ int64_t aic_rt_tls_async_send_submit(
         return 5;
     }
     char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-    return aic_rt_tls_async_submit(
-        AIC_RT_TLS_ASYNC_OP_SEND,
-        tls_handle,
-        0,
-        timeout_ms,
-        payload,
-        payload_len,
-        out_op
+    return aic_rt_async_submit(
+        1, AIC_RT_ASYNC_OP_SEND, tls_handle, 0, timeout_ms, payload, payload_len, out_op
     );
 }
 
@@ -5231,133 +5466,9 @@ int64_t aic_rt_tls_async_recv_submit(
     if (max_bytes < 0 || timeout_ms < 0) {
         return 5;
     }
-    return aic_rt_tls_async_submit(
-        AIC_RT_TLS_ASYNC_OP_RECV,
-        tls_handle,
-        max_bytes,
-        timeout_ms,
-        NULL,
-        0,
-        out_op
+    return aic_rt_async_submit(
+        1, AIC_RT_ASYNC_OP_RECV, tls_handle, max_bytes, timeout_ms, NULL, 0, out_op
     );
-}
-
-/* See aic_rt_net_async_abandon. The thread of a receive ends soon after this. */
-static void aic_rt_tls_async_abandon(AicTlsAsyncOp* op) {
-    int is_receive = op->op_kind == AIC_RT_TLS_ASYNC_OP_RECV;
-    int has_text = 0;
-    pthread_mutex_lock(&op->mutex);
-    op->abandoned = 1;
-    int is_over = !op->claimed && (op->done || is_receive);
-    if (is_over) {
-        op->claimed = 1;
-        if (!op->done) {
-            aic_rt_tls_async_cancel_locked(op);
-        }
-        has_text = is_receive && op->err_code == 0;
-        (void)aic_rt_slot_end(op);
-    }
-    pthread_mutex_unlock(&op->mutex);
-    if (has_text) {
-        AIC_RT_USE_TLS(slot, op->tls_handle);
-        if (slot != NULL) {
-            pthread_mutex_lock(&slot->mutex);
-            aic_rt_kept_put(
-                &slot->kept, op->out_int, op->out_string_ptr, (size_t)op->out_string_len
-            );
-            pthread_mutex_unlock(&slot->mutex);
-        }
-    }
-}
-
-/* A copy of an `AsyncIntOp` or `AsyncStringOp`. */
-void aic_rt_async_op_retain(int64_t id) {
-    if (id < AIC_RT_TLS_OP_MARK) {
-        aic_rt_net_async_op_retain(id);
-        return;
-    }
-    AIC_RT_USE_TLS_OP(op, id);
-    if (op != NULL) {
-        aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
-        (void)atomic_fetch_add_explicit(&op->owned_slot.owners, 1, memory_order_relaxed);
-    }
-}
-
-/* An `AsyncIntOp` or `AsyncStringOp` goes away. */
-int64_t aic_rt_async_op_end(int64_t id) {
-    if (id < AIC_RT_TLS_OP_MARK) {
-        aic_rt_net_async_op_end(id);
-        return 0;
-    }
-    AIC_RT_USE_TLS_OP(op, id);
-    if (op != NULL && atomic_fetch_sub(&op->owned_slot.owners, 1) == 1) {
-        aic_rt_tls_async_abandon(op);
-    }
-    return 0;
-}
-
-/* Takes the result of an operation and closes its handle. `op_kind` says which
- * result the caller expects. With `timeout_ms` below 0 it does not wait: it
- * returns -1 while the worker runs. */
-static int64_t aic_rt_tls_async_take_result(
-    int64_t op_handle,
-    int op_kind,
-    int64_t timeout_ms,
-    int64_t* out_value,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AIC_RT_USE_TLS_OP(op, op_handle);
-    if (op == NULL) {
-        return 5;
-    }
-    if (pthread_mutex_lock(&op->mutex) != 0) {
-        return 7;
-    }
-    if (op->op_kind != op_kind || op->claimed || op->abandoned) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (timeout_ms < 0) {
-        if (!op->done || op->worker_running) {
-            pthread_mutex_unlock(&op->mutex);
-            return -1;
-        }
-        op->claimed = 1;
-    } else {
-        op->claimed = 1;
-        struct timespec deadline;
-        int wait_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
-        while (wait_rc == 0 && (!op->done || op->worker_running)) {
-            wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
-        }
-        if (!op->done || op->worker_running) {
-            op->claimed = 0;
-            int abandoned = op->abandoned;
-            pthread_mutex_unlock(&op->mutex);
-            if (abandoned) {
-                aic_rt_tls_async_abandon(op);
-            }
-            return wait_rc == ETIMEDOUT ? 8 : 7;
-        }
-    }
-
-    int64_t err = op->err_code;
-    if (err == 0 && out_value != NULL) {
-        *out_value = op->out_int;
-    }
-    if (err == 0 && out_ptr != NULL) {
-        *out_ptr = op->out_string_ptr;
-        op->out_string_ptr = NULL;
-    }
-    if (err == 0 && out_len != NULL) {
-        *out_len = op->out_string_len;
-    }
-    pthread_mutex_unlock(&op->mutex);
-    /* The worker is at its end. When this call returns, the slot is free. */
-    (void)aic_rt_slot_end(op);
-    aic_rt_slot_wait_alone(op);
-    return err;
 }
 
 int64_t aic_rt_tls_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t* out_value) {
@@ -5368,14 +5479,7 @@ int64_t aic_rt_tls_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t
     if (timeout_ms < 0) {
         return 5;
     }
-    return aic_rt_tls_async_take_result(
-        op_handle,
-        AIC_RT_TLS_ASYNC_OP_SEND,
-        timeout_ms,
-        out_value,
-        NULL,
-        NULL
-    );
+    return aic_rt_async_take(1, op_handle, 0, timeout_ms, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_tls_async_wait_string(
@@ -5392,14 +5496,7 @@ int64_t aic_rt_tls_async_wait_string(
     if (timeout_ms < 0) {
         return 5;
     }
-    return aic_rt_tls_async_take_result(
-        op_handle,
-        AIC_RT_TLS_ASYNC_OP_RECV,
-        timeout_ms,
-        NULL,
-        out_ptr,
-        out_len
-    );
+    return aic_rt_async_take(1, op_handle, 1, timeout_ms, NULL, out_ptr, out_len);
 }
 
 int64_t aic_rt_tls_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
@@ -5407,49 +5504,26 @@ int64_t aic_rt_tls_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
     if (out_cancelled != NULL) {
         *out_cancelled = 0;
     }
-    AIC_RT_USE_TLS_OP(op, op_handle);
-    if (op == NULL) {
+    if (op_handle < AIC_RT_TLS_OP_MARK) {
         return 5;
     }
-    if (pthread_mutex_lock(&op->mutex) != 0) {
-        return 7;
-    }
-    if (!op->done) {
-        aic_rt_tls_async_cancel_locked(op);
-        if (out_cancelled != NULL) {
-            *out_cancelled = 1;
-        }
-    }
-    pthread_mutex_unlock(&op->mutex);
-    return 0;
+    return aic_rt_async_cancel(1, op_handle, out_cancelled);
 }
 
+/* Cancels the operations of `std.tls` that run, and ends the threads without operations of
+ * `std.net`. The next operation starts them again. */
 int64_t aic_rt_tls_async_shutdown(void) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_shutdown", 2);
+    aic_rt_net_async_limits_ensure();
     for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_tls_async_ops); ++i) {
-        AIC_RT_USE_TLS_OP(op, aic_rt_tls_op_id_at(i));
-        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-            continue;
-        }
-        int64_t interrupt_handle = 0;
-        if (!op->done) {
-            interrupt_handle = op->tls_handle;
-            aic_rt_tls_async_cancel_locked(op);
-        }
-        int unused = !op->claimed && !op->worker_running;
-        if (unused) {
-            op->claimed = 1;
-        }
-        pthread_mutex_unlock(&op->mutex);
-        if (unused) {
-            (void)aic_rt_slot_end(op);
-        }
-        AIC_RT_USE_TLS(stream, interrupt_handle);
-        if (stream != NULL) {
-            aic_rt_net_wake_users(stream->fd);
+        int64_t handle = aic_rt_slot_handle_at(&aic_rt_tls_async_ops, i);
+        if (handle != 0) {
+            (void)aic_rt_async_cancel(1, handle + AIC_RT_TLS_OP_MARK, NULL);
         }
     }
-    aic_rt_workers_retire(&aic_rt_tls_workers);
+    for (int64_t i = 0; i < aic_rt_net_async_worker_limit; ++i) {
+        aic_rt_async_loop_stop(&aic_rt_async_loops[i]);
+    }
     return 0;
 }
 
@@ -5460,17 +5534,10 @@ int64_t aic_rt_tls_async_pressure(
     int64_t* out_queue_limit
 ) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_pressure", 2);
-    aic_rt_tls_limits_ensure();
-    int64_t active_ops = 0;
+    int64_t active_ops = aic_rt_async_active(1);
     int64_t occupied_ops = 0;
     for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_tls_async_ops); ++i) {
-        AIC_RT_USE_TLS_OP(op, aic_rt_tls_op_id_at(i));
-        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-            continue;
-        }
-        occupied_ops += 1;
-        active_ops += !op->done;
-        pthread_mutex_unlock(&op->mutex);
+        occupied_ops += aic_rt_slot_handle_at(&aic_rt_tls_async_ops, i) != 0;
     }
     if (out_active_ops != NULL) {
         *out_active_ops = active_ops;
@@ -5639,7 +5706,7 @@ static int64_t aic_rt_tls_handshake(
                 : aic_rt_tls_map_ssl_handshake_error(ssl, ssl_error, verify_server);
         }
         int64_t left = aic_rt_net_time_left(deadline_ms);
-        int64_t waited = aic_rt_net_wait_open(net_slot, net_slot->fd, want_read, left);
+        int64_t waited = aic_rt_net_wait_open(net_slot, want_read, left);
         if (waited != 0) {
             return aic_rt_tls_map_net_error(waited);
         }
@@ -6647,7 +6714,7 @@ int64_t aic_rt_tls_send(
         return 5;
     }
     int64_t sent = 0;
-    int64_t err = aic_rt_tls_send_all(NULL, tls_handle, payload_ptr, payload_len, -1, &sent);
+    int64_t err = aic_rt_tls_send_all(tls_handle, payload_ptr, payload_len, -1, &sent);
     if (err == 0 && out_sent != NULL) {
         *out_sent = sent;
     }
@@ -6672,7 +6739,7 @@ int64_t aic_rt_tls_send_timeout(
     }
     int64_t sent = 0;
     int64_t err =
-        aic_rt_tls_send_all(NULL, tls_handle, payload_ptr, payload_len, timeout_ms, &sent);
+        aic_rt_tls_send_all(tls_handle, payload_ptr, payload_len, timeout_ms, &sent);
     if (out_sent != NULL) {
         *out_sent = sent;
     }
@@ -6701,7 +6768,7 @@ int64_t aic_rt_tls_recv(
     int64_t text_len = 0;
     int64_t pos = 0;
     int64_t err =
-        aic_rt_tls_recv_some(NULL, tls_handle, max_bytes, timeout_ms, &text, &text_len, &pos);
+        aic_rt_tls_recv_some(tls_handle, max_bytes, timeout_ms, &text, &text_len, &pos);
     if (out_ptr != NULL) {
         *out_ptr = text;
     } else {
@@ -6747,9 +6814,12 @@ int64_t aic_rt_tls_recv_exact(
             int64_t pos = slot->kept.next_pos;
             int cap = missing < sizeof(bytes) ? (int)missing : (int)sizeof(bytes);
             rc = aic_rt_tls_io_locked(slot, bytes, cap, 0, &want_read, &err);
-            aic_rt_kept_put(&slot->kept, pos, bytes, rc > 0 ? (size_t)rc : 0);
+            if (rc > 0) {
+                aic_rt_kept_put(&slot->kept, pos, bytes, (size_t)rc);
+                aic_rt_net_tell(&slot->news);
+            }
         }
-        size_t seen = atomic_load(&slot->kept.len);
+        unsigned seen = atomic_load(&slot->news.changes);
         int is_late = rc > 0 && aic_rt_net_time_left(deadline_ms) == 0 &&
                       aic_rt_exact_is_late(
                           &late,
@@ -6761,6 +6831,7 @@ int64_t aic_rt_tls_recv_exact(
             return 0;
         }
         if (rc > 0) {
+            aic_rt_async_look(&slot->async);
             if (aic_rt_slot_is_closing(slot)) {
                 return 6;
             }
@@ -6771,7 +6842,7 @@ int64_t aic_rt_tls_recv_exact(
             continue;
         }
         if (err == 0) {
-            err = aic_rt_tls_wait_ready(slot, NULL, &seen, want_read, deadline_ms);
+            err = aic_rt_tls_wait_ready(slot, seen, want_read, deadline_ms);
         }
         if (err != 0) {
             return err;
@@ -6786,7 +6857,9 @@ int64_t aic_rt_tls_close(int64_t tls_handle) {
     if (slot == NULL) {
         return aic_rt_tls_handle_error(tls_handle);
     }
-    if (!aic_rt_slot_is_shared(slot)) {
+    int is_shared = aic_rt_slot_is_shared(slot);
+    aic_rt_async_close(&slot->async);
+    if (!is_shared) {
         /* No other thread waits, so the last message to the peer may block. */
         (void)aic_rt_net_set_nonblocking_state(slot->fd, 0);
     }
@@ -6794,11 +6867,13 @@ int64_t aic_rt_tls_close(int64_t tls_handle) {
     if (pthread_mutex_lock(&slot->mutex) == 0) {
         AIC_RT_TLS_NO_SIGPIPE();
         (void)SSL_shutdown(slot->ssl);
+        pthread_cond_broadcast(&slot->write_turn);
         pthread_mutex_unlock(&slot->mutex);
     }
 #endif
-    /* The other threads see the close at their next look, see
-     * aic_rt_tls_wait_ready. */
+    if (is_shared) {
+        aic_rt_net_wake_users(slot->fd, 1, &slot->news);
+    }
     return aic_rt_tls_map_net_error(aic_rt_tls_stream_leave(slot));
 }
 
@@ -7356,28 +7431,24 @@ int64_t aic_rt_tls_version(int64_t tls_handle, int64_t* out_version) {
 }
 #endif
 
-#define AIC_RT_ASYNC_POLL_SLICE_MS 5
-
 int64_t aic_rt_net_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
     AIC_RT_SANDBOX_BLOCK_NET("async_poll_int_once", 2);
-    aic_rt_net_async_limits_ensure();
     if (out_value != NULL) {
         *out_value = 0;
     }
-    return aic_rt_net_async_take_result(op_handle, 0, -1, out_value, NULL, NULL);
+    return aic_rt_async_take(0, op_handle, 0, AIC_RT_ASYNC_NO_WAIT, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_net_async_poll_string_once(int64_t op_handle, char** out_ptr, int64_t* out_len) {
     AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("async_poll_string_once", 2);
-    aic_rt_net_async_limits_ensure();
     if (out_ptr != NULL) {
         *out_ptr = NULL;
     }
     if (out_len != NULL) {
         *out_len = 0;
     }
-    return aic_rt_net_async_take_result(op_handle, 1, -1, NULL, out_ptr, out_len);
+    return aic_rt_async_take(0, op_handle, 1, AIC_RT_ASYNC_NO_WAIT, NULL, out_ptr, out_len);
 }
 
 int64_t aic_rt_tls_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
@@ -7386,7 +7457,7 @@ int64_t aic_rt_tls_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    return aic_rt_tls_async_take_result(op_handle, AIC_RT_TLS_ASYNC_OP_SEND, -1, out_value, NULL, NULL);
+    return aic_rt_async_take(1, op_handle, 0, AIC_RT_ASYNC_NO_WAIT, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_tls_async_poll_string_once(int64_t op_handle, char** out_ptr, int64_t* out_len) {
@@ -7399,47 +7470,26 @@ int64_t aic_rt_tls_async_poll_string_once(int64_t op_handle, char** out_ptr, int
     if (out_len != NULL) {
         *out_len = 0;
     }
-    return aic_rt_tls_async_take_result(op_handle, AIC_RT_TLS_ASYNC_OP_RECV, -1, NULL, out_ptr, out_len);
+    return aic_rt_async_take(1, op_handle, 1, AIC_RT_ASYNC_NO_WAIT, NULL, out_ptr, out_len);
 }
 
-/* Waits for an operation of `std.net` or `std.tls` until it ends. */
-static int64_t aic_rt_async_wait_for_end(
-    int64_t op_handle,
-    int64_t* out_value,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    int is_tls = op_handle > AIC_RT_TLS_OP_MARK;
-    int64_t timeout = is_tls ? 8 : 4;
-    int64_t not_found = is_tls ? 5 : 1;
-    int saw_timeout = 0;
-    for (;;) {
-        int64_t err;
-        if (out_ptr != NULL) {
-            err = (is_tls ? aic_rt_tls_async_wait_string : aic_rt_net_async_wait_string)(
-                op_handle, AIC_RT_ASYNC_POLL_SLICE_MS, out_ptr, out_len
-            );
-        } else {
-            err = (is_tls ? aic_rt_tls_async_wait_int : aic_rt_net_async_wait_int)(
-                op_handle, AIC_RT_ASYNC_POLL_SLICE_MS, out_value
-            );
-        }
-        if (err == timeout) {
-            saw_timeout = 1;
-            aic_rt_time_sleep_ms(1);
-            continue;
-        }
-        /* The time of the operation itself was over: that wait ended it. */
-        return err == not_found && saw_timeout ? timeout : err;
-    }
-}
-
+/* For `await`: waits for an operation of `std.net` or `std.tls` until it is over, or until no
+ * value stands for it any more. */
 int64_t aic_rt_async_poll_int(int64_t op_handle, int64_t* out_value) {
-    return aic_rt_async_wait_for_end(op_handle, out_value, NULL, NULL);
+    AIC_RT_SANDBOX_BLOCK_NET("async_wait_int", 2);
+    int is_tls = op_handle > AIC_RT_TLS_OP_MARK;
+    return aic_rt_async_take(
+        is_tls, op_handle, 0, AIC_RT_ASYNC_NO_LIMIT, out_value, NULL, NULL
+    );
 }
 
 int64_t aic_rt_async_poll_string(int64_t op_handle, char** out_ptr, int64_t* out_len) {
-    return aic_rt_async_wait_for_end(op_handle, NULL, out_ptr, out_len);
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_NET("async_wait_string", 2);
+    int is_tls = op_handle > AIC_RT_TLS_OP_MARK;
+    return aic_rt_async_take(
+        is_tls, op_handle, 1, AIC_RT_ASYNC_NO_LIMIT, NULL, out_ptr, out_len
+    );
 }
 
 #define AIC_RT_JSON_KIND_NULL 0L

@@ -127,8 +127,17 @@ std.fs [-]
   async_wait_text
   file_close
   file_flush
+  file_length
+  file_lock
+  file_read_at
+  file_read_bytes
   file_read_line
+  file_set_length
   file_sync
+  file_try_lock
+  file_unlock
+  file_write_at
+  file_write_bytes
   file_write_str
   fs_async_poll_bool_task
   fs_async_poll_bytes_task
@@ -170,10 +179,12 @@ std.fs [fs]
   metadata
   mkdir
   mkdir_all
+  mkdir_private
   move
   open_append
   open_dir
   open_read
+  open_with
   open_write
   read_bytes
   read_symlink
@@ -243,6 +254,11 @@ std.net [-]
   async_poll_accept
   async_poll_int
   async_poll_string
+  async_ready_add_accept
+  async_ready_add_int
+  async_ready_add_string
+  async_ready_next
+  async_ready_set
   async_tcp_recv
   async_tcp_recv_submit
   async_tcp_recv_submit_u32
@@ -262,6 +278,7 @@ std.net [-]
   async_wait_many_string
   async_wait_many_string_u32
   async_wait_string
+  own_first_over
   tcp_accept
   tcp_close
   tcp_get_keepalive
@@ -445,9 +462,12 @@ std.tls [-]
   tls_connect
   tls_connect_timeout
   tls_connect_with_config
+  tls_export
+  tls_peer_certificate
   tls_peer_cn
   tls_peer_fingerprint_sha256
   tls_peer_issuer
+  tls_peer_name
   tls_peer_san_entries
   tls_peer_subject
   tls_recv
@@ -462,6 +482,9 @@ std.tls [-]
   tls_send_bytes
   tls_send_bytes_timeout
   tls_send_timeout
+  tls_server
+  tls_server_accept
+  tls_session_reused
   tls_upgrade
   tls_version
   tls_version_code

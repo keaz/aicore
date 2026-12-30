@@ -40,6 +40,7 @@ String literals and other constants are static data. They are not counted and ne
 - `TcpListener`, `TcpStream`: `aic_rt_net_tcp_close`
 - `UdpSocket`: `aic_rt_net_udp_close`
 - `TlsServer`: `aic_rt_tls_server_close`
+- `AsyncReadySet`: `aic_rt_net_async_set_close`
 - `TlsStream`: `aic_rt_tls_close`
 - `ProcHandle`: `aic_rt_proc_close`, which lets the process run on
 - `ByteBuffer`: `aic_rt_buffer_close`
@@ -97,8 +98,9 @@ There is no such type without a lock for the values of one thread, on purpose. `
 
 | Operation that waits | It returns |
 |---|---|
-| `tcp_accept`, `tcp_recv`, `tcp_send`, `udp_recv_from` and their async forms | `ConnectionClosed`, within about 50 ms |
-| `tls_recv`, `tls_send` | `ConnectionClosed`, within about 25 ms |
+| `tcp_accept`, `tcp_recv`, `tcp_send` | `ConnectionClosed`, at once |
+| `udp_recv_from`, and the async forms of `std.net` | `ConnectionClosed`, within about 50 ms |
+| `tls_recv`, `tls_send` | `ConnectionClosed`, at once |
 | `proc.wait` | the exit status: the process runs on, and the thread that waits gets the result |
 | a file operation | its result, then the file closes |
 
