@@ -39,7 +39,7 @@ mod types;
 mod variants;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -2408,17 +2408,18 @@ impl<'p> Walk<'p, '_> {
             }
             return;
         }
-        for (question, is_proved) in questions
-            .into_iter()
-            .zip(self.is_safe(way, op, kind, lhs, rhs))
-        {
+        // The proof and its explanation use the same bounds on this way. Each
+        // still spends its own effort on the questions that it asks.
+        let typed = OnceCell::new();
+        let answers = self.is_safe(way, op, kind, [lhs, rhs], &typed);
+        for (question, is_proved) in questions.into_iter().zip(answers) {
             let ways = self.answers.0.entry(question).or_default();
             match is_proved {
                 true => ways.yes = true,
                 false => {
                     ways.unknown = true;
                     self.is_refuted(operation);
-                    self.explain_operation(way, (question, op, kind), [lhs, rhs], operands);
+                    self.explain_operation(way, (question, op, kind), [lhs, rhs], operands, &typed);
                 }
             }
         }
@@ -2426,7 +2427,14 @@ impl<'p> Walk<'p, '_> {
 
     /// Whether the divisor of `lhs op rhs` is not 0, and whether the result fits into the
     /// type. The result of a shift fits when its amount is allowed.
-    fn is_safe(&self, way: &Way, op: BinOp, kind: IntKind, lhs: &Known, rhs: &Known) -> [bool; 2] {
+    fn is_safe(
+        &self,
+        way: &Way,
+        op: BinOp,
+        kind: IntKind,
+        [lhs, rhs]: [&Known; 2],
+        typed: &OnceCell<Facts>,
+    ) -> [bool; 2] {
         if op.is_shift() {
             return [true, self.is_shift_amount(way, kind, rhs)];
         }
@@ -2443,7 +2451,7 @@ impl<'p> Walk<'p, '_> {
         if is_division && !kind.signed {
             return [has_divisor, true];
         }
-        let facts = self.facts_with_types(way, &[a, b], kind);
+        let facts = typed.get_or_init(|| self.facts_with_types(way, &[a, b], kind));
         let holds = |sum: Option<Sum>| sum.is_some_and(|sum| facts.prove(&sum, &self.effort));
         let result = exact(op, a, b);
         let fits = match is_division {
@@ -2476,14 +2484,13 @@ impl<'p> Walk<'p, '_> {
     /// The facts of `way`, and that `operands` of the type `kind` and all that they depend on
     /// have values of their types.
     fn facts_with_types(&self, way: &Way, operands: &[&Sum], kind: IntKind) -> Facts {
-        let mut facts = way.facts.clone();
         let atoms = operands.iter().flat_map(|operand| operand.atoms());
-        for atom in facts.connected(atoms).iter() {
-            if let Some(kind) = self.kinds.get(&atom) {
-                let limits = within(&Sum::atom(atom), *kind).into_iter().flatten();
-                limits.for_each(|limit| facts.add(limit));
-            }
-        }
+        let connected = way.facts.connected(atoms);
+        let mut facts = way.facts.with_atom_bounds(&connected, |atom| {
+            self.kinds
+                .get(&atom)
+                .map_or([None, None], |kind| bound_constants(*kind))
+        });
         for operand in operands {
             let limits = within(operand, kind).into_iter().flatten();
             limits.for_each(|limit| facts.add(limit));
@@ -2501,7 +2508,8 @@ impl<'p> Walk<'p, '_> {
         rhs: Known,
     ) -> Known {
         if self.is_strict {
-            let is_safe = kind.map(|kind| self.is_safe(way, op, kind, &lhs, &rhs));
+            let is_safe =
+                kind.map(|kind| self.is_safe(way, op, kind, [&lhs, &rhs], &OnceCell::new()));
             // An operation without an integer type calculates with floats and cannot panic.
             let is_float = kind.is_none() && self.talk.is_some();
             if !is_float && is_safe != Some([true, true]) {
@@ -2580,13 +2588,20 @@ fn exact(op: BinOp, a: &Sum, b: &Sum) -> Option<Sum> {
     }
 }
 
+/// Constants for `sum - min` and `max - sum`. Neither the opposite of the
+/// smallest `Int128` nor the largest `UInt128` fits in an `i128`.
+fn bound_constants(kind: IntKind) -> [Option<i128>; 2] {
+    let high = (kind.signed || kind.bits < 128).then(|| kind.max());
+    [kind.min().checked_neg(), high]
+}
+
 /// What is true for a value of the type `kind`: these sums are not negative.
 fn within(sum: &Sum, kind: IntKind) -> [Option<Sum>; 2] {
-    let above_min = sum.plus(-1, &Sum::number(kind.min()));
-    // `UInt128` has values above the largest `i128`.
-    let has_max = kind.signed || kind.bits < 128;
-    let below_max = Sum::number(kind.max()).plus(-1, sum);
-    [above_min, below_max.filter(|_| has_max)]
+    let [low, high] = bound_constants(kind);
+    [
+        low.and_then(|n| sum.plus(1, &Sum::number(n))),
+        high.and_then(|n| Sum::number(n).plus(-1, sum)),
+    ]
 }
 
 /// What is true for the amount of a shift of a value of the type `kind`: these sums are not
@@ -2847,10 +2862,26 @@ fn changes_in_closures(block: &ir::Block, scope: &Scope, changed: &mut BTreeSet<
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{functions, walked, Answer, Question, Scope, MAX_EFFORT};
+    use super::{functions, walked, within, Answer, IntKind, Question, Scope, Sum, MAX_EFFORT};
     use crate::driver::run_frontend;
     use crate::ir;
     use crate::loop_clauses::condition;
+
+    #[test]
+    fn type_bounds_keep_only_representable_sums() {
+        for bits in [8, 16, 32, 64, 128] {
+            for signed in [false, true] {
+                let kind = IntKind { bits, signed };
+                let values = [Sum::atom(0), Sum::number(i128::MIN), Sum::number(i128::MAX)];
+                for value in values {
+                    let low = value.plus(-1, &Sum::number(kind.min()));
+                    let high = Sum::number(kind.max()).plus(-1, &value);
+                    let high = high.filter(|_| signed || bits < 128);
+                    assert_eq!(within(&value, kind), [low, high], "{kind:?}, {value:?}");
+                }
+            }
+        }
+    }
 
     /// The work for the function `f`, and whether the invariant of its last loop is proved.
     fn work(name: &str, items: &str, body: &str) -> (usize, bool) {
