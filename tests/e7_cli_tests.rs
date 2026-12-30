@@ -11126,7 +11126,9 @@ fn a_dependency_without_a_folder_is_an_error_at_its_line() {
 
 #[test]
 fn a_package_can_name_the_version_of_aic_that_it_needs() {
-    for fitting in [">=0.1.0", "^0.1.0", "*", ">=0.1.0,<9.0.0"] {
+    let version = env!("CARGO_PKG_VERSION");
+    let compatible = format!("^{version}");
+    for fitting in [">=0.1.0", &compatible, "*", ">=0.1.0,<9.0.0"] {
         let manifest = format!("[package]\naic = \"{fitting}\"\n");
         assert_eq!(check_manifest(&manifest), [""; 0], "{fitting}");
     }
@@ -11135,7 +11137,6 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
         ["E2128 2:7 invalid semantic version '9.0'"]
     );
     // It is the first error, because a newer `aic` can know the other line.
-    let version = env!("CARGO_PKG_VERSION");
     let message = |line: u32| {
         format!("E2130 {line}:7 this package needs `aic` in version `>=9.0.0`, and this is `aic` {version}")
     };
