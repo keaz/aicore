@@ -191,7 +191,7 @@ fn main() -> Int {
 }
 ```
 
-Do not wrap the value in a closure to get around the error: the closure keeps the value too, and taking it out is `E1327`.
+Do not wrap the value in a closure to get around the error: the closure keeps the value too, and taking it out is `E1327`. A task gets a value for good as an argument: `concurrent.try_spawn_with(value, |value| ..)`.
 
 A `for` loop takes a vector of unique values: after `for m in maps { .. }`, `maps` is gone. Use an index to keep it: `for i in 0..vec.vec_len(maps) { total = total + map.size(maps[i]); }`. A loop over a `Map` or `Set` only reads it: the map is still there after `for entry in m { .. }`.
 

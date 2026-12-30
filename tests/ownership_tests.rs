@@ -1209,6 +1209,12 @@ fn the_help_for_an_element_names_the_functions_that_take_it() {
             takes_element,
             "{help:?} for {body}"
         );
+        assert_eq!(
+            help.iter()
+                .any(|help| help.contains("`concurrent.try_spawn_with(m, |m| ..)`")),
+            body.contains("||"),
+            "{help:?} for {body}"
+        );
     }
 }
 

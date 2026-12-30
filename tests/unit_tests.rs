@@ -8526,6 +8526,9 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
         "try_spawn(|| -> Fn() -> Int { || -> Int { 1 } })",
         "try_spawn_named(\"task\", || -> Fn() -> Int { || -> Int { 1 } })",
         "try_spawn_with_stack(1000000, || -> Fn() -> Int { || -> Int { 1 } })",
+        "try_spawn_with(1, |n| -> Fn() -> Int { || -> Int { n } })",
+        "try_spawn_with(|| -> Int { 1 }, |f| -> Int { f() })",
+        "try_scoped(|scope: Scope| -> Int { let _task = try_scope_spawn_with(scope, || -> Int { 1 }, |f| -> Int { f() }); 0 })",
         "try_scoped(|scope: Scope| -> Int { let _task = try_scope_spawn(scope, || -> Fn() -> Int { || -> Int { 1 } }); 0 })",
     ] {
         fs::write(

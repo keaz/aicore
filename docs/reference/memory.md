@@ -89,7 +89,7 @@ let mine = try_arc_clone(shared)?;
 let task = try_spawn(|| -> Int { serve(mine) })?;
 ```
 
-`serve` takes an `Arc[TcpListener]`, and `let Ok(listener) = arc_get(mine) else { ... };` gives it a name for the listener, which closes when the last `Arc` goes away. The `Arc` keeps the handle, so a call that takes it over, such as `tcp_close` or `proc.wait`, is `E1327`. To hand a handle over for good, send it through a channel: `recv` returns it to the other task, which owns it then. [`examples/io/shared_listener.aic`](../../examples/io/shared_listener.aic) shows both.
+`serve` takes an `Arc[TcpListener]`, and `let Ok(listener) = arc_get(mine) else { ... };` gives it a name for the listener, which closes when the last `Arc` goes away. The `Arc` keeps the handle, so a call that takes it over, such as `tcp_close` or `proc.wait`, is `E1327`. To hand a handle over for good, start the task with it: `try_spawn_with(stream, |stream| -> () { .. })` gives it to the closure as an argument, and the task owns it then. For a task that runs already, send it through a channel: `recv` returns it to the other task. [`examples/io/shared_listener.aic`](../../examples/io/shared_listener.aic) shows both.
 
 **One connection in several values.** Keep it in a `Mutex[TcpStream]`. Copies of a struct with such a field share the lock, `lock` gives `guard.value` to the functions of `std.net`, and the last copy closes the connection. The recipe [Share One Connection](../agent-recipes/memory-ownership.md#share-one-connection) shows a client with an early close and one without a connection.
 
@@ -1355,7 +1355,7 @@ These limits belong to the model. No later version is planned to remove them.
 | A key of a `Map` and a member of a `Set` cannot have one owner (`E1362`). | Use a number or a text that names the value as the key. |
 | Nothing takes a value with one owner out of a `Map`. | Change it in its place, or use a `Vec`, which has `vec.take_at`. |
 | A `for` loop over a `Vec` of values with one owner takes the vector. | Use an index to keep it: `for i in 0..vec.vec_len(maps) { map.size(maps[i]); }`. |
-| A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. |
+| A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. Give a value to a task as an argument, with `try_spawn_with`. |
 | A panic and `exit` call no method of `#[must_end(..)]`. | Put a part with a `drop` method or a handle into the value, see [Values that must be ended](#values-that-must-be-ended). |
 | `Drop` works for a struct or enum of your program, generic or not, and for a handle type such as `Map[String, Int]`. For `String`, `Vec`, a tuple and other types it is `E1375`. | Put the value into a struct. |
 | The signature does not show whether a function takes a parameter, so a change of the body can break its callers. | Look at the mode, see [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter). `aic diff --semantic` finds such a change between two versions. |

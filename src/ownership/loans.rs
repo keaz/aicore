@@ -598,7 +598,7 @@ impl Walker<'_, '_> {
                 let owners = self.views_of(&place).into_iter();
                 open.extend(owners.filter_map(|(owner, _)| match owner {
                     Owner::Place(place) => Some(place),
-                    Owner::Other(_) => None,
+                    Owner::Closure | Owner::Other(_) => None,
                 }));
             }
             let is_changed = |place: &Place| changing.iter().any(|other| place.overlaps(other));

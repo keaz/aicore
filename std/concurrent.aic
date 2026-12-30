@@ -1049,6 +1049,47 @@ fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], 
     aic_conc_spawn_fn_intrinsic(f)
 }
 
+/// Starts `f` in a thread of its own and gives it `value`. A closure can run more than once, so it
+/// keeps what it holds, and a value with one owner cannot leave it. A value that comes as the
+/// argument belongs to the task: it can close a connection, or upgrade it to TLS.
+///
+/// The errors are those of `try_spawn`. The value ends when the task cannot start, so a connection
+/// closes then.
+///
+/// ## Example
+/// ```aic
+/// import std.map;
+/// let ages: Map[String, Int] = map.new_map();
+/// let Ok(task) = concurrent.try_spawn_with(ages, |mine| -> Int {
+///     let mine = map.insert(mine, "Ann", 42);
+///     map.get(mine, "Ann").unwrap_or(0)
+/// }) else { panic("no thread") };
+/// assert_eq(concurrent.join(task).unwrap_or(0), 42);
+/// ```
+fn try_spawn_with[V, T, effect E](value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
+    let taken = place_for_task(value)?;
+    try_spawn(|| -> T { run_with_value(taken, f) })
+}
+
+/// The runtime part of `try_spawn_with` and `try_scope_spawn_with`: a channel that has `value`.
+pub(crate) fn place_for_task[V](value: V) -> Result[Receiver[V], ConcurrencyError] effects { concurrency } {
+    let id = aic_conc_channel_int_intrinsic(1)?;
+    let gives: Sender[V] = aic_conc_own_handle_intrinsic(Sender { handle: id });
+    let takes: Receiver[V] = aic_conc_own_handle_intrinsic(Receiver { handle: id });
+    match send(gives, value) {
+        Ok(_) => Ok(takes),
+        Err(_) => Err(Io()),
+    }
+}
+
+/// The body of a task with a value.
+pub(crate) fn run_with_value[V, T, effect E](taken: Receiver[V], f: Fn(V) -> T effects { panic, E }) -> T effects { concurrency, panic, E } {
+    match recv(taken) {
+        Ok(value) => f(value),
+        Err(_) => unreachable("the value of the task is gone"),
+    }
+}
+
 /// Starts `f` in a thread of its own. Use `try_spawn` instead: when no thread can start, this
 /// function returns a task that does not exist, and `join` returns `NotFound`.
 ///
@@ -1314,6 +1355,27 @@ fn scoped_run_with_scope[T, effect E](created_scope: Scope, f: Fn(Scope) -> T ef
 /// ```
 fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
     aic_conc_scope_spawn_fn_intrinsic(scope, f)
+}
+
+/// Starts `f` as `try_scope_spawn` does and gives it `value`, as `try_spawn_with`: the value belongs
+/// to the task. It ends when the task cannot start.
+///
+/// ## Example
+/// ```aic
+/// import std.map;
+/// let result = concurrent.try_scoped(|scope: Scope| -> Int {
+///     match concurrent.try_scope_spawn_with(scope, map.new_map::[String, Int](), |mine| -> Int {
+///         map.size(map.insert(mine, "Ann", 42))
+///     }) {
+///         Ok(task) => concurrent.join(task).unwrap_or(0),
+///         Err(_) => 0,
+///     }
+/// });
+/// assert_eq(result.unwrap_or(0), 1);
+/// ```
+fn try_scope_spawn_with[V, T, effect E](scope: Scope, value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
+    let taken = place_for_task(value)?;
+    try_scope_spawn(scope, || -> T { run_with_value(taken, f) })
 }
 
 /// The same as `try_scope_spawn`, without an error. Use `try_scope_spawn` instead: when no thread

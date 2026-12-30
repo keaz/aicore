@@ -729,6 +729,8 @@ enum KeptHow {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
     Place(Place),
+    /// The closure whose body is checked.
+    Closure,
     Other(String),
 }
 
@@ -2855,7 +2857,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             if self.refused_captures.contains(&self.roots[alias.root].name) {
                 return false;
             }
-            let owner = Owner::Other("the closure".to_string());
+            let owner = Owner::Closure;
             let ty = self.place_type(alias).unwrap_or_default();
             self.report_kept(&self.describe(place), &ty, &owner, span, only_if);
             return false;
@@ -2937,9 +2939,23 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         let is_vec = matches!(owner, Owner::Place(place)
             if self.place_type(place).is_some_and(|ty| short_name(&ty) == "Vec"));
+        let is_captured = match owner {
+            Owner::Place(place) => self.roots[place.root].kind == RootKind::Captured,
+            Owner::Closure => true,
+            Owner::Other(_) => false,
+        };
         let owner = self.describe_owner(owner);
         let message = format!("cannot move {what}: it belongs to {owner}, which keeps it");
-        let help = if is_vec {
+        let help = if is_captured {
+            let is_name =
+                !name.is_empty() && !name.contains(|c: char| c != '_' && !c.is_alphanumeric());
+            let (value, param) = match name {
+                "" => ("value", "value"),
+                name if is_name => (name, name),
+                name => (name, "value"),
+            };
+            format!("a closure can run more than once: give it the value as an argument. A task gets it with `concurrent.try_spawn_with({value}, |{param}| ..)` or `concurrent.try_scope_spawn_with`")
+        } else if is_vec {
             format!("use the value while {owner} holds it, or take it out: `vec.take_at` and `vec.swap_remove` return the element and the `Vec` without it")
         } else {
             format!("use the value while {owner} holds it, or move {owner} as a whole")
@@ -2979,6 +2995,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 "the closure".to_string()
             }
             Owner::Place(place) => format!("'{}'", self.describe(place)),
+            Owner::Closure => "the closure".to_string(),
             Owner::Other(what) => what.clone(),
         }
     }
@@ -3205,7 +3222,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 Owner::Place(place) => {
                     self.roots[place.root].kind == RootKind::Temporary || self.is_moved(place)
                 }
-                Owner::Other(_) => false,
+                Owner::Closure | Owner::Other(_) => false,
             })
             .cloned()
             .collect();

@@ -296,7 +296,7 @@ A client that comes back can continue its session, which saves the slow part of 
 
 ## Server Example (many clients)
 
-The loop only accepts connections. Each client makes its handshake in a task of its own, so one that sends nothing holds nobody else. A closure keeps what it holds (`E1327`), so the connection goes to the task through a channel. The settings are the same for all tasks, so they are in an `Arc`.
+The loop only accepts connections. Each client makes its handshake in a task of its own, so one that sends nothing holds nobody else. `try_spawn_with` gives the connection to the task for good. The settings are the same for all tasks, so they are in an `Arc`.
 
 ```aic
 module docs.std_api.tls_server;
@@ -307,8 +307,7 @@ import std.net;
 import std.option;
 import std.tls;
 
-fn answer(connections: Receiver[TcpStream], server: Arc[TlsServer]) -> () effects { net, concurrency } {
-    let Ok(connection) = recv(connections) else { return };
+fn answer(connection: TcpStream, server: Arc[TlsServer]) -> () effects { net, concurrency } {
     let Ok(settings) = arc_get(server) else { return };
     let Ok(client) = tls_server_accept(settings, connection, 5000) else { return };
     let _sent = tls_send(client, "hello");
@@ -322,10 +321,8 @@ fn main() -> Int effects { net, fs, concurrency, diverge } capabilities { net, f
     let Ok(listener) = tcp_listen("127.0.0.1:9443") else { return 1 };
     while true {
         let Ok(connection) = tcp_accept(listener, 60000) else { continue };
-        let Ok((gives, takes)) = try_buffered_channel::[TcpStream](1) else { continue };
         let Ok(shared) = try_arc_clone(server) else { continue };
-        let _sent = send(gives, connection);
-        let _task = try_spawn(|| -> () { answer(takes, shared) });
+        let _task = try_spawn_with(connection, |connection| -> () { answer(connection, shared) });
     };
     0
 }

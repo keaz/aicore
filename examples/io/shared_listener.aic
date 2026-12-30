@@ -4,7 +4,8 @@
 // - An `Arc` owns the listener, and each task gets a `try_arc_clone`. The listener
 //   closes when the last `Arc` goes away.
 // - A channel hands a connection over. The task that receives it owns it, so it can
-//   call `tcp_close`, which an `Arc` does not allow.
+//   call `tcp_close`, which an `Arc` does not allow. For one connection and a new task,
+//   `try_spawn_with` does the same.
 
 import std.bytes;
 import std.concurrent;

@@ -57,13 +57,10 @@ fn client_config(name: Option[String]) -> TlsConfig {
     }
 }
 
-fn answer(connections: Receiver[TcpStream], server: Arc[TlsServer]) -> ()
+fn answer(connection: TcpStream, server: Arc[TlsServer]) -> ()
     effects { concurrency, net }
     capabilities { concurrency, net }
 {
-    let Ok(connection) = recv(connections) else {
-        return;
-    };
     let Ok(settings) = arc_get(server) else {
         return;
     };
@@ -82,16 +79,12 @@ fn serve(listener: TcpListener, server: Arc[TlsServer], count: Int) -> ()
         let Ok(connection) = tcp_accept(listener, 10000) else {
             return;
         };
-        // A closure keeps what it holds. The channel gives the connection to the task for good.
-        let Ok(gives, takes) = try_buffered_channel::[TcpStream](1) else {
-            return;
-        };
         let Ok(shared) = try_arc_clone(server) else {
             return;
         };
-        let _sent = send(gives, connection);
-        let _task = try_spawn(|| -> () {
-            answer(takes, shared)
+        // The task gets the connection for good, so it can upgrade it to TLS.
+        let _task = try_spawn_with(connection, |connection| -> () {
+            answer(connection, shared)
         });
     }
 }

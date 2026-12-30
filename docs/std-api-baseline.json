@@ -1849,6 +1849,15 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "place_for_task[V](value: V) -> Result[Receiver[V], ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      },
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "poll_value_task[T](task: Task[T]) -> Result[Option[T], ConcurrencyError] effects { concurrency }"
     },
     {
@@ -1880,6 +1889,12 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "recv_timeout[T](rx: Receiver[T], timeout_ms: Int) -> Result[T, ChannelError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "run_with_value[V, T, effect E](taken: Receiver[V], f: Fn(V) -> T effects { panic, E }) -> T effects { concurrency, panic, E }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2078,6 +2093,14 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "try_scope_spawn_with[V, T, effect E](scope: Scope, value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }",
+      "modes": {
+        "value": "takes"
+      }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
@@ -2102,6 +2125,14 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_spawn_with[V, T, effect E](value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",

@@ -89,12 +89,13 @@ struct IntRwLock { pub(crate) handle: Int }
 ## API
 
 Typechecker compatibility rule: `std.concurrent.spawn`, `spawn_named`, `scope_spawn`, `send`, and `try_send`
-enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures. The same holds for `try_spawn`, `try_spawn_named`, `try_spawn_with_stack` and `try_scope_spawn`.
+enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures. The same holds for `try_spawn`, `try_spawn_named`, `try_spawn_with_stack` and `try_scope_spawn`, and for both types of `try_spawn_with` and `try_scope_spawn_with`.
 A task runs its closure later, so the effects of the closure count for the function that starts the task, except `panic`: `join` returns a panic as `Err(Panic)` ([Effect variables](reference/effects.md#effect-variables)).
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
 ```aic fragment
 fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
+fn try_spawn_with[V, T, effect E](value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_spawn_with_stack[T, effect E](stack_bytes: Int, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
@@ -106,6 +107,7 @@ fn receiver_handle_u32[T](rx: Receiver[T]) -> Result[ConcurrencyHandleU32, Concu
 
 fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
+fn try_scope_spawn_with[V, T, effect E](scope: Scope, value: V, f: Fn(V) -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
 fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
@@ -177,8 +179,8 @@ fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { co
 
 The runtime can have no room for a new object, so each function that creates one
 returns a `Result`: `try_channel`, `try_buffered_channel`,
-`try_spawn`, `try_spawn_named`, `try_spawn_with_stack`, `try_scoped`,
-`try_scope_spawn`, `try_arc_new`, `try_arc_clone`, `try_atomic_int`, `try_atomic_bool`, `try_thread_local`,
+`try_spawn`, `try_spawn_with`, `try_spawn_named`, `try_spawn_with_stack`, `try_scoped`,
+`try_scope_spawn`, `try_scope_spawn_with`, `try_arc_new`, `try_arc_clone`, `try_atomic_int`, `try_atomic_bool`, `try_thread_local`,
 `try_new_mutex` and `try_new_rwlock`. `Io` means that there is no room. A value
 or closure that the function got is dropped then.
 
@@ -474,6 +476,7 @@ These parts are not in `std` any more. A program that uses one gets an error wit
   - Runtime uses one host thread for each task. The tables of handles and payloads grow as needed. All tables can be used by several threads at the same time; see [Objects and Threads](#objects-and-threads).
   - `try_spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
   - `join(task)` / `join_value(task)` block until completion and return the result of the closure itself, without a copy.
+  - `try_spawn_with(value, f)` gives `value` to `f`, so the task owns it: a connection that the task closes or upgrades to TLS, for example. When the task cannot start, `value` ends. `try_scope_spawn_with(scope, value, f)` is the same for a scope.
   - `try_spawn_named(name, f)` behaves like `try_spawn`, additionally attaching best-effort OS thread names on supported platforms.
   - `try_spawn_with_stack(stack_bytes, f)` behaves like `try_spawn`, for a recursion that needs more than the 8 MiB of a normal task ([sizes and errors](reference/memory.md#running-out-of-stack)).
 - Scoped threads:

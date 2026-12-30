@@ -972,13 +972,13 @@ checks at run time without a proof: 4
     not proved: index < values.len()
   trust_report.aic:46:9: requires (function value): `labs` in verify.trust_report::main
     not proved: value > -9223372036854775808
-  std: 269 places, 185 proved (85 without a check), 84 open
+  std: 270 places, 185 proved (85 without a check), 85 open
     overflow  153 places, 109 proved (85 without a check), 44 open
     index     52 places, 17 proved, 35 open
     division  37 places, 36 proved, 1 open
     requires  25 places, 23 proved, 2 open
     ensures   1 place, 0 proved, 1 open
-    panic     1 place, 0 proved, 1 open
+    panic     2 places, 0 proved, 2 open
 packages without `panic = "deny"`: 0
 functions of the runtime that the program reaches: 4
   std.io: 1

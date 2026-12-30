@@ -17133,16 +17133,32 @@ impl<'a> Checker<'a> {
                 | "try_spawn"
                 | "spawn_named"
                 | "try_spawn_named"
+                | "try_spawn_with"
                 | "try_spawn_with_stack"
                 | "scope_spawn"
                 | "try_scope_spawn"
+                | "try_scope_spawn_with"
         ) {
             return;
         }
-
-        let Some(generic_name) = sig.generic_params.first() else {
-            return;
+        // A task gets the value of the first parameter, and gives back that of the second one.
+        let count = if resolved_name.ends_with("spawn_with") {
+            2
+        } else {
+            1
         };
+        for generic_name in sig.generic_params.iter().take(count) {
+            self.enforce_send(generic_name, sig, generic_bindings, span);
+        }
+    }
+
+    fn enforce_send(
+        &mut self,
+        generic_name: &str,
+        sig: &FnSig,
+        generic_bindings: &BTreeMap<String, String>,
+        span: crate::span::Span,
+    ) {
         let Some(bound_ty) = generic_bindings.get(generic_name) else {
             return;
         };

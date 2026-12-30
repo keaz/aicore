@@ -395,7 +395,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1324` | `impl Trait for Type`. | Write `impl Trait[Type] { .. }`. |
 | `E1325` | A form of another language: `var`, `elif`, `x++`, `a ? b : c`, `T[]`. | Write the form that the message names. |
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
-| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`, or changing it through a second name. | Use or change the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
+| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`, or changing it through a second name. | Use or change the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`, and `concurrent.try_spawn_with(value, ..)` gives a value to a task as an argument. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
 | `E1332` | A reference gets away from its place. | Store, return or capture the value: `T` in place of `Ref[T]`. |
 | `E1333` | An argument overlaps with a `RefMut` argument. | Read the value into a variable before the call. |
