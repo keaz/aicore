@@ -241,7 +241,7 @@ Some enums need no number. This is so for two variants when one has no payload a
 
 **No C code may depend on this.** It can change with each version of the compiler. An `extern` function takes no enum ([`E2123`](diagnostic-codes.md)), and an exported function that takes or returns one is for code of the same compiler only. Give C code a number for the variant and the values as arguments of their own.
 
-A payload containing `Int128` or `UInt128` shares the area even when the integer is inside another enum or a struct. For example, variants holding `(UInt128, String)`, `(UInt128, Int)`, `(UInt128, Bool)` and `(UInt128, Char)` together take 64 bytes on macOS arm64, including the tag. On x86-64 before LLVM 18 the alignment of the integer is 8 bytes and the same enum takes 48. A reference sees the same layout as a standalone payload in either case. See [wide_enum.aic](../examples/types/wide_enum.aic).
+A payload containing `Int128` or `UInt128` shares the area even when the integer is inside another enum or a struct. For example, variants holding `(UInt128, String)`, `(UInt128, Int)`, `(UInt128, Bool)` and `(UInt128, Char)` together take 64 bytes on macOS arm64, including the tag. On x86-64 before LLVM 18 the alignment of the integer is 8 bytes and the same enum takes 48. On wasm32 before LLVM 20 the integer also has an alignment of 8 bytes. A reference sees the same layout as a standalone payload in either case. See [wide_enum.aic](../examples/types/wide_enum.aic).
 
 Built-in templates are included:
 

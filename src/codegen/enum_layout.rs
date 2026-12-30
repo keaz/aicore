@@ -37,7 +37,7 @@ thread_local! {
     /// The enums of the program that this thread translates, by the name of the type.
     static ENUMS: RefCell<BTreeMap<String, Rc<EnumLayout>>> =
         const { RefCell::new(BTreeMap::new()) };
-    /// Only the shared areas that differ on x86-64 before LLVM 18.
+    /// Shared areas that change when a 128-bit integer has an alignment of 8.
     static OLD_AREAS: RefCell<BTreeMap<String, Rc<EnumLayout>>> =
         const { RefCell::new(BTreeMap::new()) };
 }
@@ -133,7 +133,8 @@ pub(super) fn name_for(variants: &Variants) -> String {
         .collect();
     let (layout, wide_area) = EnumLayout::of(variants);
     let name = type_names::name_of_enum(&structure(&fields), &format!("{layout:?}"));
-    if wide_area && STORAGE.get() == EnumStorage::Pointers64 && enum_with_name(&name).is_none() {
+    if wide_area && STORAGE.get() != EnumStorage::FieldPerVariant && enum_with_name(&name).is_none()
+    {
         let (old, _) = EnumLayout::with_number(variants, 8);
         OLD_AREAS.with_borrow_mut(|areas| areas.insert(name.clone(), old.into()));
     }
@@ -439,7 +440,7 @@ fn parts_of(ty: &str, int128_align: u64) -> Option<Vec<Part>> {
 
 /// Gives each part its word, and returns the type of the area.
 fn words_for(payloads: &mut [(&str, Vec<Part>)], int128_align: u64) -> String {
-    // On old x86-64 two i128s can overlap by just eight bytes. Split them
+    // At alignment 8, two i128s can overlap by just eight bytes. Split them
     // before grouping so every piece starts at a multiple of its size.
     let mut pieces = Vec::new();
     for part in payloads.iter().flat_map(|(_, parts)| parts) {
@@ -919,7 +920,7 @@ impl Steps<'_> {
                 }
             };
             let value = if part.size > part.word.size {
-                // Only the low and high halves of a little-endian x86-64 i128.
+                // The low and high halves of a little-endian i128 on x86-64 or wasm32.
                 let high = self.add(format!("extractvalue {ty} {value}, {AREA}, {}", index + 1));
                 let low = self.add(format!("zext i64 {word} to i128"));
                 let high = self.add(format!("zext i64 {high} to i128"));
@@ -1170,6 +1171,59 @@ mod tests {
                     (align + shape_size, 8)
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn release_builds_use_the_target_layout_for_a_wide_payload() {
+        use crate::codegen::{
+            debug_types, ArtifactKind, ClangInput, CompileOptions, OptimizationLevel,
+            RuntimeInstrumentationOptions, ToolchainInfo,
+        };
+        for (target, storage, first_new) in [
+            ("x86_64-unknown-linux-gnu", EnumStorage::Pointers64, 18),
+            ("wasm32-unknown-unknown", EnumStorage::Pointers32, 20),
+        ] {
+            begin(storage);
+            let name = enum_of(&["i128", "{ i8*, i128 }"], false, None);
+            let mut lines = vec![
+                format!("  %v = insertvalue {name} zeroinitializer, i128 %n, 1"),
+                format!("  %r = extractvalue {name} %v, 1"),
+            ];
+            share_payloads(&mut lines);
+            let llvm = format!(
+                "{}define i128 @main(i128 %n) {{\n{}\n  ret i128 %r\n}}\n",
+                definitions(),
+                lines.join("\n")
+            );
+            let options = CompileOptions {
+                target_triple: Some(target.into()),
+                opt_level: OptimizationLevel::O2,
+                ..CompileOptions::default()
+            };
+            for (major, old) in [(first_new - 1, true), (first_new, false)] {
+                let clang = ToolchainInfo {
+                    clang_version: format!("clang version {major}"),
+                    llvm_major: major,
+                };
+                let triple = options.target_triple.as_deref();
+                assert_eq!(debug_types::has_old_layout(triple, &clang), old);
+                let input = ClangInput::new(
+                    &llvm,
+                    ArtifactKind::Exe,
+                    &options,
+                    RuntimeInstrumentationOptions::default(),
+                    old,
+                );
+                let area = if old { "i64, i64, i64" } else { "i128, i128" };
+                let expected = format!("{name} = type {{ i8, {{ {area} }} }}");
+                assert!(input.text.contains(&expected), "{target}: {}", input.text);
+                let splits = input
+                    .text
+                    .lines()
+                    .any(|line| line.starts_with("  ") && line.contains("lshr i128 %n, 64"));
+                assert_eq!(splits, old, "{target}: {}", input.text);
+            }
         }
     }
 
