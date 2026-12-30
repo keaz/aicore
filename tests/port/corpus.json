@@ -2367,6 +2367,7 @@
 "351c687e9466ee079914": {"kind": "file", "used": {"tests/map_owned_values_tests.rs": {"a_name_ends_when_its_map_changes": [{"call": "driver::run_frontend"}]}}},
 "351ffa5e56f930207d37": {"kind": "file", "used": {"src/formatter/layout.rs": {"formatter::layout::tests::a_list_that_does_not_fit_has_a_line_for_each_item": [{"call": "parser::parse_as_written"}]}}},
 "35264e1fe55f82393248": {"kind": "file", "used": {"src/patch_protocol/tests.rs": {"patch_protocol::tests::a_comment_goes_above_the_whole_item": [{"call": "parser::parse_as_written"}]}}},
+"35377176f510d4a7b8b9": {"kind": "file", "used": {"src/contracts/places.rs": {"contracts::places::tests::a_long_sum_of_calls_has_bounded_work_in_the_reports": [{"call": "package_loader"}]}}},
 "353b8daafa72bf423eb8": {"kind": "file", "used": {"src/parser.rs": {"parser::tests::a_struct_literal_in_a_head_gets_its_parentheses": [{"call": "parser::parse"}]}}},
 "353f203cbe8c21c6d2e5": {"kind": "file", "used": {"tests/memory_management_tests.rs": {"variants_that_share_an_arm_keep_their_own_values": [{"run": ["run", "{file}", "--check-leaks"]}]}}},
 "35438b76b29bd9579c26": {"kind": "file", "used": {"tests/doc_code_blocks_tests.rs": {"every_aic_code_block_in_docs_compiles": [{"run": ["build", "{file}", "--artifact", "obj", "--all-functions", "-o", "{entry}/block.o"]}, {"run": ["check", "{file}"]}]}}},
