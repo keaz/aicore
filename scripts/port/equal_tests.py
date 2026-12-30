@@ -237,8 +237,9 @@ class Comparison(Case):
     def test_a_ratio_above_its_limit_fails(self) -> None:
         candidate = self.changed("exit 1", "sleep 1; exit 1")
         options = ["--command", CHECK]
-        result = self.run_tool("all", candidate, *options, "--time-limit", "1.05")
-        self.assert_fails(result, "the time ratio is ", ", and the limit is 1.05")
+        # Far below each ratio, because a busy machine can make both programs equally slow.
+        result = self.run_tool("all", candidate, *options, "--time-limit", "0.01")
+        self.assert_fails(result, "the time ratio is ", ", and the limit is 0.01")
         result = self.run_tool("all", candidate, *options, "--memory-limit", "0.01")
         self.assert_fails(result, "the memory ratio is ", ", and the limit is 0.01")
         limits = ["--time-limit", "10000", "--memory-limit", "100"]
@@ -258,7 +259,10 @@ class Comparison(Case):
         limits = self.limits_of_make()
         self.write_list({name: [CHECK] for name in TEXTS})
         self.commit("Add pairs")
-        slow = self.changed("exit 1", "sleep 2; exit 1")
+        # On a busy machine the reference is slow too.
+        self.assertEqual(self.run_tool("all", None, "--command", CHECK)[0], 0)
+        seconds = max(2, 6 * self.report()["sides"]["reference"]["seconds"])
+        slow = self.changed("exit 1", f"sleep {seconds:.1f}; exit 1")
         self.assert_fails(self.run_tool("list", slow, *limits), "the time ratio is ")
         python = shlex.quote(sys.executable)
         large = self.changed("exit 1", f"{python} -c 'b\"x\" * 300_000_000'; exit 1")
