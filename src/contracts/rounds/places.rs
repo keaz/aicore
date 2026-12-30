@@ -8,10 +8,11 @@
 //! All of this happens only with [`Wanted`]. Without it the walk does the same work as
 //! before, so a program keeps the checks that it has.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{limits_of_shift, place, walked, within, Known, Question, Scope, Walk, Way, LEN};
-use super::{Answers, Effort, Local, Sum};
+use super::{Answers, Effort, Facts, Local, Sum};
 use crate::ast::{BinOp, INDEX_BUILTIN, REFERENCE_FIELD};
 use crate::const_eval::IntKind;
 use crate::contracts::old::old_values;
@@ -364,6 +365,7 @@ impl<'p> Walk<'p, '_> {
         (question, op, kind): (Question, BinOp, IntKind),
         values: [&Known; 2],
         operands: [Operand<'_>; 2],
+        typed: &OnceCell<Facts>,
     ) {
         if !self.writes_notes() {
             return;
@@ -379,12 +381,13 @@ impl<'p> Walk<'p, '_> {
         };
         let is_true = |sum: Option<Sum>| {
             sum.is_some_and(|sum| {
-                let operands = values.iter().filter_map(|value| match value {
-                    Known::Int(sum, _) => Some(sum),
-                    _ => None,
+                let facts = typed.get_or_init(|| {
+                    let operands = values.iter().filter_map(|value| match value {
+                        Known::Int(sum, _) => Some(sum),
+                        _ => None,
+                    });
+                    self.facts_with_types(way, &operands.collect::<Vec<_>>(), kind)
                 });
-                let operands = operands.collect::<Vec<_>>();
-                let facts = self.facts_with_types(way, &operands, kind);
                 facts.prove(&sum, &talk.effort)
             })
         };
