@@ -6645,6 +6645,63 @@ int64_t aic_rt_fs_dir_share(int64_t handle, int64_t* out_handle) {
     return AIC_RT_DIR_UNSUPPORTED;
 }
 
+int64_t aic_rt_fs_open_with(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    int64_t access,
+    int64_t create,
+    int64_t is_private,
+    int64_t* out_handle
+) {
+    (void)path_ptr;
+    (void)path_len;
+    (void)path_cap;
+    (void)access;
+    (void)create;
+    (void)is_private;
+    *out_handle = 0;
+    AIC_RT_SANDBOX_BLOCK_FS("open_with", 2);
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_open_with(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    int64_t access,
+    int64_t create,
+    int64_t is_private,
+    int64_t* out_handle
+) {
+    (void)name_ptr;
+    (void)name_len;
+    (void)name_cap;
+    (void)access;
+    (void)create;
+    (void)is_private;
+    return aic_rt_fs_dir_share(handle, out_handle);
+}
+
+int64_t aic_rt_fs_mkdir_private(const char* path_ptr, int64_t path_len, int64_t path_cap) {
+    (void)path_ptr;
+    (void)path_len;
+    (void)path_cap;
+    AIC_RT_SANDBOX_BLOCK_FS("mkdir_private", 2);
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_create_private(
+    int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap
+) {
+    (void)handle;
+    (void)name_ptr;
+    (void)name_len;
+    (void)name_cap;
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
 int64_t aic_rt_fs_dir_open_at(
     int64_t handle,
     const char* name_ptr,
@@ -6998,6 +7055,146 @@ int64_t aic_rt_fs_dir_open_at(
     return aic_rt_fs_store_file(file, in_scratch, NULL, out_handle);
 }
 
+/*
+ * `open_with`: a file for reading and writing, and a file that only its owner can open.
+ */
+
+/* What the handle can do. The numbers are those of `std.fs`. */
+#define AIC_RT_OPEN_READ_ONLY 0
+#define AIC_RT_OPEN_READ_WRITE 1
+#define AIC_RT_OPEN_APPEND_ONLY 2
+
+/* What happens with a missing file and an old one. */
+#define AIC_RT_OPEN_EXISTING 0
+#define AIC_RT_OPEN_CREATE_MISSING 1
+#define AIC_RT_OPEN_CREATE_NEW 2
+#define AIC_RT_OPEN_CREATE_EMPTY 3
+
+/* `name` is a path when `dir` is negative. */
+static int aic_rt_fs_open_name(int dir, const char* name, int flags, mode_t mode) {
+    return dir < 0 ? open(name, flags | O_CLOEXEC, mode) : aic_rt_dir_openat(dir, name, flags, mode);
+}
+
+static int aic_rt_fs_close_with(int fd, int err) {
+    close(fd);
+    errno = err;
+    return -1;
+}
+
+/* A file that is there can be open in another program already, so its permissions are not
+ * changed: it has to be private, or it is refused. */
+static int aic_rt_fs_open_private(int dir, const char* name, int flags, int64_t create) {
+    /* The file can come and go between the two calls. A link to nothing never works. */
+    for (int tries = 0; tries < 16; ++tries) {
+        if (create != AIC_RT_OPEN_EXISTING) {
+            int fd = aic_rt_fs_open_name(dir, name, flags | O_CREAT | O_EXCL, 0600);
+            if (fd >= 0) {
+                /* A umask can take rights away from the owner too. */
+                return fchmod(fd, 0600) == 0 ? fd : aic_rt_fs_close_with(fd, errno);
+            }
+            if (errno != EEXIST || create == AIC_RT_OPEN_CREATE_NEW) {
+                return -1;
+            }
+        }
+        int fd = aic_rt_fs_open_name(dir, name, flags, 0);
+        if (fd >= 0) {
+            struct stat info;
+            if (fstat(fd, &info) != 0) {
+                return aic_rt_fs_close_with(fd, errno);
+            }
+            if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 077) != 0) {
+                return aic_rt_fs_close_with(fd, EACCES);
+            }
+            if (create == AIC_RT_OPEN_CREATE_EMPTY && ftruncate(fd, 0) != 0) {
+                return aic_rt_fs_close_with(fd, errno);
+            }
+            return fd;
+        }
+        if (errno != ENOENT || create == AIC_RT_OPEN_EXISTING) {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* Returns -1 and sets `errno` when it fails. */
+static int aic_rt_fs_open_way(
+    int dir, const char* name, int64_t access, int64_t create, int64_t is_private
+) {
+    static const int access_flags[] = {O_RDONLY, O_RDWR, O_WRONLY | O_APPEND};
+    static const int create_flags[] = {0, O_CREAT, O_CREAT | O_EXCL, O_CREAT | O_TRUNC};
+    if (access < AIC_RT_OPEN_READ_ONLY || access > AIC_RT_OPEN_APPEND_ONLY ||
+        create < AIC_RT_OPEN_EXISTING || create > AIC_RT_OPEN_CREATE_EMPTY ||
+        (access == AIC_RT_OPEN_READ_ONLY && create == AIC_RT_OPEN_CREATE_EMPTY)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (is_private != 0) {
+        return aic_rt_fs_open_private(dir, name, access_flags[access], create);
+    }
+    return aic_rt_fs_open_name(dir, name, access_flags[access] | create_flags[create], 0666);
+}
+
+static const char* aic_rt_fs_open_mode(int64_t access) {
+    if (access == AIC_RT_OPEN_READ_WRITE) {
+        return "r+b";
+    }
+    return access == AIC_RT_OPEN_APPEND_ONLY ? "ab" : "rb";
+}
+
+int64_t aic_rt_fs_open_with(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    int64_t access,
+    int64_t create,
+    int64_t is_private,
+    int64_t* out_handle
+) {
+    (void)path_cap;
+    *out_handle = 0;
+    AIC_RT_SANDBOX_BLOCK_FS("open_with", 2);
+    char* path = aic_rt_dir_name(path_ptr, path_len);
+    if (path == NULL) {
+        return 4;
+    }
+    int fd = aic_rt_fs_open_way(-1, path, access, create, is_private);
+    int err = errno;
+    free(path);
+    if (fd < 0) {
+        return aic_rt_fs_map_errno(err);
+    }
+    return aic_rt_dir_store(fd, aic_rt_fs_open_mode(access), 0, out_handle);
+}
+
+int64_t aic_rt_fs_dir_open_with(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    int64_t access,
+    int64_t create,
+    int64_t is_private,
+    int64_t* out_handle
+) {
+    (void)name_cap;
+    *out_handle = 0;
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, "dir_open_with", &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    int in_scratch = slot->in_scratch;
+    int fd = aic_rt_fs_open_way(fileno(slot->file), name, access, create, is_private);
+    int err = errno;
+    aic_rt_dir_end(slot, name);
+    if (fd < 0) {
+        return aic_rt_dir_map_errno(err);
+    }
+    return aic_rt_dir_store(fd, aic_rt_fs_open_mode(access), in_scratch, out_handle);
+}
+
 int64_t aic_rt_fs_dir_read_text(
     int64_t handle,
     const char* name_ptr,
@@ -7142,6 +7339,37 @@ static int aic_rt_dir_create_entry(int parent, const char* name) {
     return mkdirat(parent, name, 0777);
 }
 
+/* Makes a directory that only its owner can use. */
+static int aic_rt_dir_create_private_entry(int parent, const char* name) {
+    if (mkdirat(parent, name, 0700) != 0) {
+        return -1;
+    }
+    struct stat info;
+    if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && (info.st_mode & 0777) == 0700) {
+        return 0;
+    }
+    /* A umask can take rights away from the owner too. */
+    if (fchmodat(parent, name, 0700, AT_SYMLINK_NOFOLLOW) == 0) {
+        return 0;
+    }
+    int err = errno;
+    (void)unlinkat(parent, name, AT_REMOVEDIR);
+    errno = err;
+    return -1;
+}
+
+int64_t aic_rt_fs_mkdir_private(const char* path_ptr, int64_t path_len, int64_t path_cap) {
+    (void)path_cap;
+    AIC_RT_SANDBOX_BLOCK_FS("mkdir_private", 2);
+    char* path = aic_rt_dir_name(path_ptr, path_len);
+    if (path == NULL) {
+        return 4;
+    }
+    int err = aic_rt_dir_create_private_entry(AT_FDCWD, path) == 0 ? 0 : errno;
+    free(path);
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
+}
+
 static int64_t aic_rt_dir_change(
     int64_t handle,
     const char* name_ptr,
@@ -7170,6 +7398,15 @@ static int64_t aic_rt_dir_change(
 int64_t aic_rt_fs_dir_create(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
     (void)name_cap;
     return aic_rt_dir_change(handle, name_ptr, name_len, "dir_create_dir", aic_rt_dir_create_entry);
+}
+
+int64_t aic_rt_fs_dir_create_private(
+    int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap
+) {
+    (void)name_cap;
+    return aic_rt_dir_change(
+        handle, name_ptr, name_len, "dir_create_private_dir", aic_rt_dir_create_private_entry
+    );
 }
 
 int64_t aic_rt_fs_dir_delete(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {

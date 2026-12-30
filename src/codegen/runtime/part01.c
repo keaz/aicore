@@ -44,6 +44,7 @@
 #include <unwind.h>
 #include <signal.h>
 #include <poll.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/select.h>
@@ -10989,8 +10990,12 @@ typedef struct {
  * What the system refuses stays in the buffer, and the next write, flush or close tries again
  * from the first byte that is missing. Until that works, no new text is accepted.
  *
- * No handle can read and write, and none has a position that a program can move. A function
- * that adds one of these has to send the buffer first.
+ * A handle of `open_with` can read and write (#756). It has one position, which belongs to the
+ * reads: that of the descriptor, with the bytes that `file` has read ahead. Its writes go to the
+ * end with `pwrite`, which does not move the position. So the buffer and the bytes read ahead can
+ * hide something from each other, and the rules are: `aic_rt_fs_before_read` comes before each
+ * read, and each function that uses the file without the buffer sends the buffer first. Who
+ * changes the file sets `is_stale`, so that the next read forgets what `file` has read ahead.
  *
  * A stack overflow can stop a thread inside of these functions, and `aic_rt_stop` then sends
  * the buffer on the same thread, which gets the lock a second time. So the slot is right at
@@ -11024,6 +11029,8 @@ typedef struct {
 } AicFsFileSlot;
 static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
 static int64_t aic_rt_fs_file_table_limit = AIC_RT_SLOT_MAX;
+    int adds_at_end;       /* the handle can read too, so a write must not move the position */
+    int is_stale;          /* the file is not what `file` has read ahead any more */
 static pthread_once_t aic_rt_fs_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_fs_limits_init(void) {
@@ -11052,11 +11059,27 @@ static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
 }
 #else
 /* Gives `len` bytes to the system and adds what it took to `*sent`. Returns 0 or the `errno`. */
-static int aic_rt_fs_write_out(int fd, const char* bytes, size_t len, size_t* sent) {
-    const size_t most = (size_t)1 << 30; /* macOS refuses more than 2 GiB in one call */
+static int aic_rt_fs_write_out(
+    AicFsFileSlot* slot,
+    const char* bytes,
+    size_t len,
+    size_t* sent
+) {
+    int fd = fileno(slot->file);
+#define AIC_RT_FS_CALL_BYTES ((size_t)1 << 30) /* macOS refuses more than 2 GiB in one call */
+
     while (*sent < len) {
         size_t rest = len - *sent;
-        ssize_t written = write(fd, bytes + *sent, rest < most ? rest : most);
+        size_t count = rest < AIC_RT_FS_CALL_BYTES ? rest : AIC_RT_FS_CALL_BYTES;
+        ssize_t written = -1;
+        if (slot->adds_at_end) {
+            struct stat info;
+            if (fstat(fd, &info) == 0) {
+                written = pwrite(fd, bytes + *sent, count, info.st_size);
+            }
+        } else {
+            written = write(fd, bytes + *sent, count);
+        }
         if (written < 0 && errno == EINTR) {
             continue;
         }
@@ -11076,7 +11099,7 @@ static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
         return 0;
     }
     char* buffer = atomic_load_explicit(&slot->buffer, memory_order_relaxed);
-    int err = aic_rt_fs_write_out(fileno(slot->file), buffer, slot->used, &slot->sent);
+    int err = aic_rt_fs_write_out(slot, buffer, slot->used, &slot->sent);
     slot->has_failed = err != 0;
     if (err == 0) {
         slot->used = 0;
@@ -11089,6 +11112,26 @@ static int aic_rt_fs_file_send(AicFsFileSlot* slot) {
 
 /* See `Dir` and `ReadDir` in `part03.c`. */
 static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir);
+
+/* Comes before each read of `file`, so that the read sees all earlier writes. Returns 0 or the
+ * `errno`. The caller has the lock of the file. */
+static int aic_rt_fs_before_read(AicFsFileSlot* slot) {
+    int err = aic_rt_fs_file_send(slot);
+#ifndef _WIN32
+    off_t position = err == 0 && slot->is_stale ? ftello(slot->file) : -1;
+    /* A pipe has no position, and what was read ahead is gone from it. */
+    if (position >= 0) {
+#ifdef __APPLE__
+        (void)fpurge(slot->file);
+#else
+        (void)fflush(slot->file);
+#endif
+        err = fseeko(slot->file, position, SEEK_SET) == 0 ? 0 : errno;
+        slot->is_stale = err != 0;
+    }
+#endif
+    return err;
+}
 
 /* The last thread that leaves a closed file writes the rest and closes it. Returns the
  * `errno` of what failed, or 0. */
@@ -11164,6 +11207,8 @@ static int64_t aic_rt_fs_store_file(
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
+    slot->adds_at_end = 0;
+    slot->is_stale = 0;
     }
     return 0;
 }

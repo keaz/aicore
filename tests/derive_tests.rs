@@ -881,6 +881,7 @@ fn every_error_of_std_has_debug() {
                 let (variant, types) = variant.split_once('(').unwrap_or((variant, ""));
                 let payload = types
                     .replace("String", "\"a\"")
+                    .replace("FsError", "AlreadyExists()")
                     .replace("NetError", "Refused()")
                     .replace("TlsError", "HostnameMismatch()");
                 let shown = match payload.strip_suffix(')') {

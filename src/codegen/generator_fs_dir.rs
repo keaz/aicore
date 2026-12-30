@@ -44,6 +44,19 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_fs_sync_dir_intrinsic" => ("aic_rt_fs_sync_dir", PLAIN, Output::Done),
         "aic_fs_file_sync_intrinsic" => ("aic_rt_fs_file_sync", PLAIN, Output::Done),
         "aic_tls_server_new_intrinsic" => ("aic_rt_tls_server_new", PLAIN, Output::Number),
+        "aic_fs_open_with_intrinsic" => ("aic_rt_fs_open_with", PLAIN, Output::Handle),
+        "aic_fs_dir_open_with_intrinsic" => ("aic_rt_fs_dir_open_with", PLAIN, Output::Handle),
+        "aic_fs_mkdir_private_intrinsic" => ("aic_rt_fs_mkdir_private", PLAIN, Output::Done),
+        "aic_fs_dir_create_private_intrinsic" => {
+            ("aic_rt_fs_dir_create_private", PLAIN, Output::Done)
+        }
+        "aic_fs_file_read_bytes_intrinsic" => ("aic_rt_fs_file_read_bytes", PLAIN, Output::Text),
+        "aic_fs_file_read_at_intrinsic" => ("aic_rt_fs_file_read_at", PLAIN, Output::Text),
+        "aic_fs_file_write_at_intrinsic" => ("aic_rt_fs_file_write_at", PLAIN, Output::Done),
+        "aic_fs_file_length_intrinsic" => ("aic_rt_fs_file_length", PLAIN, Output::Number),
+        "aic_fs_file_set_length_intrinsic" => ("aic_rt_fs_file_set_length", PLAIN, Output::Done),
+        "aic_fs_file_lock_intrinsic" => ("aic_rt_fs_file_lock", PLAIN, Output::Flag),
+        "aic_fs_file_unlock_intrinsic" => ("aic_rt_fs_file_unlock", PLAIN, Output::Done),
         "aic_tls_server_accept_intrinsic" => ("aic_rt_tls_server_accept", PLAIN, Output::Number),
         "aic_tls_session_reused_intrinsic" => ("aic_rt_tls_session_reused", PLAIN, Output::Flag),
         "aic_tls_peer_certificate_intrinsic" => {

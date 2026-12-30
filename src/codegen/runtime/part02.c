@@ -444,7 +444,10 @@ int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_le
     }
     /* One line belongs to one reader. */
     aic_rt_file_lock(slot->file);
-    int64_t result = aic_rt_fs_read_line_from(slot->file, out_ptr, out_len, out_has_line);
+    int err = aic_rt_fs_before_read(slot);
+    int64_t result = err == 0
+        ? aic_rt_fs_read_line_from(slot->file, out_ptr, out_len, out_has_line)
+        : aic_rt_fs_map_errno(err);
     aic_rt_file_unlock(slot->file);
     (void)aic_rt_fs_file_leave(slot);
     return result;
@@ -478,8 +481,9 @@ static int64_t aic_rt_io_read_into(int64_t file, char* bytes, int64_t* out_len) 
     }
     size_t len = 0;
     aic_rt_file_lock(stream);
+    int failed = slot != NULL && aic_rt_fs_before_read(slot) != 0;
     if (slot != NULL) {
-        len = fread(bytes, 1, AIC_RT_IO_CHUNK_BYTES, stream);
+        len = failed ? 0 : fread(bytes, 1, AIC_RT_IO_CHUNK_BYTES, stream);
     } else {
         /* A person or a pipe can stop after a line, so a line does not wait for more. */
         int ch = EOF;
@@ -490,8 +494,8 @@ static int64_t aic_rt_io_read_into(int64_t file, char* bytes, int64_t* out_len) 
             }
         }
     }
-    int failed = len == 0 && ferror(stream);
-    if (failed) {
+    if (len == 0 && ferror(stream)) {
+        failed = 1;
         clearerr(stream);
     }
     aic_rt_file_unlock(stream);
@@ -577,6 +581,7 @@ static void aic_rt_fs_choose_way(AicFsFileSlot* slot) {
         !S_ISREG(info.st_mode)) {
         return;
     }
+    slot->adds_at_end = (flags & O_ACCMODE) == O_RDWR;
     (void)pthread_once(&aic_rt_fs_end_once, aic_rt_fs_watch_end);
     char* buffer =
         aic_rt_fs_end_is_watched ? (char*)aic_rt_sys_try_malloc(AIC_RT_FS_BUFFER_BYTES) : NULL;
@@ -593,6 +598,7 @@ static int aic_rt_fs_file_put(AicFsFileSlot* slot, const char* text, size_t len)
     if (slot->way == AIC_RT_FS_WAY_UNKNOWN) {
         aic_rt_fs_choose_way(slot);
     }
+    slot->is_stale = slot->adds_at_end;
     if (slot->has_failed || len > AIC_RT_FS_BUFFER_BYTES - slot->used) {
         int err = aic_rt_fs_file_send(slot);
         if (err != 0) {
@@ -601,7 +607,7 @@ static int aic_rt_fs_file_put(AicFsFileSlot* slot, const char* text, size_t len)
     }
     if (slot->way == AIC_RT_FS_WAY_AT_ONCE || len >= AIC_RT_FS_BUFFER_BYTES) {
         size_t sent = 0;
-        return aic_rt_fs_write_out(fileno(slot->file), text, len, &sent);
+        return aic_rt_fs_write_out(slot, text, len, &sent);
     }
     char* buffer = atomic_load_explicit(&slot->buffer, memory_order_relaxed);
     memcpy(buffer + slot->used, text, len);
@@ -665,6 +671,330 @@ static int64_t aic_rt_fs_file_send_open(int64_t handle) {
 int64_t aic_rt_fs_file_flush(int64_t handle) {
     int64_t refused = aic_rt_fs_file_refused(handle, "file_flush");
     return refused != 0 ? refused : aic_rt_fs_file_send_open(handle);
+}
+
+/*
+ * Bytes at a position, the length of a file, and its lock (#752, #756).
+ *
+ * `pread` and `pwrite` have a position of their own, so several threads can use one handle.
+ */
+
+/* Enters the file of `handle`. Returns 0 or the error code, and then there is no slot. */
+static int64_t aic_rt_fs_file_begin(
+    int64_t handle,
+    const char* operation,
+    AicFsFileSlot** out_slot
+) {
+    int64_t refused = aic_rt_fs_file_refused(handle, operation);
+    if (refused != 0) {
+        return refused;
+    }
+    *out_slot = aic_rt_fs_file_enter(handle);
+    return *out_slot == NULL ? 4 : 0;
+}
+
+static int64_t aic_rt_fs_file_end(AicFsFileSlot* slot, int err) {
+    (void)aic_rt_fs_file_leave(slot);
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
+}
+
+/* The next bytes at `*at`, or of the stream when `at` is NULL. Returns 0 or the `errno`. Fewer
+ * bytes than `room` mean the end of the file or an error. */
+static int aic_rt_fs_read_part(
+    AicFsFileSlot* slot,
+    const int64_t* at,
+    char* bytes,
+    size_t room,
+    size_t* out_count
+) {
+    if (at == NULL) {
+        *out_count = fread(bytes, 1, room, slot->file);
+        int err = *out_count < room && ferror(slot->file) ? errno : 0;
+        if (*out_count < room) {
+            /* The file can get longer, so its end is no lasting state. */
+            clearerr(slot->file);
+        }
+        return err;
+    }
+#ifdef _WIN32
+    return ENOSYS;
+#else
+    size_t done = 0;
+    while (done < room) {
+        size_t rest = room - done;
+        size_t count = rest < AIC_RT_FS_CALL_BYTES ? rest : AIC_RT_FS_CALL_BYTES;
+        ssize_t got =
+            pread(fileno(slot->file), bytes + done, count, (off_t)(*at + (int64_t)done));
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got < 0) {
+            return errno;
+        }
+        if (got == 0) {
+            break;
+        }
+        done += (size_t)got;
+    }
+    *out_count = done;
+    return 0;
+#endif
+}
+
+/* Reads until there are `most` bytes or the file ends. The memory grows with the bytes, so a
+ * large `most` costs nothing for a small file. */
+static int aic_rt_fs_read_most(
+    AicFsFileSlot* slot,
+    const int64_t* offset,
+    size_t most,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    size_t cap = most < AIC_RT_IO_CHUNK_BYTES ? most : AIC_RT_IO_CHUNK_BYTES;
+    size_t len = 0;
+    char* bytes = (char*)malloc(cap + 1);
+    int err = 0;
+    while (len < most) {
+        if (len == cap) {
+            cap = cap > most / 2 ? most : cap * 2;
+            bytes = (char*)realloc(bytes, cap + 1);
+        }
+        size_t room = cap - len;
+        size_t count = 0;
+        int64_t at = offset == NULL ? 0 : *offset + (int64_t)len;
+        err = aic_rt_fs_read_part(slot, offset == NULL ? NULL : &at, bytes + len, room, &count);
+        len += count;
+        if (err != 0 || count < room) {
+            break;
+        }
+    }
+    /* The stream does not give these bytes a second time. The next read has the error. */
+    if (err != 0 && (offset != NULL || len == 0)) {
+        free(bytes);
+        return err;
+    }
+    bytes[len] = '\0';
+    *out_ptr = bytes;
+    *out_len = (int64_t)len;
+    return 0;
+}
+
+int64_t aic_rt_fs_file_read_bytes(
+    int64_t handle, int64_t max_bytes, char** out_ptr, int64_t* out_len
+) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    *out_len = 0;
+    if (max_bytes < 0) {
+        return 4;
+    }
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_read_bytes", &slot);
+    if (result != 0) {
+        return result;
+    }
+    aic_rt_file_lock(slot->file);
+    int err = aic_rt_fs_before_read(slot);
+    if (err == 0) {
+        err = aic_rt_fs_read_most(slot, NULL, (size_t)max_bytes, out_ptr, out_len);
+    }
+    aic_rt_file_unlock(slot->file);
+    return aic_rt_fs_file_end(slot, err);
+}
+
+int64_t aic_rt_fs_file_read_at(
+    int64_t handle, int64_t offset, int64_t max_bytes, char** out_ptr, int64_t* out_len
+) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    *out_len = 0;
+    if (offset < 0 || max_bytes < 0 || offset > INT64_MAX - max_bytes) {
+        return 4;
+    }
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_read_at", &slot);
+    if (result != 0) {
+        return result;
+    }
+    int err = 0;
+    /* Without a buffer, no text waits, and the readers do not wait for each other. */
+    if (atomic_load_explicit(&slot->buffer, memory_order_acquire) != NULL) {
+        aic_rt_file_lock(slot->file);
+        err = aic_rt_fs_file_send(slot);
+        aic_rt_file_unlock(slot->file);
+    }
+    if (err == 0) {
+        err = aic_rt_fs_read_most(slot, &offset, (size_t)max_bytes, out_ptr, out_len);
+    }
+    return aic_rt_fs_file_end(slot, err);
+}
+
+#ifndef _WIN32
+/* After a change that did not go through the buffer. The next text goes to the end of the file,
+ * and the next read looks at the file again. */
+static void aic_rt_fs_after_change(AicFsFileSlot* slot, int flags) {
+    slot->is_stale = 1;
+    if ((flags & O_ACCMODE) == O_WRONLY) {
+        (void)lseek(fileno(slot->file), 0, SEEK_END);
+    }
+}
+
+static int aic_rt_fs_write_at(AicFsFileSlot* slot, const char* bytes, size_t len, int64_t offset) {
+    int fd = fileno(slot->file);
+    int flags = fcntl(fd, F_GETFL);
+    /* Linux writes to the end of such a file, whatever the position is. */
+    if (flags < 0 || (flags & O_APPEND) != 0) {
+        return flags < 0 ? errno : EINVAL;
+    }
+    int err = aic_rt_fs_file_send(slot);
+    size_t done = 0;
+    while (err == 0 && done < len) {
+        size_t rest = len - done;
+        size_t count = rest < AIC_RT_FS_CALL_BYTES ? rest : AIC_RT_FS_CALL_BYTES;
+        ssize_t written = pwrite(fd, bytes + done, count, (off_t)(offset + (int64_t)done));
+        if (written > 0) {
+            done += (size_t)written;
+        } else if (written == 0 || errno != EINTR) {
+            err = written == 0 ? EIO : errno;
+        }
+    }
+    if (done > 0) {
+        aic_rt_fs_after_change(slot, flags);
+    }
+    return err;
+}
+#endif
+
+int64_t aic_rt_fs_file_write_at(
+    int64_t handle,
+    int64_t offset,
+    const char* content_ptr,
+    int64_t content_len,
+    int64_t content_cap
+) {
+    (void)content_cap;
+    if (offset < 0 || content_len < 0 || offset > INT64_MAX - content_len ||
+        (content_len > 0 && content_ptr == NULL)) {
+        return 4;
+    }
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_write_at", &slot);
+    if (result != 0) {
+        return result;
+    }
+#ifdef _WIN32
+    int err = ENOSYS;
+#else
+    aic_rt_file_lock(slot->file);
+    int err = aic_rt_fs_write_at(slot, content_ptr, (size_t)content_len, offset);
+    aic_rt_file_unlock(slot->file);
+#endif
+    return aic_rt_fs_file_end(slot, err);
+}
+
+int64_t aic_rt_fs_file_length(int64_t handle, int64_t* out_length) {
+    *out_length = 0;
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_length", &slot);
+    if (result != 0) {
+        return result;
+    }
+#ifdef _WIN32
+    int err = ENOSYS;
+#else
+    aic_rt_file_lock(slot->file);
+    int err = aic_rt_fs_file_send(slot);
+    struct stat info;
+    if (err == 0 && fstat(fileno(slot->file), &info) != 0) {
+        err = errno;
+    }
+    if (err == 0 && !S_ISREG(info.st_mode)) {
+        err = EINVAL;
+    }
+    if (err == 0) {
+        *out_length = (int64_t)info.st_size;
+    }
+    aic_rt_file_unlock(slot->file);
+#endif
+    return aic_rt_fs_file_end(slot, err);
+}
+
+int64_t aic_rt_fs_file_set_length(int64_t handle, int64_t length) {
+    if (length < 0) {
+        return 4;
+    }
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_set_length", &slot);
+    if (result != 0) {
+        return result;
+    }
+#ifdef _WIN32
+    int err = ENOSYS;
+#else
+    aic_rt_file_lock(slot->file);
+    int err = aic_rt_fs_file_send(slot);
+    while (err == 0 && ftruncate(fileno(slot->file), (off_t)length) != 0) {
+        err = errno == EINTR ? 0 : errno;
+    }
+    if (err == 0) {
+        aic_rt_fs_after_change(slot, fcntl(fileno(slot->file), F_GETFL));
+    }
+    aic_rt_file_unlock(slot->file);
+#endif
+    return aic_rt_fs_file_end(slot, err);
+}
+
+/* Takes the lock of an open file or directory. It belongs to the open file and not to the
+ * process, so a second handle of the same program does not get it either. `*out_locked` is 0
+ * when another handle has it and `wait` is 0. */
+int64_t aic_rt_fs_file_lock(int64_t handle, int64_t wait, int64_t* out_locked) {
+    *out_locked = 0;
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_lock", &slot);
+    if (result != 0) {
+        return result;
+    }
+#ifdef _WIN32
+    (void)wait;
+    int err = ENOSYS;
+#else
+    int err = 0;
+    while (flock(fileno(slot->file), LOCK_EX | (wait != 0 ? 0 : LOCK_NB)) != 0) {
+        err = errno;
+        if (err != EINTR) {
+            break;
+        }
+        err = 0;
+    }
+    if (err == 0) {
+        *out_locked = 1;
+        /* The owner before this one can have changed the file. */
+        aic_rt_file_lock(slot->file);
+        slot->is_stale = 1;
+        aic_rt_file_unlock(slot->file);
+    } else if (err == EWOULDBLOCK) {
+        err = 0;
+    }
+#endif
+    return aic_rt_fs_file_end(slot, err);
+}
+
+/* The texts that wait go to the system first, because the next owner of the lock reads them. */
+int64_t aic_rt_fs_file_unlock(int64_t handle) {
+    AicFsFileSlot* slot = NULL;
+    int64_t result = aic_rt_fs_file_begin(handle, "file_unlock", &slot);
+    if (result != 0) {
+        return result;
+    }
+#ifdef _WIN32
+    int err = ENOSYS;
+#else
+    aic_rt_file_lock(slot->file);
+    int err = aic_rt_fs_file_send(slot);
+    aic_rt_file_unlock(slot->file);
+    if (err == 0 && flock(fileno(slot->file), LOCK_UN) != 0) {
+        err = errno;
+    }
+#endif
+    return aic_rt_fs_file_end(slot, err);
 }
 
 /*

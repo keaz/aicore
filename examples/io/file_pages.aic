@@ -1,0 +1,61 @@
+import std.bytes;
+import std.fs;
+import std.io;
+import std.string;
+
+// Accounts in one file, with 16 bytes for each. A change writes only the bytes of one account, so
+// the file can be larger than the memory. The lock keeps a second program away from it.
+
+fn record(balance: Int) -> Bytes {
+    let digits = f"{balance}";
+    bytes.from_string(string.repeat(" ", 15 - string.byte_count(digits)) + digits + "\n")
+}
+
+fn balance(file: FileHandle, account: Int) -> Result[Int, FsError] effects { fs } {
+    let data = fs.file_read_at(file, account * 16, 16)?;
+    match string.parse_int(string.trim(bytes.to_string_lossy(data))) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(InvalidInput()),
+    }
+}
+
+fn move_money(file: FileHandle, from: Int, to: Int, amount: Int) -> Result[Bool, FsError]
+    effects { fs }
+{
+    let giver = balance(file, from)?;
+    let taker = balance(file, to)?;
+    fs.file_write_at(file, from * 16, record(giver - amount))?;
+    fs.file_write_at(file, to * 16, record(taker + amount))?;
+    fs.file_sync(file)
+}
+
+fn work(path: String) -> Result[Int, FsError] effects { fs, io } capabilities { fs, io } {
+    let mut options = fs.open_options();
+    options.create = CreateEmpty;
+    options.private = true;
+    let file = fs.open_with(path, options)?;
+    match fs.file_try_lock(file) {
+        Ok(_) => (),
+        Err(Locked) => {
+            println_str("another program uses the accounts");
+            return Ok(0);
+        },
+        Err(Fs(err)) => return Err(err),
+    };
+    for account in 0..1000 {
+        fs.file_write_bytes(file, record(account))?;
+    };
+    move_money(file, 100, 2, 40)?;
+    println_str(f"{fs.file_length(file)?} bytes for 1000 accounts");
+    balance(file, 2)
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let path = "file_pages.db";
+    match work(path) {
+        Ok(money) => println_int(money),
+        Err(_) => println_str("the accounts could not be used"),
+    };
+    let _ = fs.delete(path);
+    0
+}

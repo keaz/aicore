@@ -172,12 +172,24 @@ fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects {
 fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
+fn open_options() -> OpenOptions
+fn open_with(path: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }
+fn file_read_bytes(file: FileHandle, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }
+fn file_read_at(file: FileHandle, offset: Int, max_bytes: Int) -> Result[Bytes, FsError] effects { fs }
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }
+fn file_write_bytes(file: FileHandle, data: Bytes) -> Result[Bool, FsError] effects { fs }
+fn file_write_at(file: FileHandle, offset: Int, data: Bytes) -> Result[Bool, FsError] effects { fs }
+fn file_length(file: FileHandle) -> Result[Int, FsError] effects { fs }
+fn file_set_length(file: FileHandle, length: Int) -> Result[Bool, FsError] effects { fs }
+fn file_try_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }
+fn file_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs }
+fn file_unlock(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs }
@@ -193,6 +205,9 @@ Notes:
 
 - File-handle table capacity is bounded (`1024` runtime slots).
 - Writes to a handle wait in a buffer until `file_flush`, `file_close` or the end of the program: see [When a write reaches the file](io-filesystem.md#when-a-write-reaches-the-file).
+- `open_with` opens a file for reading and writing, or a private one: see [Open a file with options](io-filesystem.md#open-a-file-with-options).
+- `file_read_at` and `file_write_at` work at a position: see [Read and write at a position](io-filesystem.md#read-and-write-at-a-position).
+- `file_try_lock` and `file_lock` keep other programs away: see [Locks](io-filesystem.md#locks).
 - `file_sync` and `sync_dir` wait until data is on the disk: see [When a write survives a loss of power](io-filesystem.md#when-a-write-survives-a-loss-of-power).
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
 - `open_*` and `file_*` are the current handle lifecycle APIs; always pair `open_*` with `file_close`.

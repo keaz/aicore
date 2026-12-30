@@ -478,6 +478,7 @@ examples/io/exit_codes.aic formatted
 examples/io/ffi_string_view_return_demo check
 examples/io/file_flush.aic prints 42
 examples/io/file_processor.aic prints 42
+examples/io/file_pages.aic prints 42
 examples/io/fs_all_ops.aic prints 42
 examples/io/fs_async_await_bridge.aic check
 examples/io/fs_async_runtime_controls.aic check

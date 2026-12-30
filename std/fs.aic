@@ -56,6 +56,51 @@ enum FsError {
     Io,
 }
 
+/// Why a file or a directory did not get its lock.
+#[derive(Debug)]
+enum LockError {
+    /// Another handle has the lock, in this program or in another one.
+    Locked,
+    /// All other errors, for example a file system without locks.
+    Fs(FsError),
+}
+
+/// What a program can do with a file from `open_with`.
+#[derive(Debug)]
+enum FileAccess {
+    /// It reads. Every write fails with `Io`.
+    ReadOnly,
+    /// It reads and writes, at each place of the file.
+    ReadWrite,
+    /// Each write goes to the end of the file, also when other programs write to it.
+    AppendOnly,
+}
+
+/// What `open_with` does when the file is missing, and when it is there.
+#[derive(Debug)]
+enum FileCreate {
+    /// Opens the file that is there. `NotFound` when it is missing.
+    ExistingOnly,
+    /// Opens the file that is there, or makes an empty one.
+    CreateMissing,
+    /// Makes a new file. `AlreadyExists` when something has this name.
+    CreateNew,
+    /// Makes an empty file. A file that is there loses its content.
+    CreateEmpty,
+}
+
+/// How `open_with` opens a file. Begin with `open_options` and change what you need.
+///
+/// With `private: true`, only the user that runs the program can read and write the file: it has the
+/// permissions `0600` from its first moment, whatever the `umask` is. A file that is there already
+/// is not changed. It has to belong to this user and be closed to all others, else the result is
+/// `PermissionDenied`. The administrator of the machine can read each file.
+struct OpenOptions {
+    access: FileAccess,
+    create: FileCreate,
+    private: Bool,
+}
+
 /// What `metadata` says about a path. `size` is the number of bytes of a file. For a directory, the
 /// system decides what it means. When both `is_file` and `is_dir` are `false`, the path is
 /// something else, for example a device or a pipe.
@@ -65,12 +110,23 @@ struct FsMetadata {
     size: Int,
 }
 
-/// An open file, from `open_read`, `open_write`, `open_append` or a method of `Dir`. The file is
-/// closed when the owner of the handle goes away, or before that with `file_close`.
+/// An open file, from `open_read`, `open_write`, `open_append`, `open_with` or a method of `Dir`.
+/// The file is closed when the owner of the handle goes away, or before that with `file_close`.
+///
+/// ## Where a read and a write happen
+///
+/// - `file_read_line` and `file_read_bytes` go on where the last one of them stopped. Only they move
+///   this place, which is the start of the file at first.
+/// - `file_write_str` and `file_write_bytes` add to the end of the file.
+/// - `file_read_at` and `file_write_at` get their place as an argument. They move nothing, so several
+///   tasks can work in one file at the same time.
+///
+/// A read sees all earlier writes of the same handle, with each mix of these functions.
 ///
 /// ## When a write reaches the file
 ///
-/// Texts for a file wait in a buffer of 8 KiB, because a call of the system for each text is slow.
+/// Texts of `file_write_str` and `file_write_bytes` wait in a buffer of 8 KiB, because a call of the
+/// system for each text is slow. The other functions send the buffer before their own work.
 /// They reach the file when the buffer is full, with `file_flush`, when the file closes, and at the
 /// end of the program: also after `exit`, a panic, a stack overflow, or without memory. A pipe, a
 /// terminal and a device get each text at once.
@@ -257,6 +313,33 @@ intrinsic fn aic_fs_set_readonly_intrinsic(path: String, readonly: Bool) -> Resu
 /// The runtime part of `sync_dir`.
 intrinsic fn aic_fs_sync_dir_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
 
+/// The runtime part of `open_with`. The numbers are those of `open_numbers`.
+intrinsic fn aic_fs_open_with_intrinsic(path: String, access: Int, create: Int, private: Bool) -> Result[FileHandle, FsError] effects { fs };
+
+/// The runtime part of `mkdir_private`.
+intrinsic fn aic_fs_mkdir_private_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `file_read_bytes`.
+intrinsic fn aic_fs_file_read_bytes_intrinsic(file: FileHandle, max_bytes: Int) -> Result[String, FsError] effects { fs };
+
+/// The runtime part of `file_read_at`.
+intrinsic fn aic_fs_file_read_at_intrinsic(file: FileHandle, offset: Int, max_bytes: Int) -> Result[String, FsError] effects { fs };
+
+/// The runtime part of `file_write_at`.
+intrinsic fn aic_fs_file_write_at_intrinsic(file: FileHandle, offset: Int, data: String) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `file_length`.
+intrinsic fn aic_fs_file_length_intrinsic(file: FileHandle) -> Result[Int, FsError] effects { fs };
+
+/// The runtime part of `file_set_length`.
+intrinsic fn aic_fs_file_set_length_intrinsic(file: FileHandle, length: Int) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `file_lock` and `Dir.lock`. `Ok(false)` when another handle has the lock.
+intrinsic fn aic_fs_file_lock_intrinsic(file: FileHandle, wait: Bool) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `file_unlock` and `Dir.unlock`.
+intrinsic fn aic_fs_file_unlock_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
+
 /// The runtime part of `open_dir`.
 intrinsic fn aic_fs_dir_open_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
 
@@ -289,6 +372,12 @@ intrinsic fn aic_fs_dir_exists_intrinsic(dir: FileHandle, name: String) -> Bool 
 
 /// The runtime part of `list`.
 intrinsic fn aic_fs_dir_list_intrinsic(dir: FileHandle, name: String) -> Result[Vec[String], FsError] effects { fs };
+
+/// The runtime part of `open_with` of a `Dir`. The numbers are those of `open_numbers`.
+intrinsic fn aic_fs_dir_open_with_intrinsic(dir: FileHandle, name: String, access: Int, create: Int, private: Bool) -> Result[FileHandle, FsError] effects { fs };
+
+/// The runtime part of `create_private_dir`.
+intrinsic fn aic_fs_dir_create_private_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
 
 /// The runtime part of `create_dir`.
 intrinsic fn aic_fs_dir_create_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
@@ -1826,6 +1915,57 @@ fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capab
     aic_fs_open_append_intrinsic(path)
 }
 
+/// Options for reading and writing. A missing file is made with the usual permissions.
+///
+/// ## Example
+/// ```aic
+/// let mut options = fs.open_options();
+/// options.private = true;
+/// let Ok(file) = fs.open_with("passwords.db", options) else { panic("no file") };
+/// assert(fs.file_write_str(file, "ann:5f4d").is_ok());
+/// ```
+fn open_options() -> OpenOptions {
+    OpenOptions { access: ReadWrite(), create: CreateMissing(), private: false }
+}
+
+/// The numbers of the runtime for these options.
+pub(crate) fn open_numbers(options: OpenOptions) -> (Int, Int) {
+    let access = match options.access {
+        ReadOnly => 0,
+        ReadWrite => 1,
+        AppendOnly => 2,
+    };
+    let create = match options.create {
+        ExistingOnly => 0,
+        CreateMissing => 1,
+        CreateNew => 2,
+        CreateEmpty => 3,
+    };
+    (access, create)
+}
+
+/// Opens a file for reading and writing, for a new file only, or for a file that nobody else can
+/// open: `OpenOptions` has all choices.
+///
+/// `NotFound`, `AlreadyExists` and `PermissionDenied` as `FileCreate` and `OpenOptions` say.
+/// `InvalidInput` for an empty path, and for `CreateEmpty` with `ReadOnly`. On Windows, it is `Io`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// // Changes the second of three records of 4 bytes, and leaves the others.
+/// assert(fs.write_text("records.bin", "aaaabbbbcccc").is_ok());
+/// let mut options = fs.open_options();
+/// options.create = ExistingOnly;
+/// let Ok(file) = fs.open_with("records.bin", options) else { panic("no file") };
+/// assert(fs.file_write_at(file, 4, bytes.from_string("BBBB")).is_ok());
+/// assert_eq(fs.read_text("records.bin").unwrap_or(""), "aaaaBBBBcccc");
+/// ```
+fn open_with(path: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
+    let (access, create) = open_numbers(options);
+    aic_fs_open_with_intrinsic(path, access, create, options.private)
+}
+
 /// The next line of an open file, without its end. A line ends with `\n`, `\r\n` or `\r`, or with
 /// the end of the file. `Ok(None())` when there are no more lines, so an empty line is
 /// `Ok(Some(""))`.
@@ -1845,6 +1985,54 @@ fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capab
 /// ```
 fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs } {
     aic_fs_file_read_line_intrinsic(file)
+}
+
+/// The next bytes of an open file, unchanged. It waits until there are `max_bytes`, or the file
+/// ends. So fewer bytes mean the end, and no bytes mean that there are no more. When the file gets
+/// longer later, the next call returns what is new.
+///
+/// `InvalidInput` for a negative number and for a file that is closed. `Io` for a file from
+/// `open_write` or `open_append`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// assert(fs.write_text("four.txt", "abcd").is_ok());
+/// let Ok(file) = fs.open_read("four.txt") else { panic("no file") };
+/// assert(fs.file_read_bytes(file, 3) == Ok(bytes.from_string("abc")));
+/// assert(fs.file_read_bytes(file, 3) == Ok(bytes.from_string("d")));
+/// assert(fs.file_read_bytes(file, 3) == Ok(bytes.empty()));
+/// ```
+fn file_read_bytes(file: FileHandle, max_bytes: Int) -> Result[Bytes, FsError] effects { fs } {
+    match aic_fs_file_read_bytes_intrinsic(file, max_bytes) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
+}
+
+/// The bytes from `offset` on, up to `max_bytes`. Only the end of the file gives fewer bytes, and
+/// behind the end there are none. This is no error, also when the file got shorter in between.
+///
+/// The call does not move the place of `file_read_bytes`, so several tasks can read different
+/// places of one file at the same time. The memory holds only the bytes of the result, so the file
+/// can be larger than the memory.
+///
+/// `InvalidInput` for a negative number and for a file that is closed. `Io` for a file from
+/// `open_write` or `open_append`, and for a pipe.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// assert(fs.write_text("letters.txt", "abcdef").is_ok());
+/// let Ok(file) = fs.open_read("letters.txt") else { panic("no file") };
+/// assert(fs.file_read_at(file, 2, 3) == Ok(bytes.from_string("cde")));
+/// assert(fs.file_read_at(file, 5, 3) == Ok(bytes.from_string("f")));
+/// ```
+fn file_read_at(file: FileHandle, offset: Int, max_bytes: Int) -> Result[Bytes, FsError] effects { fs } {
+    match aic_fs_file_read_at_intrinsic(file, offset, max_bytes) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
 }
 
 /// Writes a text to an open file and returns `Ok(true)`. It adds no line end. The text can wait in
@@ -1869,6 +2057,150 @@ fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects {
 /// ```
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs } {
     aic_fs_file_write_str_intrinsic(file, content)
+}
+
+/// Writes bytes to the end of an open file, as `file_write_str` does with a text, and returns
+/// `Ok(true)`. They can wait in the same buffer, and the errors are the same.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(file) = fs.open_append("events.bin") else { panic("no file") };
+/// let Ok(record) = bytes.from_byte_values([0u8, 255u8]) else { panic("no bytes") };
+/// assert(fs.file_write_bytes(file, record).is_ok());
+/// assert(fs.file_close(file).is_ok());
+/// assert(fs.read_bytes("events.bin") == Ok(record));
+/// ```
+fn file_write_bytes(file: FileHandle, data: Bytes) -> Result[Bool, FsError] effects { fs } {
+    aic_fs_file_write_str_intrinsic(file, data.data)
+}
+
+/// Writes all bytes to the place `offset` of the file and returns `Ok(true)`. The file gets longer
+/// when they go over its end. A gap between the old end and `offset` reads as zeros.
+///
+/// The bytes wait in no buffer: others see them after the call. They are on the disk after
+/// `file_sync`. After an error, for example of a full disk, a part of the bytes can be in the file.
+///
+/// The call does not move the place of a read. Several tasks can write to one file, and the bytes
+/// of one call stay together in it.
+///
+/// `InvalidInput` for a negative `offset`, for a file that is closed, and for one that was opened
+/// to append, because the system adds to its end only. `Io` for a file from `open_read`, and for a
+/// pipe.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(file) = fs.open_with("page.bin", fs.open_options()) else { panic("no file") };
+/// assert(fs.file_write_at(file, 2, bytes.from_string("cd")).is_ok());
+/// assert(fs.file_write_at(file, 0, bytes.from_string("ab")).is_ok());
+/// assert(fs.file_read_at(file, 0, 10) == Ok(bytes.from_string("abcd")));
+/// ```
+fn file_write_at(file: FileHandle, offset: Int, data: Bytes) -> Result[Bool, FsError] effects { fs } {
+    aic_fs_file_write_at_intrinsic(file, offset, data.data)
+}
+
+/// The number of bytes in an open file, with all earlier writes of this handle. `InvalidInput` for
+/// something without a length, such as a pipe or a directory, and for a file that is closed.
+///
+/// ## Example
+/// ```aic
+/// let Ok(file) = fs.open_with("log.txt", fs.open_options()) else { panic("no file") };
+/// assert(fs.file_write_str(file, "hello").is_ok());
+/// assert(fs.file_length(file) == Ok(5));
+/// ```
+fn file_length(file: FileHandle) -> Result[Int, FsError] effects { fs } {
+    aic_fs_file_length_intrinsic(file)
+}
+
+/// Makes an open file `length` bytes long and returns `Ok(true)`. A shorter file loses its end, and
+/// a longer one gets zeros there. The next `file_write_str` adds to the new end.
+///
+/// `InvalidInput` for a negative `length`, for a file from `open_read` and for one that is closed.
+///
+/// ## Example
+/// ```aic
+/// let Ok(file) = fs.open_with("short.txt", fs.open_options()) else { panic("no file") };
+/// assert(fs.file_write_str(file, "hello").is_ok());
+/// assert(fs.file_set_length(file, 2).is_ok());
+/// assert_eq(fs.read_text("short.txt").unwrap_or(""), "he");
+/// ```
+fn file_set_length(file: FileHandle, length: Int) -> Result[Bool, FsError] effects { fs } {
+    aic_fs_file_set_length_intrinsic(file, length)
+}
+
+/// `Locked` when another handle has the lock, and `Ok(true)` when this one has it now.
+pub(crate) fn lock_result(result: Result[Bool, FsError]) -> Result[Bool, LockError] {
+    match result {
+        Ok(true) => Ok(true),
+        Ok(false) => Err(Locked()),
+        Err(err) => Err(Fs(err)),
+    }
+}
+
+/// Takes the lock of an open file, or returns `Err(Locked())` at once when another handle has it.
+/// With it, two programs cannot work on the same data at the same time.
+///
+/// - The lock belongs to the handle. A second handle for the same file does not get it, also in the
+///   same program. A second call for the same handle returns `Ok(true)`.
+/// - It ends with `file_unlock`, when the file closes, and when the program ends for whatever
+///   reason, also when it is killed. A program that `std.proc` starts does not have it.
+/// - It stops only those who ask for it. Everybody can still read and write the file.
+/// - The file behind the name can change. So do not delete or replace a file that is locked: take a
+///   file of its own for the lock, and leave it there.
+///
+/// The lock is the `flock` of the system. On a network drive it depends on the server: it can be an
+/// error, need a file that is open for writing, or hold on one machine only. So keep the data of a
+/// server on a disk of its machine. `Fs(InvalidInput())` for a file that is closed, and `Fs(Io())`
+/// on Windows.
+///
+/// ## Example
+/// ```aic
+/// let Ok(file) = fs.open_with("server.lock", fs.open_options()) else { panic("no file") };
+/// assert(fs.file_try_lock(file).is_ok());
+/// let Ok(second) = fs.open_read("server.lock") else { panic("no file") };
+/// match fs.file_try_lock(second) {
+///     Err(Locked) => println_str("another server runs already"),
+///     _ => panic("two owners"),
+/// }
+/// ```
+fn file_try_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs } {
+    lock_result(aic_fs_file_lock_intrinsic(file, false))
+}
+
+/// Takes the lock of an open file, and waits as long as another handle has it. The rest is as for
+/// `file_try_lock`.
+///
+/// Nothing ends the wait but the lock, also not the cancellation of the task. For a limit, call
+/// `file_try_lock` again after a pause. A program that waits for a lock of its own other handle
+/// waits forever.
+///
+/// ## Example
+/// ```aic
+/// let Ok(file) = fs.open_with("counter.txt", fs.open_options()) else { panic("no file") };
+/// assert(fs.file_lock(file).is_ok());
+/// assert(fs.file_write_str(file, "+1\n").is_ok());
+/// assert(fs.file_unlock(file).is_ok());
+/// ```
+fn file_lock(file: FileHandle) -> Result[Bool, LockError] effects { fs } {
+    lock_result(aic_fs_file_lock_intrinsic(file, true))
+}
+
+/// Gives the lock of a file back and returns `Ok(true)`, also when this handle does not have it.
+/// All earlier writes go to the system first, so the next owner of the lock sees them. When they
+/// cannot, this is the error, and the handle keeps the lock.
+///
+/// ## Example
+/// ```aic
+/// let Ok(first) = fs.open_with("a.lock", fs.open_options()) else { panic("no file") };
+/// let Ok(second) = fs.open_with("a.lock", fs.open_options()) else { panic("no file") };
+/// assert(fs.file_lock(first).is_ok());
+/// assert(fs.file_unlock(first).is_ok());
+/// assert(fs.file_try_lock(second).is_ok());
+/// ```
+fn file_unlock(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
+    aic_fs_file_unlock_intrinsic(file)
 }
 
 /// Gives all earlier writes to the system, and leaves the file open. Then other programs and other
@@ -1944,6 +2276,22 @@ fn file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
 /// ```
 fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
     aic_fs_file_close_intrinsic(file)
+}
+
+/// Makes a directory that only the user of the program can use, and returns `Ok(true)`. It has the
+/// permissions `0700` from its first moment, whatever the `umask` is. So the files in it are closed
+/// to others too, whatever their permissions are.
+///
+/// The errors are those of `mkdir`. A directory that is there is not changed. On Windows, it is
+/// `Io`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.mkdir_private("keys").is_ok());
+/// assert(fs.write_text("keys/server.key", "secret").is_ok());
+/// ```
+fn mkdir_private(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
+    aic_fs_mkdir_private_intrinsic(path)
 }
 
 /// Makes a directory and returns `Ok(true)`. The directory around it must be there, else
@@ -2255,6 +2603,80 @@ impl Dir {
     /// ```
     fn open_write(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
         aic_fs_dir_open_write_intrinsic(self.handle, name)
+    }
+
+    /// Opens the file `name` as `options` say: `fs.open_with` for a name in this directory. Also
+    /// `PermissionDenied` for a name that leads out of the directory.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// let mut options = fs.open_options();
+    /// options.create = CreateNew;
+    /// options.private = true;
+    /// assert(dir.open_with("key.pem", options).is_ok());
+    /// assert(dir.open_with("key.pem", options).is_err());
+    /// ```
+    fn open_with(self, name: String, options: OpenOptions) -> Result[FileHandle, FsError] effects { fs } {
+        let (access, create) = open_numbers(options);
+        aic_fs_dir_open_with_intrinsic(self.handle, name, access, create, options.private)
+    }
+
+    /// Takes the lock of this directory, or returns `Err(Locked())` at once when another handle has
+    /// it. So a program can keep a second one away from its data without a file for the lock. The
+    /// names in the directory do not matter, and `fs.file_try_lock` has the rest.
+    ///
+    /// A `ReadDir` from `read_only` shares the lock: it ends when both values are gone. A `Dir` from
+    /// `subdir(".")` or a second `fs.open_dir` does not get it.
+    ///
+    /// ## Example
+    /// ```aic
+    /// assert(fs.mkdir("store").is_ok());
+    /// let Ok(first) = fs.open_dir("store") else { panic("no directory") };
+    /// assert(first.try_lock().is_ok());
+    /// let Ok(second) = fs.open_dir("store") else { panic("no directory") };
+    /// assert(second.try_lock().is_err());
+    /// ```
+    fn try_lock(self) -> Result[Bool, LockError] effects { fs } {
+        lock_result(aic_fs_file_lock_intrinsic(self.handle, false))
+    }
+
+    /// Takes the lock of this directory, and waits as long as another handle has it. See `try_lock`
+    /// and `fs.file_lock`.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.lock().is_ok());
+    /// ```
+    fn lock(self) -> Result[Bool, LockError] effects { fs } {
+        lock_result(aic_fs_file_lock_intrinsic(self.handle, true))
+    }
+
+    /// Gives the lock of this directory back and returns `Ok(true)`, also when this handle does not
+    /// have it.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.lock().is_ok());
+    /// assert(dir.unlock().is_ok());
+    /// ```
+    fn unlock(self) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_file_unlock_intrinsic(self.handle)
+    }
+
+    /// Makes a directory `name` that only the user of the program can use, and returns `Ok(true)`:
+    /// `fs.mkdir_private` for a name in this directory. The errors are those of `create_dir`.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// assert(dir.create_private_dir("keys").is_ok());
+    /// assert(dir.write_text("keys/server.key", "secret").is_ok());
+    /// ```
+    fn create_private_dir(self, name: String) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_dir_create_private_intrinsic(self.handle, name)
     }
 
     /// Makes the directory `name` and returns `Ok(true)`. The directory around it must be there,

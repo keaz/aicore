@@ -1,0 +1,1 @@
+- `std.fs` reads and writes bytes at a position of a file with `file_read_at` and `file_write_at`, also of a file that is larger than the memory ([rules](../docs/io-filesystem.md#read-and-write-at-a-position)).

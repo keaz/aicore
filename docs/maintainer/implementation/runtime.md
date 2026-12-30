@@ -369,11 +369,15 @@ User-facing rules: "When a write reaches the file" in `docs/io-filesystem.md`.
 - **`aic_rt_fs_file_put`** (`part02.c`) takes a text over, and `aic_rt_fs_file_send` gives the buffer to the system. `sent` counts what the system has, so a second try writes nothing twice.
 - **`aic_rt_fs_choose_way`** decides at the first write: only a regular file has a buffer.
 - **The end of the program.** `aic_rt_fs_send_all` runs from `atexit`, and sets `aic_rt_fs_is_ending`, after which no text waits. It takes no lock of a pipe, because another thread could hold it for ever. `aic_rt_fs_send_before_stop` is for `aic_rt_stop`.
-- **A new function that moves the position, or that reads and writes one handle,** has to call `aic_rt_fs_file_send` first.
+- **A handle that reads and writes (#756).** `aic_rt_fs_before_read` sends the buffer before each read of the `FILE`, and drops what the `FILE` read ahead when a write made it old (`is_stale`). The buffer of such a handle (`adds_at_end`) goes to the end of the file with `pwrite` (`aic_rt_fs_write_out`), so the place of the next read stays.
+- **Positions (#756).** `aic_rt_fs_file_read_at` and `_write_at` use `pread` and `pwrite` between `aic_rt_fs_file_begin` and `_end`. Linux ignores the offset of `pwrite` for `O_APPEND`, so `_write_at` refuses such a handle. `aic_rt_fs_read_part` asks for the memory as the bytes come, so a wrong `max_bytes` does not take gigabytes. One call has at most `AIC_RT_FS_CALL_BYTES`, because macOS refuses more than 2 GiB.
+- **Private files (#752).** `aic_rt_fs_open_with` makes the file with `O_EXCL` and then sets `0600` with `fchmod`, because the `umask` can take rights of the owner away. For a file that is there, it checks the open file and not the name: kind, owner and permissions.
+- **Locks (#752).** `aic_rt_fs_file_lock` is `flock`, for a file and for the directory of a `Dir`. `fcntl` locks belong to the process: a second handle would get one, and closing any handle of the file would end it. `aic_rt_fs_file_unlock` sends the buffer first and keeps the lock when that fails.
+- **A new function that moves the position, or that reads and writes one handle,** has to call `aic_rt_fs_before_read` or `aic_rt_fs_file_send` first.
 - **Force to disk (#747).** `aic_rt_fs_file_sync` sends the buffer and calls `aic_rt_fs_force_fd`: `F_FULLFSYNC` where it exists, and `fsync` when that is not supported. Linux reports a lost page once and then takes it for written, so an error stays in `lost` of the slot, and `file_close` returns it too. A directory has no slot between two calls, so `aic_rt_fs_lost_dirs` keeps its device and number. `aic_rt_fs_cannot_force` has the errors that say "no such call here", which lose nothing and do not stay. `tests/runtime/file_sync.c` replaces `fsync` and `fcntl`, counts the calls and lets them fail.
 - Functions that read characters hold the lock of the file (`aic_rt_file_lock`) and call `aic_rt_file_next`. `fgetc` takes the lock again for each character, which was half of the time of a program that reads lines.
 
-Verification: `tests/file_buffer_tests.rs` (each end of a program, late errors, a pipe, two handles). Example: `examples/io/file_flush.aic` (prints 42).
+Verification: `tests/file_buffer_tests.rs` (each end of a program, late errors, a pipe, two handles) and `tests/open_files_tests.rs` (positions, private files with each `umask`, locks of two programs). Examples: `examples/io/file_flush.aic` (prints 42) and `examples/io/file_pages.aic`.
 
 ## Stream copies and short input (MEM-T29, #730)
 
