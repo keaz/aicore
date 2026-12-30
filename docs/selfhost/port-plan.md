@@ -27,7 +27,7 @@ Decided on 2026-12-29:
 
 - **Reference:** the Rust compiler in `src/`, the program `aic`.
 - **Candidate:** the new compiler in AICore, in `compiler/aicc/`. Its program is `aicc` until it becomes `aic` (`#695`).
-- **Frozen compiler:** the demonstrator in `compiler/aic/`. It is not the start of the candidate. It stays until `#672` removes it.
+- **Frozen compiler:** an older compiler in AICore, a demonstrator. It was not the start of the candidate, and `#672` removed it on 2026-12-30.
 - **Corpus:** all inputs of the comparison (`#661`), see [below](#the-corpus).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal (`#662`). An issue adds pairs. No change removes a pair without a reason in the commit message.
@@ -38,7 +38,7 @@ Decided on 2026-12-29:
 | Phase | Milestone | Issues | Starts | Result |
 |---|---|---|---|---|
 | A | before S1 | `#660` to `#667` | now | The comparison works with a test compiler, and the known gaps are closed |
-| B | S1 | `#668` to `#672` | when phase A is done | Lexer and parser are equal. Then the owner decides: continue or stop |
+| B | S1 | `#668` to `#672` | when phase A is done | Lexer and parser are equal. The owner decided on 2026-12-30: [continue](s1-result.md#the-decision) |
 | C | S2 | `#673` to `#680` | after the tag `v1.0.0` and phase B with the decision "continue" | All diagnostics and the intermediate form are equal |
 | D | S3 | `#681` to `#685` | after phase C | The LLVM text is equal, and built programs behave the same |
 | E | S4 | `#686` to `#691` | after phase D | The candidate builds itself, and `make ci` passes with it |
@@ -311,7 +311,7 @@ Two branches that add files merge without a conflict (`merge=union`). When both 
 
 `make port-status` prints the lines of code in each state, the open files of each issue, and the share of the ratchet list for each command.
 
-The ledger replaces `rust-reference-retirement.v1.json` with `#672`. Until then, a new Rust file needs a line in both.
+The ledger replaced `rust-reference-retirement.v1.json` with `#672`. It finds a new file in `src/`, also before the commit, and a file that is gone (`scripts/port/ledger_tests.py`).
 
 ## The Tables
 
@@ -383,7 +383,6 @@ This rule is for each issue of the language, not only for the port:
 - A Rust file with the state `in-work` belongs to an open issue of the port. Name your change in that issue, so that the port gets it too.
 - For each other state, nothing changes in the candidate.
 - A new file in `src/` needs an entry in [the ledger](#the-ledger), and a change of a shared list or of a node of the syntax tree needs `make port-tables` ([The Tables](#the-tables), [The Nodes](#the-nodes)).
-- The [rules for the frozen compiler](port-decision.md#rules-for-each-roadmap-issue) stay valid until `#672`.
 
 ## Evidence In An Issue
 
@@ -404,5 +403,5 @@ An issue without pairs, for example one of phase A, writes "none" at "Equal", "R
 An issue of the language writes one line in its evidence:
 
 ```text
-- Self-host: frozen compiler not touched; candidate: <partners changed, or "no Rust file with the state equal">
+- Self-host: candidate: <partners changed, or "no Rust file with the state equal">
 ```

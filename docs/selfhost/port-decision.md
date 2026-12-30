@@ -8,6 +8,8 @@ Issue: `#563` (SELF-T0). Roadmap: `#420`. Related: `#419` (Rust reference compil
 
 [The Plan Of The Port](port-plan.md) (2026-12-29) completes this record: when each phase starts, the place of the new compiler, and the numbers of the gates. Its phases A and B start before version 1.0.
 
+**Done on 2026-12-30:** the frozen compiler in `compiler/aic/`, its gates and its modes of `aic build --compiler-mode` are removed (`#672`), because the port goes on after S1 ([the decision](s1-result.md#the-decision)). What this record says about them, and the rules for each roadmap issue, are history.
+
 This record replaces the decision of 2026-10-11, which froze the self-host compiler and said nothing about the way to a complete one. Its rules for the frozen compiler are still valid. They are in this file now.
 
 ## Decision
@@ -20,7 +22,7 @@ This record replaces the decision of 2026-10-11, which froze the self-host compi
 
 ## Why The Frozen Compiler Is Not The Start
 
-What it can and cannot do is in [README.md](README.md#what-it-can-and-cannot-do), with a command for each statement. On 2026-12-26 it accepted 16 of the 135 files in `examples/core/` that pass `aic check`, and it built one of these 16 (`python3 scripts/selfhost/check_statements.py --core-examples`). Three facts matter more than the numbers:
+What it can and cannot do is in [README.md](https://github.com/keaz/aicore/blob/e9cb9db4/docs/selfhost/README.md#what-it-can-and-cannot-do), with a command for each statement. On 2026-12-26 it accepted 16 of the 135 files in `examples/core/` that pass `aic check`, and it built one of these 16 (`python3 scripts/selfhost/check_statements.py --core-examples`). Three facts matter more than the numbers:
 
 - It cannot build a program that prints.
 - Its backend compares the names of called functions with a list of names, and most of them are functions of its own source. So "it builds itself" does not show that it can build other programs.
@@ -84,7 +86,7 @@ These rules are valid until S1 passes its gate.
 3. Keep `make test-selfhost` and `make selfhost-retirement-audit` green. Classify every new tracked Rust file in `docs/selfhost/rust-reference-retirement.v1.json`.
 4. The self-host manifests point at sources such as `examples/core/*.aic`. Do not put roadmap-only syntax into those files; add a new example instead. When a change intentionally alters the result for a manifest case (for example a new checker rule rejects it), update the case's `expected` field in the same issue and say why in the commit message. Do not delete a manifest case to make a gate pass.
 5. State the line "Self-host" of [the plan](port-plan.md#evidence-in-an-issue) in the issue evidence.
-6. Corrections of the frozen compiler are accepted only when they keep the bootstrap or an existing manifest case working. When a correction changes a statement in [README.md](README.md#what-it-can-and-cannot-do), change the statement too.
+6. Corrections of the frozen compiler are accepted only when they keep the bootstrap or an existing manifest case working. When a correction changes a statement in [README.md](https://github.com/keaz/aicore/blob/e9cb9db4/docs/selfhost/README.md#what-it-can-and-cannot-do), change the statement too.
 
 ## The Names `supported` And `default`
 

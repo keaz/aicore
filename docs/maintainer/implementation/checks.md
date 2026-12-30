@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-Gates, fuzzing, speed, releases and the self-host compiler. The [index](../ai-agent-implementation.md) has the other parts.
+Gates, fuzzing, speed, releases and the port of the compiler to AICore. The [index](../ai-agent-implementation.md) has the other parts.
 
 ## E8 Summary (Verification + Fuzzing + Performance Gates)
 
@@ -221,7 +221,6 @@ Verifier-focused examples:
   - `aic migrate <path> --report <file>`
 - Check: `scripts/release/release_ops.py policy`
   - `BRANCH_FIELDS` has the kinds of promises that `docs/release/compatibility-matrix.json` can make, so a promise such as a number of days needs a change of the script. `docs/release/lts-policy.md` has to name each branch and each system of that file.
-- `src/selfhost_mode.rs` has the check that `aic build` makes before it uses the self-host compiler.
 
 ## Verification Gate Blocking (EPIC-QV #63)
 
@@ -332,15 +331,17 @@ uses `if` and `exit 1`.
 - Links: `tests/doc_links_tests.rs`, also run by `make docs-check`, checks each link to a file or a heading of this repository in the pages of its list `PAGES`, and that `Cargo.toml`, the README, `COPYRIGHT.md` and the editor extension name the same license.
 - Grammar: `docs/grammar.ebnf` (`mvp-grammar-v8`, `GRAMMAR_VERSION` in `src/main.rs`) is checked by `tests/grammar_conformance_tests.rs`, also run by `make docs-check`: the EBNF file must be well formed (no undefined, duplicate or unreachable rules); every lexer keyword and `TokenKind` must appear in it (contextual keywords are listed in the test); 2000 programs generated from it with a fixed seed must parse with no error, and every alternative must be generated at least once; an Earley recognizer must accept every file under `examples/`, `tests/golden/` and `std/` that the parser accepts, and these files together must use every rule (`Recognizer::add_used`), so that the corpus of the port has each rule. Restrictions that EBNF cannot state are listed in the grammar header (rules L1 to L5). A parser change that adds syntax fails this test until the grammar has it.
 - Memory: `docs/reference/memory.md` "What is freed today" is the source for what is and is not freed (heap data is not freed until MEM-T2, #470). Update it in the same change as any MEM item.
-- README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.
+- README status: the `## Status` matrix in `README.md` lists each area as Works, Partial or Not yet with the open roadmap items. Update the row when a roadmap item lands.
 - `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
 
-## The Self-Host Compiler Is A Demonstrator (SELF-T0, #563)
+## The First Compiler In AICore Is Gone (SELF-T13, #672)
 
-- Decision, milestones and the rules for the frozen compiler: `docs/selfhost/port-decision.md`. `docs/selfhost/scope-decision.md` is a short page that points to it, because issues and code comments name it.
-- What the compiler can and cannot do is a table in `docs/selfhost/README.md`. `scripts/selfhost/check_statements.py` reads the commands and the expected results from that table and runs them. A new statement about the compiler goes into the table, with its command. The programs are in `tests/selfhost/statements/`.
-- `aic build`: `run_selfhost_build` in `src/main.rs` refuses the modes `selfhost`, `supported` and `default` for inputs outside of `compiler/aic/` (exit code 2), and prints a warning for `experimental`.
-- Tests: `selfhost_statements_of_the_documents_are_true`, `no_document_presents_the_selfhost_compiler_as_a_choice_for_programs` and `selfhost_scope_decision_is_recorded_and_enforced` in `tests/selfhost_parity_tests.rs`, and `build_refuses_the_selfhost_compiler_for_programs` in `tests/e9_release_ops_tests.rs`.
+- The first compiler in AICore, its gates and its documents are removed. `docs/selfhost/README.md` says what it was, and names the last commit with it.
+- `compiler_of_mode` in `src/main.rs` reads `--compiler-mode` and `AIC_COMPILER_MODE`. `reference` is the only mode, with older names. A removed mode is an error that names `docs/selfhost/port-decision.md`. `a_removed_compiler_mode_gives_an_error_that_names_the_record` in `tests/e9_release_ops_tests.rs` tests it.
+- Its diagnostic codes are `retired` in the catalog, and stay registered, so that no new error gets one of them. `E5200` belongs to `aicc` now. `E1060` and `E1071` are `internal`, because the parser still has a check for them.
+- The ledger has the role of the old audit of Rust files: `scripts/port/ledger.py check` fails for a file in `src/` without an entry, and for an entry without its file.
+- `the_records_of_the_port_have_the_parts_that_others_name` and `no_document_offers_the_compiler_in_aicore_for_programs` in `tests/repo_hygiene_tests.rs` check the documents.
+- `scripts/ci/edit-builds.py`, `scripts/ci/report-times.py` and `benchmarks/comparison/cost-emission/trial.py` use `compiler/aicc/` as the large program. Numbers from before this change are for the first compiler, with 44,000 lines, and cannot be compared with new ones.
 
 ## One Corpus With All Inputs Of The Comparison (SELF-T2, #661)
 

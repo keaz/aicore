@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-S1 is the first part of [the port](port-plan.md) and the test of the whole plan ([decision](port-decision.md#when-the-port-stops)). This record has the numbers, what the port found, and a place for the decision (`#671`).
+S1 is the first part of [the port](port-plan.md) and the test of the whole plan ([decision](port-decision.md#when-the-port-stops)). This record has the numbers, what the port found, and the decision (`#671`).
 
 **In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong and is corrected, but [not confirmed there yet](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
 
@@ -130,4 +130,6 @@ Two differences are known, and no entry of the corpus shows them. Both belong to
 
 ## The Decision
 
-**Open.** The owner decides: continue with S2, or stop as [the decision of the port](port-decision.md#when-the-port-stops) describes. The date and the reason come here, and `docs/roadmap.md` changes after it.
+**Continue.** The owner decided on 30 December 2026 that the port goes on with S2. This record shows none of the three reasons to stop. S2 starts after the tag `v1.0.0`, as [the plan](port-plan.md#phases) says. The frozen compiler in `compiler/aic/` was removed on the same day (`#672`).
+
+The decision does not replace the open part of the gate, the confirmation [on x86-64](#on-x86-64).

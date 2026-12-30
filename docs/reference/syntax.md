@@ -6,8 +6,6 @@ This page describes the syntax that the `aic` CLI accepts. The CLI reads source 
 
 The complete grammar is [`docs/grammar.ebnf`](../grammar.ebnf), version `mvp-grammar-v8`. `tests/grammar_conformance_tests.rs` checks it against the parser in both directions: programs generated from the grammar must parse, and every example, golden and standard library program that the parser accepts must match the grammar. The header of the grammar file lists the few parser rules that EBNF cannot state.
 
-The frozen self-hosted parser in `compiler/aic/` is a separate implementation. The CLI does not use it.
-
 ## Grammar
 
 ### Lexical tokens

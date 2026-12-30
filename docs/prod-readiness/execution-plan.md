@@ -26,7 +26,7 @@ Windows waits ([#429]). Waves 0 to 5 record earlier work, including the outstand
 ## Rules for every item
 
 1. Follow the workflow and Definition of Done in [AGENTS.md](../../AGENTS.md).
-2. Change the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit ([the plan of the port](../selfhost/port-plan.md#a-change-that-touches-both-compilers)). Until the ledger exists ([#664](https://github.com/keaz/aicore/issues/664)), no file is `equal`. The compiler in `compiler/aic/` is frozen: keep `make selfhost-frozen-check` green.
+2. Change the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit ([the plan of the port](../selfhost/port-plan.md#a-change-that-touches-both-compilers)).
 3. Take new diagnostic codes from your issue's block in [Diagnostic code blocks](#diagnostic-code-blocks). For each code, register it in `src/diagnostic_codes.rs`, add a row with a verified trigger and fix to `docs/errors/catalog.md`, and run `cargo test --locked --test diagnostic_catalog_tests`.
 4. If your change makes an existing catalog trigger report a different code, fix that row in the same commit.
 5. Run execution tests with `make test-exec` or `cargo test --locked --test execution_tests` (the same command since #501). Both run tests in parallel and need no `RUST_MIN_STACK`; the test helpers compile on a thread with the CLI's 64 MiB stack. A test that compiles in-process outside these helpers must use `driver::run_on_compiler_stack`.
@@ -43,7 +43,7 @@ Windows waits ([#429]). Waves 0 to 5 record earlier work, including the outstand
     - Docs: <files>
     - Examples: <files>
     - Diagnostic codes: <codes, or none>
-    - Self-host: frozen compiler not touched; candidate: <partners changed, or "no Rust file with the state equal">
+    - Self-host: candidate: <partners changed, or "no Rust file with the state equal">
     ```
 
 ## Starting state (2026-11-15)

@@ -154,7 +154,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - `E6008` says nothing about calls of trait methods through a bound or a `dyn` value, and nothing about function values. A `Result` of such a call is `E6009`.
 - The help and the fix of `E6008` need to know whether the first value can change. So the finder runs before the check of mutability and registers these values in `Checker::unchanged_values`. The walk in `src/typecheck/mutability.rs` meets each call and records a `Change`: assign, declare first (with the text to write), captured by a closure, or unknown. The errors are reported after both.
 - A fix is offered only for `Change::Assign`, for a place without an index. It inserts `place = ` before a statement, and it replaces the last expression of a block with an assignment and a `;`.
-- Code that a tool writes must not ignore a `Result`: `aic testgen`, `aic synthesize` and the self-host driver write `let _ = ..;`.
+- Code that a tool writes must not ignore a `Result`: `aic testgen` and `aic synthesize` write `let _ = ..;`.
 - Tests: `tests/unused_result_tests.rs`. Examples: `examples/core/unused_result.aic` and `examples/core/unused_result_invalid.aic`.
 
 ## Ranges, Range Patterns and `@` Bindings (SYNTAX-T11, #458)

@@ -591,7 +591,7 @@ AICore is not production-ready yet. The [change log](CHANGELOG.md) names the ver
 | Editor support | Works | LSP server: diagnostics, completion, hover, definition, references, rename, help for arguments, code actions, symbols, inlay hints, call hierarchy, format ([editors](docs/ide-integration.md)). | – |
 | Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. Windows is not supported at the moment ([systems](docs/release/lts-policy.md#supported-systems)). | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
 | Release | Partial | The [releases](https://github.com/keaz/aicore/releases) have programs for Linux on x64 and macOS on Apple silicon, with checksums, attestations that everybody can check ([page for users](docs/release/verify-download.md)), an SBOM and a reproducibility manifest. The first version is 0.1.0. There are no programs for other systems: build the compiler there. | – |
-| Self-host compiler (`compiler/aic`) | Demonstrator, frozen | Not for programs: it cannot build one that prints ([what it can do](docs/selfhost/README.md#what-it-can-and-cannot-do)). The Rust compiler builds everything. A port of the Rust compiler starts after version 1.0 ([decision](docs/selfhost/port-decision.md)). | – |
+| Compiler in AICore (`compiler/aicc`) | Not yet | Not for programs: the Rust compiler builds everything. It is ported to AICore part by part. The lexer and the parser are done, and the rest comes after version 1.0 ([plan](docs/selfhost/port-plan.md)). | – |
 
 ### Async Support Matrix
 
@@ -790,7 +790,7 @@ This installs:
 ```
 ├── src/          # Compiler implementation (lexer, parser, type checker, codegen)
 ├── std/          # Standard library modules
-├── compiler/aic/ # Frozen self-host compiler, a demonstrator that `aic` does not use
+├── compiler/aicc/ # The port of the compiler to AICore, which `aic` does not use
 ├── examples/     # Runnable and checker-focused examples
 ├── docs/         # Language spec, syntax reference, agent recipes, tutorials
 │   ├── agent-recipes/        # Executable agent workflow recipes

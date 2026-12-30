@@ -2,7 +2,7 @@
 
 See also: [Expressions](./expressions.md), [Contracts](./contracts.md), [Modules](./modules.md)
 
-This page documents declared effect syntax and enforcement. The Rust compiler implements it: `src/effects.rs` and `src/type_names/effects.rs` (names), `src/typecheck.rs` (rules) and `src/totality.rs` (loop and recursion facts). The frozen self-host checker does not know `panic`, `diverge`, `total` or declared effects.
+This page documents declared effect syntax and enforcement. The Rust compiler implements it: `src/effects.rs` and `src/type_names/effects.rs` (names), `src/typecheck.rs` (rules) and `src/totality.rs` (loop and recursion facts).
 
 ## Grammar
 

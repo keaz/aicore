@@ -21,6 +21,8 @@ cargo test --locked --test diagnostic_catalog_tests
   (verified by `tests/diagnostic_catalog_tests.rs`, registered in `make test-unit`).
 - Verification: the catalog test and the full `make ci` passed after the Wave 0 integration
   (all roadmap work up to #463 and #469 merged on `main`).
+- Since #672 there is no mode `selfhost`: its codes are `retired`, except `E1060` and `E1071`
+  (`internal`) and `E5200` (`cli`, from `aicc`).
 
 ## 1. Check/build parity gaps (done)
 
@@ -33,12 +35,10 @@ execution plan cites them.
 Closed by #499: instantiation mangling (`src/mangle.rs`) is injective and shared by the checker and
 code generation; `E1255` is an `internal` backstop.
 
-## 3. Self-host compiler reuses codes with other meanings (done)
+## 3. Codes of the first compiler in AICore (done)
 
-Settled in Wave 2, item 2.5 (#467): the self-host compiler is frozen, so its codes are not
-renumbered. The catalog's "Self-host meanings of shared codes" table records the self-host meaning of
-`E5001`-`E5004` and `E5010`-`E5013` as aliases, and `aic explain` shows both meanings. `E1042`,
-`E1060` and `E1071` are emitted only by the self-host parser, so their rows already describe it.
+That compiler used some codes with other meanings, and the catalog had a table for them (#467).
+#672 removed the compiler and the table.
 
 ## 4. Package rows without a covering test (done)
 
@@ -53,21 +53,15 @@ failures while rewriting `[dependencies]`, which need a file-permission failure.
 
 ## 5. Unverified non-snippet claims (done)
 
-Settled in Wave 2, item 2.5 (#467), by building `aic_selfhost` (`AIC_COMPILER_MODE=fallback aic
-build compiler/aic/tools/aic_selfhost`) and running `compiler/aic/tools/source_diagnostics_check`
-(prints `0` when every check passes):
+Settled in Wave 2, item 2.5 (#467). The claims about the first compiler in AICore went away with it
+(#672). One claim is left:
 
-- `E1042`: both triggers report it under `aic_selfhost check`.
-- `E5101` (a template literal), `E5102` (a tuple return type; a struct parameter builds, so the row
-  now says "such as a tuple") and `E5104` (no `main`) reproduce under `aic_selfhost build`.
-  `source_diagnostics_check` asserts `E5101`-`E5105` through the backend library and `E5205` through
-  the driver library; the rows cite it.
 - `E5034`: probed; a `&mut self` method used as a value reports `E1303` first.
 
 ## 6. `aic explain` text is still range-generic (done)
 
 Settled in Wave 2, item 2.5 (#467): `aic explain` builds each entry from the code's catalog row
-(cause, wrong and right example or how the code is produced, self-host meaning, fix strategy); see
+(cause, wrong and right example or how the code is produced, fix strategy); see
 "Explain command" in [`implementation/tools.md`](implementation/tools.md#explain-command-e7-t3).
 
 ## 7. Smaller compiler findings (done)

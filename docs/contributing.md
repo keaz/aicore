@@ -38,7 +38,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 - When the behavior changes, change the page in `docs/reference/`, and `docs/spec.md` for a guarantee that users see.
 - The same input gives the same output: format, order of diagnostics, contracts.
 - A new file in `tests/` needs no entry in the Makefile: `make test-std-and-cli` runs each file that no other target names.
-- A new file directly in `src/`, or a new folder there, needs a line in `docs/selfhost/rust-reference-retirement.v1.json`, at its place in alphabetical order. A file in a folder that is there needs none. After the commit, `python3 scripts/selfhost/retirement_audit.py --check` names what is missing.
+- A new Rust file in `src/` needs an entry in the [ledger of the port](./selfhost/port-plan.md#the-ledger). `make port-ledger-check` names each file without one, and the command that adds it. A file that is gone leaves with `python3 scripts/port/ledger.py prune`.
 
 [Architecture](./architecture.md) names the files for each kind of change. In short:
 

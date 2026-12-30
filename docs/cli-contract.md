@@ -117,7 +117,7 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 - `aic cache` and `aic cache clear` (text: folder, number of objects and size of [the build cache](#the-build-cache))
 - `aic check`
 - `aic diag`
-- `aic explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, self-host meaning when the self-host compiler reuses the code, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `selfhost_meaning`, `remediation`, `spec_refs`, `examples`)
+- `aic explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `remediation`, `spec_refs`, `examples`)
 - `aic fmt [file or folder] [--check]` (a folder means each `.aic` file below it, without `.aic`, `.aic-cache`, `target` and other generated folders; `--check` writes `format check failed: <path>` to stderr for each file that would change and exits `1`; a path that cannot be used gives `cannot format <path>: <reason>` and exit code `2`)
 - `aic ir`
 - `aic impact`
@@ -315,7 +315,7 @@ Stable `pkg` flags include:
 Stable `build` flags include:
 
 - `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`; `exe` and `lib` need OpenSSL and `pkg-config` when the program opens TLS connections, else `E5040`)
-- `--compiler-mode <mode>` (`reference|experimental|selfhost|supported|default|fallback`; only for the source of the self-host demonstrator, see below)
+- `--compiler-mode <mode>` (`reference`, the Rust compiler, is the only one, see below)
 - `--debug-info`
 - `--all-functions` (translates also the functions that nothing calls, and reports the `E5xxx` errors in them; without it a program has [only the code that it needs](llvm-backend.md#only-the-code-that-a-program-needs-speed-t1))
 - `--release` (defaults optimization level to `O2`)
@@ -328,13 +328,7 @@ Stable `build` flags include:
 
 `aic build` prints the warnings of the program to the standard error, and `built <path>` to the standard output. `aic run` prints no warnings, because the standard error belongs to the program: use `aic check` for them.
 
-`--compiler-mode` is for the maintainers of AICore only. The self-host compiler in `compiler/aic/` is a [demonstrator](selfhost/README.md#what-it-can-and-cannot-do), and the Rust compiler builds every program:
-
-- `reference` and `fallback` use the Rust compiler.
-- `selfhost`, `supported` and `default` use the self-host compiler for its own source, when its gates passed. For each input outside of `compiler/aic/` the exit code is `2`, with `the self-host compiler is a demonstrator for its own source in compiler/aic/, not a compiler for programs`.
-- `experimental` uses the self-host compiler of `AIC_SELFHOST_COMPILER`, or the one that was built last, for each input. It prints `warning: the self-host compiler is a demonstrator, and its programs can give wrong results`.
-
-The environment variable `AIC_COMPILER_MODE` has the same values. Without both, the self-host compiler has one use: `aic build compiler/aic/tools/aic_selfhost -o <artifact>` in the folder of the repository, without options for the target, the artifact, links, debug information, release, optimization, offline builds, the hash or the manifest. When the evidence of the gates is missing, this build stops and names the commands that make it.
+`--compiler-mode reference` names the Rust compiler, which builds every program, also without the option. `fallback` is an older name for it. The environment variable `AIC_COMPILER_MODE` has the same values, and the option wins. For each other value the exit code is `2`. For a mode that was removed, such as `selfhost`, the error names [the record](selfhost/port-decision.md).
 
 Stable `debug` flags include:
 
@@ -1425,7 +1419,7 @@ Agent tooling references:
 - **Size.** At most 1 GB, or `AIC_BUILD_CACHE_MB=<number>`. When it is full, the objects with the oldest use go first. A build looks at the size at most once in a minute, so the cache can be larger for a short time.
 - **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `aic` says so in one line and makes all objects again.
 - **Large programs.** A program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). This holds for debug builds, `--debug-info` and `--release`. `clang` runs for several objects at a time: one for each processor, or at most `AIC_BUILD_JOBS=<number>`.
-- **What stays slow.** With `--release`, `clang` optimizes the whole program after each change, and only the machine code comes from the cache. For the self-host compiler (44,000 lines) a build after a change of one function needs about 20 seconds with `--release`, and 6 to 8 seconds in a debug build with or without `--debug-info`.
+- **What stays slow.** With `--release`, `clang` optimizes the whole program after each change, and only the machine code comes from the cache. For a program with 44,000 lines, a build after a change of one function needs about 20 seconds with `--release`, and 6 to 8 seconds in a debug build with or without `--debug-info`.
 - **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `aic` does not notice when the content of such a file changes. `AIC_BUILD_CACHE=off aic build main.aic` builds once without the cache, and `aic cache clear` removes the old objects for all later builds.
 - **Scripts.** When `AIC_CLANG` names a script, there is no cache, because nobody knows what the script does.
 

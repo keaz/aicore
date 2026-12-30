@@ -25,7 +25,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 **Small blocks (#618).** `src/codegen/runtime/small_blocks.c` allocates blocks of up to 512 bytes with their header. Its first comment has the design: pages of 4 KB with blocks of one size, a pool of pages for each thread, a list for blocks that another thread ends, and chunks of pages that go back to the system.
 
 - Only the macros for counted blocks use it (`aic_rt_small_*` in `aic_rt_block_try_alloc`, `_calloc`, `_realloc` and `aic_rt_block_free`). `aic_rt_sys_*`, the memory of the runtime for itself, stays with the system.
-- The compiler passes `AIC_RT_SMALL_BLOCKS`, but not with `--system-allocator`. The self-host compiler does not pass it, because it uses the runtime without this file. `AIC_RT_HAS_SMALL_BLOCKS` is also not set with `--check-leaks` or a sanitizer, on Windows and on WebAssembly. Then the same names are macros for `aic_rt_sys_*`.
+- The compiler passes `AIC_RT_SMALL_BLOCKS`, but not with `--system-allocator`. `AIC_RT_HAS_SMALL_BLOCKS` is also not set with `--check-leaks` or a sanitizer, on Windows and on WebAssembly. Then the same names are macros for `aic_rt_sys_*`.
 - About a page of another pool, a thread reads only `pool` and the size of the blocks, and only while it has a block of that page. Everything without a pool, and the list of pools, belongs to `aic_rt_pages_lock`. No code of a program runs while a thread has this lock.
 - A thread keeps no block that it does not use next, because nobody else can reach the blocks in `borrowed`. A thread that looks for blocks of one size takes at most as many as a page has, and leaves the others in `sorted` of their own pool. So a block without a user is always in its page, in `returned` or in `sorted`, and a pool gets all of its blocks back.
 - A child after `fork` runs no code that allocates before its `exec`, so no lock stays closed in it.
@@ -115,7 +115,6 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 
 **Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A failed allocation ends with the same message and exit code there. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
 
-**Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
 
 Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_owner` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
 

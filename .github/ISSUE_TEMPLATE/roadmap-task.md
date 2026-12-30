@@ -23,11 +23,9 @@ Roadmap: #420
 
 - [ ]
 
-## Self-Host Compiler
+## Two Compilers
 
-Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit (`docs/selfhost/port-plan.md`). Until the ledger exists (#664), no file is `equal`.
-
-The compiler in `compiler/aic/` is frozen (`docs/selfhost/scope-decision.md`) and does not get the feature. Keep `make selfhost-frozen-check`, `make test-selfhost` and `make selfhost-retirement-audit` green.
+Implement this issue in the Rust compiler, std and runtime. Where the ledger says `equal` for a Rust file that you change, change its partner in `compiler/aicc/` in the same commit (`docs/selfhost/port-plan.md`).
 
 ## Definition of Done (repository policy, see AGENTS.md)
 
@@ -38,5 +36,4 @@ The compiler in `compiler/aic/` is frozen (`docs/selfhost/scope-decision.md`) an
 - [ ] User-facing docs (`docs/reference/*`, `docs/errors/catalog.md`, `README.md` where relevant) and AI-agent docs are updated.
 - [ ] An example is added or updated under `examples/` when applicable and passes `make examples-check` / `make examples-run`.
 - [ ] `rg -n "TODO|dummy|stub|unimplemented|panic\(\"todo|FIXME" <touched paths>` is clean.
-- [ ] Self-host sources still pass `make selfhost-frozen-check`; no roadmap-only syntax is added to files listed in `tests/selfhost/*_manifest.json`.
 - [ ] Changes are committed and pushed; this issue is updated with evidence (commit hash, tests run, docs/examples) before it is closed.

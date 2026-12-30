@@ -17,14 +17,13 @@ policy and notable codes.
 Codes that are registered but not reported by the Rust compiler:
 
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
-- Retired: `E1085`, `E1283`, `E1292`, `E1336`, `E2006`, `E6007`.
-- Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
+- Retired: `E1042`, `E1085`, `E1096`, `E1097`, `E1283`, `E1292`, `E1336`, `E2006`, `E5101`-`E5105`,
+  `E5201`-`E5205`, `E6007`. `E1042`, `E1096`, `E1097` and those of `E51xx` and `E52xx` were errors of
+  the first compiler in AICore, which `#672` removed.
+- Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1060`, `E1061`, `E1071`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
-- Self-host only: `E1042`, `E1060`, `E1071`, `E1096` and `E1097` are emitted only by the self-host parser (with self-host
-  meanings), and `E5101`-`E5105`, `E5200`-`E5205` only by the self-host backend and driver. `aicc` writes `E5200` too.
-- Shared with another meaning: the self-host IR library reuses `E5001`-`E5004` and `E5010`-`E5013`.
-  The self-host compiler is frozen, so the codes are not renumbered; the catalog's "Self-host
-  meanings of shared codes" table records the self-host meaning as an alias.
+- Of the compiler in AICore: `aicc` reports `E5200` for a command that it does not have
+  ([the port](selfhost/README.md)).
 
 ## Subsystem ranges
 
@@ -43,7 +42,7 @@ Codes that are registered but not reported by the Rust compiler:
 - `Diagnostic::error` validates code format and registry membership.
 - New diagnostics must add a code to `diagnostic registry`, and a row to the [catalog](errors/catalog.md). A new code needs no line on this page. Change this page for a new range, a retired code, or a code of the build that `aic check` does not report ([parity](#checkbuild-parity)).
 - Unit tests fail if emitted codes are not registered.
-- `aic explain <CODE>` prints the catalog entry for every registered code: the cause, a wrong and a right example (or how the code is produced), the self-host meaning where the self-host compiler reuses the code, and a fix strategy.
+- `aic explain <CODE>` prints the catalog entry for every registered code: the cause, a wrong and a right example (or how the code is produced), and a fix strategy.
 
 Notes on some codes. The catalog has all of them:
 
@@ -56,17 +55,16 @@ Notes on some codes. The catalog has all of them:
 - `E0008`: invalid char literal (must contain exactly one Unicode codepoint).
 - `E1052`: invalid `async` item form (expected `async fn`).
 - `E1053-E1059`: trait/impl header syntax (`E1053` missing trait name, `E1054` missing `;`/`{` after a trait header or its supertraits, `E1055` body-less impl head that is not a nominal type, `E1058` missing `;` after a body-less impl, `E1059` missing trait name after `:`/`+` in a bound or a list of supertraits, a bound with type arguments as in `T: Convert[Int]`, or a statement about an associated type in the wrong place: `T: Source[Item: Show]` is `where T::Item: Show`, and `where T::Item = Int` is `T: Source[Item = Int]`); `E1056`-`E1057` are reserved.
-- `E1062`: assignment statement not terminated by `;`. `E1060`/`E1061` are unreachable in the Rust parser, which only enters assignment parsing after seeing a place and an assignment operator (the self-host parser uses `E1060` for an invalid type-reference token).
+- `E1062`: assignment statement not terminated by `;`. `E1060`/`E1061` are unreachable: the parser only enters assignment parsing after seeing a place and an assignment operator.
 - `E1063-E1068`: `extern`/`unsafe` parsing and declaration form errors.
 - `E1084`: a form of an [associated type](reference/generics.md#associated-types) that the language does not have: a default type (`type Item = Int;` in a trait), type parameters (`type Item[U];`, `T::Item[Int]`), `pub` (with a fix), bounds in an `impl`, a bound with a type (`type Item: Source[Item = Int];`), or a type in an `impl` without a trait. The help has the form to write.
 - `E1085` (retired): a trait or an `impl` declared a constant. Both can have [constants](reference/generics.md#associated-constants) now; see `E1345`-`E1348`.
 - `E1093`: invalid `intrinsic fn` declaration form (signature-only rules).
 - `E1094`: malformed source attribute delimiter or missing attribute name.
 - `E1095`: malformed source attribute argument list or argument value.
-- `E1096` (self-host only): an attribute of a web framework, such as `#[get("/path")]`, at a wrong place. The Rust compiler does not know these attributes now, see `E1376`.
-- `E1097` (self-host only): an attribute of a web framework with wrong arguments. See `E1376`.
+- `E1096` and `E1097` (retired): an attribute of a web framework, such as `#[get("/path")]`, at a wrong place or with wrong arguments. The compiler does not know these attributes now, see `E1376`.
 - `E1099`: parser stopped making progress and hit its token-proportional step budget. This is a compiler bug; parsing ends with this diagnostic instead of hanging.
-- `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1071` is unreachable in the Rust parser; the self-host parser uses it for a missing `:` after a parameter name).
+- `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1071` is unreachable).
 - `E1075`-`E1077`: type alias missing its name, `=`, or `;`; `E1076` and `E1077` also a `newtype` without `=` or `;`. `E1078`-`E1081`: const missing its name, `:` type, `=`, or `;`.
 - `E1082`: trait/impl block member that does not start with `fn`, `async fn` or `unsafe fn`.
 - `E1083`: `&` / `&mut` receiver not followed by `self`.
@@ -363,17 +361,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E5024` | Backstop for an extern function with a non-`C` ABI or no native symbol name; the checker reports `E2120` first. | Use `extern \"C\"` plain signatures and wrapper functions. |
 | `E5025` | `break` reached backend outside loop context. | Ensure `break` is only emitted inside `loop`/`while`. |
 | `E5026` | `continue` reached backend outside loop context. | Ensure `continue` is only emitted inside `loop`/`while`. |
-| `E5101` | Self-host LLVM backend has no executable lowering hook for the IR statement or expression shape. | Keep backend-covered executable functions to supported primitive forms or implement the missing lowering case. |
-| `E5102` | Self-host LLVM backend received an unsupported ABI or type form. | Use primitive backend-covered function parameters/returns or add aggregate ABI lowering. |
-| `E5103` | Self-host LLVM backend received invalid native-link metadata. | Preserve non-empty native link names and required object/search-path paths from the package manifest or driver. |
-| `E5104` | Self-host LLVM backend received invalid artifact input, such as an empty artifact name or missing required entry point. | Provide a deterministic artifact name and lower a checked program with the requested entry point. |
-| `E5105` | Native object, archive, or executable materialization was requested from the LLVM-text backend package. | Emit LLVM text through `compiler.backend_llvm`, then let the driver materialize native artifacts. |
-| `E5200` | Self-host driver received an unsupported command or malformed command shape, or `aicc` got a command that is not ported yet. | Use `check`, `ir <path> --emit json`, `build <path> -o <artifact>`, or `run` when the documented driver mode supports it. |
-| `E5201` | Self-host driver could not parse an entry program from the provided source set. | Provide a readable `.aic` file or package manifest with a main source file. |
-| `E5202` | `aic_selfhost` could not read the requested source input. | Check the file or package path and filesystem permissions. |
-| `E5203` | `aic_selfhost build` could not write the requested backend artifact. | Check the output directory and filesystem permissions. |
-| `E5204` | `aic_selfhost` could not materialize a native executable from the self-host LLVM artifact. | Ensure `clang` is available and the backend-covered program emitted valid LLVM IR. |
-| `E5205` | Low-level self-host driver run execution is not enabled for direct library calls. | Use the `aic_selfhost run` executable path, which materializes and runs backend-covered programs. |
+| `E5200` | `aicc`, the compiler in AICore, does not have this command. | Use `aic`. |
 | `E6001` | Deprecated std API usage warning (for example `std.time.now`). | Migrate to replacement API shown in diagnostic help (for example `std.time.now_ms`). |
 | `E6002` | `aic std-compat --check` detected baseline incompatibility. | Keep compatibility (or deprecate first), then regenerate baseline only for intentional additive API change. |
 | `E6003` | Typed hole (`_`) was accepted and inferred from context. | Replace `_` with the inferred concrete type when finalizing API/contracts. |

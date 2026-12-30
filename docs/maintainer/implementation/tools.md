@@ -109,12 +109,11 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 
 - Explanation engine: `src/diagnostic_explain.rs`, built per code from the catalog (DIAG-T4, #467).
   `src/diagnostic_catalog.rs` embeds `docs/errors/catalog.md` with `include_str!` and parses it once
-  (`catalog_row`, `selfhost_meaning`); `tests/diagnostic_catalog_tests.rs` uses the same parser.
+  (`catalog_row`); `tests/diagnostic_catalog_tests.rs` uses the same parser.
 - Each entry: `title` (subsystem from the code range plus how the code is produced), `summary` (the
   row's description: the cause), `mode`, `wrong_example`/`right_example` (the trigger and fix
-  programs of runnable rows), `produced_by` (the trigger prose of other rows), `selfhost_meaning`
-  (from the catalog's "Self-host meanings of shared codes" table), `remediation` (fix strategy) and
-  `spec_refs`. The fix strategy for runnable rows is the token diff from the wrong to the right
+  programs of runnable rows), `produced_by` (the trigger prose of other rows), `remediation` (fix
+  strategy) and `spec_refs`. The fix strategy for runnable rows is the token diff from the wrong to the right
   example (`diff_hunks`, at most three edits, else "rewrite the code the way the right example
   does"), a pointer to `aic diag apply-fixes` when `diag_fixes::applies_fixes_for(code)`, and the
   command that confirms the fix; other rows use the catalog's fix cell.
@@ -142,7 +141,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - The fix must not report the code and must have no error diagnostics at all.
 - Described modes are not run; their trigger/fix cells say how the code is produced and resolved:
   `cli` (a CLI command), `package` (manifest, lockfile, registry or workspace fixture),
-  `selfhost` (self-host tools under `compiler/aic`), `internal` (defensive backstop the checker
+  `internal` (defensive backstop the checker
   always pre-empts; the row names the code users see instead), `reserved` (never emitted),
   `retired` (no longer emitted).
 - `tests/diagnostic_catalog_tests.rs` (run by `make test-unit`) parses the table, runs every runnable
@@ -365,7 +364,7 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 
 ## Attributes and the Test Runner
 
-- An attribute that nothing reads is `E1376` (`report_unknown_attribute` and `validate_test_attributes` in `src/parser.rs`). `known_attributes` has the names: `TEST_ATTRIBUTES`, `NO_SHARE`, `MUST_END` and `DERIVE`. A new attribute has to be there and in `ATTRIBUTE_COMPLETIONS` (`src/lsp.rs`); a unit test compares the two. The compiler has no attribute of a library, and a package cannot define one. The attributes of a web framework, `src/web_annotations.rs` and `aic web-gen` were removed with #553 (only the self-host parser reports `E1096` and `E1097`). `#[unstable]` is not in `known_attributes`, because only `std` can have it: `validate_unstable` and `validate_unstable_members` in `src/parser.rs` check its place, `src/unstable.rs` has its texts, and `std_policy.rs` writes it into the baseline (`tests/unstable_std_tests.rs`). `derive` has its own checks (see [Derive](types.md#derive-trait-t6-482)). Before, `#[tset]` did nothing without a message.
+- An attribute that nothing reads is `E1376` (`report_unknown_attribute` and `validate_test_attributes` in `src/parser.rs`). `known_attributes` has the names: `TEST_ATTRIBUTES`, `NO_SHARE`, `MUST_END` and `DERIVE`. A new attribute has to be there and in `ATTRIBUTE_COMPLETIONS` (`src/lsp.rs`); a unit test compares the two. The compiler has no attribute of a library, and a package cannot define one. The attributes of a web framework, `src/web_annotations.rs` and `aic web-gen` were removed with #553 (`E1096` and `E1097` are retired). `#[unstable]` is not in `known_attributes`, because only `std` can have it: `validate_unstable` and `validate_unstable_members` in `src/parser.rs` check its place, `src/unstable.rs` has its texts, and `std_policy.rs` writes it into the baseline (`tests/unstable_std_tests.rs`). `derive` has its own checks (see [Derive](types.md#derive-trait-t6-482)). Before, `#[tset]` did nothing without a message.
 - `aic test` finds its tests in the tokens of a file (`TestFile`, `src/test_functions.rs`), for `#[test]` and for `#[property]`. It does not use the syntax tree, so the tests of a file with a syntax error fail with that error and do not disappear. `TestFile::runnable` changes the text of the file for the run: it removes the attributes of the tests and those with `E1376`, adds their effects, the assertions and the imports, and renames its `main`. All of it goes by the places of tokens, so a line break, a comment or a string cannot change what runs.
 - A panic has the position in the file of the user. `TestFile::runnable` returns an `EditedSource` (`src/codegen/edited_source.rs`), which knows where each piece of the text comes from, and `emit_llvm_of_edited_source` uses it, and the path of that file, for all positions, also for the `PanicInfo` of `std.panic`. The added assertions name the place of their call, as the ones of `std.testing` do (see **The place of a panic** at `panic.catch`). Tests: `a_position_does_not_depend_on_what_the_runner_adds`, `a_failed_assertion_has_the_position_of_its_call`, `positions_are_the_ones_of_the_original`.
 - Each line of a test file keeps its number in the program that `TestFile` makes, because an error of the checker in that program has a position too. So imports go on the line of the `module`, or before the first line, and removed attributes become spaces. The assertions of a file without `import std.testing` are functions at its end with the same names, unless the file or an import has its own.

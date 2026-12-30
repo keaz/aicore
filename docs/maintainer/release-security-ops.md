@@ -28,15 +28,7 @@ Generate deterministic source manifest:
 python3 scripts/release/release_ops.py manifest --output target/release/repro-manifest.json --source-date-epoch 1700000000
 ```
 
-The manifest has the files that git tracks, with their content in the checkout. So files of a build, of an editor or of another session do not change it. Self-host native reproducibility uses platform artifact normalization outside this source manifest: Linux uses `strip --strip-all`, and macOS uses `strip -S -x` after Mach-O outputs are ad-hoc signed. The self-host bootstrap report also records manifest-backed resource budgets and observed duration, artifact-size, reproducibility-duration, and child peak-RSS values; release readiness requires `performance.ok` to be `true` with no CI/release budget overrides.
-
-Self-host release provenance is generated after the bootstrap gate:
-
-```bash
-make selfhost-release-provenance
-```
-
-This writes `target/selfhost-release/provenance.json`, `target/selfhost-release/selfhost-release-checksums.sha256`, and the canonical `target/selfhost-release/aicore-selfhost-compiler-<platform>-<arch>` artifact. The provenance format is `aicore-selfhost-release-provenance-v1`; it records source commit, toolchain versions, stage0/stage1/stage2 raw and normalized digests, bootstrap/parity/stage-matrix/performance reports, and the reproducibility result.
+The manifest has the files that git tracks, with their content in the checkout. So files of a build, of an editor or of another session do not change it.
 
 Verify against checked-in/output manifest:
 
@@ -55,13 +47,6 @@ python3 scripts/release/release_ops.py sbom --output target/release/sbom.json --
 ### Checksums and attestations
 
 A release has one `SHA256SUMS` for all files, and an attestation of GitHub for the files of each system. A user needs no secret for the check: [Check And Install A Download](../release/verify-download.md). How the workflow makes the files is in [Release Files And Systems](../release/matrix.md).
-
-The self-host compiler has its own provenance file:
-
-```bash
-python3 scripts/selfhost/release_provenance.py verify \
-  --provenance target/selfhost-release/provenance.json
-```
 
 ### Security audit
 
@@ -171,20 +156,16 @@ Use these targets before publishing:
 make security-audit
 make repro-check
 make test-e9
-make selfhost-bootstrap
-make selfhost-release-provenance
-make selfhost-default-build-check
 make release-preflight
 python3 scripts/release/release_ops.py policy
 ```
 
-`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the gates of the self-host [demonstrator](../selfhost/README.md) for the current host: the bootstrap, its provenance, and the build of its own source, which checks the evidence of the gates. A release for users does not have the self-host compiler.
+`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target.
 
 ## GitHub Actions
 
 - `.github/workflows/ci.yml` runs `make test-e9`, `make security-audit`, and `make repro-check`.
-- `.github/workflows/ci.yml` also runs `Self-Host Bootstrap (${{ matrix.os }})` on Linux and macOS, runs `make selfhost-release-provenance`, and uploads `target/selfhost-bootstrap/report.json`, `performance-report.json`, `performance-trend.json`, parity, stage-matrix artifacts, and `target/selfhost-release/**`.
-- `.github/workflows/release.yml` builds release artifacts and publishes checksums + metadata, with the release policy, `Release Self-Host Bootstrap (${{ matrix.os }})`, the self-host release provenance, and the build with the self-host compiler on Linux and macOS as gates.
+- `.github/workflows/release.yml` builds release artifacts and publishes checksums + metadata, with the release policy as a gate.
 - `.github/workflows/security.yml` runs scheduled and on-demand security audit checks, and the check of the support policy.
 - `docs/release/matrix.md` documents the cross-platform release matrix and verification workflow.
 - `docs/release/lts-policy.md` and `docs/release/compatibility-matrix.json` say which versions and systems are supported.

@@ -355,7 +355,7 @@ A copy of a vector costs a share for each element with data in it. None of the c
 
 ## What It Cost the Compiler
 
-The self-host compiler, `compiler/aic/tools/aic_selfhost` with its libraries, is the largest program in the repository. `aic check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
+The first compiler in AICore, with 44,000 lines, was the largest program in the repository until `#672` removed it. `aic check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
 
 The prototypes for the candidates 4 and 5 were not measured here, because they are not finished. They look at the type of each called function value once.
 

@@ -21,8 +21,7 @@ This page says what comes next. It has no dates: a version comes when its work i
 
 The Rust compiler is ported to AICore part by part ([decision](selfhost/port-decision.md), [plan](selfhost/port-plan.md)). No version waits for this.
 
-- **Started:** the tools that compare both compilers, and the features of the language that a compiler needs ([#659](https://github.com/keaz/aicore/issues/659)).
-- **Then:** the lexer and the parser. Their speed decides if the port goes on.
+- **Done:** the tools that compare both compilers, the features of the language that a compiler needs, and the lexer and the parser ([#659](https://github.com/keaz/aicore/issues/659)). They are fast enough, so the port goes on ([result](selfhost/s1-result.md)).
 - **After version 1.0:** all other parts.
 
 ## After version 1.0

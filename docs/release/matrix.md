@@ -42,7 +42,7 @@ The attestation is the only signature. It needs no secret of this repository, an
 
 `.github/workflows/release.yml` runs for a tag that begins with `v`:
 
-1. `release-preflight` checks the version and the change log, and then it and `release-selfhost-bootstrap` run the gates. `release-packages` builds the packages of `scripts/ci/packages.txt` with the new compiler, so a release never breaks a package without a word.
+1. `release-preflight` checks the version and the change log, and runs the gates. `release-packages` builds the packages of `scripts/ci/packages.txt` with the new compiler, so a release never breaks a package without a word.
 2. `release-build` builds the program on each system, packs it and asks GitHub for the attestation in the same job. Only this job can get one (`id-token: write`, `attestations: write`).
 3. `release-files` puts the files of all systems together and writes `SHA256SUMS`, `attestations.jsonl` and the text of the release: the section of the version in `CHANGELOG.md`, and how a user checks a download.
 4. `release-check` takes exactly these files and does on each system what the page for users says: checksum, attestation, installation, first program. Then it builds and runs `examples/io/http_exchange.aic`, where a client asks a server over HTTP. It has no token, no secret and no sources of the compiler, and the home folder is empty.

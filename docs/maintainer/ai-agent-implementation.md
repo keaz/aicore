@@ -24,7 +24,7 @@ Each part of the compiler has its own page. Write about a change on the page of 
 | [Standard Library](implementation/std.md) | The modules of `std` and their documentation. |
 | [Packages](implementation/packages.md) | Manifests, lock files, git, workspaces and native libraries. |
 | [Commands And Tools](implementation/tools.md) | CLI, diagnostics, editor support and the commands for agents. |
-| [Checks And Releases](implementation/checks.md) | Gates, fuzzing, speed, releases and the self-host compiler. |
+| [Checks And Releases](implementation/checks.md) | Gates, fuzzing, speed, releases and the port of the compiler to AICore. |
 
 ## Wave 5D Migration Markers (`#333`)
 

@@ -41,7 +41,7 @@ Decisions about the design are in `adr/`: [memory model](adr/0001-memory-model.m
 - [Plans and the order of the work](prod-readiness/execution-plan.md)
 - [Notes on the implementation](maintainer/ai-agent-implementation.md), with a page for each part of the compiler
 - [Tests and gates](../tests/README.md), [runbooks for quality](verification-quality/README.md), [release gates](maintainer/release-security-ops.md), [security runbooks](security-ops/README.md)
-- The self-host compiler, a demonstrator and not for user programs: [what it can do](selfhost/README.md), [the way to a complete one](selfhost/port-decision.md), [the plan of the port](selfhost/port-plan.md), [supported-operation-runbook.md](selfhost/supported-operation-runbook.md)
+- The port of the compiler to AICore: [start here](selfhost/README.md), [the decision](selfhost/port-decision.md), [the plan](selfhost/port-plan.md), [the result of the first part](selfhost/s1-result.md)
 
 ## Folders
 
@@ -52,6 +52,6 @@ Decisions about the design are in `adr/`: [memory model](adr/0001-memory-model.m
 | `errors/`, `release/`, `data-text/`, `io-runtime/`, `runtime-performance/` | users | Error codes, downloads, guides for one subject |
 | `adr/`, `verification-quality/` | contributors to the compiler | Decisions, tests and gates |
 | `agent-tooling/`, `agent-recipes/`, `package-ecosystem/` | AI agents | Protocols, recipes |
-| `maintainer/`, `prod-readiness/`, `selfhost/` | the maintainer | Notes, plans, the self-host compiler |
+| `maintainer/`, `prod-readiness/`, `selfhost/` | the maintainer | Notes, plans, the port of the compiler to AICore |
 | `security-ops/` | users and the maintainer | Sandbox, telemetry, migration; runbooks |
 | `archive/` | the maintainer | Old pages, out of date |

@@ -34,8 +34,6 @@ For full release readiness:
 make test-e9
 make security-audit
 make repro-check
-make selfhost-release-provenance
-make selfhost-default-build-check
 make release-preflight
 ```
 
@@ -46,25 +44,19 @@ make release-preflight
 | `make test-e9` | `.github/workflows/ci.yml` (`E9 release and security tests`) | Runs `tests/e9_release_ops_tests.rs` and `tests/release_files_tests.rs` to validate deterministic release/migration outputs, the release policy and the security audit, tests of the release files with changed downloads, and OPS runbook/workflow gate wiring. |
 | `make security-audit` | `.github/workflows/ci.yml`, `.github/workflows/security.yml` | Enforces the release security audit gate on PR/mainline CI and on the scheduled security workflow. |
 | `make repro-check` | `.github/workflows/ci.yml`, `.github/workflows/security.yml` | Enforces reproducibility manifest checks in CI and in the security workflow. |
-| `make release-preflight` | `.github/workflows/release.yml` (`release-preflight` and `release-selfhost-bootstrap` jobs) | Mirrors release gating locally before tagging, aligned with release workflow checks (`make ci`, bootstrap and provenance of the self-host demonstrator, the release policy, and the security audit). |
+| `make release-preflight` | `.github/workflows/release.yml` (`release-preflight` job) | Mirrors release gating locally before tagging, aligned with release workflow checks (`make ci`, the release policy, and the security audit). |
 
 ## Release-Blocking Policy
 
 - `release.yml` always runs `release-preflight` before `release-build`.
 - The local `make release-preflight` target runs:
   - `make ci`
-  - `make selfhost-bootstrap`
-  - `make selfhost-release-provenance`
-  - `make selfhost-default-build-check`
   - `make repro-check`
   - `make security-audit`
 - The release workflow runs:
   - `make ci`
   - `python3 scripts/release/release_ops.py policy`
   - `make security-audit`
-  - `make selfhost-bootstrap`
-  - `make selfhost-release-provenance`
-  - `make selfhost-default-build-check`
 - Security workflow independently enforces:
   - `make security-audit`
   - `python3 scripts/release/release_ops.py policy`
