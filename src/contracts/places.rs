@@ -1106,7 +1106,8 @@ mod tests {
     use std::collections::BTreeSet;
     use std::fmt::Write;
 
-    use super::{with_open_places, WALKS_FOR_STEPS};
+    use super::{with_open_places, State, WALKS_FOR_STEPS};
+    use crate::contracts::linear::FACT_VISITS;
     use crate::driver::run_frontend;
     use crate::ir;
 
@@ -1163,5 +1164,41 @@ mod tests {
         // The number of facts grows with the branches too, but the number of ways does not.
         let double = steps_and_work(&with_branches(240), &[&WALKS_FOR_STEPS]);
         assert!(double[0].1 < 4 * work, "{double:?} after {found:?}");
+    }
+
+    /// Each call can give the sum a new atom. Looking through the bounds of all earlier
+    /// atoms for each new bound made both reports take minutes (#764).
+    #[test]
+    fn a_long_sum_of_calls_has_bounded_work_in_the_reports() {
+        let mut source = "fn f0(x: Int) -> Int { if x > 0 { 0 } else { x } }\n".to_string();
+        for i in 0..5 {
+            let calls = vec![format!("f{i}(x)"); 120].join(" + ");
+            writeln!(source, "fn f{}(x: Int) -> Int {{ {calls} }}", i + 1).unwrap();
+        }
+        source.push_str("fn main() -> Int { 0 }\n");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.aic");
+        std::fs::write(&path, source).unwrap();
+        let front = run_frontend(&path).unwrap();
+        assert!(!front.diagnostics.iter().any(|it| it.is_error()));
+        let functions = front.ir.items.iter().flat_map(ir::Item::functions);
+        let sums =
+            functions.filter(|func| matches!(func.name.as_str(), "f1" | "f2" | "f3" | "f4" | "f5"));
+        with_open_places(&front.ir, &BTreeSet::new(), sums, |scope, open| {
+            assert_eq!(open.len(), 5);
+            for function in open {
+                FACT_VISITS.set(0);
+                let report = function.answered(scope);
+                let visits = FACT_VISITS.get();
+                println!("{}: {visits} fact visits", function.func.name);
+                assert!(!report.is_cut);
+                assert_eq!(report.places.len(), 119);
+                for place in &report.places {
+                    assert_eq!(place.state, State::Open);
+                    assert_eq!(place.has_check, Some(true));
+                }
+                assert!(visits < 100_000_000, "{}: {visits}", function.func.name);
+            }
+        });
     }
 }

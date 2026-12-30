@@ -594,6 +594,12 @@ checks: 7 places, 5 proved (1 without a check), 1 needs more than 100 years, 1 o
   requires  2 places, 2 proved, 0 open
 ```
 
+In a sum of calls that return `Int`, each addition has its own place.
+For example, `f(x) + f(x) + f(x)` has two additions that can overflow. Use
+`aic check --show-checks=all --json` to see the answer for each one, including
+those the compiler proved safe. The [trust report](#what-a-program-believes-without-a-proof)
+uses the same answers.
+
 To close an open place, make the missing condition true on each way to it: with an `if`, a `requires` clause, a type with a condition, or another operation such as `get` and `checked_add`. The condition of a `requires` clause has the names of the called function.
 
 | Kind | A place |
