@@ -1724,11 +1724,9 @@ class Looker:
     numbers, so the other functions of the case do not depend on it.
 
     Most cases have several ways to the map, and change it through any of them: a second
-    name for an element of a vector, such a name on one path only, an `Arc`, and a
-    `ThreadLocal`. At the end, a closure with a reference to the map changes it, and
-    calls change vectors of maps (`rack`). In an `Arc` the map counts as one that other
-    threads can reach, where each read makes an owner. With a `ThreadLocal` in it, a whole program reads maps like
-    this, so these cases come in groups of 40, which are never in a program with others."""
+    name for an element of a vector, such a name on one path only, or another map with the
+    same entries from an `Arc` or a `ThreadLocal`. At the end, a closure with a reference to
+    the map changes it, and calls change vectors of maps (`rack`)."""
 
     def __init__(self, seed: int):
         self.seed = seed
@@ -1740,8 +1738,9 @@ class Looker:
         return f"{prefix}{self.names}"
 
     def function(self) -> Node:
-        kind = "local" if self.seed // 40 % 4 == 3 else ["own", "arc", "name", "path"][self.seed % 4]
+        kind = ["own", "arc", "name", "path", "local"][self.seed % 5]
         self.make = "seen_users" if kind == "arc" else "users"
+        self.other_is_own = kind in ("arc", "local")
         # The first statements, and the other ways to the map.
         start, self.others = {
             "own": ("let mut m = users(3);", []),
@@ -1822,6 +1821,9 @@ class Looker:
         if not self.others or self.random.random() < 0.5:
             return text
         other = self.random.choice(self.others)
+        if other == "other" and self.other_is_own and text.startswith("m = "):
+            # `m` would take the map over, and later code uses its old name.
+            return text
         return re.sub(r"\bmap\.(insert|update|remove|clear)\(m\b", rf"map.\1({other}", text)
 
     def shown(self, user: str) -> str:

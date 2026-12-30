@@ -241,29 +241,32 @@ fn main() -> Int effects { io } capabilities { io } {
 fn a_panic_in_the_function_loses_only_its_entry() {
     assert_lines(
         r#"
-fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
-    let Ok(local) = try_thread_local(start) else { return 1; };
-    let fails = |key: Int, fails: Bool| -> Bool {
-        panic.catch(|| {
-            map.update(tl_get(local), key, [key, 8], |v| {
-                if fails { panic(f"no {v.debug()}") } else { vec.push(v, 9) }
-            });
-        }).is_err()
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let m = start();
+    // The closure keeps the map between its calls.
+    let run = |step: String, key: Int| -> Bool {
+        match step {
+            "remove" => { map.remove(m, key); },
+            "has" => (),
+            "fail" | "add" => { map.update(m, key, [key, 8], |v| { if step == "fail" { panic(f"no {v.debug()}") } else { vec.push(v, 9) } }); },
+            _ => show(step, m),
+        };
+        map.contains_key(m, key)
     };
+    let fails = |step: String, key: Int| -> Bool { panic.catch(|| { let _ = run(step, key); }).is_err() };
     // A known key, a new one, and the lost one again.
-    let results = [fails(1, true), fails(8, true), fails(2, false), fails(1, false)];
-    show(results.debug(), tl_get(local));
+    let results = [fails("fail", 1), fails("fail", 8), fails("add", 2), fails("add", 1)];
+    let _ = run(results.debug(), 0);
     // Many lost entries, in a map with an index.
     for turn in 0..40 {
-        for key in 100..130 { let _ = fails(key, false); };
-        for key in 100..130 { let _ = fails(key, key % 3 != 0); };
+        for key in 100..130 { let _ = fails("add", key); };
+        for key in 100..130 { let _ = fails(if key % 3 != 0 { "fail" } else { "add" }, key); };
     };
-    let m = tl_get(local);
     let mut found = 0;
-    for key in 100..130 { if map.contains_key(m, key) { found = found + 1; }; };
-    show(f"found {found},", m);
-    for key in 100..130 { map.remove(m, key); };
-    show("removed", m);
+    for key in 100..130 { if run("has", key) { found = found + 1; }; };
+    let _ = run(f"found {found},", 0);
+    for key in 100..130 { let _ = run("remove", key); };
+    let _ = run("removed", 0);
     0
 }
 "#,
@@ -289,14 +292,19 @@ impl Eq[Key] {
     }
 }
 
-fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
-    let Ok(local) = try_thread_local(|| -> Map[Key, Vec[String]] { map.new_map() }) else { return 1; };
-    for id in [1, 2, 3, 1] {
-        let end = panic.catch(|| {
+fn main() -> Int effects { io } capabilities { io } {
+    let m: Map[Key, Vec[String]] = map.new_map();
+    // The closure keeps the map between its calls.
+    let run = |id: Int| -> String {
+        if id > 0 {
             let key = Key { id: id, name: f"key {id}" };
-            map.update(tl_get(local), key, [f"first {id}"], |v| vec.push(v, f"turn {id}"));
-        });
-        println_str(f"{end.is_err()} {map.values(tl_get(local)).debug()}");
+            map.update(m, key, [f"first {id}"], |v| vec.push(v, f"turn {id}"));
+        };
+        map.values(m).debug()
+    };
+    for id in [1, 2, 3, 1] {
+        let failed = panic.catch(|| { let _ = run(id); }).is_err();
+        println_str(f"{failed} {run(0)}");
     };
     0
 }
@@ -406,9 +414,9 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     );
 }
 
-/// A map that only one thread has can also reach the function: through a `RefMut` or a
-/// `ThreadLocal`. It does not have the key while the function runs, and the result of the
-/// function is what stays.
+/// A map that only one thread has can also reach the function: through a `RefMut`. It does
+/// not have the key while the function runs, and the result of the function is what stays.
+/// `tl_get` gives another map, so nothing that the function does with that one shows here.
 #[test]
 fn the_function_can_use_the_same_map_in_one_thread() {
     assert_lines(
@@ -437,8 +445,10 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     let mut g = start(); others(&mut g); show("others", g);
 
     let Ok(local) = try_thread_local(start) else { return 1; };
-    map.update(tl_get(local), 1, [], |v| { map.insert(tl_get(local), 7, v); vec.push(v, map.size(tl_get(local))) });
-    show("thread", tl_get(local));
+    let mine = tl_get(local);
+    map.update(mine, 1, [], |v| { let other = map.insert(tl_get(local), 7, v); vec.push(v, map.size(other)) });
+    show("thread", mine);
+    show("kept", tl_get(local));
     0
 }
 "#,
@@ -450,7 +460,8 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
             "clears 2: 1=[1, 7] 8=[]",
             "nested 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
             "others 5: 0=[0] 1=[1, 7] 2=[2, 5] 3=[3] 8=[5]",
-            "thread 5: 0=[0] 1=[1, 4] 2=[2] 3=[3] 7=[1]",
+            "thread 4: 0=[0] 1=[1, 5] 2=[2] 3=[3]",
+            "kept 4: 0=[0] 1=[1] 2=[2] 3=[3]",
         ],
     );
 }

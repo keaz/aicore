@@ -397,37 +397,36 @@ fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
     }
 }
 
-/// A read of a map leaves the value where it is. The value gets one owner when the map comes
-/// from an `Arc`, except in a function that cannot see this: only this thread has that map.
-/// A value that the program keeps gets one too, also in a map of its own.
+/// A read of a map leaves the value where it is, also in a map from an `Arc`: only this thread
+/// has that map. A value that the program keeps gets an owner.
 #[test]
 fn a_read_of_a_map_makes_no_owner_without_need() {
     let own = "let m = table();";
     let shared = "let Ok(all) = try_arc_new(table()) else { return 1 };
         let Ok(m) = arc_get(all) else { return 1 };";
     for (turn, in_own, in_shared) in [
-        ("n += m[i].list[0];", 0, 3),
-        ("let it = m[i]; n += it.list[0];", 0, 3),
-        ("let list = m[i].list; n += list[0];", 0, 3),
+        ("n += m[i].list[0];", 0, 0),
+        ("let it = m[i]; n += it.list[0];", 0, 0),
+        ("let list = m[i].list; n += list[0];", 0, 0),
         (
             "let it = m[i]; if i == 1 { continue; }; n += it.list[0];",
             0,
-            3,
+            0,
         ),
         (
             "let it = if i > 1 { m[i] } else { m[0] }; n += it.list[0];",
             0,
-            3,
+            0,
         ),
         (
             "match map.get(m, i) { Some(it) => { n += it.list[0]; }, None => () };",
             0,
-            3,
+            0,
         ),
         (
             "let Some(it) = map.get(m, i) else { return 1 }; n += it.list[0];",
             0,
-            3,
+            0,
         ),
         // A generic function that lends the value to a closure.
         (

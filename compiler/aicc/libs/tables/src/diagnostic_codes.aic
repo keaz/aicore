@@ -3208,5 +3208,12 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             trigger: "Produced by a use of such a part. No part of `std` has the mark yet. Exercised by `tests/unstable_std_tests.rs::a_package_names_the_unstable_parts_that_it_uses`.",
             fix: "Use a stable part, or add the line of the help to `[package]`, such as `unstable = [\"std.concurrent.select_any\"]`.",
         },
+        DiagnosticCode {
+            code: "E6011",
+            mode: "check",
+            description: "A program changes a `Map` or `Set` from `arc_get`, `read_lock` or `tl_get`, and nothing reads it afterwards; reported as a warning. The result of these functions is a value of its own, so the change does not reach the stored value.",
+            trigger: "`import std.concurrent; import std.map; fn add(all: Arc[Map[String, Int]]) -> Result[Bool, ConcurrencyError] effects { concurrency } { map.insert(arc_get(all)?, \"a\", 1); Ok(true) } fn main() -> Int { 0 }`",
+            fix: "`import std.concurrent; import std.map; fn add(all: Arc[Mutex[Map[String, Int]]]) -> Result[Bool, ConcurrencyError] effects { concurrency } { let mut held = lock(arc_get(all)?)?; held.value = map.insert(held.value, \"a\", 1); Ok(true) } fn main() -> Int { 0 }`",
+        },
     ]
 }

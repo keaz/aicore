@@ -4851,6 +4851,11 @@ static AicConcThreadLocalValue* aic_rt_conc_tl_find(int64_t handle) {
 
 /* Takes over `block` as the value of this thread. */
 static int64_t aic_rt_conc_tl_put(int64_t handle, void* block) {
+    const AicRtBoxOps* ops = block == NULL ? NULL : aic_rt_block_of(block)->meta.ops;
+    if (ops != NULL && (ops->parts & AIC_RT_PART_MAP) != 0) {
+        /* `tl_get` makes forks of the maps, and only a shared map can get one. */
+        aic_rt_contents_hand_over(block, ops, AIC_RT_SHARE);
+    }
     AicConcThreadLocals* locals = aic_rt_conc_tl_values();
     if (locals == NULL) {
         locals = (AicConcThreadLocals*)calloc(1, sizeof(AicConcThreadLocals));

@@ -445,6 +445,7 @@ Key guarantees:
 - Values are isolated per thread.
 - Initialization is lazy: the `init` closure runs on first `tl_get` per thread.
 - `tl_get`/`tl_set` avoid cross-thread locking because each thread owns its local value.
+- The result of `tl_get` is a value of its own, also when it is a `Map` or `Set` or has one in it. Only `tl_set` changes the value of the thread: `tl_set(tl, map.insert(tl_get(tl), key, value));`.
 
 ## Migration Strategy (Legacy -> Generic)
 
@@ -559,7 +560,7 @@ These parts are not in `std` any more. A program that uses one gets an error wit
   - Atomic handle allocation takes a slot from a lock-free list of free slots.
 - Thread-local storage:
   - `try_thread_local(init)` registers an init closure and value layout for per-thread storage.
-  - `tl_get` lazily initializes the current thread value on first access, then returns that thread's copy.
+  - `tl_get` lazily initializes the current thread value on first access, then returns a value of its own. It shares the storage with the one of the thread, and each `Map` or `Set` in it gets a handle of its own.
   - `tl_set` updates only the current thread's value and does not affect other threads.
 
 ## Error-Code Mapping
@@ -632,6 +633,7 @@ Codegen lowers to these runtime symbols:
 - `aic_rt_conc_atomic_bool_swap`
 - `aic_rt_conc_tl_new`
 - `aic_rt_conc_tl_get`
+- `aic_rt_conc_tl_fork`
 - `aic_rt_conc_tl_set`
 - `aic_rt_async_poll_int`
 - `aic_rt_async_poll_string`

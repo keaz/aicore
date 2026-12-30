@@ -206,6 +206,7 @@ declare i64 @aic_rt_conc_atomic_bool_swap(i64, i64, i64*)
 
 declare i64 @aic_rt_conc_tl_new(i64, i64, i64, i64*)
 declare i64 @aic_rt_conc_tl_get(i64, i64*)
+declare void @aic_rt_conc_tl_fork(i8*, i8*)
 declare i64 @aic_rt_conc_tl_set(i64, i8*, i64)
 
 declare i64 @aic_rt_fs_exists(i8*, i64, i64)

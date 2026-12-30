@@ -10,26 +10,30 @@
 //! patterns, elements, references and the results of calls. A name that gets a new value
 //! is no longer the parameter, and a map that the function made has no parameter at all.
 //!
-//! The same walk finds two more things:
+//! The same walk finds three more things:
 //!
 //! - A clause of a contract that changes a value from outside of it (`E2002`).
 //! - The closures that change what they captured. Their type has the control effect
 //!   `change`. The type checker needs them before it can give a closure its type, so a
 //!   program with such a closure is checked again with them, see [`changing_closures`]
 //!   and `src/typecheck/change_effect.rs`.
+//! - The changes of a map from `arc_get`, `read_lock` or `tl_get` that nobody reads
+//!   (`E6011`), see `changes/unread.rs`.
 //!
 //! A map in a `Mutex` or a `RwLock` is not followed: the way there has the effect
-//! `concurrency`. The map from an `Arc` or from `read_lock` belongs to the one who asked. `ByteBuffer` is not followed either. For it, the two tables in
+//! `concurrency`. `ByteBuffer` is not followed either. For it, the two tables in
 //! `intrinsics.rs` need its name and the intrinsics that change it.
 
 use super::intrinsics::CHANGING_TYPES;
 use super::*;
 use crate::effects::CHANGE;
+use unread::StoredReads;
 use walk::{Change, ChangeWalker, Changer, How, Source, Walked};
 
 pub use repair::{lend_changed_parameters, Edit, HiddenChange, Limits, Obstacle, Repair};
 
 mod repair;
+mod unread;
 mod walk;
 
 /// The most parts of one parameter in [`Flows`]. With more of them, the function changes
@@ -156,6 +160,7 @@ struct Search<'s, 'a> {
     with_effects: BTreeMap<(String, String), (Vec<String>, String)>,
     flows: BTreeMap<ir::SymbolId, Flows>,
     first_changes: BTreeMap<ParamOf, ChangedAt>,
+    stored_reads: StoredReads,
     /// The functions whose [`Flows`] were read, see [`Search::solve`].
     read: RefCell<BTreeSet<ir::SymbolId>>,
     /// Answers of `can_change`, by the type parameters in scope and the type.
@@ -271,6 +276,7 @@ impl<'s, 'a> Search<'s, 'a> {
             with_effects,
             flows: BTreeMap::new(),
             first_changes: BTreeMap::new(),
+            stored_reads: StoredReads::new(analysis),
             read: RefCell::default(),
             known: RefCell::default(),
         }
@@ -491,11 +497,18 @@ impl<'s, 'a> Search<'s, 'a> {
             if func.is_intrinsic || func.is_extern || is_inherited {
                 continue;
             }
-            if !is_changing && !has_clause && !has_closure_or_loop(func) {
+            let has_reads = self.is_of_program(*symbol) && self.stored_reads.are_in(func);
+            if !is_changing && !has_clause && !has_reads && !has_closure_or_loop(func) {
                 continue;
             }
             let walked = self.walk(info);
             let file = &info.file;
+            if has_reads {
+                for warning in self.lost_changes(info, &walked) {
+                    let place = (file.clone(), warning.spans[0].start);
+                    found.insert((place, warning.message.clone()), warning);
+                }
+            }
             let mut params = BTreeSet::new();
             for change in walked.changes {
                 let place = (file.clone(), change.span.start);

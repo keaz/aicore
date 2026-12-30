@@ -1645,11 +1645,16 @@ impl<'a> Generator<'a> {
         i64::from(self.type_may_be_unique(ty))
     }
 
+    /// Whether a value of `ty` can hold a map, also behind a closure or a `dyn` value.
+    pub(super) fn type_may_hold_map(&mut self, ty: &LType) -> bool {
+        self.type_contains(ty, Content::PossiblyMap, &mut BTreeSet::new())
+    }
+
     /// What the runtime has to know about the parts of a value of `ty` when a lock or an
     /// `Arc` gives it a second owner.
     fn parts_of_ops(&mut self, ty: &LType) -> i64 {
         let mut parts = 0;
-        if self.type_contains(ty, Content::PossiblyMap, &mut BTreeSet::new()) {
+        if self.type_may_hold_map(ty) {
             parts += PART_MAP;
         }
         if self.type_has_drop_flag(ty) {

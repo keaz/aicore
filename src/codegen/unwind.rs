@@ -237,6 +237,7 @@ const RUNS_CODE: &[&str] = &[
     "conc_spawn_fn_stack",
     "conc_task_end",
     "conc_tl_end",
+    "conc_tl_fork",
     "conc_tl_new",
     "conc_tl_set",
     "conc_wait_any",

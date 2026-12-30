@@ -307,8 +307,6 @@ pub(super) struct DataAnalysis<'a> {
     moves: &'a BTreeMap<ir::NodeId, MovedParts>,
     /// The variables that stand for a value which something else has too.
     names: &'a BTreeMap<BindingKey, NameFor>,
-    /// The types of the values in a `ThreadLocal`, see `map_reads.rs`.
-    in_thread_locals: BTreeSet<String>,
     /// The types of the values that a closure of the program can change through a `RefMut`
     /// which it captured, see `map_reads.rs`.
     in_closures: BTreeSet<String>,
@@ -362,7 +360,6 @@ impl<'a> DataAnalysis<'a> {
             handles: &program.ownership.functions,
             moves: &program.ownership.moves,
             names: &program.ownership.names,
-            in_thread_locals: BTreeSet::new(),
             in_closures: BTreeSet::new(),
             params: BTreeMap::new(),
             caught_params: BTreeMap::new(),
@@ -374,7 +371,6 @@ impl<'a> DataAnalysis<'a> {
             visible_ends: BTreeMap::new(),
         };
         data.find_visible_ends(&checked.generic_instantiations);
-        data.find_thread_locals(&checked.generic_instantiations);
         data.find_changing_closures(checked);
         data
     }
@@ -2739,8 +2735,7 @@ impl<'l> Lowering<'l> {
                 ..Value::default()
             },
             Some(ResultView::Element(ElementRead::MapGet))
-                if self.owners.reads.contains(&expr.node)
-                    || !self.stays_in_map(exprs.first().copied(), values.first()) =>
+                if self.owners.reads.contains(&expr.node) || !self.stays_in_map(values.first()) =>
             {
                 Value::owned()
             }

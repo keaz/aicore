@@ -373,6 +373,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_conc_tl_get_intrinsic"
         | "aic_conc_payload_view_value_intrinsic" => {
             summary.borrowed_result = true;
+            summary.borrows_maps = name == "aic_conc_payload_view_value_intrinsic";
             (&[], &[], &[])
         }
         name if BORROWING.binary_search(&name).is_ok() => (&[], &[], &[]),

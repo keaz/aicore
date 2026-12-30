@@ -343,6 +343,9 @@ pub struct FnOwnership {
     /// The result refers to a value that something else keeps, such as the
     /// value inside an `Arc`.
     pub borrowed_result: bool,
+    /// The maps in a borrowed result are those of its owner. `arc_get` and `tl_get` give
+    /// each map a handle of its own instead, see [`Owner::Stored`].
+    borrows_maps: bool,
     /// Whether the result can belong to the caller although it is a name for a kept value
     /// on another path. A result that comes from a parameter does not count.
     result_may_own: MayOwn,
@@ -412,6 +415,7 @@ impl FnOwnership {
                 .extend(paths.iter().map(shorten));
         }
         self.borrowed_result |= other.borrowed_result;
+        self.borrows_maps |= other.borrows_maps;
         self.result_may_own.join(other.result_may_own);
         for (name, reason) in &other.copied_type_params {
             self.copied_type_params
@@ -732,6 +736,8 @@ enum Owner {
     Place(Place),
     /// The closure whose body is checked.
     Closure,
+    /// An `Arc` or a thread-local. Whoever reads the value gets maps of its own.
+    Stored,
     Other(String),
 }
 
@@ -1424,6 +1430,33 @@ impl<'a> Analysis<'a> {
         let types = known.entry(generics.clone()).or_default();
         types.insert(ty.to_string(), holds.clone());
         holds
+    }
+
+    /// Whether maps and sets are the only parts of `ty` with one owner. A read of such a
+    /// value from an `Arc` or a thread-local has nothing that belongs to somebody else.
+    fn has_only_own_maps(&self, ty: &str, generics: &BTreeSet<String>) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut open = vec![ty.to_string()];
+        while let Some(ty) = open.pop() {
+            let ty = self.expand(&ty);
+            if !self.holds(&ty, generics).any() || !seen.insert(ty.clone()) {
+                continue;
+            }
+            let short = short_name(&ty);
+            let is_map = matches!(short, "Map" | "Set");
+            if generics.contains(base_of(&ty))
+                || projection::is_projection(&ty)
+                || self.has_drop(&ty, generics)
+                || self.must_be_ended(&ty, generics)
+                || (!is_map && self.category_of_name(short) == Some(ValueCategory::Unique))
+            {
+                return false;
+            }
+            let args = type_args(&ty);
+            open.extend(self.declared_parts(short, &args));
+            open.extend(args);
+        }
+        true
     }
 
     /// Whether a value of type `ty` has a part with one owner outside of its vectors. A
@@ -2944,7 +2977,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let is_captured = match owner {
             Owner::Place(place) => self.roots[place.root].kind == RootKind::Captured,
             Owner::Closure => true,
-            Owner::Other(_) => false,
+            Owner::Stored | Owner::Other(_) => false,
         };
         let owner = self.describe_owner(owner);
         let message = format!("cannot move {what}: it belongs to {owner}, which keeps it");
@@ -2998,6 +3031,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             Owner::Place(place) => format!("'{}'", self.describe(place)),
             Owner::Closure => "the closure".to_string(),
+            Owner::Stored => "the shared value".to_string(),
             Owner::Other(what) => what.clone(),
         }
     }
@@ -3224,7 +3258,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 Owner::Place(place) => {
                     self.roots[place.root].kind == RootKind::Temporary || self.is_moved(place)
                 }
-                Owner::Closure | Owner::Other(_) => false,
+                Owner::Closure | Owner::Stored | Owner::Other(_) => false,
             })
             .cloned()
             .collect();
@@ -3634,7 +3668,10 @@ impl<'w, 'a> Walker<'w, 'a> {
                 OuterOwner::Param(param) => {
                     self.summary.viewed.insert(param);
                 }
-                OuterOwner::Other => self.summary.borrowed_result = true,
+                OuterOwner::Other => {
+                    self.summary.borrowed_result = true;
+                    self.summary.borrows_maps |= *owner != Owner::Stored;
+                }
                 OuterOwner::Inner => self.report_kept("", ty, owner, span, only_if),
             }
         }
@@ -4857,9 +4894,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             join_views(&mut result.views, flow.views.clone());
         }
-        if summary.borrowed_result {
+        if summary.borrows_maps {
             let owner = Owner::Other("the shared value".to_string());
             join_views(&mut result.views, [(owner, only_if)]);
+        } else if summary.borrowed_result && !self.analysis.has_only_own_maps(ty, &self.generics) {
+            join_views(&mut result.views, [(Owner::Stored, only_if)]);
         }
         if result.views.is_empty() {
             result.may_own.join(MayOwn::ALONE);

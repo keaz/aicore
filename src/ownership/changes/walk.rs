@@ -1,5 +1,6 @@
 //! The walk through one function that follows where its values come from.
 
+use super::unread::Unread;
 use super::*;
 use crate::loop_clauses;
 
@@ -21,18 +22,25 @@ pub(super) enum Source {
     Captured(ir::NodeId, String),
     /// A variable that the clause of a contract reads.
     OutsideOfClause(String),
+    /// The value of its own that this call read from an `Arc`, a lock or a thread-local.
+    Read(ir::NodeId),
 }
 
 /// The part `at` of a value is the part `path` of `source`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Origin {
     at: Vec<String>,
-    source: Source,
-    path: Vec<String>,
+    pub(super) source: Source,
+    pub(super) path: Vec<String>,
 }
 
 /// What a value has that the code around it did not make.
-type Value = BTreeSet<Origin>;
+pub(super) type Value = BTreeSet<Origin>;
+
+/// Whether one of the two parts contains the other one.
+pub(super) fn overlaps(left: &[String], right: &[String]) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
 
 fn whole(source: Source) -> Origin {
     Origin {
@@ -117,13 +125,21 @@ pub(super) struct Changer {
 pub(super) struct Walked {
     pub(super) flows: Flows,
     pub(super) changes: BTreeSet<Change>,
+    /// The changes of the values with [`Source::Read`].
+    pub(super) changes_of_reads: BTreeSet<Unread>,
+    /// Those that something can read on some path.
+    pub(super) read: BTreeSet<Unread>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct State {
+pub(super) struct State {
     unreachable: bool,
     /// The variables whose value is not empty.
-    values: BTreeMap<RootId, Value>,
+    pub(super) values: BTreeMap<RootId, Value>,
+    /// The changes of the values with [`Source::Read`] that nothing has read yet.
+    pub(super) unread: BTreeSet<Unread>,
+    /// The values with [`Source::Read`] that something else can have too.
+    pub(super) kept: BTreeSet<ir::NodeId>,
 }
 
 impl State {
@@ -145,6 +161,8 @@ impl State {
         for (root, value) in other.values {
             join_values(self.values.entry(root).or_default(), value);
         }
+        self.unread.extend(other.unread);
+        self.kept.extend(other.kept);
     }
 
     fn set(&mut self, root: RootId, value: Value) {
@@ -171,7 +189,7 @@ struct Frame {
 }
 
 pub(super) struct ChangeWalker<'w, 'a> {
-    search: &'w Search<'w, 'a>,
+    pub(super) search: &'w Search<'w, 'a>,
     analysis: &'w Analysis<'a>,
     generics: BTreeSet<String>,
     /// The type of each variable, with the effects of function types.
@@ -182,10 +200,10 @@ pub(super) struct ChangeWalker<'w, 'a> {
     /// body. A loop in another loop starts from it again, so that nested loops do not
     /// repeat all rounds of the inner ones.
     heads: BTreeMap<*const ir::Block, State>,
-    state: State,
+    pub(super) state: State,
     in_closure: bool,
     in_clause: bool,
-    found: Walked,
+    pub(super) found: Walked,
 }
 
 impl<'w, 'a> ChangeWalker<'w, 'a> {
@@ -237,6 +255,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
     }
 
     fn give_result(&mut self, value: Value) {
+        self.give_away(&value);
         if self.in_closure || self.in_clause || self.state.unreachable {
             return;
         }
@@ -331,6 +350,10 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
             if self.in_clause != is_outside {
                 continue;
             }
+            if let Source::Read(read) = origin.source {
+                self.change_read(read, &origin.path, span, by);
+                continue;
+            }
             if let Source::Param(param) = origin.source {
                 let part = (param, origin.path.clone());
                 match how {
@@ -397,7 +420,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
             self.eval_stmt(stmt);
         }
         let value = match &block.tail {
-            Some(tail) => self.eval(tail),
+            Some(tail) => self.value_of(tail),
             None => Value::new(),
         };
         self.close_scope();
@@ -410,7 +433,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 self.eval_clause(expr);
             }
             ir::Stmt::Let { name, ty, expr, .. } => {
-                let value = self.eval(expr);
+                let value = self.value_of(expr);
                 let of_value = self.type_with_effects(expr);
                 let declared = ty.map(|ty| self.search.type_with_effects(ty));
                 let declared = declared.filter(|ty| !ty.contains("<?>"));
@@ -428,7 +451,10 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 span,
                 ..
             } => self.assign(target, path, expr, *span),
-            ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
+            ir::Stmt::Expr { expr, .. } => {
+                self.value_of(expr);
+            }
+            ir::Stmt::Assert { expr, .. } => {
                 self.eval(expr);
             }
             ir::Stmt::Return { expr, .. } => self.eval_return(expr.as_ref()),
@@ -437,7 +463,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
 
     fn eval_return(&mut self, expr: Option<&ir::Expr>) {
         if let Some(expr) = expr {
-            let value = self.eval(expr);
+            let value = self.value_of(expr);
             self.give_result(value);
         }
         self.state.unreachable = true;
@@ -445,7 +471,11 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
 
     /// The place has a new value now, so it is no longer a part of a parameter.
     fn assign(&mut self, target: &str, path: &[ir::PlaceProjection], expr: &ir::Expr, span: Span) {
-        let value = self.eval(expr);
+        // The value that the place is a part of can be a guard, whose end stores it.
+        let value = match path {
+            [] => self.value_of(expr),
+            _ => self.eval(expr),
+        };
         let Some(root) = self.lookup(target) else {
             return;
         };
@@ -504,11 +534,17 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
 
     /// `clause` belongs to a contract: whatever it reads was there before.
     fn eval_clause(&mut self, clause: &ir::Expr) {
-        let outer = self.state.clone();
         let mut names = BTreeMap::new();
         for scope in &self.scopes {
             names.extend(scope.names.iter().map(|(name, root)| (name.clone(), *root)));
         }
+        visit_expr(clause, &mut |expr| {
+            if let ir::ExprKind::Var(name) = &expr.kind {
+                let value = names.get(name).and_then(|root| self.state.values.get(root));
+                self.look_at(&value.cloned().unwrap_or_default());
+            }
+        });
+        let outer = self.state.clone();
         self.state.values.clear();
         for (name, root) in names {
             if self.can_change(&self.roots[root]) {
@@ -532,10 +568,19 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
         }
     }
 
+    /// The value of `expr`, which the code uses in a way that can keep it.
     fn eval(&mut self, expr: &ir::Expr) -> Value {
+        let value = self.value_of(expr);
+        self.give_away(&value);
+        value
+    }
+
+    /// The value of `expr`. The caller says what happens with it, see `unread.rs`.
+    fn value_of(&mut self, expr: &ir::Expr) -> Value {
         if let Some((collection, index)) = ir::element_read(expr) {
-            let value = self.eval(collection);
+            let value = self.value_of(collection);
             self.eval(index);
+            self.look_at(&value);
             let element = vec![ELEMENT_STEP.to_string()];
             if self.is_data_in_map(&self.expr_type(collection), &element) {
                 return Value::new();
@@ -555,7 +600,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 value.cloned().unwrap_or_default()
             }
             ir::ExprKind::FieldAccess { base, field } => {
-                let value = self.eval(base);
+                let value = self.value_of(base);
                 self.part(project(&value, field), expr)
             }
             ir::ExprKind::TemplateLiteral { args, .. } => {
@@ -598,7 +643,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
             }
             ir::ExprKind::Loop { body, label } => self.eval_loop(label.as_deref(), None, body),
             ir::ExprKind::Break { expr: value, label } => {
-                let value = value.as_ref().map(|value| self.eval(value));
+                let value = value.as_ref().map(|value| self.value_of(value));
                 if let Some(index) = self.loop_index(label.as_deref()) {
                     let state = self.state_outside(self.loops[index].depth);
                     let is_reached = !state.unreachable;
@@ -647,17 +692,19 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 if *mutable {
                     self.write(place, expr.span);
                 }
-                let value = self.eval(place);
+                let value = self.value_of(place);
                 put_at(&[REFERENCE_FIELD.to_string()], value)
             }
             ir::ExprKind::Try { expr: inner } => {
-                let value = self.eval(inner);
-                let error = "Err.0".to_string();
-                self.give_result(put_at(
-                    std::slice::from_ref(&error),
-                    project(&value, &error),
-                ));
+                let value = self.value_of(inner);
                 let ty = self.analysis.expand(&self.expr_type(inner));
+                if type_args(&ty).get(1).is_some_and(|ty| self.can_change(ty)) {
+                    let error = "Err.0".to_string();
+                    self.give_result(put_at(
+                        std::slice::from_ref(&error),
+                        project(&value, &error),
+                    ));
+                }
                 let step = match last_segment(base_of(&ty)) {
                     "Option" => "Some.0",
                     _ => "Ok.0",
@@ -692,6 +739,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
             };
             let value = self.state.values.get(&root);
             let mut value = value.cloned().unwrap_or_default();
+            self.give_away(&value);
             if !self.in_clause {
                 value.insert(whole(Source::Captured(node, name.clone())));
             }
@@ -710,7 +758,8 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
             let value = Value::from([whole(Source::ClosureParam(node, index))]);
             self.bind(&param.name, ty.unwrap_or_default(), value);
         }
-        self.eval_block(body);
+        let result = self.eval_block(body);
+        self.give_away(&result);
         self.in_closure = in_closure;
         self.loops = loops;
         self.scopes = scopes;
@@ -779,7 +828,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
     }
 
     fn eval_match(&mut self, scrutinee: &ir::Expr, arms: &[ir::MatchArm]) -> Value {
-        let matched = self.eval(scrutinee);
+        let matched = self.value_of(scrutinee);
         let ty = self.type_with_effects(scrutinee);
         let mut pending = std::mem::take(&mut self.state);
         let mut after = State::unreachable();
@@ -792,7 +841,7 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 self.eval(guard);
                 pending.join(self.state_outside(self.scopes.len() - 1));
             }
-            let value = self.eval(&arm.body);
+            let value = self.value_of(&arm.body);
             if !self.state.unreachable {
                 join_values(&mut result, value);
             }
@@ -899,7 +948,18 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
             Called::Variant => return self.eval_variant(&name, args),
             Called::Functions { targets, operands } => (targets, operands),
         };
-        let values: Vec<_> = operands.iter().map(|operand| self.eval(operand)).collect();
+        let of_map = matches!(targets.as_slice(), [target]
+            if self.search.stored_reads.is_of_map(*target));
+        let values: Vec<_> = operands
+            .iter()
+            .map(|operand| match of_map {
+                true => self.value_of(operand),
+                false => self.eval(operand),
+            })
+            .collect();
+        if of_map {
+            self.use_in_map_function(expr, targets[0], &values);
+        }
         if targets.is_empty() && matches!(name.as_str(), FOR_ITERATOR | FOR_NEXT) {
             // The value is its own iterator.
             return values.into_iter().next().unwrap_or_default();
@@ -964,7 +1024,28 @@ impl<'w, 'a> ChangeWalker<'w, 'a> {
                 }
             }
         }
+        if search.stored_reads.is_reader(targets) {
+            self.read_again(expr.node);
+            result.insert(whole(Source::Read(expr.node)));
+        }
         self.part(result, expr)
+    }
+
+    /// The function of `std.map` or `std.set` gets `values`. When it changes one of them, it
+    /// returns that one and does not say what was in it.
+    fn use_in_map_function(&mut self, expr: &ir::Expr, function: ir::SymbolId, values: &[Value]) {
+        let flows = self.search.flows_of(function);
+        let can_keep = self.can_change(&self.expr_type(expr));
+        for (index, value) in values.iter().enumerate() {
+            let is_changed = flows.changes.iter().any(|(param, _)| *param == index);
+            if is_changed {
+                continue;
+            }
+            match can_keep {
+                true => self.give_away(value),
+                false => self.look_at(value),
+            }
+        }
     }
 
     /// Whether the part `path` of a value of type `ty` is a value of a map that is data.

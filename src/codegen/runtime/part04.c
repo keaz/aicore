@@ -517,7 +517,8 @@ static int64_t aic_rt_conc_tl_init(int64_t handle) {
     return aic_rt_conc_tl_put(handle, block);
 }
 
-/* The value stays with the runtime. The caller makes a copy of it. `tl_get` returns
+/* The value stays with the runtime. The caller makes a second owner of it, and then calls
+ * aic_rt_conc_tl_fork when the value can hold a map. `tl_get` returns
  * a value and no error, so there is nothing to go on with when there is none. */
 int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
     AicConcThreadLocalValue* value = NULL;
@@ -534,6 +535,12 @@ int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
     }
     *out_value_raw = (int64_t)(intptr_t)value->block;
     return 0;
+}
+
+/* `value` is a second owner of the value of this thread. Each map in it becomes a map of
+ * its own, so that a change of it does not reach the value of the thread. */
+void aic_rt_conc_tl_fork(void* value, const AicRtBoxOps* ops) {
+    aic_rt_contents_hand_over(value, ops, AIC_RT_FORK);
 }
 
 /* Takes ownership of the box `block`. */

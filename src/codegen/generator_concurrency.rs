@@ -3379,9 +3379,33 @@ impl<'a> Generator<'a> {
                 ty: ok_ty,
                 repr: Some(final_ok),
             };
-            self.emit_retain(&current, fctx)
+            let owned = self.emit_retain(&current, fctx);
+            self.emit_own_maps(owned, fctx)
         };
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    /// `value` is a second owner of the value of a thread. Gives each map in it a handle of
+    /// its own, as `arc_get` does.
+    fn emit_own_maps(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
+        if !self.type_may_hold_map(&value.ty) {
+            return value;
+        }
+        let ops = self.box_ops_operand(&value.ty);
+        let ty = llvm_type(&value.ty);
+        let repr = value.repr.unwrap_or_else(|| default_value(&value.ty));
+        let [slot, raw, forked] = [(); 3].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {slot} = alloca {ty}"),
+            format!("  store {ty} {repr}, {ty}* {slot}"),
+            format!("  {raw} = bitcast {ty}* {slot} to i8*"),
+            format!("  call void @aic_rt_conc_tl_fork(i8* {raw}, i8* {ops})"),
+            format!("  {forked} = load {ty}, {ty}* {slot}"),
+        ]);
+        Value {
+            ty: value.ty,
+            repr: Some(forked),
+        }
     }
 
     pub(super) fn gen_concurrency_thread_local_set_call(

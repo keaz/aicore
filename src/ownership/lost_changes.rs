@@ -157,7 +157,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             Owner::Place(_) => format!("change the value in its place, in {of}"),
             Owner::Other(what) if what == BOX_OWNER => BOX_HELP.to_string(),
-            Owner::Closure | Owner::Other(_) => {
+            Owner::Closure | Owner::Stored | Owner::Other(_) => {
                 "put the part that changes into a `Mutex` or a `RwLock`".to_string()
             }
         };

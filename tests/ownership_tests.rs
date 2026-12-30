@@ -456,8 +456,18 @@ fn parts_move_on_their_own() {
         ),
         (
             "value inside an Arc",
+            "struct Job { n: Int }\nimpl Drop[Job] { fn drop(self: Job) -> () { () } }\nfn end(l: Arc[Job]) -> Bool effects { concurrency } { match arc_get(l) { Ok(own) => { let all = [own]; vec.vec_len(all) == 1 }, Err(_) => false } }\nfn main() -> Int { 0 }",
+            &["E1327 cannot move 'own': it belongs to the shared value, which keeps it"],
+        ),
+        (
+            "value with one owner in a map inside an Arc",
+            "struct Job { n: Int }\nimpl Drop[Job] { fn drop(self: Job) -> () { () } }\nfn end(l: Arc[Map[Int, Job]]) -> () effects { concurrency } { match arc_get(l) { Ok(all) => map.close_map(all), Err(_) => () } }\nfn main() -> Int { 0 }",
+            &["E1327 cannot move 'all': it belongs to the shared value, which keeps it"],
+        ),
+        (
+            "map inside an Arc, which gives each reader one of its own",
             "fn main() -> Int effects { concurrency } capabilities { concurrency } { let shared = arc_new(open()); match arc_get(shared) { Ok(m) => finish(m), Err(_) => 0 } }",
-            &["E1327 cannot move 'm': it belongs to the shared value, which keeps it"],
+            &[],
         ),
         (
             "borrowed value",

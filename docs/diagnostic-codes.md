@@ -303,6 +303,7 @@ Notes on some codes. The catalog has all of them:
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
 - `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`). Also for an `Ok(..)` or `Err(..)` that nothing uses, as in a branch of a `match` statement.
 - `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `aic.toml`. For packages with `language`, and from version 1.0 of `aic` for all programs.
+- `E6011`: warning for a change of a `Map` or `Set` from `arc_get`, `read_lock` or `tl_get` that nothing reads. The change does not reach the stored value.
 
 ## Check/build parity
 
@@ -459,6 +460,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E6008` | The result of a call that does nothing else is not used. | Keep the new value (`v = vec.push(v, x);`), or write `let _ = f(x);`. |
 | `E6009` | A statement ignores a `Result`. | Return the error with `?`, handle it with `match`, or write `let _ = f(x);` to ignore it on purpose. |
 | `E6010` | A part of `std` that can change in each version. | Use another function, or add the name to `unstable = [..]` in `[package]`. The help has the line. |
+| `E6011` | A change of a map that nobody reads. `arc_get`, `read_lock` and `tl_get` give a map of its own. | Put the map into a `Mutex`, use the guard of `write_lock`, or give the changed map to `tl_set`. |
 
 ## Change policy
 

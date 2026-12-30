@@ -671,3 +671,62 @@ fn types_that_cannot_be_stored_have_a_diagnostic() {
         }
     }
 }
+
+/// `tl_get` gives a map of its own, also inside of another value. Only `tl_set` changes the
+/// value of the thread, and each thread has its own.
+#[test]
+fn a_thread_local_gives_a_map_of_its_own() {
+    assert_lines(
+        r#"
+struct Res { name: String }
+impl Drop[Res] { fn drop(self: Res) -> () effects { io } capabilities { io } { println_str(f"close {self.name}"); } }
+struct State { count: Int, table: Map[String, Int], seen: Set[Int], parts: Vec[Map[String, Int]] }
+fn one(key: String) -> Map[String, Int] { map.insert(map.new_map(), key, 1) }
+fn start() -> State { State { count: 0, table: one("k"), seen: set.new_set(), parts: [one("p")] } }
+fn sizes(s: State) -> String { f"{map.size(s.table)} {set.set_size(s.seen)} {map.size(s.parts[0])}" }
+
+fn whole() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let cell = try_thread_local(|| -> Map[String, Int] { one("k") })?;
+    let mine = map.insert(tl_get(cell), "a", 2);
+    println_str(f"read {map.size(mine)} {map.size(tl_get(cell))}");
+    tl_set(cell, mine);
+    let first = tl_get(cell);
+    let second = map.remove(tl_get(cell), "k");
+    println_str(f"set {map.size(first)} {map.size(second)} {map.size(tl_get(cell))}");
+    Ok(0)
+}
+fn parts() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let cell = try_thread_local(start)?;
+    let mine = tl_get(cell);
+    map.insert(mine.table, "x", 9);
+    set.add(mine.seen, 5);
+    map.insert(mine.parts[0], "y", 9);
+    println_str(f"parts {sizes(mine)} | {sizes(tl_get(cell))}");
+    // The map goes to another thread, and the entries of the first one stay.
+    let task = try_spawn(|| -> Int {
+        let more = map.insert(map.insert(mine.table, "z", 1), "k", 7);
+        map.size(more) * 10 + map.size(tl_get(cell).table)
+    })?;
+    println_str(f"task {join_value(task)?} | {sizes(tl_get(cell))}");
+    Ok(0)
+}
+fn ends() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let cell = try_thread_local(|| -> Map[Int, Res] { map.insert(map.new_map(), 1, Res { name: "one" }) })?;
+    println_str(f"removed {map.size(map.remove(tl_get(cell), 1))} {map.size(tl_get(cell))}");
+    Ok(0)
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    for ok in [whole().is_ok(), parts().is_ok(), ends().is_ok()] { if !ok { println_str("failed"); }; };
+    0
+}
+"#,
+        &[
+            "read 2 1",
+            "set 2 1 2",
+            "parts 2 1 2 | 1 0 1",
+            "task 31 | 1 0 1",
+            "removed 0 1",
+            "close one",
+        ],
+    );
+}

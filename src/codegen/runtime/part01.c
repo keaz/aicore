@@ -3640,7 +3640,7 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
  *     owners and those deep in the value get a shared count.
  *   - AIC_RT_OWN: the value has arrived. A block with a shared count and no other
  *     owner gets a plain one again. This does not go through the elements of a Vec.
- *   - AIC_RT_FORK: the value is a second owner of a value in a lock or an `Arc`.
+ *   - AIC_RT_FORK: the value is a second owner of a value in a lock, an `Arc` or a thread-local.
  *     Each map in it becomes a map of its own (`aic_rt_map_fork`), so that no
  *     change of the value reaches the other one. The blocks around a map get a
  *     copy, and all other blocks stay.

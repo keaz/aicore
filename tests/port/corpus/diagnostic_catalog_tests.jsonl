@@ -112,6 +112,7 @@
 {"files": {"main.aic": "fn f(x: Int) -> Int requires x > 0 { x } fn main() -> Int { 0 }"}, "id": "2d8b7e82dd2535b5944b"}
 {"files": {"main.aic": "fn f(items: Vec[Int]) -> Vec[Int] { items } fn main() -> Int { 0 }"}, "id": "2e0e15cc340178bf5718"}
 {"files": {"main.aic": "fn f(1: Int) -> Int { 0 } fn main() -> Int { 0 }"}, "id": "2e2b844ffa3f61390313"}
+{"files": {"main.aic": "import std.concurrent; import std.map; fn add(all: Arc[Mutex[Map[String, Int]]]) -> Result[Bool, ConcurrencyError] effects { concurrency } { let mut held = lock(arc_get(all)?)?; held.value = map.insert(held.value, \"a\", 1); Ok(true) } fn main() -> Int { 0 }"}, "id": "2e93d6ebf0faec4ee43f"}
 {"files": {"main.aic": "fn f(o: Option[Int]) -> Int { let Some(v) = o else { return 0; }; v }"}, "id": "2f1d907e5932f41af361"}
 {"files": {"main.aic": "fn f[effect E](g: Fn(Int) -> Int effects { E }, x: Int) -> Int effects { E } { g(x) } fn main() -> Int { 0 }"}, "id": "2f246e858063d1226e9f"}
 {"files": {"main.aic": "trait Drop[T] { fn drop(self: T) -> (); } struct Lease[T] { value: T } impl[T] Drop[Lease[T]] { fn drop(self: Lease[T]) -> () { () } } fn main() -> Int { 0 }"}, "id": "2f9ac4798168fbd9969e"}
@@ -122,6 +123,7 @@
 {"files": {"main.aic": "fn f(x: Int) -> Int requires x { x } fn main() -> Int { f(1) }"}, "id": "321b5d9270b1b05846df"}
 {"files": {"main.aic": "fn f() -> Int { 1 } fn main() -> Int { f() }"}, "id": "3262646bd53707baf8e5"}
 {"files": {"main.aic": "struct P { x: Int } fn main() -> Int { let p = P { x: 1, x: 2 }; 0 }"}, "id": "32badf9b0c1e74e063b7"}
+{"files": {"main.aic": "import std.concurrent; import std.map; fn add(all: Arc[Map[String, Int]]) -> Result[Bool, ConcurrencyError] effects { concurrency } { map.insert(arc_get(all)?, \"a\", 1); Ok(true) } fn main() -> Int { 0 }"}, "id": "32db82f0a437381746a5"}
 {"files": {"main.aic": "fn main() -> () { match (1, 2) { (a, b => a }"}, "id": "3313df5b52ce70aab177"}
 {"files": {"main.aic": "fn main() -> Int { let x = 2; x }"}, "id": "3321d72f9463bdc0e4f1"}
 {"files": {"main.aic": "import std.box; import std.vec; struct Grow[T] { item: T, next: Option[Box[Grow[Vec[T]]]] } fn main() -> Int { 0 }"}, "id": "338ea2c483337a21d4a8"}

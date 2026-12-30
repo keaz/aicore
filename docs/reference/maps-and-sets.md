@@ -206,9 +206,9 @@ fn main() -> Int effects { io } capabilities { io } {
 **While the function runs, the map does not have the key.**
 
 - When the function panics, the key and its value are gone. All other entries stay.
-- The function cannot capture the map itself (`E1277`), but it can reach the same map through a `RefMut` or a `ThreadLocal`. It finds no entry for the key there. When it puts one in, the result of the function replaces it.
+- The function cannot capture the map itself (`E1277`), but it can reach the same map through a `RefMut`. It finds no entry for the key there. When it puts one in, the result of the function replaces it.
 
-**A map that threads share** is a map in a `Mutex` or a `RwLock`, or one that a closure took to another thread. The map from `arc_get` or `read_lock` belongs to the one who asked for it. Such a map keeps the entry until the function has returned, because another thread could look for it. So there, `update` does the same as `get` and `insert`:
+**A map that threads share** is a map in a `Mutex` or a `RwLock`, or one that a closure took to another thread. The map from `arc_get`, `read_lock` or `tl_get` belongs to the one who asked for it. Such a map keeps the entry until the function has returned, because another thread could look for it. So there, `update` does the same as `get` and `insert`:
 
 - The change copies the value.
 - A panic loses nothing.
@@ -241,7 +241,6 @@ The compiler gives the value a second owner when it has to outlive its place in 
 - A second thread can reach the map. Then each read makes an owner, because the other thread could remove the entry.
 - The map can have another name, and a change through that name does not show here. So a read makes an owner when the map itself is a name for a value that something else keeps, as `row` in `let row = rows[0]; row[key]`. A read of `rows[0][key]` makes none. A change through such a name, or of a parameter, counts as a change of each map with the same type.
 - A call can run a closure that captured a `RefMut` to such a map, as `f()` in `let old = m[key]; f(); show(old)`. The call counts as a change of the map when a closure of the program has a reference to a value with this type of map in it.
-- A `ThreadLocal` of the program can hold a map of this type. Then each read of such a map makes an owner, in the whole program.
 
 So a value from a map is always the value at the time of the read. No program can see where it is, except through speed.
 
@@ -253,7 +252,8 @@ A map owns its keys and values.
 - `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`, or use `update`, which makes no copy: `map.update(m, k, [], |list| { let mut changed = list; changed[i] = x; changed })`.
 - A replaced, removed or cleared entry is released at once. The rest goes with the map, at the end of its owner or with `close_map`.
 - When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), the storage of its keys and values is marked as shared between threads, see [Values that cross threads](./memory.md#values-that-cross-threads). Nothing is copied. This also happens after the program reads the field `handle` of a map.
-- The map from `arc_get` or `read_lock` has a handle of its own and shares its entries with the stored map. The first change of one of the two copies the list of the entries, which costs time and memory for each entry. The keys and values stay shared. A map with maps, functions or `dyn` values in it is copied at once.
+- The map from `arc_get`, `read_lock` or `tl_get` has a handle of its own and shares its entries with the stored map. The first change of one of the two copies the list of the entries, which costs time and memory for each entry. The keys and values stay shared. A map with maps, functions or `dyn` values in it is copied at once.
+- A change of such a map never reaches the stored one. When nothing reads the map after the change, `aic check` gives the warning `E6011`. Use a `Mutex`, the guard of `write_lock`, or `tl_set`.
 
 ## Examples
 

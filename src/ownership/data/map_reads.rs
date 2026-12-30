@@ -23,9 +23,6 @@
 //! - A change through such a variable, through a parameter or through a map without a name
 //!   concerns each read of a map with this type, unless the read has the same variable
 //!   ([`Step::Elsewhere`]). The caller can give a function the same map twice.
-//! - Any function can get a map from a `ThreadLocal` and change it. So each read of a map
-//!   type that a `ThreadLocal` of the program can hold gives an owner, as before.
-//!
 //! - A closure that captured a `RefMut` can change what is behind it when it runs, and only
 //!   the caller of a function knows which closure that is. So a call that runs a closure, or
 //!   hands one on, concerns each read of a map that such a closure of the program can reach
@@ -33,13 +30,10 @@
 //!   name (`E1327`, `E1277`).
 //!
 //! An `Arc`, a lock and a channel need no rule. The runtime marks each map in them, and a
-//! read of a marked map makes an owner.
+//! read of a marked map makes an owner. A `ThreadLocal` needs none either: `tl_get` gives a
+//! map of its own.
 
 use super::*;
-
-/// The functions that put a value into a `ThreadLocal`.
-const THREAD_LOCAL_INTRINSICS: [&str; 2] =
-    ["aic_conc_tl_new_intrinsic", "aic_conc_tl_set_intrinsic"];
 
 /// What the rest of the function does with a value: some paths leave it alone, some look at
 /// it, and some keep all of it.
@@ -66,55 +60,6 @@ fn join(left: After, right: After) -> After {
 }
 
 impl DataAnalysis<'_> {
-    /// See the field `in_thread_locals`. Only two functions of the runtime put a value into
-    /// a `ThreadLocal`. The instances of the generic functions that call them, directly or
-    /// through others, have the types.
-    pub(super) fn find_thread_locals(&mut self, instances: &[ir::GenericInstantiation]) {
-        let functions = &self.analysis.functions;
-        let mut makers: BTreeSet<ir::SymbolId> = functions
-            .iter()
-            .filter(|(_, info)| THREAD_LOCAL_INTRINSICS.contains(&info.func.name.as_str()))
-            .map(|(symbol, _)| *symbol)
-            .collect();
-        if makers.is_empty() {
-            return;
-        }
-        let mut callers = Vec::new();
-        for (symbol, info) in functions {
-            if info.func.generics.is_empty() || info.func.is_intrinsic {
-                continue;
-            }
-            let mut called = BTreeSet::new();
-            visit_block(&info.func.body, &mut |expr| {
-                if let ir::ExprKind::Call { symbol, .. } = &expr.kind {
-                    called.extend(*symbol);
-                }
-            });
-            callers.push((*symbol, called));
-        }
-        loop {
-            let known = makers.len();
-            for (symbol, called) in &callers {
-                if !called.is_disjoint(&makers) {
-                    makers.insert(*symbol);
-                }
-            }
-            if makers.len() == known {
-                break;
-            }
-        }
-        for symbol in makers {
-            let of_symbol = instances.iter().filter(|it| it.symbol == Some(symbol));
-            let types: Vec<String> = of_symbol.flat_map(|it| it.type_args.clone()).collect();
-            // A generic function without an instance has no caller. A method has none
-            // either way, so it can hold each type.
-            if types.is_empty() && functions[&symbol].func.name.contains("::") {
-                self.in_thread_locals.insert(String::new());
-            }
-            self.in_thread_locals.extend(types);
-        }
-    }
-
     /// See the field `in_closures`.
     pub(super) fn find_changing_closures(&mut self, checked: &TypecheckOutput) {
         let behind = |ty: &str| {
@@ -315,20 +260,16 @@ impl Lowering<'_> {
         out.extend(steps.map(|ty| Step::Elsewhere(ty, BTreeSet::new())));
     }
 
-    /// Whether a value that a call reads from `map` can stay there: each change of the map
+    /// Whether a value that a call reads from the map can stay there: each change of the map
     /// has to be visible.
-    pub(super) fn stays_in_map(&self, map: Option<&ir::Expr>, value: Option<&Value>) -> bool {
-        let (Some(map), Some(value)) = (map, value) else {
+    pub(super) fn stays_in_map(&self, map: Option<&Value>) -> bool {
+        let Some(value) = map else {
             return false;
         };
         let bases = value.places.iter().flat_map(|place| self.bases(place));
         let mut roots = bases.map(|base| base.root).peekable();
         let has_place = !value.owned && roots.peek().is_some();
-        let ty = self.data.analysis.expand(&self.expr_type(map));
-        has_place
-            && roots.all(|root| self.locals[root].name_for != Some(NameFor::KeptValue))
-            && !(self.data.in_thread_locals.iter())
-                .any(|held| self.data.can_hold_map(held, &ty, &self.generics))
+        has_place && roots.all(|root| self.locals[root].name_for != Some(NameFor::KeptValue))
     }
 
     /// The value of the call `node`, which reads an element of `map` and leaves it there.

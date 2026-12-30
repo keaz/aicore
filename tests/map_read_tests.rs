@@ -583,10 +583,10 @@ fn lent_all(a: Map[String, Info], r: RefMut[Vec[Map[String, Info]]]) -> String {
     );
 }
 
-/// Each function can get the map of a `ThreadLocal` and change it, so a read of a map of
-/// such a type gives an owner.
+/// `tl_get` gives a map of its own, so no other function can change the map that a value was
+/// read from.
 #[test]
-fn a_map_in_a_thread_local_keeps_no_borrowed_value() {
+fn a_value_from_the_map_of_a_thread_local_stays() {
     let functions = r#"
 struct Wrap[T] { tl: ThreadLocal[T] }
 impl[T] Wrap[T] { fn now(self) -> T effects { concurrency } capabilities { concurrency } { tl_get(self.tl) } }

@@ -222,6 +222,12 @@ User-facing rules: "Changes of a `Map` or `Set` of the caller" in `docs/referenc
 
 **Contracts.** In a clause, every name from outside has the origin `Source::OutsideOfClause`. A change of one is `E2002`, also when the result has the map. The clauses of `requires`, `ensures`, loop `invariant` and `decreases`, and the invariants of structs (`report_invariants`) are covered.
 
+**Changes that nobody reads (`changes/unread.rs`, `E6011`).** `arc_get`, `read_lock` and `tl_get` give each map in their result a handle of its own, so a change of it can be work for nothing. The result of such a call has the origin `Source::Read`. A change by a function of `std.map` or `std.set` waits in `State::unread` until something looks at the map.
+
+- `eval` counts each use as a look and lets the code keep the value (`State::kept`). `value_of` leaves both to its caller, for a new name, a field, a block and the argument that a function of `std.map` changes. So a new kind of expression makes a warning go away, and never adds a wrong one.
+- One path with a look is enough: `Walked::read` has the changes that some path reads, and `lost_changes` reports the others, at most one for each call.
+- Only functions of the program are asked, not `std`.
+
 **The effect `change` (`src/typecheck/change_effect.rs`).** The type of a closure has to say `change` before the ownership pass runs, but only that pass can find it. So a program in which a closure captures a variable that can change is searched after the first check (`ownership::changing_closures`). When the search finds a closure, the program is checked again with the set of these closures. The check of a call can give one more closure the effect, so this repeats until the set stays as it is. A program without such a closure is checked once.
 
 - `effects::CHANGE` is a control effect as `panic` is, but `E1379` keeps it out of the clauses of functions. A call of a value with `change` asks nothing of the named function around it.
