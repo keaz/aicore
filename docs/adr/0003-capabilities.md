@@ -112,6 +112,12 @@ The functions on a `Reader` or a `Writer` (`read_stream`, `write_stream`, `flush
 `stream_copy`) have `capabilities { io }`, although they work on a value. Anybody can write `Reader::ReadStdin`, so the
 value is no proof of a right. The functions for one kind only (`write_file_stream`, `write_tcp_stream`) have none.
 
+### Unix domain sockets
+
+`net.unix_listen(path, ..)` and `net.unix_connect(path, ..)` have `capabilities { net, fs }` (#757). They open a
+socket, as `tcp_connect` does, and they take the path of any file, as `fs.write_text` does. A listener also makes a file
+and removes one. With one of the two capabilities alone, a function could do something that its clause does not say.
+
 ### Directories as values
 
 `Dir` and `ReadDir` of `std.fs` are open directories. A function with one can use the files below it and no others.

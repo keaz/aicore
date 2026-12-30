@@ -1,0 +1,56 @@
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+
+// A server with a control socket. Only programs of the same user can connect to it, and the server
+// also asks the system who is there. So the word `stop` needs no password.
+
+fn answer(stream: TcpStream, own_user: Int) -> Result[Bool, NetError] effects { net } {
+    if net.unix_peer(stream)?.user != own_user {
+        net.tcp_send(stream, bytes.from_string("not allowed"))?;
+        return Ok(false);
+    };
+    let word = net.tcp_recv(stream, 100, 5000)?;
+    let stops = word == bytes.from_string("stop");
+    net.tcp_send(stream, bytes.from_string(if stops {
+        "the server stops"
+    } else {
+        "what?"
+    }))?;
+    Ok(stops)
+}
+
+fn tell(path: String, word: String) -> Result[String, NetError]
+    effects { fs, net }
+    capabilities { fs, net }
+{
+    let stream = net.unix_connect(path, 5000)?;
+    net.tcp_send(stream, bytes.from_string(word))?;
+    Ok(bytes.to_string_lossy(net.tcp_recv(stream, 100, 5000)?))
+}
+
+fn work(path: String) -> Result[String, NetError]
+    effects { concurrency, fs, net }
+    capabilities { concurrency, fs, net }
+{
+    let listener = net.unix_listen(path, OnlyUser())?;
+    let Ok(client) = concurrent.try_spawn(|| -> String {
+        tell(path, "stop").unwrap_or("no answer")
+    }) else {
+        return Err(Io());
+    };
+    let stream = net.tcp_accept(listener, 5000)?;
+    // Both programs have the same user here: this one is both of them.
+    let own_user = net.unix_peer(stream)?.user;
+    answer(stream, own_user)?;
+    Ok(concurrent.join_value(client).unwrap_or("no client"))
+}
+
+fn main() -> Int effects { concurrency, fs, io, net } capabilities { concurrency, fs, io, net } {
+    match work("unix_socket.sock") {
+        Ok(text) => println_str(text),
+        Err(_) => println_str("the socket could not be used"),
+    };
+    0
+}

@@ -24,6 +24,7 @@ import std.bytes;
 import std.net;
 import std.option;
 import std.result;
+import std.secret;
 import std.string;
 import std.time;
 import std.vec;
@@ -339,6 +340,8 @@ intrinsic fn aic_tls_close_intrinsic(handle: Int) -> Result[Bool, TlsError] effe
 /// The runtime part of `tls_connect_with_config`, `tls_connect_addr`, `tls_connect_timeout`,
 /// `tls_accept_stream`, `tls_accept_timeout`, `tls_server` and `tls_server_accept`.
 intrinsic fn aic_tls_own_handle_intrinsic[T](handle: T) -> T;
+/// The runtime part of `tls_recv_secret`.
+intrinsic fn aic_tls_recv_secret_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[Int, TlsError] effects { net, time };
 /// The runtime part of `tls_peer_subject`.
 intrinsic fn aic_tls_peer_subject_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
 /// The runtime part of `tls_peer_cn`.
@@ -578,8 +581,8 @@ fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) ->
 /// connection, and a handshake that fails closes it.
 ///
 /// A server for more than one client accepts the connections in a loop, and calls this function in
-/// a task of the connection. So a client that sends nothing holds only its own task. The connection
-/// goes to the task through a channel, because a closure keeps what it holds.
+/// a task of the connection. So a client that sends nothing holds only its own task.
+/// `concurrent.try_spawn_with` gives the connection to the task.
 ///
 /// `Timeout` when the client did not end the handshake in time, `ConnectionClosed` when it ended
 /// the connection or the program closed `stream`, and `ProtocolError` for a wrong configuration and
@@ -593,10 +596,7 @@ fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) ->
 /// fn serve(listener: TcpListener, config: TlsConfig, count: Int) -> () effects { net, concurrency } capabilities { concurrency } {
 ///     for _ in 0..count {
 ///         let Ok(stream) = net.tcp_accept(listener, 60000) else { return };
-///         let Ok((gives, takes)) = concurrent.try_buffered_channel::[TcpStream](1) else { return };
-///         let _sent = concurrent.send(gives, stream);
-///         let _task = concurrent.try_spawn(|| -> () {
-///             let Ok(stream) = concurrent.recv(takes) else { return };
+///         let _task = concurrent.try_spawn_with(stream, |stream| -> () {
 ///             let Ok(client) = tls.tls_accept_stream(stream, config, 5000) else { return };
 ///             let _sent = tls.tls_send(client, "hello");
 ///         });
@@ -703,11 +703,8 @@ fn tls_server(config: TlsServerConfig) -> Result[TlsServer, TlsError] effects { 
 /// fn serve(listener: TcpListener, server: Arc[TlsServer], count: Int) -> () effects { net, concurrency } capabilities { concurrency } {
 ///     for _ in 0..count {
 ///         let Ok(stream) = net.tcp_accept(listener, 60000) else { return };
-///         let Ok((gives, takes)) = concurrent.try_buffered_channel::[TcpStream](1) else { return };
 ///         let Ok(server) = concurrent.try_arc_clone(server) else { return };
-///         let _sent = concurrent.send(gives, stream);
-///         let _task = concurrent.try_spawn(|| -> () {
-///             let Ok(stream) = concurrent.recv(takes) else { return };
+///         let _task = concurrent.try_spawn_with(stream, |stream| -> () {
 ///             let Ok(settings) = concurrent.arc_get(server) else { return };
 ///             let Ok(client) = tls.tls_server_accept(settings, stream, 5000) else { return };
 ///             let _sent = tls.tls_send(client, "hello");
@@ -1722,6 +1719,24 @@ fn tls_recv_exact_deadline_u32(
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tls_recv_exact_deadline(stream, expected_bytes, deadline_ms)
+}
+
+/// The same as `tls_recv_exact`, for bytes that the program erases, such as a message with a
+/// password. The program erases each buffer that the bytes went through. After an error, the bytes
+/// that came stay in the stream, and the next read or the end of the stream erases them there.
+///
+/// ## Example
+/// ```aic
+/// import std.secret;
+/// fn password(server: TlsStream) -> Result[Secret, TlsError] effects { net, time } capabilities { net, time } {
+///     tls.tls_recv_secret(server, 8, 5000)
+/// }
+/// ```
+fn tls_recv_secret(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, TlsError] effects { net, time } {
+    match aic_tls_recv_secret_intrinsic(stream.handle, expected_bytes, timeout_ms) {
+        Ok(handle) => Ok(own_secret(handle)),
+        Err(err) => Err(err),
+    }
 }
 
 /// The same as `tls_recv_exact`, with a `UInt32` as the number of bytes. `ProtocolError` for a

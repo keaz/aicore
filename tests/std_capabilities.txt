@@ -108,6 +108,7 @@ std.env [env]
   os_name
   remove
   set
+  take_secret
 std.env [env, fs]
   cwd
   home_dir
@@ -191,6 +192,7 @@ std.fs [fs]
   open_with
   open_write
   read_bytes
+  read_secret
   read_symlink
   read_text
   rmdir
@@ -301,6 +303,7 @@ std.net [-]
   tcp_local_endpoint
   tcp_peer_addr
   tcp_recv
+  tcp_recv_secret
   tcp_recv_u32
   tcp_send
   tcp_send_timeout
@@ -360,6 +363,7 @@ std.net [-]
   udp_local_addr
   udp_recv_from
   udp_recv_from_u32
+  unix_peer
 std.net [concurrency, net]
   async_runtime_pressure
   async_runtime_pressure_u32
@@ -375,6 +379,9 @@ std.net [net]
   udp_bind
   udp_bind_host_port
   udp_send_to
+std.net [net, fs]
+  unix_connect
+  unix_listen
 std.proc [-]
   is_running
   kill
@@ -481,6 +488,7 @@ std.tls [-]
   tls_recv_exact_deadline
   tls_recv_exact_deadline_u32
   tls_recv_exact_u32
+  tls_recv_secret
   tls_recv_u32
   tls_send
   tls_send_bytes

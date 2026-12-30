@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <locale.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <math.h>
 #include <setjmp.h>
@@ -52,6 +53,7 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/resource.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #ifdef __linux__
 #include <sys/epoll.h>
@@ -10268,6 +10270,22 @@ static void aic_rt_sha256_finish(AicRtSha256* hash, unsigned char digest[32]) {
     aic_rt_sha256_state_bytes(hash->state, digest);
 }
 
+/* Overwrites memory that held a secret. The compiler cannot drop the stores, because it does not
+ * know which function the pointer names. */
+static void* (*const volatile aic_rt_erase_with)(void*, int, size_t) = memset;
+
+static void aic_rt_erase(void* start, size_t len) {
+    if (len > 0) {
+        (void)aic_rt_erase_with(start, 0, len);
+    }
+}
+
+/* Overwrites what the last calls left on the stack, such as the words of a hash function. */
+static __attribute__((noinline)) void aic_rt_erase_stack(void) {
+    char left[4096];
+    aic_rt_erase(left, sizeof(left));
+}
+
 // The two hashes of an HMAC after the block of the key. This part is the same for each
 // message with this key.
 typedef struct {
@@ -10286,6 +10304,7 @@ static void aic_rt_hmac_sha256_key(
         aic_rt_sha256_start(&kctx);
         aic_rt_sha256_add(&kctx, key, key_len);
         aic_rt_sha256_finish(&kctx, block);
+        aic_rt_erase(&kctx, sizeof(kctx));
     } else if (key_len > 0) {
         memcpy(block, key, key_len);
     }
@@ -10300,6 +10319,7 @@ static void aic_rt_hmac_sha256_key(
     }
     aic_rt_sha256_start(&out->outer);
     aic_rt_sha256_add(&out->outer, block, 64);
+    aic_rt_erase(block, sizeof(block));
 }
 
 static void aic_rt_hmac_sha256(
@@ -10318,6 +10338,8 @@ static void aic_rt_hmac_sha256(
     ctx = key->outer;
     aic_rt_sha256_add(&ctx, digest, 32);
     aic_rt_sha256_finish(&ctx, out);
+    aic_rt_erase(digest, sizeof(digest));
+    aic_rt_erase(&ctx, sizeof(ctx));
 }
 
 static void aic_rt_crypto_hmac_sha256_bytes(
@@ -10330,6 +10352,7 @@ static void aic_rt_crypto_hmac_sha256_bytes(
     AicRtHmacSha256Key state;
     aic_rt_hmac_sha256_key(&state, key, key_len);
     aic_rt_hmac_sha256(&state, data, data_len, out);
+    aic_rt_erase(&state, sizeof(state));
 }
 
 static int aic_rt_crypto_pbkdf2_sha256_bytes(
@@ -10401,6 +10424,8 @@ static int aic_rt_crypto_pbkdf2_sha256_bytes(
     }
 
     free(salt_block);
+    aic_rt_erase(&key, sizeof(key));
+    aic_rt_erase(last, sizeof(last));
     return 1;
 }
 
@@ -10907,6 +10932,185 @@ int64_t aic_rt_crypto_secure_eq(
         diff |= (unsigned int)(av ^ bv);
     }
     return diff == 0 ? 1 : 0;
+}
+
+/*
+ * The values of `std.secret`. The bytes stay in one block, which nothing copies on the way to a
+ * function of the runtime, and the block is erased before it goes back to the allocator. The
+ * program has only the number of the slot.
+ */
+typedef struct {
+    AicSlotHeader header;
+    char* bytes;
+    size_t len;
+} AicSecretSlot;
+
+static AicSlotTable aic_rt_secrets = AIC_RT_SLOT_TABLE_INIT(AicSecretSlot);
+
+/* A block for the bytes of a secret, for aic_rt_secret_keep. */
+static char* aic_rt_secret_alloc(size_t len) {
+    return (char*)malloc(len + 1);
+}
+
+/* Erases and frees the first `len` bytes at `bytes`. */
+static void aic_rt_secret_drop(char* bytes, size_t len) {
+    if (bytes != NULL) {
+        aic_rt_erase(bytes, len);
+        free(bytes);
+    }
+}
+
+/* A secret that owns `bytes` now. */
+static int64_t aic_rt_secret_keep(char* bytes, size_t len) {
+    AicSecretSlot* slot = (AicSecretSlot*)aic_rt_slot_take(&aic_rt_secrets, AIC_RT_SLOT_MAX);
+    if (slot == NULL) {
+        /* A secret without its bytes would be an empty key. */
+        aic_rt_secret_drop(bytes, len);
+        aic_rt_out_of_memory(1, sizeof(AicSecretSlot));
+    }
+    slot->bytes = bytes;
+    slot->len = len;
+    return aic_rt_slot_open(slot);
+}
+
+/* Leaves a secret. The last thread that leaves a closed one erases it. */
+static void aic_rt_secret_leave(AicSecretSlot* slot) {
+    if (slot == NULL || !aic_rt_slot_leave(slot)) {
+        return;
+    }
+    aic_rt_secret_drop(slot->bytes, slot->len);
+    slot->bytes = NULL;
+    slot->len = 0;
+    aic_rt_slot_put(&aic_rt_secrets, slot);
+}
+
+static void aic_rt_secret_exit(AicSecretSlot** slot) {
+    aic_rt_secret_leave(*slot);
+    *slot = NULL;
+}
+
+/* The secret with this number until the end of the block, or NULL. */
+#define AIC_RT_USE_SECRET(name, handle)                                                          \
+    AicSecretSlot* name AIC_RT_ON_EXIT(aic_rt_secret_exit) =                                     \
+        (AicSecretSlot*)aic_rt_slot_enter(&aic_rt_secrets, handle)
+
+int64_t aic_rt_secret_close(int64_t handle) {
+    aic_rt_secret_leave((AicSecretSlot*)aic_rt_slot_close(&aic_rt_secrets, handle));
+    return 0;
+}
+
+int64_t aic_rt_secret_new(
+    const char* data_ptr,
+    int64_t data_len,
+    int64_t data_cap,
+    int64_t* out_handle
+) {
+    (void)data_cap;
+    size_t len = data_ptr != NULL && data_len > 0 ? (size_t)data_len : 0;
+    char* bytes = aic_rt_secret_alloc(len);
+    if (len > 0) {
+        memcpy(bytes, data_ptr, len);
+    }
+    *out_handle = aic_rt_secret_keep(bytes, len);
+    return 0;
+}
+
+int64_t aic_rt_secret_len(int64_t handle, int64_t* out_len) {
+    AIC_RT_USE_SECRET(slot, handle);
+    *out_len = slot == NULL ? 0 : (int64_t)slot->len;
+    return 0;
+}
+
+/* The byte at `index`, or -1. */
+int64_t aic_rt_secret_byte(int64_t handle, int64_t index, int64_t* out_byte) {
+    AIC_RT_USE_SECRET(slot, handle);
+    int is_inside = slot != NULL && index >= 0 && (uint64_t)index < slot->len;
+    *out_byte = is_inside ? (int64_t)(unsigned char)slot->bytes[index] : -1;
+    return 0;
+}
+
+/* A new secret with the bytes from `start` to `end`, or 0 when they are not all there. */
+int64_t aic_rt_secret_part(int64_t handle, int64_t start, int64_t end, int64_t* out_handle) {
+    *out_handle = 0;
+    AIC_RT_USE_SECRET(slot, handle);
+    if (slot == NULL || start < 0 || end < start || (uint64_t)end > slot->len) {
+        return 0;
+    }
+    return aic_rt_secret_new(slot->bytes + start, end - start, end - start, out_handle);
+}
+
+/* A normal copy of the bytes, which nothing erases. */
+int64_t aic_rt_secret_expose(int64_t handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_USE_SECRET(slot, handle);
+    size_t len = slot == NULL ? 0 : slot->len;
+    char* text = (char*)malloc(len + 1);
+    if (len > 0) {
+        memcpy(text, slot->bytes, len);
+    }
+    text[len] = '\0';
+    *out_ptr = text;
+    *out_len = (int64_t)len;
+    return 0;
+}
+
+int64_t aic_rt_secret_equals(int64_t handle, int64_t other, int64_t* out_equal) {
+    AIC_RT_USE_SECRET(left, handle);
+    AIC_RT_USE_SECRET(right, other);
+    *out_equal = left != NULL && right != NULL &&
+        aic_rt_crypto_secure_eq(
+            left->bytes, (int64_t)left->len, 0, right->bytes, (int64_t)right->len, 0
+        );
+    return 0;
+}
+
+int64_t aic_rt_secret_hmac_sha256(
+    int64_t handle,
+    const char* message_ptr,
+    int64_t message_len,
+    int64_t message_cap,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AIC_RT_USE_SECRET(key, handle);
+    aic_rt_crypto_hmac_sha256_raw(
+        key == NULL ? "" : key->bytes,
+        key == NULL ? 0 : (int64_t)key->len,
+        0,
+        message_ptr,
+        message_len,
+        message_cap,
+        out_ptr,
+        out_len
+    );
+    aic_rt_erase_stack();
+    return 0;
+}
+
+int64_t aic_rt_secret_pbkdf2_sha256(
+    int64_t handle,
+    const char* salt_ptr,
+    int64_t salt_len,
+    int64_t salt_cap,
+    int64_t iterations,
+    int64_t key_length,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AIC_RT_USE_SECRET(password, handle);
+    int64_t status = aic_rt_crypto_pbkdf2_sha256(
+        password == NULL ? "" : password->bytes,
+        password == NULL ? 0 : (int64_t)password->len,
+        0,
+        salt_ptr,
+        salt_len,
+        salt_cap,
+        iterations,
+        key_length,
+        out_ptr,
+        out_len
+    );
+    aic_rt_erase_stack();
+    return status;
 }
 
 static int64_t aic_rt_fs_map_errno(int err) {

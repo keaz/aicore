@@ -3083,6 +3083,7 @@ impl<'a> Generator<'a> {
             "aic_conc_own_handle_intrinsic"
             | "aic_net_own_handle_intrinsic"
             | "aic_proc_own_handle_intrinsic"
+            | "aic_secret_own_handle_intrinsic"
             | "aic_tls_own_handle_intrinsic" => false,
             "aic_conc_detach_intrinsic" => true,
             _ => return None,

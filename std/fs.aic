@@ -32,6 +32,7 @@ import std.bytes;
 import std.concurrent;
 import std.option;
 import std.result;
+import std.secret;
 import std.time;
 import std.vec;
 
@@ -258,6 +259,8 @@ intrinsic fn aic_fs_temp_dir_intrinsic(prefix: String) -> Result[String, FsError
 
 /// The runtime part of `read_bytes`.
 intrinsic fn aic_fs_read_bytes_intrinsic(path: String) -> Result[String, FsError] effects { fs };
+/// The runtime part of `read_secret`.
+intrinsic fn aic_fs_read_secret_intrinsic(path: String, max_bytes: Int) -> Result[Int, FsError] effects { fs };
 
 /// The runtime part of `write_bytes`.
 intrinsic fn aic_fs_write_bytes_intrinsic(path: String, content: String) -> Result[Bool, FsError] effects { fs };
@@ -594,6 +597,25 @@ fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilitie
     let raw = aic_fs_read_bytes_intrinsic(path);
     match raw {
         Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
+}
+
+/// The content of a file as a secret, for a password or a private key. No other memory of the
+/// program gets the bytes. `InvalidInput` when the file has more than `max_bytes`, the other errors
+/// are those of `read_text`.
+///
+/// ## Example
+/// ```aic
+/// import std.secret;
+/// assert(fs.write_text("secret.key", "green tea").is_ok());
+/// let Ok(key) = fs.read_secret("secret.key", 4096) else { panic("no key") };
+/// assert_eq(secret.len(key), 9);
+/// assert(fs.read_secret("secret.key", 8).is_err());
+/// ```
+fn read_secret(path: String, max_bytes: Int) -> Result[Secret, FsError] effects { fs } capabilities { fs } {
+    match aic_fs_read_secret_intrinsic(path, max_bytes) {
+        Ok(handle) => Ok(own_secret(handle)),
         Err(err) => Err(err),
     }
 }

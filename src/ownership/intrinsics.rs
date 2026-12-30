@@ -102,6 +102,7 @@ const BORROWING: &[&str] = &[
     "aic_env_remove_intrinsic",
     "aic_env_set_cwd_intrinsic",
     "aic_env_set_intrinsic",
+    "aic_env_take_secret_intrinsic",
     "aic_fs_append_bytes_intrinsic",
     "aic_fs_append_text_intrinsic",
     "aic_fs_copy_intrinsic",
@@ -145,6 +146,7 @@ const BORROWING: &[&str] = &[
     "aic_fs_open_with_intrinsic",
     "aic_fs_open_write_intrinsic",
     "aic_fs_read_bytes_intrinsic",
+    "aic_fs_read_secret_intrinsic",
     "aic_fs_read_symlink_intrinsic",
     "aic_fs_read_text_intrinsic",
     "aic_fs_rmdir_intrinsic",
@@ -201,6 +203,8 @@ const BORROWING: &[&str] = &[
     "aic_net_tcp_send_timeout_intrinsic",
     "aic_net_udp_bind_intrinsic",
     "aic_net_udp_send_to_intrinsic",
+    "aic_net_unix_connect_intrinsic",
+    "aic_net_unix_listen_intrinsic",
     "aic_numeric_bigint_add_intrinsic",
     "aic_numeric_bigint_div_intrinsic",
     "aic_numeric_bigint_mul_intrinsic",
@@ -236,6 +240,9 @@ const BORROWING: &[&str] = &[
     "aic_regex_find_intrinsic",
     "aic_regex_is_match_intrinsic",
     "aic_regex_replace_intrinsic",
+    "aic_secret_hmac_sha256_intrinsic",
+    "aic_secret_new_intrinsic",
+    "aic_secret_pbkdf2_sha256_intrinsic",
     "aic_string_byte_substring_intrinsic",
     "aic_string_bytes_to_string_lossy_intrinsic",
     "aic_string_char_at_intrinsic",
@@ -337,6 +344,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_conc_own_handle_intrinsic"
         | "aic_net_own_handle_intrinsic"
         | "aic_proc_own_handle_intrinsic"
+        | "aic_secret_own_handle_intrinsic"
         | "aic_tls_own_handle_intrinsic"
         // The new thread owns its closure.
         | "aic_conc_spawn_fn_intrinsic"

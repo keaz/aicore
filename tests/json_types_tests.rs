@@ -91,6 +91,7 @@ const HANDLES: &[&str] = &[
     "std.net.TcpStream",
     "std.net.UdpSocket",
     "std.proc.ProcHandle",
+    "std.secret.Secret",
     "std.tls.TlsServer",
     "std.tls.TlsStream",
 ];
@@ -118,6 +119,7 @@ const NUMBERS: &[&str] = &[
     "std.net.AsyncRuntimePressureU32",
     "std.net.AsyncStringSelection",
     "std.net.AsyncStringSelectionU32",
+    "std.net.UnixPeer",
     "std.panic.PanicInfo",
     "std.proc.ProcOutput",
     "std.proc.RunOptions",

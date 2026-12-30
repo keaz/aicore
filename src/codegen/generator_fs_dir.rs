@@ -1,7 +1,8 @@
 //! Calls of the runtime that need no code of their own: `runtime_call` names the function and
 //! what it writes. Here are the calls behind `Dir` and `ReadDir` of `std.fs`, those that force
 //! data to disk, those for bytes at a position, private files and locks, the sets of async
-//! operations of `std.net`, and those for the server and the certificates of `std.tls`.
+//! operations and the Unix domain sockets of `std.net`, those for the server and the
+//! certificates of `std.tls`, and those for the values of `std.secret`.
 
 use super::*;
 
@@ -60,6 +61,9 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_net_async_set_new_intrinsic" => ("aic_rt_net_async_set_new", PLAIN, Output::Number),
         "aic_net_async_set_add_intrinsic" => ("aic_rt_net_async_set_add", PLAIN, Output::Done),
         "aic_net_async_set_next_intrinsic" => ("aic_rt_net_async_set_next", PLAIN, Output::Number),
+        "aic_net_unix_listen_intrinsic" => ("aic_rt_net_unix_listen", PLAIN, Output::Number),
+        "aic_net_unix_connect_intrinsic" => ("aic_rt_net_unix_connect", PLAIN, Output::Number),
+        "aic_net_unix_peer_intrinsic" => ("aic_rt_net_unix_peer", PLAIN, Output::Number),
         "aic_tls_server_new_intrinsic" => ("aic_rt_tls_server_new", PLAIN, Output::Number),
         "aic_tls_server_accept_intrinsic" => ("aic_rt_tls_server_accept", PLAIN, Output::Number),
         "aic_tls_session_reused_intrinsic" => ("aic_rt_tls_session_reused", PLAIN, Output::Flag),
@@ -68,6 +72,20 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         }
         "aic_tls_peer_name_intrinsic" => ("aic_rt_tls_peer_name", PLAIN, Output::Names),
         "aic_tls_export_intrinsic" => ("aic_rt_tls_export", PLAIN, Output::Text),
+        "aic_tls_recv_secret_intrinsic" => ("aic_rt_tls_recv_secret", PLAIN, Output::Number),
+        "aic_net_recv_secret_intrinsic" => ("aic_rt_net_tcp_recv_secret", PLAIN, Output::Number),
+        "aic_fs_read_secret_intrinsic" => ("aic_rt_fs_read_secret", PLAIN, Output::Number),
+        "aic_env_take_secret_intrinsic" => ("aic_rt_env_take_secret", PLAIN, Output::Number),
+        "aic_secret_new_intrinsic" => ("aic_rt_secret_new", PLAIN, Output::Number),
+        "aic_secret_len_intrinsic" => ("aic_rt_secret_len", PLAIN, Output::Number),
+        "aic_secret_byte_intrinsic" => ("aic_rt_secret_byte", PLAIN, Output::Number),
+        "aic_secret_part_intrinsic" => ("aic_rt_secret_part", PLAIN, Output::Number),
+        "aic_secret_expose_intrinsic" => ("aic_rt_secret_expose", PLAIN, Output::Text),
+        "aic_secret_equals_intrinsic" => ("aic_rt_secret_equals", PLAIN, Output::Flag),
+        "aic_secret_hmac_sha256_intrinsic" => ("aic_rt_secret_hmac_sha256", PLAIN, Output::Text),
+        "aic_secret_pbkdf2_sha256_intrinsic" => {
+            ("aic_rt_secret_pbkdf2_sha256", PLAIN, Output::Text)
+        }
         _ => return None,
     })
 }
@@ -211,7 +229,14 @@ impl Generator<'_> {
                 self.build_struct_value(&layout, &[id], span, fctx)?
             }
         };
-        if name.starts_with("aic_tls_") {
+        if !generator_traits::is_named(&result_ty, "Result") {
+            return Some(payload);
+        }
+        if name.starts_with("aic_secret_") {
+            self.wrap_crypto_result(&result_ty, payload, &status, span, fctx)
+        } else if name.starts_with("aic_env_") {
+            self.wrap_env_result(&result_ty, payload, &status, span, fctx)
+        } else if name.starts_with("aic_tls_") {
             self.wrap_tls_result(&result_ty, payload, &status, span, fctx)
         } else if name.starts_with("aic_net_") {
             self.wrap_net_result(&result_ty, payload, &status, span, fctx)

@@ -40,6 +40,17 @@ struct UdpSocket {
     pub(crate) handle: Int,
 }
 
+enum UnixAccess {
+    OnlyUser,
+    UserAndGroup,
+    Everyone,
+}
+
+struct UnixPeer {
+    user: Int,
+    group: Int,
+}
+
 trait TcpSocket[T]; // TcpListener and TcpStream
 
 struct AsyncAcceptOp {
@@ -88,6 +99,9 @@ fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } cap
 fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }
 fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
 fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }
+fn unix_listen(path: String, access: UnixAccess) -> Result[TcpListener, NetError] effects { net, fs } capabilities { net, fs }
+fn unix_connect(path: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, fs } capabilities { net, fs }
+fn unix_peer(stream: TcpStream) -> Result[UnixPeer, NetError] effects { net }
 fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
@@ -115,6 +129,7 @@ fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
 fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
+fn tcp_recv_secret(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, NetError] effects { net, time }
 fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }
@@ -187,6 +202,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
   - files, processes, sockets, TLS streams, tasks, channels, locks and `Arc` values have no fixed limit unless the variable is set.
   - values outside the accepted range fall back to deterministic defaults.
 - `tcp_listen` asks for the longest queue of new connections that the system allows. The limit is `net.core.somaxconn` on Linux (4096 since Linux 5.4) and `kern.ipc.somaxconn` on macOS (128). An administrator can raise it, and a listener that starts after that has the longer queue. Connections that do not fit wait at the client and try again, or fail there.
+- `unix_listen` and `unix_connect` are for programs on one computer: see [Unix domain sockets](#unix-domain-sockets).
 - `timeout_ms` is explicit in accept/connect/recv APIs for liveness control.
 - `tcp_send_timeout` and `tcp_stream_send_timeout` enforce timeout-bounded write loops.
 - `tcp_recv` reports `ConnectionClosed` on peer EOF/close; `Timeout` remains distinct.
@@ -197,6 +213,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 - DNS reverse may legitimately return `NotFound` for unmapped addresses.
 - Exact stream reads are deadline-based: `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is met.
 - Exact reads take everything or nothing: after a `Timeout`, the bytes that came are still in the stream, and the next call gets the complete data. `examples/io/exact_reads.aic` reads messages that start with their length.
+- `tcp_recv_secret` is the exact read for a password, a key or a token. Its result is a `Secret`, and no other copy of the bytes stays in the program: see [ADR 0006](../adr/0006-secrets.md).
 - Socket tuning is explicit and typed:
   - `tcp_set/get_nodelay` toggles Nagle behavior.
   - `tcp_set/get_keepalive` toggles keepalive probes.
@@ -238,6 +255,40 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 - `examples/io/async_lifecycle_controls.aic`
 - `examples/io/async_net_worker_pool.aic`
 - `examples/io/async_wait_many_orchestration.aic`
+
+### Unix domain sockets
+
+Programs on one computer can talk through a file. No port is open, the rights of the file decide who
+can connect, and the system tells each side which user is at the other one. So a tool for the
+administrator of a server needs no password.
+
+```aic
+import std.bytes;
+import std.net;
+
+fn stop_server() -> Result[Int, NetError] effects { fs, net } capabilities { fs, net } {
+    let stream = net.unix_connect("/var/run/app/control.sock", 1000)?;
+    net.tcp_send(stream, bytes.from_string("stop"))
+}
+```
+
+- **Streams.** The listener is a `TcpListener` and a connection is a `TcpStream`. So all functions of
+  `std.net`, `ByteStream` and `std.tls` take them, with the same rules for times, closes and
+  cancelled operations. Only the options of TCP give an error.
+- **Rights.** `UnixAccess` says who can connect: `OnlyUser` (`0600`), `UserAndGroup` (`0660`) or
+  `Everyone` (`0666`). The `umask` changes nothing, and nobody can connect before the file has its
+  rights.
+- **The other side.** `unix_peer` returns the numbers of its user and group.
+- **Files.** The listener holds a lock on the empty file `<path>.lock`, and its end removes both
+  files. A program that was killed leaves them there. The next `unix_listen` gets the lock, sees that
+  nobody listens, and replaces them. When a program listens, or when one of the paths is another kind
+  of file, it returns `AddressInUse` and changes nothing.
+- **Length.** The system takes a path of 103 bytes on macOS and of 107 bytes on Linux. A longer one is
+  `InvalidInput`.
+- **Capabilities.** `unix_listen` and `unix_connect` need `net` and `fs`: they open a socket, and they
+  take a path of any file.
+
+`examples/io/unix_socket.aic` has a server with a control socket.
 
 ## `std.time` (`effects { time }`)
 

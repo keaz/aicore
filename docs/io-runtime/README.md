@@ -12,6 +12,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 |---|---|---|---|
 | `std.fs` | `fs` | text/byte read-write, file handles, directories, symlinks, readonly flags, metadata, temp paths, one directory as a value (`Dir`) | `FsError` |
 | `std.env` | `env` (+`fs` for cwd/home/temp_dir) | env get/set/remove, args snapshot, host metadata, working directory | `EnvError` |
+| `std.secret` | none | passwords and keys that the program erases, see [ADR 0006](../adr/0006-secrets.md) | pure return values, `Option` |
 | `std.path` | none | path join/base/dir/ext/absolute checks | pure return values |
 | `std.proc` | `proc`, `env` | spawn/wait/kill/is_running/current_pid, run_program/pipe_programs/spawn_program (no shell), run/run_with/run_timeout, pipe/pipe_chain | `ProcError` + exit status |
 | `std.net` | `net` | TCP/UDP sockets, DNS lookup/reverse | `NetError` |

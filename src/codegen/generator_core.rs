@@ -5532,7 +5532,8 @@ impl<'a> Generator<'a> {
             });
         }
 
-        if builtin_name == "len" {
+        // `secret.len` is another function of `std`.
+        if builtin_name == "len" && self.sig_matches_shape(name, &["String"], "Int") {
             if args.len() != 1 {
                 self.diagnostics.push(Diagnostic::error(
                     "E5010",

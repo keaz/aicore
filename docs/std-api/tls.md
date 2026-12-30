@@ -152,6 +152,7 @@ fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: 
 fn tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_exact_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
+fn tls_recv_secret(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, TlsError] effects { net, time }
 fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net }
 
 fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream
@@ -427,6 +428,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `unsafe_insecure_tls_config(...)` must only be used in explicitly audited scenarios.
 - `tls_recv` / `tls_recv_bytes` surface peer EOF/close as `TlsError::ConnectionClosed`; timeout remains the non-close path (`TlsError::Timeout`).
 - `tls_recv_exact*` and `byte_stream_recv_exact*` take everything or nothing. A call that fails leaves the bytes that came in the stream. So the same call can come again after a `Timeout`, and `tls_recv_bytes` can read the part.
+- `tls_recv_secret` is the exact read for a password, a key or a token. Its result is a `Secret`, and no other copy of the bytes stays in the program: see [ADR 0006](../adr/0006-secrets.md).
 - A stream that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is for a wrong argument or configuration.
 - The time limit of `tls_connect_addr` covers the connection and the handshake together. `tls_accept_timeout` waits that long for a client, and then gives the client the same time for the handshake. `tls_connect_timeout` has a limit for the handshake on an open connection; `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
 - `tls_accept` and `tls_accept_timeout` serve one client at a time: while one makes its handshake, or sends nothing, the others wait. A server for more than one client calls `tcp_accept`, and `tls_server_accept` in a task of the connection. The server example below does that, and so does `examples/io/tls_server.aic`.

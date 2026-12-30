@@ -528,6 +528,7 @@ examples/io/tls_metadata_pinning_scaffold.aic prints 42
 examples/io/tls_policy_defaults.aic check
 examples/io/tls_server.aic fmt
 examples/io/tls_server.aic prints the silent client is out
+examples/io/unix_socket.aic prints the server stops
 examples/io/worker_pool.aic prints 42
 examples/non_empty_string.aic check
 examples/ops/observability_demo/main.aic prints 42

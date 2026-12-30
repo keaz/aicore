@@ -2932,11 +2932,13 @@ static int aic_rt_report_open_handles(void) {
         {"AsyncOp", 0}, /* of std.net or std.tls; one of std.fs is a Task */
         {"TlsServer", 0},
         {"AsyncReadySet", 0},
+        {"Secret", 0},
     };
     const size_t kinds = sizeof(open) / sizeof(open[0]);
     open[0].count = aic_rt_slot_open_count(&aic_rt_maps);
     open[1].count = aic_rt_slot_open_count(&aic_rt_buffers);
     open[2].count = aic_rt_slot_open_count(&aic_rt_fs_files);
+    open[22].count = aic_rt_slot_open_count(&aic_rt_secrets);
 #if !defined(_WIN32) || defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
     for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_net_sockets); ++i) {
         AIC_RT_USE_SOCKET(slot, aic_rt_slot_handle_at(&aic_rt_net_sockets, i));

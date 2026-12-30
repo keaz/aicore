@@ -202,7 +202,7 @@ Behavior that changes without an error:
 
 A program can no longer make a handle out of a number, and it can no longer read or change the number of one (#495). Before, `TcpStream { handle: 3 }` named whatever had the number 3: a program could write to a connection of another part, or use a socket after its close. Now a literal and every use of the field are `E2102`, and the message names the functions that make such a value. This is an error at once, without a time of warnings.
 
-The rule holds for `FileHandle`, the sockets, `TlsServer`, `TlsStream`, `AsyncReadySet`, `ProcHandle`, `ByteBuffer`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, and the async operations. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
+The rule holds for `FileHandle`, the sockets, `TlsServer`, `TlsStream`, `AsyncReadySet`, `ProcHandle`, `ByteBuffer`, `Secret`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, and the async operations. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
 
 `aic diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
 

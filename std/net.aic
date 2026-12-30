@@ -30,6 +30,7 @@ module std.net;
 
 import std.bytes;
 import std.result;
+import std.secret;
 import std.string;
 import std.time;
 
@@ -89,6 +90,23 @@ struct TcpStream {
 /// several tasks use it, put it into an `Arc`, as a `TcpStream`.
 struct UdpSocket {
     pub(crate) handle: Int,
+}
+
+/// Who can connect to the listener of `unix_listen`. These are the rights of the file.
+#[derive(Debug)]
+enum UnixAccess {
+    /// The programs of this user: `0600`. The administrator can always connect.
+    OnlyUser,
+    /// Also the programs of the group that the file belongs to: `0660`.
+    UserAndGroup,
+    /// Every program on this computer: `0666`.
+    Everyone,
+}
+
+/// Who runs the program at the other end of a Unix domain socket, as the numbers of the system.
+struct UnixPeer {
+    user: Int,
+    group: Int,
 }
 
 /// What `TcpListener` and `TcpStream` have in common, for functions that take both, such as
@@ -296,6 +314,12 @@ intrinsic fn aic_net_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: 
 intrinsic fn aic_net_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency };
 /// The runtime part of `async_cancel_string`.
 intrinsic fn aic_net_async_cancel_string_intrinsic(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency };
+/// The runtime part of `unix_listen`.
+intrinsic fn aic_net_unix_listen_intrinsic(path: String, mode: Int) -> Result[Int, NetError] effects { net, fs };
+/// The runtime part of `unix_connect`.
+intrinsic fn aic_net_unix_connect_intrinsic(path: String, timeout_ms: Int) -> Result[Int, NetError] effects { net, fs };
+/// The runtime part of `unix_peer`: the user for the part 0, and the group for 1.
+intrinsic fn aic_net_unix_peer_intrinsic(handle: Int, part: Int) -> Result[Int, NetError] effects { net };
 /// The runtime part of `async_ready_set`.
 intrinsic fn aic_net_async_set_new_intrinsic() -> Result[Int, NetError] effects { net, concurrency };
 /// The runtime part of `async_ready_add_accept`, `async_ready_add_int` and `async_ready_add_string`.
@@ -306,9 +330,11 @@ intrinsic fn aic_net_async_set_next_intrinsic(set: Int, timeout_ms: Int) -> Resu
 intrinsic fn aic_net_async_shutdown_intrinsic() -> Result[Bool, NetError] effects { net, concurrency };
 /// The runtime part of `async_runtime_pressure`.
 intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency };
-/// The runtime part of `tcp_listen`, `tcp_accept`, `tcp_connect`, `udp_bind`, `async_wait_accept`
-/// and `async_ready_set`.
+/// The runtime part of `tcp_listen`, `tcp_accept`, `tcp_connect`, `unix_listen`, `unix_connect`,
+/// `udp_bind`, `async_wait_accept` and `async_ready_set`.
 intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
+/// The runtime part of `tcp_recv_secret`.
+intrinsic fn aic_net_recv_secret_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, time };
 
 /// Waits for connections at `addr`. An empty host, as in `:8080`, takes connections from
 /// everywhere. The system keeps new connections until `tcp_accept` takes them, as many as its own
@@ -437,6 +463,83 @@ fn tcp_connect_host_port(
 ) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_connect(endpoint, timeout_ms)
+}
+
+/// Waits for connections of programs on this computer, at the file `path`. No port is open, and
+/// `access` says who can connect. The listener and its streams work as those of TCP: `tcp_accept`,
+/// `tcp_recv`, `tcp_send`, `tcp_close`, the async functions, and TLS. Only the options of TCP, such
+/// as `tcp_set_nodelay`, give an error. `tcp_local_addr` returns the absolute path of the listener.
+///
+/// Nobody can connect before the file has its rights. A directory that only the user can open
+/// protects the file as well, because some old systems do not look at the rights of a socket.
+///
+/// While the listener is open, it holds a lock on a second, empty file, `<path>.lock`. Its end
+/// removes both files. A program that was killed leaves them there, and the next `unix_listen`
+/// with this path replaces them.
+///
+/// `AddressInUse` when another program listens there, or when `path` or `<path>.lock` is something
+/// else, which stays as it is. `InvalidInput` for a path that is empty or too long: the system
+/// takes 103 bytes on macOS and 107 bytes on Linux. A short relative path helps then. `Io` on a
+/// system without these sockets, such as Windows.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.unix_listen("control.sock", OnlyUser()) else { panic("no listener") };
+/// let Ok(client) = net.unix_connect("control.sock", 1000) else { panic("no server") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no client") };
+/// assert(net.tcp_send(client, bytes.from_string("stop")).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000) == Ok(bytes.from_string("stop")));
+/// ```
+fn unix_listen(path: String, access: UnixAccess) -> Result[TcpListener, NetError] effects { net, fs } capabilities { net, fs } {
+    let mode = match access {
+        OnlyUser => 0o600,
+        UserAndGroup => 0o660,
+        Everyone => 0o666,
+    };
+    match aic_net_unix_listen_intrinsic(path, mode) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Connects to the listener at the file `path`, and waits at most `timeout_ms` milliseconds when
+/// it has too many new connections. The stream works as one of TCP.
+///
+/// `NotFound` when there is no file, `Refused` when no program listens there any more,
+/// `PermissionDenied` when the rights of the file do not allow it, and `InvalidInput` as for
+/// `unix_listen` or for a negative time.
+///
+/// ## Example
+/// ```aic
+/// assert(net.unix_connect("nobody.sock", 1000).is_err());
+/// ```
+fn unix_connect(path: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, fs } capabilities { net, fs } {
+    match aic_net_unix_connect_intrinsic(path, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// The user and the group of the program at the other end. The system knows them, so the other
+/// program cannot say something else, and a local tool needs no password. They are those from the
+/// moment when it connected or, for a client, when the server began to listen.
+///
+/// `InvalidInput` for a stream of TCP.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.unix_listen("users.sock", Everyone()) else { panic("no listener") };
+/// let Ok(client) = net.unix_connect("users.sock", 1000) else { panic("no server") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no client") };
+/// let Ok(client_side) = net.unix_peer(server) else { panic("no peer") };
+/// let Ok(server_side) = net.unix_peer(client) else { panic("no peer") };
+/// assert_eq(client_side.user, server_side.user);
+/// ```
+fn unix_peer(stream: TcpStream) -> Result[UnixPeer, NetError] effects { net } {
+    let user = aic_net_unix_peer_intrinsic(stream.handle, 0)?;
+    let group = aic_net_unix_peer_intrinsic(stream.handle, 1)?;
+    Ok(UnixPeer { user: user, group: group })
 }
 
 /// The same as `tcp_send`.
@@ -789,6 +892,29 @@ fn tcp_stream_recv_exact_deadline_u32(
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_exact_deadline(stream, expected_bytes, deadline_ms)
+}
+
+/// The same as `tcp_stream_recv_exact`, for bytes that the program erases, such as a message with a
+/// password. The program erases each buffer that the bytes went through. After an error, the bytes
+/// that came stay in the stream, and the next read or the end of the stream erases them there.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.secret;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("tea")).is_ok());
+/// let Ok(password) = net.tcp_recv_secret(server, 3, 1000) else { panic("no password") };
+/// assert_eq(secret.len(password), 3);
+/// ```
+fn tcp_recv_secret(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, NetError] effects { net, time } {
+    match aic_net_recv_secret_intrinsic(stream.handle, expected_bytes, timeout_ms) {
+        Ok(handle) => Ok(own_secret(handle)),
+        Err(err) => Err(err),
+    }
 }
 
 /// The same as `tcp_stream_recv_exact`, with the number as a `UInt32`. `InvalidInput` above

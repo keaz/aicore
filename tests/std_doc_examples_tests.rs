@@ -302,6 +302,7 @@ finished_modules! {
     range
     regex
     result
+    secret
     set
     signal
     string

@@ -230,6 +230,78 @@ int64_t aic_rt_fs_read_bytes(
     return aic_rt_fs_read_all(f, out_ptr, out_len);
 }
 
+/* Reads a file of at most `max_bytes` into a secret, without a buffer of the C library. */
+int64_t aic_rt_fs_read_secret(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    int64_t max_bytes,
+    int64_t* out_handle
+) {
+    (void)path_cap;
+    *out_handle = 0;
+    AIC_RT_SANDBOX_BLOCK_FS("read_bytes", 2);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
+    if (path == NULL || max_bytes < 0 || aic_rt_fs_invalid_input_path(path)) {
+        free(path);
+        return 4;
+    }
+#ifdef _WIN32
+    int fd = _open(path, _O_RDONLY | _O_BINARY);
+#else
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+#endif
+    int err = errno;
+    free(path);
+    if (fd < 0) {
+        return aic_rt_fs_map_errno(err);
+    }
+    size_t cap = 256;
+    size_t len = 0;
+    char* bytes = aic_rt_secret_alloc(cap);
+    err = 0;
+    for (;;) {
+        if (len == cap) {
+            /* `realloc` would leave the old bytes behind. */
+            char* larger = aic_rt_secret_alloc(cap * 2);
+            memcpy(larger, bytes, len);
+            aic_rt_secret_drop(bytes, len);
+            bytes = larger;
+            cap *= 2;
+        }
+#ifdef _WIN32
+        int n = _read(fd, bytes + len, (unsigned)(cap - len < 65536 ? cap - len : 65536));
+#else
+        ssize_t n = read(fd, bytes + len, cap - len);
+#endif
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0) {
+            err = errno;
+        }
+        if (n <= 0) {
+            break;
+        }
+        len += (size_t)n;
+        if (len > (uint64_t)max_bytes) {
+            err = EINVAL;
+            break;
+        }
+    }
+#ifdef _WIN32
+    (void)_close(fd);
+#else
+    (void)close(fd);
+#endif
+    if (err != 0) {
+        aic_rt_secret_drop(bytes, len);
+        return aic_rt_fs_map_errno(err);
+    }
+    *out_handle = aic_rt_secret_keep(bytes, len);
+    return 0;
+}
+
 int64_t aic_rt_fs_write_bytes(
     const char* path_ptr,
     int64_t path_len,
@@ -2218,6 +2290,43 @@ int64_t aic_rt_env_remove(const char* key_ptr, int64_t key_len, int64_t key_cap)
     (void)pthread_mutex_unlock(&aic_rt_env_lock);
     free(key);
     return failed ? aic_rt_env_map_errno(err) : 0;
+}
+
+/* Moves a variable into a secret: its value is erased in the memory of the environment, and the
+ * variable is gone. */
+int64_t aic_rt_env_take_secret(
+    const char* key_ptr,
+    int64_t key_len,
+    int64_t key_cap,
+    int64_t* out_handle
+) {
+    (void)key_cap;
+    *out_handle = 0;
+    char* key = aic_rt_fs_copy_name(key_ptr, key_len);
+    if (aic_rt_env_invalid_name(key)) {
+        free(key);
+        return 3;
+    }
+    if (aic_rt_sandbox_keeps(key, strlen(key))) {
+        free(key);
+        return aic_rt_sandbox_violation("env", "remove", 2);
+    }
+    int64_t result = 1;
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    char* value = getenv(key);
+    if (value != NULL) {
+        size_t len = strlen(value);
+        result = aic_rt_secret_new(value, (int64_t)len, 0, out_handle);
+        aic_rt_erase(value, len);
+#ifdef _WIN32
+        (void)_putenv_s(key, "");
+#else
+        (void)unsetenv(key);
+#endif
+    }
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
+    free(key);
+    return result;
 }
 
 int64_t aic_rt_env_cwd(char** out_ptr, int64_t* out_len) {

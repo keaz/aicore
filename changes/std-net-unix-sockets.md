@@ -1,0 +1,1 @@
+- `std.net`: `unix_listen` and `unix_connect` are for programs on one computer, through a file (#757). `UnixAccess` says who can connect, and `unix_peer` returns the user and the group of the program at the other end. The streams work as those of TCP.

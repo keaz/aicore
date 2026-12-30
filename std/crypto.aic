@@ -17,6 +17,7 @@ module std.crypto;
 
 import std.bytes;
 import std.result;
+import std.secret;
 
 /// Why a function of this module failed.
 #[derive(Debug)]
@@ -41,6 +42,10 @@ intrinsic fn aic_crypto_hmac_sha256_intrinsic(key: String, message: String) -> S
 intrinsic fn aic_crypto_hmac_sha256_raw_intrinsic(key: String, message: String) -> String;
 /// The runtime part of `pbkdf2_sha256`.
 intrinsic fn aic_crypto_pbkdf2_sha256_intrinsic(password: String, salt: String, iterations: Int, key_length: Int) -> Result[String, CryptoError];
+/// The runtime part of `hmac_sha256_raw_secret`.
+intrinsic fn aic_secret_hmac_sha256_intrinsic(key: Int, message: String) -> String;
+/// The runtime part of `pbkdf2_sha256_secret`.
+intrinsic fn aic_secret_pbkdf2_sha256_intrinsic(password: Int, salt: String, iterations: Int, key_length: Int) -> Result[String, CryptoError];
 /// The runtime part of `hex_encode`.
 intrinsic fn aic_crypto_hex_encode_intrinsic(data: String) -> String;
 /// The runtime part of `hex_decode`.
@@ -156,6 +161,43 @@ fn hmac_sha256_raw(key: Bytes, message: Bytes) -> Bytes {
 fn pbkdf2_sha256(password: String, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError] {
     let raw = aic_crypto_pbkdf2_sha256_intrinsic(password, salt.data, iterations, key_length);
     match raw {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
+    }
+}
+
+/// The same as `hmac_sha256_raw`, with a key that the program erases.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.secret;
+/// let key = bytes.from_string("key");
+/// let message = bytes.from_string("pay 5");
+/// let signature = crypto.hmac_sha256_raw_secret(secret.from_bytes(key), message);
+/// assert(crypto.secure_eq(signature, crypto.hmac_sha256_raw(key, message)));
+/// ```
+fn hmac_sha256_raw_secret(key: Secret, message: Bytes) -> Bytes {
+    Bytes {
+        data: aic_secret_hmac_sha256_intrinsic(key.handle, message.data),
+    }
+}
+
+/// The same as `pbkdf2_sha256`, with a password that the program erases. So a server can check a
+/// password without a copy of it in the rest of its memory.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.secret;
+/// let salt = bytes.from_string("salt");
+/// let password = secret.from_bytes(bytes.from_string("password"));
+/// let Ok(key) = crypto.pbkdf2_sha256_secret(password, salt, 2, 32) else { panic("no key") };
+/// let Ok(same) = crypto.pbkdf2_sha256("password", salt, 2, 32) else { panic("no key") };
+/// assert(crypto.secure_eq(key, same));
+/// ```
+fn pbkdf2_sha256_secret(password: Secret, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError] {
+    match aic_secret_pbkdf2_sha256_intrinsic(password.handle, salt.data, iterations, key_length) {
         Ok(data) => Ok(Bytes { data: data }),
         Err(err) => Err(err),
     }

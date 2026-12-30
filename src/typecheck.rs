@@ -8560,8 +8560,11 @@ impl<'a> Checker<'a> {
                             self.diagnostics.push(diagnostic);
                         }
                     }
+                    // `secret.len` is another function of std.
+                    let is_of_string =
+                        (resolved_module.as_deref()).is_none_or(|module| module == "std.string");
                     if resolved_name == "len"
-                        && resolves_to_std
+                        && is_of_string
                         && !self.imports_for_current_module().contains("std.string")
                     {
                         let diagnostic = Diagnostic::error(

@@ -25,6 +25,7 @@ Covered modules:
 - `std.set`
 - `std.buffer`
 - `std.crypto`
+- `std.secret`
 
 ## Wave 5A Numeric Adoption Artifacts
 
@@ -167,6 +168,7 @@ fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabil
 fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilities { fs }
+fn read_secret(path: String, max_bytes: Int) -> Result[Secret, FsError] effects { fs } capabilities { fs }
 fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
@@ -237,6 +239,7 @@ struct EnvEntry {
 fn get(key: String) -> Result[String, EnvError] effects { env } capabilities { env }
 fn set(key: String, value: String) -> Result[Bool, EnvError] effects { env } capabilities { env }
 fn remove(key: String) -> Result[Bool, EnvError] effects { env } capabilities { env }
+fn take_secret(key: String) -> Result[Secret, EnvError] effects { env } capabilities { env }
 fn cwd() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
 fn set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs } capabilities { env, fs }
 fn args() -> Vec[String] effects { env } capabilities { env }
@@ -423,6 +426,17 @@ struct UdpSocket {
     pub(crate) handle: Int,
 }
 
+enum UnixAccess {
+    OnlyUser,
+    UserAndGroup,
+    Everyone,
+}
+
+struct UnixPeer {
+    user: Int,
+    group: Int,
+}
+
 trait TcpSocket[T]; // TcpListener and TcpStream
 
 struct AsyncAcceptOp {
@@ -474,6 +488,9 @@ fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } cap
 fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }
 fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
 fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }
+fn unix_listen(path: String, access: UnixAccess) -> Result[TcpListener, NetError] effects { net, fs } capabilities { net, fs }
+fn unix_connect(path: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, fs } capabilities { net, fs }
+fn unix_peer(stream: TcpStream) -> Result[UnixPeer, NetError] effects { net }
 fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
@@ -515,6 +532,7 @@ fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadli
 fn tcp_stream_recv_exact_deadline_u32(stream: TcpStream, expected_bytes: ByteCountU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_exact_u32(stream: TcpStream, expected_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
+fn tcp_recv_secret(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, NetError] effects { net, time }
 fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }
@@ -793,6 +811,7 @@ fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: 
 fn tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_exact_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
+fn tls_recv_secret(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, TlsError] effects { net, time }
 fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net }
 fn byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }
 fn byte_stream_recv_u32(stream: ByteStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }
@@ -1057,6 +1076,8 @@ fn sha256_raw(data: String) -> Bytes
 fn hmac_sha256(key: String, message: String) -> String
 fn hmac_sha256_raw(key: Bytes, message: Bytes) -> Bytes
 fn pbkdf2_sha256(password: String, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError]
+fn hmac_sha256_raw_secret(key: Secret, message: Bytes) -> Bytes
+fn pbkdf2_sha256_secret(password: Secret, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError]
 
 fn hex_encode(data: Bytes) -> String
 fn hex_decode(hex: String) -> Result[Bytes, CryptoError]
@@ -1075,8 +1096,30 @@ Notes:
 - `secure_eq` is byte-oriented and intended for secret comparisons.
 - `hex_decode`, `base64_decode`, and `pbkdf2_sha256` return typed `CryptoError` variants instead of panicking.
 - `pbkdf2_sha256` is slow by design. 600,000 iterations take about 0.1 seconds with `-O2` on an Apple processor, whose instructions for SHA-256 it uses. Other processors take about 4 times as long, and a build with `-O0` 2 to 4 times as long as one with `-O2`.
+- `hmac_sha256_raw_secret` and `pbkdf2_sha256_secret` take the key or the password as a `Secret` and make no other copy of it.
 - Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.aic`.
 - End-to-end secure replay template: `examples/io/postgres_tls_scram_reference.aic`.
+
+## `std.secret`
+
+```aic fragment
+struct Secret { .. }
+
+fn from_bytes(data: Bytes) -> Secret
+fn len(value: Secret) -> Int
+fn byte_at(value: Secret, index: Int) -> Option[UInt8]
+fn part(value: Secret, start: Int, end: Int) -> Option[Secret]
+fn equals(left: Secret, right: Secret) -> Bool
+fn expose(value: Secret) -> Bytes
+```
+
+Notes:
+
+- The end of the owner erases the bytes. `Secret` has one owner, as `FileHandle` has.
+- `fs.read_secret`, `env.take_secret`, `net.tcp_recv_secret` and `tls.tls_recv_secret` read into a secret without another copy.
+- There is no `Display`, `Debug`, `Eq` or JSON for a `Secret`. `equals` compares in a time that does not depend on the place of the first difference.
+- `from_bytes` leaves its argument as it is, and nothing erases the result of `expose`.
+- [ADR 0006](adr/0006-secrets.md) says what this protects and what not.
 
 ## Deterministic Validation Commands
 

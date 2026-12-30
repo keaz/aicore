@@ -105,6 +105,7 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.regex` |
 | `std.result` |
 | `std.string` |
+| `std.secret` |
 | `std.set` |
 | `std.signal` |
 | `std.tls` |

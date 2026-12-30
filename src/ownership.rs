@@ -94,6 +94,7 @@ pub const HANDLE_TYPES: &[&str] = &[
     "IntRwLock",
     "Map",
     "ProcHandle",
+    "Secret",
     "Set",
     "TcpListener",
     "TcpStream",
@@ -2684,6 +2685,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let shared = matches!(
                     ty.as_str(),
                     "ProcHandle"
+                        | "Secret"
                         | "TcpListener"
                         | "TcpStream"
                         | "TlsServer"

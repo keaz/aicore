@@ -733,11 +733,17 @@ static void aic_rt_kept_init(AicKeptBytes* kept) {
     atomic_store(&kept->len, 0);
 }
 
+/* The bytes can be a part of a secret, see aic_rt_net_tcp_recv_secret. */
+static void aic_rt_kept_free(AicKeptChunk* chunk) {
+    aic_rt_erase(chunk->bytes, chunk->start + chunk->len);
+    free(chunk);
+}
+
 static void aic_rt_kept_clear(AicKeptBytes* kept) {
     while (kept->first != NULL) {
         AicKeptChunk* chunk = kept->first;
         kept->first = chunk->next;
-        free(chunk);
+        aic_rt_kept_free(chunk);
     }
     kept->last = NULL;
 }
@@ -788,7 +794,7 @@ static size_t aic_rt_kept_take(AicKeptBytes* kept, char* buffer, size_t cap, int
             if (kept->first == NULL) {
                 kept->last = NULL;
             }
-            free(chunk);
+            aic_rt_kept_free(chunk);
         }
     }
     (void)atomic_fetch_sub(&kept->len, taken);
@@ -914,10 +920,24 @@ static void aic_rt_async_socket_init(
 static void aic_rt_async_look(AicAsyncSocket* socket);
 static void aic_rt_async_close(AicAsyncSocket* socket);
 
+#ifndef _WIN32
+/* The file of a listener for a Unix domain socket, see aic_rt_net_unix_listen. */
+typedef struct {
+    char* path; /* absolute, or NULL when the socket has no file */
+    dev_t device;
+    ino_t number;
+    char* lock_path;
+    int lock;
+} AicUnixFile;
+#endif
+
 typedef struct {
     AicSlotHeader header;
     aic_rt_socket_t fd;
     int kind;
+#ifndef _WIN32
+    AicUnixFile file; /* only the thread that ended the handle uses it */
+#endif
     /* Calls that need the socket in non-blocking mode; see
      * aic_rt_net_nonblocking_begin. Guarded by aic_rt_net_nonblocking_mutex. */
     int nonblocking_users;
@@ -1240,6 +1260,9 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
     aic_rt_net_no_sigpipe(fd);
     slot->fd = fd;
     slot->kind = kind;
+#ifndef _WIN32
+    slot->file.path = NULL;
+#endif
     slot->reading = 0;
     atomic_store(&slot->read_limit, 0);
     slot->nonblocking_users = 0;
@@ -1270,6 +1293,32 @@ static void aic_rt_net_wake_users(aic_rt_socket_t fd, int is_connection, AicNetN
     }
 }
 
+#ifndef _WIN32
+static void aic_rt_net_unix_unlock(char* lock_path, int lock) {
+    (void)unlink(lock_path);
+    close(lock);
+    free(lock_path);
+}
+
+/* Removes the files of a listener. Another program can have put a file of its own there. */
+static void aic_rt_net_unix_end(AicNetSlot* slot) {
+    /* Another thread can read the path, see aic_rt_net_tcp_local_addr. */
+    pthread_mutex_lock(&slot->read_mutex);
+    AicUnixFile file = slot->file;
+    slot->file.path = NULL;
+    pthread_mutex_unlock(&slot->read_mutex);
+    if (file.path == NULL) {
+        return;
+    }
+    struct stat now;
+    if (lstat(file.path, &now) == 0 && now.st_dev == file.device && now.st_ino == file.number) {
+        (void)unlink(file.path);
+    }
+    aic_rt_net_unix_unlock(file.lock_path, file.lock);
+    free(file.path);
+}
+#endif
+
 static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {
     AicNetSlot* slot = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle);
     if (slot == NULL || (slot->kind != kind_a && slot->kind != kind_b)) {
@@ -1281,6 +1330,9 @@ static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {
         (void)aic_rt_net_socket_leave(slot);
         return 8;
     }
+#ifndef _WIN32
+    aic_rt_net_unix_end(slot);
+#endif
     if (aic_rt_slot_is_shared(slot)) {
         aic_rt_net_wake_users(slot->fd, slot->kind == AIC_RT_NET_KIND_TCP_STREAM, &slot->news);
     }
@@ -1540,7 +1592,8 @@ static int aic_rt_net_read_can_wait(AicNetSlot* slot, int64_t left) {
 
 /* Reads the next bytes of a TCP stream like aic_rt_net_read_now, and waits for them for a
  * short time. The error is EAGAIN when none came, or when the read cannot wait: the caller
- * then waits with aic_rt_net_wait_news. With `keeps`, the bytes stay in the stream. */
+ * then waits with aic_rt_net_wait_news. With `keeps`, the bytes stay in the stream, and not in
+ * `buffer`: they can be a part of a secret. */
 static ssize_t aic_rt_net_read_waiting(
     AicNetSlot* slot,
     char* buffer,
@@ -1572,6 +1625,7 @@ static ssize_t aic_rt_net_read_waiting(
     slot->kept.next_pos += (int64_t)len;
     if (keeps) {
         aic_rt_kept_put(&slot->kept, pos, buffer, len);
+        aic_rt_erase(buffer, len);
         aic_rt_net_tell(&slot->news);
     } else if (atomic_load(&slot->kept.len) > 0) {
         /* Bytes from before these went back into the stream during the wait. */
@@ -1678,6 +1732,16 @@ static char* aic_rt_net_format_sockaddr(const struct sockaddr* addr, socklen_t a
     if (!aic_rt_net_socket_ensure_initialized()) {
         return NULL;
     }
+#ifndef _WIN32
+    if (addr->sa_family == AF_UNIX) {
+        /* The path. The end that connected has none. */
+        const struct sockaddr_un* file = (const struct sockaddr_un*)addr;
+        size_t start = offsetof(struct sockaddr_un, sun_path);
+        size_t room = addr_len > start ? addr_len - start : 0;
+        room = room > sizeof(file->sun_path) ? sizeof(file->sun_path) : room;
+        return aic_rt_copy_bytes(file->sun_path, strnlen(file->sun_path, room));
+    }
+#endif
     char host[NI_MAXHOST];
     char serv[NI_MAXSERV];
     int rc = getnameinfo(
@@ -3380,7 +3444,22 @@ int64_t aic_rt_net_tcp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
     if (getsockname(slot->fd, (struct sockaddr*)&addr, &addr_len) != 0) {
         return aic_rt_net_map_errno(aic_rt_net_last_socket_error());
     }
-    char* text = aic_rt_net_format_sockaddr((struct sockaddr*)&addr, addr_len);
+    char* text = NULL;
+#ifndef _WIN32
+    if (addr.ss_family == AF_UNIX && slot->kind == AIC_RT_NET_KIND_TCP_LISTENER) {
+        /* The system has the path as the program wrote it, which can be a relative one. */
+        pthread_mutex_lock(&slot->read_mutex);
+        const char* path = slot->file.path;
+        text = path == NULL ? NULL : aic_rt_copy_bytes(path, strlen(path));
+        pthread_mutex_unlock(&slot->read_mutex);
+        if (text == NULL) {
+            return 8; /* another thread closes the listener */
+        }
+    }
+#endif
+    if (text == NULL) {
+        text = aic_rt_net_format_sockaddr((struct sockaddr*)&addr, addr_len);
+    }
     if (text == NULL) {
         return 7;
     }
@@ -3629,6 +3708,327 @@ int64_t aic_rt_net_tcp_connect(
     return result;
 }
 
+/* ---- Unix domain sockets (#757) ----
+ *
+ * The handles are those of TCP, so all that works with a stream works with these. A listener has
+ * two files: the socket at `path`, and `<path>.lock`, which it holds with `flock` while it is open.
+ * A program that was killed leaves both behind, but not the lock. So whoever gets the lock knows
+ * that the socket is left over, unless a program without this runtime listens there. */
+
+#ifndef _WIN32
+/* Returns 0, or 6 for a path that is empty or too long: `sun_path` has 104 bytes on macOS and 108
+ * on Linux, with the zero at the end. */
+static int64_t aic_rt_net_unix_address(const char* path, struct sockaddr_un* address) {
+    memset(address, 0, sizeof(*address));
+    address->sun_family = AF_UNIX;
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(address->sun_path)) {
+        return 6;
+    }
+    memcpy(address->sun_path, path, len);
+    return 0;
+}
+
+/* The program can change its directory while the listener is open. */
+static char* aic_rt_net_unix_absolute(const char* path, const char* end) {
+    char here[PATH_MAX];
+    here[0] = '\0';
+    if (path[0] != '/' && getcwd(here, sizeof(here)) == NULL) {
+        return NULL;
+    }
+    size_t size = strlen(here) + strlen(path) + strlen(end) + 2;
+    char* text = (char*)malloc(size);
+    if (text != NULL) {
+        snprintf(text, size, "%s%s%s%s", here, here[0] == '\0' ? "" : "/", path, end);
+    }
+    return text;
+}
+
+/* Returns 0, or 5 when another listener has the lock or when the file has something in it, because
+ * then it is no lock of a listener. */
+static int64_t aic_rt_net_unix_lock(const char* lock_path, int* out_lock) {
+    for (;;) {
+        int fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        if (fd < 0) {
+            return aic_rt_net_map_errno(errno);
+        }
+        struct stat mine;
+        struct stat now;
+        int64_t err = 0;
+        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            err = errno == EWOULDBLOCK ? 5 : aic_rt_net_map_errno(errno);
+        } else if (fstat(fd, &mine) != 0) {
+            err = 7;
+        } else if (!S_ISREG(mine.st_mode) || mine.st_size != 0) {
+            err = 5;
+        } else if (lstat(lock_path, &now) == 0 && now.st_dev == mine.st_dev &&
+                   now.st_ino == mine.st_ino) {
+            *out_lock = fd;
+            return 0;
+        }
+        close(fd);
+        if (err != 0) {
+            return err;
+        }
+        /* The last listener removed this file after the `open`. */
+    }
+}
+
+/* Removes a socket that is left over. The caller has the lock. Returns 5 when there is something
+ * else, or when a program listens. */
+static int64_t aic_rt_net_unix_clear(const char* path, const struct sockaddr_un* address) {
+    struct stat info;
+    if (lstat(path, &info) != 0) {
+        return errno == ENOENT ? 0 : aic_rt_net_map_errno(errno);
+    }
+    if (!S_ISSOCK(info.st_mode)) {
+        return 5;
+    }
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || aic_rt_net_set_nonblocking_state(fd, 1) != 0) {
+        int64_t err = aic_rt_net_map_errno(errno);
+        if (fd >= 0) {
+            close(fd);
+        }
+        return err;
+    }
+    int is_left_over = connect(fd, (const struct sockaddr*)address, sizeof(*address)) != 0 &&
+                       errno == ECONNREFUSED;
+    close(fd);
+    if (!is_left_over) {
+        return 5;
+    }
+    return unlink(path) == 0 || errno == ENOENT ? 0 : aic_rt_net_map_errno(errno);
+}
+
+/* Nobody can connect before `listen`, so the permissions are right from the first moment. */
+static int64_t aic_rt_net_unix_open(
+    const char* path,
+    const struct sockaddr_un* address,
+    mode_t mode,
+    AicUnixFile* file,
+    int* out_fd
+) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return aic_rt_net_map_errno(errno);
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (bind(fd, (const struct sockaddr*)address, sizeof(*address)) != 0) {
+        int64_t err = aic_rt_net_map_errno(errno);
+        close(fd);
+        return err;
+    }
+    struct stat info;
+    if (lstat(path, &info) != 0 || chmod(path, mode) != 0 ||
+        listen(fd, AIC_RT_NET_LISTEN_QUEUE) != 0) {
+        int64_t err = aic_rt_net_map_errno(errno);
+        (void)unlink(path);
+        close(fd);
+        return err;
+    }
+    file->device = info.st_dev;
+    file->number = info.st_ino;
+    *out_fd = fd;
+    return 0;
+}
+
+static int64_t aic_rt_net_unix_listen_at(const char* path, mode_t mode, int64_t* out_handle) {
+    struct sockaddr_un address;
+    int64_t err = aic_rt_net_unix_address(path, &address);
+    if (err != 0) {
+        return err;
+    }
+    AicUnixFile file;
+    memset(&file, 0, sizeof(file));
+    file.path = aic_rt_net_unix_absolute(path, "");
+    file.lock_path = aic_rt_net_unix_absolute(path, ".lock");
+    if (file.path == NULL || file.lock_path == NULL) {
+        err = 7;
+    } else {
+        err = aic_rt_net_unix_lock(file.lock_path, &file.lock);
+    }
+    if (err != 0) {
+        free(file.path);
+        free(file.lock_path);
+        return err;
+    }
+    int fd = -1;
+    err = aic_rt_net_unix_clear(path, &address);
+    if (err == 0) {
+        err = aic_rt_net_unix_open(path, &address, mode, &file, &fd);
+    }
+    int64_t handle = 0;
+    if (err == 0) {
+        err = aic_rt_net_alloc_handle(fd, AIC_RT_NET_KIND_TCP_LISTENER, &handle);
+        if (err != 0) {
+            (void)unlink(path);
+        }
+    }
+    if (err != 0) {
+        aic_rt_net_unix_unlock(file.lock_path, file.lock);
+        free(file.path);
+        return err;
+    }
+    AIC_RT_USE_SOCKET(slot, handle);
+    slot->file = file; /* nobody else has the handle yet */
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
+}
+
+static int64_t aic_rt_net_unix_connect_at(
+    const char* path,
+    int64_t timeout_ms,
+    int64_t* out_handle
+) {
+    struct sockaddr_un address;
+    int64_t err = aic_rt_net_unix_address(path, &address);
+    if (err != 0) {
+        return err;
+    }
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return aic_rt_net_map_errno(errno);
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    int failed = aic_rt_net_set_nonblocking_state(fd, 1);
+    while (failed == 0 && connect(fd, (const struct sockaddr*)&address, sizeof(address)) != 0) {
+        failed = errno;
+        if (failed == EINTR) {
+            failed = 0;
+        } else if (failed == EISCONN) {
+            failed = 0;
+            break;
+        } else if (failed == EAGAIN && aic_rt_net_time_left(deadline_ms) > 0) {
+            /* On Linux, the queue of the listener is full, and nothing tells when it has room. */
+            failed = 0;
+            aic_rt_time_sleep_ms(2);
+        }
+    }
+    if (failed == 0) {
+        failed = aic_rt_net_set_nonblocking_state(fd, 0);
+    }
+    if (failed != 0) {
+        close(fd);
+        return aic_rt_net_map_errno(failed);
+    }
+    return aic_rt_net_alloc_handle(fd, AIC_RT_NET_KIND_TCP_STREAM, out_handle);
+}
+#endif
+
+/* Without Unix domain sockets, as on Windows, these return 7. `mode` has the permissions of the
+ * file. */
+int64_t aic_rt_net_unix_listen(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    int64_t mode,
+    int64_t* out_handle
+) {
+    (void)path_cap;
+    AIC_RT_SANDBOX_BLOCK_NET("unix_listen", 2);
+    AIC_RT_SANDBOX_BLOCK_FS("unix_listen", 2);
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+#ifdef _WIN32
+    (void)path_ptr;
+    (void)path_len;
+    (void)mode;
+    return 7;
+#else
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
+    if (path == NULL) {
+        return 6;
+    }
+    int64_t err = aic_rt_net_unix_listen_at(path, (mode_t)(mode & 0777), out_handle);
+    free(path);
+    return err;
+#endif
+}
+
+int64_t aic_rt_net_unix_connect(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    int64_t timeout_ms,
+    int64_t* out_handle
+) {
+    (void)path_cap;
+    AIC_RT_SANDBOX_BLOCK_NET("unix_connect", 2);
+    AIC_RT_SANDBOX_BLOCK_FS("unix_connect", 2);
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+#ifdef _WIN32
+    (void)path_ptr;
+    (void)path_len;
+    (void)timeout_ms;
+    return 7;
+#else
+    if (timeout_ms < 0) {
+        return 6;
+    }
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
+    if (path == NULL) {
+        return 6;
+    }
+    int64_t err = aic_rt_net_unix_connect_at(path, timeout_ms, out_handle);
+    free(path);
+    return err;
+#endif
+}
+
+/* The number of the user (`part` 0) or of the group (1) of the program at the other end. The
+ * system took them when that program connected or, for a client, when the server listened. */
+int64_t aic_rt_net_unix_peer(int64_t handle, int64_t part, int64_t* out_number) {
+    AIC_RT_SANDBOX_BLOCK_NET("unix_peer", 2);
+    if (out_number != NULL) {
+        *out_number = 0;
+    }
+#ifdef _WIN32
+    (void)handle;
+    (void)part;
+    return 7;
+#else
+    AIC_RT_USE_SOCKET(slot, handle);
+    if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
+        return aic_rt_net_handle_error(slot, handle);
+    }
+    struct sockaddr_storage address;
+    socklen_t address_len = (socklen_t)sizeof(address);
+    if (getsockname(slot->fd, (struct sockaddr*)&address, &address_len) != 0) {
+        return aic_rt_net_map_errno(errno);
+    }
+    if (address.ss_family != AF_UNIX) {
+        return 6;
+    }
+    uid_t user = 0;
+    gid_t group = 0;
+#ifdef __linux__
+    struct ucred peer;
+    socklen_t peer_len = (socklen_t)sizeof(peer);
+    int rc = getsockopt(slot->fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len);
+    if (rc == 0) {
+        user = peer.uid;
+        group = peer.gid;
+    }
+#else
+    int rc = getpeereid(slot->fd, &user, &group);
+#endif
+    if (rc != 0) {
+        return aic_rt_net_map_errno(errno);
+    }
+    if (out_number != NULL) {
+        *out_number = part == 0 ? (int64_t)user : (int64_t)group;
+    }
+    return 0;
+#endif
+}
+
 int64_t aic_rt_net_tcp_send(
     int64_t handle,
     const char* payload_ptr,
@@ -3869,6 +4269,7 @@ int64_t aic_rt_net_tcp_recv_exact(
             n = aic_rt_net_read_new(slot, bytes, cap, &err);
             if (n > 0) {
                 aic_rt_kept_put(&slot->kept, pos, bytes, (size_t)n);
+                aic_rt_erase(bytes, (size_t)n);
                 aic_rt_net_tell(&slot->news);
             }
         }
@@ -3914,6 +4315,23 @@ int64_t aic_rt_net_tcp_recv_exact(
         }
         is_ready = waited == 0;
     }
+}
+
+/* The same for a secret. An exact read erases each buffer that the bytes go through. */
+int64_t aic_rt_net_tcp_recv_secret(
+    int64_t handle,
+    int64_t count,
+    int64_t timeout_ms,
+    int64_t* out_handle
+) {
+    *out_handle = 0;
+    char* bytes = NULL;
+    int64_t len = 0;
+    int64_t err = aic_rt_net_tcp_recv_exact(handle, count, timeout_ms, &bytes, &len);
+    if (err == 0) {
+        *out_handle = aic_rt_secret_keep(bytes, (size_t)len);
+    }
+    return err;
 }
 
 /* The network error code for `std.io`. A connection that ended is the end of the input there,
@@ -5715,6 +6133,16 @@ static int64_t aic_rt_tls_handshake(
 #endif
 
 #if AIC_RT_TLS_OPENSSL
+/* OpenSSL erases the text of a record in its own buffer as soon as a read has it. A connection
+ * can get a password at any time, see aic_rt_tls_recv_secret. */
+static void aic_rt_tls_erase_plaintext(SSL_CTX* ctx) {
+#ifdef SSL_OP_CLEANSE_PLAINTEXT
+    SSL_CTX_set_options(ctx, SSL_OP_CLEANSE_PLAINTEXT);
+#else
+    (void)ctx;
+#endif
+}
+
 /* The functions below read PEM text and never a file: a program reads its files itself, with the
  * effect and the capability `fs`. */
 
@@ -5946,6 +6374,7 @@ static int64_t aic_rt_tls_connect_core(
         result = 7;
         goto cleanup;
     }
+    aic_rt_tls_erase_plaintext(ctx);
 #ifdef TLS1_2_VERSION
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
 #endif
@@ -6081,6 +6510,7 @@ static int64_t aic_rt_tls_server_context(
     if (ctx == NULL) {
         return 7;
     }
+    aic_rt_tls_erase_plaintext(ctx);
 #ifdef TLS1_2_VERSION
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
 #endif
@@ -6816,6 +7246,7 @@ int64_t aic_rt_tls_recv_exact(
             rc = aic_rt_tls_io_locked(slot, bytes, cap, 0, &want_read, &err);
             if (rc > 0) {
                 aic_rt_kept_put(&slot->kept, pos, bytes, (size_t)rc);
+                aic_rt_erase(bytes, (size_t)rc);
                 aic_rt_net_tell(&slot->news);
             }
         }
@@ -6849,6 +7280,23 @@ int64_t aic_rt_tls_recv_exact(
         }
     }
 #endif
+}
+
+/* The same for a secret, see aic_rt_net_tcp_recv_secret. */
+int64_t aic_rt_tls_recv_secret(
+    int64_t tls_handle,
+    int64_t count,
+    int64_t timeout_ms,
+    int64_t* out_handle
+) {
+    *out_handle = 0;
+    char* bytes = NULL;
+    int64_t len = 0;
+    int64_t err = aic_rt_tls_recv_exact(tls_handle, count, timeout_ms, &bytes, &len);
+    if (err == 0) {
+        *out_handle = aic_rt_secret_keep(bytes, (size_t)len);
+    }
+    return err;
 }
 
 int64_t aic_rt_tls_close(int64_t tls_handle) {

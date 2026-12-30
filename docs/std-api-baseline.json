@@ -2373,6 +2373,16 @@
     {
       "module": "std.crypto",
       "kind": "fn",
+      "signature": "aic_secret_hmac_sha256_intrinsic(key: Int, message: String) -> String"
+    },
+    {
+      "module": "std.crypto",
+      "kind": "fn",
+      "signature": "aic_secret_pbkdf2_sha256_intrinsic(password: Int, salt: String, iterations: Int, key_length: Int) -> Result[String, CryptoError]"
+    },
+    {
+      "module": "std.crypto",
+      "kind": "fn",
       "signature": "base64_decode(b64: String) -> Result[Bytes, CryptoError]"
     },
     {
@@ -2403,6 +2413,14 @@
     {
       "module": "std.crypto",
       "kind": "fn",
+      "signature": "hmac_sha256_raw_secret(key: Secret, message: Bytes) -> Bytes",
+      "modes": {
+        "key": "borrows"
+      }
+    },
+    {
+      "module": "std.crypto",
+      "kind": "fn",
       "signature": "md5(data: String) -> String"
     },
     {
@@ -2414,6 +2432,14 @@
       "module": "std.crypto",
       "kind": "fn",
       "signature": "pbkdf2_sha256(password: String, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError]"
+    },
+    {
+      "module": "std.crypto",
+      "kind": "fn",
+      "signature": "pbkdf2_sha256_secret(password: Secret, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError]",
+      "modes": {
+        "password": "borrows"
+      }
     },
     {
       "module": "std.crypto",
@@ -2611,6 +2637,11 @@
     {
       "module": "std.env",
       "kind": "fn",
+      "signature": "aic_env_take_secret_intrinsic(key: String) -> Result[Int, EnvError] effects { env }"
+    },
+    {
+      "module": "std.env",
+      "kind": "fn",
       "signature": "aic_env_temp_dir_intrinsic() -> Result[String, EnvError] effects { env, fs }"
     },
     {
@@ -2692,6 +2723,11 @@
       "module": "std.env",
       "kind": "fn",
       "signature": "set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs } capabilities { env, fs }"
+    },
+    {
+      "module": "std.env",
+      "kind": "fn",
+      "signature": "take_secret(key: String) -> Result[Secret, EnvError] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
@@ -3168,6 +3204,11 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_read_secret_intrinsic(path: String, max_bytes: Int) -> Result[Int, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_read_symlink_intrinsic(path: String) -> Result[String, FsError] effects { fs }"
     },
     {
@@ -3638,6 +3679,11 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilities { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "read_secret(path: String, max_bytes: Int) -> Result[Secret, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
@@ -5744,6 +5790,11 @@
     },
     {
       "module": "std.net",
+      "kind": "enum",
+      "signature": "UnixAccess { OnlyUser, UserAndGroup, Everyone }"
+    },
+    {
+      "module": "std.net",
       "kind": "fn",
       "signature": "TcpSocket::close_socket(self: T) -> Result[Bool, NetError] effects { net }"
     },
@@ -5834,6 +5885,11 @@
       "modes": {
         "handle": "takes"
       }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_recv_secret_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, time }"
     },
     {
       "module": "std.net",
@@ -5994,6 +6050,21 @@
       "module": "std.net",
       "kind": "fn",
       "signature": "aic_net_udp_send_to_intrinsic(handle: Int, addr: String, payload: String) -> Result[Int, NetError] effects { net }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_unix_connect_intrinsic(path: String, timeout_ms: Int) -> Result[Int, NetError] effects { net, fs }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_unix_listen_intrinsic(path: String, mode: Int) -> Result[Int, NetError] effects { net, fs }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_unix_peer_intrinsic(handle: Int, part: Int) -> Result[Int, NetError] effects { net }"
     },
     {
       "module": "std.net",
@@ -6477,6 +6548,14 @@
       "module": "std.net",
       "kind": "fn",
       "signature": "tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "tcp_recv_secret(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, NetError] effects { net, time }",
       "modes": {
         "stream": "borrows"
       }
@@ -6973,6 +7052,24 @@
     },
     {
       "module": "std.net",
+      "kind": "fn",
+      "signature": "unix_connect(path: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, fs } capabilities { net, fs }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "unix_listen(path: String, access: UnixAccess) -> Result[TcpListener, NetError] effects { net, fs } capabilities { net, fs }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "unix_peer(stream: TcpStream) -> Result[UnixPeer, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
       "kind": "impl",
       "signature": "TcpSocket[TcpListener];",
       "modes": {
@@ -7084,6 +7181,11 @@
       "crate_fields": [
         "handle"
       ]
+    },
+    {
+      "module": "std.net",
+      "kind": "struct",
+      "signature": "UnixPeer { user: Int, group: Int }"
     },
     {
       "module": "std.net",
@@ -8041,6 +8143,104 @@
         "unwrap_or.self": "takes_if_result_kept",
         "unwrap_or_else.self": "takes"
       }
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_byte_intrinsic(handle: Int, index: Int) -> Int"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_equals_intrinsic(handle: Int, other: Int) -> Bool"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_expose_intrinsic(handle: Int) -> String"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_len_intrinsic(handle: Int) -> Int"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_new_intrinsic(data: String) -> Int"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_own_handle_intrinsic[T](handle: T) -> T",
+      "modes": {
+        "handle": "takes"
+      }
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "aic_secret_part_intrinsic(handle: Int, start: Int, end: Int) -> Int"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "byte_at(value: Secret, index: Int) -> Option[UInt8]",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "equals(left: Secret, right: Secret) -> Bool",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "expose(value: Secret) -> Bytes",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "from_bytes(data: Bytes) -> Secret"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "len(value: Secret) -> Int",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "own_secret(handle: Int) -> Secret",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.secret",
+      "kind": "fn",
+      "signature": "part(value: Secret, start: Int, end: Int) -> Option[Secret]",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.secret",
+      "kind": "struct",
+      "signature": "Secret { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.set",
@@ -9311,6 +9511,11 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "aic_tls_recv_secret_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[Int, TlsError] effects { net, time }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "aic_tls_send_intrinsic(handle: Int, payload: String) -> Result[Int, TlsError] effects { net }"
     },
     {
@@ -9815,6 +10020,14 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "tls_recv_exact_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_recv_secret(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Secret, TlsError] effects { net, time }",
       "modes": {
         "stream": "borrows"
       }
