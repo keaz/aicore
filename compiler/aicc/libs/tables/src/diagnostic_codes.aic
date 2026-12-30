@@ -87,6 +87,13 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
             fix: "`fn main() -> Int { let f = 1.5; 0 }`",
         },
         DiagnosticCode {
+            code: "E0011",
+            mode: "check",
+            description: "A name starts with two underscores, such as `__a`, `__1` or `__`. The compiler makes such names itself. Each such name has one error in a file. `_` alone and a name with one underscore at the start (`_a`) are valid, and so are two underscores inside a name (`a__b`).",
+            trigger: "`fn main() -> Int { let __a = 1; __a }`",
+            fix: "`fn main() -> Int { let _a = 1; _a }`",
+        },
+        DiagnosticCode {
             code: "E1001",
             mode: "check",
             description: "Expected `;` after the `module` declaration; the same code also reports template-string interpolation errors (unterminated or empty `{}` interpolation, an unescaped `}`, extra tokens after the interpolated expression, a format specifier such as `{x:.3}`, a line break or a `//` comment in it, more than 50 f-strings inside of each other, and the forms that a string between `\\\"` in it cannot have).",

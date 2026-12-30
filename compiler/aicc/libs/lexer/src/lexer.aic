@@ -16,6 +16,9 @@ import std.vec;
 
 const LARGEST_NUMBER: UInt128 = 340282366920938463463374607431768211455;
 
+/// The code of the error for a name such as `__a`.
+const TWO_UNDERSCORES: String = "E0011";
+
 const ONE_CHARACTER: String = "char literal must contain exactly one Unicode codepoint";
 
 /// The value of the digits of an integer literal as the source has them: decimal, `0x`, `0b` or
@@ -110,6 +113,29 @@ pub fn lex(source: String, file: String) -> Lexed {
     let mut lexer = Lexer::new(source, file);
     lexer.scan(false);
     lexer.lexed()
+}
+
+/// Whether a name of the source starts with two underscores. The lexer reports each one, so nothing
+/// else says that such a name is unknown.
+pub fn is_wrong_name(name: String) -> Bool {
+    string.starts_with(name, "__")
+}
+
+/// Keeps the first error for each name that starts with two underscores. The author changes the name
+/// at each place.
+pub fn first_error_of_names(diagnostics: Vec[Diagnostic]) -> Vec[Diagnostic] {
+    let mut names: Vec[String] = [];
+    let mut kept = [];
+    for diagnostic in diagnostics {
+        if diagnostic.code == TWO_UNDERSCORES {
+            if vec.contains(names, diagnostic.message) {
+                continue;
+            };
+            names = vec.push(names, diagnostic.message);
+        };
+        kept = vec.push(kept, diagnostic);
+    };
+    kept
 }
 
 /// An escape in the text of an f-string.
@@ -257,7 +283,8 @@ impl Lexer {
             SMALL_R if next == QUOTE || next == HASH && self.raw_string_hashes().is_some() => {
                 self.lex_raw_string();
             },
-            UNDERSCORE if next == UNDERSCORE || !is_word(next) => self.push_next(Underscore, 1),
+            UNDERSCORE if next == UNDERSCORE => self.lex_wrong_name(),
+            UNDERSCORE if !is_word(next) => self.push_next(Underscore, 1),
             byte if is_letter(byte) || byte == UNDERSCORE => self.lex_ident_or_keyword(),
             DIGIT_0..=DIGIT_9 => self.lex_number(),
             QUOTE if self.has("\"\"\"") => self.lex_multiline_string(),
@@ -389,6 +416,28 @@ impl Lexer {
         self.skip_word();
         let text = self.text_from(start);
         self.push(keyword(text).unwrap_or(TokenKind::Ident(text)), start);
+    }
+
+    /// A name that starts with two underscores. The names that the compiler makes start so, and they
+    /// come from no source. The parser reads it as a name, so it has one error.
+    fn lex_wrong_name(&mut self) -> () {
+        let start = self.offset;
+        self.lex_ident_or_keyword();
+        let name = self.text_from(start);
+        let mut rest = name;
+        while string.starts_with(rest, "_") {
+            rest = without_start(rest, 1);
+        };
+        let help = if rest == "" {
+            "`_` alone stands for a value that needs no name"
+        } else {
+            f"the compiler makes such names itself; write another name at each place, such as `_{rest}`"
+        };
+        let message = f"a name cannot start with two underscores: `{name}`";
+        let place = Span::new(start, self.offset);
+        self.report(
+            Diagnostic::error(TWO_UNDERSCORES, message, self.file, place).with_help(help),
+        );
     }
 
     /// Goes behind the digits of base `radix` and the `_` between them. `false`, with an error

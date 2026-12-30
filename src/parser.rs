@@ -8,8 +8,9 @@ use crate::derive::{self, DERIVE};
 use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::field_names::{self, NAME};
 use crate::lexer::{
-    end_of_expression, lex, lex_template_expression, template_text_start, FloatLiteralSuffixToken,
-    IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
+    end_of_expression, is_wrong_name, keep_first_error_of_names, lex, lex_template_expression,
+    template_text_start, FloatLiteralSuffixToken, IntLiteralSuffixToken, IntLiteralToken, Token,
+    TokenKind,
 };
 use crate::ownership::{MUST_END, NO_SHARE};
 use crate::panic_setting::{self, MAY_PANIC, WRONG_MAY_PANIC};
@@ -418,6 +419,7 @@ pub fn parse_as_written(source: &str, file: &str) -> (Option<Program>, Vec<Diagn
     parser.keeps_names = true;
     let program = parser.parse_program();
     diagnostics.extend(parser.diagnostics);
+    keep_first_error_of_names(&mut diagnostics);
     (program, diagnostics)
 }
 
@@ -436,6 +438,7 @@ pub(crate) fn parse_with_item_ranges(
     parser.source = source;
     let program = parser.parse_program();
     diagnostics.extend(parser.diagnostics);
+    keep_first_error_of_names(&mut diagnostics);
     (program, parser.item_ranges, diagnostics)
 }
 
@@ -499,6 +502,7 @@ fn parse_with_step_budget(
         );
     }
     diagnostics.extend(parser.diagnostics);
+    keep_first_error_of_names(&mut diagnostics);
     (program, diagnostics, stats)
 }
 
@@ -1135,6 +1139,9 @@ impl<'a> Parser<'a> {
 
     fn report_unknown_attribute(&mut self, attr: &Attribute) {
         let name = &attr.name;
+        if is_wrong_name(name) {
+            return;
+        }
         let near = suggest::closest_name(name, known_attributes());
         let help = if let Some(near) = &near {
             format!("did you mean `#[{near}]`?")
@@ -1543,6 +1550,9 @@ impl<'a> Parser<'a> {
     }
 
     fn report_unknown_derive(&mut self, name: &str, span: Span, known: String) {
+        if is_wrong_name(name) {
+            return;
+        }
         let near = match name {
             // The names of these traits in Rust.
             "PartialEq" => Some("Eq".to_string()),
@@ -11707,6 +11717,81 @@ fn g() -> () {
             format!("{}{replacement}{}", &src[..start], &src[end..]),
             "fn main() -> Int { let _ = 1; 0 }\n"
         );
+    }
+
+    #[test]
+    fn a_name_that_starts_with_two_underscores_has_one_error() {
+        for (src, name) in [
+            ("fn main() -> Int { let __a = 1; __a }", "__a"),
+            ("fn main() -> Int { let mut __a = 1; __a = 2; __a += 1; __a }", "__a"),
+            ("fn main() -> Int { let __a: Int = 1; 2 }", "__a"),
+            ("fn main() -> Int { let ___ = 1; ___ }", "___"),
+            ("fn main() -> Int { let __ = 1; 2 }", "__"),
+            ("fn main() -> Int { let __1 = 1; __1 }", "__1"),
+            ("fn __f() -> Int { 1 } fn main() -> Int { __f() }", "__f"),
+            ("fn f(__x: Int) -> Int requires __x > 0 { __x }", "__x"),
+            ("fn main() -> Int { f(__x: 1) }", "__x"),
+            ("struct P { __x: Int } fn f(p: P) -> Int { P { __x: 1 }.__x + p.__x }", "__x"),
+            ("struct __P { x: Int } fn f(p: __P) -> __P { __P { x: 1 } }", "__P"),
+            ("enum E { __A, B(Int) } fn f(e: E) -> Int { match e { __A => 1, B(n) => n } }", "__A"),
+            ("enum E { __A { x: Int }, B } fn f(e: E) -> Int { match e { E::__A { x } => x, B => 0 } }", "__A"),
+            ("type __I = Int; fn f() -> __I { 1 as __I }", "__I"),
+            ("const __C: Int = 1; fn f() -> Int { __C }", "__C"),
+            ("trait T { fn __m(self) -> Int; } fn f(x: Int) -> Int { x.__m() }", "__m"),
+            ("fn f[__T](x: __T) -> __T { x }", "__T"),
+            ("effect __e;", "__e"),
+            ("fn f() -> Int { match Some(1) { Some(__v) => __v, None => 0 } }", "__v"),
+            ("fn f() -> Int { let (__a, b) = (1, 2); __a + b }", "__a"),
+            ("fn f(p: P) -> Int { let P { x: __y } = p; __y }", "__y"),
+            ("fn f() -> Int { let g = |__a: Int| -> Int { __a }; g(1) }", "__a"),
+            ("fn f() -> () { for __i in 0..3 { g(__i); } }", "__i"),
+            ("fn f() -> String { f\"{__a} {__a}\" }", "__a"),
+            ("module __m;", "__m"),
+            ("import a.__m;", "__m"),
+            ("#[__a] fn f() -> Int { 1 }", "__a"),
+            ("#[derive(__D)] struct P { x: Int }", "__D"),
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let [found] = &diagnostics[..] else {
+                panic!("{src}: {diagnostics:#?}");
+            };
+            let message = format!("a name cannot start with two underscores: `{name}`");
+            assert_eq!((found.code.as_str(), &found.message), ("E0011", &message));
+            let place = &found.spans[0];
+            assert_eq!(&src[place.start..place.end], name, "{src}");
+            assert_eq!(src.find(name), Some(place.start), "{src}");
+            // A new name must stand at each place, and that is a choice of the author.
+            assert!(found.suggested_fixes.is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn an_error_of_another_kind_stays_beside_a_wrong_name() {
+        for (src, codes) in [
+            (
+                "fn f() -> Int { let __a = 1; let __b = 2; __b + __a }",
+                vec!["E0011"; 2],
+            ),
+            ("fn f() -> Int { let __a = ; __a }", vec!["E0011", "E1041"]),
+            ("fn f() -> Int { let _ _a = 1; 2 }", vec!["E1032"]),
+        ] {
+            assert_eq!(error_codes(src), codes, "{src}");
+        }
+    }
+
+    #[test]
+    fn one_underscore_and_underscores_inside_a_name_are_valid() {
+        for src in [
+            "fn f() -> Int { let _ = 1; let _a = 2; let _1 = 3; let a__b = 1__0; let a__ = _a; a__ }",
+            "fn f() -> Int { let (_, _a, _) = (1, 2, 3); _a }",
+            "fn f() -> Int { let g = |_a: Int, _b: Int| -> Int { _b }; g(1, 2) }",
+            "fn f() -> Int { match (1, 2) { (_, _a) => _a } }",
+            "fn f() -> () { for _ in 0..3 { g(); } }",
+            "fn f() -> () { '__a: loop { break '__a; } }",
+            "fn f() -> String { /* __a */ f\"__a\" }",
+        ] {
+            assert_eq!(error_codes(src), [""; 0], "{src}");
+        }
     }
 
     fn error_codes(src: &str) -> Vec<String> {

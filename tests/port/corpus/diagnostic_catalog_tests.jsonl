@@ -290,6 +290,7 @@
 {"files": {"main.aic": "fn main() -> () { match 1 { + => 0 }"}, "id": "74b558de0582203e6f65"}
 {"files": {"main.aic": "newtype Percent = Int where self <= 100; fn main() -> Int { let mut p = Percent(5); p = Percent(10); p.0 }"}, "id": "74cc6d7afdd2f5ebc1bf"}
 {"files": {"main.aic": "trait Source[S] { type Item; } struct Name { text: String } impl Source[Name] { type Item = String; } fn count[S: Source[Item = String]](source: S) -> Int { 1 } fn main() -> Int { count(Name { text: \"a\" }) }"}, "id": "750663996e7c22b3444a"}
+{"files": {"main.aic": "fn main() -> Int { let _a = 1; _a }"}, "id": "75b7825ec153947970b5"}
 {"files": {"main.aic": "fn main() -> Int effects { fs } capabilities { fs } { 0 }"}, "id": "762fbeeedfca996998ac"}
 {"files": {"main.aic": "extern \"C\" fn c_abs(x: Int) -> Int effects { }; fn main() -> Int { 0 }"}, "id": "76304add6bd9a943ff9d"}
 {"files": {"main.aic": "import std.vec; fn main() -> Int { let v = [5]; v[0] }"}, "id": "7689a71b73a5bd5f7212"}

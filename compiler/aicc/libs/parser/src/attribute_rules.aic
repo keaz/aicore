@@ -3,6 +3,7 @@ module parser.attribute_rules;
 
 import ast.nodes;
 import diagnostics.diagnostics;
+import lexer.lexer;
 import parser.derive;
 import parser.field_names;
 import parser.state;
@@ -316,6 +317,9 @@ impl Parser {
     }
 
     fn report_unknown_attribute(&mut self, attr: Attribute, known: Vec[String]) -> () {
+        if is_wrong_name(attr.name) {
+            return;
+        };
         let near = closest_name(attr.name, known);
         let help = match near {
             Some(name) => f"did you mean `#[{name}]`?",
@@ -501,6 +505,9 @@ impl Parser {
     }
 
     fn report_unknown_derive(&mut self, name: String, span: Span, known: Vec[String]) -> () {
+        if is_wrong_name(name) {
+            return;
+        };
         // The names of these traits in another language.
         let same = match name {
             "PartialEq" => Some("Eq"),

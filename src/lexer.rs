@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
 use crate::diagnostics::Diagnostic;
@@ -319,6 +321,22 @@ fn dedent_multiline(raw: &str) -> String {
         .join("\n")
 }
 
+/// The code of the error for a name such as `__a`.
+const TWO_UNDERSCORES: &str = "E0011";
+
+/// Whether a name of the source starts with two underscores. The lexer reports each one, so
+/// nothing else says that such a name is unknown.
+pub(crate) fn is_wrong_name(name: &str) -> bool {
+    name.starts_with("__")
+}
+
+/// Keeps the first error for each name that starts with two underscores. The author
+/// changes the name at each place.
+pub(crate) fn keep_first_error_of_names(diagnostics: &mut Vec<Diagnostic>) {
+    let mut names = BTreeSet::new();
+    diagnostics.retain(|it| it.code != TWO_UNDERSCORES || names.insert(it.message.clone()));
+}
+
 pub fn lex(source: &str, file: &str) -> (Vec<Token>, Vec<Diagnostic>) {
     let mut lexer = Lexer::new(source, file);
     lexer.run();
@@ -406,6 +424,7 @@ impl<'a> Lexer<'a> {
                 // `r"..."`, `r#"..."#`: raw strings.
                 'r' if self.raw_string_hashes().is_some() => self.lex_raw_string(),
                 'a'..='z' | 'A'..='Z' => self.lex_ident_or_keyword(),
+                '_' if self.peek_next() == Some('_') => self.lex_wrong_name(),
                 '_' => {
                     let start = self.offset;
                     self.bump();
@@ -658,6 +677,24 @@ impl<'a> Lexer<'a> {
         let start = self.offset;
         self.bump();
         self.lex_ident_rest(start);
+    }
+
+    /// A name that starts with two underscores. The names that the compiler makes start so,
+    /// and they come from no source. The parser reads it as a name, so it has one error.
+    fn lex_wrong_name(&mut self) {
+        let start = self.offset;
+        self.lex_ident_or_keyword();
+        let span = Span::new(start, self.offset);
+        let name = &self.source[start..self.offset];
+        let help = match name.trim_start_matches('_') {
+            "" => "`_` alone stands for a value that needs no name".to_string(),
+            rest => format!(
+                "the compiler makes such names itself; write another name at each place, such as `_{rest}`"
+            ),
+        };
+        let message = format!("a name cannot start with two underscores: `{name}`");
+        let error = Diagnostic::error(TWO_UNDERSCORES, message, self.file, span);
+        self.diagnostics.push(error.with_help(help));
     }
 
     fn lex_ident_rest(&mut self, start: usize) {

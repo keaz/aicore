@@ -488,8 +488,8 @@ reserved_word      = "null" ;
 contextual_keyword = "total" | "as" | "Fn" | "self" | "effect" | "decreases" | "forall"
                    | "exists" | "newtype" ;
 
-(* Any spelling that is not a keyword. A lone `_` is the token "_", and
-   `__x` is "_" followed by `_x`. *)
+(* Any spelling that is not a keyword. A lone `_` is the token "_". A name
+   cannot start with two underscores: `__x` is an error (E0011). *)
 ident              = ascii_letter ident_char*
                    | "_" ( ascii_letter | digit ) ident_char* ;
 (* An ident whose first character is not an uppercase letter. *)

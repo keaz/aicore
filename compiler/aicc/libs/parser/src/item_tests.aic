@@ -305,3 +305,64 @@ fn test_a_missing_result_type_is_unit_when_the_body_gives_nothing() -> () effect
     expect_codes(source, "E1023 E1023 E1006");
     assert(help_of(source, 1) == ["each parameter has a type: `b: Int`"]);
 }
+
+#[test]
+fn test_a_name_that_starts_with_two_underscores_has_one_error() -> () effects { panic } {
+    for case in [
+        ("fn main() -> Int { let __a = 1; __a }", "__a"),
+        ("fn main() -> Int { let mut __a = 1; __a = 2; __a += 1; __a }", "__a"),
+        ("fn main() -> Int { let __a: Int = 1; 2 }", "__a"),
+        ("fn main() -> Int { let ___ = 1; ___ }", "___"),
+        ("fn main() -> Int { let __ = 1; 2 }", "__"),
+        ("fn main() -> Int { let __1 = 1; __1 }", "__1"),
+        ("fn __tuple_let_() -> Int { 1 } fn main() -> Int { __tuple_let_() }", "__tuple_let_"),
+        ("fn f(__x: Int) -> Int requires __x > 0 { __x }", "__x"),
+        ("fn main() -> Int { f(__x: 1) }", "__x"),
+        ("struct P { __x: Int } fn f(p: P) -> Int { P { __x: 1 }.__x + p.__x }", "__x"),
+        ("struct __P { x: Int } fn f(p: __P) -> __P { __P { x: 1 } }", "__P"),
+        ("enum E { __A, B(Int) } fn f(e: E) -> Int { match e { __A => 1, B(n) => n } }", "__A"),
+        (
+            "enum E { __A { x: Int }, B } fn f(e: E) -> Int { match e { E::__A { x } => x, B => 0 } }",
+            "__A",
+        ),
+        ("type __I = Int; fn f() -> __I { 1 as __I }", "__I"),
+        ("const __C: Int = 1; fn f() -> Int { __C }", "__C"),
+        (
+            "trait T { fn __struct_let_(self) -> Int; } fn f(x: Int) -> Int { x.__struct_let_() }",
+            "__struct_let_",
+        ),
+        ("fn f[__T](x: __T) -> __T { x }", "__T"),
+        ("effect __e;", "__e"),
+        ("fn f() -> Int { match Some(1) { Some(__v) => __v, None => 0 } }", "__v"),
+        ("fn f() -> Int { let (__a, b) = (1, 2); __a + b }", "__a"),
+        ("fn f(p: P) -> Int { let P { x: __y } = p; __y }", "__y"),
+        ("fn f() -> Int { let g = |__a: Int| -> Int { __a }; g(1) }", "__a"),
+        ("fn f() -> () { for __i in 0..3 { g(__i); } }", "__i"),
+        ("fn f() -> String { f\"{__a} {__a}\" }", "__a"),
+        ("module __n;", "__n"),
+        ("import a.__n;", "__n"),
+        ("#[__a] fn f() -> Int { 1 }", "__a"),
+        ("#[derive(__D)] struct P { x: Int }", "__D"),
+    ] {
+        let message = f"a name cannot start with two underscores: `{case.1}`";
+        expect_error(case.0, "E0011", [message]);
+    };
+    expect_codes("fn f() -> Int { let __a = 1; let __b = 2; __b + __a }", "E0011 E0011");
+    expect_codes("fn f() -> Int { let __a = ; __a }", "E0011 E1041");
+    expect_codes("fn f() -> Int { let _ _a = 1; 2 }", "E1032");
+}
+
+#[test]
+fn test_one_underscore_and_underscores_inside_a_name_are_valid() -> () effects { panic } {
+    for source in [
+        "fn f() -> Int { let _ = 1; let _a = 2; let _1 = 3; let a__b = 1__0; let a__ = _a; a__ }",
+        "fn f() -> Int { let (_, _a, _) = (1, 2, 3); _a }",
+        "fn f() -> Int { let g = |_a: Int, _b: Int| -> Int { _b }; g(1, 2) }",
+        "fn f() -> Int { match (1, 2) { (_, _a) => _a } }",
+        "fn f() -> () { for _ in 0..3 { g(); } }",
+        "fn f() -> () { '__a: loop { break '__a; } }",
+        "fn f() -> String { /* __a */ f\"__a\" }",
+    ] {
+        expect_codes(source, "");
+    };
+}

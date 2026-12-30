@@ -1,0 +1,21 @@
+// A name cannot start with two underscores: the compiler makes such names itself. Each such
+// name has one error (`E0011`).
+import std.io;
+
+struct Point {
+    __x: Int,
+    y: Int,
+}
+
+fn __sum(point: Point) -> Int {
+    point.__x + point.y
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // These names are valid.
+    let _ = 1;
+    let _first = 2;
+    let second__part = 3;
+    print_int(__sum(Point { __x: _first, y: second__part }));
+    0
+}

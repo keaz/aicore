@@ -40,6 +40,17 @@ float   = dec_digits "." dec_digits exponent? float_suffix?
 label   = "'" ( ascii_letter | "_" ) ident_char* ;   (* 'outer *)
 ```
 
+A name cannot start with two underscores (`E0011`), because the compiler makes such names itself. The rule is for each name: of a variable, a function, a parameter, a field, a type, a variant, a constant, a module, an attribute and an effect. Each such name has one error in a file. It has no fix, because a new name must stand at each place.
+
+```aic error=E0011
+fn main() -> Int {
+    let __a = 1;
+    __a
+}
+```
+
+`_` alone stands for a value that needs no name. A name with one underscore at the start (`_a`), two underscores inside a name (`a__b`) and any [label](#expressions) are valid.
+
 Strings, chars and templates are described under [Rules](#semantics-and-rules) below. Punctuation and operators:
 
 ```text

@@ -48,7 +48,7 @@ pub fn parse(source: String, file: String) -> Parsed {
     parser.report_exhausted_budget();
     Parsed {
         program: reading.program,
-        diagnostics: reading.errors.append(parser.diagnostics),
+        diagnostics: first_error_of_names(reading.errors.append(parser.diagnostics)),
     }
 }
 
@@ -58,7 +58,7 @@ pub fn parse_as_written(source: String, file: String) -> Parsed {
     let mut parser = Parser::of(source, file);
     parser.keeps_names = true;
     let program = parser.parse_program();
-    Parsed {program: program, diagnostics: parser.diagnostics}
+    Parsed {program: program, diagnostics: first_error_of_names(parser.diagnostics)}
 }
 
 /// A file with the place of each of its items: from the first token, which can be an attribute or
@@ -76,7 +76,7 @@ pub fn parse_with_item_ranges(source: String, file: String) -> ParsedItems {
     ParsedItems {
         program: program,
         ranges: parser.item_ranges,
-        diagnostics: parser.diagnostics,
+        diagnostics: first_error_of_names(parser.diagnostics),
     }
 }
 

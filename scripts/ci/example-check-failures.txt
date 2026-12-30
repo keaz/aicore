@@ -74,6 +74,7 @@ examples/core/trait_method_types_invalid.aic E1108,E1214,E2104 # shows another s
 examples/core/trait_unsupported_members_invalid.aic E1084 # shows an associated type with a default type, which a trait cannot have
 examples/core/trait_default_methods_invalid.aic E1107,E1229,E1342 # shows errors about default bodies of trait methods
 examples/core/try_error_type_widening_invalid.aic E1262 # shows `?` on an error type that differs from the function's (widening, `dyn`)
+examples/core/two_underscores_invalid.aic E0011 # shows a field and a function whose names start with two underscores
 examples/core/unknown_attributes_invalid.aic E1376 # shows attributes that would do nothing: a misspelt `#[test]`, a test in an `impl` block
 examples/core/unknown_type_invalid.aic E1228,E1230 # shows unknown type errors
 examples/core/unused_result_invalid.aic E6008,E6009 # shows a new value and an error that get lost

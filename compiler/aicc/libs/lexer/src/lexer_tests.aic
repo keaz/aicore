@@ -154,10 +154,21 @@ fn test_each_symbol_takes_as_much_as_it_can() -> () effects { panic } {
         "AndAnd AmpEq OrOr PipeEq CaretEq Eq EqEq FatArrow Bang Ne Minus Arrow MinusEq",
     );
     assert_eq(
-        // `__a` is no name: names of the compiler start so.
-        names("+ += * *= / /= % %= : :: . , _ _a __a"),
-        "Plus PlusEq Star StarEq Slash SlashEq Percent PercentEq Colon ColonColon Dot Comma Underscore Ident Underscore Ident",
+        names("+ += * *= / /= % %= : :: . , _ _a _ _ _a"),
+        "Plus PlusEq Star StarEq Slash SlashEq Percent PercentEq Colon ColonColon Dot Comma Underscore Ident Underscore Underscore Ident",
     );
+}
+
+#[test]
+fn test_a_name_that_starts_with_two_underscores_has_an_error() -> () effects { panic } {
+    let rule = "a name cannot start with two underscores: ";
+    for name in ["__a", "___", "__", "__1", "__tuple_let_0"] {
+        assert(kinds_of(lex(name, "test.aic").tokens) == [ident(name)]);
+        assert(has_error(name, "E0011", f"{rule}`{name}`"));
+    };
+    for text in ["_", "_a", "_1", "a__b", "a__", "_a__b", "_ _", "1__0", "'__a "] {
+        assert(lex(text, "test.aic").diagnostics.is_empty());
+    };
 }
 
 #[test]

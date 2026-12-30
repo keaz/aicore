@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crate::ast;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::impl_heads;
+use crate::lexer;
 use crate::machine_paths;
 use crate::package_workflow::{is_hidden, resolve_dependency_context, PackageOptions};
 use crate::parser;
@@ -704,6 +705,9 @@ impl<'a> Loader<'a> {
             return Ok(Some(path));
         }
         if self.is_incomplete && !is_std {
+            return Ok(None);
+        }
+        if import.path.iter().any(|part| lexer::is_wrong_name(part)) {
             return Ok(None);
         }
 
@@ -1869,6 +1873,18 @@ main = "src/math.aic"
                 vec!["app".to_string(), "main".to_string()]
             ]
         );
+    }
+
+    #[test]
+    fn an_import_with_two_underscores_at_the_start_of_a_name_has_one_error() {
+        for import in ["__m", "app.__m", "std.__m"] {
+            let dir = tempdir().expect("tempdir");
+            let main = dir.path().join("main.aic");
+            let source = format!("import {import};\nfn main() -> Int {{ 0 }}\n");
+            fs::write(&main, source).expect("write main");
+            let loaded = load_entry(&main).expect("load");
+            assert_eq!(codes(&loaded), vec!["E0011"], "{import}");
+        }
     }
 
     #[test]
