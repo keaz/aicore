@@ -10280,10 +10280,85 @@ static void aic_rt_erase(void* start, size_t len) {
     }
 }
 
-/* Overwrites what the last calls left on the stack, such as the words of a hash function. */
-static __attribute__((noinline)) void aic_rt_erase_stack(void) {
-    char left[4096];
-    aic_rt_erase(left, sizeof(left));
+/* A copy or a cipher leaves its last bytes in the vector registers. */
+#if defined(__x86_64__)
+__attribute__((noinline, target("avx512f"))) static void aic_rt_erase_registers_avx512(void) {
+    __asm__ volatile(
+        "vpxorq %%zmm16, %%zmm16, %%zmm16\n\tvpxorq %%zmm17, %%zmm17, %%zmm17\n\t"
+        "vpxorq %%zmm18, %%zmm18, %%zmm18\n\tvpxorq %%zmm19, %%zmm19, %%zmm19\n\t"
+        "vpxorq %%zmm20, %%zmm20, %%zmm20\n\tvpxorq %%zmm21, %%zmm21, %%zmm21\n\t"
+        "vpxorq %%zmm22, %%zmm22, %%zmm22\n\tvpxorq %%zmm23, %%zmm23, %%zmm23\n\t"
+        "vpxorq %%zmm24, %%zmm24, %%zmm24\n\tvpxorq %%zmm25, %%zmm25, %%zmm25\n\t"
+        "vpxorq %%zmm26, %%zmm26, %%zmm26\n\tvpxorq %%zmm27, %%zmm27, %%zmm27\n\t"
+        "vpxorq %%zmm28, %%zmm28, %%zmm28\n\tvpxorq %%zmm29, %%zmm29, %%zmm29\n\t"
+        "vpxorq %%zmm30, %%zmm30, %%zmm30\n\tvpxorq %%zmm31, %%zmm31, %%zmm31"
+        :
+        :
+        : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23", "xmm24", "xmm25",
+          "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31"
+    );
+}
+#endif
+
+static void aic_rt_erase_registers(void) {
+#if defined(__x86_64__)
+#define AIC_RT_XMM_0_TO_15                                                                       \
+    "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",     \
+        "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"
+    if (__builtin_cpu_supports("avx")) {
+        __asm__ volatile("vzeroall" : : : AIC_RT_XMM_0_TO_15);
+    } else {
+        __asm__ volatile(
+            "pxor %%xmm0, %%xmm0\n\tpxor %%xmm1, %%xmm1\n\tpxor %%xmm2, %%xmm2\n\t"
+            "pxor %%xmm3, %%xmm3\n\tpxor %%xmm4, %%xmm4\n\tpxor %%xmm5, %%xmm5\n\t"
+            "pxor %%xmm6, %%xmm6\n\tpxor %%xmm7, %%xmm7\n\tpxor %%xmm8, %%xmm8\n\t"
+            "pxor %%xmm9, %%xmm9\n\tpxor %%xmm10, %%xmm10\n\tpxor %%xmm11, %%xmm11\n\t"
+            "pxor %%xmm12, %%xmm12\n\tpxor %%xmm13, %%xmm13\n\tpxor %%xmm14, %%xmm14\n\t"
+            "pxor %%xmm15, %%xmm15"
+            :
+            :
+            : AIC_RT_XMM_0_TO_15
+        );
+    }
+#undef AIC_RT_XMM_0_TO_15
+    if (__builtin_cpu_supports("avx512f")) {
+        aic_rt_erase_registers_avx512();
+    }
+#elif defined(__aarch64__)
+    /* A function saves the lower half of v8 to v15 before it uses them. */
+    __asm__ volatile(
+        "movi v0.2d, #0\n\tmovi v1.2d, #0\n\tmovi v2.2d, #0\n\tmovi v3.2d, #0\n\t"
+        "movi v4.2d, #0\n\tmovi v5.2d, #0\n\tmovi v6.2d, #0\n\tmovi v7.2d, #0\n\t"
+        "movi v16.2d, #0\n\tmovi v17.2d, #0\n\tmovi v18.2d, #0\n\tmovi v19.2d, #0\n\t"
+        "movi v20.2d, #0\n\tmovi v21.2d, #0\n\tmovi v22.2d, #0\n\tmovi v23.2d, #0\n\t"
+        "movi v24.2d, #0\n\tmovi v25.2d, #0\n\tmovi v26.2d, #0\n\tmovi v27.2d, #0\n\t"
+        "movi v28.2d, #0\n\tmovi v29.2d, #0\n\tmovi v30.2d, #0\n\tmovi v31.2d, #0"
+        :
+        :
+        : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21",
+          "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"
+    );
+#endif
+}
+
+/* Overwrites the `len` bytes of the stack below the caller. */
+static __attribute__((noinline)) void aic_rt_erase_stack(size_t len) {
+    char left[len];
+    aic_rt_erase(left, len);
+}
+
+#define AIC_RT_ERASE_STACK_BYTES ((size_t)8 * 1024)
+
+/*
+ * Overwrites what the calls before this left of a secret: the words of a hash function on the
+ * stack, or a copy in the registers. The registers come first, because they can get to the stack
+ * later: on Linux, the first call of a library function runs the loader, which saves them there.
+ * It did that before this call too, below the frames of that time. So `stack_bytes` has to reach
+ * below the largest of these frames.
+ */
+static void aic_rt_erase_traces(size_t stack_bytes) {
+    aic_rt_erase_registers();
+    aic_rt_erase_stack(stack_bytes);
 }
 
 // The two hashes of an HMAC after the block of the key. This part is the same for each
@@ -11012,6 +11087,7 @@ int64_t aic_rt_secret_new(
         memcpy(bytes, data_ptr, len);
     }
     *out_handle = aic_rt_secret_keep(bytes, len);
+    aic_rt_erase_traces(AIC_RT_ERASE_STACK_BYTES);
     return 0;
 }
 
@@ -11060,6 +11136,7 @@ int64_t aic_rt_secret_equals(int64_t handle, int64_t other, int64_t* out_equal) 
         aic_rt_crypto_secure_eq(
             left->bytes, (int64_t)left->len, 0, right->bytes, (int64_t)right->len, 0
         );
+    aic_rt_erase_traces(AIC_RT_ERASE_STACK_BYTES);
     return 0;
 }
 
@@ -11082,7 +11159,7 @@ int64_t aic_rt_secret_hmac_sha256(
         out_ptr,
         out_len
     );
-    aic_rt_erase_stack();
+    aic_rt_erase_traces(AIC_RT_ERASE_STACK_BYTES);
     return 0;
 }
 
@@ -11109,7 +11186,7 @@ int64_t aic_rt_secret_pbkdf2_sha256(
         out_ptr,
         out_len
     );
-    aic_rt_erase_stack();
+    aic_rt_erase_traces(AIC_RT_ERASE_STACK_BYTES);
     return status;
 }
 

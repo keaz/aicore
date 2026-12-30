@@ -4324,6 +4324,9 @@ int64_t aic_rt_net_tcp_recv_exact(
     }
 }
 
+/* The stack that an exact read can use: its buffer, and the calls below it. */
+#define AIC_RT_EXACT_READ_STACK_BYTES (AIC_RT_EXACT_READ_MAX + (size_t)16 * 1024)
+
 /* The same for a secret. An exact read erases each buffer that the bytes go through. */
 int64_t aic_rt_net_tcp_recv_secret(
     int64_t handle,
@@ -4335,6 +4338,7 @@ int64_t aic_rt_net_tcp_recv_secret(
     char* bytes = NULL;
     int64_t len = 0;
     int64_t err = aic_rt_net_tcp_recv_exact(handle, count, timeout_ms, &bytes, &len);
+    aic_rt_erase_traces(AIC_RT_EXACT_READ_STACK_BYTES);
     if (err == 0) {
         *out_handle = aic_rt_secret_keep(bytes, (size_t)len);
     }
@@ -7300,6 +7304,7 @@ int64_t aic_rt_tls_recv_secret(
     char* bytes = NULL;
     int64_t len = 0;
     int64_t err = aic_rt_tls_recv_exact(tls_handle, count, timeout_ms, &bytes, &len);
+    aic_rt_erase_traces(AIC_RT_EXACT_READ_STACK_BYTES);
     if (err == 0) {
         *out_handle = aic_rt_secret_keep(bytes, (size_t)len);
     }

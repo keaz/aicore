@@ -32,6 +32,8 @@ knows. The compiler may remove a loop that writes zeros into memory that nothing
 4. **The inputs.** `fs.read_secret`, `env.take_secret`, `net.tcp_recv_secret` and `tls.tls_recv_secret` write into the
    block at once, or erase each buffer on the way. `secret.from_bytes` is for all other sources. It cannot erase its
    argument, because other values can share it.
+   After a copy, the runtime also clears the vector registers and the stack that the copy used. The loader of Linux
+   can save the registers on the stack at the first call of a library function.
 5. **The uses.** `crypto.hmac_sha256_raw_secret` and `crypto.pbkdf2_sha256_secret` read the block in place, and erase
    what they computed from the key. `secret.equals` compares in a time that does not depend on the place of a
    difference. `byte_at` and `part` are enough to read a protocol.

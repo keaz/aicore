@@ -294,6 +294,7 @@ int64_t aic_rt_fs_read_secret(
 #else
     (void)close(fd);
 #endif
+    aic_rt_erase_traces(AIC_RT_ERASE_STACK_BYTES);
     if (err != 0) {
         aic_rt_secret_drop(bytes, len);
         return aic_rt_fs_map_errno(err);
