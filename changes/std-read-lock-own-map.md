@@ -1,0 +1,2 @@
+- `read_lock` and `arc_get` give a `Map` or `Set` of its own, also inside of another value. Before, they gave the stored map itself, and a reader could change it without the lock ([rules](../docs/reference/memory.md#values-that-cross-threads)).
+| A change of a `Map` or `Set` from `arc_get` or `read_lock` no longer reaches the stored value. | Put the map into a `Mutex`, as in `Arc[Mutex[Map[K, V]]]`, or change it in the guard of `write_lock` ([rules](../docs/reference/maps-and-sets.md#memory)). |

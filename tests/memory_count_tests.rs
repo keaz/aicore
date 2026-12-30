@@ -397,8 +397,9 @@ fn a_loop_without_a_write_asks_nothing_and_copies_nothing() {
     }
 }
 
-/// A read of a map leaves the value where it is. When another thread can reach the map, the
-/// value gets one owner. So does a value that the program keeps, also in a map of its own.
+/// A read of a map leaves the value where it is. The value gets one owner when the map comes
+/// from an `Arc`, except in a function that cannot see this: only this thread has that map.
+/// A value that the program keeps gets one too, also in a map of its own.
 #[test]
 fn a_read_of_a_map_makes_no_owner_without_need() {
     let own = "let m = table();";
@@ -432,10 +433,11 @@ fn a_read_of_a_map_makes_no_owner_without_need() {
         (
             "n += with(m, i, |it: Info| -> Int { it.list[0] }).unwrap_or(0);",
             0,
-            3,
+            0,
         ),
-        // The value has another owner after the change.
-        ("let it = m[i]; map.remove(m, i); n += it.list[0];", 3, 3),
+        // The value has another owner after the change. The first change of the map from the
+        // `Arc` also gives each of the three values an owner in the copy of the entries.
+        ("let it = m[i]; map.remove(m, i); n += it.list[0];", 3, 6),
         // The program keeps the whole value on each path that uses it.
         ("let it = m[i]; kept = vec.push(kept, it);", 3, 3),
         (

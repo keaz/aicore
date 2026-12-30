@@ -88,6 +88,7 @@ static const AicRtBoxOps aic_rt_conc_string_ops = {
     aic_rt_conc_string_share,
     aic_rt_string_hand_over,
     (int64_t)sizeof(AicString),
+    0,
     0
 };
 

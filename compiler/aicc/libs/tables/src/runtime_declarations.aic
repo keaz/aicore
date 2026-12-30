@@ -265,6 +265,7 @@ pub fn runtime_declarations() -> Vec[String] {
         "declare i64 @aic_rt_map_close(i64)",
         "declare void @aic_rt_map_clear(i64)",
         "declare void @aic_rt_map_expose(i64)",
+        "declare void @aic_rt_map_hand_over(i8*, i64)",
         "declare void @aic_rt_map_insert(i8*, i64, i64, i8*, i8*)",
         "declare void @aic_rt_map_take(i8*, i64, i64, i8*, i8*, i8*, i8*, i8*)",
         "declare void @aic_rt_map_put_back(i8*, i64, i64, i8*, i8*, i64, i64)",

@@ -68,8 +68,11 @@ const BY_REF_RECEIVER: &str = "%arg0";
 
 /// `AicRtElemOps` and `AicRtBoxOps` in the runtime.
 pub(super) const ELEM_OPS_TYPE: &str =
-    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, void (i8*)*, i64 }";
-const BOX_OPS_TYPE: &str = "{ void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, i64, i64 }";
+    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, void (i8*)*, i64, i64 }";
+const BOX_OPS_TYPE: &str = "{ void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, i64, i64, i64 }";
+/// The values of `parts` in both (`AIC_RT_PART_MAP` and `AIC_RT_PART_DROP_FLAG`).
+const PART_MAP: i64 = 1;
+const PART_DROP_FLAG: i64 = 2;
 /// Field of `{ i8* fn, i8* env }` that points to the code of a closure.
 pub(super) const FN_VALUE_CODE_INDEX: usize = 0;
 /// Field of `{ i8* fn, i8* env }` that points to the closure environment.
@@ -359,6 +362,8 @@ pub(super) enum Content {
     Counted,
     /// A drop flag.
     DropFlag,
+    /// A map, or a closure or `dyn` value that may hold one.
+    PossiblyMap,
 }
 
 impl Content {
@@ -370,6 +375,9 @@ impl Content {
             Content::PossiblyUnique => unique || matches!(ty, LType::Fn(_) | LType::DynTrait(_)),
             Content::Counted => counted_handle(ty).is_some(),
             Content::DropFlag => drop_flag_index(ty).is_some(),
+            Content::PossiblyMap => {
+                is_map_handle(ty) || matches!(ty, LType::Fn(_) | LType::DynTrait(_))
+            }
         }
     }
 }
@@ -1608,8 +1616,9 @@ impl<'a> Generator<'a> {
                 "null".to_string()
             };
             let ordered = self.release_order_is_visible(ty);
+            let parts = self.parts_of_ops(ty);
             self.globals.push(format!(
-                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* {share}, void (i8*, i64)* {hand_over}, void (i8*)* {hold}, i64 {ordered} }}"
+                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* {share}, void (i8*, i64)* {hand_over}, void (i8*)* {hold}, i64 {ordered}, i64 {parts} }}"
             ));
             name
         };
@@ -1634,6 +1643,19 @@ impl<'a> Generator<'a> {
             return 2;
         }
         i64::from(self.type_may_be_unique(ty))
+    }
+
+    /// What the runtime has to know about the parts of a value of `ty` when a lock or an
+    /// `Arc` gives it a second owner.
+    fn parts_of_ops(&mut self, ty: &LType) -> i64 {
+        let mut parts = 0;
+        if self.type_contains(ty, Content::PossiblyMap, &mut BTreeSet::new()) {
+            parts += PART_MAP;
+        }
+        if self.type_has_drop_flag(ty) {
+            parts += PART_DROP_FLAG;
+        }
+        parts
     }
 
     /// The `AicRtBoxOps` record for a block that holds a value of `ty` (a
@@ -1670,8 +1692,9 @@ impl<'a> Generator<'a> {
             };
             let hand_over = self.hand_over_op(ty);
             let ordered = self.release_order_is_visible(ty);
+            let parts = self.parts_of_ops(ty);
             self.globals.push(format!(
-                "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* {release}, void (i8*, i8*)* {share}, void (i8*, i64)* {hand_over}, i64 {}, i64 {ordered} }}",
+                "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* {release}, void (i8*, i8*)* {share}, void (i8*, i64)* {hand_over}, i64 {}, i64 {ordered}, i64 {parts} }}",
                 llvm_size_of(&llvm_ty)
             ));
             name
@@ -1851,16 +1874,15 @@ impl<'a> Generator<'a> {
             LType::Struct(_) if is_map_handle(ty) => {
                 let llvm_ty = llvm_type(ty);
                 let (index, _) = handle_leaf(ty).expect("a handle type");
-                let [typed, field, handle] = [(); 3].map(|()| self.new_temp());
+                let [typed, field, raw] = [(); 3].map(|()| self.new_temp());
                 lines.extend([
                     format!("  {typed} = bitcast i8* {slot} to {llvm_ty}*"),
                     format!(
                         "  {field} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {typed}, i32 0, i32 {index}"
                     ),
-                    format!("  {handle} = load i64, i64* {field}"),
+                    format!("  {raw} = bitcast i64* {field} to i8*"),
+                    format!("  call void @aic_rt_map_hand_over(i8* {raw}, i64 {mode})"),
                 ]);
-                let id = self.push_handle_id(&handle, lines);
-                lines.push(format!("  call void @aic_rt_map_expose(i64 {id})"));
             }
             _ => {
                 let glue = self.memory_glue(GlueKind::HandOver, ty);
@@ -2019,7 +2041,7 @@ impl<'a> Generator<'a> {
         lines.extend(["  ret void".to_string(), "}".to_string()]);
         self.deferred_fn_defs.push(lines);
         self.globals.push(format!(
-            "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* null, void (i8*, i8*)* null, void (i8*, i64)* @{name}.hand_over, i64 0, i64 0 }}"
+            "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* null, void (i8*, i8*)* null, void (i8*, i64)* @{name}.hand_over, i64 0, i64 0, i64 0 }}"
         ));
         format!("bitcast ({BOX_OPS_TYPE}* @{name} to i8*)")
     }

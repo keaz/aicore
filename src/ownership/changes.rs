@@ -18,8 +18,8 @@
 //!   program with such a closure is checked again with them, see [`changing_closures`]
 //!   and `src/typecheck/change_effect.rs`.
 //!
-//! A map in an `Arc`, a `Mutex` or a `RwLock` is not followed: the way there has the
-//! effect `concurrency`. `ByteBuffer` is not followed either. For it, the two tables in
+//! A map in a `Mutex` or a `RwLock` is not followed: the way there has the effect
+//! `concurrency`. The map from an `Arc` or from `read_lock` belongs to the one who asked. `ByteBuffer` is not followed either. For it, the two tables in
 //! `intrinsics.rs` need its name and the intrinsics that change it.
 
 use super::intrinsics::CHANGING_TYPES;

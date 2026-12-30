@@ -2493,6 +2493,17 @@ static int aic_rt_map_key_compare_raw(
  *
  * `hash`, `eq` and `cmp` come from the types and can be code of the program.
  * `eq` and `cmp` run under the lock.
+ *
+ * Maps with one storage. `read_lock` and `arc_get` give each map in their result a
+ * handle of its own (`aic_rt_map_fork`), so a change of the result never reaches the
+ * map in the lock or in the `Arc`. Both maps use one storage until one of them
+ * changes, which makes a copy first (`aic_rt_map_own_storage`). So a reader needs the
+ * same time for a map of any size.
+ *
+ * Nobody writes to a storage with several users: each map has a lock of its own, so no
+ * lock keeps a reader of the other map out. All blocks in it have shared counts,
+ * because only a shared map gets a fork. A fork copies the entries at once when they
+ * hold maps, which need forks too, or drop flags, which a second owner can change.
  */
 #define AIC_RT_MAP_SMALL 8u
 
@@ -2788,8 +2799,67 @@ static void aic_rt_map_index_remove(AicMapSlot* slot, size_t i) {
     aic_rt_map_index_set(index, gap, 0);
 }
 
+/* The places of the parts in the storage of a map. The entries come first: the block
+ * has the alignment that they need. */
+typedef struct {
+    size_t hashes_at;
+    size_t index_at;
+    size_t index_len;
+    size_t index_bytes;
+} AicMapLayout;
+
+static AicMapLayout aic_rt_map_layout(size_t cap, size_t entry_size) {
+    AicMapLayout layout;
+    layout.hashes_at = (cap * entry_size + 7) & ~(size_t)7;
+    layout.index_at = layout.hashes_at + cap * sizeof(uint64_t);
+    layout.index_len = cap > AIC_RT_MAP_SMALL ? cap * 2 : 0;
+    layout.index_bytes = layout.index_len * aic_rt_map_index_width(cap);
+    return layout;
+}
+
+/* Gives `to` a storage with second owners of the entries of `from`, which can be the
+ * same map. Every entry keeps its number. This runs no code of the program. */
+static void aic_rt_map_copy_storage(AicMapSlot* to, const AicMapSlot* from) {
+    const AicRtMapType* type = from->type;
+    size_t entry_size = (size_t)type->entry_size;
+    AicMapLayout layout = aic_rt_map_layout(from->cap, entry_size);
+    unsigned char* storage = (unsigned char*)malloc(layout.index_at + layout.index_bytes);
+    uint64_t* hashes = (uint64_t*)(void*)(storage + layout.hashes_at);
+    if (from->used > 0) {
+        aic_rt_copy_value(storage, from->entries, from->used * entry_size);
+        aic_rt_copy_value(hashes, from->hashes, from->used * sizeof(uint64_t));
+    }
+    for (size_t i = 0; (type->key_ops != NULL || type->value_ops != NULL) && i < from->used; ++i) {
+        if (!aic_rt_map_has_entry(from, i)) {
+            continue;
+        }
+        unsigned char* entry = storage + i * entry_size;
+        if (type->key_ops != NULL) {
+            type->key_ops->share(entry, aic_rt_map_key_at(from, i));
+        }
+        if (type->value_ops != NULL) {
+            type->value_ops->share(entry + type->value_offset, aic_rt_map_value_at(from, i));
+        }
+    }
+    void* index = NULL;
+    if (layout.index_len > 0) {
+        index = storage + layout.index_at;
+        aic_rt_copy_value(index, from->index, layout.index_bytes);
+    }
+    to->entries = storage;
+    to->hashes = hashes;
+    to->index = index;
+    to->index_mask = from->index_mask;
+    to->index_shift = from->index_shift;
+    to->len = from->len;
+    to->used = from->used;
+    to->cap = from->cap;
+    to->users = NULL;
+}
+
 /* Moves the entries to new storage without the removed ones. At least a quarter
- * of it is free, so a map that gets and loses entries does this rarely. */
+ * of it is free, so a map that gets and loses entries does this rarely. No other map
+ * uses the old storage. */
 static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
     size_t entry_size = (size_t)slot->type->entry_size;
     size_t cap = AIC_RT_MAP_SMALL;
@@ -2805,26 +2875,22 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
     if (limit < overhead || entry_size > limit - overhead) {
         aic_rt_out_of_memory(cap, entry_size);
     }
-    size_t index_len = cap > AIC_RT_MAP_SMALL ? cap * 2 : 0;
-    size_t index_bytes = index_len * aic_rt_map_index_width(cap);
-    /* The entries come first: the block has the alignment that they need. */
-    size_t hashes_at = (cap * entry_size + 7) & ~(size_t)7;
-    size_t index_at = hashes_at + cap * sizeof(uint64_t);
-    unsigned char* storage = (unsigned char*)malloc(index_at + index_bytes);
+    AicMapLayout layout = aic_rt_map_layout(cap, entry_size);
+    unsigned char* storage = (unsigned char*)malloc(layout.index_at + layout.index_bytes);
     AicMapSlot next;
     memset(&next, 0, sizeof(next));
     next.type = slot->type;
     next.entries = storage;
-    next.hashes = (uint64_t*)(void*)(storage + hashes_at);
+    next.hashes = (uint64_t*)(void*)(storage + layout.hashes_at);
     next.cap = cap;
-    if (index_len > 0) {
-        next.index = storage + index_at;
-        next.index_mask = index_len - 1;
+    if (layout.index_len > 0) {
+        next.index = storage + layout.index_at;
+        next.index_mask = layout.index_len - 1;
         next.index_shift = 64;
-        for (size_t len = index_len; len > 1; len /= 2) {
+        for (size_t len = layout.index_len; len > 1; len /= 2) {
             next.index_shift -= 1;
         }
-        memset(next.index, 0, index_bytes);
+        memset(next.index, 0, layout.index_bytes);
     }
     if (slot->len == slot->used && slot->len > 0) {
         aic_rt_copy_value(storage, slot->entries, slot->len * entry_size);
@@ -2847,7 +2913,7 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
         }
     }
     if (slot->entries != NULL) {
-        aic_rt_count_as_reallocate(index_at + index_bytes, 0);
+        aic_rt_count_as_reallocate(layout.index_at + layout.index_bytes, 0);
     }
     free(slot->entries);
     slot->entries = next.entries;
@@ -2883,7 +2949,9 @@ static AicMapSlot aic_rt_map_take_all(AicMapSlot* slot) {
         taken.entries = slot->entries;
         taken.hashes = slot->hashes;
         taken.used = slot->used;
+        taken.users = slot->users;
         slot->changes += 1;
+        slot->users = NULL;
         slot->entries = NULL;
         slot->hashes = NULL;
         slot->index = NULL;
@@ -2922,10 +2990,43 @@ static void aic_rt_map_release_all(const AicMapSlot* taken) {
     if (taken->entries == NULL) {
         return;
     }
+    if (taken->users != NULL) {
+        if (atomic_fetch_sub_explicit(taken->users, 1, memory_order_acq_rel) > 1) {
+            return;
+        }
+        free(taken->users);
+    }
     unsigned char* entries AIC_RT_ON_EXIT(aic_rt_map_entries_free) = taken->entries;
     if (taken->type->key_ops != NULL || taken->type->value_ops != NULL) {
         AicMapEntriesLeft left AIC_RT_ON_EXIT(aic_rt_map_entries_left_release) = {taken, 0};
         aic_rt_map_entries_left_release(&left);
+    }
+}
+
+static AIC_RT_NOINLINE void aic_rt_map_leave_storage(AicMapSlot* slot) {
+    /* Only a map with this storage can add a user, and this one is locked. */
+    if (atomic_load_explicit(slot->users, memory_order_acquire) == 1) {
+        free(slot->users);
+        slot->users = NULL;
+        return;
+    }
+    AicMapSlot old;
+    memset(&old, 0, sizeof(old));
+    old.type = slot->type;
+    old.entries = slot->entries;
+    old.hashes = slot->hashes;
+    old.used = slot->used;
+    old.users = slot->users;
+    aic_rt_map_copy_storage(slot, slot);
+    /* The other maps can be gone by now. Each entry has an owner in the copy, so this
+     * closes nothing and runs no code of the program. */
+    aic_rt_map_release_all(&old);
+}
+
+/* Must come before each change of the entries. The numbers of the entries stay. */
+static AIC_RT_INLINE void aic_rt_map_own_storage(AicMapSlot* slot) {
+    if (slot->users != NULL) {
+        aic_rt_map_leave_storage(slot);
     }
 }
 
@@ -3019,6 +3120,98 @@ void aic_rt_map_expose(int64_t handle) {
     memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
 }
 
+static int aic_rt_map_elem_can_stay(const AicRtElemOps* ops) {
+    return ops == NULL || ops->parts == 0;
+}
+
+/* Makes a new map with the entries of `slot`, for the thread that calls this. */
+static int64_t aic_rt_map_new_fork(AicMapSlot* slot, AicMapSlot** out) {
+    AicMapSlot* fork = (AicMapSlot*)aic_rt_slot_take_spare(&aic_rt_maps, &aic_rt_map_spares);
+    if (fork == NULL) {
+        aic_rt_out_of_memory(1, sizeof(AicMapSlot));
+    }
+    const AicRtMapType* type = slot->type;
+    fork->type = type;
+    atomic_store_explicit(&fork->shared, 0, memory_order_relaxed);
+    *out = NULL;
+    if (slot->entries == NULL) {
+        return aic_rt_slot_open(fork);
+    }
+    if (!aic_rt_map_elem_can_stay(type->key_ops) || !aic_rt_map_elem_can_stay(type->value_ops)) {
+        aic_rt_map_copy_storage(fork, slot);
+        *out = fork;
+        return aic_rt_slot_open(fork);
+    }
+    if (slot->users == NULL) {
+        slot->users = (atomic_size_t*)malloc(sizeof(atomic_size_t));
+        atomic_init(slot->users, 1);
+    }
+    (void)atomic_fetch_add_explicit(slot->users, 1, memory_order_relaxed);
+    fork->entries = slot->entries;
+    fork->hashes = slot->hashes;
+    fork->index = slot->index;
+    fork->index_mask = slot->index_mask;
+    fork->index_shift = slot->index_shift;
+    fork->len = slot->len;
+    fork->used = slot->used;
+    fork->cap = slot->cap;
+    fork->users = slot->users;
+    return aic_rt_slot_open(fork);
+}
+
+/* A map of its own in place of the shared map `handle`, see "Maps with one storage".
+ * Returns 0 when that map is closed. The caller keeps other threads away from the value
+ * that has the map, so the maps in its entries stay as they are until the walk is
+ * complete. */
+static int64_t aic_rt_map_fork(int64_t handle) {
+    int64_t result = 0;
+    AicMapSlot* copied = NULL;
+    {
+        AIC_RT_USE_MAP(slot, handle);
+        if (slot == NULL) {
+            return 0;
+        }
+        result = aic_rt_map_new_fork(slot, &copied);
+    }
+    if (copied != NULL) {
+        if (copied->used != copied->len) {
+            /* The walk goes through all places. */
+            aic_rt_map_rebuild(copied);
+        }
+        const AicRtMapType* type = copied->type;
+        const AicRtElemOps* ops[2] = {type->key_ops, type->value_ops};
+        for (int part = 0; part < 2; ++part) {
+            if (ops[part] != NULL && (ops[part]->parts & AIC_RT_PART_MAP) != 0) {
+                AicRtWalkWork work = {
+                    copied->entries + (part == 0 ? 0 : type->value_offset),
+                    (int64_t)copied->used,
+                    (size_t)type->entry_size,
+                    ops[part]->hand_over,
+                    AIC_RT_FORK
+                };
+                aic_rt_walk(&work);
+            }
+        }
+    }
+    return result;
+}
+
+/* `slot` holds the handle of a map, see aic_rt_string_hand_over. */
+void aic_rt_map_hand_over(void* slot, int64_t mode) {
+    int64_t* place = (int64_t*)slot;
+    int64_t handle = *place & ~AIC_RT_HANDLE_ALIAS;
+    if (mode == AIC_RT_FORK) {
+        int64_t fork = aic_rt_map_fork(handle);
+        if (fork != 0) {
+            *place = fork;
+            /* The value was a second owner of the map, so this is not the last one. */
+            (void)aic_rt_shared_owner_drop(handle, (AicRtOwnedFn)aic_rt_map_close);
+        }
+    } else if (mode != AIC_RT_OWN) {
+        aic_rt_map_expose(handle);
+    }
+}
+
 /* Moves the key and the value into a new entry. The map does not have the key. */
 static AIC_RT_INLINE void aic_rt_map_add(
     AicMapSlot* slot,
@@ -3027,6 +3220,7 @@ static AIC_RT_INLINE void aic_rt_map_add(
     const void* value
 ) {
     const AicRtMapType* type = slot->type;
+    aic_rt_map_own_storage(slot);
     if (slot->used == slot->cap) {
         aic_rt_map_rebuild(slot);
     }
@@ -3060,6 +3254,7 @@ static int aic_rt_map_put(
     }
     int64_t found = aic_rt_map_find(slot, hash, key);
     if (found >= 0) {
+        aic_rt_map_own_storage(slot);
         unsigned char* place = aic_rt_map_value_at(slot, (size_t)found);
         if (type->value_size == 8) {
             int64_t old = *(int64_t*)(void*)place;
@@ -3225,6 +3420,7 @@ static int aic_rt_map_take_value(
     if (found < 0) {
         return 0;
     }
+    aic_rt_map_own_storage(slot);
     const unsigned char* entry = aic_rt_map_key_at(slot, (size_t)found);
     aic_rt_map_copy(out_key, entry, type->key_size);
     aic_rt_map_copy(out_value, entry + type->value_offset, type->value_size);
@@ -3290,7 +3486,9 @@ static int aic_rt_map_put_at(
         aic_rt_map_add(slot, hash, key, value);
         return 1;
     }
-    /* The entry still has the bytes of the key. Only their owner changes. */
+    /* The entry still has the bytes of the key. Only their owner changes. No other map
+     * uses the storage: aic_rt_map_take_value made it this map's own, and only a shared
+     * map gets a fork. */
     const AicRtMapType* type = slot->type;
     unsigned char* entry_value = aic_rt_map_value_at(slot, (size_t)place.entry);
     aic_rt_map_copy(entry_value, value, type->value_size);
@@ -3333,6 +3531,7 @@ static int aic_rt_map_take_entry(
     if (found < 0) {
         return 0;
     }
+    aic_rt_map_own_storage(slot);
     size_t i = (size_t)found;
     aic_rt_copy_value(out_entry, aic_rt_map_key_at(slot, i), (size_t)type->entry_size);
     if (slot->index != NULL) {
@@ -3501,6 +3700,7 @@ static const AicRtElemOps aic_rt_map_text_ops = {
     aic_rt_map_text_share,
     aic_rt_string_hand_over,
     NULL,
+    0,
     0,
 };
 

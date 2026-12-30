@@ -1642,8 +1642,8 @@ fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency } {
     }
 }
 
-/// The value. It is a value of its own: a change of it does not change that of the other owners.
-/// `NotFound` when `a` has no value.
+/// The value. It is a value of its own: a change of it does not change that of the other owners, also
+/// when it is a `Map` or `Set`. `NotFound` when `a` has no value.
 ///
 /// ## Example
 /// ```aic
@@ -1909,8 +1909,9 @@ fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] ef
 }
 
 /// The value of this thread. The first call in a thread makes it with `init`. The result is a value
-/// of its own: call `tl_set` to change that of the thread. The `requires` clause is always true for
-/// the result of `try_thread_local`, and false for a `thread_local` that failed.
+/// of its own: call `tl_set` to change that of the thread. Only a `Map` or `Set` is the one of the
+/// thread itself. The `requires` clause is always true for the result of `try_thread_local`, and
+/// false for a `thread_local` that failed.
 ///
 /// ## Example
 /// ```aic
@@ -2231,7 +2232,8 @@ fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } capabilities { c
 }
 
 /// The value as it is now. It waits while a guard of `write_lock` has it. The result is a value of
-/// its own: it does not change later, and holds up no writer.
+/// its own: it does not change later, and holds up no writer. A change of it, also of a `Map` or
+/// `Set`, does not reach the value in the lock: use `write_lock` for that.
 ///
 /// The errors are those of `lock`. After a panic, see `clear_rwlock_panic`.
 ///

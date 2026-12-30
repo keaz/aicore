@@ -354,9 +354,10 @@ fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, 
     );
 }
 
-/// A shared map: `update` is a `get` and an `insert` there, and the last change wins.
+/// The map from an `Arc` is another map, so nothing that the function does with it changes the
+/// one that `update` works on.
 #[test]
-fn the_function_can_use_the_same_map_through_an_arc() {
+fn the_function_gets_another_map_from_an_arc() {
     assert_lines(
         r#"
 fn fill(m: Lists) -> Lists { map.clear(m); for key in 0..4 { map.insert(m, key, [key]); }; m }
@@ -396,10 +397,10 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
         &[
             "plain 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
             "reads the key 4: 0=[0] 1=[1, 1] 2=[2] 3=[3]",
-            "grows 104: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
+            "grows 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
             "removes the key 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
             "inserts the key 5: 0=[0] 1=[1] 2=[2] 3=[3] 9=[7]",
-            "clears 1: 1=[1, 7]",
+            "clears 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
             "nested 4: 0=[0] 1=[1, 7] 2=[2] 3=[3]",
         ],
     );

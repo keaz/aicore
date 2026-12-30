@@ -201,6 +201,7 @@ User-facing rules: [Values that cross threads](../../reference/memory.md#values-
 - `AIC_RT_SHARE` (1): several threads get the value. The walk marks each block. It stops at a block that is marked already, because everything in it is marked too.
 - `AIC_RT_LOCK` (2): a guard ends (`aic_rt_conc_guard_end`). A block with one owner keeps its plain count, because the next guard changes it: `push(guard.value, x)` has two references for a moment, and with a shared count this would copy the buffer. Below a `Vec`, below a block with several owners, and from `AIC_RT_LOCK_DEPTH` on, the walk goes on as `AIC_RT_SHARE`.
 - `AIC_RT_OWN` (3): a value came out of the table of payloads (`aic_rt_conc_value_move`). Its marked blocks without another owner get a plain count again, for example after a `read_lock`. It does not go into a `Vec`.
+- `AIC_RT_FORK` (5): `arc_get` or `read_lock` made a second owner of the value (`aic_rt_conc_value_share`), and each map in it becomes a map of its own (`aic_rt_map_fork`). A block with a map somewhere in it is copied on the way, because the stored value names the same block. The `parts` of `AicRtBoxOps` and `AicRtElemOps` say which blocks these are (`AIC_RT_PART_MAP`), so a value without a map costs nothing. All blocks are marked before, so the walk changes no plain count.
 
 **An unlock looks only at what changed.** The elements of a `Vec` in a lock are marked, and the mark `AIC_RT_VEC_GIVEN` in `committed` says so. Its number counts the slots at the end that came later, and `aic_rt_vec_changes`, a list of 16 for each thread, has the other slots that changed. The next walk takes only these. Rules for code that changes a `Vec` buffer in place:
 
@@ -221,6 +222,7 @@ A block that the value holds more than once gets one copy (`aic_rt_walk_find_cop
 | `aic_rt_vec_hand_over(slot, elem_size, ops, mode)` | the `Vec` in a slot |
 | `aic_rt_box_hand_over(slot, mode)` | the block pointer in a slot: a `Box`, a closure environment or a `dyn` value |
 | `aic_rt_box_contents_hand_over(block, mode)` | what a block holds, when the block itself stays with one owner |
+| `aic_rt_map_hand_over(slot, mode)` | the map in a slot. `AIC_RT_FORK` puts another map into the slot, `AIC_RT_OWN` does nothing, and every other mode calls `aic_rt_map_expose` |
 | `aic_rt_map_expose(handle)` | the entries of a map, see [Generic Maps](types.md#generic-maps-trait-t7-483). Always `AIC_RT_SHARE`, because other handles can name the same map |
 | `aic_rt_async_hand_over(frame)` | the frame of a future. Always `AIC_RT_SHARE`: a temporary in a frame can point into a block of another slot, so no block may move |
 

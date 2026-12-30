@@ -204,6 +204,8 @@ const RUNS_CODE: &[&str] = &[
     "box_contents_hand_over",
     "box_hand_over",
     "box_release",
+    "conc_arc_get",
+    "conc_arc_get_value",
     "conc_arc_new",
     "conc_arc_new_value",
     "conc_arc_release",
@@ -243,6 +245,7 @@ const RUNS_CODE: &[&str] = &[
     "fs_async_spawn",
     "handle_detach",
     "handle_release",
+    "map_hand_over",
     "run_program",
 ];
 

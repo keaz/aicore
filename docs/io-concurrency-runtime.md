@@ -525,9 +525,9 @@ These parts are not in `std` any more. A program that uses one gets an error wit
   - `Mutex[T]` stores typed payloads via concurrency payload slots and exposes updates through `MutexGuard[T]`.
   - `MutexGuard[T].guard_kind` uses typed discriminator `GuardKind` (`MutexGuardKind` or `RwLockWriteGuardKind`) instead of raw sentinel integers.
   - `RwLock[T]` supports concurrent read access and exclusive write access.
-  - `lock` and `write_lock` move the value into the guard, and `unlock_guard` moves it back. A guard has one owner: a use after `unlock_guard`, or of the old guard after `guard_set`, is `E1277`. A guard that goes out of scope gives its lock back too. `read_lock` returns a value that shares the storage of the stored one.
+  - `lock` and `write_lock` move the value into the guard, and `unlock_guard` moves it back. A guard has one owner: a use after `unlock_guard`, or of the old guard after `guard_set`, is `E1277`. A guard that goes out of scope gives its lock back too. `read_lock` returns a value of its own that shares the storage of the stored one. Nobody changes the value in the lock without `write_lock`, also when it is a `Map` or `Set`.
 - Arc shared ownership:
-  - `try_arc_new` moves its value behind a handle. `arc_get` returns a value that shares the storage of the stored one, for every size at the same cost.
+  - `try_arc_new` moves its value behind a handle. `arc_get` returns a value of its own that shares the storage of the stored one, for every size at the same cost. A change of it, also of a `Map` or `Set`, does not reach the other owners: use an `Arc[Mutex[T]]` for that.
   - `try_arc_clone` increments the Arc refcount under the lock of that Arc.
   - Every `Arc[T]` value counts as one owner and releases its count when it goes away, also inside a field, container, closure or task; `try_arc_clone` makes another owner, and `let b = a;` moves it.
   - `arc_release` is runtime-managed and decrements the refcount under the same lock.

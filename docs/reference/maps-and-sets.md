@@ -208,7 +208,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - When the function panics, the key and its value are gone. All other entries stay.
 - The function cannot capture the map itself (`E1277`), but it can reach the same map through a `RefMut` or a `ThreadLocal`. It finds no entry for the key there. When it puts one in, the result of the function replaces it.
 
-**A map that threads share** is a map in an `Arc`, a `Mutex` or a `RwLock`, or one that a closure took to another thread. Such a map keeps the entry until the function has returned, because another thread could look for it. So there, `update` does the same as `get` and `insert`:
+**A map that threads share** is a map in a `Mutex` or a `RwLock`, or one that a closure took to another thread. The map from `arc_get` or `read_lock` belongs to the one who asked for it. Such a map keeps the entry until the function has returned, because another thread could look for it. So there, `update` does the same as `get` and `insert`:
 
 - The change copies the value.
 - A panic loses nothing.
@@ -253,6 +253,7 @@ A map owns its keys and values.
 - `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`, or use `update`, which makes no copy: `map.update(m, k, [], |list| { let mut changed = list; changed[i] = x; changed })`.
 - A replaced, removed or cleared entry is released at once. The rest goes with the map, at the end of its owner or with `close_map`.
 - When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), the storage of its keys and values is marked as shared between threads, see [Values that cross threads](./memory.md#values-that-cross-threads). Nothing is copied. This also happens after the program reads the field `handle` of a map.
+- The map from `arc_get` or `read_lock` has a handle of its own and shares its entries with the stored map. The first change of one of the two copies the list of the entries, which costs time and memory for each entry. The keys and values stay shared. A map with maps, functions or `dyn` values in it is copied at once.
 
 ## Examples
 

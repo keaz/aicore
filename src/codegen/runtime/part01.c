@@ -2176,6 +2176,8 @@ typedef struct {
     size_t used; /* entries with the removed ones */
     size_t cap;
     uint64_t changes; /* grows when an entry comes, moves or goes, see AicMapPlace */
+    /* How many maps use the storage, or NULL for one, see "Maps with one storage". */
+    atomic_size_t* users;
 } AicMapSlot;
 
 typedef struct {
@@ -2370,6 +2372,7 @@ typedef struct {
     void (*hand_over)(void* contents, int64_t mode);
     int64_t size;    /* the bytes of the contents */
     int64_t ordered; /* see AicRtElemOps */
+    int64_t parts;   /* see AicRtElemOps */
 } AicRtBoxOps;
 
 typedef struct {
@@ -2872,7 +2875,13 @@ struct AicRtElemOps {
     void (*hand_over)(void* slot, int64_t mode);
     void (*hold)(void* slot); /* before a slot gets the element, may be NULL */
     int64_t ordered; /* the program can see when a slot is released */
+    int64_t parts;   /* what a slot can hold: the sum of the two values below */
 };
+
+/* A map, also behind blocks. A function value and a `dyn` value can hold one. */
+#define AIC_RT_PART_MAP 1
+/* A drop flag in the slot itself. `share` can change it. */
+#define AIC_RT_PART_DROP_FLAG 2
 
 /* A value of `ordered`: a removed element does not wait for the end of the
  * buffer, because it keeps a channel or a lock open. */
@@ -3440,6 +3449,10 @@ void aic_rt_eq_resume(const int64_t* saved) {
 typedef int64_t (*AicRtCloseFn)(int64_t handle);
 typedef AicRtReleaseFn AicRtOwnedFn;
 
+/* Generated code sets this bit in the handle of a second name, which is no owner. It
+ * is not in the handles that generated code passes on, only in stored values. */
+#define AIC_RT_HANDLE_ALIAS (INT64_C(1) << 62)
+
 typedef struct AicRtSharedOwner {
     struct AicRtSharedOwner* next;
     int64_t key;     /* a handle, the address of a frame, or a drop flag */
@@ -3622,7 +3635,12 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
  *     owners and those deep in the value get a shared count.
  *   - AIC_RT_OWN: the value has arrived. A block with a shared count and no other
  *     owner gets a plain one again. This does not go through the elements of a Vec.
- * Static and shared blocks stay as they are, and so does all they hold.
+ *   - AIC_RT_FORK: the value is a second owner of a value in a lock or an `Arc`.
+ *     Each map in it becomes a map of its own (`aic_rt_map_fork`), so that no
+ *     change of the value reaches the other one. The blocks around a map get a
+ *     copy, and all other blocks stay.
+ * Static and shared blocks stay as they are, and so does all they hold. Only
+ * AIC_RT_FORK goes through shared blocks.
  *
  * A Vec buffer remembers that a walk gave its elements shared counts (the mark
  * AIC_RT_VEC_GIVEN). The next walk only goes through those that are new or changed
@@ -3644,6 +3662,7 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
 #define AIC_RT_LOCK 2
 #define AIC_RT_OWN 3
 #define AIC_RT_EXPECT_SHARED 4 /* changes nothing, only with AIC_RT_CHECK_LEAKS */
+#define AIC_RT_FORK 5
 
 /* From this depth on, AIC_RT_LOCK gives all blocks a shared count, and AIC_RT_OWN
  * leaves it to them. Otherwise each lock would go through a long list of boxes. */
@@ -3821,6 +3840,10 @@ static AicRtBlockStep aic_rt_block_hand_over(const void* ptr, int64_t* mode) {
         return count == AIC_RT_COUNT_STATIC ? AIC_RT_BLOCK_DONE : AIC_RT_BLOCK_KEPT;
     }
 #endif
+    if (*mode == AIC_RT_FORK && count != AIC_RT_COUNT_STATIC) {
+        aic_rt_count(AIC_RT_OP_CROSS_THREAD_COPY, 1);
+        return AIC_RT_BLOCK_COPIED;
+    }
     if (count < 0) {
         return AIC_RT_BLOCK_DONE;
     }
@@ -3875,6 +3898,12 @@ void aic_rt_box_contents_hand_over(void* ptr, int64_t mode) {
 void aic_rt_box_hand_over(void* slot, int64_t mode) {
     void** value = (void**)slot;
     void* ptr = *value;
+    if (mode == AIC_RT_FORK && ptr != NULL) {
+        const AicRtBoxOps* contents = aic_rt_block_of(ptr)->meta.ops;
+        if (contents == NULL || (contents->parts & AIC_RT_PART_MAP) == 0) {
+            return;
+        }
+    }
     AicRtBlockStep step = aic_rt_block_hand_over(ptr, &mode);
     if (step == AIC_RT_BLOCK_COPIED) {
         void* copy = aic_rt_walk_find_copy(ptr, -1);
@@ -5884,6 +5913,12 @@ static void aic_rt_vec_elems_hand_over(
         return;
     }
 #endif
+    if (mode == AIC_RT_FORK) {
+        /* The buffer is a new copy, and the maps in it are not shared any more. */
+        AicRtWalkWork all = {base, aic_rt_vec_committed(block), elem_size, ops->hand_over, mode};
+        aic_rt_walk(&all);
+        return;
+    }
     int64_t first_new = aic_rt_vec_first_new(block);
     int64_t committed = aic_rt_vec_committed(block);
     int64_t changed[AIC_RT_VEC_CHANGES];
@@ -5943,6 +5978,10 @@ void aic_rt_vec_hand_over(
     AicVecParts value;
     if (!aic_rt_vec_load(&vec->ptr, &vec->len, &vec->cap, elem_size, &value) ||
         value.base == NULL) {
+        return;
+    }
+    if (mode == AIC_RT_FORK &&
+        (ops == NULL || (ops->parts & AIC_RT_PART_MAP) == 0 || value.len == 0)) {
         return;
     }
     AicRtBlockStep step = aic_rt_block_hand_over(value.base, &mode);

@@ -83,6 +83,78 @@ static void* add_lane(void* lane) {
     return NULL;
 }
 
+/* A map whose entries all have the same number, for the threads below. */
+#define FORKED 40
+
+static void fill(int64_t map, int64_t number) {
+    for (int64_t key = 0; key < FORKED; ++key) {
+        Value value = {number, ~number};
+        aic_rt_map_insert(&table, map, key, &key, &value);
+    }
+}
+
+static void check_filled(int64_t map, int64_t number) {
+    for (int64_t key = 0; key < FORKED; ++key) {
+        Value value;
+        assert(aic_rt_map_get(&table, map, key, &key, &value));
+        assert(value.number == number && value.other == ~number);
+    }
+}
+
+/* Each thread has a fork of one map. Some change it, and the last one frees the storage. */
+static void* fork_lane(void* map) {
+    int64_t mine = (int64_t)(intptr_t)map;
+    check_filled(mine, 1);
+    if (mine % 2 == 0) {
+        fill(mine, 2);
+        check_filled(mine, 2);
+    }
+    aic_rt_map_close(mine);
+    return NULL;
+}
+
+static void check_forks(void) {
+    int64_t source;
+    assert(aic_rt_map_new(&table, &source) == 0);
+    aic_rt_map_expose(source);
+    int64_t empty = aic_rt_map_fork(source);
+    fill(source, 1);
+    int64_t size;
+    assert(aic_rt_map_size(empty, &size) == 0 && size == 0);
+    aic_rt_map_close(empty);
+    for (int round = 0; round < 200; ++round) {
+        pthread_t threads[4];
+        for (int i = 0; i < 4; ++i) {
+            int64_t fork = aic_rt_map_fork(source);
+            assert(fork != 0 && fork != source);
+            assert(pthread_create(&threads[i], NULL, fork_lane, (void*)(intptr_t)fork) == 0);
+        }
+        fill(source, 3);
+        check_filled(source, 3);
+        for (int i = 0; i < 4; ++i) {
+            assert(pthread_join(threads[i], NULL) == 0);
+        }
+        fill(source, 1);
+        AIC_RT_USE_MAP(slot, source);
+        assert(slot->users == NULL);
+    }
+    /* A removal and `clear` leave the other map as it is. */
+    int64_t fork = aic_rt_map_fork(source);
+    int64_t key = 5;
+    Entry entry;
+    aic_rt_map_remove(&table, fork, key, &key, &entry);
+    assert(!aic_rt_map_contains(&table, fork, key, &key));
+    check_filled(source, 1);
+    int64_t second = aic_rt_map_fork(source);
+    aic_rt_map_clear(source);
+    check_filled(second, 1);
+    aic_rt_map_close(source);
+    assert(aic_rt_map_fork(source) == 0);
+    check_filled(second, 1);
+    aic_rt_map_close(second);
+    aic_rt_map_close(fork);
+}
+
 int main(void) {
 #ifdef AIC_RT_CHECK_LEAKS
     check_failure(SIZE_MAX, sizeof(Entry));
@@ -144,6 +216,7 @@ int main(void) {
         check(i);
     }
     aic_rt_map_close(handle);
+    check_forks();
     puts("map released");
     return 0;
 }

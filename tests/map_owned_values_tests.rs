@@ -182,6 +182,8 @@ map.insert(all, 7, Lease { id: 7 });"#,
     );
 }
 
+/// Each `arc_get` gives a map of its own, and both have the same values. So a removal from one
+/// of them ends no value.
 #[test]
 fn a_name_from_a_map_of_an_arc_keeps_its_value() {
     assert_prints(
@@ -196,7 +198,7 @@ match concurrent.arc_get(shared) {
     Err(_) => (),
 };
 println_str("done");"#,
-        "1 1 end 1 done end 0",
+        "1 2 done end 0 end 1",
     );
 }
 

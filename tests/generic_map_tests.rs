@@ -302,10 +302,182 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
-/// The blocks of the entries have shared counts, because the map and the values
-/// of several threads refer to them at the same time.
+/// A map from a reader lock or an `Arc` is a map of its own, wherever it is in the value (#746).
+/// No change of it reaches the shared value, and no later change of that one reaches it.
 #[test]
-fn threads_can_share_a_map_of_vectors() {
+fn a_shared_value_gives_each_reader_maps_of_its_own() {
+    assert_lines(
+        r#"
+struct Store { m: Map[Int, String], names: Set[String], n: Int }
+struct Tree { name: String, kids: Map[String, Tree] }
+
+fn numbers(count: Int) -> Map[Int, String] {
+    let mut m: Map[Int, String] = map.new_map();
+    for i in 0..count { m = map.insert(m, i, f"v{i}"); };
+    m
+}
+fn show(m: Map[Int, String]) -> String { f"{map.size(m)} {map.get(m, 1).unwrap_or("none")} {map.get(m, 99).unwrap_or("none")}" }
+
+fn of_map() -> Result[Bool, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let rw = try_new_rwlock(numbers(20))?;
+    let first = read_lock(rw)?;
+    let before = read_lock(rw)?;
+    let changed = map.remove(map.insert(map.insert(first, 1, "new"), 99, "more"), 2);
+    println_str(f"map {show(changed)} | {show(before)} | {show(read_lock(rw)?)}");
+    if true {
+        let mut g = write_lock(rw)?;
+        g.value = map.insert(g.value, 1, "written");
+    }
+    println_str(f"write {show(changed)} | {show(before)} | {show(read_lock(rw)?)}");
+    let updated = map.update(before, 1, "", |s: String| f"{s}!");
+    println_str(f"update {show(updated)} | {show(read_lock(rw)?)}");
+    map.clear(changed);
+    println_str(f"clear {show(changed)} | {show(read_lock(rw)?)}");
+    Ok(true)
+}
+fn of_struct() -> Result[Bool, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let rw = try_new_rwlock(Store { m: numbers(3), names: set.add(set.new_set(), "a"), n: 1 })?;
+    let mut mine = read_lock(rw)?;
+    mine.m = map.insert(mine.m, 1, "new");
+    mine.names = set.add(mine.names, "b");
+    let now = read_lock(rw)?;
+    println_str(f"struct {show(mine.m)} {set.set_size(mine.names)} | {show(now.m)} {set.set_size(now.names)}");
+    Ok(true)
+}
+fn of_tree() -> Result[Bool, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let leaf = Tree { name: "leaf", kids: map.new_map() };
+    let inner = Tree { name: "inner", kids: map.insert(map.new_map(), "leaf", leaf) };
+    let gone = Tree { name: "gone", kids: map.new_map() };
+    let kids = map.remove(map.insert(map.insert(map.new_map(), "gone", gone), "inner", inner), "gone");
+    let rw = try_new_rwlock(Tree { name: "root", kids: kids })?;
+    let mine = read_lock(rw)?;
+    match map.get(mine.kids, "inner") {
+        Some(t) => { let inner_kids = map.insert(t.kids, "other", Tree { name: "other", kids: map.new_map() }); println_str(f"tree {map.size(inner_kids)}"); },
+        None => println_str("no inner"),
+    };
+    match map.get(read_lock(rw)?.kids, "inner") {
+        Some(t) => println_str(f"tree {map.size(t.kids)}"),
+        None => println_str("no inner"),
+    };
+    Ok(true)
+}
+fn of_blocks() -> Result[Bool, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let rw = try_new_rwlock([numbers(2), numbers(3)])?;
+    let mine = read_lock(rw)?;
+    for m in mine { map.insert(m, 99, "more"); };
+    let mut sizes = "";
+    for m in read_lock(rw)? { sizes = f"{sizes} {map.size(m)}"; };
+    println_str(f"vec{sizes}");
+    let boxed = try_new_rwlock(box.new_box(numbers(2)))?;
+    let own = *read_lock(boxed)?;
+    map.insert(own, 99, "more");
+    println_str(f"box {map.size(own)} {map.size(*read_lock(boxed)?)}");
+    Ok(true)
+}
+fn of_arc() -> Result[Bool, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let shared = try_arc_new(numbers(3))?;
+    let other = try_arc_clone(shared)?;
+    let mine = arc_get(shared)?;
+    map.insert(mine, 1, "new");
+    println_str(f"arc {show(mine)} | {show(arc_get(other)?)}");
+    Ok(true)
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    for ok in [of_map().is_ok(), of_struct().is_ok(), of_tree().is_ok(), of_blocks().is_ok(), of_arc().is_ok()] {
+        if !ok { println_str("failed"); };
+    };
+    0
+}
+"#,
+        &[
+            "map 20 new more | 20 v1 none | 20 v1 none",
+            "write 20 new more | 20 v1 none | 20 written none",
+            "update 20 v1! none | 20 written none",
+            "clear 0 none none | 20 written none",
+            "struct 3 new none 2 | 3 v1 none 1",
+            "tree 2",
+            "tree 1",
+            "vec 2 3",
+            "box 3 2",
+            "arc 3 new none | 3 v1 none",
+        ],
+    );
+}
+
+/// Readers that change their map while a writer changes the one in the lock. A value with a
+/// `drop` method still ends once, and a function has its captured map for itself.
+#[test]
+fn readers_and_a_writer_use_one_map_at_the_same_time() {
+    assert_lines(
+        r#"
+struct Res { name: String, m: Map[Int, Int] }
+impl Drop[Res] { fn drop(self: Res) -> () effects { io } capabilities { io } { println_str(f"close {self.name}"); } }
+
+fn table(value: Int) -> Map[Int, Vec[Int]] {
+    let mut m: Map[Int, Vec[Int]] = map.new_map();
+    for i in 0..50 { m = map.insert(m, i, [value]); };
+    m
+}
+/// Every map that a reader gets has one value for all keys, also after the reader changed it.
+fn reads(rw: RwLock[Map[Int, Vec[Int]]], times: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut mixed = 0;
+    for _ in 0..times {
+        let Ok(m) = read_lock(rw) else { return -1 };
+        let first = map.get(m, 0).unwrap_or([]);
+        for i in 0..50 { if map.get(m, i).unwrap_or([]) != first { mixed += 1; }; };
+        let mine = map.insert(map.remove(m, 1), 0, [-5]);
+        if map.size(mine) != 49 { mixed += 1; };
+    };
+    mixed
+}
+fn writes(rw: RwLock[Map[Int, Vec[Int]]], times: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    for n in 0..times {
+        let Ok(held) = write_lock(rw) else { return -1 };
+        let mut g = held;
+        for i in 0..50 { g.value = map.insert(g.value, i, [n]); };
+    };
+    0
+}
+fn threads() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let rw = try_new_rwlock(table(0))?;
+    let a = try_spawn(|| -> Int { reads(rw, 300) })?;
+    let b = try_spawn(|| -> Int { reads(rw, 300) })?;
+    let c = try_spawn(|| -> Int { writes(rw, 300) })?;
+    Ok(join_value(a)? + join_value(b)? + join_value(c)?)
+}
+fn drops() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let rw = try_new_rwlock(map.insert(map.new_map(), 1, Res { name: "one", m: map.new_map() }))?;
+    let mine = read_lock(rw)?;
+    println_str(f"read {map.size(map.remove(mine, 1))} {map.size(read_lock(rw)?)}");
+    println_str("end");
+    Ok(0)
+}
+fn functions() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
+    let seen: Map[Int, Int] = map.new_map();
+    let add: Fn(Int) -> Int effects { change } = |x: Int| map.size(map.insert(seen, x, x));
+    let shared = try_arc_new(add)?;
+    let one = arc_get(shared)?;
+    let n = one(1) + one(2);
+    let other = arc_get(shared)?;
+    println_str(f"functions {n} {other(7)}");
+    Ok(0)
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    match threads() { Ok(n) => println_str(f"mixed {n}"), Err(_) => println_str("failed") };
+    match drops() { Ok(_) => (), Err(_) => println_str("failed") };
+    match functions() { Ok(_) => (), Err(_) => println_str("failed") };
+    0
+}
+"#,
+        &["mixed 0", "read 0 1", "end", "close one", "functions 3 1"],
+    );
+}
+
+/// The blocks of the entries have shared counts, because the maps and the values of several
+/// threads refer to them at the same time.
+#[test]
+fn threads_can_share_the_entries_of_a_map_of_vectors() {
     assert_lines(
         r#"
 fn work(owner: Arc[Map[Tile, Vec[String]]], base: Int) -> Int effects { concurrency } capabilities { concurrency } {

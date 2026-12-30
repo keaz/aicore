@@ -4459,10 +4459,6 @@ static void aic_rt_conc_limits_ensure(void) {
     (void)pthread_once(&aic_rt_conc_limits_once, aic_rt_conc_limits_init);
 }
 
-/* Generated code sets this bit in the handle of a second name, which is no owner. It
- * is not in the handles that generated code passes on, only in stored values. */
-#define AIC_RT_HANDLE_ALIAS (INT64_C(1) << 62)
-
 /* A copy of a value that owns the object. */
 static void aic_rt_owner_added(AicSlotTable* table, int64_t handle) {
     AicOwnedSlot* slot = (AicOwnedSlot*)aic_rt_slot_get(table, handle);
@@ -4920,11 +4916,15 @@ static void aic_rt_conc_value_take(
 }
 
 /* Writes a second owner of the value to `out`. Its blocks are shared, so this
- * takes the same time for a value of any size. The table keeps the value, and
+ * takes the same time for a value of any size, but for the parts that hold maps:
+ * each map becomes one of its own, see AIC_RT_FORK. The table keeps the value, and
  * the caller has the lock of its slot. */
 static void aic_rt_conc_value_share(AicConcValue* value, void* out) {
     if (value->ops != NULL && value->ops->share != NULL) {
         value->ops->share(out, aic_rt_conc_value_ptr(value));
+        if ((value->ops->parts & AIC_RT_PART_MAP) != 0) {
+            aic_rt_contents_hand_over(out, value->ops, AIC_RT_FORK);
+        }
     } else if (value->size > 0) {
         aic_rt_copy_value(out, aic_rt_conc_value_ptr(value), (size_t)value->size);
     }

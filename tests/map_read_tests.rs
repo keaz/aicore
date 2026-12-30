@@ -262,9 +262,9 @@ fn a_name_keeps_its_value_when_the_map_changes() {
     ]);
 }
 
-/// Nothing in the types says that `second` is the map of `m`.
+/// `m` and `second` start with one storage, and a change of one never shows in the other.
 #[test]
-fn another_name_of_a_shared_map_can_change_it() {
+fn two_maps_of_one_arc_do_not_change_each_other() {
     assert_cases(&[
         (
             r#"let Ok(shared) = try_arc_new(own()) else { return "" }; let Ok(m) = arc_get(shared) else { return "" }; let Ok(second) = arc_get(shared) else { return "" }; let it = m["k1"]; let _ = wipe(second); show(it)"#,
@@ -279,8 +279,8 @@ fn another_name_of_a_shared_map_can_change_it() {
             "n1:[1, 2, 3] 1",
         ),
         (
-            r#"let Ok(shared) = try_arc_new(own()) else { return "" }; let Ok(m) = arc_get(shared) else { return "" }; let Ok(second) = arc_get(shared) else { return "" }; let Some(it) = map.get(m, "k1") else { return "" }; map.insert(second, "k1", info(7)); show(it) + show(m["k1"])"#,
-            "n1:[1, 2, 3]n7:[7, 8, 9]",
+            r#"let Ok(shared) = try_arc_new(own()) else { return "" }; let Ok(m) = arc_get(shared) else { return "" }; let Ok(second) = arc_get(shared) else { return "" }; let Some(it) = map.get(m, "k1") else { return "" }; map.insert(second, "k1", info(7)); show(it) + show(m["k1"]) + show(second["k1"])"#,
+            "n1:[1, 2, 3]n1:[1, 2, 3]n7:[7, 8, 9]",
         ),
         (
             r#"let Ok(shared) = try_arc_new(own()) else { return "" }; let Ok(m) = arc_get(shared) else { return "" }; let Ok(second) = arc_get(shared) else { return "" }; let it = if map.size(m) > 1 { m["k1"] } else { info(1) }; let part = it.name; let _ = wipe(second); part + show(it)"#,

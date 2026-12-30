@@ -1490,7 +1490,7 @@ impl<'a> Generator<'a> {
             self.deferred_fn_defs.push(lines);
             let release = self.elem_release_op(ty);
             self.globals.push(format!(
-                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* {release}, void (i8*, i8*)* @{name}.clone, void (i8*, i64)* null, void (i8*)* null, i64 0 }}"
+                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* {release}, void (i8*, i8*)* @{name}.clone, void (i8*, i64)* null, void (i8*)* null, i64 0, i64 0 }}"
             ));
         }
         format!("bitcast ({ops_ty}* @{name} to i8*)")
