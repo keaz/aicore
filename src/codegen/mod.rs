@@ -2075,7 +2075,13 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_time_parse_rfc3339_intrinsic",
     "aic_time_sleep_ms_intrinsic",
     "aic_time_string_replace_intrinsic",
+    "aic_tls_export_intrinsic",
     "aic_tls_own_handle_intrinsic",
+    "aic_tls_peer_certificate_intrinsic",
+    "aic_tls_peer_name_intrinsic",
+    "aic_tls_server_accept_intrinsic",
+    "aic_tls_server_new_intrinsic",
+    "aic_tls_session_reused_intrinsic",
     "aic_vec_append_intrinsic",
     "aic_vec_clear_intrinsic",
     "aic_vec_contains_intrinsic",
@@ -3338,12 +3344,14 @@ impl RuntimeTlsCompileFlags {
 /// The functions of the runtime that make a TLS stream. A program that reaches
 /// none of them has no stream, so its runtime needs no OpenSSL: the other
 /// functions only find out that there is no stream.
-const TLS_STREAM_MAKERS: [&str; 5] = [
+const TLS_STREAM_MAKERS: [&str; 7] = [
     "aic_rt_tls_accept",
     "aic_rt_tls_accept_stream",
     "aic_rt_tls_connect",
     "aic_rt_tls_connect_addr",
     "aic_rt_tls_connect_timeout",
+    "aic_rt_tls_server_accept",
+    "aic_rt_tls_server_new",
 ];
 
 /// The flags for a runtime with OpenSSL. `user` is the function of the module
@@ -5229,6 +5237,7 @@ enum ResourceDropAction {
     NetTcpClose,
     NetUdpClose,
     NetTlsClose,
+    NetTlsServerClose,
     ProcClose,
     BufferClose,
     ConcurrencyCloseMutex,
@@ -6146,6 +6155,7 @@ fn resource_drop_action_for_type(ty: &LType) -> Option<ResourceDropAction> {
         "UdpSocket" => Some(ResourceDropAction::NetUdpClose),
         "ProcHandle" => Some(ResourceDropAction::ProcClose),
         "TlsStream" => Some(ResourceDropAction::NetTlsClose),
+        "TlsServer" => Some(ResourceDropAction::NetTlsServerClose),
         "ByteBuffer" => Some(ResourceDropAction::BufferClose),
         "IntMutex" => Some(ResourceDropAction::ConcurrencyCloseMutex),
         "IntRwLock" => Some(ResourceDropAction::ConcurrencyCloseRwLock),
@@ -6161,6 +6171,7 @@ fn resource_drop_runtime_fn(action: ResourceDropAction) -> &'static str {
         ResourceDropAction::NetTcpClose => "aic_rt_net_tcp_close",
         ResourceDropAction::NetUdpClose => "aic_rt_net_udp_close",
         ResourceDropAction::NetTlsClose => "aic_rt_tls_close",
+        ResourceDropAction::NetTlsServerClose => "aic_rt_tls_server_close",
         ResourceDropAction::ProcClose => "aic_rt_proc_close",
         ResourceDropAction::BufferClose => "aic_rt_buffer_close",
         ResourceDropAction::ConcurrencyCloseMutex => "aic_rt_conc_mutex_close",

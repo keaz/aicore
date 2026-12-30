@@ -33,7 +33,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 
 ## Resource Lifecycle (RAII Subset)
 
-- Compiler-managed resources (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `ByteBuffer`, `IntMutex`, `IntRwLock`, `Arc[T]`) have one owner, which closes them once: a local, or the value that contains them (a field, `Option`, `Result`, `Vec`, closure, async frame, ...). Locals are cleaned up in reverse lexical order.
+- Compiler-managed resources (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsServer`, `TlsStream`, `ProcHandle`, `ByteBuffer`, `IntMutex`, `IntRwLock`, `Arc[T]`) have one owner, which closes them once: a local, or the value that contains them (a field, `Option`, `Result`, `Vec`, closure, async frame, ...). Locals are cleaned up in reverse lexical order.
 - Cleanup also runs on early-exit control flow (`return`, `break`, `continue`, and `?` error propagation).
 - A value that holds such a resource moves to its new owner through `let`, assignment, calls that take it over, fields, containers, captures and `return`. The old owner no longer closes it, and using it is `E1277`. See [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles).
 - `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, `Task[T]`, `AtomicInt`, `AtomicBool` and `ThreadLocal[T]` can have many copies, and the last one closes the object. A task without a `Task` runs to its end.

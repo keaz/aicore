@@ -37,6 +37,30 @@ struct TlsConfig {
     server_name: Option[String],
 }
 
+enum TlsClientCheck {
+    NoClientCheck,
+    OptionalClientCheck,
+    RequiredClientCheck,
+}
+
+struct TlsServerConfig {
+    certificate_pem: String,
+    key_pem: String,
+    client_check: TlsClientCheck,
+    client_ca_pem: Option[String],
+    session_seconds: Int,
+}
+
+struct TlsServer {
+    handle: Int,
+}
+
+struct TlsNamePart {
+    kind: String,
+    value: String,
+    group: Int,
+}
+
 struct TlsStream {
     handle: Int,
 }
@@ -88,6 +112,11 @@ fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> R
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 
+fn tls_server_config(certificate_pem: String, key_pem: String) -> TlsServerConfig
+fn tls_server(config: TlsServerConfig) -> Result[TlsServer, TlsError] effects { net }
+fn tls_server_accept(server: TlsServer, stream: TcpStream, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_session_reused(stream: TlsStream) -> Result[Bool, TlsError] effects { net }
+
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }
 fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net }
 fn tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }
@@ -138,6 +167,9 @@ fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: I
 fn byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effects { net }
 
+fn tls_peer_certificate(stream: TlsStream) -> Result[Option[Bytes], TlsError] effects { net }
+fn tls_peer_name(stream: TlsStream) -> Result[Option[Vec[TlsNamePart]], TlsError] effects { net }
+fn tls_export(stream: TlsStream, label: String, context: Option[Bytes], length: Int) -> Result[Bytes, TlsError] effects { net }
 fn tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net }
 fn tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net }
 fn tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] effects { net }
@@ -232,9 +264,39 @@ fn main() -> Int effects { net } capabilities { net } {
 }
 ```
 
+## A Server for Many Connections
+
+`tls_server` reads the certificate and the key once and gives a `TlsServer`. Each connection of `tcp_accept` then goes to `tls_server_accept`. An error in the certificate or the key shows up when the program makes the value, and not at the first client.
+
+A `TlsServer` has one owner. An `Arc` shares it with the tasks of the connections. A stream lives on when its server goes away. So a new certificate needs no restart: make a second `TlsServer`, and use it for the next connections.
+
+`tls_accept`, `tls_accept_timeout` and `tls_accept_stream` with a `TlsConfig` work as before. They read the certificate again for each connection, and no client can continue a session with them.
+
+### Certificates of Clients
+
+| `client_check` | A client without a certificate | A client with a wrong certificate |
+|---|---|---|
+| `NoClientCheck` | comes in | the server does not ask for one, so it does not see it |
+| `OptionalClientCheck` | comes in | the handshake fails |
+| `RequiredClientCheck` | `TlsError::HandshakeFailed` | the handshake fails |
+
+A certificate is wrong when it does not come from an issuer in `client_ca_pem` (`TlsError::CertificateInvalid`), or when its time is over (`TlsError::CertificateExpired`). With TLS 1.3, a client learns only at its first read that the server refused it.
+
+`tls_peer_certificate` returns `Ok(None)` for a client that showed no certificate, and `Ok(Some(der))` for one that the server checked. `tls_peer_name` gives the parts of the name in it. Compare these parts to find the user of a certificate: in the one text of `tls_peer_subject`, a part can contain `/CN=` too. `tls_export` gives the bytes for a channel binding.
+
+### Sessions
+
+A client that comes back can continue its session, which saves the slow part of the handshake. The client keeps the session as an encrypted ticket, and the server keeps nothing.
+
+- `session_seconds` is the time in which a client can come back: 7200 after `tls_server_config`, and at most 604800, seven days. With `0`, the server gives no tickets.
+- Only the `TlsServer` that made a ticket accepts it. So after a change of the certificates or of `client_check`, each client makes a full handshake again.
+- The server checks the certificate of the client again when the client comes back. A certificate whose time is over in between does not come in.
+- Whoever gets the memory of the process can read all recorded connections whose tickets belong to the value. So make a new `TlsServer` about once a day. A client that comes back with an old ticket then makes a full handshake.
+- `tls_session_reused` tells whether a client continued a session.
+
 ## Server Example (many clients)
 
-The loop only accepts connections. Each client makes its handshake in a task of its own, so one that sends nothing holds nobody else. A closure keeps what it holds (`E1327`), so the connection goes to the task through a channel.
+The loop only accepts connections. Each client makes its handshake in a task of its own, so one that sends nothing holds nobody else. A closure keeps what it holds (`E1327`), so the connection goes to the task through a channel. The settings are the same for all tasks, so they are in an `Arc`.
 
 ```aic
 module docs.std_api.tls_server;
@@ -245,28 +307,25 @@ import std.net;
 import std.option;
 import std.tls;
 
-fn answer(connections: Receiver[TcpStream], config: TlsConfig) -> () effects { net, concurrency } {
+fn answer(connections: Receiver[TcpStream], server: Arc[TlsServer]) -> () effects { net, concurrency } {
     let Ok(connection) = recv(connections) else { return };
-    let Ok(client) = tls_accept_stream(connection, config, 5000) else { return };
+    let Ok(settings) = arc_get(server) else { return };
+    let Ok(client) = tls_server_accept(settings, connection, 5000) else { return };
     let _sent = tls_send(client, "hello");
 }
 
 fn main() -> Int effects { net, fs, concurrency, diverge } capabilities { net, fs, concurrency } {
     let Ok(certificate) = fs.read_text("server_cert.pem") else { return 1 };
     let Ok(key) = fs.read_text("server_key.pem") else { return 1 };
-    let config = TlsConfig {
-        verify_server: false,
-        ca_cert_pem: None(),
-        client_cert_pem: Some(certificate),
-        client_key_pem: Some(key),
-        server_name: None(),
-    };
+    let Ok(settings) = tls_server(tls_server_config(certificate, key)) else { return 1 };
+    let Ok(server) = try_arc_new(settings) else { return 1 };
     let Ok(listener) = tcp_listen("127.0.0.1:9443") else { return 1 };
     while true {
         let Ok(connection) = tcp_accept(listener, 60000) else { continue };
         let Ok((gives, takes)) = try_buffered_channel::[TcpStream](1) else { continue };
+        let Ok(shared) = try_arc_clone(server) else { continue };
         let _sent = send(gives, connection);
-        let _task = try_spawn(|| -> () { answer(takes, config) });
+        let _task = try_spawn(|| -> () { answer(takes, shared) });
     };
     0
 }
@@ -312,7 +371,7 @@ fn main() -> Int effects { net, fs } capabilities { net, fs } {
 
 The TLS runtime is built against the OpenSSL that `pkg-config openssl` reports when `aic` compiles a program. Without it, `aic build`, `aic run` and `aic test` stop with the error `E5040`.
 
-Only a program that can open a TLS connection needs OpenSSL. `aic` follows the calls from `main`, or from the functions of a library that C code can call. When none of them reaches `tls_connect`, `tls_connect_addr`, `tls_connect_timeout`, `tls_connect_with_config`, `tls_upgrade`, `tls_accept`, `tls_accept_timeout` or `tls_accept_stream`, the program has no OpenSSL in it and loads none, also when it imports `std.tls`.
+Only a program that can open a TLS connection needs OpenSSL. `aic` follows the calls from `main`, or from the functions of a library that C code can call. When none of them reaches `tls_connect`, `tls_connect_addr`, `tls_connect_timeout`, `tls_connect_with_config`, `tls_upgrade`, `tls_accept`, `tls_accept_timeout`, `tls_accept_stream` or `tls_server`, the program has no OpenSSL in it and loads none, also when it imports `std.tls`.
 
 ### Where the Program Runs
 
@@ -373,7 +432,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_recv_exact*` and `byte_stream_recv_exact*` take everything or nothing. A call that fails leaves the bytes that came in the stream. So the same call can come again after a `Timeout`, and `tls_recv_bytes` can read the part.
 - A stream that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is for a wrong argument or configuration.
 - The time limit of `tls_connect_addr` covers the connection and the handshake together. `tls_accept_timeout` waits that long for a client, and then gives the client the same time for the handshake. `tls_connect_timeout` has a limit for the handshake on an open connection; `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
-- `tls_accept` and `tls_accept_timeout` serve one client at a time: while one makes its handshake, or sends nothing, the others wait. A server for more than one client calls `tcp_accept`, and `tls_accept_stream` in a task of the connection. The server example below does that, and so does `examples/io/tls_server.aic`.
+- `tls_accept` and `tls_accept_timeout` serve one client at a time: while one makes its handshake, or sends nothing, the others wait. A server for more than one client calls `tcp_accept`, and `tls_server_accept` in a task of the connection. The server example below does that, and so does `examples/io/tls_server.aic`.
 - `tls_close` takes the `TlsStream` over. Using it afterwards is `E1277`.
 - `TlsStream` also participates in runtime handle cleanup on scope drop (RAII close path).
 - `ByteStream` provides protocol-agnostic byte I/O by adapting `TcpStream` and `TlsStream`.
@@ -391,6 +450,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
 - The last copy of an operation ends it. Data that a receive got already goes back into the stream: [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves).
 - Runnable async submit/wait usage example: `examples/io/tls_async_submit_wait.aic`.
+- `tls_peer_subject`, `tls_peer_issuer` and the other functions for one text return `TlsError::ConnectionClosed` when the other side showed no certificate. `tls_peer_certificate` and `tls_peer_name` return `Ok(None)`.
 - Certificate metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) provide generic primitives for external pinning/policy libraries.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent; unsupported runtime metadata paths map to `TlsError::ProtocolError`.
 - Generic metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.aic`.

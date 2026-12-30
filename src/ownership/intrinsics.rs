@@ -263,8 +263,10 @@ const BORROWING: &[&str] = &[
     "aic_tls_async_wait_int_intrinsic",
     "aic_tls_async_wait_string_intrinsic",
     "aic_tls_connect_addr_intrinsic",
+    "aic_tls_export_intrinsic",
     "aic_tls_send_intrinsic",
     "aic_tls_send_timeout_intrinsic",
+    "aic_tls_server_new_intrinsic",
     "aic_vec_contains_intrinsic",
     "aic_vec_index_of_intrinsic",
 ];
@@ -334,7 +336,9 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_conc_scope_spawn_fn_intrinsic"
         | "aic_conc_send_value_intrinsic"
         | "aic_conc_spawn_fn_named_intrinsic"
-        | "aic_fs_async_spawn_intrinsic" => (&[1], &[], &[]),
+        | "aic_fs_async_spawn_intrinsic"
+        // The new stream owns the connection.
+        | "aic_tls_server_accept_intrinsic" => (&[1], &[], &[]),
         "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
         "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),
         "aic_map_insert_intrinsic" => (&[1, 2], &[0], &[]),

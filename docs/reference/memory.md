@@ -39,6 +39,7 @@ String literals and other constants are static data. They are not counted and ne
 - `Set[T]`: the inner map, through `aic_rt_map_close`
 - `TcpListener`, `TcpStream`: `aic_rt_net_tcp_close`
 - `UdpSocket`: `aic_rt_net_udp_close`
+- `TlsServer`: `aic_rt_tls_server_close`
 - `TlsStream`: `aic_rt_tls_close`
 - `ProcHandle`: `aic_rt_proc_close`, which lets the process run on
 - `ByteBuffer`: `aic_rt_buffer_close`

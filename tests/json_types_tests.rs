@@ -91,6 +91,7 @@ const HANDLES: &[&str] = &[
     "std.net.UdpSocket",
     "std.proc.ProcHandle",
     "std.tls.TlsStream",
+    "std.tls.TlsServer",
 ];
 
 /// The lists for which JSON has no form: a `Vec` has one.
@@ -128,6 +129,8 @@ const NUMBERS: &[&str] = &[
     "std.tls.TlsAsyncStringSelection",
     "std.tls.TlsAsyncStringSelectionU32",
     "std.vec.IndexedValue",
+    "std.tls.TlsNamePart",
+    "std.tls.TlsServerConfig",
 ];
 
 struct StdStruct {

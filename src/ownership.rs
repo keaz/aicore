@@ -96,6 +96,7 @@ pub const HANDLE_TYPES: &[&str] = &[
     "Set",
     "TcpListener",
     "TcpStream",
+    "TlsServer",
     "TlsStream",
     "UdpSocket",
 ];
@@ -2679,7 +2680,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 // Tasks often share one socket or process.
                 let shared = matches!(
                     ty.as_str(),
-                    "ProcHandle" | "TcpListener" | "TcpStream" | "TlsStream" | "UdpSocket"
+                    "ProcHandle"
+                        | "TcpListener"
+                        | "TcpStream"
+                        | "TlsServer"
+                        | "TlsStream"
+                        | "UdpSocket"
                 );
                 if shared && self.analysis.category_of_name(&ty) == Some(ValueCategory::Unique) {
                     format!("{help}. For a use on both sides, put it into an `Arc` with `try_arc_new({moved_name})`, make a second owner with `try_arc_clone` for the closure, and call `arc_get` on each side")

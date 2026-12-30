@@ -1,5 +1,6 @@
-//! The calls behind `Dir` and `ReadDir` of `std.fs`, and those that force data to disk. The
-//! runtime is at the end of `runtime/part03.c` and in `runtime/part02.c`.
+//! Calls of the runtime that need no code of their own: `runtime_call` names the function and
+//! what it writes. The calls behind `Dir` and `ReadDir` of `std.fs` are here, those that force
+//! data to disk, and those for the server and the certificates of `std.tls`.
 
 use super::*;
 
@@ -8,6 +9,9 @@ use super::*;
 enum Output {
     /// The id of an open file or directory, for a `FileHandle`.
     Handle,
+    Number,
+    /// A number that is 0 for `false`.
+    Flag,
     Text,
     Names,
     /// Nothing, the result is `true`.
@@ -39,12 +43,20 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_fs_dir_sync_intrinsic" => ("aic_rt_fs_dir_sync", PLAIN, Output::Done),
         "aic_fs_sync_dir_intrinsic" => ("aic_rt_fs_sync_dir", PLAIN, Output::Done),
         "aic_fs_file_sync_intrinsic" => ("aic_rt_fs_file_sync", PLAIN, Output::Done),
+        "aic_tls_server_new_intrinsic" => ("aic_rt_tls_server_new", PLAIN, Output::Number),
+        "aic_tls_server_accept_intrinsic" => ("aic_rt_tls_server_accept", PLAIN, Output::Number),
+        "aic_tls_session_reused_intrinsic" => ("aic_rt_tls_session_reused", PLAIN, Output::Flag),
+        "aic_tls_peer_certificate_intrinsic" => {
+            ("aic_rt_tls_peer_certificate_der", PLAIN, Output::Text)
+        }
+        "aic_tls_peer_name_intrinsic" => ("aic_rt_tls_peer_name", PLAIN, Output::Names),
+        "aic_tls_export_intrinsic" => ("aic_rt_tls_export", PLAIN, Output::Text),
         _ => return None,
     })
 }
 
 impl Generator<'_> {
-    pub(super) fn gen_fs_dir_builtin_call(
+    pub(super) fn gen_table_builtin_call(
         &mut self,
         name: &str,
         args: &[ir::Expr],
@@ -52,11 +64,11 @@ impl Generator<'_> {
         fctx: &mut FnCtx,
     ) -> Option<Option<Value>> {
         let (runtime_fn, last, output) = runtime_call(name)?;
-        Some(self.gen_fs_dir_call(name, runtime_fn, last, output, args, span, fctx))
+        Some(self.gen_table_call(name, runtime_fn, last, output, args, span, fctx))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn gen_fs_dir_call(
+    fn gen_table_call(
         &mut self,
         name: &str,
         runtime_fn: &str,
@@ -79,6 +91,12 @@ impl Generator<'_> {
                     format!("i64 {len}"),
                     format!("i64 {cap}"),
                 ]);
+            } else if value.ty == LType::Int {
+                let number = value.repr.as_deref().unwrap_or("0");
+                operands.push(format!("i64 {number}"));
+            } else if value.ty == LType::Bool {
+                let flag = self.bool_arg_to_i64(value, name, *span, fctx)?;
+                operands.push(format!("i64 {flag}"));
             } else {
                 let id =
                     self.extract_named_handle_from_value(value, "FileHandle", name, *span, fctx)?;
@@ -89,7 +107,7 @@ impl Generator<'_> {
             operands.push(last.to_string());
         }
         let slots: Vec<(&str, String)> = match output {
-            Output::Handle => vec![("i64", self.new_temp())],
+            Output::Handle | Output::Number | Output::Flag => vec![("i64", self.new_temp())],
             Output::Text | Output::Names => {
                 vec![("i8*", self.new_temp()), ("i64", self.new_temp())]
             }
@@ -140,6 +158,20 @@ impl Generator<'_> {
                 ty: LType::Bool,
                 repr: Some("1".to_string()),
             },
+            Output::Number => Value {
+                ty: LType::Int,
+                repr: Some(written[0].clone()),
+            },
+            Output::Flag => {
+                let flag = self.new_temp();
+                let number = &written[0];
+                fctx.lines
+                    .push(format!("  {flag} = icmp ne i64 {number}, 0"));
+                Value {
+                    ty: LType::Bool,
+                    repr: Some(flag),
+                }
+            }
             Output::Text => self.build_string_value(&written[0], &written[1], &written[1], fctx),
             Output::Names => {
                 self.build_vec_string_payload_from_ptr(&written[0], &written[1], span, fctx)?
@@ -162,6 +194,10 @@ impl Generator<'_> {
                 self.build_struct_value(&layout, &[id], span, fctx)?
             }
         };
-        self.wrap_fs_result(&result_ty, payload, &status, span, fctx)
+        if name.starts_with("aic_tls_") {
+            self.wrap_tls_result(&result_ty, payload, &status, span, fctx)
+        } else {
+            self.wrap_fs_result(&result_ty, payload, &status, span, fctx)
+        }
     }
 }

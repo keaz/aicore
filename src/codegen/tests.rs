@@ -3777,7 +3777,8 @@ fn main() -> Int {
 #[test]
 fn the_functions_that_make_a_tls_stream_are_all_known() {
     let runtime = runtime_c_source();
-    let mut makers = BTreeSet::from(["aic_rt_tls_adopt"]);
+    // A server is no stream, but its certificate and key need OpenSSL too.
+    let mut makers = BTreeSet::from(["aic_rt_tls_adopt", "aic_rt_tls_server_new"]);
     loop {
         let before = makers.len();
         for body in runtime.split("\n}\n") {

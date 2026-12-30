@@ -26,6 +26,7 @@ import std.option;
 import std.result;
 import std.string;
 import std.time;
+import std.vec;
 
 /// A number of bytes that cannot be negative.
 type TlsByteCountU32 = UInt32;
@@ -108,6 +109,57 @@ struct TlsConfig {
     client_cert_pem: Option[String],
     client_key_pem: Option[String],
     server_name: Option[String],
+}
+
+/// Which clients a `TlsServer` lets in.
+#[derive(Debug)]
+enum TlsClientCheck {
+    /// Every client. The server asks for no certificate.
+    NoClientCheck,
+    /// A client without a certificate, and one with a good certificate. `tls_peer_certificate`
+    /// tells which one it is. A client with a wrong certificate does not come in.
+    OptionalClientCheck,
+    /// Only a client with a good certificate.
+    RequiredClientCheck,
+}
+
+/// The settings of a `TlsServer`. Begin with `tls_server_config` and change what you need.
+///
+/// The three `_pem` fields hold the text of a PEM file and not its path:
+///
+/// - `certificate_pem`: the certificate of the server. More certificates after it go to the client
+///   with it.
+/// - `key_pem`: the private key of this certificate.
+/// - `client_ca_pem`: the issuers whose certificates are good for a client. They are needed for
+///   each `client_check` but `NoClientCheck`. The revocation lists in the text count too.
+///
+/// A client can come back without a full handshake for `session_seconds` seconds, from 0 to 604800
+/// (seven days). With 0, each connection makes a full handshake.
+struct TlsServerConfig {
+    certificate_pem: String,
+    key_pem: String,
+    client_check: TlsClientCheck,
+    client_ca_pem: Option[String],
+    session_seconds: Int,
+}
+
+/// The certificate, the key and the rules of a TLS server, ready for many connections. It has one
+/// owner. Several tasks can share one: put it into an `Arc`, give each task a `try_arc_clone` of
+/// it, and call `arc_get` in the task. A stream lives on when its server goes away.
+struct TlsServer {
+    pub(crate) handle: Int,
+}
+
+/// One part of the name in a certificate.
+///
+/// `kind` is the short name of the type, such as `CN`, `O` or `emailAddress`, or its number, such
+/// as `1.3.6.1.4.1.99999.1`, for a type without one. Most parts have a `group` of their own. Two
+/// parts with the same `group` are one step of the name: tools write them with `+` between them.
+#[derive(Debug, Clone)]
+struct TlsNamePart {
+    kind: String,
+    value: String,
+    group: Int,
 }
 
 /// One encrypted connection. It has one owner, and it closes when the owner goes away.
@@ -224,6 +276,26 @@ intrinsic fn aic_tls_accept_stream_intrinsic(
     has_client_key_pem: Bool,
     timeout_ms: Int,
 ) -> Result[Int, TlsError] effects { net };
+/// The runtime part of `tls_server`. `client_check` is 0 for none, 1 for required and 2 for
+/// optional.
+intrinsic fn aic_tls_server_new_intrinsic(
+    certificate_pem: String,
+    key_pem: String,
+    client_check: Int,
+    client_ca_pem: String,
+    session_seconds: Int,
+) -> Result[Int, TlsError] effects { net };
+/// The runtime part of `tls_server_accept`.
+intrinsic fn aic_tls_server_accept_intrinsic(server: Int, tcp_fd: Int, timeout_ms: Int) -> Result[Int, TlsError] effects { net };
+/// The runtime part of `tls_session_reused`.
+intrinsic fn aic_tls_session_reused_intrinsic(handle: Int) -> Result[Bool, TlsError] effects { net };
+/// The runtime part of `tls_peer_certificate`. The text is empty when there is none.
+intrinsic fn aic_tls_peer_certificate_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
+/// The runtime part of `tls_peer_name`: an empty text for the certificate, and three texts for each
+/// part. The first one is `+` when the part belongs to the one before it.
+intrinsic fn aic_tls_peer_name_intrinsic(handle: Int) -> Result[Vec[String], TlsError] effects { net };
+/// The runtime part of `tls_export`.
+intrinsic fn aic_tls_export_intrinsic(handle: Int, label: String, context: String, has_context: Bool, length: Int) -> Result[String, TlsError] effects { net };
 /// The runtime part of `tls_connect_timeout`.
 intrinsic fn aic_tls_connect_timeout_intrinsic(
     tcp_fd: Int,
@@ -265,7 +337,7 @@ intrinsic fn aic_tls_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, 
 /// The runtime part of `tls_close`.
 intrinsic fn aic_tls_close_intrinsic(handle: Int) -> Result[Bool, TlsError] effects { net };
 /// The runtime part of `tls_connect_with_config`, `tls_connect_addr`, `tls_connect_timeout`,
-/// `tls_accept_stream` and `tls_accept_timeout`.
+/// `tls_accept_stream`, `tls_accept_timeout`, `tls_server` and `tls_server_accept`.
 intrinsic fn aic_tls_own_handle_intrinsic[T](handle: T) -> T;
 /// The runtime part of `tls_peer_subject`.
 intrinsic fn aic_tls_peer_subject_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
@@ -547,6 +619,120 @@ fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> R
         Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
         Err(err) => Err(err),
     }
+}
+
+/// Settings for a server that asks no client for a certificate, with sessions of two hours.
+///
+/// ## Example
+/// ```aic
+/// let config = tls.tls_server_config("the certificate", "the key");
+/// assert_eq(config.session_seconds, 7200);
+/// ```
+fn tls_server_config(certificate_pem: String, key_pem: String) -> TlsServerConfig {
+    TlsServerConfig {
+        certificate_pem: certificate_pem,
+        key_pem: key_pem,
+        client_check: NoClientCheck(),
+        client_ca_pem: None(),
+        session_seconds: 7200,
+    }
+}
+
+/// Reads the certificates and the key once, for all connections of a server. An error in them shows
+/// up here, before the first client comes: `ProtocolError` for a wrong certificate or key, for a
+/// missing `client_ca_pem` and for a wrong `session_seconds`, and `CertificateInvalid` for a
+/// `client_ca_pem` without a certificate.
+///
+/// **Sessions.** A client that comes back can continue its session, which saves most of the work of
+/// a handshake. The client keeps the session in an encrypted ticket, and only this value can open
+/// it. So after a change of the certificates or of the client check, which needs a new value, each
+/// client makes a full handshake again. The certificate of a client is checked again at each
+/// return, also against its last day.
+///
+/// **A new certificate without a restart.** Make a second value, and use it for the next
+/// connections. The streams of the first one stay open. Do this about once a day also without a new
+/// certificate: whoever gets the memory of the process can read all connections that the tickets
+/// of this value belong to.
+///
+/// ## Example
+/// ```aic
+/// import std.fs;
+/// fn start() -> Result[TlsServer, TlsError] effects { net, fs } capabilities { fs } {
+///     let certificate = fs.read_text("server.crt").unwrap_or("");
+///     let key = fs.read_text("server.key").unwrap_or("");
+///     let mut config = tls.tls_server_config(certificate, key);
+///     // A client can show a certificate from this issuer, or log in with a password later.
+///     config.client_check = OptionalClientCheck;
+///     config.client_ca_pem = Some(fs.read_text("clients.crt").unwrap_or(""));
+///     tls.tls_server(config)
+/// }
+/// ```
+fn tls_server(config: TlsServerConfig) -> Result[TlsServer, TlsError] effects { net } {
+    let check = match config.client_check {
+        NoClientCheck => 0,
+        RequiredClientCheck => 1,
+        OptionalClientCheck => 2,
+    };
+    let raw = aic_tls_server_new_intrinsic(
+        config.certificate_pem,
+        config.key_pem,
+        check,
+        option_text(config.client_ca_pem),
+        config.session_seconds,
+    );
+    match raw {
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsServer { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Makes the TLS handshake as a server on a connection of `tcp_accept`, in at most `timeout_ms`
+/// milliseconds. It takes the connection over, and a handshake that fails closes it. Several tasks
+/// can call it with one `TlsServer` at the same time.
+///
+/// `Timeout` when the client did not end the handshake in time, `ConnectionClosed` when it ended
+/// the connection, `CertificateInvalid` and `CertificateExpired` for a wrong certificate of the
+/// client, `HandshakeFailed` when a client without a certificate has to show one, and
+/// `ProtocolError` for a negative limit.
+///
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+/// import std.net;
+/// // Accepts `count` clients. Each one gets a task of its own.
+/// fn serve(listener: TcpListener, server: Arc[TlsServer], count: Int) -> () effects { net, concurrency } capabilities { concurrency } {
+///     for _ in 0..count {
+///         let Ok(stream) = net.tcp_accept(listener, 60000) else { return };
+///         let Ok((gives, takes)) = concurrent.try_buffered_channel::[TcpStream](1) else { return };
+///         let Ok(server) = concurrent.try_arc_clone(server) else { return };
+///         let _sent = concurrent.send(gives, stream);
+///         let _task = concurrent.try_spawn(|| -> () {
+///             let Ok(stream) = concurrent.recv(takes) else { return };
+///             let Ok(settings) = concurrent.arc_get(server) else { return };
+///             let Ok(client) = tls.tls_server_accept(settings, stream, 5000) else { return };
+///             let _sent = tls.tls_send(client, "hello");
+///         });
+///     }
+/// }
+/// ```
+fn tls_server_accept(server: TlsServer, stream: TcpStream, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
+    let raw = aic_tls_server_accept_intrinsic(server.handle, stream.handle, timeout_ms);
+    match raw {
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether the client continued an earlier session, so that both sides made no full handshake.
+///
+/// ## Example
+/// ```aic
+/// fn is_new(peer: TlsStream) -> Bool effects { net } capabilities { net } {
+///     tls.tls_session_reused(peer) == Ok(false)
+/// }
+/// ```
+fn tls_session_reused(stream: TlsStream) -> Result[Bool, TlsError] effects { net } {
+    aic_tls_session_reused_intrinsic(stream.handle)
 }
 
 /// Waits at most `timeout_ms` for a connection, and then makes the TLS handshake as a server. The
@@ -1929,10 +2115,96 @@ fn byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effect
     }
 }
 
+/// The certificate of the other side as DER bytes, the binary form that `openssl x509 -outform DER`
+/// writes. `None` when the other side showed no certificate, as most clients do. The handshake
+/// checked it when the connection checks certificates.
+///
+/// ## Example
+/// ```aic
+/// fn has_certificate(client: TlsStream) -> Bool effects { net } capabilities { net } {
+///     match tls.tls_peer_certificate(client) {
+///         Ok(Some(_)) => true,
+///         _ => false,
+///     }
+/// }
+/// ```
+fn tls_peer_certificate(stream: TlsStream) -> Result[Option[Bytes], TlsError] effects { net } {
+    match aic_tls_peer_certificate_intrinsic(stream.handle) {
+        Ok(data) => if string.byte_length(data) == 0 { Ok(None()) } else { Ok(Some(Bytes { data: data })) },
+        Err(err) => Err(err),
+    }
+}
+
+/// The owner of the certificate of the other side, part by part, in the order of the certificate. A
+/// part can contain any text, also `/`, `=` and `+`. So a program that maps a certificate to a user
+/// compares these parts, and does not search in the text of `tls_peer_subject`.
+///
+/// `None` when the other side showed no certificate, and an empty list for a certificate without a
+/// name. `ProtocolError` when a part is no text.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// // The organization, when the certificate names exactly one.
+/// fn organization(client: TlsStream) -> Option[String] effects { net } capabilities { net } {
+///     let Ok(Some(parts)) = tls.tls_peer_name(client) else { return None };
+///     let found = parts.filter_vec(|part: TlsNamePart| -> Bool { part.kind == "O" });
+///     if found.len() == 1 { Some(found[0].value) } else { None }
+/// }
+/// ```
+fn tls_peer_name(stream: TlsStream) -> Result[Option[Vec[TlsNamePart]], TlsError] effects { net } {
+    let texts = aic_tls_peer_name_intrinsic(stream.handle)?;
+    if texts.len == 0 {
+        return Ok(None());
+    };
+    let mut parts: Vec[TlsNamePart] = [];
+    let mut group = -1;
+    let mut at = 1;
+    while at + 2 < texts.len {
+        if texts[at] != "+" {
+            group += 1;
+        };
+        parts = vec.push(parts, TlsNamePart { kind: texts[at + 1], value: texts[at + 2], group: group });
+        at += 3;
+    }
+    Ok(Some(parts))
+}
+
+/// `length` bytes that both sides of this connection can compute, and nobody else (RFC 5705). They
+/// are the same on both sides for the same `label` and `context`, and different for each
+/// connection. So a login can prove that no one stands between the two sides.
+///
+/// The channel binding `tls-exporter` (RFC 9266), for example for `SCRAM-SHA-256-PLUS`, is
+/// `tls_export(stream, "EXPORTER-Channel-Binding", Some(bytes.empty()), 32)`. For
+/// `tls-server-end-point` (RFC 5929), take the hash of the certificate of the server: a client has
+/// it from `tls_peer_certificate`.
+///
+/// `label` has 1 to 249 bytes, and `length` is 1 to 8160. In TLS 1.3, `None` and an empty `context`
+/// are the same. `ProtocolError` for a wrong argument, and for a connection of TLS 1.2 without the
+/// extended master secret (RFC 7627), because its bytes prove nothing.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn binding(peer: TlsStream) -> Result[Bytes, TlsError] effects { net } capabilities { net } {
+///     tls.tls_export(peer, "EXPORTER-Channel-Binding", Some(bytes.empty()), 32)
+/// }
+/// ```
+fn tls_export(stream: TlsStream, label: String, context: Option[Bytes], length: Int) -> Result[Bytes, TlsError] effects { net } {
+    let (data, has_context) = match context {
+        Some(found) => (found.data, true),
+        None => ("", false),
+    };
+    match aic_tls_export_intrinsic(stream.handle, label, data, has_context, length) {
+        Ok(exported) => Ok(Bytes { data: exported }),
+        Err(err) => Err(err),
+    }
+}
+
 /// The owner of the certificate of the other side, in the form `/C=US/O=Example/CN=example.com`.
 /// Show it to people, and do not search in it: a part can contain any text. `tls_connect` checks
 /// the name of the server itself. `ConnectionClosed` when the other side showed no certificate, as
-/// most clients do, or when the connection is closed.
+/// most clients do, or when the connection is closed; `tls_peer_certificate` tells which.
 ///
 /// ## Example
 /// ```aic
@@ -1947,7 +2219,7 @@ fn tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net
 /// The issuer of the certificate of the other side, in the form `/C=US/O=Example/CN=example.com`.
 /// Show it to people, and do not search in it: a part can contain any text. `tls_connect` checks
 /// the name of the server itself. `ConnectionClosed` when the other side showed no certificate, as
-/// most clients do, or when the connection is closed.
+/// most clients do, or when the connection is closed; `tls_peer_certificate` tells which.
 ///
 /// ## Example
 /// ```aic
@@ -1976,7 +2248,7 @@ fn tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] ef
 
 /// The host names and IP addresses that the certificate of the other side is for. A host name can
 /// begin with `*.`. The list is empty when the certificate has none. `ConnectionClosed` when the
-/// other side showed no certificate, as most clients do, or when the connection is closed.
+/// other side showed no certificate, as most clients do, or when the connection is closed; `tls_peer_certificate` tells which.
 ///
 /// ## Example
 /// ```aic

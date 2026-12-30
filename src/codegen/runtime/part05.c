@@ -2948,6 +2948,7 @@ static int aic_rt_report_open_handles(void) {
         {"AtomicBool", 0},
         {"ThreadLocal", 0},
         {"AsyncOp", 0}, /* of std.net or std.tls; one of std.fs is a Task */
+        {"TlsServer", 0},
     };
     const size_t kinds = sizeof(open) / sizeof(open[0]);
     open[0].count = aic_rt_slot_open_count(&aic_rt_maps);
@@ -2984,6 +2985,7 @@ static int aic_rt_report_open_handles(void) {
     open[18].count = aic_rt_slot_open_count(&aic_rt_conc_tls);
     open[19].count = aic_rt_slot_open_count(&aic_rt_net_async_ops) +
         aic_rt_slot_open_count(&aic_rt_tls_async_ops);
+    open[20].count = aic_rt_slot_open_count(&aic_rt_tls_servers);
 #endif
     size_t total = 0;
     for (size_t i = 0; i < kinds; ++i) {

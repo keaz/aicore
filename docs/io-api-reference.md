@@ -665,6 +665,30 @@ struct TlsConfig {
     server_name: Option[String],
 }
 
+enum TlsClientCheck {
+    NoClientCheck,
+    OptionalClientCheck,
+    RequiredClientCheck,
+}
+
+struct TlsServerConfig {
+    certificate_pem: String,
+    key_pem: String,
+    client_check: TlsClientCheck,
+    client_ca_pem: Option[String],
+    session_seconds: Int,
+}
+
+struct TlsServer {
+    pub(crate) handle: Int,
+}
+
+struct TlsNamePart {
+    kind: String,
+    value: String,
+    group: Int,
+}
+
 struct TlsStream {
     pub(crate) handle: Int,
 }
@@ -706,6 +730,10 @@ fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) ->
 fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_server_config(certificate_pem: String, key_pem: String) -> TlsServerConfig
+fn tls_server(config: TlsServerConfig) -> Result[TlsServer, TlsError] effects { net }
+fn tls_server_accept(server: TlsServer, stream: TcpStream, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_session_reused(stream: TlsStream) -> Result[Bool, TlsError] effects { net }
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }
 fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net }
 fn tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }
@@ -749,6 +777,9 @@ fn byte_stream_recv_exact_deadline_u32(stream: ByteStream, expected_bytes: TlsBy
 fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ByteStreamError] effects { net }
+fn tls_peer_certificate(stream: TlsStream) -> Result[Option[Bytes], TlsError] effects { net }
+fn tls_peer_name(stream: TlsStream) -> Result[Option[Vec[TlsNamePart]], TlsError] effects { net }
+fn tls_export(stream: TlsStream, label: String, context: Option[Bytes], length: Int) -> Result[Bytes, TlsError] effects { net }
 fn tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net }
 fn tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net }
 fn tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] effects { net }
@@ -775,6 +806,7 @@ Notes:
 - `tls_connect_addr` performs TCP connect + TLS handshake in one call, and `timeout_ms` is the limit for both together.
 - `tls_accept` / `tls_accept_timeout` provide server-side TLS wrapping over listener handles. The limit counts for the wait for a client, and then again for the handshake. The other clients wait in that time.
 - `tls_accept_stream` makes the handshake as a server on a connection of `tcp_accept`. A server for more than one client calls it in a task of the connection, so a client that sends nothing holds only its own task: [server example](std-api/tls.md#server-example-many-clients).
+- `tls_server` reads the certificate and the key once, for many connections of `tls_server_accept`. It can ask for a certificate of the client without requiring one, and clients can continue a session: [A Server for Many Connections](std-api/tls.md#a-server-for-many-connections).
 - `tls_connect_timeout` makes the handshake as a client on an open connection, with a limit. `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
 - A handshake that the other side ends gives `TlsError::ConnectionClosed`.
 - A stream or listener that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is only for a wrong argument or configuration.
@@ -797,6 +829,8 @@ Notes:
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
 - The last copy of a TLS async op ends it, as for `std.net`. Data that a receive got already goes back into the stream.
 - Runnable async TLS submit/wait example: `examples/io/tls_async_submit_wait.aic`.
+- `tls_peer_certificate` gives the certificate of the other side as DER bytes, and `tls_peer_name` the parts of its name with type and value. Both return `Ok(None)` when the other side showed none.
+- `tls_export` gives bytes that only the two sides of this connection can compute, for a channel binding (RFC 5705, RFC 9266).
 - TLS peer metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) expose generic inputs for external pinning/compliance policies.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent while unsupported metadata paths map to `TlsError::ProtocolError`.
 - Generic TLS metadata pinning scaffold example: `examples/io/tls_metadata_pinning_scaffold.aic`.

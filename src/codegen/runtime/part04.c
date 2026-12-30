@@ -4485,7 +4485,18 @@ typedef struct {
     int64_t out_string_len;
 } AicTlsAsyncOp;
 
+/* The settings of a server for many connections. `ctx` does not change after the start, and
+ * each stream has an owner of it of its own. */
+typedef struct {
+    AicSlotHeader header;
+#if AIC_RT_TLS_OPENSSL
+    SSL_CTX* ctx;
+#endif
+    int64_t client_check; /* see aic_rt_tls_server_context */
+} AicTlsServerSlot;
+
 static AicSlotTable aic_rt_tls_streams = AIC_RT_SLOT_TABLE_INIT(AicTlsSlot);
+static AicSlotTable aic_rt_tls_servers = AIC_RT_SLOT_TABLE_INIT(AicTlsServerSlot);
 static AicSlotTable aic_rt_tls_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicTlsAsyncOp);
 static int64_t aic_rt_tls_table_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_tls_async_op_limit = AIC_RT_TLS_ASYNC_OP_CAP;
@@ -5976,6 +5987,98 @@ cleanup:
     return result;
 }
 
+#if AIC_RT_TLS_OPENSSL
+#define AIC_RT_TLS_NO_CLIENT_CHECK 0
+#define AIC_RT_TLS_REQUIRED_CLIENT_CHECK 1
+#define AIC_RT_TLS_OPTIONAL_CLIENT_CHECK 2
+
+/* The context of a server with its own certificate and key. `ca_cert` has the issuers of the
+ * certificates of clients. Returns 0 or the code of a TlsError. */
+static int64_t aic_rt_tls_server_context(
+    const char* cert,
+    const char* key,
+    const char* ca_cert,
+    int64_t client_check,
+    SSL_CTX** out_ctx
+) {
+    if (cert == NULL || cert[0] == '\0' || key == NULL || key[0] == '\0') {
+        return 5;
+    }
+    if (client_check != AIC_RT_TLS_NO_CLIENT_CHECK && (ca_cert == NULL || ca_cert[0] == '\0')) {
+        return 5;
+    }
+    if (!aic_rt_tls_ensure_initialized()) {
+        return 7;
+    }
+    SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
+    if (ctx == NULL) {
+        return 7;
+    }
+#ifdef TLS1_2_VERSION
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+#endif
+    int64_t result = 0;
+    if (!aic_rt_tls_use_certificates(ctx, cert) || !aic_rt_tls_use_key(ctx, key) ||
+        SSL_CTX_check_private_key(ctx) != 1) {
+        result = 5;
+    } else if (client_check == AIC_RT_TLS_NO_CLIENT_CHECK) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    } else if (!aic_rt_tls_trust(ctx, ca_cert)) {
+        result = 2;
+    } else {
+        /* Without the second flag, a client that has no certificate comes in too. A wrong
+         * certificate ends the handshake with both. */
+        int required = client_check == AIC_RT_TLS_REQUIRED_CLIENT_CHECK;
+        SSL_CTX_set_verify(
+            ctx, SSL_VERIFY_PEER | (required ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0), NULL);
+    }
+    if (result != 0) {
+        SSL_CTX_free(ctx);
+        return result;
+    }
+    *out_ctx = ctx;
+    return 0;
+}
+
+/* Makes the handshake as a server on the entered socket. Takes `ctx` over. After a failure, the
+ * caller closes the socket. */
+static int64_t aic_rt_tls_accept_with(
+    SSL_CTX* ctx,
+    AicNetSlot* net_slot,
+    int64_t client_check,
+    int64_t deadline_ms,
+    int64_t* out_tls_handle
+) {
+    int64_t result = 7;
+    SSL* ssl = SSL_new(ctx);
+    if (ssl != NULL) {
+        result = SSL_set_fd(ssl, net_slot->fd) == 1
+            ? aic_rt_tls_handshake(ssl, net_slot, 1, client_check, deadline_ms)
+            : 5;
+        if (result == 0) {
+            result = aic_rt_tls_adopt(ssl, ctx, net_slot, out_tls_handle);
+            if (result == 0) {
+                return 0;
+            }
+            SSL_shutdown(ssl);
+        }
+        SSL_free(ssl);
+    }
+    SSL_CTX_free(ctx);
+    return result;
+}
+#endif
+
+/* The entered socket of a new connection waits by itself in the handshake. Returns 0 or the
+ * code of a TlsError. */
+static int64_t aic_rt_tls_accept_ready(AicNetSlot* net_slot, int64_t tcp_handle) {
+    if (net_slot == NULL || net_slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
+        return aic_rt_tls_map_net_error(aic_rt_net_handle_error(net_slot, tcp_handle));
+    }
+    int nonblocking_rc = aic_rt_net_set_nonblocking_state(net_slot->fd, 1);
+    return nonblocking_rc == 0 ? 0 : aic_rt_tls_map_net_error(aic_rt_net_map_errno(nonblocking_rc));
+}
+
 static int64_t aic_rt_tls_accept_core(
     int64_t tcp_handle,
     int64_t verify_server,
@@ -6014,136 +6117,237 @@ static int64_t aic_rt_tls_accept_core(
     }
 
     AIC_RT_USE_SOCKET(net_slot, tcp_handle);
-    if (net_slot == NULL || net_slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return aic_rt_tls_map_net_error(aic_rt_net_handle_error(net_slot, tcp_handle));
-    }
-    aic_rt_socket_t fd = net_slot->fd;
-    /* The handshake waits by itself. After a failure, the caller closes the socket. */
-    int nonblocking_rc = aic_rt_net_set_nonblocking_state(fd, 1);
-    if (nonblocking_rc != 0) {
-        return aic_rt_tls_map_net_error(aic_rt_net_map_errno(nonblocking_rc));
+    int64_t ready = aic_rt_tls_accept_ready(net_slot, tcp_handle);
+    if (ready != 0) {
+        return ready;
     }
 
     char* ca_cert = NULL;
     char* client_cert = NULL;
     char* client_key = NULL;
-
-    int64_t copy_ca = aic_rt_tls_copy_optional_string(ca_cert_ptr, ca_cert_len, has_ca_cert, &ca_cert);
-    if (copy_ca != 0) {
-        return copy_ca;
+    int64_t result =
+        aic_rt_tls_copy_optional_string(ca_cert_ptr, ca_cert_len, has_ca_cert, &ca_cert);
+    if (result == 0) {
+        result = aic_rt_tls_copy_optional_string(
+            client_cert_ptr, client_cert_len, has_client_cert, &client_cert);
     }
-    int64_t copy_client_cert = aic_rt_tls_copy_optional_string(
-        client_cert_ptr,
-        client_cert_len,
-        has_client_cert,
-        &client_cert
-    );
-    if (copy_client_cert != 0) {
-        free(ca_cert);
-        return copy_client_cert;
+    if (result == 0) {
+        result = aic_rt_tls_copy_optional_string(
+            client_key_ptr, client_key_len, has_client_key, &client_key);
     }
-    int64_t copy_client_key = aic_rt_tls_copy_optional_string(
-        client_key_ptr,
-        client_key_len,
-        has_client_key,
-        &client_key
-    );
-    if (copy_client_key != 0) {
-        free(ca_cert);
-        free(client_cert);
-        return copy_client_key;
-    }
-
-    int64_t result = 5;
 #if AIC_RT_TLS_OPENSSL
     AIC_RT_TLS_NO_SIGPIPE();
-    if (!aic_rt_tls_ensure_initialized()) {
-        result = 7;
-        goto cleanup;
+    SSL_CTX* ctx = NULL;
+    if (result == 0) {
+        result = aic_rt_tls_server_context(client_cert, client_key, ca_cert, verify_server, &ctx);
     }
-    SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
-    if (ctx == NULL) {
-        result = 7;
-        goto cleanup;
-    }
-#ifdef TLS1_2_VERSION
-    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-#endif
-
-    if (client_cert == NULL || client_cert[0] == '\0' ||
-        client_key == NULL || client_key[0] == '\0') {
-        SSL_CTX_free(ctx);
-        result = 5;
-        goto cleanup;
-    }
-    if (!aic_rt_tls_use_certificates(ctx, client_cert)) {
-        SSL_CTX_free(ctx);
-        result = 5;
-        goto cleanup;
-    }
-    if (!aic_rt_tls_use_key(ctx, client_key)) {
-        SSL_CTX_free(ctx);
-        result = 5;
-        goto cleanup;
-    }
-    if (SSL_CTX_check_private_key(ctx) != 1) {
-        SSL_CTX_free(ctx);
-        result = 5;
-        goto cleanup;
-    }
-
-    if (verify_server != 0) {
-        if (has_ca_cert == 0 || ca_cert == NULL || ca_cert[0] == '\0') {
-            SSL_CTX_free(ctx);
-            result = 5;
-            goto cleanup;
-        }
-        if (!aic_rt_tls_trust(ctx, ca_cert)) {
-            SSL_CTX_free(ctx);
-            result = 2;
-            goto cleanup;
-        }
-        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
-    } else {
-        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
-    }
-
-    SSL* ssl = SSL_new(ctx);
-    if (ssl == NULL) {
-        SSL_CTX_free(ctx);
-        result = 7;
-        goto cleanup;
-    }
-    if (SSL_set_fd(ssl, fd) != 1) {
-        SSL_free(ssl);
-        SSL_CTX_free(ctx);
-        result = 5;
-        goto cleanup;
-    }
-
-    result = aic_rt_tls_handshake(ssl, net_slot, 1, verify_server, deadline_ms);
-    if (result != 0) {
-        SSL_free(ssl);
-        SSL_CTX_free(ctx);
-        goto cleanup;
-    }
-
-    result = aic_rt_tls_adopt(ssl, ctx, net_slot, out_tls_handle);
-    if (result != 0) {
-        SSL_shutdown(ssl);
-        SSL_free(ssl);
-        SSL_CTX_free(ctx);
-        goto cleanup;
+    if (result == 0) {
+        result = aic_rt_tls_accept_with(ctx, net_slot, verify_server, deadline_ms, out_tls_handle);
     }
 #else
     result = 5;
 #endif
-
-cleanup:
     free(ca_cert);
     free(client_cert);
     free(client_key);
     return result;
+}
+
+/* Leaves a server. The last thread that leaves a closed one releases it. */
+static void aic_rt_tls_server_leave(AicTlsServerSlot* slot) {
+    if (slot == NULL || !aic_rt_slot_leave(slot)) {
+        return;
+    }
+#if AIC_RT_TLS_OPENSSL
+    SSL_CTX_free(slot->ctx);
+    slot->ctx = NULL;
+#endif
+    aic_rt_slot_put(&aic_rt_tls_servers, slot);
+}
+
+static void aic_rt_tls_server_exit(AicTlsServerSlot** slot) {
+    aic_rt_tls_server_leave(*slot);
+    *slot = NULL;
+}
+
+int64_t aic_rt_tls_server_close(int64_t handle) {
+    AicTlsServerSlot* slot = (AicTlsServerSlot*)aic_rt_slot_close(&aic_rt_tls_servers, handle);
+    if (slot == NULL) {
+        return aic_rt_slot_was_used(&aic_rt_tls_servers, handle) ? 6 : 5;
+    }
+    aic_rt_tls_server_leave(slot);
+    return 0;
+}
+
+#if AIC_RT_TLS_OPENSSL
+/* A ticket holds the certificate of its client, and OpenSSL would trust it as long as the ticket
+ * is valid. So this checks the certificate again. When it is wrong by now, the client makes a
+ * full handshake, which checks all that it sends. */
+static SSL_TICKET_RETURN aic_rt_tls_ticket_opened(
+    SSL* ssl,
+    SSL_SESSION* session,
+    const unsigned char* key_name,
+    size_t key_name_len,
+    SSL_TICKET_STATUS status,
+    void* arg
+) {
+    (void)key_name;
+    (void)key_name_len;
+    (void)arg;
+    if (session == NULL || (status != SSL_TICKET_SUCCESS && status != SSL_TICKET_SUCCESS_RENEW)) {
+        return SSL_TICKET_RETURN_IGNORE_RENEW;
+    }
+    X509* peer = SSL_SESSION_get0_peer(session);
+    if (peer != NULL) {
+        X509_STORE_CTX* check = X509_STORE_CTX_new();
+        X509_STORE* trusted = SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl));
+        int is_good = check != NULL && X509_STORE_CTX_init(check, trusted, peer, NULL) == 1 &&
+            X509_STORE_CTX_set_default(check, "ssl_client") == 1 && X509_verify_cert(check) == 1;
+        X509_STORE_CTX_free(check);
+        ERR_clear_error();
+        if (!is_good) {
+            return SSL_TICKET_RETURN_IGNORE_RENEW;
+        }
+    }
+    return status == SSL_TICKET_SUCCESS ? SSL_TICKET_RETURN_USE : SSL_TICKET_RETURN_USE_RENEW;
+}
+
+/* The sessions of clients. The keys of the tickets belong to `ctx`, so no other server takes
+ * them. The server keeps nothing itself. */
+static void aic_rt_tls_server_sessions(SSL_CTX* ctx, int64_t session_seconds) {
+    static const unsigned char name[] = "aicore";
+    SSL_CTX_set_session_id_context(ctx, name, sizeof(name) - 1);
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    if (session_seconds == 0) {
+        SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
+        SSL_CTX_set_num_tickets(ctx, 0);
+        return;
+    }
+    SSL_CTX_set_timeout(ctx, (long)session_seconds);
+    SSL_CTX_set_session_ticket_cb(ctx, NULL, aic_rt_tls_ticket_opened, NULL);
+}
+#endif
+
+/* RFC 8446 forbids a ticket that is valid for more than seven days. */
+#define AIC_RT_TLS_SESSION_SECONDS_MAX 604800
+
+int64_t aic_rt_tls_server_new(
+    const char* cert_ptr,
+    int64_t cert_len,
+    int64_t cert_cap,
+    const char* key_ptr,
+    int64_t key_len,
+    int64_t key_cap,
+    int64_t client_check,
+    const char* ca_cert_ptr,
+    int64_t ca_cert_len,
+    int64_t ca_cert_cap,
+    int64_t session_seconds,
+    int64_t* out_handle
+) {
+    (void)cert_cap;
+    (void)key_cap;
+    (void)ca_cert_cap;
+    *out_handle = 0;
+    if (client_check < 0 || client_check > 2 || session_seconds < 0 ||
+        session_seconds > AIC_RT_TLS_SESSION_SECONDS_MAX) {
+        return 5;
+    }
+#if !AIC_RT_TLS_OPENSSL
+    (void)cert_ptr;
+    (void)cert_len;
+    (void)key_ptr;
+    (void)key_len;
+    (void)ca_cert_ptr;
+    (void)ca_cert_len;
+    return 5;
+#else
+    char* cert = NULL;
+    char* key = NULL;
+    char* ca_cert = NULL;
+    SSL_CTX* ctx = NULL;
+    int64_t result = aic_rt_tls_copy_optional_string(cert_ptr, cert_len, 1, &cert);
+    if (result == 0) {
+        result = aic_rt_tls_copy_optional_string(key_ptr, key_len, 1, &key);
+    }
+    if (result == 0) {
+        result = aic_rt_tls_copy_optional_string(ca_cert_ptr, ca_cert_len, 1, &ca_cert);
+    }
+    if (result == 0) {
+        result = aic_rt_tls_server_context(cert, key, ca_cert, client_check, &ctx);
+    }
+    free(cert);
+    free(key);
+    free(ca_cert);
+    if (result != 0) {
+        return result;
+    }
+    aic_rt_tls_server_sessions(ctx, session_seconds);
+    aic_rt_tls_limits_ensure();
+    AicTlsServerSlot* slot =
+        (AicTlsServerSlot*)aic_rt_slot_take(&aic_rt_tls_servers, aic_rt_tls_table_limit);
+    if (slot == NULL) {
+        SSL_CTX_free(ctx);
+        return 7;
+    }
+    slot->ctx = ctx;
+    slot->client_check = client_check;
+    *out_handle = aic_rt_slot_open(slot);
+    return 0;
+#endif
+}
+
+/* Makes the handshake as a server on a connection that aic_rt_net_tcp_accept returned. Several
+ * threads can use one server. The new stream takes the connection over, and an error closes it. */
+int64_t aic_rt_tls_server_accept(
+    int64_t handle,
+    int64_t tcp_handle,
+    int64_t timeout_ms,
+    int64_t* out_tls_handle
+) {
+    AIC_RT_SANDBOX_BLOCK_NET("tls_server_accept", 2);
+    *out_tls_handle = 0;
+    int64_t result = 5;
+    AicTlsServerSlot* slot AIC_RT_ON_EXIT(aic_rt_tls_server_exit) =
+        (AicTlsServerSlot*)aic_rt_slot_enter(&aic_rt_tls_servers, handle);
+    if (slot == NULL) {
+        result = aic_rt_slot_was_used(&aic_rt_tls_servers, handle) ? 6 : 5;
+    } else if (timeout_ms >= 0) {
+        AIC_RT_USE_SOCKET(net_slot, tcp_handle);
+        result = aic_rt_tls_accept_ready(net_slot, tcp_handle);
+#if AIC_RT_TLS_OPENSSL
+        AIC_RT_TLS_NO_SIGPIPE();
+        if (result == 0) {
+            result = SSL_CTX_up_ref(slot->ctx) == 1
+                ? aic_rt_tls_accept_with(slot->ctx, net_slot, slot->client_check,
+                      aic_rt_net_deadline(timeout_ms), out_tls_handle)
+                : 7;
+        }
+#endif
+    }
+    if (result != 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+    }
+    return result;
+}
+
+int64_t aic_rt_tls_session_reused(int64_t tls_handle, int64_t* out_reused) {
+    AIC_RT_SANDBOX_BLOCK_NET("tls_session_reused", 2);
+    *out_reused = 0;
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
+        return aic_rt_tls_handle_error(tls_handle);
+    }
+#if !AIC_RT_TLS_OPENSSL
+    return 5;
+#else
+    if (pthread_mutex_lock(&slot->mutex) != 0) {
+        return 7;
+    }
+    *out_reused = SSL_session_reused(slot->ssl) == 1;
+    pthread_mutex_unlock(&slot->mutex);
+    return 0;
+#endif
 }
 
 /* Makes the handshake as a client. `timeout_ms` is its limit, and INT64_MAX is none. The new
@@ -6829,6 +7033,179 @@ int64_t aic_rt_tls_peer_fingerprint_sha256(int64_t tls_handle, char** out_ptr, i
     if (out_len != NULL) {
         *out_len = (int64_t)out_n;
     }
+    return 0;
+#endif
+}
+
+/* The certificate of the other side in its binary form (DER), or an empty text when the other
+ * side showed none. */
+int64_t aic_rt_tls_peer_certificate_der(int64_t tls_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_NET("tls_peer_certificate", 2);
+    *out_len = 0;
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
+        return aic_rt_tls_handle_error(tls_handle);
+    }
+#if !AIC_RT_TLS_OPENSSL
+    return 5;
+#else
+    X509* cert = aic_rt_tls_peer_certificate(slot);
+    if (cert == NULL) {
+        return 0;
+    }
+    unsigned char* der = NULL;
+    int len = i2d_X509(cert, &der);
+    X509_free(cert);
+    if (len <= 0) {
+        ERR_clear_error();
+        return 7;
+    }
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes((char*)der, (size_t)len), (size_t)len);
+    OPENSSL_free(der);
+    return 0;
+#endif
+}
+
+#if AIC_RT_TLS_OPENSSL
+/* Adds three texts for each part of `name`: `+` when it belongs to the part before it, the type
+ * and the value. */
+static int64_t aic_rt_tls_push_name_parts(
+    const X509_NAME* name, AicString** items, size_t* len, size_t* cap
+) {
+    int last_set = -1;
+    for (int i = 0; i < X509_NAME_entry_count(name); ++i) {
+        const X509_NAME_ENTRY* entry = X509_NAME_get_entry(name, i);
+        const ASN1_OBJECT* type = X509_NAME_ENTRY_get_object(entry);
+        int nid = OBJ_obj2nid(type);
+        char number[128];
+        const char* kind = nid == NID_undef ? NULL : OBJ_nid2sn(nid);
+        if (kind == NULL) {
+            int needed = OBJ_obj2txt(number, sizeof(number), type, 1);
+            if (needed <= 0 || needed >= (int)sizeof(number)) {
+                return 5;
+            }
+            kind = number;
+        }
+        unsigned char* text = NULL;
+        int text_len = ASN1_STRING_to_UTF8(&text, X509_NAME_ENTRY_get_data(entry));
+        if (text_len < 0) {
+            /* The value is no text. */
+            ERR_clear_error();
+            return 5;
+        }
+        int set = X509_NAME_ENTRY_set(entry);
+        int64_t rc = aic_rt_tls_push_string_item_slice(items, len, cap, "+", set == last_set);
+        if (rc == 0) {
+            rc = aic_rt_tls_push_string_item_slice(items, len, cap, kind, strlen(kind));
+        }
+        if (rc == 0) {
+            rc = aic_rt_tls_push_string_item_slice(items, len, cap, (char*)text, (size_t)text_len);
+        }
+        OPENSSL_free(text);
+        if (rc != 0) {
+            return rc;
+        }
+        last_set = set;
+    }
+    return 0;
+}
+#endif
+
+/* The owner of the certificate of the other side, see aic_rt_tls_push_name_parts. An empty text
+ * comes first, so no text at all means that the other side showed no certificate. */
+int64_t aic_rt_tls_peer_name(int64_t tls_handle, char** out_ptr, int64_t* out_count) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_NET("tls_peer_name", 2);
+    *out_ptr = NULL;
+    *out_count = 0;
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
+        return aic_rt_tls_handle_error(tls_handle);
+    }
+#if !AIC_RT_TLS_OPENSSL
+    return 5;
+#else
+    X509* cert = aic_rt_tls_peer_certificate(slot);
+    if (cert == NULL) {
+        return 0;
+    }
+    AicString* items = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    int64_t result = aic_rt_tls_push_string_item_slice(&items, &len, &cap, "", 0);
+    if (result == 0) {
+        result = aic_rt_tls_push_name_parts(X509_get_subject_name(cert), &items, &len, &cap);
+    }
+    X509_free(cert);
+    if (result != 0) {
+        aic_rt_fs_free_string_items(items, len);
+        return result;
+    }
+    *out_ptr = (char*)items;
+    *out_count = (int64_t)len;
+    return 0;
+#endif
+}
+
+/* The most that TLS 1.3 gives with SHA-256: 255 blocks. */
+#define AIC_RT_TLS_EXPORT_MAX 8160
+
+/* Bytes that both sides of the connection can compute, and nobody else (RFC 5705). */
+int64_t aic_rt_tls_export(
+    int64_t tls_handle,
+    const char* label_ptr,
+    int64_t label_len,
+    int64_t label_cap,
+    const char* context_ptr,
+    int64_t context_len,
+    int64_t context_cap,
+    int64_t has_context,
+    int64_t length,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    (void)label_cap;
+    (void)context_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_NET("tls_export", 2);
+    *out_len = 0;
+    /* The label has at most 249 bytes in TLS 1.3, and a TLS 1.2 context has a length of 16 bits. */
+    if (label_len <= 0 || label_len > 249 || context_len < 0 || context_len > UINT16_MAX ||
+        length <= 0 || length > AIC_RT_TLS_EXPORT_MAX) {
+        return 5;
+    }
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
+        return aic_rt_tls_handle_error(tls_handle);
+    }
+#if !AIC_RT_TLS_OPENSSL
+    (void)label_ptr;
+    (void)context_ptr;
+    (void)has_context;
+    return 5;
+#else
+    char* out = (char*)malloc((size_t)length + 1);
+    if (pthread_mutex_lock(&slot->mutex) != 0) {
+        free(out);
+        return 7;
+    }
+    /* Without the extended master secret (RFC 7627), an attacker can give two connections of
+     * TLS 1.2 the same bytes. */
+    int is_safe =
+        SSL_version(slot->ssl) != TLS1_2_VERSION || SSL_get_extms_support(slot->ssl) == 1;
+    int ok = is_safe &&
+        SSL_export_keying_material(slot->ssl, (unsigned char*)out, (size_t)length, label_ptr,
+            (size_t)label_len, (const unsigned char*)aic_rt_text_start(context_ptr),
+            (size_t)context_len, has_context != 0) == 1;
+    ERR_clear_error();
+    pthread_mutex_unlock(&slot->mutex);
+    if (!ok) {
+        free(out);
+        return 5;
+    }
+    out[length] = '\0';
+    aic_rt_write_text_out(out_ptr, out_len, out, (size_t)length);
     return 0;
 #endif
 }
