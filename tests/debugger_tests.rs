@@ -24,7 +24,7 @@ struct Node { value: Int, next: Option[Box[Node]] }
 enum Tree { Leaf, Fork(Int, Box[Tree]) }
 struct Long { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, text: String }
 enum Shape { Circle(Int), Named(String), Corner(Point), Empty }
-enum Reading { Offset(Wide), Id(UInt128), Amount(Int, Int128) }
+enum Reading { Offset(Wide), Id(UInt128), Amount(Int, Int128, UInt32) }
 
 impl Point {
     fn sum(self: Point) -> Int {
@@ -40,7 +40,8 @@ fn values(n: Int, name: String, p: Point, s: Shape) -> Int effects { io } capabi
     let _names = ["ab", "cde"];
     let _wide = Wide { small: 3, big: 5, tail: 'x' };
     let _offset = Reading::Offset(Wide { small: 7, big: -18446744073709551619i128, tail: 'z' });
-    let _amount = Reading::Amount(23, 18446744073709551617i128);
+    // This number occupies the place of the inactive Offset.tail. It is no Unicode scalar.
+    let _amount = Reading::Amount(23, 18446744073709551617i128, 2619334656u32);
     let _ratio = 2.5;
     let _pair = (7, "seven");
     let _node = Node { value: 1, next: Some(box.new_box(Node { value: 2, next: None })) };
@@ -305,7 +306,12 @@ fn a_debugger_shows_the_values_of_variables() {
         );
         stop.check(
             "_amount",
-            &["variant = Amount", "_0 = 23", "_1 = 18446744073709551617"],
+            &[
+                "variant = Amount",
+                "_0 = 23",
+                "_1 = 18446744073709551617",
+                "_2 = 2619334656",
+            ],
         );
         assert!(stop.value("_ratio").starts_with("2.5 "), "{}", stop.text);
         stop.check("_pair", &["_0 = 7", "_1 = ", "\"seven\""]);
@@ -395,7 +401,12 @@ fn the_script_shows_values_as_the_source_has_them() {
         values.check("_offset", &["Offset", "big = -18446744073709551619", "'z"]);
         values.check(
             "_amount",
-            &["Amount", "_0 = 23", "_1 = 18446744073709551617"],
+            &[
+                "Amount",
+                "_0 = 23",
+                "_1 = 18446744073709551617",
+                "_2 = 2619334656",
+            ],
         );
         assert!(!values.text.contains("Named"), "{}", values.text);
         assert!(!values.text.contains("Corner"), "{}", values.text);

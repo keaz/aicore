@@ -269,7 +269,16 @@ impl Generator<'_> {
             | LType::UInt128 => return number("DW_ATE_unsigned"),
             LType::Float32 | LType::Float64 => return number("DW_ATE_float"),
             LType::Bool => return number("DW_ATE_boolean"),
-            LType::Char => return number("DW_ATE_UTF"),
+            LType::Char => {
+                // GDB uses the name char32_t to read one code point. With only DW_ATE_UTF
+                // it reads four UTF-8 bytes, and can crash on the bytes of another variant.
+                let scalar = self.debug_node("base of Char", || {
+                    "!DIBasicType(name: \"char32_t\", size: 32, encoding: DW_ATE_UTF)".to_string()
+                });
+                return format!(
+                    "!DIDerivedType(tag: DW_TAG_typedef, name: \"{name}\", baseType: !{scalar})"
+                );
+            }
             LType::Ref { target, .. } => {
                 let target = self.debug_type(target);
                 return pointer(target);

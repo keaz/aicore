@@ -5099,6 +5099,17 @@ fn main() -> Int { 0 }
     );
     let old = super::debug_types::with_old_layout(&llvm);
     for (text, stride, size) in [(&llvm, 384, 896), (&old, 256, 576)] {
+        let scalar = text
+            .lines()
+            .find_map(|line| {
+                line.strip_suffix(
+                    " = !DIBasicType(name: \"char32_t\", size: 32, encoding: DW_ATE_UTF)",
+                )
+            })
+            .expect("the debugger reads one 32-bit code point");
+        assert!(text.contains(&format!(
+            "!DIDerivedType(tag: DW_TAG_typedef, name: \"Char\", baseType: {scalar})"
+        )));
         assert!(text.contains("name: \"Empty\", size: 8, elements: !{}"));
         assert!(text.contains("name: \"Inner[Int8]\", size: 64,"));
         assert!(text.contains(&format!("name: \"Inner[Int128]\", size: {stride},")));

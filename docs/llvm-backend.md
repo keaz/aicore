@@ -243,6 +243,8 @@ Some enums need no number. This is so for two variants when one has no payload a
 
 A payload containing `Int128` or `UInt128` shares the area even when the integer is inside another enum or a struct. For example, variants holding `(UInt128, String)`, `(UInt128, Int)`, `(UInt128, Bool)` and `(UInt128, Char)` together take 64 bytes on macOS arm64, including the tag. On x86-64 before LLVM 18 the alignment of the integer is 8 bytes and the same enum takes 48. On wasm32 before LLVM 20 the integer also has an alignment of 8 bytes. A reference sees the same layout as a standalone payload in either case. See [wide_enum.aic](../examples/types/wide_enum.aic).
 
+The debugger script shows only the active variant. Without the script, GDB can also print the same bytes as fields of the other variants. The debug information names `Char` as an alias of `char32_t` so GDB reads one 32-bit value even when a different variant stores an integer there.
+
 Built-in templates are included:
 
 - `Option[T]` -> variants `None`, `Some(T)`
