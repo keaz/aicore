@@ -175,6 +175,7 @@ fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capab
 fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }
 fn file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs }
+fn file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }
 fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
@@ -183,6 +184,7 @@ fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabil
 fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn sync_dir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs }
 fn scratch_dir() -> Result[Dir, FsError] effects { fs }
 ```
@@ -191,6 +193,7 @@ Notes:
 
 - File-handle table capacity is bounded (`1024` runtime slots).
 - Writes to a handle wait in a buffer until `file_flush`, `file_close` or the end of the program: see [When a write reaches the file](io-filesystem.md#when-a-write-reaches-the-file).
+- `file_sync` and `sync_dir` wait until data is on the disk: see [When a write survives a loss of power](io-filesystem.md#when-a-write-survives-a-loss-of-power).
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
 - `open_*` and `file_*` are the current handle lifecycle APIs; always pair `open_*` with `file_close`.
 - `list_dir` returns the names in one directory. `walk_dir` returns the names of everything below a directory, relative to it, such as `a/b.txt`. It lists links and does not follow them.

@@ -6728,6 +6728,11 @@ int64_t aic_rt_fs_dir_delete(int64_t handle, const char* name_ptr, int64_t name_
     return AIC_RT_DIR_UNSUPPORTED;
 }
 
+int64_t aic_rt_fs_dir_sync(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)aic_rt_fs_dir_exists(handle, name_ptr, name_len, name_cap);
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
 static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir) {
     (void)scratch;
     (void)dir;
@@ -7169,6 +7174,25 @@ int64_t aic_rt_fs_dir_create(int64_t handle, const char* name_ptr, int64_t name_
 int64_t aic_rt_fs_dir_delete(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
     (void)name_cap;
     return aic_rt_dir_change(handle, name_ptr, name_len, "dir_delete", aic_rt_dir_delete_entry);
+}
+
+/* Forces the names in the directory `name` to disk, see aic_rt_fs_sync_dir. */
+int64_t aic_rt_fs_dir_sync(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)name_cap;
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, "dir_sync_dir", &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    int fd = aic_rt_dir_openat(fileno(slot->file), name, O_RDONLY | O_DIRECTORY, 0);
+    int err = errno;
+    aic_rt_dir_end(slot, name);
+    if (fd < 0) {
+        return aic_rt_dir_map_errno(err);
+    }
+    err = aic_rt_fs_sync_dir_fd(fd);
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
 }
 
 /* Makes a new, empty directory for temporary files. It goes away with its handle. */

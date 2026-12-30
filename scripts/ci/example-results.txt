@@ -494,6 +494,7 @@ examples/io/postgres_tls_scram_reference.aic check
 examples/io/process_pipeline.aic exits 42
 examples/io/prod_t1_intrinsics_runtime_smoke.aic prints 42
 examples/io/raii_file_cleanup.aic prints 42
+examples/io/replace_file_safely.aic prints 1
 examples/io/run_program.aic prints name: converting photo.png; echo INJECTED (status 0)
 examples/io/scoped_directory.aic fmt
 examples/io/scoped_directory.aic prints 42

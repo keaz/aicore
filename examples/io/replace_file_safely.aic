@@ -1,0 +1,50 @@
+module examples.replace_file_safely;
+
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+/// Replaces the file `name` in the directory `folder`. After `Ok(true)` the new content lasts, also
+/// when the machine loses its power. Before that, and after an error, `name` has the old content or
+/// the new one, and never a part of it.
+fn replace(folder: String, name: String, content: String) -> Result[Bool, FsError]
+    effects { fs }
+    capabilities { fs }
+{
+    let old = f"{folder}/{name}";
+    let new = f"{old}.new";
+    // 1. The new content goes to a file of its own, and to the disk.
+    let file = fs.open_write(new)?;
+    fs.file_write_str(file, content)?;
+    fs.file_sync(file)?;
+    fs.file_close(file)?;
+    // 2. One step gives it the name of the old file.
+    fs.move(new, old)?;
+    // 3. The name goes to the disk too.
+    fs.sync_dir(folder)
+}
+
+fn show(path: String) -> () effects { fs, io } capabilities { fs, io } {
+    println_str(fs.read_text(path).unwrap_or("no file"));
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let Ok(folder) = fs.temp_dir("aic_replace_") else {
+        return 1;
+    };
+    let settings = f"{folder}/settings.txt";
+    for text in ["port=80", "port=443"] {
+        if replace(folder, "settings.txt", text).is_err() {
+            return 1;
+        };
+        show(settings);
+    };
+    // A second start of the program finds no file of a replacement that did not end.
+    println_int(fs.list_dir(folder).unwrap_or([]).len());
+    if fs.delete(settings).is_ok() && fs.rmdir(folder).is_ok() {
+        0
+    } else {
+        1
+    }
+}

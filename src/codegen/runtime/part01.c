@@ -11048,6 +11048,7 @@ typedef struct {
     size_t used;           /* bytes of `buffer` with text */
     size_t sent;           /* how many of them the system has */
     int has_failed;        /* the system refused the rest the last time */
+    int lost;              /* the `errno` of a failed `file_sync`, see part02.c, or 0 */
 } AicFsFileSlot;
 static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
 static int64_t aic_rt_fs_file_table_limit = AIC_RT_SLOT_MAX;
@@ -11126,6 +11127,9 @@ static int aic_rt_fs_file_leave(AicFsFileSlot* slot) {
     FILE* file = slot->file;
     AicScratchDir* scratch = slot->scratch;
     int err = aic_rt_fs_file_send(slot);
+    if (err == 0) {
+        err = slot->lost;
+    }
     aic_rt_sys_free(atomic_load_explicit(&slot->buffer, memory_order_relaxed));
     slot->file = NULL;
     slot->scratch = NULL;
@@ -11184,6 +11188,7 @@ static int64_t aic_rt_fs_store_file(
     slot->used = 0;
     slot->sent = 0;
     slot->has_failed = 0;
+    slot->lost = 0;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;

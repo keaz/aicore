@@ -1,5 +1,5 @@
-//! The calls behind `Dir` and `ReadDir` of `std.fs`. The runtime is at the end of
-//! `runtime/part03.c`.
+//! The calls behind `Dir` and `ReadDir` of `std.fs`, and those that force data to disk. The
+//! runtime is at the end of `runtime/part03.c` and in `runtime/part02.c`.
 
 use super::*;
 
@@ -36,6 +36,9 @@ fn runtime_call(intrinsic: &str) -> Option<(&'static str, &'static str, Output)>
         "aic_fs_dir_list_intrinsic" => ("aic_rt_fs_dir_list", PLAIN, Output::Names),
         "aic_fs_dir_create_intrinsic" => ("aic_rt_fs_dir_create", PLAIN, Output::Done),
         "aic_fs_dir_delete_intrinsic" => ("aic_rt_fs_dir_delete", PLAIN, Output::Done),
+        "aic_fs_dir_sync_intrinsic" => ("aic_rt_fs_dir_sync", PLAIN, Output::Done),
+        "aic_fs_sync_dir_intrinsic" => ("aic_rt_fs_sync_dir", PLAIN, Output::Done),
+        "aic_fs_file_sync_intrinsic" => ("aic_rt_fs_file_sync", PLAIN, Output::Done),
         _ => return None,
     })
 }

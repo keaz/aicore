@@ -2432,6 +2432,12 @@
     {
       "module": "std.deque",
       "kind": "fn",
+      "signature": "needs_deque_split(length: Int) -> Bool",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.deque",
+      "kind": "fn",
       "signature": "new_deque[T]() -> Deque[T]"
     },
     {
@@ -2480,6 +2486,16 @@
       "modes": {
         "q": "borrows"
       }
+    },
+    {
+      "module": "std.deque",
+      "kind": "fn",
+      "signature": "split_deque_side[T](full: Vec[T], empty: Vec[T]) -> Tuple[Option[T], Vec[T], Vec[T]]",
+      "modes": {
+        "empty": "takes",
+        "full": "takes"
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.deque",
@@ -2723,6 +2739,11 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "Dir::sync_dir(self: Self, name: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "Dir::write_text(self: Self, name: String, content: String) -> Result[Bool, FsError] effects { fs }"
     },
     {
@@ -2888,6 +2909,14 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_dir_sync_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_dir_write_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "dir": "borrows"
@@ -2918,6 +2947,14 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_file_sync_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "file": "borrows"
       }
@@ -2994,6 +3031,11 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "aic_fs_set_readonly_intrinsic(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_sync_dir_intrinsic(path: String) -> Result[Bool, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -3222,6 +3264,14 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }",
       "modes": {
         "file": "borrows"
@@ -3395,6 +3445,11 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "sync_dir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }"
     },
     {
@@ -3432,6 +3487,7 @@
         "read_only.self": "borrows",
         "read_text.self": "borrows",
         "subdir.self": "borrows",
+        "sync_dir.self": "borrows",
         "write_text.self": "borrows"
       }
     },

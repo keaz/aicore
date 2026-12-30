@@ -202,6 +202,7 @@ const WITHOUT_MEMORY: &[&str] = &[
     "fcntl",
     "fstat",
     "fstatat",
+    "fsync",
     "ftruncate",
     "getentropy",
     "getenv",

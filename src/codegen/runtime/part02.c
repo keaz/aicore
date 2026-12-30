@@ -667,6 +667,173 @@ int64_t aic_rt_fs_file_flush(int64_t handle) {
     return refused != 0 ? refused : aic_rt_fs_file_send_open(handle);
 }
 
+/*
+ * Forcing data to disk.
+ *
+ * A system reports only once that it lost data. After an error of `fsync`, Linux takes the
+ * pages for written, and the next call says that all is well. So the runtime remembers the
+ * first error, and each later call for the same file returns it again: for a file in its
+ * slot, and for a directory in a list, because each call opens the directory anew.
+ *
+ * The lock keeps a second thread from asking the system after the error and before the
+ * runtime has remembered it. Several files share one lock, which costs time and nothing else.
+ */
+#define AIC_RT_FS_SYNC_LOCKS 8
+static pthread_mutex_t aic_rt_fs_sync_locks[AIC_RT_FS_SYNC_LOCKS] = {
+    PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER,
+    PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER,
+    PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER,
+};
+
+#ifdef _WIN32
+static int aic_rt_fs_force(AicFsFileSlot* slot) {
+    return fflush(slot->file) == 0 && _commit(_fileno(slot->file)) == 0 ? 0 : errno;
+}
+#else
+/* These errors say that the file or its file system knows no such call. No data is lost. */
+static int aic_rt_fs_cannot_force(int err) {
+    return err == EINVAL || err == ENOTSUP || err == EOPNOTSUPP || err == ENOTTY ||
+        err == ENOSYS || err == EROFS;
+}
+
+/* Waits until the drive has all that the system knows of this file or directory. Returns 0
+ * or the `errno`. */
+static int aic_rt_fs_force_fd(int fd) {
+#ifdef F_FULLFSYNC
+    /* `fsync` of macOS leaves data in the memory of the drive. */
+    int full;
+    do {
+        full = fcntl(fd, F_FULLFSYNC);
+    } while (full == -1 && errno == EINTR);
+    if (full != -1) {
+        return 0;
+    }
+    if (!aic_rt_fs_cannot_force(errno)) {
+        return errno;
+    }
+#endif
+    int result;
+    do {
+        result = fsync(fd);
+    } while (result != 0 && errno == EINTR);
+    return result == 0 ? 0 : errno;
+}
+
+static int aic_rt_fs_force(AicFsFileSlot* slot) {
+    return aic_rt_fs_force_fd(fileno(slot->file));
+}
+#endif
+
+/* Writes the texts that wait, and waits until the drive has them. The lock of the file is
+ * free during the long wait, so other threads can write. */
+int64_t aic_rt_fs_file_sync(int64_t handle) {
+    int64_t refused = aic_rt_fs_file_refused(handle, "file_sync");
+    if (refused != 0) {
+        return refused;
+    }
+    AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
+    if (slot == NULL) {
+        return 4;
+    }
+    pthread_mutex_t* lock = &aic_rt_fs_sync_locks[slot->header.index % AIC_RT_FS_SYNC_LOCKS];
+    (void)pthread_mutex_lock(lock);
+    int err = slot->lost;
+    if (err == 0) {
+        aic_rt_file_lock(slot->file);
+        err = aic_rt_fs_file_send(slot);
+        aic_rt_file_unlock(slot->file);
+        if (err == 0) {
+            err = aic_rt_fs_force(slot);
+#ifndef _WIN32
+            slot->lost = aic_rt_fs_cannot_force(err) ? 0 : err;
+#else
+            slot->lost = err;
+#endif
+        }
+    }
+    (void)pthread_mutex_unlock(lock);
+    (void)aic_rt_fs_file_leave(slot);
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
+}
+
+#ifndef _WIN32
+/* A directory whose names could be lost. */
+typedef struct AicFsLostDir {
+    struct AicFsLostDir* next;
+    dev_t device;
+    ino_t number;
+    int err;
+} AicFsLostDir;
+
+static _Atomic(AicFsLostDir*) aic_rt_fs_lost_dirs;
+
+/* Forces the names in the open directory to disk and closes it. Returns 0 or the `errno`. */
+static int aic_rt_fs_sync_dir_fd(int fd) {
+    struct stat info;
+    if (fstat(fd, &info) != 0) {
+        int err = errno;
+        close(fd);
+        return err;
+    }
+    pthread_mutex_t* lock =
+        &aic_rt_fs_sync_locks[(uint64_t)info.st_ino % AIC_RT_FS_SYNC_LOCKS];
+    (void)pthread_mutex_lock(lock);
+    int err = 0;
+    const AicFsLostDir* known =
+        atomic_load_explicit(&aic_rt_fs_lost_dirs, memory_order_acquire);
+    for (; known != NULL && err == 0; known = known->next) {
+        if (known->device == info.st_dev && known->number == info.st_ino) {
+            err = known->err;
+        }
+    }
+    if (err == 0) {
+        err = aic_rt_fs_force_fd(fd);
+        if (err != 0 && !aic_rt_fs_cannot_force(err)) {
+            AicFsLostDir* lost = (AicFsLostDir*)aic_rt_sys_malloc(sizeof(AicFsLostDir));
+            *lost = (AicFsLostDir){NULL, info.st_dev, info.st_ino, err};
+            lost->next = atomic_load_explicit(&aic_rt_fs_lost_dirs, memory_order_relaxed);
+            while (!atomic_compare_exchange_weak_explicit(
+                &aic_rt_fs_lost_dirs,
+                &lost->next,
+                lost,
+                memory_order_release,
+                memory_order_relaxed
+            )) {
+            }
+        }
+    }
+    (void)pthread_mutex_unlock(lock);
+    close(fd);
+    return err;
+}
+#endif
+
+int64_t aic_rt_fs_sync_dir(const char* path_ptr, int64_t path_len, int64_t path_cap) {
+    (void)path_cap;
+    AIC_RT_SANDBOX_BLOCK_FS("sync_dir", 2);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
+    if (path == NULL) {
+        return 4;
+    }
+    if (aic_rt_fs_invalid_input_path(path)) {
+        free(path);
+        return 4;
+    }
+#ifdef _WIN32
+    /* Windows has no such call for a directory. */
+    free(path);
+    return 5;
+#else
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int err = fd < 0 ? errno : 0;
+    free(path);
+    if (fd >= 0) {
+        err = aic_rt_fs_sync_dir_fd(fd);
+    }
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
+#endif
+}
+
 /* File writes and flushes use the same FsError mapping as map_fs_err_to_io_code. */
 static int64_t aic_rt_io_file_result(int64_t err) {
     if (err == 0 || err == 1) {

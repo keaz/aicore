@@ -225,6 +225,10 @@ intrinsic fn aic_fs_file_write_str_intrinsic(file: FileHandle, content: String) 
 
 /// The runtime part of `file_flush`.
 intrinsic fn aic_fs_file_flush_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `file_sync`.
+intrinsic fn aic_fs_file_sync_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
+
 /// The runtime part of `file_close`.
 intrinsic fn aic_fs_file_close_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs };
 
@@ -248,6 +252,9 @@ intrinsic fn aic_fs_read_symlink_intrinsic(path: String) -> Result[String, FsErr
 
 /// The runtime part of `set_readonly`.
 intrinsic fn aic_fs_set_readonly_intrinsic(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `sync_dir`.
+intrinsic fn aic_fs_sync_dir_intrinsic(path: String) -> Result[Bool, FsError] effects { fs };
 
 /// The runtime part of `open_dir`.
 intrinsic fn aic_fs_dir_open_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
@@ -287,6 +294,9 @@ intrinsic fn aic_fs_dir_create_intrinsic(dir: FileHandle, name: String) -> Resul
 
 /// The runtime part of `delete`.
 intrinsic fn aic_fs_dir_delete_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
+
+/// The runtime part of `sync_dir` of a `Dir`.
+intrinsic fn aic_fs_dir_sync_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
 
 /// Whether a new async operation may start: `Ok(false)` after `async_shutdown`, and
 /// `Err(Timeout())` when too many run already. The runtime part of the functions with `_submit`.
@@ -1863,7 +1873,7 @@ fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] ef
 /// Gives all earlier writes to the system, and leaves the file open. Then other programs and other
 /// handles see them, for example in a log, and they are safe when this program is killed. The
 /// system can still keep them in its own memory, so this does not protect them when the machine
-/// loses its power.
+/// loses its power: `file_sync` does.
 ///
 /// After an error, the data is still there, and the next call tries again. `InvalidInput` for a
 /// file that is closed. For a file without writes it does nothing and returns `Ok(true)`.
@@ -1877,6 +1887,45 @@ fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] ef
 /// ```
 fn file_flush(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
     aic_fs_file_flush_intrinsic(file)
+}
+
+/// Writes all earlier texts of this file to the disk and waits until they are there. After
+/// `Ok(true)` they last, also when the machine loses its power. This is much slower than
+/// `file_flush`, so call it once for several texts that belong together.
+///
+/// A new file also needs its name on the disk: call `sync_dir` for its directory. The example
+/// replaces a file so that it has the old or the new content at any time, and never a part.
+///
+/// After an error, do not trust the content of the file since the last `file_sync` that worked: any
+/// part of it can be missing on the disk, also when this program can still read it. The system
+/// forgets such an error, so this function keeps it: each later `file_sync` of this handle and its
+/// `file_close` fail too. Write the content again, to a new file. One case is different: when the
+/// texts do not reach the system, for example on a full disk, nothing is lost, and the next call
+/// tries again, as after `file_flush`.
+///
+/// On macOS this also empties the memory of the drive (`F_FULLFSYNC`). A file system without that
+/// call, for example some network drives, gets a plain `fsync`, and the drive can then still lose
+/// the data. On other systems it is `fsync`, and a drive that hides its own memory from the system
+/// can do the same.
+///
+/// `InvalidInput` for a file that is closed. An error too for something that has no disk, such as a
+/// pipe.
+///
+/// ## Example
+/// ```aic
+/// fn save(name: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
+///     let file = fs.open_write(f"{name}.new")?;
+///     fs.file_write_str(file, content)?;
+///     fs.file_sync(file)?;
+///     fs.file_close(file)?;
+///     fs.move(f"{name}.new", name)?;
+///     fs.sync_dir(".")
+/// }
+/// assert(save("settings.txt", "port=80").is_ok());
+/// assert_eq(fs.read_text("settings.txt").unwrap_or(""), "port=80");
+/// ```
+fn file_sync(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
+    aic_fs_file_sync_intrinsic(file)
 }
 
 /// Closes a file before its owner goes away, and returns `Ok(true)`. All writes are in the file
@@ -1993,6 +2042,30 @@ fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabili
 /// ```
 fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_set_readonly_intrinsic(path, readonly)
+}
+
+/// Writes the names in the directory `path` to the disk and waits until they are there. After
+/// `Ok(true)`, each earlier new file, `move` and `delete` in it lasts, also when the machine loses
+/// its power. The content of the files is not a part of this: see `file_sync`. For a new directory,
+/// call it for the directory around it too.
+///
+/// After an error, each change of a name since the last call that worked can be undone after a loss
+/// of power. The system forgets such an error, so this function keeps it: each later call for the
+/// same directory fails too, until the program ends. After a new start, look at what is there.
+///
+/// `NotFound` when there is no such directory, and `Io` for a file and on Windows. It is an error
+/// when the file system cannot do this for a directory. The rules for macOS are those of
+/// `file_sync`.
+///
+/// ## Example
+/// ```aic
+/// assert(fs.mkdir("mail").is_ok());
+/// assert(fs.write_text("mail/1.new", "hello").is_ok());
+/// assert(fs.move("mail/1.new", "mail/1.txt").is_ok());
+/// assert(fs.sync_dir("mail").is_ok());
+/// ```
+fn sync_dir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
+    aic_fs_sync_dir_intrinsic(path)
 }
 
 /// Opens the directory `path` as a `Dir`, which works without `capabilities { fs }`. This function
@@ -2212,6 +2285,23 @@ impl Dir {
     /// ```
     fn delete(self, name: String) -> Result[Bool, FsError] effects { fs } {
         aic_fs_dir_delete_intrinsic(self.handle, name)
+    }
+
+    /// Writes the names in the directory `name` to the disk and waits until they are there, so that
+    /// each earlier new file and `delete` in it lasts. `sync_dir(".")` does it for this directory.
+    /// The rest is as for `fs.sync_dir`, also after an error. `PermissionDenied` for a name that
+    /// leads out of the directory, `InvalidInput` for an empty name.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+    /// let Ok(file) = dir.open_write("a.txt") else { panic("no file") };
+    /// assert(fs.file_write_str(file, "one").is_ok());
+    /// assert(fs.file_sync(file).is_ok());
+    /// assert(dir.sync_dir(".").is_ok());
+    /// ```
+    fn sync_dir(self, name: String) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_dir_sync_intrinsic(self.handle, name)
     }
 }
 

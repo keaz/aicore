@@ -70,6 +70,19 @@ fn map_index_numbers_survive_rebuilds() {
     assert_prints("map_index", &["-fsanitize=thread"], runs);
 }
 
+/// `file_sync` and `sync_dir` call the system, and an error of it stays (#747).
+#[cfg(unix)]
+#[test]
+fn a_sync_reaches_the_system_and_keeps_its_error() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().to_str().expect("a UTF-8 path");
+    assert_prints(
+        "file_sync",
+        &["-fno-sanitize-recover=all", "-fsanitize=address,undefined"],
+        &[(&[path], "on disk\n")],
+    );
+}
+
 /// The functions that #571 replaced are in `compare_old.c`.
 #[test]
 fn faster_functions_give_the_old_results() {

@@ -15,6 +15,7 @@ It covers the current surface: byte APIs, file-handle APIs, directory helpers, s
 - Error categories are stable and deterministic across platforms.
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
 - `open_read` / `open_write` / `open_append` and `file_read_line` / `file_write_str` / `file_flush` / `file_close` are the handle lifecycle APIs. Writes wait in a buffer: see [When a write reaches the file](#when-a-write-reaches-the-file).
+- `file_sync` and `sync_dir` force data to the disk: see [When a write survives a loss of power](#when-a-write-survives-a-loss-of-power).
 - `mkdir`, `mkdir_all`, `rmdir`, `list_dir`, `walk_dir`, `temp_file`, and `temp_dir` cover directory and temp-path workflows.
 - `create_symlink`, `read_symlink`, and `set_readonly` are explicit and may fail differently by platform.
 - `open_dir` and `scratch_dir` give a `Dir`, a value for one directory: see [One directory only](#one-directory-only).
@@ -95,10 +96,46 @@ Each file handle has a buffer of 8 KiB for its writes. Many short texts then nee
 - **Others who read the file** see what is written, and not what waits. This includes `read_text`, `metadata` and `copy` in the same program, a second handle, and a program that `std.proc` starts. Call `file_flush` before.
 - **Texts stay whole.** The buffer is never filled with a part of a text. So lines that several programs add to one file from `open_append` do not get mixed up, when each line is one text of less than 8 KiB.
 - **After an error**, for example of a full disk, the text of this call is not accepted, and the texts from before still wait. The next write, `file_flush` or `file_close` starts again at the first missing byte. `file_close` closes the file also after an error, so call `file_flush` first when you want to try again.
-- `file_flush` gives the data to the system. It does not wait until the data is on the disk.
+- `file_flush` gives the data to the system. It does not wait until the data is on the disk: `file_sync` does.
 - A handle can read or write, and never both, so a read cannot miss a text that waits in the same handle.
 
 [`examples/io/file_flush.aic`](../examples/io/file_flush.aic) shows a log that others read while the program runs.
+
+## When a write survives a loss of power
+
+The system keeps written data in its own memory for some seconds before it goes to the disk. When the machine loses its power in that time, the data is lost. Two functions wait until it is on the disk. They take milliseconds, so call them once for all texts that belong together.
+
+| Function | What lasts after `Ok(true)` |
+|---|---|
+| `file_sync(file)` | All texts that this program wrote to the file before |
+| `sync_dir(path)`, `dir.sync_dir(name)` of a `Dir` | The names in the directory: each new file, `move` and `delete` before |
+
+A new file needs both: its content, and its name in the directory. To replace a file so that nobody ever sees a part of it, take these four steps:
+
+```aic fragment
+let file = fs.open_write(new)?;
+fs.file_write_str(file, content)?;
+fs.file_sync(file)?;    // 1. the new content is on the disk
+fs.file_close(file)?;   // 2. nobody writes to it any more
+fs.move(new, old)?;     // 3. the new file has the old name
+fs.sync_dir(folder)?;   // 4. the name is on the disk
+```
+
+Both files have to be in the same directory. Without step 1, the file can be empty after a loss of power, and without step 4 it can have the old content. [`examples/io/replace_file_safely.aic`](../examples/io/replace_file_safely.aic) is the whole program.
+
+**After an error**, the system does not say which data it lost, and it forgets the error. So:
+
+- Do not trust what was written since the last `file_sync` that worked. Reading the file shows nothing, because the data can still be in the memory of the system.
+- Each later `file_sync` of the same handle fails too, and so does its `file_close`. Write the content again, to a new file. In the four steps above, the old file is still whole.
+- Each later `sync_dir` of the same directory fails too, until the program ends.
+- A full disk is different when the texts do not reach the system. Nothing is lost then: they wait in the buffer, and the next call tries again.
+- `sync_dir` or `file_sync` can also fail because the file system or the file has no such function, for example a pipe. Nothing is lost then, and nothing is safe either.
+
+**Systems**
+
+- Linux: both are `fsync`.
+- macOS: `fsync` leaves the data in the memory of the drive. So both use `F_FULLFSYNC`, which empties that memory too. Some file systems do not have it, for example network drives. They get a plain `fsync`, and the drive can then lose data that it said it has.
+- Windows: `file_sync` is `_commit`. A directory has no such call, so `sync_dir` returns `Io`.
 
 ## One directory only
 
@@ -120,6 +157,7 @@ impl Dir {
     fn open_write(self, name: String) -> Result[FileHandle, FsError] effects { fs }
     fn create_dir(self, name: String) -> Result[Bool, FsError] effects { fs }
     fn delete(self, name: String) -> Result[Bool, FsError] effects { fs }
+    fn sync_dir(self, name: String) -> Result[Bool, FsError] effects { fs }
 }
 ```
 
@@ -178,6 +216,7 @@ LLVM runtime functions used by codegen:
 - `aic_rt_fs_temp_file`
 - `aic_rt_fs_temp_dir`
 - `aic_rt_fs_file_write_str`, `aic_rt_fs_file_flush` and `aic_rt_fs_file_close`, which share the buffer of a handle
+- `aic_rt_fs_file_sync` and `aic_rt_fs_sync_dir`
 - `aic_rt_fs_dir_*`, for `Dir` and `ReadDir` (`src/codegen/runtime/part03.c`)
 
 These are implemented in the C runtime that the code generator links (`src/codegen/runtime/`).
