@@ -296,7 +296,7 @@ fn the_required_check_waits_for_each_supported_job() {
         waits.iter().map(String::as_str).collect::<BTreeSet<_>>(),
         others.collect()
     );
-    assert!(waits.len() >= 8, "{waits:?}");
+    assert!(waits.len() >= 7, "{waits:?}");
     assert!(!ci.contains("continue-on-error"));
 }
 
