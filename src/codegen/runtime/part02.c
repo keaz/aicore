@@ -3153,12 +3153,20 @@ static void aic_rt_map_entries_free(unsigned char** entries) {
     free(*entries);
 }
 
+static void aic_rt_map_storage_user_added(AicMapSlot* slot) {
+    (void)atomic_fetch_add_explicit(slot->users, 1, memory_order_relaxed);
+}
+
+static int aic_rt_map_storage_user_is_last(const AicMapSlot* taken) {
+    return atomic_fetch_sub_explicit(taken->users, 1, memory_order_acq_rel) == 1;
+}
+
 static void aic_rt_map_release_all(const AicMapSlot* taken) {
     if (taken->entries == NULL) {
         return;
     }
     if (taken->users != NULL) {
-        if (atomic_fetch_sub_explicit(taken->users, 1, memory_order_acq_rel) > 1) {
+        if (!aic_rt_map_storage_user_is_last(taken)) {
             return;
         }
         free(taken->users);
@@ -3313,7 +3321,7 @@ static int64_t aic_rt_map_new_fork(AicMapSlot* slot, AicMapSlot** out) {
         slot->users = (atomic_size_t*)malloc(sizeof(atomic_size_t));
         atomic_init(slot->users, 1);
     }
-    (void)atomic_fetch_add_explicit(slot->users, 1, memory_order_relaxed);
+    aic_rt_map_storage_user_added(slot);
     fork->entries = slot->entries;
     fork->hashes = slot->hashes;
     fork->index = slot->index;

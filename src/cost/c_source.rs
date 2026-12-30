@@ -49,6 +49,9 @@ const PRIMITIVES: &[(&str, &[Operation])] = &[
     ("aic_rt_net_async_op_end", &[Operation::Release]),
     ("aic_rt_async_op_retain", &[Operation::Retain]),
     ("aic_rt_async_op_end", &[Operation::Release]),
+    // The maps that have one storage together, after `read_lock` or `arc_get`.
+    ("aic_rt_map_storage_user_added", &[Operation::Retain]),
+    ("aic_rt_map_storage_user_is_last", &[Operation::Release]),
 ];
 
 /// Memory for the runtime itself: lists for its walks, tables of handles, its own
