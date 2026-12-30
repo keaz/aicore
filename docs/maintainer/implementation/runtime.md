@@ -271,7 +271,7 @@ User-facing rules: [Channels and Locks Close Themselves](../../io-concurrency-ru
 |---|---|
 | 0 | Moved away or a second reference: the end does nothing. |
 | 1 (`DROP_FLAG_SET`) | The end gives the value back and unlocks. `filled_guard` sets it for a new guard and for a new `value`. |
-| -1 (`GUARD_EMPTY`) | The value moved out (`note_guards_emptied`): the end closes the lock. |
+| below 0 (`GUARD_NOT_COMPLETE`) | The value or a part of it moved out (`note_guards_emptied`): the end closes the lock. Each part with one owner has a bit (`movable_guard_parts`), and all parts after `MAX_GUARD_PARTS` share one that is never cleared. A new value for the part clears its bit (`note_guard_filled`), and the last one makes the flag 1 again. |
 | above 1 | Shared with a second owner, as for other drop flags. |
 
 `gen_guard_end_call` stores the value and calls `aic_rt_conc_guard_end`. `unlock_guard` is `aic_conc_guard_end_intrinsic`, which takes its argument. A plain `let g2 = g` in `std` would only be a second name, and the guard of the caller would end later.

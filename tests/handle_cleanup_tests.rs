@@ -873,6 +873,123 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
 }
 
+/// A part that moved out of a guard and came back leaves the lock open (#745). The lock
+/// closes only when a part is still away at the end of the guard.
+#[test]
+fn a_guard_whose_parts_came_back_opens_its_lock() {
+    assert_output(
+        r#"
+struct Inner { m: Map[Int, String], n: Int }
+struct Store { m: Map[Int, String], names: Set[String], inner: Inner, boxed: Box[Inner], maybe: Option[Map[Int, String]], rev: Int }
+
+fn store() -> Store {
+    Store {
+        m: map.insert(map.new_map(), 1, "old"),
+        names: set.new_set(),
+        inner: Inner { m: map.new_map(), n: 0 },
+        boxed: box.new_box(Inner { m: map.new_map(), n: 0 }),
+        maybe: Some(map.new_map()),
+        rev: 1,
+    }
+}
+fn state(s: Mutex[Store]) -> String effects { concurrency } capabilities { concurrency } {
+    match concurrent.try_lock(s) {
+        Ok(g) => f"open {map.size(g.value.m)} {map.size(g.value.inner.m)} {set.set_size(g.value.names)}",
+        Err(Closed) => "closed",
+        Err(_) => "other",
+    }
+}
+fn step(fails: Bool) -> Result[Int, ConcurrencyError] { if fails { Err(Timeout()) } else { Ok(1) } }
+fn use_up(m: Map[Int, String]) -> Int { let list = [m]; list.len() }
+
+fn field(s: Mutex[Store]) -> () effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return () };
+    let mut g = held;
+    g.value.m = map.insert(g.value.m, 2, "new");
+    g.value.names = set.add(g.value.names, "a");
+    g.value.rev += 1;
+}
+fn deep(s: Mutex[Store]) -> () effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return () };
+    let mut g = held;
+    g.value.inner.m = map.insert(g.value.inner.m, 2, "new");
+    g.value.inner = Inner { m: map.insert(g.value.inner.m, 3, "more"), n: 1 };
+    let old = g.value.inner.m;
+    g.value.inner = Inner { m: old, n: 2 };
+}
+fn both(s: Mutex[Store], back: Bool) -> () effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return () };
+    let mut g = held;
+    let a = g.value.m;
+    let b = g.value.inner.m;
+    g.value.m = b;
+    if back { g.value.inner.m = a; };
+}
+fn early(s: Mutex[Store], fails: Bool) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return Ok(0) };
+    let mut g = held;
+    let away = g.value.m;
+    let n = step(fails)?;
+    g.value.m = away;
+    Ok(n)
+}
+fn after(s: Mutex[Store]) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut g = concurrent.lock(s)?;
+    g.value.m = map.insert(g.value.m, 5, "x");
+    step(true)
+}
+fn loops(s: Mutex[Store], back: Bool) -> () effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return () };
+    let mut g = held;
+    let mut seen = 0;
+    for i in [1, 2, 3] {
+        g.value.m = map.insert(map.new_map(), i, "x");
+        seen += use_up(g.value.m);
+    }
+    if back { g.value.m = map.new_map(); };
+}
+fn whole(s: Mutex[Store]) -> () effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return () };
+    let mut g = held;
+    let _ = use_up(g.value.m);
+    g.value = store();
+}
+fn through(g: RefMut[MutexGuard[Store]]) -> () { g.value.m = map.insert(g.value.m, 7, "ref"); }
+fn by_ref(s: Mutex[Store]) -> () effects { concurrency } capabilities { concurrency } {
+    let Ok(held) = concurrent.lock(s) else { return () };
+    let mut g = held;
+    through(&mut g);
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let s = concurrent.new_mutex(store());
+    field(s); println_str(state(s));
+    deep(s); println_str(state(s));
+    both(s, true); println_str(state(s));
+    let _ = early(s, false); println_str(state(s));
+    let _ = after(s); println_str(state(s));
+    loops(s, true); println_str(state(s));
+    whole(s); println_str(state(s));
+    by_ref(s); println_str(state(s));
+    println_str("away");
+    let t = concurrent.new_mutex(store()); both(t, false); println_str(state(t));
+    let u = concurrent.new_mutex(store()); let _ = early(u, true); println_str(state(u));
+    let v = concurrent.new_mutex(store()); loops(v, false); println_str(state(v));
+    let rw = concurrent.new_rwlock(store());
+    if true {
+        let Ok(held) = concurrent.write_lock(rw) else { return 1 };
+        let mut g = held;
+        g.value.m = map.insert(g.value.m, 2, "new");
+    }
+    println_str(f"rwlock {concurrent.read_lock(rw).is_ok()}");
+    0
+}
+"#,
+        "open 2 0 1; open 2 2 1; open 2 2 1; open 2 2 1; open 3 2 1; open 0 2 1; open 1 0 0; \
+         open 2 0 0; away; closed; closed; closed; rwlock true",
+    );
+}
+
 #[test]
 fn a_drop_method_on_a_handle_type_runs_for_its_owner() {
     // The second `drop` closes nothing, so the map closes after it.

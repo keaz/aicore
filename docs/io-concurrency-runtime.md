@@ -221,6 +221,8 @@ shows this.
   [Going on after a panic](reference/memory.md#going-on-after-a-panic).
 - When you move the value out of a guard (`let value = guard.value;` with a value
   that has one owner), the guard has nothing to give back, so its end closes the lock.
+  The same holds for a field of the value. When you put a value back before the guard
+  ends, the lock opens as usual.
 - A channel or lock can hold a copy of itself, for example a `Mutex` in the struct
   that the same mutex protects. Such a cycle is never closed. `--check-leaks` reports
   it by type. Close it with `close_lock` or `close_receiver`.

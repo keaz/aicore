@@ -11,20 +11,31 @@
 //! gives the value back to the lock and unlocks it. The right to do that is the
 //! drop flag of the field `guard_kind`: `guard_set` moves it to the new guard.
 
+use super::generator_box::is_box_type;
 use super::generator_memory::{
-    drop_flag_index, llvm_size_of, GlueKind, ValuePlace, DROP_FLAG_TYPE,
+    drop_flag_index, handle_leaf, is_vec_type, llvm_size_of, GlueKind, ValuePlace, BOX_STEP,
+    DROP_FLAG_SET, DROP_FLAG_TYPE,
 };
 use super::*;
 use crate::ownership::COUNTED_TYPES;
+use std::collections::VecDeque;
 
 /// The fields of `MutexGuard[T]`.
 const GUARD_HANDLE: usize = 0;
 const GUARD_KIND: usize = 1;
-const GUARD_VALUE: usize = 2;
+pub(super) const GUARD_VALUE: usize = 2;
 
-/// The drop flag of a guard whose value, or a part of it, moved away
-/// (`AIC_RT_GUARD_EMPTY` in the runtime).
-const GUARD_EMPTY: i64 = -1;
+/// The drop flag of a guard is negative while its value is not complete, because the
+/// value or a part of it moved away. Each other bit then stands for one of the
+/// [`Generator::movable_guard_parts`], and is set while that part is away.
+const GUARD_NOT_COMPLETE: i64 = i64::MIN;
+
+/// How many parts have a bit of their own. The others share [`OTHER_GUARD_PARTS`].
+const MAX_GUARD_PARTS: usize = 62;
+
+/// The bit for parts without one of their own. Only a new value for the whole guard
+/// clears it, so a lock closes when such a part moved away and came back.
+const OTHER_GUARD_PARTS: i64 = 1 << MAX_GUARD_PARTS;
 
 /// A type whose values are counted by the object that they share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,16 +218,22 @@ impl<'a> Generator<'a> {
         })
     }
 
-    /// Something moved out of `place`. The guards that it is in have no value
-    /// left for their lock.
+    /// Something moved out of `place`. The guards that it is in have no complete value
+    /// for their lock until that part comes back.
     pub(super) fn note_guards_emptied(&mut self, place: &ValuePlace, fctx: &mut FnCtx) {
         let mut ty = place.root.ty.clone();
         for (depth, step) in place.path.iter().enumerate() {
-            if *step == GUARD_VALUE && guard_value_type(&ty).is_some() {
-                let mut guard = ValuePlace::of_owner(place.root.clone());
-                guard.path = place.path[..depth].to_vec();
-                let ptr = self.place_ptr(&guard, fctx);
-                self.change_guard_flag(&ptr, &ty, "ne", 0, GUARD_EMPTY, fctx);
+            if *step == GUARD_VALUE {
+                if let Some(value_ty) = guard_value_type(&ty).cloned() {
+                    let part = &place.path[depth + 1..];
+                    let parts = self.movable_guard_parts(&value_ty);
+                    let position = parts.iter().position(|path| path == part);
+                    let bit = position.map_or(OTHER_GUARD_PARTS, |position| 1 << position);
+                    let mut guard = ValuePlace::of_owner(place.root.clone());
+                    guard.path = place.path[..depth].to_vec();
+                    let ptr = self.place_ptr(&guard, fctx);
+                    self.note_guard_part_away(&ptr, &ty, bit, fctx);
+                }
             }
             let Some(part) = self.part_type(&ty, *step) else {
                 return;
@@ -225,13 +242,77 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// The guard of type `ty` at `ptr` got a new value.
-    pub(super) fn note_guard_filled(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) {
-        // Only a unique value moves out of a guard.
-        let can_be_empty = guard_value_type(ty).cloned();
-        if can_be_empty.is_some_and(|value| self.type_is_unique(&value)) {
-            self.change_guard_flag(ptr, ty, "eq", GUARD_EMPTY, 1, fctx);
+    /// The paths of the parts that can move out of a guard with a value of type `ty`:
+    /// the value itself, and what has one owner in it. Outer parts come first, because
+    /// a type can contain itself in a `Box`.
+    fn movable_guard_parts(&mut self, ty: &LType) -> Vec<Vec<usize>> {
+        let mut parts = Vec::new();
+        let mut waiting = VecDeque::from([(Vec::new(), ty.clone())]);
+        while let Some((path, ty)) = waiting.pop_front() {
+            if parts.len() == MAX_GUARD_PARTS {
+                break;
+            }
+            // Only a unique value moves out of a guard.
+            if !self.type_is_unique(&ty) {
+                continue;
+            }
+            let steps: Vec<usize> = match &ty {
+                _ if is_box_type(&ty) => vec![BOX_STEP],
+                _ if is_vec_type(&ty) || handle_leaf(&ty).is_some() => Vec::new(),
+                LType::Struct(layout) => (0..layout.fields.len()).collect(),
+                LType::Enum(layout) => (1..=layout.variants.len()).collect(),
+                _ => Vec::new(),
+            };
+            for step in steps {
+                if let Some(part_ty) = self.part_type(&ty, step) {
+                    let mut part = path.clone();
+                    part.push(step);
+                    waiting.push_back((part, part_ty));
+                }
+            }
+            parts.push(path);
         }
+        parts
+    }
+
+    /// The part at `path` of the value of the guard at `ptr` got a new value. An empty
+    /// path stands for the whole value.
+    pub(super) fn note_guard_filled(
+        &mut self,
+        ptr: &str,
+        ty: &LType,
+        path: &[usize],
+        fctx: &mut FnCtx,
+    ) {
+        let Some(value_ty) = guard_value_type(ty).cloned() else {
+            return;
+        };
+        let parts = self.movable_guard_parts(&value_ty);
+        let bits = parts.iter().enumerate();
+        let mut back: i64 = bits
+            .filter(|(_, part)| part.starts_with(path))
+            .map(|(position, _)| 1 << position)
+            .sum();
+        if back == 0 {
+            return;
+        }
+        if path.is_empty() {
+            back |= OTHER_GUARD_PARTS;
+        }
+        let (flag, field) = self.load_guard_flag(ptr, ty, fctx);
+        let [is_incomplete, away, is_complete, rest, next] = [(); 5].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {is_incomplete} = icmp slt {DROP_FLAG_TYPE} {flag}, 0"),
+            format!("  {away} = and {DROP_FLAG_TYPE} {flag}, {}", !back),
+            format!("  {is_complete} = icmp eq {DROP_FLAG_TYPE} {away}, {GUARD_NOT_COMPLETE}"),
+            format!(
+                "  {rest} = select i1 {is_complete}, {DROP_FLAG_TYPE} {DROP_FLAG_SET}, {DROP_FLAG_TYPE} {away}"
+            ),
+            format!(
+                "  {next} = select i1 {is_incomplete}, {DROP_FLAG_TYPE} {rest}, {DROP_FLAG_TYPE} {flag}"
+            ),
+            format!("  store {DROP_FLAG_TYPE} {next}, {DROP_FLAG_TYPE}* {field}"),
+        ]);
     }
 
     /// The same for a guard that was just put together, perhaps with the right to
@@ -246,7 +327,7 @@ impl<'a> Generator<'a> {
             "  store {llvm_ty} {}, {llvm_ty}* {slot}",
             coerce_repr(&value, &value.ty)
         ));
-        self.note_guard_filled(&slot, &value.ty, fctx);
+        self.note_guard_filled(&slot, &value.ty, &[], fctx);
         let filled = self.new_temp();
         fctx.lines
             .push(format!("  {filled} = load {llvm_ty}, {llvm_ty}* {slot}"));
@@ -256,34 +337,41 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Sets the drop flag of the guard at `ptr` to `new` when `flag <cond> old`.
-    fn change_guard_flag(
-        &mut self,
-        ptr: &str,
-        ty: &LType,
-        cond: &str,
-        old: i64,
-        new: i64,
-        fctx: &mut FnCtx,
-    ) {
+    /// Notes in the drop flag of the guard at `ptr` that the part with `bit` is away.
+    /// A guard without the right to unlock has nothing to note.
+    fn note_guard_part_away(&mut self, ptr: &str, ty: &LType, bit: i64, fctx: &mut FnCtx) {
+        let (flag, field) = self.load_guard_flag(ptr, ty, fctx);
+        let [is_incomplete, before, after, is_none, next] = [(); 5].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {is_incomplete} = icmp slt {DROP_FLAG_TYPE} {flag}, 0"),
+            format!(
+                "  {before} = select i1 {is_incomplete}, {DROP_FLAG_TYPE} {flag}, {DROP_FLAG_TYPE} {GUARD_NOT_COMPLETE}"
+            ),
+            format!("  {after} = or {DROP_FLAG_TYPE} {before}, {bit}"),
+            format!("  {is_none} = icmp eq {DROP_FLAG_TYPE} {flag}, 0"),
+            format!(
+                "  {next} = select i1 {is_none}, {DROP_FLAG_TYPE} 0, {DROP_FLAG_TYPE} {after}"
+            ),
+            format!("  store {DROP_FLAG_TYPE} {next}, {DROP_FLAG_TYPE}* {field}"),
+        ]);
+    }
+
+    /// The drop flag of the guard at `ptr`, and its address.
+    fn load_guard_flag(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) -> (String, String) {
         let LType::Struct(layout) = ty else {
-            return;
+            unreachable!("a guard is a struct");
         };
         let flag_index =
             drop_flag_index(&layout.fields[GUARD_KIND].ty).expect("a guard has a drop flag");
         let llvm_ty = llvm_type(ty);
-        let [field, flag, changes, next] = [(); 4].map(|()| self.new_temp());
+        let [field, flag] = [(); 2].map(|()| self.new_temp());
         fctx.lines.extend([
             format!(
                 "  {field} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {GUARD_KIND}, i32 {flag_index}"
             ),
             format!("  {flag} = load {DROP_FLAG_TYPE}, {DROP_FLAG_TYPE}* {field}"),
-            format!("  {changes} = icmp {cond} {DROP_FLAG_TYPE} {flag}, {old}"),
-            format!(
-                "  {next} = select i1 {changes}, {DROP_FLAG_TYPE} {new}, {DROP_FLAG_TYPE} {flag}"
-            ),
-            format!("  store {DROP_FLAG_TYPE} {next}, {DROP_FLAG_TYPE}* {field}"),
         ]);
+        (flag, field)
     }
 
     /// Counts a copy of the handle in `%v` or takes one away. An alias has no

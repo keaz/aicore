@@ -17,6 +17,7 @@
 
 use super::generator_memory::{handle_index, GlueKind, ValuePlace, BOX_STEP};
 use super::generator_reference::{behind_reference, referenced_local};
+use super::generator_shared_objects::{guard_value_type, GUARD_VALUE};
 use super::*;
 use crate::contracts::{INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
 
@@ -877,8 +878,10 @@ impl<'a> Generator<'a> {
                     "  {field_ptr} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {index}"
                 ));
                 self.change_at(&field_ptr, &field_ty, rest, change, span, fctx)?;
-                if rest.is_empty() && name == "value" {
-                    self.note_guard_filled(ptr, ty, fctx);
+                if index == GUARD_VALUE && guard_value_type(ty).is_some() {
+                    if let Some(part) = self.part_of_guard(&field_ty, rest) {
+                        self.note_guard_filled(ptr, ty, &part, fctx);
+                    }
                 }
                 self.recheck_struct_invariant(ptr, ty, span, fctx)
             }
@@ -902,6 +905,22 @@ impl<'a> Generator<'a> {
                 self.change_at(&elem_ptr, &elem_ty, rest, change, span, fctx)
             }
         }
+    }
+
+    /// The steps of `path` in a value of type `ty`, as in a `ValuePlace`. `None` for a
+    /// path through an index: nothing moves out of an element of a `Vec`.
+    fn part_of_guard(&mut self, ty: &LType, path: &[ir::PlaceProjection]) -> Option<Vec<usize>> {
+        let mut ty = ty.clone();
+        let mut steps = Vec::with_capacity(path.len());
+        for projection in path {
+            let ir::PlaceProjection::Field { name, span } = projection else {
+                return None;
+            };
+            let (step, part_ty) = self.place_field(&ty, name, "place", *span)?;
+            steps.push(step);
+            ty = part_ty;
+        }
+        Some(steps)
     }
 
     /// Address of `vec[index]` for a write, where `ptr` points to the `Vec`.

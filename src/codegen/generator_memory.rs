@@ -106,7 +106,7 @@ const HANDLE_ALIAS_BIT: i64 = 1 << 62;
 /// value. A copy for another thread shares the duty with the original: both get
 /// the same larger number from the runtime, and the last one to go runs `drop`.
 pub(super) const DROP_FLAG_TYPE: &str = "i64";
-const DROP_FLAG_SET: i64 = 1;
+pub(super) const DROP_FLAG_SET: i64 = 1;
 
 /// An owned temporary of a [`DropScope`].
 #[derive(Debug, Clone)]

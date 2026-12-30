@@ -40,13 +40,10 @@ void aic_rt_handle_detach(int64_t handle, AicRtCloseFn close_fn) {
     }
 }
 
-/* The value of a guard was moved out of it, see aic_rt_conc_guard_end. */
-#define AIC_RT_GUARD_EMPTY (-1)
-
 /* A `MutexGuard` goes away: the lock gets the value at `value` back. `flag` is the
- * drop flag of the guard. A guard without its value has nothing to give back, and
- * closes the lock: no other thread waits for ever, and none gets a value that is
- * not there. The same happens when the table of values has no room. */
+ * drop flag of the guard. It is negative when the value or a part of it moved out and
+ * did not come back. Such a guard has no complete value to give back, and closes the
+ * lock: no other thread waits for ever, and none gets a value that is not there. The same happens when the table of values has no room. */
 void aic_rt_conc_guard_end(
     int64_t handle,
     int64_t is_rwlock,
@@ -56,9 +53,9 @@ void aic_rt_conc_guard_end(
     const AicRtBoxOps* ops
 ) {
     AicSlotTable* table = is_rwlock ? &aic_rt_conc_rwlocks : &aic_rt_conc_mutexes;
-    int is_empty = flag == AIC_RT_GUARD_EMPTY;
-    if (is_empty || (flag != AIC_RT_DROP_FLAG_SET && !aic_rt_drop_flag_ends(flag))) {
-        if (is_empty) {
+    int is_incomplete = flag < 0;
+    if (is_incomplete || (flag != AIC_RT_DROP_FLAG_SET && !aic_rt_drop_flag_ends(flag))) {
+        if (is_incomplete) {
             (void)aic_rt_conc_lock_close(table, handle);
         }
         /* This can run a `drop` method, so it comes last. */
