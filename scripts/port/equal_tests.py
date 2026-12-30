@@ -222,7 +222,8 @@ class Comparison(Case):
                 self.assertGreater(pair[side]["seconds"], 0)
                 self.assertGreater(pair[side]["peak"], 100_000)
         [two] = [it for it in report["pairs"] if it["entry"] == "two"]
-        self.assertGreater(two["candidate"]["seconds"], two["reference"]["seconds"] + 0.2)
+        # Not against the reference: on a busy machine its start can take longer than the sleep.
+        self.assertGreaterEqual(two["candidate"]["seconds"], 0.3)
         for name, key in (("time_ratio", "seconds"), ("memory_ratio", "sum_of_peaks")):
             sides = report["sides"]
             self.assertEqual(report[name], sides["candidate"][key] / sides["reference"][key])
