@@ -1,0 +1,1 @@
+- `tcp_listen` asks for the longest queue of new connections that the system allows. It was 128 before ([rules](../docs/io-runtime/net-time-rand.md)).

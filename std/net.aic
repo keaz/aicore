@@ -296,7 +296,8 @@ intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, 
 intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
 
 /// Waits for connections at `addr`. An empty host, as in `:8080`, takes connections from
-/// everywhere. The system keeps up to 128 connections until `tcp_accept` takes them.
+/// everywhere. The system keeps new connections until `tcp_accept` takes them, as many as its own
+/// limit allows: `net.core.somaxconn` on Linux and `kern.ipc.somaxconn` on macOS.
 ///
 /// `AddressInUse` when another program has the port, `PermissionDenied` for a port that needs more
 /// rights, `NotFound` for an unknown name, and `InvalidInput` for an address without a port.

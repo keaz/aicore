@@ -177,6 +177,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
   - `AIC_RT_LIMIT_CONC_TASKS`, `AIC_RT_LIMIT_CONC_CHANNELS`, `AIC_RT_LIMIT_CONC_MUTEXES`, `AIC_RT_LIMIT_CONC_ARCS`
   - files, processes, sockets, TLS streams, tasks, channels, locks and `Arc` values have no fixed limit unless the variable is set.
   - values outside the accepted range fall back to deterministic defaults.
+- `tcp_listen` asks for the longest queue of new connections that the system allows. The limit is `net.core.somaxconn` on Linux (4096 since Linux 5.4) and `kern.ipc.somaxconn` on macOS (128). An administrator can raise it, and a listener that starts after that has the longer queue. Connections that do not fit wait at the client and try again, or fail there.
 - `timeout_ms` is explicit in accept/connect/recv APIs for liveness control.
 - `tcp_send_timeout` and `tcp_stream_send_timeout` enforce timeout-bounded write loops.
 - `tcp_recv` reports `ConnectionClosed` on peer EOF/close; `Timeout` remains distinct.

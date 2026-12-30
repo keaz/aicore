@@ -2922,6 +2922,13 @@ int64_t aic_rt_net_async_pressure(
     return 0;
 }
 
+/* The system makes a longer queue as short as its own limit. */
+#ifdef _WIN32
+#define AIC_RT_NET_LISTEN_QUEUE SOMAXCONN
+#else
+#define AIC_RT_NET_LISTEN_QUEUE INT_MAX
+#endif
+
 int64_t aic_rt_net_tcp_listen(const char* addr_ptr, int64_t addr_len, int64_t addr_cap, int64_t* out_handle) {
     (void)addr_cap;
     AIC_RT_SANDBOX_BLOCK_NET("tcp_listen", 2);
@@ -2965,7 +2972,7 @@ int64_t aic_rt_net_tcp_listen(const char* addr_ptr, int64_t addr_len, int64_t ad
             aic_rt_net_close_fd(fd);
             continue;
         }
-        if (listen(fd, 128) != 0) {
+        if (listen(fd, AIC_RT_NET_LISTEN_QUEUE) != 0) {
             result = aic_rt_net_map_errno(aic_rt_net_last_socket_error());
             aic_rt_net_close_fd(fd);
             continue;
