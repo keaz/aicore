@@ -838,3 +838,75 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// An unexpected error goes into a log first, and an enum of a program can have one of `std`
+/// in it. The test reads the files of `std`, so it also finds an error enum that is new.
+#[test]
+fn every_error_of_std_has_debug() {
+    let mut imports = String::new();
+    let mut lines = String::new();
+    let mut fields = String::new();
+    let mut expected = Vec::new();
+    let mut enums = 0;
+    let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let mut files: Vec<_> = std::fs::read_dir(std_dir)
+        .expect("read std")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|it| it == "aic"))
+        .collect();
+    files.sort();
+    for file in files {
+        let source = std::fs::read_to_string(&file).expect("read a module");
+        let module = file.file_stem().expect("a name").to_string_lossy();
+        let mut source = source.lines();
+        while let Some(line) = source.next() {
+            let name = line
+                .strip_prefix("enum ")
+                .and_then(|rest| rest.strip_suffix(" {"));
+            let Some(name) = name.filter(|name| {
+                name.ends_with("Error") || ["Signal", "TlsVersion", "JsonKind"].contains(name)
+            }) else {
+                continue;
+            };
+            enums += 1;
+            imports += &format!("import std.{module};\n");
+            fields += &format!("    Of{name}({name}),\n");
+            let variants = source.by_ref().take_while(|line| *line != "}");
+            for (index, variant) in variants
+                .map(str::trim)
+                .filter(|line| !line.starts_with("//"))
+                .enumerate()
+            {
+                let variant = variant.trim_end_matches(',');
+                let (variant, types) = variant.split_once('(').unwrap_or((variant, ""));
+                let payload = types
+                    .replace("String", "\"a\"")
+                    .replace("NetError", "Refused()")
+                    .replace("TlsError", "HostnameMismatch()");
+                let shown = match payload.strip_suffix(')') {
+                    Some(values) => format!("{variant}({})", values.replace("()", "")),
+                    None => variant.to_string(),
+                };
+                let call = if payload.is_empty() { ")" } else { &payload };
+                lines += &format!(
+                    "    let e{enums}x{index}: {name} = {variant}({call};\n    \
+                     println_str(e{enums}x{index}.debug());\n"
+                );
+                if index == 0 {
+                    lines += &format!("    println_str(Of{name}(e{enums}x0).debug());\n");
+                    expected.push(shown.clone());
+                    expected.push(format!("Of{name}({shown})"));
+                } else {
+                    expected.push(shown);
+                }
+            }
+        }
+    }
+    assert!(enums >= 22, "{enums}");
+    let source = format!(
+        "{imports}import std.io;\nimport std.traits;\n#[derive(Debug)]\nenum Failure {{\n{fields}}}\n\
+         fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{lines}    0\n}}\n"
+    );
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_lines(&source, &expected);
+}

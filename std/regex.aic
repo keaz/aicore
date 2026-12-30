@@ -24,6 +24,7 @@ import std.string;
 import std.vec;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum RegexError {
     /// The pattern is wrong, for example `(` without `)`.
     InvalidPattern,

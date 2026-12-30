@@ -39,6 +39,7 @@ struct Vec[T] {
 }
 
 /// Why `try_reserve` made no room.
+#[derive(Debug)]
 enum ReserveError {
     /// No vector can have so many elements.
     TooLarge,

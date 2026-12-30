@@ -21,6 +21,7 @@ import std.bytes;
 import std.result;
 
 /// Why a function for secure random values failed.
+#[derive(Debug)]
 enum RandError {
     /// A negative number of bytes, or a range without a number in it.
     InvalidInput,

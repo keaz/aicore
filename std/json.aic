@@ -43,6 +43,7 @@ import std.vec;
 ///     _ => panic("expected MissingField"),
 /// };
 /// ```
+#[derive(Debug)]
 enum JsonError {
     /// The text is no JSON, or there is something after the JSON.
     InvalidJson,
@@ -66,6 +67,7 @@ enum JsonError {
 }
 
 /// Which of the six kinds a JSON value has. `kind` returns it.
+#[derive(Debug)]
 enum JsonKind {
     /// `null`
     NullValue,

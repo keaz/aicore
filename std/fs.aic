@@ -36,6 +36,7 @@ import std.time;
 import std.vec;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum FsError {
     /// There is nothing with this name, or a directory on the way to it is missing.
     NotFound,

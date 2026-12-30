@@ -22,6 +22,7 @@ import std.string;
 import std.vec;
 
 /// Why an operation failed.
+#[derive(Debug)]
 enum IoError {
     /// There is no more input. A file that does not exist, a closed connection and a timeout of
     /// a connection become this error too.

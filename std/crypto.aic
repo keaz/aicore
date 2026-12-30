@@ -19,6 +19,7 @@ import std.bytes;
 import std.result;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum CryptoError {
     /// A text that is no `hex` or `base64`, or a number that is not allowed.
     InvalidInput,

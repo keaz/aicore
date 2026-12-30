@@ -33,6 +33,7 @@ type TlsByteCountU32 = UInt32;
 type TlsVersionCode = UInt8;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum TlsError {
     /// Both sides found no way to speak TLS with each other, for example because the other side
     /// speaks no TLS.
@@ -62,6 +63,7 @@ enum TlsError {
 }
 
 /// A version of TLS.
+#[derive(Debug)]
 enum TlsVersion {
     /// TLS 1.2.
     Tls12,
@@ -139,6 +141,7 @@ enum ByteStream {
 }
 
 /// Why a function for a `ByteStream` failed.
+#[derive(Debug)]
 enum ByteStreamError {
     /// An error of a connection without TLS.
     Net(NetError),

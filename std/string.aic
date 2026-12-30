@@ -32,6 +32,7 @@ struct Bytes {
 }
 
 /// Why bytes are no text.
+#[derive(Debug)]
 enum EncodingError {
     /// The bytes are not valid UTF-8.
     InvalidSequence,

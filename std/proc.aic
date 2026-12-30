@@ -26,6 +26,7 @@ import std.vec;
 
 /// Why a function of this module failed. A program that starts and then fails is no error: its
 /// `status` is not 0.
+#[derive(Debug)]
 enum ProcError {
     /// The program or the folder does not exist.
     NotFound,

@@ -34,6 +34,7 @@ type BufferOffsetU32 = UInt32;
 type BufferCountU32 = UInt32;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum BufferError {
     /// The buffer has fewer bytes after the position than the read needs.
     Underflow,

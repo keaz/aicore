@@ -46,6 +46,7 @@ type ConcurrencyPayloadIdU32 = UInt32;
 type ConcurrencyCountU32 = UInt32;
 
 /// Why a function for tasks, locks or shared values failed.
+#[derive(Debug)]
 enum ConcurrencyError {
     /// The object does not exist, or another join took the result of the task already.
     NotFound,
@@ -65,6 +66,7 @@ enum ConcurrencyError {
 }
 
 /// Why a value did not go through a channel.
+#[derive(Debug)]
 enum ChannelError {
     /// The channel is closed. For a receive, it is empty, too.
     Closed,

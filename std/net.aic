@@ -43,6 +43,7 @@ type RuntimeLimitU32 = UInt32;
 type NetPortU16 = UInt16;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum NetError {
     /// No address has this name, or the operation does not exist any more.
     NotFound,

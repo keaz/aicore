@@ -22,6 +22,7 @@ module std.signal;
 import std.result;
 
 /// A signal that asks a program to end.
+#[derive(Debug)]
 enum Signal {
     /// Ctrl+C in a terminal.
     SigInt,
@@ -32,6 +33,7 @@ enum Signal {
 }
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum SignalError {
     /// The system has no such signals.
     UnsupportedPlatform,

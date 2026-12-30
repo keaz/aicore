@@ -1,0 +1,1 @@
+- Each error enum of `std` has `Debug`: `error.debug()` gives the name of the variant, and an enum with a `NetError` in it can derive `Debug` ([core traits](../docs/reference/core-traits.md)).

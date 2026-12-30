@@ -21,6 +21,7 @@ import std.string;
 import std.vec;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum TimeError {
     /// The text does not have the form of a time, or the pattern has an unknown `%` part.
     InvalidFormat,

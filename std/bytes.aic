@@ -18,6 +18,7 @@ import std.traits;
 import std.vec;
 
 /// Why a function of this module failed.
+#[derive(Debug)]
 enum BytesError {
     /// The bytes are no UTF-8, so there is no text for them.
     InvalidUtf8,
