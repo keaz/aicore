@@ -1,2 +1,0 @@
-- `concurrent.try_spawn_with_stack(stack_bytes, f)` starts a task with a stack of the given size, for a recursion that goes deeper than a normal task allows. A size that cannot work is an error ([sizes and errors](../docs/reference/memory.md#running-out-of-stack)).
-- A program with `--tsan` can have more than 65,000 nested calls. Before, it ended with an error of ThreadSanitizer or did not end.

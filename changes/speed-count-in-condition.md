@@ -1,1 +1,0 @@
-- A count in a condition, such as `if found { count += 1; }`, and `vec.count` have no branch on the condition. They are faster when the condition has no pattern, and an overflow still stops the program at the same place.

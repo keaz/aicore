@@ -1,1 +1,0 @@
-- `aic check --report-ownership=full` names each loop that fills a list with `push`, says how many elements it adds, and gives the `vec.reserve` for the place before the loop ([guide](../docs/agent-tooling/ownership-report.md#lists-that-a-loop-fills)).

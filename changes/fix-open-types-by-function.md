@@ -1,1 +1,0 @@
-- Functions with the same name in several modules can each have `_` in their signature. The compiler gave them one type together, so a call in the second module was `E1214`.

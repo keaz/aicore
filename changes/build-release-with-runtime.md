@@ -1,1 +1,0 @@
-- Release builds optimize across the C runtime, so programs that work with texts and maps need up to 14 % fewer instructions ([how](../docs/llvm-backend.md#optimization-across-the-c-runtime)).

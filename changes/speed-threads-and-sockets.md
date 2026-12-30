@@ -1,1 +1,0 @@
-- Channels, locks and sockets make fewer calls to the system: a thread wakes another one only when it waits, and a read or a send of a socket is mostly one call.

@@ -18,7 +18,7 @@ Only the second check protects you from an attacker. The attestation is signed b
 Choose the version and your system: `linux-x64` or `macos-arm64`. The [support policy](lts-policy.md#supported-systems) has the list of systems. The program for Linux needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12.
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.2.0
 TARGET=macos-arm64
 NAME="aicore-$VERSION-$TARGET"
 ARCHIVE="$NAME.tar.gz"

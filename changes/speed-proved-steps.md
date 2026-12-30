@@ -1,1 +1,0 @@
-- A program has no overflow check at a `+` or `-` when the compiler proves from its own facts that the result fits, for example at the counter of a loop. `aic check --show-checks=all` marks these places with "without a check" ([which ones](../docs/reference/contracts.md#overflow-checks-that-a-build-leaves-out)).

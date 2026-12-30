@@ -1,1 +1,0 @@
-- A language server with "find all references" for all files of a project and help for arguments ([editors](../docs/ide-integration.md)).

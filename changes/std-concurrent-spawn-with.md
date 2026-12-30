@@ -1,1 +1,0 @@
-- `std.concurrent`: `try_spawn_with(value, |value| ..)` and `try_scope_spawn_with` give a value with one owner to a new task, for example a connection that the task closes or upgrades to TLS (#759). No channel is needed for it. The help of `E1327` names them.

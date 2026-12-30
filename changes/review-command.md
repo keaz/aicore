@@ -1,1 +1,0 @@
-- A review of a change: `aic review --base <commit>` says when a test or an assertion is gone, a contract promises less, code may do more than before, a new variant falls into `_`, or a caller suffers. It has one verdict, for people and for programs ([guide](../docs/agent-tooling/commands/aic-review.md)).

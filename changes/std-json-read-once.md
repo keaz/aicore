@@ -1,1 +1,0 @@
-- Reading JSON into a type goes through the text once instead of several times: a program that writes, parses and reads a list of nested structs needs about 40 % less time ([how](../docs/reference/json.md#reading)).

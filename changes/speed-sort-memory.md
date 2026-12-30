@@ -1,1 +1,0 @@
-- `vec.sort` of more than 512 elements needs room for half of them while it runs, and not for two more lists. It sorts a list that nothing else uses in its own memory, and returns one that is in order already without a copy ([rules](../docs/reference/memory.md#value-semantics-of-collections)).

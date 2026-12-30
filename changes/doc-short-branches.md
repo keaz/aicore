@@ -1,1 +1,0 @@
-- `aic doc` and the messages about contracts show the branches of a short `if` or `match` in a clause, and no longer `{ ... }`.

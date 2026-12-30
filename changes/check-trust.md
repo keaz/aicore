@@ -1,1 +1,0 @@
-- `aic check --trust` names what a program believes without a proof: C functions with their clauses and calls, `unsafe` code, accepted places, checks at run time, and packages that are not strict ([report](../docs/reference/contracts.md#what-a-program-believes-without-a-proof)).

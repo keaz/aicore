@@ -1,1 +1,0 @@
-- `std.fs` has `file_sync`, `sync_dir` and `Dir.sync_dir`, which wait until data is on the disk, so that it survives a loss of power. An error stays: a later call does not report a success for lost data ([rules](../docs/io-filesystem.md#when-a-write-survives-a-loss-of-power)).

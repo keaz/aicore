@@ -1,1 +1,0 @@
-- A loop directly over `string.split`, such as `for line in string.split(text, "\n")`, makes one part in each turn and has no list of all parts, so a large text needs no more memory for the loop than its longest line ([rules](../docs/reference/memory.md#value-semantics-of-collections)).

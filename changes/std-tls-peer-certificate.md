@@ -1,1 +1,0 @@
-- `tls_peer_certificate`, `tls_peer_name` and `tls_export` give the certificate of the other side, the parts of its name, and the bytes for a channel binding ([rules](../docs/std-api/tls.md#certificates-of-clients)).

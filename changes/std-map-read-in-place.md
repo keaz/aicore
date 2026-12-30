@@ -1,1 +1,0 @@
-- `m[key]` and `map.get(m, key)` read a value where the map keeps it, without a reference count, as an element of a `Vec` ([what a read costs](../docs/reference/maps-and-sets.md#reading-costs)).

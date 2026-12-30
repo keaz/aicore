@@ -1,1 +1,0 @@
-- The compiler no longer crashes when a call with open types goes to a function of the program that has the name of a function of `std` with fewer parameters.

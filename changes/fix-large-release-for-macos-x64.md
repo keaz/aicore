@@ -1,1 +1,0 @@
-- A release build of a large program for `x86_64-macos` works. It failed with "unsupported relocation with subtraction expression".

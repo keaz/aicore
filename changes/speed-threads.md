@@ -1,1 +1,0 @@
-- Tasks that share nothing no longer wait for each other when they make maps, send messages through their own channels or use their own locks. Before, a program with eight such tasks could need 100 times as long as with one.

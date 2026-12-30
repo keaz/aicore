@@ -1,1 +1,0 @@
-- A call that gets an element and a `RefMut` to its vector, as in `replace(v[0], &mut v)`, keeps the element until it returns. A map in the element was empty when the call had replaced it, and a `drop` method ran too early ([references](../docs/reference/memory.md#references)).

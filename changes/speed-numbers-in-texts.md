@@ -1,1 +1,0 @@
-- An f-string with numbers or `Bool` values needs one block of memory, not one more for each of them ([costs](../docs/reference/memory.md#where-memory-comes-from)).

@@ -1,1 +1,0 @@
-- When `aic diag apply-fixes` is sure which function an unknown name means, the call has the type of that function. So `println(n * 2)` after `let n = min(a, 50);` becomes `println_int(n * 2)`. An operator with a value that failed gives no second error, also in the arguments of an unknown function.

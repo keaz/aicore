@@ -1,1 +1,0 @@
-- `aic review`, `aic diff --semantic`, and `aic context` and `aic query` with `--ownership` analyze each program once. Before, a program with a promise such as `#[no_alloc]` was analyzed twice for one answer. The answers are the same ([how the times were measured](../docs/adr/0004-cost-model.md#one-request-asks-once)).

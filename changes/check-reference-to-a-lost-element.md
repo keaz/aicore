@@ -1,1 +1,0 @@
-- The use of a reference is `E1277` when its value went away with the owner: `let x = v[0]; let r = &x; v[0] = new_map(); map.size(*r)`. The program read a map that was closed there ([references](../docs/reference/memory.md#references)).

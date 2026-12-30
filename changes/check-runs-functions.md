@@ -1,2 +1,0 @@
-- Errors that `aic check` finds by running functions without effects: a function that always stops, or whose result breaks its own `ensures` ([rules](../docs/reference/contracts.md#functions-that-fail-when-they-run)).
-| `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error. | Correct the function, or say in a `requires` which values it does not take ([rules](../docs/reference/contracts.md#functions-that-fail-when-they-run)). |

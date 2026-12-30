@@ -1,1 +1,0 @@
-- A declaration of a C function can have `requires` and `ensures` clauses. The program checks them before and after each call of the C code, and the proofs of the caller use `ensures` ([rules](../docs/reference/contracts.md#contracts-of-c-functions)).

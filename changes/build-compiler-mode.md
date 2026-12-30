@@ -1,2 +1,0 @@
-| `aic build --compiler-mode` and `AIC_COMPILER_MODE` have only the mode `reference`. The modes `selfhost`, `supported`, `default` and `experimental` were removed together with the first compiler in AICore, and give an error ([record](../docs/selfhost/port-decision.md)). | Leave the option out. The Rust compiler builds every program, as before. |
-| `aic explain --json` has no field `selfhost_meaning`. | Do not read it. It was about the removed compiler, and only 8 codes had it. |

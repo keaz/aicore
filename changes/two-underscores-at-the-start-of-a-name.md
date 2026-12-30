@@ -1,1 +1,0 @@
-- A name that starts with two underscores, such as `__a`, has one error that says so (`E0011`, [rule](../docs/reference/syntax.md#lexical-tokens)). Before, one or more errors named something else, such as a missing `=`. No program that compiled before gets an error.

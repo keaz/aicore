@@ -2,4 +2,4 @@
 module tables.version;
 
 /// The version of the compiler, as in `Cargo.toml`.
-const COMPILER_VERSION: String = "0.1.0";
+const COMPILER_VERSION: String = "0.2.0";

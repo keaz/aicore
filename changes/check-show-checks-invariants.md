@@ -1,1 +1,0 @@
-- `aic check --show-checks` counts on the `invariant` of a struct that a function gets from other code, and names the struct in the answer. It does not do so where a panic can leave a broken struct ([when it counts](../docs/reference/contracts.md#an-invariant-of-a-value-from-other-code)).

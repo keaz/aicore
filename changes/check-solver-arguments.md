@@ -1,1 +1,0 @@
-- `aic check --solver` shows arguments with which an operation stops the program, for example an overflow or an index out of the list. When only `z3` proves an operation, it proposes the `ensures` clause with which the compiler proves it too ([how](../docs/reference/contracts.md#input-that-breaks-an-operation)). Both are notes: no program is refused for them.

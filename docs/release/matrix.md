@@ -64,19 +64,19 @@ Only a maintainer who may publish does this. A tag starts the release, and a pub
    gh run list --repo keaz/aicore --workflow release.yml --limit 1
    ```
 
-3. Set the version in `Cargo.toml`, and run `make port-tables`, because the new compiler has the version too. Then move the files of [`changes/`](../../changes/README.md) into `CHANGELOG.md`, with the date of the release, and read the new section. The second command shows the text of the release, and fails when something is missing:
+3. Set the version in `Cargo.toml`, and run `make port-tables`, because the new compiler has the version too. The stored output `examples/agent/protocol_trust.json` has it as well. So have two sources of the [corpus](../selfhost/port-plan.md#the-corpus): run `make port-corpus TEST=e7_cli_tests` and `make port-corpus TEST=installed_std_tests`. Then move the files of [`changes/`](../../changes/README.md) into `CHANGELOG.md`, with the date of the release, and read the new section. The second command shows the text of the release, and fails when something is missing:
 
    ```bash
-   python3 scripts/release/release_files.py collect --version v0.1.0 --date 2026-12-27
-   python3 scripts/release/release_files.py changes --version v0.1.0 --repository keaz/aicore
+   python3 scripts/release/release_files.py collect --version v0.2.0 --date 2026-12-31
+   python3 scripts/release/release_files.py changes --version v0.2.0 --repository keaz/aicore
    ```
 
 4. Commit the change, push it, and wait for `ci.yml`.
 5. Make the tag on this commit, and push only the tag:
 
    ```bash
-   git tag -a v0.1.0 -m "AICore 0.1.0"
-   git push origin v0.1.0
+   git tag -a v0.2.0 -m "AICore 0.2.0"
+   git push origin v0.2.0
    ```
 
 6. When `release-publish` is green, do the commands of [Check And Install A Download](verify-download.md) with the published files.

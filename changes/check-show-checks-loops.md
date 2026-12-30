@@ -1,1 +1,0 @@
-- `aic check --show-checks` finds the limits of the names that a loop changes, and knows more about `Bool` results, `match` in clauses, invariants of structs, and `/`, `%`, `&` and `|` ([what it knows](../docs/reference/contracts.md#what-the-list-knows-about-loops-and-results)).

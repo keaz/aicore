@@ -1,1 +1,0 @@
-- `aic check --warn-unused` looks at all modules of a package, and also names unused methods, constants and types ([what counts as used](../docs/examples/unused-warnings-workflow.md#what-counts-as-used)).

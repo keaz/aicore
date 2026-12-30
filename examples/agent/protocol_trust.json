@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "phase": "trust",
   "ok": true,
-  "compiler_version": "0.1.0",
+  "compiler_version": "0.2.0",
   "diagnostics": [
     {
       "code": "E4003",

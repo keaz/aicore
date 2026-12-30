@@ -1,1 +1,0 @@
-- A new page records what the counts gate and the ownership gate said about each commit on `main`, and what must be true before they can stop a build ([page](../docs/verification-quality/memory-gate-record.md)).

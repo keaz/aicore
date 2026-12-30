@@ -1,1 +1,0 @@
-- `std.fs` has `open_with` and `mkdir_private` for files that only one user can open, and `file_try_lock`, `file_lock` and `Dir.try_lock`, so that two programs do not change the same data ([rules](../docs/io-filesystem.md#open-a-file-with-options)).

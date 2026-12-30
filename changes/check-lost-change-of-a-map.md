@@ -1,1 +1,0 @@
-- The new warning `E6011` shows a change of a `Map` or `Set` from `arc_get`, `read_lock` or `tl_get` that nothing reads afterwards ([rules](../docs/reference/maps-and-sets.md#memory)).

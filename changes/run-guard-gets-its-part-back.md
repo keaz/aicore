@@ -1,1 +1,0 @@
-- A lock stays usable when a part of its value with one owner moves out of the guard and comes back, as in `guard.value.names = set.add(guard.value.names, name);`. Before, the lock closed at the end of the guard ([rules](../docs/reference/memory.md#values-that-cross-threads)).

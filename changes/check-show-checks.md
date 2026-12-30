@@ -1,1 +1,0 @@
-- A list of the places that can stop a program, with the condition that is missing at each one: [`aic check --show-checks`](../docs/reference/contracts.md#the-places-that-can-stop-a-program).

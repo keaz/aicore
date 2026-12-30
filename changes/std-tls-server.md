@@ -1,1 +1,0 @@
-- A TLS server reads its certificate once with `tls_server`, can ask a client for a certificate without requiring one, and lets clients continue a session ([rules](../docs/std-api/tls.md#a-server-for-many-connections)).

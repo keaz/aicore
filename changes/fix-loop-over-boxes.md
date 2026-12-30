@@ -1,1 +1,0 @@
-- Correction of a memory error in version 0.1.0: `for _ in items` over a list of `Box` values, or of enums such as `Option[Box[T]]`, ended the items although the list still had them. A program that used the list after the loop read memory that was already free. A loop with a name, such as `for item in items`, was right.

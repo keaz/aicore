@@ -1,1 +1,0 @@
-- `std.math` has `asinh`, `acosh`, `atanh`, `expm1` and `log1p` ([page](../docs/std-api/math.md)). `string.float_to_exponent(10.0, 3)` is `1.000e+01`, and the error for `f"{x:.3e}"` names it.

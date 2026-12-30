@@ -1,1 +1,0 @@
-- A map, set, buffer or value with a `drop` method no longer closes too early when a variable owns it on one path only, as in `let mut m = if c { maps[0] } else { new_map() }; m = map.insert(m, k, v);`. The program saw an empty map there ([ownership](../docs/reference/memory.md#ownership-of-resource-handles)).

@@ -1,1 +1,0 @@
-- A test can have a limit for the memory that it requests: `#[allocation_limit(80)]` fails it above 80 bytes, and the message names the places with the most bytes ([rules](../docs/reference/memory.md#allocation_limit)).

@@ -1,1 +1,0 @@
-- A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](../docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.

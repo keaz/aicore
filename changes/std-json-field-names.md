@@ -1,1 +1,0 @@
-- `#[name("userId")]` gives a field another name in written data ([names of fields](../docs/reference/json.md#names-of-fields)).

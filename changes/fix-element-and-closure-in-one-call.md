@@ -1,1 +1,0 @@
-- An element that a call reads through a `RefMut` stays valid when a closure of the same call changes its place: `after((*r)[0], || -> Int { (*r)[0] = item(7); 1 })`. The program read memory there that was already released ([references](../docs/reference/memory.md#references)).

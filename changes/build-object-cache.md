@@ -1,1 +1,0 @@
-- Builds keep the objects that `clang` made and use them again when nothing changed, for all projects: [the build cache](../docs/cli-contract.md#the-build-cache). `aic cache` shows it and `aic cache clear` removes it.
