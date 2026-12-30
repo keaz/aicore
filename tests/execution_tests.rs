@@ -5660,6 +5660,97 @@ fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs
     );
 }
 
+/// Clients that come before the program is ready wait in the queue of the listener. Its length
+/// was 128 on each system before. macOS has this limit itself, and Linux has a higher one.
+#[cfg(unix)]
+#[test]
+fn a_listener_keeps_as_many_connections_as_the_system_allows() {
+    let src = r#"
+import std.env;
+import std.io;
+import std.net;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+fn main() -> Int effects { env, io, net } capabilities { env, io, net } {
+    let count = string.parse_int(env.arg_at(1).unwrap_or("")).unwrap_or(0);
+    let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return 1 };
+    let Ok(address) = net.tcp_local_addr(listener) else { return 2 };
+    let mut clients: Vec[TcpStream] = [];
+    for i in 0..count {
+        match net.tcp_connect(address, 2000) {
+            Ok(client) => { clients = clients.push(client); },
+            Err(_) => { println_str(f"no connection {i}"); return 3 },
+        }
+    };
+    let mut accepted = 0;
+    for _ in 0..count {
+        if net.tcp_accept(listener, 2000).is_ok() { accepted = accepted + 1; }
+    };
+    println_int(accepted);
+    0
+}
+"#;
+    let limit = if cfg!(target_os = "linux") {
+        fs::read_to_string("/proc/sys/net/core/somaxconn").expect("read the limit")
+    } else {
+        let asked = Command::new("sysctl")
+            .args(["-n", "kern.ipc.somaxconn"])
+            .output()
+            .expect("ask for the limit");
+        String::from_utf8(asked.stdout).expect("a number")
+    };
+    let count = limit.trim().parse::<usize>().expect("a number").min(160);
+    let (code, stdout, stderr) = compile_and_run_with_args(src, &[&count.to_string()]);
+    assert_eq!((code, stdout), (0, format!("{count}\n")), "stderr={stderr}");
+}
+
+/// The list has each letter with one partner. All other characters stay as they are.
+#[test]
+fn letters_change_their_case_as_unicode_says() {
+    let src = r#"
+import std.char;
+import std.io;
+import std.option;
+import std.string;
+
+fn main() -> Int effects { io } capabilities { io } {
+    for code in 0..1114112 {
+        let Some(letter) = char.int_to_char(code) else { continue };
+        let text = f"{letter}";
+        let (upper, lower) = (string.to_upper(text), string.to_lower(text));
+        if upper != text || lower != text { println_str(f"{text} {upper} {lower}"); };
+    };
+    println_str(string.to_upper("a łódź, straße, ǆ, ᾳ, σς, ı, 𐐨!"));
+    println_str(string.to_lower("A ŞÇĞ, ΌΣΟΣ, Ǆǅ, ᾼ, İI, Ꭰ, 𐐀!"));
+    0
+}
+"#;
+    let letter = |code: &str| {
+        let code = u32::from_str_radix(code, 16).expect("a number");
+        char::from_u32(code).expect("a character")
+    };
+    let mut expected: Vec<String> = include_str!("runtime/unicode_case.txt")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let letters: Vec<char> = line.split(' ').map(letter).collect();
+            format!("{} {} {}", letters[0], letters[1], letters[2])
+        })
+        .collect();
+    expected.push("A ŁÓDŹ, STRAßE, Ǆ, ᾼ, ΣΣ, I, 𐐀!".to_string());
+    expected.push("a şçğ, όσοσ, ǆǆ, ᾳ, ii, ꭰ, 𐐨!".to_string());
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), expected.len());
+    for (line, expected) in lines.iter().zip(&expected) {
+        assert_eq!(line, expected);
+    }
+}
+
 /// An IPv6 address has colons itself. Its host and its port could not be told apart.
 #[test]
 fn an_endpoint_can_be_an_ipv6_address() {

@@ -736,13 +736,14 @@ static size_t aic_rt_string_write_case(
 ) {
     size_t written = 0;
     size_t cursor = 0;
+    size_t near = 0;
     while (cursor < len) {
         uint32_t codepoint = 0;
         size_t width = aic_rt_char_decode_utf8(
             (const unsigned char*)(text + cursor), len - cursor, &codepoint);
         uint32_t mapped = is_upper
-            ? aic_rt_unicode_simple_to_upper(codepoint)
-            : aic_rt_unicode_simple_to_lower(codepoint);
+            ? aic_rt_unicode_simple_to_upper(codepoint, &near)
+            : aic_rt_unicode_simple_to_lower(codepoint, &near);
         unsigned char encoded[4] = { 0, 0, 0, 0 };
         size_t encoded_len = width;
         if (mapped == codepoint) {

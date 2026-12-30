@@ -39,7 +39,7 @@ Coverage:
 Known exclusions:
 
 - grapheme-cluster segmentation guarantees are out of scope (current indexing contract is Unicode scalar index, not grapheme index)
-- locale-specific/contextual full case mapping (for example Turkish dotted/dotless I or final sigma rules) is out of scope for simple-case APIs
+- `to_upper` and `to_lower` have the simple mappings of Unicode 17.0.0 (`scripts/unicode-case-tables.py`). The table of each function has 2.4 kB, and only a program that calls the function carries it. Not covered: a letter that becomes several (`ß`), rules of a language (Turkish `I`), rules for the place of a letter (`Σ` at the end of a word), and case folding for comparisons
 - canonical normalization equivalence (`NFC`/`NFD`) is not enforced by runtime string APIs
 
 ## CI + Nightly Execution Map (Issue #105 / #63)

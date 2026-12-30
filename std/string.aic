@@ -421,24 +421,28 @@ fn trim_end(s: String) -> String {
     aic_string_trim_end_intrinsic(s)
 }
 
-/// The string in capital letters, for ASCII, Latin-1, basic Greek and basic Cyrillic. Each
-/// other character stays, and so does a letter that becomes two, such as `ß`. The language of
-/// the system has no influence.
+/// The string in capital letters, for each letter of Unicode 17.0 that has one capital letter. All
+/// other characters stay, and so does a letter that becomes two, such as `ß`. The language of the
+/// system has no influence.
 ///
 /// ## Example
 /// ```aic
-/// assert_eq(string.to_upper("café ß"), "CAFÉ ß");
+/// assert_eq(string.to_upper("łódź ß"), "ŁÓDŹ ß");
 /// ```
 fn to_upper(s: String) -> String {
     aic_string_to_upper_intrinsic(s)
 }
 
-/// The string in small letters, for ASCII, Latin-1, basic Greek and basic Cyrillic. Each other
-/// character stays. The language of the system has no influence.
+/// The string in small letters, for each letter of Unicode 17.0 that has a small letter. All other
+/// characters stay. The language of the system and the place of a letter have no influence: `I`
+/// and `İ` become `i`, and `Σ` becomes `σ` at the end of a word too.
+///
+/// Two texts that differ only in capital and small letters are not always equal after this, for
+/// example `ß` and `SS`.
 ///
 /// ## Example
 /// ```aic
-/// assert_eq(string.to_lower("CAFÉ"), "café");
+/// assert_eq(string.to_lower("ŞÇĞ"), "şçğ");
 /// ```
 fn to_lower(s: String) -> String {
     aic_string_to_lower_intrinsic(s)

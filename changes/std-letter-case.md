@@ -1,0 +1,1 @@
+- `to_upper` and `to_lower` change every letter of Unicode 17.0 that has one partner, so `to_upper("łódź")` is `ŁÓDŹ`. Before, they knew ASCII, Latin-1, basic Greek and basic Cyrillic ([what is not covered](../docs/verification-quality/fuzz-differential-runbook.md)).
