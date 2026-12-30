@@ -92,6 +92,7 @@ impl<'a> Generator<'a> {
             type_aliases,
             const_defs,
             const_values: BTreeMap::new(),
+            const_lists: BTreeMap::new(),
             const_failures: BTreeSet::new(),
             struct_templates,
             struct_templates_by_module,
@@ -4249,11 +4250,9 @@ impl<'a> Generator<'a> {
                     };
                     Some(value)
                 } else if let Some(const_value) = self.const_values.get(name).cloned() {
-                    let const_ty = self
-                        .const_defs
-                        .get(name)
-                        .cloned()
-                        .and_then(|def| self.parse_type_repr(&def.declared_ty, def.span));
+                    let declared = self.const_defs.get(name);
+                    let declared = declared.map(|def| (def.declared_ty.clone(), def.span));
+                    let const_ty = declared.and_then(|(ty, span)| self.parse_type_repr(&ty, span));
                     let value =
                         self.runtime_value_from_const(&const_value, const_ty.as_ref(), fctx);
                     match const_ty {
@@ -4417,6 +4416,14 @@ impl<'a> Generator<'a> {
                 symbol,
                 ..
             } => {
+                // The checker keeps a list literal only in the value of an associated constant.
+                // Its function is for code that knows the type first in the program: `T::ROWS`.
+                if matches!(&callee.kind, ir::ExprKind::Var(name) if name == crate::ast::VEC_LITERAL_BUILTIN)
+                {
+                    if let Some(value) = self.program.constant_values.get(&expr.node).cloned() {
+                        return Some(self.runtime_value_from_const(&value, expected_ty, fctx));
+                    }
+                }
                 let read = self
                     .gen_element_read(expr.node, callee, args, expr.span, fctx)
                     .or_else(|| self.gen_vec_loop_step(callee, args, expr.span, fctx));

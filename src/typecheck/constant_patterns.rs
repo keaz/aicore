@@ -80,7 +80,10 @@ fn literal_pattern(value: ConstValue) -> Option<ir::PatternKind> {
         ConstValue::String(value) => Some(ir::PatternKind::String(value)),
         // The value inside of a refinement type.
         ConstValue::Struct(mut fields) if fields.len() == 1 => literal_pattern(fields.pop()?),
-        ConstValue::Struct(_) | ConstValue::Float { .. } | ConstValue::Unit => None,
+        ConstValue::Struct(_)
+        | ConstValue::List(_)
+        | ConstValue::Float { .. }
+        | ConstValue::Unit => None,
     }
 }
 

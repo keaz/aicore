@@ -2675,6 +2675,124 @@ impl<'a> Generator<'a> {
             },
             ConstValue::String(v) => self.string_literal(v, fctx),
             ConstValue::Struct(fields) => self.struct_from_const(fields, ty, fctx),
+            ConstValue::List(items) => self.list_from_const(items, ty, fctx),
+        }
+    }
+
+    /// The constant list `items` of the type `ty`. Its elements are a part of the program, as the
+    /// text of a string literal is, so a use of it needs no memory.
+    fn list_from_const(
+        &mut self,
+        items: &Arc<[ConstValue]>,
+        ty: Option<&LType>,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let Some(ty) = ty else {
+            unreachable!("`const_fits_slot` accepted the value");
+        };
+        let llvm_ty = llvm_type(ty);
+        let len = items.len();
+        let mut built = "undef".to_string();
+        let start = self.start_of_const_list(items, ty, fctx);
+        let start = start.map_or("0".to_string(), |ptr| {
+            let start = self.new_temp();
+            let line = format!("  {start} = ptrtoint i8* {ptr} to i64");
+            fctx.lines.push(line);
+            start
+        });
+        for (index, part) in [start, len.to_string(), len.to_string()].iter().enumerate() {
+            let next = self.new_temp();
+            let line = format!("  {next} = insertvalue {llvm_ty} {built}, i64 {part}, {index}");
+            fctx.lines.push(line);
+            built = next;
+        }
+        Value {
+            ty: ty.clone(),
+            repr: Some(built),
+        }
+    }
+
+    /// The pointer to the first element of the constant list `items` of the type `ty`. `None` for
+    /// an empty list, which has no storage.
+    fn start_of_const_list(
+        &mut self,
+        items: &Arc<[ConstValue]>,
+        ty: &LType,
+        fctx: &mut FnCtx,
+    ) -> Option<String> {
+        let nowhere = crate::span::Span::new(0, 0);
+        let (item_ty, _) = self.vec_element_info(ty, "a constant list", nowhere)?;
+        let key = (items.as_ptr() as usize, llvm_slot_type(&item_ty));
+        let known = self.const_lists.get(&key).map(|(_, start)| start.clone());
+        if known.is_some() || items.is_empty() {
+            return known;
+        }
+        let texts: Vec<_> = (items.iter())
+            .map(|item| self.constant_text(item, &item_ty, fctx))
+            .collect();
+        let slot = &texts[0].0;
+        let len = items.len();
+        let block_ty = format!("{{ i64, i64, [{len} x {slot}] }}");
+        let elements: Vec<_> = (texts.iter())
+            .map(|(slot, text)| format!("{slot} {text}"))
+            .collect();
+        let name = format!("@.list.{}", self.const_lists.len());
+        // The header of a counted block, see `string_literal`. The second number says how many
+        // elements the block has.
+        self.globals.push(format!(
+            "{name} = private unnamed_addr constant {block_ty} {{ i64 -1, i64 {len}, [{len} x {slot}] [{}] }}",
+            elements.join(", ")
+        ));
+        let start =
+            format!("getelementptr inbounds ({block_ty}, {block_ty}* {name}, i64 0, i32 2, i64 0)");
+        self.const_lists.insert(key, (items.clone(), start.clone()));
+        Some(start)
+    }
+
+    /// `value` in a slot of the type `ty`: the type and the text of an LLVM constant.
+    ///
+    /// A `Vec` has its pointer as an `i64`. Static data for wasm32 cannot have a pointer in a
+    /// number of 64 bits, so it is a pointer here. The layout is the same: the four bytes after a
+    /// pointer of wasm32 are zeros in the file.
+    fn constant_text(
+        &mut self,
+        value: &ConstValue,
+        ty: &LType,
+        fctx: &mut FnCtx,
+    ) -> (String, String) {
+        match value {
+            ConstValue::String(text) => {
+                let (name, len_with_nul) = self.string_global(text);
+                let block_ty = format!("{{ i64, i64, [{len_with_nul} x i8] }}");
+                let len = len_with_nul - 1;
+                let text = format!("{{ i8* getelementptr inbounds ({block_ty}, {block_ty}* {name}, i64 0, i32 2, i64 0), i64 {len}, i64 {len} }}");
+                (llvm_slot_type(ty), text)
+            }
+            ConstValue::List(items) => {
+                let start = self.start_of_const_list(items, ty, fctx);
+                let start = start.unwrap_or_else(|| "null".to_string());
+                let len = items.len();
+                let text = format!("{{ i8* {start}, i64 {len}, i64 {len} }}");
+                ("{ i8*, i64, i64 }".to_string(), text)
+            }
+            ConstValue::Struct(fields) => {
+                let LType::Struct(layout) = ty else {
+                    unreachable!("the checker accepted the type of the element");
+                };
+                let (types, texts): (Vec<_>, Vec<_>) = (fields.iter().zip(&layout.fields))
+                    .map(|(field, slot)| {
+                        let (ty, text) = self.constant_text(field, &slot.ty, fctx);
+                        let text = format!("{ty} {text}");
+                        (ty, text)
+                    })
+                    .unzip();
+                let ty = format!("{{ {} }}", types.join(", "));
+                (ty, format!("{{ {} }}", texts.join(", ")))
+            }
+            _ => {
+                let value = self.runtime_value_from_const(value, Some(ty), fctx);
+                (llvm_slot_type(ty), slot_repr(&value, ty))
+            }
         }
     }
 
@@ -3122,18 +3240,25 @@ impl<'a> Generator<'a> {
         })
     }
 
-    pub(super) fn string_literal(&mut self, s: &str, fctx: &mut FnCtx) -> Value {
+    /// Writes the global of a string literal. The result is its name and the number of its bytes,
+    /// with the zero at the end.
+    fn string_global(&mut self, s: &str) -> (String, usize) {
         // The characters follow the header of a counted block whose count is
         // negative: the runtime never counts or frees it.
         let id = self.string_counter;
         self.string_counter += 1;
         let name = format!("@.str.{}", id);
         let (bytes, len_with_nul) = escape_c_string_bytes(s);
-        let len = len_with_nul.saturating_sub(1) as i64;
         let const_text = format!(
             "{name} = private unnamed_addr constant {{ i64, i64, [{len_with_nul} x i8] }} {{ i64 -1, i64 0, [{len_with_nul} x i8] c\"{bytes}\" }}"
         );
         self.globals.push(const_text);
+        (name, len_with_nul)
+    }
+
+    pub(super) fn string_literal(&mut self, s: &str, fctx: &mut FnCtx) -> Value {
+        let (name, len_with_nul) = self.string_global(s);
+        let len = len_with_nul.saturating_sub(1) as i64;
 
         let ptr = self.new_temp();
         fctx.lines.push(format!(

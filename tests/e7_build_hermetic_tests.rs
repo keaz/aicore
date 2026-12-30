@@ -187,6 +187,28 @@ fn build_wasm_target_exports_the_table_of_functions() {
 }
 
 #[test]
+fn build_wasm_target_takes_lists_inside_of_constant_lists() {
+    // A `Vec` has its pointer in a number of 64 bits, and static data cannot have such a one here.
+    let dir = tempdir().expect("temp dir");
+    let input = dir.path().join("lists.aic");
+    fs::write(
+        &input,
+        concat!(
+            "import std.vec;\n",
+            "const ROWS: Vec[(Vec[Int], String)] = [([1, 2], \"a\"), ([], \"b\")];\n",
+            "fn main() -> Int { ROWS[ROWS.len() - 1].0.len() }\n",
+        ),
+    )
+    .expect("write source");
+    let input_arg = input.to_string_lossy().to_string();
+    let args = vec!["build", input_arg.as_str(), "--target", "wasm32"];
+    let run = run_aic_in_dir(dir.path(), &args);
+    if assert_wasm_build_succeeded_or_skip(&run) {
+        assert!(dir.path().join("lists.wasm").exists());
+    }
+}
+
+#[test]
 fn build_wasm_target_emits_wasm_magic_and_manifest_target() {
     let dir = tempdir().expect("temp dir");
     let input = write_fixture_source(dir.path());

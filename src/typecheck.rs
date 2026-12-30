@@ -3405,6 +3405,7 @@ impl<'a> Checker<'a> {
         }
         self.check_values_of_conditions();
         self.record_constant_values();
+        self.check_constant_indexes();
         self.finish_constant_patterns();
         self.activate_module_file(None);
     }
@@ -3541,6 +3542,16 @@ impl<'a> Checker<'a> {
                     self.validate_compile_time_expr(context, arg);
                 }
             }
+            ir::ExprKind::Call { callee, args, .. } if constants::is_list_literal(callee) => {
+                for arg in args {
+                    self.validate_compile_time_expr(context, arg);
+                }
+            }
+            ir::ExprKind::StructInit { name, fields } if name == TUPLE_INTERNAL_NAME => {
+                for (_, value, _) in fields {
+                    self.validate_compile_time_expr(context, value);
+                }
+            }
             // `HTTP.0`, the field of a tuple struct.
             ir::ExprKind::FieldAccess { base, field } if field.parse::<usize>().is_ok() => {
                 self.validate_compile_time_expr(context, base);
@@ -3554,7 +3565,7 @@ impl<'a> Checker<'a> {
                         expr.span,
                     )
                     .with_help(
-                        "use literals, operators, other constants, and tuple structs of them only",
+                        "use literals, operators, other constants, and lists, tuples and tuple structs of them only",
                     ),
                 );
             }
@@ -3563,7 +3574,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         "E1287",
                         format!(
-                            "{} only supports literals, unary/binary operators, const references, and tuple structs of them",
+                            "{} only supports literals, unary/binary operators, const references, and lists, tuples and tuple structs of them",
                             context
                         ),
                         self.file,
@@ -10953,7 +10964,9 @@ impl<'a> Checker<'a> {
                             item_types.push("<?>".to_string());
                         }
                     }
-                    return format!("{TUPLE_INTERNAL_NAME}[{}]", item_types.join(", "));
+                    let ty = format!("{TUPLE_INTERNAL_NAME}[{}]", item_types.join(", "));
+                    self.record_container(expr.node, &ty);
+                    return ty;
                 }
 
                 let Some(info) = self.visible_struct_info(name).cloned() else {
@@ -15626,6 +15639,7 @@ impl<'a> Checker<'a> {
         }
         if module == "std.vec" {
             self.vec_elements.insert(expr.node);
+            self.note_constant_index(expr.node, base, index, locals);
         }
         let lookup = self.synthetic_module_call(
             module,
@@ -15958,6 +15972,11 @@ impl<'a> Checker<'a> {
             contract_mode,
             expected_ty,
         );
+        // The program computes a constant that depends on a type parameter, as a function does.
+        let is_value = self.in_compile_time_expr && self.current_function_generics.is_empty();
+        if is_value {
+            return self.check_constant_list(expr, args, list_ty.as_deref().or(expected_ty));
+        }
         let span = expr.span;
         let mut built = match args.first() {
             None => self.synthetic_module_call("std.vec", "new_vec", Vec::new(), span),
@@ -15979,6 +15998,7 @@ impl<'a> Checker<'a> {
             contract_mode,
             list_ty.as_deref().or(expected_ty),
         );
+        self.record_container(expr.node, &ty);
         self.expr_rewrites.insert(expr.node, built);
         ty
     }

@@ -66,6 +66,7 @@ type_condition = "where" expr ;
 - A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. The name also makes values and patterns, see [Type aliases](#type-aliases). An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
 - `const` initializers and struct field defaults are evaluated at compile time by `aic check`, with the same evaluator code generation uses. Integer results are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: UInt16 = 7 }` are valid; a single literal that does not fit is `E1204` (`const K: UInt8 = 300;`), and a computed result that overflows the declared type, a division or modulo by zero, or a shift by a negative amount or at least the bit width fails with `E1317`. A `Float32` constant is rounded after each operation, as at run time. Constants that depend on each other in a cycle fail with `E1316`, or with `E1347` when one of them belongs to a trait or a type. `String` constants support `==`, `!=`, ordering and `+`.
 - A constant or a field default can be a tuple struct, a [newtype](#newtypes) or a [refinement type](#refinement-types): `const HTTP: Port = Port(80);`, also with constants, operators and other tuple structs in it, `const SPAN: Range = Range(1, HTTP.0 + 9);`. `HTTP.0` is a constant value too. `aic check` computes the invariant of the struct, and a false one is `E1317` (`const ZERO: Port = Port(0);`: `it breaks the invariant of 'Port'`). So is an invariant that the check cannot compute, for example one that calls a function. A struct with named fields is no constant value (`E1287`). Each use of the constant is a new value.
+- A constant or a field default can be a list or a tuple of such values: `const PRIMES: Vec[Int] = [2, 3, 5];`, `const NAMES: Vec[(Int, String)] = [(1, "one"), (2, "two")];`, also a list of lists. See [Constant lists](#constant-lists).
 - `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form (`E1319`). Plain types have one by their parts. A function value, a `dyn` value, an `Async` value, a type of `std` that stands for a resource, a `Set`, a `Deque` and a `Map` with other keys than `String` have none. See [JSON Forms of Types](./json.md).
 - `decode_with` makes no struct that the program could not build: when all fields of a struct are there and its `invariant` is false, the result is `Err(InvalidInput(path))`, at each level of the value. It is no panic, because the text comes from outside. (An `invariant` that panics itself, such as `10 / n > 1` for `n == 0`, panics here too.) `drop` does not run for a value that the program did not receive.
 - An object with a key that is there twice is `Err(InvalidInput(path))` for `object_get`, `object_set`, `object_keys`, `object_values` and `decode_with`. JSON does not say which of the values counts, and other programs take the first or the last one.
@@ -73,6 +74,42 @@ type_condition = "where" expr ;
 - `_` in a type position is a typed hole: `aic check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `aic check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
 - Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
 - `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout. The C function borrows a `String` argument: it must not free it or keep the pointer. A `String` that it returns is copied into AICore's own storage before use, so the C side stays responsible for the memory it returned. See [Memory and Mutability](./memory.md).
+
+## Constant lists
+
+```aic
+import std.io;
+import std.vec;
+
+const STEPS: Vec[UInt16] = [1, 10, 100, 1000];
+const RANGES: Vec[(Int, Int, String)] = [
+    (0x41, 0x5a, "capital letters"),
+    (0x61, 0x7a, "small letters"),
+];
+
+fn name_of(code: Int) -> String {
+    for range in RANGES {
+        let (first, last, name) = range;
+        if code >= first && code <= last {
+            return name;
+        };
+    }
+    "another character"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(name_of(0x62));
+    let more = STEPS.push(10000);
+    print_int(more.len() - STEPS.len());
+    0
+}
+```
+
+- The compiler writes the elements into the program, as it does the text of a string literal. A use of the constant and a read of an element ask for no memory and copy nothing, however long the list is. A list literal in a function makes a new list each time the function runs, so use a constant for a table.
+- The list is a normal `Vec`. A change makes a copy first, so the constant stays as it is.
+- `aic check` computes each element: one that does not fit its type is `E1204` or `E1317`, and one of another type is `E1288`. An index that is a constant too and is never inside of the list is `E1320` (`STEPS[4]` here).
+- An element is a number, a `Bool`, a `Char`, a `String`, or a list, a tuple, a tuple struct or a newtype of them. A value with one owner, such as one with a `drop` method, cannot be an element (`E1287`). There is no constant `Map`: make it in a function, or search a sorted list.
+- A constant that belongs to an `impl` with type parameters is computed by the program, so there the list is a new one for each use.
 
 ## Type aliases
 

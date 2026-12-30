@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -4932,6 +4933,9 @@ struct Generator<'a> {
     type_aliases: BTreeMap<String, AliasDef>,
     const_defs: BTreeMap<String, ConstDef>,
     const_values: BTreeMap<String, ConstValue>,
+    /// The pointer to the elements of each constant list, by the place of the elements in the
+    /// compiler and their type. The list stays here, so no other one gets the same place.
+    const_lists: BTreeMap<(usize, String), (Arc<[ConstValue]>, String)>,
     const_failures: BTreeSet<String>,
     struct_templates: BTreeMap<String, StructTemplate>,
     struct_templates_by_module: BTreeMap<(String, String), StructTemplate>,
@@ -6373,6 +6377,7 @@ fn const_fits_slot(value: &ConstValue, ty: &LType) -> bool {
         ConstValue::Struct(fields) => {
             matches!(ty, LType::Struct(layout) if layout.fields.len() == fields.len())
         }
+        ConstValue::List(_) => generator_traits::is_named(ty, "Vec"),
     }
 }
 

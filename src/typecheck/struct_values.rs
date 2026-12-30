@@ -1,9 +1,13 @@
-//! Tuple structs and newtypes in compile-time expressions.
+//! Tuple structs, newtypes, tuples and lists in compile-time expressions.
 //!
 //! `const HTTP: Port = Port(80);` and `port: Port = Port(80)` in a struct have a value
 //! that the check computes, with the invariant of the struct. A constant whose value
 //! breaks the invariant is an error of the check (`E1317`), and a program with one that
 //! holds does not check it again.
+//!
+//! The value of `const PRIMES: Vec[Int] = [2, 3, 5];` is a list that the compiler writes into the
+//! program. A list can have many thousands of elements, so it is not checked as the nested calls
+//! of `vec.push` that a list in a function is.
 
 use super::*;
 use crate::const_eval::{self, ConstEvalError, ConstEvalErrorKind};
@@ -33,6 +37,8 @@ struct Constructor {
 #[derive(Debug, Default)]
 pub(super) struct StructValues {
     constructors: BTreeMap<ir::NodeId, Constructor>,
+    /// The type of each tuple and list in a compile-time expression.
+    containers: BTreeMap<ir::NodeId, String>,
     invariants: BTreeMap<String, ir::Expr>,
     /// The fields of the values whose invariants are computed now, each for a value in
     /// the invariant before.
@@ -95,6 +101,143 @@ impl Checker<'_> {
         self.struct_values.invariants.get(&key).cloned()
     }
 
+    /// Notes the type of the tuple or list `node` in a compile-time expression.
+    pub(super) fn record_container(&mut self, node: ir::NodeId, ty: &str) {
+        if self.in_compile_time_expr {
+            self.struct_values.containers.insert(node, ty.to_string());
+        }
+    }
+
+    /// The type of the list `[args]` in a compile-time expression.
+    pub(super) fn check_constant_list(
+        &mut self,
+        expr: &ir::Expr,
+        args: &[ir::Expr],
+        list_ty: Option<&str>,
+    ) -> String {
+        let element = list_ty.and_then(|ty| {
+            let ty = self.normalize_type(ty);
+            let is_list = base_type_name(&ty) == "Vec";
+            let args = extract_generic_args(&ty).filter(|_| is_list);
+            args.and_then(|args| args.into_iter().next())
+        });
+        let mut element = element.filter(|ty| !contains_unresolved_type(ty));
+        for (index, arg) in args.iter().enumerate() {
+            let ty = self.check_expr_with_expected(
+                arg,
+                &mut BTreeMap::new(),
+                &BTreeSet::new(),
+                &mut ExprContext::default(),
+                true,
+                element.as_deref(),
+            );
+            let wanted = element.get_or_insert_with(|| ty.clone()).clone();
+            if !self.types_compatible(&wanted, &ty) {
+                let error = Diagnostic::error(
+                    "E1288",
+                    format!("element {index} of the list has type '{ty}', and the list has elements of type '{wanted}'"),
+                    self.file,
+                    arg.span,
+                );
+                let error = error.with_help("give all elements of a list the same type");
+                self.push_type_mismatch(&wanted, &ty, error);
+            }
+        }
+        let element = element.unwrap_or_else(|| "<?>".to_string());
+        if self.has_one_owner(&element) {
+            let message = format!(
+                "a constant cannot be a list of '{element}': such a value has one owner, and each use of the constant would need its own"
+            );
+            let help = "make the list in a function";
+            self.diagnostics
+                .push(Diagnostic::error("E1287", message, self.file, expr.span).with_help(help));
+        }
+        let ty = format!("Vec[{element}]");
+        self.record_container(expr.node, &ty);
+        if !contains_unresolved_type(&ty) {
+            self.expr_type_hints.insert(expr.node, ty.clone());
+        }
+        ty
+    }
+
+    /// The value of the tuple or list `expr`, where `types` has the type parameters of the code
+    /// around it.
+    pub(super) fn evaluate_container(
+        &mut self,
+        expr: &ir::Expr,
+        types: &BTreeMap<String, String>,
+        stack: &mut Vec<String>,
+    ) -> ConstLookup {
+        let Some(ty) = self.struct_values.containers.get(&expr.node) else {
+            return ConstLookup::Unknown;
+        };
+        let params = types.keys().cloned().collect();
+        let ty = self.normalize_type(&substitute_type_vars(ty, types, &params));
+        let kinds = extract_generic_args(&ty).unwrap_or_default();
+        let kinds: Vec<_> = (kinds.iter())
+            .map(|ty| NumKind::from_type_name(ty))
+            .collect();
+        let value = match &expr.kind {
+            ir::ExprKind::Call { args, .. } => {
+                let kind = kinds.first().copied().flatten();
+                let parts = args.iter().map(|arg| (arg, kind));
+                let items = self.evaluate_parts(parts, types, stack);
+                items.map(|items| ConstValue::List(items.into()))
+            }
+            ir::ExprKind::StructInit { fields, .. } => {
+                let mut fields: Vec<_> = (fields.iter())
+                    .map(|(name, value, _)| (name.parse::<usize>().unwrap_or_default(), value))
+                    .collect();
+                fields.sort_by_key(|(index, _)| *index);
+                let parts = fields.iter().map(|(_, value)| *value).zip(kinds);
+                self.evaluate_parts(parts, types, stack)
+                    .map(ConstValue::Struct)
+            }
+            _ => return ConstLookup::Unknown,
+        };
+        value.map_or_else(
+            |failed| failed,
+            |value| {
+                self.keep_value(expr.node, &value, types);
+                ConstLookup::Value(value)
+            },
+        )
+    }
+
+    /// The value of each part, which has the number kind next to it. The error is the result of
+    /// the look-up of the whole value.
+    fn evaluate_parts<'e>(
+        &mut self,
+        parts: impl Iterator<Item = (&'e ir::Expr, Option<NumKind>)>,
+        types: &BTreeMap<String, String>,
+        stack: &mut Vec<String>,
+    ) -> Result<Vec<ConstValue>, ConstLookup> {
+        let mut values = Vec::with_capacity(parts.size_hint().0);
+        for (part, kind) in parts {
+            let value = const_eval::eval_expr(part, kind, &mut |expr| {
+                self.look_up_constant(expr, types, stack)
+            });
+            let value = value.map_err(ConstLookup::Error)?;
+            let value = value.ok_or(ConstLookup::Failed)?;
+            let value = const_eval::fit_to_slot(value, kind, part.span);
+            values.push(value.map_err(ConstLookup::Error)?);
+        }
+        Ok(values)
+    }
+
+    /// The generated code takes the `value` of `node`. An invariant and an `impl` with type
+    /// parameters have another one each time.
+    fn keep_value(
+        &mut self,
+        node: ir::NodeId,
+        value: &ConstValue,
+        types: &BTreeMap<String, String>,
+    ) {
+        if self.struct_values.open.is_empty() && types.is_empty() {
+            self.constant_values.insert(node, value.clone());
+        }
+    }
+
     /// The value that the constructor call `expr` makes, where `types` has the type
     /// parameters of the code around it.
     pub(super) fn evaluate_constructor(
@@ -108,23 +251,14 @@ impl Checker<'_> {
             return ConstLookup::Unknown;
         };
         let params: BTreeSet<_> = types.keys().cloned().collect();
-        let mut fields = Vec::new();
-        for (arg, ty) in args.iter().zip(&constructor.fields) {
-            let ty = self.normalize_type(&substitute_type_vars(ty, types, &params));
-            let kind = NumKind::from_type_name(&ty);
-            let value = const_eval::eval_expr(arg, kind, &mut |expr| {
-                self.look_up_constant(expr, types, stack)
-            });
-            let value = value.and_then(|value| {
-                let value = value.map(|value| const_eval::fit_to_slot(value, kind, arg.span));
-                value.transpose()
-            });
-            match value {
-                Ok(Some(value)) => fields.push(value),
-                Ok(None) => return ConstLookup::Failed,
-                Err(error) => return ConstLookup::Error(error),
-            }
-        }
+        let kinds: Vec<_> = (constructor.fields.iter())
+            .map(|ty| self.normalize_type(&substitute_type_vars(ty, types, &params)))
+            .map(|ty| NumKind::from_type_name(&ty))
+            .collect();
+        let fields = match self.evaluate_parts(args.iter().zip(kinds), types, stack) {
+            Ok(fields) => fields,
+            Err(failed) => return failed,
+        };
         let of_struct = constructor.types.iter().map(|(name, ty)| {
             let ty = substitute_type_vars(ty, types, &params);
             (name.clone(), self.normalize_type(&ty))
@@ -159,11 +293,7 @@ impl Checker<'_> {
                 });
             }
         }
-        // The generated code takes this value. An invariant and an `impl` with type
-        // parameters have another one each time.
-        if self.struct_values.open.is_empty() && types.is_empty() {
-            self.constant_values.insert(expr.node, value.clone());
-        }
+        self.keep_value(expr.node, &value, types);
         ConstLookup::Value(value)
     }
 

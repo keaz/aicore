@@ -1,0 +1,1 @@
+- A `const` and the default of a field can be a list or a tuple: `const PRIMES: Vec[Int] = [2, 3, 5];` (#758). The elements are a part of the program, so a table with many thousands of numbers builds fast, and a use of it needs no memory. An index that is never inside of a constant list is `E1320`.

@@ -8,6 +8,7 @@
 //! as at run time.
 
 use std::ops::{Add, Div, Mul, Sub};
+use std::sync::Arc;
 
 use crate::ast::{BinOp, IntPatternValue as ExactInt, UnaryOp};
 use crate::ir::{self, FloatLiteralWidth};
@@ -178,8 +179,10 @@ pub enum ConstValue {
     Char(char),
     Unit,
     String(String),
-    /// The fields `0`, `1`, ... of a tuple struct or a newtype.
+    /// The fields `0`, `1`, ... of a tuple, a tuple struct or a newtype.
     Struct(Vec<ConstValue>),
+    /// The elements of a `Vec`. Each use of a constant shares them, since a list can be long.
+    List(Arc<[ConstValue]>),
 }
 
 impl ConstValue {
@@ -192,6 +195,7 @@ impl ConstValue {
             ConstValue::Unit => "()",
             ConstValue::String(_) => "String",
             ConstValue::Struct(_) => "struct",
+            ConstValue::List(_) => "Vec",
         }
     }
 
@@ -344,7 +348,7 @@ pub enum ConstLookup {
 
 /// Evaluates `expr`. `expected` is the number kind of the slot the value is
 /// stored into; unsuffixed literals take it. `lookup` resolves the names and paths
-/// of other constants, and makes the values of tuple structs. `Ok(None)` means that a
+/// of other constants, and makes the values of tuple structs, tuples and lists. `Ok(None)` means that a
 /// referenced constant already failed, or that its value depends on a type parameter.
 pub fn eval_expr(
     expr: &ir::Expr,

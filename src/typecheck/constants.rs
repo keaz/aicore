@@ -51,6 +51,19 @@ impl ConstRef {
     }
 }
 
+/// `LIST[9]`, where the list and the index can be constants.
+#[derive(Debug, Clone)]
+struct ConstantIndex {
+    module: Option<String>,
+    base: ir::Expr,
+    index: ir::Expr,
+}
+
+/// Whether `callee` is the builtin that the parser writes for `[a, b]`.
+pub(super) fn is_list_literal(callee: &ir::Expr) -> bool {
+    matches!(&callee.kind, ir::ExprKind::Var(name) if name == crate::ast::VEC_LITERAL_BUILTIN)
+}
+
 /// The use of an associated constant in a total function.
 #[derive(Debug, Clone)]
 struct TotalUse {
@@ -71,6 +84,7 @@ pub(super) struct Constants {
     values: BTreeMap<ConstRef, Option<ConstValue>>,
     /// The constants that total functions use.
     in_total: Vec<TotalUse>,
+    indexes: BTreeMap<ir::NodeId, ConstantIndex>,
     /// The errors that are reported, by the item and the place in it.
     reported: BTreeSet<(usize, usize, usize)>,
 }
@@ -471,6 +485,81 @@ impl Checker<'_> {
         value
     }
 
+    /// Notes `base[index]` when both can be constants: an index that is never inside of the list
+    /// is an error, see [`Self::check_constant_indexes`].
+    pub(super) fn note_constant_index(
+        &mut self,
+        node: ir::NodeId,
+        base: &ir::Expr,
+        index: &ir::Expr,
+        locals: &BTreeMap<String, String>,
+    ) {
+        let names_list = match &base.kind {
+            ir::ExprKind::Var(name) => {
+                !locals.contains_key(name) && self.const_types.contains_key(name)
+            }
+            _ => associated::path_of_type(base).is_some(),
+        };
+        if names_list && self.can_be_constant(index, locals) {
+            let index = ConstantIndex {
+                module: self.current_module.clone(),
+                base: base.clone(),
+                index: index.clone(),
+            };
+            self.constants.indexes.insert(node, index);
+        }
+    }
+
+    fn can_be_constant(&self, expr: &ir::Expr, locals: &BTreeMap<String, String>) -> bool {
+        match &expr.kind {
+            ir::ExprKind::Int(..) => true,
+            ir::ExprKind::Var(name) => {
+                !locals.contains_key(name) && self.const_types.contains_key(name)
+            }
+            ir::ExprKind::Unary { expr, .. } => self.can_be_constant(expr, locals),
+            ir::ExprKind::Binary { lhs, rhs, .. } => {
+                self.can_be_constant(lhs, locals) && self.can_be_constant(rhs, locals)
+            }
+            _ => associated::path_of_type(expr).is_some(),
+        }
+    }
+
+    /// `E1320` for each `LIST[9]` of a constant list with fewer elements.
+    pub(super) fn check_constant_indexes(&mut self) {
+        let types = BTreeMap::new();
+        for found in std::mem::take(&mut self.constants.indexes).into_values() {
+            let list = self.look_up_constant(&found.base, &types, &mut Vec::new());
+            let ConstLookup::Value(ConstValue::List(items)) = list else {
+                continue;
+            };
+            let kind = Some(NumKind::Int(const_eval::IntKind::INT));
+            let index = const_eval::eval_expr(&found.index, kind, &mut |expr| {
+                self.look_up_constant(expr, &types, &mut Vec::new())
+            });
+            let Ok(Some(ConstValue::Int { value, .. })) = index else {
+                continue;
+            };
+            if !value.is_negative() && value.magnitude() < items.len() as u128 {
+                continue;
+            }
+            self.activate_module_file(found.module.as_deref());
+            let message = format!(
+                "index {value} is always out of bounds: the constant list has {} elements",
+                items.len()
+            );
+            let help = match items.len() {
+                0 => "`vec.get` returns `None` for such an index".to_string(),
+                len => format!(
+                    "use an index from 0 to {}, or `vec.get`, which returns `None` for the others",
+                    len - 1
+                ),
+            };
+            self.diagnostics.push(
+                Diagnostic::error("E1320", message, self.file, found.index.span).with_help(help),
+            );
+        }
+    }
+
     /// What the name, the path or the constructor call `expr` in a compile-time
     /// expression stands for.
     pub(super) fn look_up_constant(
@@ -496,8 +585,15 @@ impl Checker<'_> {
         types: &BTreeMap<String, String>,
         stack: &mut Vec<String>,
     ) -> ConstLookup {
-        if let ir::ExprKind::Call { is_path: false, .. } = &expr.kind {
-            return self.evaluate_constructor(expr, types, stack);
+        match &expr.kind {
+            ir::ExprKind::Call { callee, .. } if is_list_literal(callee) => {
+                return self.evaluate_container(expr, types, stack);
+            }
+            ir::ExprKind::Call { is_path: false, .. } => {
+                return self.evaluate_constructor(expr, types, stack);
+            }
+            ir::ExprKind::StructInit { .. } => return self.evaluate_container(expr, types, stack),
+            _ => {}
         }
         let value = if self.constants.uses.contains_key(&expr.node) {
             let constant = self.constant_of(expr.node, types);

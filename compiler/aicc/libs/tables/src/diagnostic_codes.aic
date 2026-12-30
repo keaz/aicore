@@ -1475,14 +1475,14 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E1287",
             mode: "check",
-            description: "Const initializer uses something other than literals, unary/binary operators, references to other consts, and tuple structs or newtypes of them (e.g. a function call, a struct with named fields or a non-const name).",
+            description: "Const initializer uses something other than literals, unary/binary operators, references to other consts, and lists, tuples, tuple structs or newtypes of them (e.g. a function call, a struct with named fields or a non-const name). Or a list has elements with one owner.",
             trigger: "`fn value() -> Int { 1 } const BAD: Int = value();`",
             fix: "`fn value() -> Int { 1 } const GOOD: Int = 1 + 2;`",
         },
         DiagnosticCode {
             code: "E1288",
             mode: "check",
-            description: "Const declaration has no initializer, or its initializer's type does not match the declared type.",
+            description: "Const declaration has no initializer, or its initializer's type does not match the declared type, or an element of a list has another type than the list.",
             trigger: "`const BAD: Int = true;`",
             fix: "`const GOOD: Int = 3;`",
         },
@@ -1706,7 +1706,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E1320",
             mode: "check",
-            description: "Integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals produces a value outside its type's range, or the amount of a shift (`<<`, `>>`, `>>>` and their compound forms) is made of integer literals and is negative or not smaller than the number of bits. Outside a `const` initializer or field default (which report `E1317`).",
+            description: "Integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals produces a value outside its type's range, or the amount of a shift (`<<`, `>>`, `>>>` and their compound forms) is made of integer literals and is negative or not smaller than the number of bits. Or the index of a constant list is a constant that is negative or not smaller than its length (`STEPS[4]`). Outside a `const` initializer or field default (which report `E1317`).",
             trigger: "`fn main() -> Int { let b: UInt8 = 200 + 100; 0 }`",
             fix: "`fn main() -> Int { let b: UInt16 = 200 + 100; 0 }`",
         },

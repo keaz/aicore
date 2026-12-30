@@ -41,6 +41,7 @@ String literals and other constants are static data. They are not counted and ne
 - `UdpSocket`: `aic_rt_net_udp_close`
 - `TlsServer`: `aic_rt_tls_server_close`
 - `AsyncReadySet`: `aic_rt_net_async_set_close`
+- `Secret`: `aic_rt_secret_close`, which erases the bytes first ([ADR 0006](../adr/0006-secrets.md))
 - `TlsStream`: `aic_rt_tls_close`
 - `ProcHandle`: `aic_rt_proc_close`, which lets the process run on
 - `ByteBuffer`: `aic_rt_buffer_close`
@@ -747,7 +748,7 @@ fn value_semantics() -> Bool {
   - `v[i] = x`, `v[i].f = x` and `v[i] += x` change the element in place, O(1), when no other value shares the buffer, and copy the vector first otherwise.
   - `set`, `insert` (except at the end), and `remove_at` and `take_at` in the middle change the buffer in place when the argument is the last use of a vector that no other value shares, as in `v = vec.set(v, i, x);`: `set` is then O(1). Otherwise they copy the vector first, O(n), because the caller's vector stays as it was. `reverse` always copies.
   - `sort` is a stable O(n log n) merge sort. When the argument is the last use of a vector that no other value shares, as in `v = vec.sort(v, less);`, it works in the memory of that vector, and otherwise it copies the vector first. While it runs, it needs one more vector: of the same size for up to 512 elements, and of half the size for more. More than 512 elements that are in order already come back without a copy.
-- A list literal `[a, b, c]` asks for one block with room for exactly its elements. `vec.push(vec.push(vec.vec_of(a), b), c)`, written out, starts with room for one element and grows.
+- A list literal `[a, b, c]` asks for one block with room for exactly its elements. `vec.push(vec.push(vec.vec_of(a), b), c)`, written out, starts with room for one element and grows. A list literal that is the value of a `const` is a part of the program and needs no memory ([Constant lists](types.md#constant-lists)).
 - A vector that needs more room gets twice as much. When nothing else uses its buffer and the buffer has 16 KB or more, the system gives it another size with `realloc`. Large buffers then stay where they are, or the system moves their pages without a copy. So the old and the new buffer do not need memory at the same time: four million `Int` need 33 MB at the peak on macOS, and 32 MB with a `reserve` before. The elements go to a new buffer, and both need memory during the copy, in these cases:
   - Another value shares the buffer, so the old elements stay in use.
   - The buffer has skipped or removed elements too, for example after `remove_at(v, 0)`.
