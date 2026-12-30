@@ -19622,13 +19622,14 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
             let mut hello = vec![0u8; usize::from(head[3]) << 8 | usize::from(head[4])];
             client.read_exact(&mut hello).expect("read a hello");
             let has = |name: &[u8]| hello.windows(name.len()).any(|part| part == name);
-            names.push(
-                match (has(b"localhost"), has(b"127.0.0.1") || has(b"::1")) {
-                    (true, false) if !has(b"localhost.") => "name",
-                    (false, false) => "none",
-                    _ => "wrong",
-                },
-            );
+            // The random bytes of a hello can contain a text as short as "::1", so its length
+            // has to stand in front of it.
+            let has_v6 = has(b"\0\x03::1") || has(b"\0\x07::1%lo0");
+            names.push(match (has(b"localhost"), has(b"127.0.0.1") || has_v6) {
+                (true, false) if !has(b"localhost.") => "name",
+                (false, false) => "none",
+                _ => "wrong",
+            });
         }
         names
     });
