@@ -1054,7 +1054,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E6009` | [#550] (2.10): an ignored `Result` |
 | `E2132`-`E2134` | [#557] packages from git |
 | `E2135`-`E2137`, `E6010` | [#573] the language of a package and the unstable parts of `std` that it uses |
-| `E0011`+, `E1112`-`E1199`, `E2138`+, `E5042`+, `E6011`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E0012`+, `E1112`-`E1199`, `E2138`+, `E5042`+, `E6011`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 
