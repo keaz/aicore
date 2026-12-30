@@ -1,0 +1,5 @@
+module retail;
+
+pub fn price(count: Int) -> Int {
+    count * 5
+}

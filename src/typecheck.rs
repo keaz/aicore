@@ -811,7 +811,6 @@ struct Checker<'a> {
     in_compile_time_expr: bool,
     instantiation_seen: BTreeMap<String, PendingInstantiation>,
     mangled_keys: BTreeMap<String, String>,
-    enforce_import_visibility: bool,
     type_aliases: BTreeMap<String, AliasDef>,
     /// Answers of `normalize_type` for types without an associated type, which only
     /// depend on the aliases.
@@ -1711,7 +1710,6 @@ impl<'a> Checker<'a> {
             in_compile_time_expr: false,
             instantiation_seen: BTreeMap::new(),
             mangled_keys: BTreeMap::new(),
-            enforce_import_visibility: false,
             type_aliases: tables.type_aliases,
             normalized_types: RefCell::default(),
             has_too_large_type: Cell::default(),
@@ -1862,8 +1860,7 @@ impl<'a> Checker<'a> {
                     } else if decode_internal_const(&func.name).is_some() {
                         self.check_const_item(func);
                     } else if !self.has_wrong_condition(func) {
-                        if func.name == "main" && self.should_enforce_import_visibility(func.symbol)
-                        {
+                        if func.name == "main" && self.is_of_entry_module(func.symbol) {
                             self.check_entry_main_signature(func);
                         }
                         self.check_function(func);
@@ -3607,7 +3604,6 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let previous_enforce = self.enforce_import_visibility;
         let previous_function = self.current_function.clone();
         let previous_module = self.current_module.clone();
         let previous_async = self.current_function_is_async;
@@ -3619,8 +3615,10 @@ impl<'a> Checker<'a> {
         let previous_ret = self.current_function_ret_type.clone();
         let previous_unsafe_depth = self.unsafe_depth;
         let previous_match_arm_fixes = std::mem::take(&mut self.pending_match_arm_fixes);
-        self.enforce_import_visibility = self.should_enforce_import_visibility(func.symbol);
-        self.current_module = Some(self.module_of_function(func.symbol));
+        // A method of an `impl` that the resolver refused is not in the table.
+        let module = self.function_module_by_symbol.get(&func.symbol).cloned();
+        self.current_module =
+            module.or_else(|| Some(self.module_name_for_item(self.current_item_index)));
         let active_module = self.current_module.clone();
         self.activate_module_file(active_module.as_deref());
         let current_function_key = self.current_function_key_for(&func.name);
@@ -3709,7 +3707,6 @@ impl<'a> Checker<'a> {
             self.effect_usage
                 .insert(current_function_key.clone(), BTreeSet::new());
             self.current_param_positions.clear();
-            self.enforce_import_visibility = previous_enforce;
             self.current_function = previous_function;
             self.current_module = previous_module;
             self.current_function_is_async = previous_async;
@@ -3726,7 +3723,6 @@ impl<'a> Checker<'a> {
             self.effect_usage
                 .insert(current_function_key.clone(), BTreeSet::new());
             self.current_param_positions.clear();
-            self.enforce_import_visibility = previous_enforce;
             self.current_function = previous_function;
             self.current_module = previous_module;
             self.current_function_is_async = previous_async;
@@ -3885,7 +3881,6 @@ impl<'a> Checker<'a> {
         }
 
         self.current_param_positions.clear();
-        self.enforce_import_visibility = previous_enforce;
         self.current_function = previous_function;
         self.current_module = previous_module;
         self.current_function_is_async = previous_async;
@@ -3901,7 +3896,7 @@ impl<'a> Checker<'a> {
         module.map_or("<root>", String::as_str).to_string()
     }
 
-    fn should_enforce_import_visibility(&self, function_symbol: ir::SymbolId) -> bool {
+    fn is_of_entry_module(&self, function_symbol: ir::SymbolId) -> bool {
         let Some(function_module) = self.function_module_by_symbol.get(&function_symbol) else {
             return true;
         };
@@ -3938,6 +3933,34 @@ impl<'a> Checker<'a> {
     fn ambiguous_aliases_for_current_module(&self) -> Option<&BTreeSet<String>> {
         let module = self.current_module_name();
         self.resolution.module_ambiguous_import_aliases.get(&module)
+    }
+
+    /// The modules with a function that `name` without a path can mean in the
+    /// module being checked: this module and its direct imports. A function that
+    /// this module cannot use does not count, except for the compiler's own calls.
+    fn callable_modules(&self, name: &str, internal_intrinsic_use: bool) -> Vec<String> {
+        let modules = self.resolution.function_modules.get(name);
+        let modules = modules.into_iter().flatten().filter(|module| {
+            self.module_is_imported_in_current_scope(module)
+                && (internal_intrinsic_use || self.can_use_function_of(module, name))
+        });
+        modules.cloned().collect()
+    }
+
+    fn can_use_function_of(&self, module: &str, name: &str) -> bool {
+        self.resolution
+            .module_function_infos
+            .get(&(module.to_string(), name.to_string()))
+            .is_none_or(|info| self.function_is_accessible_from_current(module, info))
+    }
+
+    /// Whether the program has a function `name`, but not one that the module being
+    /// checked can use by its name alone. Methods go by their type, not by imports.
+    fn is_function_out_of_reach(&self, name: &str, internal_intrinsic_use: bool) -> bool {
+        !internal_intrinsic_use
+            && !name.contains("::")
+            && self.resolution.function_modules.contains_key(name)
+            && self.callable_modules(name, false).is_empty()
     }
 
     /// Applies the shadowing order for an unqualified name visible from
@@ -7395,18 +7418,7 @@ impl<'a> Checker<'a> {
                 }
                 let internal_intrinsic_use =
                     self.is_compiler_internal_intrinsic_use(name, expr.span);
-                let value_candidates = self
-                    .resolution
-                    .function_modules
-                    .get(name)
-                    .map(|modules| {
-                        modules
-                            .iter()
-                            .filter(|module| self.module_is_imported_in_current_scope(module))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                let value_candidates = self.callable_modules(name, internal_intrinsic_use);
                 if let Some(plain) = self.variant_of_type_path(name) {
                     let (ty, plain) = plain;
                     self.rename_path(expr.node, &plain, expr.span);
@@ -7456,8 +7468,21 @@ impl<'a> Checker<'a> {
                     return "<?>".to_string();
                 }
                 let value_module = value_candidates.into_iter().next();
+                let out_of_reach = value_module.is_none()
+                    && self.is_function_out_of_reach(name, internal_intrinsic_use);
+                if out_of_reach && self.unit_variant_callee(name).is_none() {
+                    let used = unknown_names::FunctionUse::Value {
+                        locals,
+                        expected: expected_ty,
+                    };
+                    self.report_function_out_of_reach(name, expr.span, used);
+                    return "<?>".to_string();
+                }
                 let of_type = of_type.map(|member| member.sig);
                 let value_sig = of_type.or_else(|| {
+                    if out_of_reach {
+                        return None;
+                    }
                     value_module
                         .as_ref()
                         .and_then(|module| {
@@ -8072,7 +8097,9 @@ impl<'a> Checker<'a> {
                     return format!("Result[<?>, {}]", err);
                 }
 
-                if !qualified && !self.functions.contains_key(&name) {
+                let is_function = self.functions.contains_key(&name)
+                    && !self.is_function_out_of_reach(&name, internal_intrinsic_use);
+                if !qualified && !is_function {
                     if let Some(default_ty) = self.check_struct_default_call(
                         expr.node,
                         &name,
@@ -8085,7 +8112,7 @@ impl<'a> Checker<'a> {
                 }
                 if !qualified
                     && !locals.contains_key(&name)
-                    && !self.functions.contains_key(&name)
+                    && !is_function
                     && !expected_ty.is_some_and(|ty| self.is_variant_of(&name, ty))
                     && !self.own_variant_hides_structs(&name)
                 {
@@ -8153,6 +8180,9 @@ impl<'a> Checker<'a> {
                     Some((module, name)) => (Some(module), name),
                     None => (None, name),
                 };
+                let out_of_reach = !qualified
+                    && method_module.is_none()
+                    && self.is_function_out_of_reach(&name, internal_intrinsic_use);
                 let resolved_name = if qualified {
                     let qualifier = &call_path[..call_path.len() - 1];
                     let Some(module) = self.resolve_qualifier_module(qualifier) else {
@@ -8275,110 +8305,20 @@ impl<'a> Checker<'a> {
                     resolved_module = Some(module.clone());
                     name.clone()
                 } else {
-                    if self.enforce_import_visibility
-                        && !internal_intrinsic_use
-                        && !name.contains("::")
-                        && !self.resolution.visible_functions.contains(&name)
-                    {
-                        if let Some(modules) = self.resolution.function_modules.get(&name) {
-                            let mut modules = modules.iter().cloned().collect::<Vec<_>>();
-                            modules.sort();
-                            if let Some((private_module, visibility)) =
-                                modules.iter().find_map(|module| {
-                                    self.resolution
-                                        .module_function_infos
-                                        .get(&(module.clone(), name.clone()))
-                                        .filter(|info| {
-                                            !self.function_is_accessible_from_current(module, info)
-                                        })
-                                        .map(|info| (module.clone(), info.visibility))
-                                })
-                            {
-                                let diagnostic = self.inaccessible_function_diagnostic(
-                                    &private_module,
-                                    &name,
-                                    visibility,
-                                    callee.span,
-                                );
-                                self.diagnostics.push(diagnostic);
-                                return self.check_args_of_unknown(
-                                    args,
-                                    locals,
-                                    allowed_effects,
-                                    ctx,
-                                    contract_mode,
-                                );
-                            }
-
-                            let import_hint = modules
-                                .first()
-                                .cloned()
-                                .unwrap_or_else(|| "module.path".to_string());
-                            let diagnostic = Diagnostic::error(
-                                "E2102",
-                                format!(
-                                    "symbol '{}' is not available without an explicit import",
-                                    name
-                                ),
-                                self.file,
-                                callee.span,
-                            );
-                            // The import makes `range(0, n)` right, and no other call.
-                            let answer = match args.len() {
-                                2 => Err(diagnostic),
-                                _ => self.with_loop_range(diagnostic, &name, args, expr.span),
-                            };
-                            let diagnostic = answer.unwrap_or_else(|error| {
-                                let error =
-                                    error.with_help(format!("add `import {};`", import_hint));
-                                // Only one module defines it: importing that
-                                // module is the fix. With several, the choice
-                                // is the author's.
-                                match modules.as_slice() {
-                                    [module] => {
-                                        self.note_function_without_import(module, &name);
-                                        self.with_missing_import_fix(error, module)
-                                    }
-                                    _ => error,
-                                }
-                            });
-                            self.diagnostics.push(diagnostic);
-                            return self.check_args_of_unknown(
-                                args,
-                                locals,
-                                allowed_effects,
-                                ctx,
-                                contract_mode,
-                            );
-                        }
+                    if out_of_reach && self.find_variants(&name).is_empty() {
+                        let call = unknown_names::FunctionUse::Call(args, expr.span);
+                        self.report_function_out_of_reach(&name, callee.span, call);
+                        return self.check_args_of_unknown(
+                            args,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
                     }
 
-                    let visible_candidate_modules = self
-                        .resolution
-                        .function_modules
-                        .get(&name)
-                        .map(|modules| {
-                            modules
-                                .iter()
-                                .filter(|module| {
-                                    if !self.module_is_imported_in_current_scope(module) {
-                                        return false;
-                                    }
-                                    self.resolution
-                                        .module_function_infos
-                                        .get(&((*module).clone(), name.clone()))
-                                        .map(|info| {
-                                            internal_intrinsic_use
-                                                || self.function_is_accessible_from_current(
-                                                    module, info,
-                                                )
-                                        })
-                                        .unwrap_or(true)
-                                })
-                                .cloned()
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
+                    let visible_candidate_modules =
+                        self.callable_modules(&name, internal_intrinsic_use);
                     let visible_candidate_modules = match &method_module {
                         Some(chosen) => visible_candidate_modules
                             .into_iter()
@@ -8443,6 +8383,8 @@ impl<'a> Checker<'a> {
                 let callee_module = method_module.or_else(|| resolved_module.clone());
                 let sig = if let Some(member) = &of_type {
                     Some(member.sig.clone())
+                } else if out_of_reach {
+                    None
                 } else if let Some(module_name) = callee_module.as_ref() {
                     self.module_functions
                         .get(&(module_name.clone(), resolved_name.clone()))

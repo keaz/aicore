@@ -73,14 +73,18 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - A project without `aic.toml` is one package: the entry file's directory and every non-std module loaded from it. There `pub(crate)` and `pub` behave the same.
   - Std modules belong to no package and are exempt.
   - A package is named by `[package] name` in its `aic.toml`, or by its directory when it has none. Diagnostics use this name.
-- Direct-import visibility:
-  - entry module sees symbols from itself plus directly imported modules
-  - transitive imports are not re-exported automatically
+- Direct-import visibility: each module sees its own functions, and those of the modules that it imports itself.
+  - An `import` counts only for the module that has it. The imports of the main file say nothing about a name in another module, and an imported module does not pass its own imports on.
+  - So a function of another module needs the import wherever its name is written alone: in a call, as a value (`apply(price)`), in a contract and in the invariant of a struct. Without the import it is `E2102`, in each module of the program. When only one module of the program has a function with the name, `aic diag apply-fixes` adds the import to the file that needs it (for a name without a call, only where a function is expected). When several have one, the help names them, and the choice is yours.
+  - A method needs no import of its module, because its type says where it is (see [Methods with equal names](#methods-with-equal-names)). The same holds for what the compiler calls itself: `drop`, the traits of an operator, a `for` loop and an f-string, and code from `#[derive]`.
+  - A generic function, a default body of a trait and a contract use the names of the module that declares them, also when another module calls them.
+  - `aic check` of one file reads only that file and its imports. So a function of a module that nothing imports there is an unknown name (`E1218` for a call, `E1208` for a value), not `E2102`.
 - Qualified module calls must reference directly imported modules, by full path (`util.math.f()`) or by last segment (`math.f()`). A qualifier that names no directly imported module is an unknown symbol (`E1208`).
 - Unqualified function names resolve with a fixed shadowing order, so user code can reuse names that std also defines (`count`, `size`, `len`, `get`, ...):
   1. a function defined in the current module
-  2. a function from an imported user or package (non-std) module
-  3. a function from an imported std module
+  2. a function from a user or package (non-std) module that the current module imports
+  3. a function from a std module that the current module imports
+  A private function of an imported module does not count.
   If more than one candidate remains at the winning level (for example two imported user modules both define `size`, or `std.vec` and `std.map` both provide `get` and the program defines none), the call is ambiguous (`E2104`); qualify it as `module.name(...)`. The same order applies to a function used as a value (`apply(count, 1)`). Code generation lowers the call to the function the checker picked, with that function's own signature, so a user `first(v: Vec[Int]) -> Int` next to std `first[T](v: Vec[T]) -> Option[T]` builds and runs the user function; this holds when both functions are generic too.
 - Method calls (`value.get()`) resolve to methods of the receiver's type and never to a free function from another module; effect and capability checks follow the method's own body. When several `impl` blocks have the method, see [Methods with equal names](#methods-with-equal-names).
 - Unqualified callable names become diagnostics when ambiguous across imported modules (`E2104`).
@@ -156,6 +160,15 @@ fn main() -> Int {
 
 `examples/core/equal_type_names/` is a runnable project with two modules that both declare an `Item`, a `State` and a `LIMIT`; its `main_invalid.aic` writes one of the names without its module, which is `E2104`.
 
+Each module has its own imports. `examples/core/imports_per_module/` is a runnable project in which two modules have a function `price`; `main_invalid.aic` imports a module that uses `price` without an import, which is `E2102` in that module:
+
+```aic fragment
+// order_invalid.aic
+module order_invalid;
+
+pub fn total() -> Int { price(5) }   // E2102: add `import retail;`
+```
+
 An import that no file provides is `E2100`:
 
 ```aic error=E2100
@@ -175,7 +188,7 @@ error[E2100]: `std.pool` is not a part of `std` any more
 
 - `E2100`: import cannot be resolved
 - `E2101`: non-entry module missing `module` declaration
-- `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that is not directly imported
+- `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that the module with the name does not import itself
 - `E2103`: import cycle detected
 - `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait, constant or effect that two imports declare
 - `E2105`: duplicate module declaration

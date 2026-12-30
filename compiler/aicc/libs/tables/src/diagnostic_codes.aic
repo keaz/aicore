@@ -2350,7 +2350,7 @@ pub fn diagnostic_codes() -> Vec[DiagnosticCode] {
         DiagnosticCode {
             code: "E2102",
             mode: "check",
-            description: "A symbol is not accessible from the current module: a user-written call to a private runtime intrinsic, a call through a module qualifier that is not imported or not directly imported, use of a private function, method, type, variant, trait or field from another module, or use of a `pub(crate)` function, method, type, variant, trait or field from another package. The number of a handle and the memory of a `Vec` belong to `std` in this way, so `FileHandle { handle: 0 }`, `file.handle` and `v.len = 3` are errors too.",
+            description: "A symbol is not accessible from the current module: a user-written call to a private runtime intrinsic, a call through a module qualifier that is not imported or not directly imported, a function of another module by its name alone (as a call or as a value) in a module that does not import that one, use of a private function, method, type, variant, trait or field from another module, or use of a `pub(crate)` function, method, type, variant, trait or field from another package. The number of a handle and the memory of a `Vec` belong to `std` in this way, so `FileHandle { handle: 0 }`, `file.handle` and `v.len = 3` are errors too.",
             trigger: "`import std.string; fn main() -> Int { aic_string_len_intrinsic(\"abc\") }`",
             fix: "`import std.string; fn main() -> Int { string.len(\"abc\") }`",
         },

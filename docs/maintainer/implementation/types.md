@@ -217,6 +217,7 @@ Verification: `tests/generic_map_tests.rs`, `tests/map_update_tests.rs` and `an_
 - Default visibility is private, so cross-module access now requires explicit `pub` or `pub(crate)`.
 - Resolver stores per-module visibility metadata and exports only non-private symbols for imported-module lookup.
 - Typechecker rejects cross-module access to private symbols and emits `E2102` with actionable `pub` guidance.
+- A function by its bare name must come from the module being checked or from one of its own imports, in every module and also outside of functions (#762). `Checker::callable_modules` gives the modules that count, for calls and for values. `is_function_out_of_reach` finds a name that only other modules have, and `report_function_out_of_reach` (`src/typecheck/unknown_names.rs`) writes `E2102` with the import. Names with `::` (methods) and the `aic_*` calls that the compiler writes are left out. A constant gets only `E1287`. Before, only functions of the entry module had this check, and another module got whatever function the table of all functions had. Tests: `tests/import_visibility_tests.rs`. Example: `examples/core/imports_per_module/`.
 - User-authored direct intrinsic calls (`aic_*`) are rejected as private runtime implementation details; compiler-generated intrinsic lowering paths remain valid.
 - Reference example: `examples/core/visibility_modifiers_demo` (with a line in `scripts/ci/example-results.txt`).
 

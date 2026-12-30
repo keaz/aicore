@@ -57,6 +57,18 @@ fn shows(function: &StdFunction) -> String {
     format!("`{}` has `{}`", function.module, function.signature)
 }
 
+/// Where a function by its bare name is used.
+#[derive(Clone, Copy)]
+pub(super) enum FunctionUse<'a> {
+    /// The arguments, and the place of the whole call.
+    Call(&'a [ir::Expr], Span),
+    /// The type that the place expects.
+    Value {
+        locals: &'a BTreeMap<String, String>,
+        expected: Option<&'a str>,
+    },
+}
+
 impl Checker<'_> {
     /// Notes the result type of the function that the call of an unknown one means, before
     /// `check_args_of_unknown` checks the arguments of this call. The correction must be a
@@ -83,6 +95,83 @@ impl Checker<'_> {
             let ret = sig.ret.clone();
             self.note_meant_result(&ret);
         }
+    }
+
+    pub(super) fn report_function_out_of_reach(
+        &mut self,
+        name: &str,
+        span: Span,
+        used: FunctionUse<'_>,
+    ) {
+        // A constant cannot use a function at all, which `E1287` says.
+        if !self.in_compile_time_expr {
+            let error = self.function_out_of_reach(name, span, used);
+            self.diagnostics.push(error);
+        }
+    }
+
+    /// `E2102` for a function that the module being checked cannot use by its name
+    /// alone: another module declares it, and this module does not import that one, or
+    /// the function is not visible here.
+    fn function_out_of_reach(
+        &mut self,
+        name: &str,
+        span: Span,
+        used: FunctionUse<'_>,
+    ) -> Diagnostic {
+        let modules = self.resolution.function_modules.get(name);
+        let modules: Vec<String> = modules.into_iter().flatten().cloned().collect();
+        let (mut usable, hidden): (Vec<_>, Vec<_>) = modules
+            .into_iter()
+            .partition(|module| self.can_use_function_of(module, name));
+        // An import does not help when the module has it already.
+        let imported = (hidden.iter()).find(|it| self.module_is_imported_in_current_scope(it));
+        let hidden = imported.or(hidden.first().filter(|_| usable.is_empty()));
+        if let Some(module) = hidden {
+            let function = (module.clone(), name.to_string());
+            let visibility = self.resolution.module_function_infos[&function].visibility;
+            return self.inaccessible_function_diagnostic(module, name, visibility, span);
+        }
+        let mut error = Diagnostic::error(
+            "E2102",
+            format!("symbol '{name}' is not available without an explicit import"),
+            self.file,
+            span,
+        );
+        let mut is_certain = true;
+        match used {
+            // The import makes `range(0, n)` right, and no other call.
+            FunctionUse::Call(args, _) if args.len() == 2 => {}
+            FunctionUse::Call(args, place) => {
+                error = match self.with_loop_range(error, name, args, place) {
+                    Ok(error) => return error,
+                    Err(error) => error,
+                }
+            }
+            FunctionUse::Value { locals, expected } => {
+                // A value is more often a variable than a function.
+                let variables = locals.keys().map(String::as_str).collect::<BTreeSet<_>>();
+                let close = crate::suggest::closest_name(name, variables);
+                let takes_function = expected.is_some_and(|ty| parse_fn_type(ty).is_some());
+                is_certain = takes_function && close.is_none();
+                if let Some(close) = close {
+                    let place = self.identifier_range_in(span, name, false);
+                    error = Self::with_did_you_mean(error, name, &close, place);
+                }
+            }
+        }
+        usable.sort_by_key(|module| is_std_module_name(module));
+        // Only one module defines it: importing that module is the fix. With
+        // several, the choice is the author's.
+        if let [module] = usable.as_slice() {
+            if matches!(used, FunctionUse::Call(..)) {
+                self.note_function_without_import(module, name);
+            }
+            return self.with_import_fix(error, module, Confidence::certain_if(is_certain));
+        }
+        let imports = usable.iter().take(3).map(|it| format!("`import {it};`"));
+        let imports = imports.collect::<Vec<_>>().join(" or ");
+        error.with_help(format!("add {imports}"))
     }
 
     /// Checks the arguments of a call whose function is not known, and gives the type of
@@ -392,8 +481,13 @@ impl Checker<'_> {
     }
 
     fn visible_function_names(&self) -> impl Iterator<Item = &str> {
-        let names = self.resolution.visible_functions.iter().map(String::as_str);
-        names.filter(|name| !name.starts_with("aic_") && !name.contains("::"))
+        let own = (self.resolution.module_functions).get(&self.current_module_name());
+        let imports = self.imports_for_current_module().iter();
+        let imported = imports.filter_map(|it| self.resolution.module_exported_functions.get(it));
+        let names = own.into_iter().chain(imported).flatten();
+        names
+            .map(String::as_str)
+            .filter(|name| !name.starts_with("aic_") && !name.contains("::"))
     }
 
     /// The help for `P(a: 1)` and `P(1, 2)` with a struct `P { .. }`, or an alias of one,

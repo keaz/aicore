@@ -366,6 +366,7 @@ fn write_directory_template_literal_fixture(root: &std::path::Path) {
         root.join("src/render.aic"),
         concat!(
             "module demo.template.render;\n",
+            "import std.string;\n",
             "\n",
             "pub fn render_value(value: Int) -> String {\n",
             "    let value_text = int_to_string(value);\n",

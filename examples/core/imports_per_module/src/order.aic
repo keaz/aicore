@@ -1,0 +1,9 @@
+module order;
+
+import wholesale;
+
+// `price` is the one of `wholesale`, because this module imports it. The
+// imports of the main file do not count here.
+pub fn total(count: Int) -> Int {
+    price(count) + 2
+}

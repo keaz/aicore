@@ -301,6 +301,12 @@
     "examples.core.heads_indexes_and_pub_fields::index_blocks": {"index": "1 2 3 4 5 7 8 9 10 11 13 of 14", "overflow": "2* of 7"},
     "examples.core.heads_indexes_and_pub_fields::main": {"overflow": "of 5", "requires": "1 of 1"}
   },
+  "examples/core/imports_per_module/src/main.aic": {
+    "imports_per_module.main::main": {"overflow": "1* of 1"},
+    "order::total": {"overflow": "of 1"},
+    "retail::price": {"overflow": "of 1"},
+    "wholesale::price": {"overflow": "of 1"}
+  },
   "examples/core/indexing.aic": {
     "examples.core.indexing::main": {"index": "1 2 5 of 6", "overflow": "1* of 5"},
     "examples.core.indexing::median": {"division": "1 of 1", "index": "of 1"}

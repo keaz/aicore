@@ -1,0 +1,12 @@
+module imports_per_module.main;
+
+import order;
+import retail;
+import std.io;
+
+// Two modules have a function `price`. Each module of the program says with its
+// own imports which one it means: here it is the one of `retail`.
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(price(5) + total(5));
+    0
+}

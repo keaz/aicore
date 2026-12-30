@@ -165,6 +165,8 @@ examples/core/heads_indexes_and_pub_fields.aic fmt
 examples/core/heads_indexes_and_pub_fields.aic prints 42
 examples/core/hidden_copies.aic fmt
 examples/core/hidden_copies.aic prints 17
+examples/core/imports_per_module prints 42
+examples/core/imports_per_module/src/main.aic fmt
 examples/core/indexing.aic fmt
 examples/core/indexing.aic prints 42
 examples/core/integer_division_by_zero.aic check

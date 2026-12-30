@@ -1,0 +1,17 @@
+module order_invalid;
+
+pub struct Order {
+    pub count: Int,
+} invariant price(count) > 0
+
+fn apply(f: Fn(Int) -> Int) -> Int {
+    f(5)
+}
+
+pub fn total() -> Int {
+    price(5)
+}
+
+pub fn applied() -> Int {
+    apply(price)
+}
