@@ -128,6 +128,7 @@ std.fs [-]
   file_close
   file_flush
   file_read_line
+  file_sync
   file_write_str
   fs_async_poll_bool_task
   fs_async_poll_bytes_task
@@ -179,6 +180,7 @@ std.fs [fs]
   read_text
   rmdir
   set_readonly
+  sync_dir
   temp_dir
   temp_file
   walk_dir
