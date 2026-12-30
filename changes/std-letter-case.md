@@ -1,1 +1,2 @@
 - `to_upper` and `to_lower` change every letter of Unicode 17.0 that has one partner, so `to_upper("łódź")` is `ŁÓDŹ`. Before, they knew ASCII, Latin-1, basic Greek and basic Cyrillic ([what is not covered](../docs/verification-quality/fuzz-differential-runbook.md)).
+| `to_upper` and `to_lower` change letters that they left alone before, such as `Ł` and `Ő`. | When a program stored texts that they made, such as keys in lower case, make these texts again. |
