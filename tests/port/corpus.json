@@ -11732,6 +11732,7 @@
 "fa70ff4e64beabd3c4f0": {"kind": "file", "used": {"tests/check_and_test_agree_tests.rs": {"a_function_that_is_no_test_gets_the_import": [{"run": ["check", "{file}"]}, {"run": ["diag", "apply-fixes", "{file}"]}]}}},
 "fa79e028158dce8e2f30": {"kind": "file", "used": {"tests/ownership_tests.rs": {"drop_is_only_for_types_that_run_it": [{"call": "driver::run_frontend"}]}}},
 "fa7d0e8abf00843283b3": {"kind": "file", "used": {"tests/diagnostic_catalog_tests.rs": {"runnable_catalog_rows_trigger_their_code_and_fixes_are_clean": [{"call": "driver::run_frontend"}]}}},
+"fa7d6384066eb3fce172": {"kind": "file", "used": {"src/cost.rs": {"cost::tests::the_costs_of_the_check_are_those_of_a_new_analysis": [{"call": "package_loader"}]}}},
 "fa8417dba3dab54e0bc3": {"kind": "file", "used": {"tests/e7_build_hermetic_tests.rs": {"build_wasm_target_supports_tail_calls": [{"run": ["build", "{file}", "--target", "wasm32"]}]}}},
 "fa93b14e0bf6b78ec960": {"kind": "file", "used": {"tests/unit_tests.rs": {"unit_unsafe_fn_call_requires_explicit_unsafe_boundary": [{"call": "parser::parse"}]}}},
 "fa9da9e937e929f0474c": {"kind": "file", "used": {"src/patch_protocol/tests/items.rs": {"patch_protocol::tests::items::a_receipt_works_with_every_operation": [{"call": "parser::parse_as_written"}, {"call": "parser::parse_with_item_ranges"}]}}},

@@ -201,6 +201,11 @@ impl Caller {
     /// A text for a file of the repository, such as a new module of `std`, is an input too.
     pub fn open(&self, call: &str, input: &Path, texts: &BTreeMap<PathBuf, String>) {
         let input = &canonical(input);
+        // The temporary folder of macOS has a second name, and a caller can use each of them.
+        let texts = texts
+            .iter()
+            .map(|(path, text)| (canonical(path), text.clone()));
+        let texts = &texts.collect::<BTreeMap<_, _>>();
         let others = texts.iter().filter(|(path, _)| *path != input);
         for (path, text) in others.filter(|(path, _)| self.in_repository(path).is_some()) {
             self.text(call, &path.to_string_lossy(), text);
