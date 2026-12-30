@@ -76,23 +76,29 @@ INPUTS = {
         },
     ),
     "large": Input(
-        "compiler/aic",
-        "tools/aic_selfhost",
-        "libs/semantics/src/main.aic",
+        "compiler/aicc",
+        "tools/aicc",
+        "libs/parser/src/functions.aic",
         {
-            "body": [('if help == "" {', 'if help == "{n}" {')],
+            "body": [("an `async fn` has no", "an `async fn` {n} has no")],
             "line": [
                 (
-                    'if help == "" {\n',
-                    'if help == "" {\n        let help = f"{help}-{i}";\n',
+                    "        let block = self.parse_block()?;\n",
+                    "        let block = self.parse_block()?;\n"
+                    '        let _ = f"{contract.requires_count}-{i}";\n',
                 )
             ],
             "type": [
-                (
-                    "pub struct SemanticOutput {\n",
-                    "pub struct SemanticOutput {\n    pub edit{i}: Int,\n",
+                ("struct NoMeasure {\n", "struct NoMeasure {\n    edit{i}: Int,\n"),
+                *(
+                    (f'help: "{help}', f'edit{{i}}: 1,\nhelp: "{help}')
+                    for help in [
+                        "put the recursion into",
+                        "write the clause at the methods",
+                        "remove the clause; the compiler",
+                        'remove the clause",',
+                    ]
                 ),
-                ("    SemanticOutput {\n", "    SemanticOutput {\n        edit{i}: 1,\n"),
             ],
         },
     ),

@@ -79,12 +79,12 @@ INPUTS = {
         "benchmarks/speed", "orders.aic", "orders.aic", 'city: "Colombo"', 'city: "Colombo {n}"', "order"
     ),
     "large": Input(
-        "compiler/aic",
-        "tools/aic_selfhost",
-        "tools/aic_selfhost/src/main.aic",
-        'if import_path == "compiler.source" {',
-        'if import_path == "compiler.source{n}" {',
-        "concat2",
+        "compiler/aicc",
+        "tools/aicc",
+        "tools/aicc/src/main.aic",
+        "`aicc` does not have this command",
+        "`aicc` does not have this command {n}",
+        "unknown_command",
     ),
 }
 

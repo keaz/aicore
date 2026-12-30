@@ -53,7 +53,7 @@ const RECOVERY_SNIPPETS: &[&str] = &[
 #[test]
 fn parser_terminates_within_step_budget_on_repo_sources_and_recovery_mutations() {
     let mut files = Vec::new();
-    for dir in ["examples", "std", "tests/fuzz", "compiler/aic/libs"] {
+    for dir in ["examples", "std", "tests/fuzz", "compiler/aicc/libs"] {
         collect_aic_files(&repo_root().join(dir), &mut files);
     }
     files.sort();

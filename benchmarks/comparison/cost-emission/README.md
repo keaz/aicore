@@ -8,8 +8,8 @@ and panic checks must all agree with [ADR 0004](../../../docs/adr/0004-cost-mode
 ## Reproduce
 
 From the repository root on macOS or Linux, use the normal Rust build tools,
-Python 3 and a clean standard library. The large case uses the frozen
-self-host sources as input only. A release build in a temporary directory
+Python 3 and a clean standard library. The large case is the compiler in
+`compiler/aicc/`, as input only. A release build in a temporary directory
 can take several minutes.
 
 ```sh
@@ -110,7 +110,7 @@ Median elapsed milliseconds from the separate fifteen-pair phase series on the l
 | trace | 142.052 | 144.880 |
 | summaries | 19.975 | 19.980 |
 
-The large program contained 2,619 functions, 28,227 blocks, 36,760 edges and 35,822 calls. 34,052 calls had a place in the source. The table below shows simultaneous buffer capacity in bytes.
+The large program of these measurements was the first compiler in AICore, with 44,000 lines, which `#672` removed. It contained 2,619 functions, 28,227 blocks, 36,760 edges and 35,822 calls. 34,052 calls had a place in the source. The table below shows simultaneous buffer capacity in bytes.
 
 | Observation | Reader | Recorder |
 |---|---:|---:|

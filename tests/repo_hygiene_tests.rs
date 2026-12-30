@@ -3,9 +3,10 @@
 //! `make ci` and `make examples-run` must leave `git status` clean. These
 //! tests pin the `.gitignore` rules for every artefact the toolchain and the
 //! CI scripts write inside the checkout, check that source paths stay
-//! visible to git, and reject tracked build or scratch files. The last tests
-//! make sure that `make check` runs every file in `tests/`, and that these
-//! files start a copy of the compiler.
+//! visible to git, and reject tracked build or scratch files. Other tests
+//! make sure that `make check` runs every file in `tests/`, that these
+//! files start a copy of the compiler, and that the records of the port of
+//! the compiler have the parts that other pages name.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -497,4 +498,95 @@ fn the_paths_of_the_library_are_found_in_each_form() {
         paths_of_library(source).into_iter().collect::<Vec<_>>(),
         expected
     );
+}
+
+/// The rules for two compilers are in these records, and each issue and each agent needs them.
+#[test]
+fn the_records_of_the_port_have_the_parts_that_others_name() {
+    let root = repo_root();
+    let read = |page: &str| {
+        std::fs::read_to_string(root.join(page)).unwrap_or_else(|error| panic!("{page}: {error}"))
+    };
+    let decision = "docs/selfhost/port-decision.md";
+    let plan = "docs/selfhost/port-plan.md";
+    for (page, parts) in [
+        (
+            decision,
+            &[
+                "Status: Accepted",
+                "(port-plan.md)",
+                "## Milestones",
+                "## What Must Be Ready First",
+                "## When The Port Stops",
+                "## Changing The Decision",
+            ][..],
+        ),
+        (
+            plan,
+            &[
+                "Status: Accepted",
+                "(port-decision.md)",
+                "## Numbers Of The Gates",
+                "## A Change That Touches Both Compilers",
+            ],
+        ),
+        ("docs/selfhost/scope-decision.md", &["(port-decision.md)"]),
+        (
+            "docs/selfhost/README.md",
+            &["(port-decision.md)", "(port-plan.md)"],
+        ),
+        ("AGENTS.md", &[plan]),
+        (".github/ISSUE_TEMPLATE/roadmap-task.md", &[plan]),
+    ] {
+        let text = read(page);
+        for part in parts {
+            assert!(text.contains(part), "{page} misses {part:?}");
+        }
+    }
+}
+
+/// The Rust compiler is the only one for programs until the port is done (`port-decision.md`).
+#[test]
+fn no_document_offers_the_compiler_in_aicore_for_programs() {
+    let root = repo_root();
+    if !in_git_checkout(&root) {
+        return;
+    }
+    let listed = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["ls-files", "*.md", "Makefile", "src/*.rs", ".github/*"])
+        .output()
+        .expect("list files");
+    assert!(listed.status.success());
+    let files = String::from_utf8(listed.stdout).expect("utf-8 paths");
+    assert!(files.lines().any(|file| file == "docs/selfhost/README.md"));
+    let mut wrong = Vec::new();
+    for file in files.lines() {
+        let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+            continue;
+        };
+        for (index, line) in text.lines().enumerate() {
+            let line = line
+                .to_lowercase()
+                .replace('`', "")
+                .replace("self-hosted", "self-host")
+                .replace("unsupported", "");
+            for claim in [
+                "supported self-host",
+                "production self-host",
+                "self-host compiler is supported",
+                "self-host compiler as a supported",
+                "supported compiler path",
+                "release-grade self-host",
+                "aicc is supported",
+                "aicc builds every program",
+            ] {
+                if line.contains(claim) {
+                    wrong.push(format!("{file}:{}: {claim}", index + 1));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
