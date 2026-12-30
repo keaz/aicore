@@ -90,11 +90,11 @@ The comparison showed errors that no test had found:
 | The digits of a number in an f-string have a wrong place in `ast --json` | `#663` | corrected in `f519bbff` |
 | The compiler never ends for a form of another language without its closing bracket | `#670` | corrected in `6faac36d` |
 | A match arm without a comma is refused before a pattern that starts with `(`, `-` or `..=` | `#670` | corrected in `2f1b5bb8` |
-| A module can call a function of another module by its bare name without the `import`, also a private one. Only the module with `main` is checked. The result can be wrong, see below | `#762` | open |
+| A module can call a function of another module by its bare name without the `import`, also a private one. Only the module with `main` was checked. The result could be wrong, see below | `#762` | corrected in `64a8f9d8` |
 | `check --trust --json` and `check --show-checks=all --json` need 270 s for one program with very many calls. This is a matter of speed only, the results are right | `#764` | open |
 | The error for a name that starts with two underscores does not say what is wrong | `#763` | open |
 
-The missing check of imports can give a wrong result. When two modules have a public function `price`, and a third one calls `price()` without an import, the imports of `main` decide which one runs. With both imported, the compiler takes one of them without a message. The places that a correction would refuse are counted: none in `std/`, `examples/`, `compiler/aicc/` and `compiler/aic/`, and one in the corpus, a real mistake in a program of a test.
+The missing check of imports could give a wrong result. When two modules had a public function `price`, and a third one called `price()` without an import, the imports of `main` decided which one ran. With both imported, the compiler took one of them without a message. Each module needs its own import now. No program in `std/`, `examples/` and `compiler/aicc/` had such a call, and one in the corpus had it, a real mistake in a program of a test.
 
 ### On x86-64
 
