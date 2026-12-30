@@ -21,13 +21,7 @@ pub const CATALOG_MARKDOWN: &str = include_str!("../docs/errors/catalog.md");
 /// Modes whose trigger and fix cells are programs.
 pub const RUNNABLE_MODES: &[&str] = &["check", "warn-unused", "build"];
 /// Modes whose trigger and fix cells are prose.
-pub const DESCRIBED_MODES: &[&str] = &[
-    "cli", "package", "selfhost", "internal", "reserved", "retired",
-];
-
-/// Heading of the table that lists the self-host meanings of codes that the
-/// self-host compiler reuses with another meaning.
-const SELFHOST_MEANINGS_HEADING: &str = "## Self-host meanings of shared codes";
+pub const DESCRIBED_MODES: &[&str] = &["cli", "package", "internal", "reserved", "retired"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogRow {
@@ -100,17 +94,13 @@ pub fn program_of(cell: &str) -> Option<&str> {
     (!program.contains('`') && !program.trim().is_empty()).then_some(program)
 }
 
-/// Parses every row of the main catalog table (rows before the self-host
-/// meanings section whose first cell is a code). Returns the rows and the
-/// format problems found on the way.
+/// Parses every row of the catalog table (rows whose first cell is a code).
+/// Returns the rows and the format problems found on the way.
 pub fn parse_catalog(text: &str) -> (Vec<CatalogRow>, Vec<String>) {
     let mut rows = Vec::new();
     let mut problems = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line_no = index + 1;
-        if line.trim_start().starts_with(SELFHOST_MEANINGS_HEADING) {
-            break;
-        }
         let Some(cells) = split_cells(line) else {
             continue;
         };
@@ -138,32 +128,6 @@ pub fn parse_catalog(text: &str) -> (Vec<CatalogRow>, Vec<String>) {
     (rows, problems)
 }
 
-/// Parses the self-host meanings table: `| `E5001` | meaning |` rows after
-/// the self-host meanings heading.
-pub fn parse_selfhost_meanings(text: &str) -> BTreeMap<String, String> {
-    let mut meanings = BTreeMap::new();
-    let mut in_section = false;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("## ") {
-            in_section = trimmed.starts_with(SELFHOST_MEANINGS_HEADING);
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        let Some(cells) = split_cells(line) else {
-            continue;
-        };
-        if let [code, meaning] = cells.as_slice() {
-            if is_code_cell(code) {
-                meanings.insert(code.trim_matches('`').to_string(), meaning.clone());
-            }
-        }
-    }
-    meanings
-}
-
 fn rows_by_code() -> &'static BTreeMap<String, CatalogRow> {
     static ROWS: OnceLock<BTreeMap<String, CatalogRow>> = OnceLock::new();
     ROWS.get_or_init(|| {
@@ -175,25 +139,14 @@ fn rows_by_code() -> &'static BTreeMap<String, CatalogRow> {
     })
 }
 
-fn selfhost_meanings() -> &'static BTreeMap<String, String> {
-    static MEANINGS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    MEANINGS.get_or_init(|| parse_selfhost_meanings(CATALOG_MARKDOWN))
-}
-
 /// The catalog row of `code` (for example `E1249`), if the catalog has one.
 pub fn catalog_row(code: &str) -> Option<&'static CatalogRow> {
     rows_by_code().get(code)
 }
 
-/// What `code` means in the self-host compiler, when that compiler reuses
-/// the code with another meaning.
-pub fn selfhost_meaning(code: &str) -> Option<&'static str> {
-    selfhost_meanings().get(code).map(String::as_str)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{catalog_row, parse_catalog, parse_selfhost_meanings, program_of, split_cells};
+    use super::{catalog_row, parse_catalog, program_of, split_cells};
 
     #[test]
     fn split_cells_keeps_pipes_in_code_spans_and_unescapes_them() {
@@ -213,16 +166,6 @@ mod tests {
         assert_eq!(rows[0].line, 2);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].starts_with("line 1:"), "{problems:?}");
-    }
-
-    #[test]
-    fn selfhost_meanings_come_from_their_own_section() {
-        let text = "| `E5001` | internal | Rust. | a | b |\n## Self-host meanings of shared codes\n\n| Code | Self-host meaning |\n|---|---|\n| `E5001` | Const initializer. |\n## Next\n| `E5002` | ignored |\n";
-        let (rows, _) = parse_catalog(text);
-        assert_eq!(rows.len(), 1);
-        let meanings = parse_selfhost_meanings(text);
-        assert_eq!(meanings.len(), 1);
-        assert_eq!(meanings["E5001"], "Const initializer.");
     }
 
     #[test]

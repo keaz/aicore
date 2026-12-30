@@ -100,9 +100,6 @@ jobs:
       - name: E9 release and security tests
         run: make test-e9
 
-      - name: Frozen self-host sources check
-        run: make selfhost-frozen-check
-
       - name: Intrinsic placeholder guard
         run: make intrinsic-placeholder-guard
 
@@ -442,76 +439,6 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: make port-build port-test
 
-  selfhost-bootstrap:
-    name: Self-Host Bootstrap (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    needs: quality
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    env:
-      AIC_SELFHOST_BOOTSTRAP_TIMEOUT: "3600"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install clang (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang
-
-      - name: Host tool preflight
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v cargo
-          cargo --version
-          command -v clang
-          clang --version
-          command -v strip
-          if [[ "${RUNNER_OS}" == "macOS" ]]; then
-            command -v codesign
-            codesign -h >/dev/null 2>&1 || true
-            echo "codesign: available"
-          fi
-
-      - name: Self-host bootstrap gate
-        run: make selfhost-bootstrap
-
-      - name: Self-host release provenance gate
-        run: make selfhost-release-provenance
-
-      - name: Self-host default compiler source build gate
-        run: make selfhost-default-build-check
-
-      - name: Upload self-host bootstrap reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: selfhost-bootstrap-${{ matrix.os }}
-          path: |
-            target/selfhost-bootstrap/report.json
-            target/selfhost-bootstrap/performance-report.json
-            target/selfhost-bootstrap/performance-trend.json
-            target/selfhost-bootstrap/parity-report.json
-            target/selfhost-bootstrap/stage-matrix-report.json
-            target/selfhost-bootstrap/parity-artifacts/**
-            target/selfhost-bootstrap/stage-matrix-artifacts/**
-            target/selfhost-bootstrap/stage0/aic_selfhost
-            target/selfhost-bootstrap/stage1/aic_selfhost
-            target/selfhost-bootstrap/stage2/aic_selfhost
-            target/selfhost-release/**
-          if-no-files-found: ignore
-
   execution-windows-smoke:
     name: Windows Runtime Smoke
     # Windows is not supported at the moment (docs/release/lts-policy.md).
@@ -679,7 +606,6 @@ jobs:
       - memory-linux
       - execution-matrix
       - execution-levels
-      - selfhost-bootstrap
       - cross-platform-build
       - vscode-extension
     permissions:

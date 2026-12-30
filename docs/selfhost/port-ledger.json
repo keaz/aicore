@@ -318,7 +318,6 @@
 "src/sarif.rs": {"issue": 696, "package": "libs/reports", "state": "not-started"},
 "src/scaffold.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/self_type.rs": {"issue": 674, "package": "libs/typecheck", "state": "not-started"},
-"src/selfhost_mode.rs": {"issue": 672, "package": null, "state": "stays-in-rust"},
 "src/semantic_diff.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/semantic_diff/conditions.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/semantic_diff/members.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},

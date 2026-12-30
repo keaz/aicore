@@ -596,12 +596,7 @@ def run_tests(test: str | None, folder: Path) -> Ran:
     )
     if built.returncode:
         raise Unusable("the tests do not compile")
-    # `tests/selfhost_parity_tests.rs` starts the compiler with `cargo run` for each case.
-    # Without this build, the first cases compile it, and that takes longer than their limit.
-    commands = [
-        [cargo, "build", "--locked", "--bin", "aic"],
-        [cargo, "test", "--locked", "--no-fail-fast", *targets],
-    ]
+    commands = [[cargo, "test", "--locked", "--no-fail-fast", *targets]]
     for script in SCRIPTS:
         words = (ROOT / script).read_text(encoding="utf-8").split()
         if test is None or test in words:

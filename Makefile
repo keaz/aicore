@@ -2,7 +2,6 @@ SHELL := /usr/bin/env bash
 
 CARGO ?= cargo
 AIC ?= cargo run --quiet --bin aic --
-AIC_SELFHOST_BOOTSTRAP_TIMEOUT ?= 900
 # Empty runs execution tests with the libtest default (one thread per CPU).
 EXEC_TEST_THREADS ?=
 # The programs of `make memory-fuzz-nightly`.
@@ -52,7 +51,6 @@ help:
 	@echo "  make test-e8-concurrency-stress Run deterministic concurrency stress/replay gate"
 	@echo "  make test-e8-nightly-fuzz Run long-running E8 fuzz stress tests"
 	@echo "  make test-e9       Run E9 release/security operations tests"
-	@echo "  make test-selfhost Run self-hosting parity harness tests"
 	@echo "  make port-corpus   Write the corpus of the port again: all inputs of the tests (TEST=<file in tests/>, lib or none for a part)"
 	@echo "  make port-corpus-check Check that the corpus has each source that the last tests compiled"
 	@echo "  make port-build    Build the new compiler with the Rust compiler, to target/port/aicc"
@@ -66,18 +64,6 @@ help:
 	@echo "  make port-ledger-check Check that each file in src/ has an entry in the ledger of the port"
 	@echo "  make port-tables   Write the tables and the nodes of the Rust compiler as AICore source for the new compiler"
 	@echo "  make port-tables-check Check that this source is what the Rust compiler has"
-	@echo "  make selfhost-frozen-check Check the frozen self-host compiler packages with the Rust compiler"
-	@echo "  make selfhost-parity Run reference/candidate compiler parity comparisons"
-	@echo "  make selfhost-parity-candidate Build aic_selfhost and compare it against the Rust reference"
-	@echo "  make selfhost-stage-matrix Test the self-host compiler of the last bootstrap with the cases of its manifest"
-	@echo "  make selfhost-bootstrap Build the self-host demonstrator three times and compare the results"
-	@echo "  make selfhost-bootstrap-report Generate bounded bootstrap readiness report without claiming readiness"
-	@echo "  make selfhost-release-provenance Write down and check where the files of the self-host bootstrap come from"
-	@echo "  make selfhost-default-build-check Check the evidence of the self-host bootstrap, and build the source of the self-host compiler with itself"
-	@echo "  make selfhost-retirement-audit Verify Rust-reference retirement inventory remains blocked until approved"
-	@echo "  make selfhost-retirement-reference-scan Scan active files for retired Rust reference path references"
-	@echo "  make selfhost-retirement-bake-in-evidence Generate local #419 bake-in evidence from real release-preflight outputs"
-	@echo "  make selfhost-retirement-rollback-evidence Validate #419 rollback restore from AIC_SELFHOST_ROLLBACK_REF"
 	@echo "  make intrinsic-placeholder-guard Enforce AGX1 intrinsic declaration policy"
 	@echo "  make test-command-style-guard Enforce canonical cargo test snippet style"
 	@echo "  make verify-intrinsics Validate runtime intrinsic bindings"
@@ -118,7 +104,7 @@ help:
 	@echo "  make docs-check    Validate docs, schema artifacts, every aic code block, links and the grammar"
 	@echo "  make repro-check   Verify deterministic reproducibility manifest pipeline"
 	@echo "  make security-audit Run release security audit checks"
-	@echo "  make release-preflight Run all release readiness checks, including self-host bootstrap"
+	@echo "  make release-preflight Run all release readiness checks"
 
 init: hooks-install
 	@echo "hooks installed"
@@ -139,7 +125,7 @@ ci: fmt-check lint check debugger-check solver-check port-corpus-check-after-tes
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-ledger-check port-tables-check port-rules-check port-names-check port-build port-test port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak memory-speed memory-counts cached-builds ownership-check checks-gate proofs-check agent-tasks-check agent-pairs-check port-ledger-check port-tables-check port-rules-check port-names-check port-build port-test port-equal integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -220,7 +206,7 @@ test-e8-concurrency-stress:
 	$(CARGO) test --locked --test e8_concurrency_stress_tests
 
 # The tests write down what they compile, for `port-corpus-check`.
-CORPUS_TESTS = test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost solver-check debugger-check docs-check
+CORPUS_TESTS = test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 solver-check debugger-check docs-check
 $(CORPUS_TESTS): export AIC_RECORD_CORPUS ?= $(CURDIR)/target/port-corpus
 
 port-corpus-check-after-tests: $(CORPUS_TESTS)
@@ -310,149 +296,6 @@ test-tsan:
 
 test-e9:
 	$(CARGO) test --locked --test e9_release_ops_tests --test release_files_tests
-
-test-selfhost:
-	$(CARGO) test --locked --test selfhost_parity_tests
-
-selfhost-frozen-check:
-	@set -e; $(COPY_AIC); \
-	for pkg in compiler/aic/libs/*/ compiler/aic/tools/*/; do \
-		if ! "$$aic" check "$$pkg" >/dev/null 2>&1; then \
-			echo "selfhost-frozen-check: $$pkg no longer passes aic check (see docs/selfhost/scope-decision.md)"; \
-			"$$aic" check "$$pkg"; \
-			exit 1; \
-		fi; \
-	done; \
-	echo "selfhost-frozen-check: ok"
-
-selfhost-parity:
-	@args=(--manifest "$${SELFHOST_PARITY_MANIFEST:-tests/selfhost/parity_manifest.json}" --reference "$${SELFHOST_REFERENCE:-cargo run --quiet --bin aic --}" --artifact-dir "$${SELFHOST_ARTIFACT_DIR:-target/selfhost-parity}" --report "$${SELFHOST_PARITY_REPORT:-target/selfhost-parity/report.json}"); \
-	if [[ -n "$${SELFHOST_CANDIDATE:-}" ]]; then args+=(--candidate "$$SELFHOST_CANDIDATE"); fi; \
-	python3 scripts/selfhost/parity.py "$${args[@]}"
-
-selfhost-parity-candidate:
-	$(AIC) build compiler/aic/tools/aic_selfhost -o target/aic_selfhost_candidate --compiler-mode reference
-	SELFHOST_PARITY_MANIFEST=tests/selfhost/rust_vs_selfhost_manifest.json SELFHOST_CANDIDATE=target/aic_selfhost_candidate SELFHOST_ARTIFACT_DIR=target/selfhost-parity-candidate SELFHOST_PARITY_REPORT=target/selfhost-parity-candidate/report.json $(MAKE) selfhost-parity
-
-selfhost-stage-matrix:
-	@args=(--stage-compiler "$${SELFHOST_STAGE_COMPILER:-target/selfhost-bootstrap/stage2/aic_selfhost}" --manifest "$${SELFHOST_STAGE_MATRIX_MANIFEST:-tests/selfhost/stage_matrix_manifest.json}" --artifact-dir "$${SELFHOST_STAGE_MATRIX_ARTIFACT_DIR:-target/selfhost-stage-matrix}" --report "$${SELFHOST_STAGE_MATRIX_REPORT:-target/selfhost-stage-matrix/report.json}" --timeout "$${SELFHOST_STAGE_MATRIX_TIMEOUT:-90}"); \
-	python3 scripts/selfhost/stage_matrix.py "$${args[@]}"
-
-# `stage0` starts the compiler with `cargo run`. It has a time budget, which is not for the
-# build of the Rust code, so that is done before.
-selfhost-bootstrap: build
-	python3 scripts/selfhost/bootstrap.py --mode supported --timeout "$(AIC_SELFHOST_BOOTSTRAP_TIMEOUT)"
-
-selfhost-bootstrap-report: build
-	python3 scripts/selfhost/bootstrap.py --mode experimental --allow-incomplete --timeout "$(AIC_SELFHOST_BOOTSTRAP_TIMEOUT)"
-
-selfhost-release-provenance:
-	python3 scripts/selfhost/release_provenance.py generate
-	python3 scripts/selfhost/release_provenance.py verify
-
-selfhost-default-build-check:
-	@mkdir -p target/selfhost-default
-	$(AIC) build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost
-
-selfhost-retirement-audit:
-	python3 scripts/selfhost/retirement_audit.py --check --report target/selfhost-retirement/report.json
-
-selfhost-retirement-reference-scan:
-	python3 scripts/selfhost/retirement_reference_scan.py --report target/selfhost-retirement/reference-scan.json
-
-selfhost-retirement-bake-in-evidence:
-	@mkdir -p target/selfhost-retirement
-	@set -euo pipefail; \
-	host_os="$$(uname -s)"; \
-	case "$$host_os" in Darwin) platform=macos ;; Linux) platform=linux ;; *) echo "unsupported host platform: $$host_os" >&2; exit 1 ;; esac; \
-	commit="$$(git rev-parse HEAD)"; \
-	recorded_at="$$(date -u +"%Y-%m-%dT%H:%M:%SZ")"; \
-	entry="target/selfhost-retirement/bake-in-$$platform.json"; \
-	candidate="target/selfhost-retirement/candidate-manifest-$$platform.json"; \
-	report="target/selfhost-retirement/candidate-report-$$platform.json"; \
-	python3 scripts/selfhost/retirement_evidence.py bake-in-entry \
-		--platform "$$platform" \
-		--source-commit "$$commit" \
-		--recorded-at "$$recorded_at" \
-		--bootstrap-report target/selfhost-bootstrap/report.json \
-		--release-provenance target/selfhost-release/provenance.json \
-		--default-build-artifact target/selfhost-default/aic_selfhost \
-		--path-base "$$(pwd)" \
-		--out "$$entry"; \
-	python3 scripts/selfhost/retirement_evidence.py assemble-manifest \
-		--manifest docs/selfhost/rust-reference-retirement.v1.json \
-		--bake-in-entry "$$entry" \
-		--out "$$candidate"; \
-	python3 scripts/selfhost/retirement_audit.py \
-		--manifest "$$candidate" \
-		--evidence-root "$$(pwd)" \
-		--check \
-		--report "$$report"; \
-	echo "wrote $$entry"; \
-	echo "wrote $$candidate"; \
-	echo "wrote $$report"
-
-selfhost-retirement-rollback-evidence:
-	@mkdir -p target/selfhost-retirement
-	@set -euo pipefail; \
-	source_ref="$${AIC_SELFHOST_ROLLBACK_REF:-}"; \
-	if [ -z "$$source_ref" ]; then echo "set AIC_SELFHOST_ROLLBACK_REF=<last-rust-reference-tag-or-branch>" >&2; exit 1; fi; \
-	git fetch --tags origin; \
-	source_commit="$$(git rev-parse "$$source_ref^{commit}")"; \
-	recorded_at="$$(date -u +"%Y-%m-%dT%H:%M:%SZ")"; \
-	repo_root="$$(pwd)"; \
-	worktree="$$repo_root/target/selfhost-retirement/rollback-worktree"; \
-	cargo_log="$$repo_root/target/selfhost-retirement/rollback-cargo-build.log"; \
-	audit_report="$$repo_root/target/selfhost-retirement/rollback-audit.json"; \
-	audit_log="$$repo_root/target/selfhost-retirement/rollback-audit.log"; \
-	marker_report="$$repo_root/target/selfhost-retirement/rollback-marker-scan.txt"; \
-	entry="$$repo_root/target/selfhost-retirement/rollback-entry.json"; \
-	candidate="$$repo_root/target/selfhost-retirement/candidate-manifest-rollback.json"; \
-	report="$$repo_root/target/selfhost-retirement/candidate-report-rollback.json"; \
-	cleanup() { git -C "$$repo_root" worktree remove --force "$$worktree" >/dev/null 2>&1 || true; }; \
-	if git -C "$$repo_root" worktree list --porcelain | grep -Fqx "worktree $$worktree"; then cleanup; elif [ -e "$$worktree" ]; then rm -rf "$$worktree"; fi; \
-	trap cleanup EXIT; \
-	git -C "$$repo_root" worktree add --detach "$$worktree" HEAD >/dev/null; \
-	( cd "$$worktree"; \
-		git fetch --tags origin; \
-		git checkout "$$source_ref" -- Cargo.toml Cargo.lock src tests; \
-		cargo build --locked > "$$cargo_log" 2>&1; \
-		python3 scripts/selfhost/retirement_audit.py --check --report "$$audit_report" > "$$audit_log" 2>&1; \
-		changed_paths="$$(git diff --name-only -- Cargo.toml Cargo.lock src tests)"; \
-		if [ -n "$$changed_paths" ]; then \
-			AIC_MARKER_PATTERN="$$(printf '\\x54\\x4f\\x44\\x4f|\\x64\\x75\\x6d\\x6d\\x79|\\x73\\x74\\x75\\x62|\\x75\\x6e\\x69\\x6d\\x70\\x6c\\x65\\x6d\\x65\\x6e\\x74\\x65\\x64|\\x70\\x61\\x6e\\x69\\x63\\x5c\\x28\\x5c\\x22\\x74\\x6f\\x64\\x6f|\\x46\\x49\\x58\\x4d\\x45')"; \
-			set +e; \
-			printf '%s\n' "$$changed_paths" | xargs rg -n "$$AIC_MARKER_PATTERN" > "$$marker_report"; \
-			scan_rc=$$?; \
-			set -e; \
-			if [ "$$scan_rc" -gt 1 ]; then exit "$$scan_rc"; fi; \
-		else \
-			: > "$$marker_report"; \
-		fi; \
-		if [ -s "$$marker_report" ]; then cat "$$marker_report" >&2; exit 1; fi; \
-	); \
-	python3 scripts/selfhost/retirement_evidence.py rollback-entry \
-		--source-ref "$$source_ref" \
-		--source-commit "$$source_commit" \
-		--recorded-at "$$recorded_at" \
-		--cargo-build-log "$$cargo_log" \
-		--retirement-audit-report "$$audit_report" \
-		--marker-scan-report "$$marker_report" \
-		--out "$$entry"; \
-	python3 scripts/selfhost/retirement_evidence.py assemble-manifest \
-		--manifest docs/selfhost/rust-reference-retirement.v1.json \
-		--rollback-entry "$$entry" \
-		--out "$$candidate"; \
-	python3 scripts/selfhost/retirement_audit.py \
-		--manifest "$$candidate" \
-		--evidence-root "$$repo_root" \
-		--check \
-		--report "$$report"; \
-	echo "source_ref=$$source_ref"; \
-	echo "source_commit=$$source_commit"; \
-	echo "wrote $$entry"; \
-	echo "wrote $$candidate"; \
-	echo "wrote $$report"
 
 intrinsic-placeholder-guard:
 	python3 scripts/ci/intrinsic_placeholder_guard.py
@@ -617,13 +460,14 @@ repro-check:
 security-audit:
 	python3 scripts/release/release_ops.py security-audit
 
-release-preflight: ci selfhost-bootstrap selfhost-release-provenance selfhost-default-build-check repro-check security-audit
+release-preflight: ci repro-check security-audit
 
 docs-check:
 	$(CARGO) test --locked --test doc_code_blocks_tests
 	$(CARGO) test --locked --test grammar_conformance_tests
 	$(CARGO) test --locked --test doc_links_tests
 	@test -f docs/spec.md
+	@test -f docs/selfhost/README.md
 	@test -f docs/ir-schema.md
 	@test -f docs/id-allocation.md
 	@test -f docs/agent-recipes/capabilities.md
@@ -632,8 +476,6 @@ docs-check:
 	@test -f docs/sarif.md
 	@test -f docs/ide-integration.md
 	@test -f docs/llvm-backend.md
-	@test -f docs/selfhost/backend-llvm.md
-	@test -f docs/selfhost/driver.md
 	@test -f docs/agent-tooling/README.md
 	@test -f docs/agent-tooling/protocol-v1.md
 	@test -f docs/agent-tooling/incremental-daemon.md
@@ -691,23 +533,9 @@ docs-check:
 	@test -f docs/security-ops/migration.md
 	@test -f docs/security-ops/incident-response.md
 	@test -f docs/security-threat-model.md
-	@test -f docs/selfhost/README.md
-	@test -f docs/selfhost/stage-matrix.md
-	@test -f docs/selfhost/performance.md
-	@test -f docs/selfhost/release-provenance.md
-	@test -f docs/selfhost/supported-operation-runbook.md
-	@test -f docs/selfhost/bootstrap-budgets.v1.json
-	@test -f docs/selfhost/rust-reference-retirement.md
-	@test -f docs/selfhost/rust-reference-retirement.v1.json
-	@test -f scripts/selfhost/retirement_evidence.py
-	@test -f scripts/selfhost/retirement_reference_scan.py
 	@test -f docs/compatibility-migration-policy.md
 	@python3 scripts/release/release_files.py open >/dev/null
 	@test -f docs/std-api-baseline.json
-	@python3 -m json.tool tests/selfhost/parity_manifest.json >/dev/null
-	@python3 -m json.tool tests/selfhost/stage_matrix_manifest.json >/dev/null
-	@python3 -m json.tool docs/selfhost/bootstrap-budgets.v1.json >/dev/null
-	@python3 -m json.tool docs/selfhost/rust-reference-retirement.v1.json >/dev/null
 	@python3 -m json.tool docs/diagnostics.schema.json >/dev/null
 	@python3 -m json.tool docs/agent-tooling/schemas/parse-response.schema.json >/dev/null
 	@python3 -m json.tool docs/agent-tooling/schemas/check-response.schema.json >/dev/null
@@ -716,37 +544,6 @@ docs-check:
 	@python3 -m json.tool docs/agent-tooling/schemas/testgen-response.schema.json >/dev/null
 	@python3 -m json.tool docs/release/compatibility-matrix.json >/dev/null
 	@python3 -m json.tool docs/security-ops/tls-policy.v1.json >/dev/null
-	@grep -Fq "supported-operation-runbook.md" docs/index.md
-	@grep -Fq "supported-operation-runbook.md" docs/selfhost/README.md
-	@grep -Fq "## Operating Modes" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "## Host Setup" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "## Failure Triage" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "## Fallback And Rollback" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "## Issue Closure Policy" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "## Evidence Comment Template" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "AIC_MARKER_PATTERN" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "_dyld_start" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "core compiler" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "AIC_COMPILER_MODE=fallback" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "Rust Reference Retirement Audit" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "target/selfhost-retirement/report.json" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "python3 scripts/selfhost/retirement_audit.py --require-approved" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "bootstrap_report_sha256" docs/selfhost/rust-reference-retirement.md
-	@grep -Fq "Rollback Validation Evidence" docs/selfhost/rust-reference-retirement.md
-	@grep -Fq "Class Decision Evidence" docs/selfhost/rust-reference-retirement.md
-	@grep -Fq "rollback.validation_evidence" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "retirement_decision" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "scripts/selfhost/retirement_evidence.py" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "scripts/selfhost/retirement_reference_scan.py" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq -- "--path-base" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq -- "--evidence-root" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "aicore-rust-reference-retirement-reference-scan-v1" docs/selfhost/rust-reference-retirement.md
-	@grep -Fq "requires_production_budget_defaults" docs/selfhost/rust-reference-retirement.v1.json
-	@grep -Fq "selfhost-default-build-check" Makefile
-	@grep -Fq "selfhost-retirement-audit" Makefile
-	@grep -Fq "selfhost-retirement-reference-scan" Makefile
-	@grep -Fq "selfhost-retirement-bake-in-evidence" Makefile
-	@grep -Fq "selfhost-retirement-rollback-evidence" Makefile
 	@grep -Fq "fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }" docs/io-api-reference.md
 	@grep -Fq "fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }" docs/io-api-reference.md
 	@grep -Fq "fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }" docs/io-api-reference.md

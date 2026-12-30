@@ -3271,7 +3271,6 @@ fn runtime_compile_flags(
     if runtime.check_proofs {
         flags.push("-DAIC_RT_CHECK_PROOFS=1");
     }
-    // The self-host compiler builds the runtime without this file and without the option.
     if !runtime.system_allocator {
         flags.push("-DAIC_RT_SMALL_BLOCKS=1");
     }

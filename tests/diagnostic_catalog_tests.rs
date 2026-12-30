@@ -19,9 +19,9 @@
 //! In every runnable mode the fix must not report the code and must have no
 //! error-severity diagnostics at all.
 //!
-//! The other modes (`cli`, `package`, `selfhost`, `internal`, `reserved`,
-//! `retired`) describe how the code is produced in prose. They are not run,
-//! but every registered code must still have exactly one row.
+//! The other modes (`cli`, `package`, `internal`, `reserved`, `retired`)
+//! describe how the code is produced in prose. They are not run, but every
+//! registered code must still have exactly one row.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -33,8 +33,7 @@ use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, Lin
 use aicore::contracts::trial::check_by_running;
 use aicore::cost::Settings;
 use aicore::diagnostic_catalog::{
-    parse_catalog, parse_selfhost_meanings, program_of, split_cells, CatalogRow, DESCRIBED_MODES,
-    RUNNABLE_MODES,
+    parse_catalog, program_of, split_cells, CatalogRow, DESCRIBED_MODES, RUNNABLE_MODES,
 };
 use aicore::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
 use aicore::diagnostic_explain::explain;
@@ -367,27 +366,6 @@ fn run_program_reports_codes_for_each_mode() {
     assert!(unused.errors.is_empty(), "{:?}", unused.errors);
     let plain = run_program(source, "check");
     assert_eq!(plain.codes, ["E6006"]);
-}
-
-/// The self-host meanings table lists only registered codes that also have
-/// a main catalog row, so `aic explain` can show both meanings.
-#[test]
-fn selfhost_meanings_name_registered_codes_with_rows() {
-    let text = catalog_text();
-    let meanings = parse_selfhost_meanings(&text);
-    assert!(!meanings.is_empty(), "self-host meanings table is missing");
-    let rows = catalog_rows();
-    for (code, meaning) in &meanings {
-        assert!(
-            REGISTERED_DIAGNOSTIC_CODES.contains(&code.as_str()),
-            "{code} is not registered"
-        );
-        assert!(
-            rows.iter().any(|row| &row.code == code),
-            "{code} has no catalog row"
-        );
-        assert!(!meaning.is_empty(), "{code} has an empty self-host meaning");
-    }
 }
 
 /// `aic explain` reads the catalog compiled into the binary: each entry

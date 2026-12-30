@@ -2804,7 +2804,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("void aic_rt_vec_with_capacity("));
     assert!(runtime_c_source().contains("void aic_rt_vec_of("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_get("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_push("));
     assert!(runtime_c_source().contains("void aic_rt_vec_pop("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_set("));
     assert!(runtime_c_source().contains("void aic_rt_vec_insert("));

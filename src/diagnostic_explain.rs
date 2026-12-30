@@ -5,13 +5,13 @@
 //! right example (the catalog's trigger and fix programs) and a fix strategy:
 //! the edit that turns the wrong example into the right one, whether
 //! `aic diag apply-fixes` applies the compiler's own fix, and how to confirm
-//! the fix. Codes produced outside a single source file (packages, the CLI,
-//! the self-host compiler) explain how they are produced and resolved.
+//! the fix. Codes produced outside a single source file (packages, the CLI)
+//! explain how they are produced and resolved.
 
 use serde::{Deserialize, Serialize};
 
 use crate::diag_fixes::applies_fixes_for;
-use crate::diagnostic_catalog::{catalog_row, selfhost_meaning, CatalogRow};
+use crate::diagnostic_catalog::{catalog_row, CatalogRow};
 use crate::diagnostic_codes::{is_registered, is_valid_format, REGISTERED_DIAGNOSTIC_CODES};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub struct DiagnosticExplanation {
     /// The cause: what the compiler reports with this code.
     pub summary: String,
     /// Catalog mode: `check`, `warn-unused`, `build`, `cli`, `package`,
-    /// `selfhost`, `internal`, `reserved` or `retired`.
+    /// `internal`, `reserved` or `retired`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     /// A minimal program that reports the code (runnable modes).
@@ -35,10 +35,6 @@ pub struct DiagnosticExplanation {
     /// How the code is produced (modes other than the runnable ones).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub produced_by: Option<String>,
-    /// What the code means in the self-host compiler, when that compiler
-    /// reuses it with another meaning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selfhost_meaning: Option<String>,
     /// The fix strategy, specific to the code.
     pub remediation: Vec<String>,
     pub spec_refs: Vec<String>,
@@ -100,7 +96,6 @@ fn unknown_entry(
         wrong_example: None,
         right_example: None,
         produced_by: None,
-        selfhost_meaning: None,
         remediation,
         spec_refs: vec!["docs/diagnostic-codes.md".to_string()],
         examples,
@@ -113,7 +108,6 @@ fn explain_row(row: &CatalogRow) -> DiagnosticExplanation {
     let title = format!("{subsystem} ({})", mode_label(&row.mode));
     let mut spec_refs = vec!["docs/errors/catalog.md".to_string()];
     spec_refs.extend(subsystem_refs.iter().map(|path| path.to_string()));
-    let selfhost_meaning = selfhost_meaning(&row.code).map(str::to_string);
 
     let (wrong_example, right_example, produced_by, remediation, examples) =
         match (row.trigger_program(), row.fix_program()) {
@@ -142,7 +136,6 @@ fn explain_row(row: &CatalogRow) -> DiagnosticExplanation {
         wrong_example,
         right_example,
         produced_by,
-        selfhost_meaning,
         remediation,
         spec_refs,
         examples,
@@ -165,8 +158,8 @@ fn subsystem(number: u32) -> (&'static str, &'static [&'static str]) {
         4000..=4099 => ("contract diagnostic", &["docs/reference/contracts.md"]),
         5000..=5099 => ("code generation diagnostic", &["docs/llvm-backend.md"]),
         5100..=5299 => (
-            "self-host backend and driver diagnostic",
-            &["docs/selfhost/scope-decision.md"],
+            "diagnostic of the compiler in AICore",
+            &["docs/selfhost/port-plan.md"],
         ),
         6000..=6999 => (
             "std compatibility diagnostic",
@@ -183,7 +176,6 @@ fn mode_label(mode: &str) -> &'static str {
         "build" => "reported by `aic build` code generation",
         "cli" => "reported by a CLI command",
         "package" => "reported while loading modules and packages",
-        "selfhost" => "reported by the self-host compiler only",
         "internal" => "internal check that accepted programs do not reach",
         "reserved" => "reserved, never emitted",
         "retired" => "retired, no longer emitted",
@@ -226,16 +218,11 @@ fn runnable_strategy(code: &str, mode: &str, wrong: &str, right: &str) -> Vec<St
 /// catalog's fix cell, plus what to do when an internal check fires.
 fn described_strategy(row: &CatalogRow) -> Vec<String> {
     let mut strategy = vec![row.fix.clone()];
-    match row.mode.as_str() {
-        "internal" => strategy.push(
+    if row.mode == "internal" {
+        strategy.push(
             "If this code appears, report it as a compiler bug with the program that produced it."
                 .to_string(),
-        ),
-        "selfhost" => strategy.push(
-            "The self-host compiler is frozen (docs/selfhost/scope-decision.md); the Rust compiler is the reference."
-                .to_string(),
-        ),
-        _ => {}
+        );
     }
     strategy
 }
@@ -359,9 +346,6 @@ pub fn explain_text(entry: &DiagnosticExplanation) -> String {
     }
     if let Some(produced_by) = &entry.produced_by {
         out.push_str(&format!("produced by: {produced_by}\n"));
-    }
-    if let Some(meaning) = &entry.selfhost_meaning {
-        out.push_str(&format!("self-host meaning: {meaning}\n"));
     }
     let lists = [
         ("fix strategy", &entry.remediation),
@@ -487,13 +471,6 @@ mod tests {
             .remediation
             .iter()
             .any(|line| line.contains("compiler bug")));
-        let meaning = internal
-            .selfhost_meaning
-            .as_deref()
-            .expect("self-host alias");
-        assert!(meaning.contains("const initializer"), "{meaning}");
-        assert!(explain_text(&internal).contains("self-host meaning: "));
-        assert!(explain("E1249").selfhost_meaning.is_none());
     }
 
     #[test]

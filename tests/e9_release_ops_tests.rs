@@ -54,85 +54,6 @@ fn first_sandbox_violation(stderr: &[u8]) -> serde_json::Value {
     serde_json::from_str::<serde_json::Value>(line).expect("parse sandbox violation json line")
 }
 
-fn write_selfhost_mode_fixture(root: &std::path::Path) -> (PathBuf, PathBuf) {
-    let bootstrap = root.join("bootstrap.json");
-    let provenance = root.join("provenance.json");
-    fs::write(
-        &bootstrap,
-        serde_json::to_string_pretty(&serde_json::json!({
-            "format": "aicore-selfhost-bootstrap-v1",
-            "status": "supported-ready",
-            "ready": true,
-            "reproducibility": { "matches": true },
-            "performance": {
-                "ok": true,
-                "budget_source": { "overrides": {} }
-            }
-        }))
-        .expect("bootstrap json"),
-    )
-    .expect("write bootstrap fixture");
-    fs::write(
-        &provenance,
-        serde_json::to_string_pretty(&serde_json::json!({
-            "format": "aicore-selfhost-release-provenance-v1",
-            "validation": {
-                "bootstrap_ready": true,
-                "bootstrap_status": "supported-ready",
-                "budget_overrides": {},
-                "parity_ok": true,
-                "performance_ok": true,
-                "stage_matrix_ok": true
-            },
-            "canonical_artifact": {
-                "path": "target/selfhost-release/aicore-selfhost-compiler-test",
-                "sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-            },
-            "source": {
-                "commit": "0123456789abcdef0123456789abcdef01234567",
-                "worktree_dirty": false
-            }
-        }))
-        .expect("provenance json"),
-    )
-    .expect("write provenance fixture");
-    (bootstrap, provenance)
-}
-
-#[cfg(unix)]
-fn write_fake_selfhost_compiler(root: &std::path::Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let compiler = root.join("fake-aic-selfhost");
-    fs::write(
-        &compiler,
-        r#"#!/usr/bin/env sh
-set -eu
-out=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-o" ]; then
-    shift
-    out="$1"
-  fi
-  shift || true
-done
-if [ -z "$out" ]; then
-  echo "missing -o" >&2
-  exit 64
-fi
-mkdir -p "$(dirname "$out")"
-printf 'fake self-host compiler artifact\n' > "$out"
-"#,
-    )
-    .expect("write fake compiler");
-    let mut permissions = fs::metadata(&compiler)
-        .expect("fake compiler metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&compiler, permissions).expect("chmod fake compiler");
-    compiler
-}
-
 #[test]
 fn build_compiler_mode_fallback_uses_rust_reference_path() {
     let dir = tempdir().expect("tempdir");
@@ -166,137 +87,60 @@ fn build_compiler_mode_fallback_uses_rust_reference_path() {
     );
 }
 
-/// The self-host compiler is a demonstrator, and no choice for programs (#563).
-#[cfg(unix)]
+/// #672 removed the first compiler in AICore, and these modes with it.
 #[test]
-fn build_refuses_the_selfhost_compiler_for_programs() {
+fn a_removed_compiler_mode_gives_an_error_that_names_the_record() {
     let dir = tempdir().expect("tempdir");
-    let (bootstrap, provenance) = write_selfhost_mode_fixture(dir.path());
-    let fake_compiler = write_fake_selfhost_compiler(dir.path());
     let output = dir.path().join("hello");
     let output_arg = output.to_string_lossy().to_string();
-    let bootstrap_arg = bootstrap.to_string_lossy().to_string();
-    let provenance_arg = provenance.to_string_lossy().to_string();
-    let fake_arg = fake_compiler.to_string_lossy().to_string();
-    let build = |input: &str, mode: &str| {
-        run_aic_with_envs(
-            &["build", input, "-o", &output_arg],
-            &[
-                ("AIC_COMPILER_MODE", mode),
-                ("AIC_SELFHOST_COMPILER", &fake_arg),
-                ("AIC_SELFHOST_BOOTSTRAP_REPORT", &bootstrap_arg),
-                ("AIC_SELFHOST_PROVENANCE", &provenance_arg),
-            ],
-        )
-    };
+    let hello = ["build", "examples/e5/hello_int.aic", "-o", &output_arg];
+    let with_option = |mode: &str| run_aic(&[&hello[..], &["--compiler-mode", mode]].concat());
+    let with_variable = |mode: &str| run_aic_with_env(&hello, "AIC_COMPILER_MODE", mode);
 
-    let hello = "examples/e5/hello_int.aic";
-    for mode in ["selfhost", "supported", "default"] {
-        for input in [hello, "compiler/aic/../../examples/e5/hello_int.aic"] {
-            let result = build(input, mode);
+    for mode in ["selfhost", "supported", "default", "experimental"] {
+        for result in [with_option(mode), with_variable(mode)] {
             let stderr = String::from_utf8_lossy(&result.stderr);
-            assert_eq!(result.status.code(), Some(2), "{mode} {input}: {stderr}");
-            assert!(
-                stderr.contains("not a compiler for programs"),
-                "{mode} {input}: {stderr}"
-            );
-            assert!(!output.exists(), "{mode} {input}");
+            assert_eq!(result.status.code(), Some(2), "{mode}: {stderr}");
+            for part in [
+                format!("the compiler mode `{mode}` was removed"),
+                "docs/selfhost/port-decision.md".to_string(),
+            ] {
+                assert!(stderr.contains(&part), "{mode}: {stderr}");
+            }
+            assert!(!output.exists(), "{mode}");
         }
     }
+    for result in [with_option("other"), with_variable("other")] {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("`other` is no compiler mode"), "{stderr}");
+    }
 
-    let compiler = build("compiler/aic/libs/lexer", "supported");
-    let stderr = String::from_utf8_lossy(&compiler.stderr);
-    assert_eq!(compiler.status.code(), Some(0), "{stderr}");
-    fs::remove_file(&output).expect("remove artifact");
-
-    let experimental = build(hello, "experimental");
-    let stderr = String::from_utf8_lossy(&experimental.stderr);
-    assert_eq!(experimental.status.code(), Some(0), "{stderr}");
-    assert!(
-        stderr.contains("its programs can give wrong results"),
-        "{stderr}"
+    // The option wins, and an empty variable is no mode.
+    let result = run_aic_with_env(
+        &[&hello[..], &["--compiler-mode", "reference"]].concat(),
+        "AIC_COMPILER_MODE",
+        "supported",
     );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(0), "{stderr}");
+    fs::remove_file(&output).expect("remove the program");
+    let result = with_variable("");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(0), "{stderr}");
 
     let help = run_aic(&["build", "--help"]);
     let help = String::from_utf8_lossy(&help.stdout).to_string();
-    assert!(
-        help.contains("Only for the maintainers of AICore"),
-        "{help}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn build_compiler_source_defaults_to_selfhost_when_default_evidence_exists() {
-    let dir = tempdir().expect("tempdir");
-    let (bootstrap, provenance) = write_selfhost_mode_fixture(dir.path());
-    let fake_compiler = write_fake_selfhost_compiler(dir.path());
-    let output = dir.path().join("default-aic-selfhost");
-    let output_arg = output.to_string_lossy().to_string();
-    let bootstrap_arg = bootstrap.to_string_lossy().to_string();
-    let provenance_arg = provenance.to_string_lossy().to_string();
-    let fake_arg = fake_compiler.to_string_lossy().to_string();
-
-    let result = run_aic_with_envs(
-        &[
-            "build",
-            "compiler/aic/tools/aic_selfhost",
-            "-o",
-            &output_arg,
-        ],
-        &[
-            ("AIC_SELFHOST_COMPILER", &fake_arg),
-            ("AIC_SELFHOST_BOOTSTRAP_REPORT", &bootstrap_arg),
-            ("AIC_SELFHOST_PROVENANCE", &provenance_arg),
-        ],
-    );
-
-    assert_eq!(
-        result.status.code(),
-        Some(0),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(
-        fs::read_to_string(&output).expect("read default artifact"),
-        "fake self-host compiler artifact\n"
-    );
-    assert!(String::from_utf8_lossy(&result.stdout).contains("with self-host compiler"));
-}
-
-#[cfg(unix)]
-#[test]
-fn build_compiler_source_default_blocks_missing_evidence_without_fallback() {
-    let dir = tempdir().expect("tempdir");
-    let fake_compiler = write_fake_selfhost_compiler(dir.path());
-    let output = dir.path().join("default-aic-selfhost");
-    let output_arg = output.to_string_lossy().to_string();
-    let missing_bootstrap = dir.path().join("missing-bootstrap.json");
-    let missing_provenance = dir.path().join("missing-provenance.json");
-    let missing_bootstrap_arg = missing_bootstrap.to_string_lossy().to_string();
-    let missing_provenance_arg = missing_provenance.to_string_lossy().to_string();
-    let fake_arg = fake_compiler.to_string_lossy().to_string();
-
-    let result = run_aic_with_envs(
-        &[
-            "build",
-            "compiler/aic/tools/aic_selfhost",
-            "-o",
-            &output_arg,
-        ],
-        &[
-            ("AIC_SELFHOST_COMPILER", &fake_arg),
-            ("AIC_SELFHOST_BOOTSTRAP_REPORT", &missing_bootstrap_arg),
-            ("AIC_SELFHOST_PROVENANCE", &missing_provenance_arg),
-        ],
-    );
-
-    assert_eq!(result.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(stderr.contains("self-host compiler mode check failed"));
-    assert!(stderr.contains("make selfhost-bootstrap"));
-    assert!(!output.exists(), "default build should not write artifact");
+    let option = help
+        .lines()
+        .skip_while(|line| !line.contains("--compiler-mode"))
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(option.contains("reference"), "{help}");
+    for mode in ["selfhost", "supported", "default", "experimental"] {
+        assert!(!option.contains(mode), "{option}");
+    }
 }
 
 #[test]
@@ -310,10 +154,6 @@ fn release_workflow_declares_cross_platform_matrix_and_verification_steps() {
         "scripts/release/release_files.py pack",
         "actions/attest@",
         "scripts/release/check_download.sh release",
-        "Release Self-Host Bootstrap",
-        "make selfhost-bootstrap",
-        "make selfhost-release-provenance",
-        "make selfhost-default-build-check",
         "scripts/release/release_ops.py",
     ] {
         assert!(
@@ -359,12 +199,6 @@ fn ops_workflows_enforce_release_preflight_and_security_gates() {
         "make ci",
         "release-packages",
         "./.github/workflows/packages.yml",
-        "release-selfhost-bootstrap",
-        "make selfhost-bootstrap",
-        "make selfhost-release-provenance",
-        "make selfhost-default-build-check",
-        "target/selfhost-bootstrap/report.json",
-        "target/selfhost-release/**",
         "release_ops.py policy",
         "make security-audit",
     ] {

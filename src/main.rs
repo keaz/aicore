@@ -83,7 +83,6 @@ use aicore::sandbox::{
 };
 use aicore::sarif::diagnostics_to_sarif;
 use aicore::scaffold;
-use aicore::selfhost_mode::{normalize_selfhost_mode, selfhost_evidence_problems};
 use aicore::semantic_diff;
 use aicore::session;
 use aicore::std_policy::{
@@ -507,9 +506,9 @@ enum Command {
         /// this build, and do not start `clang`
         #[arg(long, hide = true, conflicts_with_all = ["output", "verify_hash", "manifest", "count_memory"])]
         emit_llvm: bool,
-        /// Only for the maintainers of AICore: the compiler that builds the source of the self-host demonstrator. Every program needs `reference`, which is the default
-        #[arg(long, value_enum)]
-        compiler_mode: Option<BuildCompilerModeArg>,
+        /// The compiler for this build. `reference`, the Rust compiler, is the only one
+        #[arg(long, value_name = "MODE", value_parser = compiler_of_mode)]
+        compiler_mode: Option<ReferenceCompiler>,
     },
     Doc {
         #[arg(default_value = "src/main.aic")]
@@ -817,21 +816,10 @@ enum BuildArtifact {
     Lib,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum BuildCompilerModeArg {
-    /// The Rust compiler
-    Reference,
-    /// The self-host demonstrator, to examine it. Its programs can give wrong results
-    Experimental,
-    /// The same as `supported`
-    Selfhost,
-    /// The self-host demonstrator, only for the source in `compiler/aic/`, when its gates passed
-    Supported,
-    /// The same as `supported`
-    Default,
-    /// The same as `reference`
-    Fallback,
-}
+/// The compiler in `src/`. A value of `--compiler-mode` can only name this one, until the
+/// compiler in `compiler/aicc/` is a choice.
+#[derive(Debug, Clone, Copy)]
+struct ReferenceCompiler;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum BuildTarget {
@@ -2833,59 +2821,11 @@ fn run_cli() -> anyhow::Result<i32> {
             emit_llvm,
             compiler_mode,
         } => {
-            let allow_controlled_default = !all_functions
-                && !emit_llvm
-                && !count_memory
-                && !system_allocator
-                && build_request_supports_controlled_selfhost_default(
-                    &input,
-                    artifact,
-                    target,
-                    static_link,
-                    debug_info,
-                    level,
-                    offline,
-                    &verify_hash,
-                    &manifest,
-                );
-            let effective_compiler_mode =
-                match resolve_build_compiler_mode(compiler_mode, allow_controlled_default) {
-                    Ok(mode) => mode,
-                    Err(message) => {
-                        eprintln!("{message}");
-                        return Ok(EXIT_USAGE_ERROR);
-                    }
-                };
-            if build_mode_uses_selfhost(effective_compiler_mode) {
-                if all_functions {
-                    eprintln!("self-host compiler build mode does not support --all-functions");
+            if compiler_mode.is_none() {
+                if let Err(message) = compiler_of_environment() {
+                    eprintln!("{message}");
                     return Ok(EXIT_USAGE_ERROR);
                 }
-                if emit_llvm {
-                    eprintln!("--emit-llvm needs --compiler-mode reference");
-                    return Ok(EXIT_USAGE_ERROR);
-                }
-                if count_memory {
-                    eprintln!("--count-memory needs --compiler-mode reference");
-                    return Ok(EXIT_USAGE_ERROR);
-                }
-                if system_allocator {
-                    eprintln!("--system-allocator needs --compiler-mode reference");
-                    return Ok(EXIT_USAGE_ERROR);
-                }
-                return run_selfhost_build(
-                    effective_compiler_mode,
-                    input,
-                    output,
-                    artifact,
-                    target,
-                    static_link,
-                    debug_info,
-                    level,
-                    offline,
-                    verify_hash,
-                    manifest,
-                );
             }
 
             let resolved_target = target.or_else(host_build_target);
@@ -6137,209 +6077,30 @@ fn workspace_output_path(
         .join(default_build_output_name(entry, artifact, target))
 }
 
-fn resolve_build_compiler_mode(
-    explicit: Option<BuildCompilerModeArg>,
-    allow_controlled_default: bool,
-) -> Result<BuildCompilerModeArg, String> {
-    if let Some(mode) = explicit {
-        return Ok(mode);
-    }
-    let Ok(raw) = std::env::var("AIC_COMPILER_MODE") else {
-        if allow_controlled_default {
-            return Ok(BuildCompilerModeArg::Default);
+/// The compiler of `aic build --compiler-mode <mode>`.
+fn compiler_of_mode(mode: &str) -> Result<ReferenceCompiler, String> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "reference" | "rust" | "rust-reference" | "fallback" | "rust-fallback" => {
+            Ok(ReferenceCompiler)
         }
-        return Ok(BuildCompilerModeArg::Reference);
-    };
-    match normalize_selfhost_mode(&raw) {
-        Some("reference") => Ok(BuildCompilerModeArg::Reference),
-        Some("experimental") => Ok(BuildCompilerModeArg::Experimental),
-        Some("supported") => Ok(BuildCompilerModeArg::Supported),
-        Some("default") => Ok(BuildCompilerModeArg::Default),
-        Some("fallback") => Ok(BuildCompilerModeArg::Fallback),
+        "selfhost" | "self-host" | "supported" | "default" | "experimental" | "experiment" => {
+            Err(format!(
+                "the compiler mode `{mode}` was removed together with its compiler (docs/selfhost/port-decision.md); leave out the compiler mode, because the Rust compiler builds every program"
+            ))
+        }
         _ => Err(format!(
-            "unsupported AIC_COMPILER_MODE `{raw}`; expected reference, experimental, supported, default, or fallback"
+            "`{mode}` is no compiler mode; the only one is `reference`, the Rust compiler"
         )),
     }
 }
 
-fn build_request_supports_controlled_selfhost_default(
-    input: &Path,
-    artifact: BuildArtifact,
-    target: Option<BuildTarget>,
-    static_link: bool,
-    debug_info: bool,
-    level: LevelArgs,
-    offline: bool,
-    verify_hash: &Option<String>,
-    manifest: &Option<PathBuf>,
-) -> bool {
-    artifact == BuildArtifact::Exe
-        && target.is_none()
-        && !static_link
-        && !debug_info
-        && level.chosen().is_none()
-        && !offline
-        && verify_hash.is_none()
-        && manifest.is_none()
-        && is_input_inside(input, "compiler/aic/tools/aic_selfhost")
-}
-
-/// Whether `input` is `folder` or in it. `folder` starts at the current folder.
-fn is_input_inside(input: &Path, folder: &str) -> bool {
-    let Ok(cwd) = std::env::current_dir() else {
-        return false;
-    };
-    let compiler_source = cwd.join(folder);
-    let input_abs = if input.is_absolute() {
-        input.to_path_buf()
-    } else {
-        cwd.join(input)
-    };
-    let input_path = input_abs.canonicalize().unwrap_or(input_abs);
-    let compiler_path = compiler_source.canonicalize().unwrap_or(compiler_source);
-    input_path == compiler_path || input_path.starts_with(&compiler_path)
-}
-
-fn build_mode_uses_selfhost(mode: BuildCompilerModeArg) -> bool {
-    matches!(
-        mode,
-        BuildCompilerModeArg::Experimental
-            | BuildCompilerModeArg::Selfhost
-            | BuildCompilerModeArg::Supported
-            | BuildCompilerModeArg::Default
-    )
-}
-
-fn run_selfhost_build(
-    mode: BuildCompilerModeArg,
-    input: PathBuf,
-    output: Option<PathBuf>,
-    artifact: BuildArtifact,
-    target: Option<BuildTarget>,
-    static_link: bool,
-    debug_info: bool,
-    level: LevelArgs,
-    offline: bool,
-    verify_hash: Option<String>,
-    manifest: Option<PathBuf>,
-) -> anyhow::Result<i32> {
-    if mode == BuildCompilerModeArg::Experimental {
-        eprintln!(
-            "warning: the self-host compiler is a demonstrator, and its programs can give wrong results; leave out the compiler mode to use the Rust compiler"
-        );
-    } else if !is_input_inside(&input, "compiler/aic") {
-        eprintln!(
-            "the self-host compiler is a demonstrator for its own source in compiler/aic/, not a compiler for programs; leave out the compiler mode to use the Rust compiler"
-        );
-        return Ok(EXIT_USAGE_ERROR);
-    }
-    if artifact != BuildArtifact::Exe {
-        eprintln!("self-host compiler build mode supports --artifact exe only");
-        return Ok(EXIT_USAGE_ERROR);
-    }
-    if target.is_some() || static_link || debug_info || level.chosen().is_some() || offline {
-        eprintln!(
-            "self-host compiler build mode does not support --target, --static-link, --debug-info, --release, --opt-level, or --offline"
-        );
-        return Ok(EXIT_USAGE_ERROR);
-    }
-    if verify_hash.is_some() || manifest.is_some() {
-        eprintln!("self-host compiler build mode does not support --verify-hash or --manifest");
-        return Ok(EXIT_USAGE_ERROR);
-    }
-
-    if matches!(
-        mode,
-        BuildCompilerModeArg::Selfhost
-            | BuildCompilerModeArg::Supported
-            | BuildCompilerModeArg::Default
-    ) {
-        let problems = selfhost_evidence_problems(
-            &selfhost_bootstrap_report_path(),
-            &selfhost_provenance_path(),
-        );
-        if !problems.is_empty() {
-            eprintln!("self-host compiler mode check failed:");
-            for problem in &problems {
-                eprintln!("  - {problem}");
-            }
-            eprintln!(
-                "run make selfhost-bootstrap && make selfhost-release-provenance, or use the Rust compiler with AIC_COMPILER_MODE=fallback"
-            );
-            return Ok(EXIT_DIAGNOSTIC_ERROR);
+/// The same for the variable `AIC_COMPILER_MODE`, which counts when the option is not there.
+fn compiler_of_environment() -> Result<ReferenceCompiler, String> {
+    match std::env::var("AIC_COMPILER_MODE") {
+        Ok(mode) if !mode.trim().is_empty() => {
+            compiler_of_mode(&mode).map_err(|message| format!("AIC_COMPILER_MODE: {message}"))
         }
-    }
-
-    let Some(compiler) = resolve_selfhost_compiler_path() else {
-        eprintln!(
-            "self-host compiler executable not found; set AIC_SELFHOST_COMPILER or run make selfhost-bootstrap"
-        );
-        return Ok(EXIT_DIAGNOSTIC_ERROR);
-    };
-    let out = output.unwrap_or_else(|| default_build_output_name(&input, BuildArtifact::Exe, None));
-    let result = ProcessCommand::new(&compiler)
-        .arg("build")
-        .arg(&input)
-        .arg("-o")
-        .arg(&out)
-        .output()?;
-    std::io::stdout().write_all(&result.stdout)?;
-    std::io::stderr().write_all(&result.stderr)?;
-    if result.status.success() {
-        println!(
-            "built {} with self-host compiler {}",
-            out.display(),
-            compiler.display()
-        );
-        Ok(EXIT_OK)
-    } else {
-        Ok(result.status.code().unwrap_or(EXIT_DIAGNOSTIC_ERROR))
-    }
-}
-
-fn selfhost_bootstrap_report_path() -> PathBuf {
-    std::env::var("AIC_SELFHOST_BOOTSTRAP_REPORT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("target/selfhost-bootstrap/report.json"))
-}
-
-fn selfhost_provenance_path() -> PathBuf {
-    std::env::var("AIC_SELFHOST_PROVENANCE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("target/selfhost-release/provenance.json"))
-}
-
-fn resolve_selfhost_compiler_path() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("AIC_SELFHOST_COMPILER") {
-        let candidate = PathBuf::from(path);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    selfhost_compiler_candidates()
-        .into_iter()
-        .find(|candidate| candidate.is_file())
-}
-
-fn selfhost_compiler_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(name) = selfhost_release_artifact_name() {
-        candidates.push(PathBuf::from("target/selfhost-release").join(name));
-    }
-    candidates.push(PathBuf::from(
-        "target/selfhost-bootstrap/stage2/aic_selfhost",
-    ));
-    candidates.push(PathBuf::from("target/aic_selfhost_candidate"));
-    candidates
-}
-
-fn selfhost_release_artifact_name() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("aicore-selfhost-compiler-linux-x64"),
-        ("linux", "aarch64") => Some("aicore-selfhost-compiler-linux-arm64"),
-        ("macos", "x86_64") => Some("aicore-selfhost-compiler-macos-x64"),
-        ("macos", "aarch64") => Some("aicore-selfhost-compiler-macos-arm64"),
-        _ => None,
+        _ => Ok(ReferenceCompiler),
     }
 }
 

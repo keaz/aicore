@@ -276,7 +276,6 @@ const RUNS_OPERANDS: &[&str] = &[
     "vec_hand_over",
     "vec_insert",
     "vec_pop",
-    "vec_push",
     "vec_push_counted",
     "vec_push_checked",
     "vec_release",

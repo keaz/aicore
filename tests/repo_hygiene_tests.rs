@@ -61,8 +61,8 @@ fn no_document_has_a_path_of_a_local_computer() {
     assert_eq!(output.status.code(), Some(1), "{found}");
 }
 
-/// Paths written by `aic build`, `aic test`, `aic testgen`, the example and
-/// self-host scripts, editors and the OS.
+/// Paths written by `aic build`, `aic test`, `aic testgen`, the scripts,
+/// editors and the OS.
 const ARTEFACT_PATHS: &[&str] = &[
     "build.json",
     "examples/e7/task_cli_tooling/build.json",
@@ -76,7 +76,7 @@ const ARTEFACT_PATHS: &[&str] = &[
     "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
     "tests/generated/case_1.aic",
     ".ci-local-bin/python3",
-    "scripts/selfhost/__pycache__/parity.cpython-312.pyc",
+    "scripts/port/__pycache__/equal.cpython-312.pyc",
     "tools/vscode-aic/.vscode-test/vscode-darwin-arm64/README.md",
     "tools/vscode-aic/src/test/fixtures/workspace/.vscode/launch.json",
     ".DS_Store",
@@ -96,7 +96,7 @@ const SOURCE_PATHS: &[&str] = &[
     "examples/e6/pkg_app/aic.lock",
     "examples/agent/protocol_build.json",
     "tests/golden_tests.rs",
-    "tests/selfhost/parity_manifest.json",
+    "tests/port/corpus.json",
     "tools/vscode-aic/package.json",
     "tools/vscode-aic/src/extension.ts",
     "docs/reference/types.md",
@@ -190,7 +190,7 @@ fn artefact_classifier_matches_expected_paths() {
         "examples/test/.aic-replay/a.json",
         "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
         ".aic/artifacts/exe/a.out",
-        "scripts/selfhost/__pycache__/x.pyc",
+        "scripts/port/__pycache__/x.pyc",
         "compiler/.DS_Store",
         ".codex_tmp_driver_main.aic",
         "out.txt",
@@ -329,7 +329,6 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "diag_fixes::apply_text_edits",
     "diag_fixes::collect_safe_fix_plan",
     "diagnostic_catalog::parse_catalog",
-    "diagnostic_catalog::parse_selfhost_meanings",
     "diagnostic_catalog::program_of",
     "diagnostic_catalog::split_cells",
     "diagnostic_codes::is_registered",
@@ -536,6 +535,8 @@ fn the_records_of_the_port_have_the_parts_that_others_name() {
             &["(port-decision.md)", "(port-plan.md)"],
         ),
         ("AGENTS.md", &[plan]),
+        // The error for a removed value of `--compiler-mode` names the record.
+        ("src/main.rs", &[decision]),
         (".github/ISSUE_TEMPLATE/roadmap-task.md", &[plan]),
     ] {
         let text = read(page);

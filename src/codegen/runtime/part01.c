@@ -2310,8 +2310,7 @@ static int aic_rt_file_next(FILE* file) {
 
 /* The allocator for blocks of a few hundred bytes is in small_blocks.c. In builds that
  * check something and on other systems, the allocator of the system has all blocks, and
- * also without AIC_RT_SMALL_BLOCKS: the self-host compiler uses the runtime without that
- * file. */
+ * also without AIC_RT_SMALL_BLOCKS, as for `--system-allocator`. */
 #if !defined(AIC_RT_HAS_SMALL_BLOCKS) && (defined(__APPLE__) || defined(__linux__)) && \
     !defined(AIC_RT_CHECK_LEAKS) && !defined(AIC_RT_HAS_SANITIZER) && \
     defined(AIC_RT_SMALL_BLOCKS)
@@ -5714,15 +5713,9 @@ static void aic_rt_vec_end_removal(AicVecParts* value, const AicRtElemOps* ops) 
 /* Returns a buffer whose slots [len, need) after the value's elements the
  * caller must write now, and gives the caller a new reference to it: the
  * value's own buffer when those slots are free, otherwise a copy. The caller's
- * reference to `value` is only borrowed. `counted` tells whether every copy of
- * the value was counted, so that a count of one proves that no other value
- * reads the buffer. */
-static void aic_rt_vec_extend(
-    AicVecParts* value,
-    size_t need,
-    const AicRtElemOps* ops,
-    int counted
-) {
+ * reference to `value` is only borrowed. Every copy of the value was counted, so
+ * a count of one proves that no other value reads the buffer. */
+static void aic_rt_vec_extend(AicVecParts* value, size_t need, const AicRtElemOps* ops) {
     if (value->base != NULL && need <= value->cap) {
         AicRtBlock* block = aic_rt_block_checked(value->base, "append");
         int64_t end = (int64_t)(value->offset + value->len);
@@ -5731,7 +5724,7 @@ static void aic_rt_vec_extend(
         int is_shared = count < AIC_RT_COUNT_STATIC;
         aic_rt_count(AIC_RT_OP_CHECK_UNIQUE, 1);
         aic_rt_count(AIC_RT_OP_CHECK_UNIQUE_YES, count == 1);
-        if (counted && aic_rt_vec_committed(block) != end && count == 1) {
+        if (aic_rt_vec_committed(block) != end && count == 1) {
             aic_rt_vec_trim_tail(value, ops);
         }
         /* A buffer with the mark HELD is not equal to `end`. */
@@ -5805,7 +5798,7 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
         aic_rt_vec_set_committed(aic_rt_block_of(value->base), (int64_t)(value->offset + need));
         return;
     }
-    aic_rt_vec_extend(value, need, ops, 1);
+    aic_rt_vec_extend(value, need, ops);
     if (base != NULL && value->base != base) {
         aic_rt_count(AIC_RT_OP_DETACH, 1);
         /* Another thread can have dropped its reference in the meantime. Then this
@@ -6147,27 +6140,6 @@ void aic_rt_vec_push_counted(
     aic_rt_copy_value(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
     added.ops = NULL;
-}
-
-/* `push` for generated code that does not count references: it borrows the Vec
- * value. The self-hosted compiler emits calls to it. */
-int64_t aic_rt_vec_push(
-    unsigned char** io_ptr,
-    int64_t* io_len,
-    int64_t* io_cap,
-    int64_t elem_size,
-    const unsigned char* value_ptr
-) {
-    AicVecParts value;
-    if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
-    }
-    size_t need = value.len + 1;
-    aic_rt_vec_extend(&value, need, NULL, 0);
-    aic_rt_copy_value(value.ptr + (value.len * value.elem), value_ptr, value.elem);
-    value.len = need;
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
 }
 
 void aic_rt_vec_pop(
