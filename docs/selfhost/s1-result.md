@@ -4,7 +4,7 @@
 
 S1 is the first part of [the port](port-plan.md) and the test of the whole plan ([decision](port-decision.md#when-the-port-stops)). This record has the numbers, what the port found, and the decision (`#671`).
 
-**In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong and is corrected, but [not confirmed there yet](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
+**In short:** the lexer and the parser in AICore write the same bytes as those in Rust for each entry of the corpus, without an exception. All measured ratios are below the limit of 3.0, on macOS and on Linux (both arm64). On x86-64 Linux the release build was wrong at first. It is corrected, and all pairs are [equal there too](#on-x86-64). For the corpus the new compiler is a little faster. For the five largest files it needs 1.7 to 2.7 times as long, and up to 2.8 times the memory.
 
 ## What Was Measured
 
@@ -12,7 +12,7 @@ S1 is the first part of [the port](port-plan.md) and the test of the whole plan 
 - Both are release builds: `cargo build --release` and `aic build --release`.
 - The commands are `tokens` and `syntax`. `ast --json` has the results of later parts and belongs to S2 (`#680`).
 - The corpus has 11,880 entries. All 23,760 pairs are equal: output, errors and exit code.
-- The systems are macOS arm64 with 14 processors and Linux arm64 with 4 processors and 8 GB. The plan names `linux-x64` for a gate. It is **not measured** with release builds, and the release build of `aicc` was wrong there, [see below](#on-x86-64).
+- The systems are macOS arm64 with 14 processors and Linux arm64 with 4 processors and 8 GB. The plan names `linux-x64` for a gate. It is **not measured** with a release build of the reference, [see below](#on-x86-64).
 - `make port-gate` made the tables. Nothing else ran on the computer. [The plan](port-plan.md#the-comparison) describes the command.
 
 ## The Numbers
@@ -107,7 +107,14 @@ The first comparison with a release build on `linux-x64` came after the measurem
 
 macOS arm64 and Linux arm64 gave no error, because arm64 allows these addresses. The numbers above are from before the correction.
 
-**The gate is not passed on `linux-x64`** until all pairs are equal there with the correction. The step "Equal results of the two compilers" of the job for x86-64 shows it.
+With the correction (`e9cb9db4`) all 23,766 pairs of the 11,883 entries are equal on `linux-x64`. The step "Equal results of the two compilers" of the job "Linux Full Validation" shows it for each push. Its ratios:
+
+| Inputs | Time ratio | Memory ratio |
+|---|---:|---:|
+| All pairs | 0.75 | 0.89 |
+| 58 pairs from 100 KB | 1.96 | 1.16 |
+
+These are not the numbers of a gate. The reference there is the `dev` build, which is slower than a release build, so the real time ratios are higher. On Linux arm64 the same step gives 2.03 for the large files, and `make port-gate` with release builds gives 2.44 to 2.72 for the five largest. The ratios on `linux-x64` are close to those of the same step on arm64, so nothing points to a ratio above 3.0 there, but nobody has measured it.
 
 ### Exceptions
 
@@ -131,5 +138,3 @@ Two differences are known, and no entry of the corpus shows them. Both belong to
 ## The Decision
 
 **Continue.** The owner decided on 30 December 2026 that the port goes on with S2. This record shows none of the three reasons to stop. S2 starts after the tag `v1.0.0`, as [the plan](port-plan.md#phases) says. The frozen compiler in `compiler/aic/` was removed on the same day (`#672`).
-
-The decision does not replace the open part of the gate, the confirmation [on x86-64](#on-x86-64).
