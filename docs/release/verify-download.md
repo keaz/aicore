@@ -96,7 +96,7 @@ The folder also has the licenses: `LICENSE-MIT` and `LICENSE-APACHE` for AICore,
 ```bash
 liyana init hello
 liyana check hello
-liyana run hello/src/main.aic
+liyana run hello
 ```
 
 ## Windows

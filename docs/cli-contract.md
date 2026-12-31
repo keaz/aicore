@@ -318,7 +318,7 @@ Environment toggles:
 - `LIYANA_RUN_ASAN=1` enables the same ASan path as `--asan`.
 - `LIYANA_COUNT_MEMORY_OUTPUT=<FILE>` is the file for the report of a program from `liyana build --count-memory`. `liyana run` sets it itself.
 - `LIYANA_ASAN=1` enables ASan for direct `liyana build`/codegen compile paths, and `LIYANA_TSAN=1` enables ThreadSanitizer there.
-- `LIYANA_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.liyana-cache/harness/liyana-attr-test/` of the package, or in `harness/liyana-attr-test/` of the temporary folder.
+- `LIYANA_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.liy`. They are in `.liyana-cache/harness/liyana-attr-test/` of the package, or in `harness/liyana-attr-test/` of the temporary folder.
 
 Stable `pkg` flags include:
 

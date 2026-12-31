@@ -163,7 +163,7 @@ fn a_test_folder_stays_on_request() {
     assert_eq!(output.status.code(), Some(0), "{output:#?}");
     let left = project.left();
     assert_eq!(left.len(), 1, "{left:?}");
-    assert!(left[0].join("test_case.aic").is_file());
+    assert!(left[0].join("test_case.liy").is_file());
 }
 
 #[cfg(unix)]

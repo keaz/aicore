@@ -1,6 +1,6 @@
 # `liyana init` Agent Guide
 
-*For AI agents that write AICore programs.*
+*For AI agents that write Liyana programs.*
 
 Related docs:
 - [Agent-First aic Command Playbook](../aic-command-playbook.md)
@@ -11,8 +11,8 @@ Related docs:
 
 `liyana init [path]` scaffolds a project with:
 
-- `aic.toml`, with the name of the folder as the name of the package
-- `src/main.aic`
+- `liyana.toml`, with the name of the folder as the name of the package
+- `src/main.liy`
 - `.gitignore`, for the files that `liyana` writes and can write again
 - `examples/`
 - `docs/`
@@ -20,7 +20,7 @@ Related docs:
 
 Implementation source: [`src/project.rs`](../../../src/project.rs).
 
-Starter program intent in `src/main.aic`:
+Starter program intent in `src/main.liy`:
 - module declaration (`module my_service.main;` in a folder `my_service`)
 - std import (`import std.io;`)
 - `Option[Int]` + exhaustive `match`
@@ -39,20 +39,20 @@ The name of the folder must be a valid name for a module: ASCII letters, digits 
 
 ## When to use
 
-Use `liyana init` when an agent needs a clean AICore project root and no existing package/workspace structure exists.
+Use `liyana init` when an agent needs a clean Liyana project root and no existing package/workspace structure exists.
 
 ## When not to use
 
-- Do not run it in a folder that has an `aic.toml` or a `src/main.aic`: it refuses such a folder.
+- Do not run it in a folder that has a `liyana.toml` or a `src/main.liy`: it refuses such a folder. The same holds for `aic.toml` and `src/main.aic`, the names from before. Such a project works as it is, and `liyana migrate` gives it the new names.
 - Do not use it for adding a new package to an existing workspace; scaffold manually to preserve workspace wiring.
 
 ## Folders that have files already
 
 - `liyana init` never replaces a file.
-- When `aic.toml` or `src/main.aic` exists, it changes nothing, names the files that exist on stderr, and ends with the exit code `1`:
+- When `liyana.toml` or `src/main.liy` exists, it changes nothing, names the files that exist on stderr, and ends with the exit code `1`:
 
   ```text
-  init: my_service already has `aic.toml` and `src/main.aic`; nothing is changed
+  init: my_service already has `liyana.toml` and `src/main.liy`; nothing is changed
   help: use another folder, or delete what is there for a new project
   ```
 
@@ -61,7 +61,7 @@ Use `liyana init` when an agent needs a clean AICore project root and no existin
 
 ## Common failure modes
 
-- Exit code `1`: the folder has an `aic.toml` or a `src/main.aic` already.
+- Exit code `1`: the folder has a `liyana.toml` or a `src/main.liy` already.
 - Filesystem permission/path errors when creating directories or writing starter files.
 - Immediate std import failures on fresh machines when global std toolchain has not been installed.
 
@@ -72,15 +72,15 @@ liyana init my_service
 cd my_service
 
 liyana setup                # optional if std is not installed yet
-liyana check src/main.aic
-liyana run src/main.aic
+liyana check src/main.liy
+liyana run src/main.liy
 liyana lock .
 ```
 
 ## Agent checklist
 
-1. Choose a folder without an `aic.toml` and a `src/main.aic`.
+1. Choose a folder without a `liyana.toml` and a `src/main.liy`.
 2. Run `liyana init <path>`, and stop when the exit code is not `0`.
-3. Run `liyana check src/main.aic --json`.
+3. Run `liyana check src/main.liy --json`.
 4. If std imports fail, run `liyana setup` and retry check.
 5. Capture deterministic baseline by running `liyana lock .`.

@@ -6,8 +6,8 @@ use crate::lexer::{self, TokenKind};
 use crate::project_files::ProjectFile;
 use crate::source_files::MAIN_FILES;
 
-const MANIFEST: &str = "aic.toml";
-const MAIN: &str = "src/main.aic";
+/// The main file of a new project.
+const MAIN: &str = MAIN_FILES[0];
 
 /// The files that `liyana` writes into a project and can write again. The program goes
 /// to the current directory when `liyana build` has no `-o`.
@@ -62,6 +62,7 @@ pub enum InitResult {
 pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
     // A link to a file that does not exist counts too: a write would create that file.
     let manifests = ProjectFile::Manifest.names();
+    let [manifest, _] = manifests;
     let existing: Vec<&str> = manifests
         .into_iter()
         .chain(MAIN_FILES)
@@ -82,7 +83,7 @@ pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
         .into_owned();
     let package = package_name(&directory);
     fs::write(
-        path.join(MANIFEST),
+        path.join(manifest),
         language::new_manifest(&package, MAIN, language::AIC),
     )?;
     fs::write(

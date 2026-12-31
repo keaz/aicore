@@ -404,7 +404,7 @@ impl Generator<'_> {
         source: impl Fn(bool) -> String,
     ) -> anyhow::Result<(String, Vec<Diagnostic>)> {
         // The folder of the file does not have to exist.
-        let file = self.project_root.join("testgen.aic");
+        let file = self.project_root.join("testgen.liy");
         let content = formatted(&source(false), path)?;
         let errors = self.errors(&file, &content)?;
         if errors.is_empty() {

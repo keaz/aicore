@@ -133,13 +133,13 @@ installed AICore standard library at <path>
 ## 6. Create and run a project
 
 ```bash
-liyana init hello_aic
-cd hello_aic
-liyana check src/main.aic
-liyana run src/main.aic
+liyana init hello_liyana
+cd hello_liyana
+liyana check
+liyana run
 ```
 
-The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `liyana` writes. In a folder that has a `liyana.toml` or a `src/main.aic` already, `liyana init` changes nothing and ends with the exit code 1.
+The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `liyana` writes. In a folder that has a `liyana.toml` or a `src/main.liy` already, or `aic.toml` or `src/main.aic` from before, `liyana init` changes nothing and ends with the exit code 1.
 
 `liyana init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
 

@@ -52,7 +52,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 ### Standard library
 
 - The functions are in `std/*.aic`, and the parts that need the runtime in `src/codegen/`.
-- Write an example into the comment of a new function, as an `aic` block under `## Example`. In the finished modules it runs as a test: `cargo test --locked --test std_doc_examples_tests`. This is the easiest test for a function of `std`. In other modules, add a test file or an example. [Comments in std](std-api/index.md#comments-in-std) has the rules, and `make std-doc-check` finds a function without a comment.
+- Write an example into the comment of a new function, as a `liyana` block under `## Example`. In the finished modules it runs as a test: `cargo test --locked --test std_doc_examples_tests`. This is the easiest test for a function of `std`. In other modules, add a test file or an example. [Comments in std](std-api/index.md#comments-in-std) has the rules, and `make std-doc-check` finds a function without a comment.
 - Do not run `liyana fmt` on a file of `std/`. 26 of the 32 files do not have its format, so a small change would become a large difference. Format only the lines that you change, by hand.
 - `liyana std-compat --check` finds a change that breaks older programs.
 
@@ -93,19 +93,19 @@ Run the smallest test that covers your change. [tests/README.md](../tests/README
 
 ## Docs and Static Validation
 
-- `make docs-check` validates required docs presence and schema JSON shape, compiles every `aic` code block in the repository's Markdown files (`cargo test --locked --test doc_code_blocks_tests`), and checks `docs/grammar.ebnf` against the parser (`cargo test --locked --test grammar_conformance_tests`). Update the grammar in the same change as any parser change. It also checks the links of the first pages, such as `README.md` (`cargo test --locked --test doc_links_tests`): a link to a file needs a file that git tracks, and the part after `#` needs a heading.
+- `make docs-check` validates required docs presence and schema JSON shape, compiles every `liyana` code block in the repository's Markdown files (`cargo test --locked --test doc_code_blocks_tests`), and checks `docs/grammar.ebnf` against the parser (`cargo test --locked --test grammar_conformance_tests`). Update the grammar in the same change as any parser change. It also checks the links of the first pages, such as `README.md` (`cargo test --locked --test doc_links_tests`): a link to a file needs a file that git tracks, and the part after `#` needs a heading.
 
 ### Code blocks in docs
 
-Every fenced code block whose info string starts with `aic` in a Markdown file that git tracks is compiled by `tests/doc_code_blocks_tests.rs`, which `make ci` runs. Untracked Markdown files are not checked; a new doc is checked once it is staged (`git add`). The rest of the info string says what the block is:
+Every fenced code block whose info string starts with `liyana` in a Markdown file that git tracks is compiled by `tests/doc_code_blocks_tests.rs`, which `make ci` runs. Untracked Markdown files are not checked; a new doc is checked once it is staged (`git add`). The rest of the info string says what the block is:
 
 | Info string | Use it for | What the test does |
 |---|---|---|
-| `aic` | A whole program or module (imports, items, optionally `fn main`). | `liyana check` must report no error, and `liyana build --artifact obj --all-functions` must succeed. |
-| `aic fragment` | Code that is not a whole program: API signature listings, statements without a function, one file of a multi-file layout. | Skips the block on purpose. |
-| `aic error=E1234` | A deliberately wrong example. List every code it shows, comma-separated (`error=E1202,E1230`). | `liyana check` must fail and report each listed code. |
+| `liyana` | A whole program or module (imports, items, optionally `fn main`). | `liyana check` must report no error, and `liyana build --artifact obj --all-functions` must succeed. |
+| `liyana fragment` | Code that is not a whole program: API signature listings, statements without a function, one file of a multi-file layout. | Skips the block on purpose. |
+| `liyana error=E1234` | A deliberately wrong example. List every code it shows, comma-separated (`error=E1202,E1230`). | `liyana check` must fail and report each listed code. |
 
-Any other word after `aic` fails the test, so a misspelled marker cannot skip a block. Prefer a whole program over `fragment`: wrap statements in a function so the example stays checked. Code in other languages (`text`, `bash`, `json`, `ebnf`) is not compiled.
+Any other word after `liyana` fails the test, so a misspelled marker cannot skip a block. `aic`, the name from before, still works in its place. Prefer a whole program over `fragment`: wrap statements in a function so the example stays checked. Code in other languages (`text`, `bash`, `json`, `ebnf`) is not compiled.
 
 Run the test for some files only with `LIYANA_DOC_TEST_FILTER=<path substring>`, for example `LIYANA_DOC_TEST_FILTER=docs/reference cargo test --locked --test doc_code_blocks_tests`.
 

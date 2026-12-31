@@ -258,7 +258,7 @@ impl Builder<'_> {
         if options.keeps_folder {
             work.keep();
         }
-        let file = work.path().join("test_case.aic");
+        let file = work.path().join("test_case.liy");
         fs::write(&file, &program.text).map_err(|error| other(error.to_string()))?;
         let front = self.load(&program, &calls, left_out, Tests::LeftOut)?;
         let runtime = work.path().join("cases.c");

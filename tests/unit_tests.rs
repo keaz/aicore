@@ -3501,7 +3501,7 @@ fn unit_init_project_emits_canonical_source() {
         !project.join("std").exists(),
         "init should no longer copy std into each project"
     );
-    let main = project.join("src/main.aic");
+    let main = project.join("src/main.liy");
     let source = fs::read_to_string(&main).expect("read main");
     let ir = lower(&source);
     let formatted = format_program(&ir);

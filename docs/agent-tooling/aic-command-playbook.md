@@ -164,18 +164,18 @@ Reasoning metadata notes:
 ### Pattern: fast fix loop
 
 ```bash
-liyana check src/main.aic --json
-liyana diag apply-fixes src/main.aic --dry-run --json
-liyana fmt src/main.aic --check
-liyana check src/main.aic --json
+liyana check src/main.liy --json
+liyana diag apply-fixes src/main.liy --dry-run --json
+liyana fmt src/main.liy --check
+liyana check src/main.liy --json
 ```
 
 ### Pattern: refactor safety gate
 
 ```bash
-liyana check src/main.aic --json
-liyana diff --semantic before/main.aic after/main.aic --fail-on-breaking
-liyana diff --behavior before/main.aic after/main.aic --fail-on-difference
+liyana check src/main.liy --json
+liyana diff --semantic before/main.liy after/main.liy --fail-on-breaking
+liyana diff --behavior before/main.liy after/main.liy --fail-on-difference
 liyana review --base main
 liyana test . --json
 ```
@@ -187,8 +187,8 @@ liyana test . --json
 liyana lsp
 
 # CI/batch fallback
-liyana check src/main.aic --json
-liyana fmt src/main.aic --check
+liyana check src/main.liy --json
+liyana fmt src/main.liy --check
 ```
 
 ## Deep dives

@@ -1,17 +1,19 @@
 //! Doc code-block gate (REL-T2, #475).
 //!
-//! Every fenced code block whose info string starts with `aic` in a Markdown
+//! Every fenced code block whose info string starts with `liyana` in a Markdown
 //! file that git tracks in this repository (untracked files are not checked)
 //! is compiled with the real CLI, so the docs cannot
 //! show code that the compiler rejects. The info string decides what happens:
 //!
 //! | Info string            | Meaning                                                        |
 //! |------------------------|----------------------------------------------------------------|
-//! | `aic`                  | A whole program or module: `liyana check` reports no error and `liyana build --artifact obj` succeeds. |
-//! | `aic fragment`         | Not a whole program (signature listings, statements, multi-file layouts): skipped on purpose. |
-//! | `aic error=E1202,E1230`| A deliberately wrong example: `liyana check` fails and reports every listed code. |
+//! | `liyana`               | A whole program or module: `liyana check` reports no error and `liyana build --artifact obj` succeeds. |
+//! | `liyana fragment`      | Not a whole program (signature listings, statements, multi-file layouts): skipped on purpose. |
+//! | `liyana error=E1202,E1230` | A deliberately wrong example: `liyana check` fails and reports every listed code. |
 //!
-//! Any other word after `aic` fails the test, so a typo cannot skip a block
+//! `aic`, the name from before, works in the same way until version 1.0.
+//!
+//! Any other word after the name fails the test, so a typo cannot skip a block
 //! silently. The rules are documented for authors in `docs/contributing.md`
 //! ("Code blocks in docs").
 //!
@@ -32,6 +34,9 @@ mod support;
 /// in `benchmarks/agent-tasks` have programs with gaps and wrong answers on
 /// purpose, and `make agent-tasks-check` compiles them.
 const SKIPPED_DIRS: &[&str] = &["target", "graphify-out", "node_modules", "agent-tasks"];
+
+/// The names of the language in an info string, the present one first.
+const LANGUAGES: [&str; 2] = ["liyana", "aic"];
 
 /// A smaller count means the walk or the fence parser broke.
 const MIN_COMPILED_BLOCKS: usize = 50;
@@ -63,17 +68,19 @@ impl fmt::Display for BlockError {
     }
 }
 
-/// Parses the words after `aic` in a fence info string.
+fn is_source(info: &str) -> bool {
+    let name = info.split_whitespace().next();
+    name.is_some_and(|name| LANGUAGES.contains(&name))
+}
+
+/// Parses the words after the name of the language in a fence info string.
 fn parse_mode(info: &str) -> Result<BlockMode, String> {
-    let mut words = info.split_whitespace();
-    match words.next() {
-        Some("aic") => {}
-        other => {
-            return Err(format!(
-                "info string must start with `aic`, found {other:?}"
-            ))
-        }
+    if !is_source(info) {
+        return Err(format!(
+            "info string must start with `liyana`, found `{info}`"
+        ));
     }
+    let words = info.split_whitespace().skip(1);
     let mut mode = BlockMode::Compile;
     for word in words {
         let next = if word == "fragment" {
@@ -88,7 +95,7 @@ fn parse_mode(info: &str) -> Result<BlockMode, String> {
             BlockMode::Error(codes)
         } else {
             return Err(format!(
-                "unknown attribute `{word}` in info string `{info}`; use `aic`, `aic fragment` or `aic error=E1202`"
+                "unknown attribute `{word}` in info string `{info}`; use `liyana`, `liyana fragment` or `liyana error=E1202`"
             ));
         };
         if mode != BlockMode::Compile {
@@ -137,9 +144,9 @@ fn is_fence_close(line: &str, fence_char: char, fence_len: usize) -> bool {
     run >= fence_len && trimmed[run..].trim().is_empty()
 }
 
-/// Extracts every fenced block whose info string's first word is `aic`.
-/// Blocks in other languages are skipped. An unclosed `aic` fence is an error.
-fn extract_aic_blocks(markdown: &str) -> Result<Vec<CodeBlock>, BlockError> {
+/// Extracts every fenced block whose info string's first word is the name of the language.
+/// Blocks in other languages are skipped. An unclosed fence with the name is an error.
+fn extract_source_blocks(markdown: &str) -> Result<Vec<CodeBlock>, BlockError> {
     let lines: Vec<&str> = markdown.lines().collect();
     let mut blocks = Vec::new();
     let mut index = 0;
@@ -149,7 +156,7 @@ fn extract_aic_blocks(markdown: &str) -> Result<Vec<CodeBlock>, BlockError> {
             continue;
         };
         let open_line = index + 1;
-        let is_aic = info.split_whitespace().next() == Some("aic");
+        let is_source = is_source(info);
         let mut body = Vec::new();
         index += 1;
         let mut closed = false;
@@ -164,13 +171,13 @@ fn extract_aic_blocks(markdown: &str) -> Result<Vec<CodeBlock>, BlockError> {
             body.push(&line[strip..]);
             index += 1;
         }
-        if !is_aic {
+        if !is_source {
             continue;
         }
         if !closed {
             return Err(BlockError {
                 line: open_line,
-                message: "`aic` code block is never closed".to_string(),
+                message: "`liyana` code block is never closed".to_string(),
             });
         }
         let mut source = body.join("\n");
@@ -355,7 +362,7 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
 }
 
 #[test]
-fn every_aic_code_block_in_docs_compiles() {
+fn every_code_block_in_docs_compiles() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let filter = std::env::var("LIYANA_DOC_TEST_FILTER").ok();
     let mut jobs = Vec::new();
@@ -372,7 +379,7 @@ fn every_aic_code_block_in_docs_compiles() {
             }
         }
         let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {rel}: {err}"));
-        let blocks = match extract_aic_blocks(&text) {
+        let blocks = match extract_source_blocks(&text) {
             Ok(blocks) => blocks,
             Err(err) => {
                 failures.push(format!("{rel}: {err}"));
@@ -441,21 +448,22 @@ fn every_aic_code_block_in_docs_compiles() {
     if filter.is_none() {
         assert!(
             compiled >= MIN_COMPILED_BLOCKS,
-            "only {compiled} compiled `aic` blocks found; expected at least {MIN_COMPILED_BLOCKS}"
+            "only {compiled} compiled `liyana` blocks found; expected at least {MIN_COMPILED_BLOCKS}"
         );
     }
 }
 
 #[test]
 fn info_string_modes_parse() {
+    assert_eq!(parse_mode("liyana"), Ok(BlockMode::Compile));
     assert_eq!(parse_mode("aic"), Ok(BlockMode::Compile));
-    assert_eq!(parse_mode("aic fragment"), Ok(BlockMode::Fragment));
+    assert_eq!(parse_mode("liyana fragment"), Ok(BlockMode::Fragment));
     assert_eq!(
-        parse_mode("aic error=E1202"),
+        parse_mode("liyana error=E1202"),
         Ok(BlockMode::Error(vec!["E1202".to_string()]))
     );
     assert_eq!(
-        parse_mode("aic  error=E1202,E1230"),
+        parse_mode("liyana  error=E1202,E1230"),
         Ok(BlockMode::Error(vec![
             "E1202".to_string(),
             "E1230".to_string()
@@ -465,29 +473,29 @@ fn info_string_modes_parse() {
 
 #[test]
 fn info_string_rejects_unknown_or_malformed_attributes() {
-    assert!(parse_mode("aic ignore")
+    assert!(parse_mode("liyana ignore")
         .unwrap_err()
         .contains("unknown attribute"));
-    assert!(parse_mode("aic fragmnet")
+    assert!(parse_mode("liyana fragmnet")
         .unwrap_err()
         .contains("unknown attribute"));
-    assert!(parse_mode("aic error=")
+    assert!(parse_mode("liyana error=")
         .unwrap_err()
         .contains("diagnostic codes"));
-    assert!(parse_mode("aic error=E12")
+    assert!(parse_mode("liyana error=E12")
         .unwrap_err()
         .contains("diagnostic codes"));
-    assert!(parse_mode("aic error=e1202")
+    assert!(parse_mode("liyana error=e1202")
         .unwrap_err()
         .contains("diagnostic codes"));
-    assert!(parse_mode("aic fragment error=E1202")
+    assert!(parse_mode("liyana fragment error=E1202")
         .unwrap_err()
         .contains("several modes"));
     assert!(parse_mode("rust").is_err());
 }
 
 #[test]
-fn extracts_only_aic_blocks_with_lines_and_indentation() {
+fn extracts_only_source_blocks_with_lines_and_indentation() {
     let markdown = "\
 # Title
 
@@ -501,37 +509,37 @@ fn ignored() {}
 
 1. Step:
 
-   ```aic fragment
+   ```liyana fragment
    let x = 1;
      nested();
    ```
 
-~~~~aic error=E1202
+~~~~liyana error=E1202
 ```
 fn bad() -> Int { true }
 ~~~~
 ";
-    let blocks = extract_aic_blocks(markdown).expect("blocks");
+    let blocks = extract_source_blocks(markdown).expect("blocks");
     assert_eq!(blocks.len(), 3);
     assert_eq!(blocks[0].line, 3);
     assert_eq!(blocks[0].info, "aic");
     assert_eq!(blocks[0].source, "fn main() -> Int { 0 }\n");
     assert_eq!(blocks[1].line, 13);
-    assert_eq!(blocks[1].info, "aic fragment");
+    assert_eq!(blocks[1].info, "liyana fragment");
     assert_eq!(blocks[1].source, "let x = 1;\n  nested();\n");
-    assert_eq!(blocks[2].info, "aic error=E1202");
+    assert_eq!(blocks[2].info, "liyana error=E1202");
     assert_eq!(blocks[2].source, "```\nfn bad() -> Int { true }\n");
 }
 
 #[test]
-fn aic_must_be_the_whole_first_word() {
-    let markdown = "```aicore\nnot aic\n```\n```text aic\nnot aic\n```\n";
-    assert!(extract_aic_blocks(markdown).expect("blocks").is_empty());
+fn the_name_must_be_the_whole_first_word() {
+    let markdown = "```aicore\nnot a source\n```\n```text liyana\nnot a source\n```\n";
+    assert!(extract_source_blocks(markdown).expect("blocks").is_empty());
 }
 
 #[test]
-fn unclosed_aic_fence_is_reported() {
-    let err = extract_aic_blocks("intro\n```aic\nfn main() -> Int { 0 }\n").unwrap_err();
+fn an_unclosed_fence_is_reported() {
+    let err = extract_source_blocks("intro\n```liyana\nfn main() -> Int { 0 }\n").unwrap_err();
     assert_eq!(err.line, 2);
     assert!(err.message.contains("never closed"));
 }

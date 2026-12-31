@@ -1,0 +1,2 @@
+- `liyana init` makes `liyana.toml` and `src/main.liy`, and `liyana doc` marks code as `liyana`, also in the class `language-liyana` of its HTML. A block with the name `aic` in a comment still works ([names](../docs/compatibility-migration-policy.md#the-rename-to-liyana)).
+| `liyana init` does not make `aic.toml` and `src/main.aic` any more. | A script that uses the new project takes `liyana.toml` and `src/main.liy`. Existing projects work as they are. |

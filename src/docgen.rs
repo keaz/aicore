@@ -445,14 +445,14 @@ fn doc_effect(
 
 fn render_markdown(index: &DocIndex) -> String {
     let mut out = String::new();
-    out.push_str("# AIC API Documentation\n\n");
+    out.push_str("# Liyana API Documentation\n\n");
     for module in &index.modules {
         out.push_str(&format!("## {}\n\n", module.module));
         for item in &module.items {
             let anchor = item_anchor(item);
             out.push_str(&format!("<a id=\"{anchor}\"></a>\n"));
             out.push_str(&format!("### {} {}\n\n", item.kind, item.name));
-            out.push_str("```aic\n");
+            out.push_str("```liyana\n");
             out.push_str(&item.signature);
             out.push_str("\n```\n\n");
             if let Some(summary) = &item.summary {
@@ -515,7 +515,7 @@ fn render_markdown(index: &DocIndex) -> String {
             if !item.examples.is_empty() {
                 out.push_str("- Examples:\n");
                 for example in &item.examples {
-                    out.push_str("```aic\n");
+                    out.push_str("```liyana\n");
                     out.push_str(example);
                     out.push_str("\n```\n");
                 }
@@ -743,7 +743,10 @@ fn extract_doc_examples(doc: &str) -> Vec<String> {
     let mut current = Vec::<String>::new();
     for line in doc.lines() {
         let trimmed = line.trim_start();
-        if !in_block && (trimmed.starts_with("```aic") || trimmed == "```") {
+        let is_source = ["```liyana", "```aic"]
+            .iter()
+            .any(|start| trimmed.starts_with(start));
+        if !in_block && (is_source || trimmed == "```") {
             in_block = true;
             current.clear();
             continue;
@@ -800,10 +803,10 @@ fn render_html(index: &DocIndex) -> String {
     let mut out = String::new();
     out.push_str("<!doctype html><html><head><meta charset=\"utf-8\"/>");
     out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>");
-    out.push_str("<title>AIC API Documentation</title>");
+    out.push_str("<title>Liyana API Documentation</title>");
     out.push_str("<style>body{font-family:ui-sans-serif,system-ui,sans-serif;margin:2rem;line-height:1.4;}code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}pre{background:#f6f8fa;padding:0.75rem;border-radius:6px;overflow:auto;}article{border:1px solid #e5e7eb;border-radius:8px;padding:1rem;margin:0.75rem 0;}input{width:100%;max-width:32rem;padding:0.5rem;margin:0.75rem 0;}h2{margin-top:2rem;}</style>");
     out.push_str("</head><body>");
-    out.push_str("<h1>AIC API Documentation</h1>");
+    out.push_str("<h1>Liyana API Documentation</h1>");
     out.push_str("<p><input id=\"searchBox\" type=\"search\" placeholder=\"Search modules, symbols, signatures, docs...\" /></p>");
     for module in &index.modules {
         out.push_str(&format!(
@@ -918,7 +921,7 @@ fn render_html(index: &DocIndex) -> String {
             if !item.examples.is_empty() {
                 out.push_str("<h4>Examples</h4>");
                 for example in &item.examples {
-                    out.push_str("<pre><code class=\"language-aic\">");
+                    out.push_str("<pre><code class=\"language-liyana\">");
                     out.push_str(&escape_html(example));
                     out.push_str("</code></pre>");
                 }
@@ -1500,8 +1503,13 @@ import std.time;
 /// Absolute value with contract guarantees.
 ///
 /// ## Example
-/// ```aic
+/// ```liyana
 /// abs(1)
+/// ```
+///
+/// Its name from before works too:
+/// ```aic
+/// abs(0 - 1)
 /// ```
 fn abs(x: Int) -> Int effects { time } capabilities { time } requires x >= 0 ensures result >= 0 {
     x
@@ -1529,6 +1537,11 @@ fn main() -> Int effects { time } capabilities { time } {
         assert!(index.contains("Requires: `(x >= 0)`"));
         assert!(index.contains("Ensures: `(result >= 0)`"));
         assert!(index.contains("Absolute value with contract guarantees."));
+        for code in ["abs(1)", "abs(0 - 1)"] {
+            let block = format!("```liyana\n{code}\n```\n");
+            assert!(index.contains(&block), "{code}: {index}");
+        }
+        assert!(index.contains("```liyana\nfn abs("), "{index}");
 
         let html = fs::read_to_string(out.html_path.expect("html path")).expect("read html");
         assert!(html.contains("searchBox"));

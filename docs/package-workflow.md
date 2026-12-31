@@ -24,7 +24,7 @@ Minimal shape:
 ```toml
 [package]
 name = "my_app"
-main = "src/main.aic"
+main = "src/main.liy"
 
 [dependencies]
 util = { path = "deps/util" }
@@ -36,7 +36,7 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 | Section | Key | Value |
 |---|---|---|
 | `[package]` | `name` | The name of the package. Without it, the name of the folder. |
-| | `main` | The first file of the program. Without it, `src/main.aic`. |
+| | `main` | The first file of the program. Without it, `src/main.liy`, or `src/main.aic` from before. |
 | | `version` | The version of the package, `MAJOR.MINOR.PATCH`. `liyana pkg publish` needs it. |
 | | `liyana` | The versions of `liyana` that the package works with, such as `">=0.1.0"`. |
 | | `language` | The version of the language that the package is written in. Today there is only `1`. See [The version of the language](#the-version-of-the-language). |
@@ -118,7 +118,7 @@ The package is at the root of its repository, with its `liyana.toml`. After a ch
 
 Version ranges are only for packages of a [registry](#registry-cli-pkg-t1).
 
-A package without a program, a library, needs no `main` and no `src/main.aic`. `liyana check <project-dir>` checks each file under `src`, also the ones that no other file imports. Example: `examples/pkg/library_package/`.
+A package without a program, a library, needs no `main` and no `src/main.liy`. `liyana check <project-dir>` checks each file under `src`, also the ones that no other file imports. Example: `examples/pkg/library_package/`.
 
 ## Lockfile
 

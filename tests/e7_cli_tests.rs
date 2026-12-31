@@ -9209,15 +9209,28 @@ fn a_new_project_shows_only_files_of_its_author_in_git() {
     let text = String::from_utf8_lossy(&created.stdout).to_string();
     assert!(text.contains("the package is `my_calc`"), "{text}");
     let project = dir.path().join("my-calc");
-    let manifest = fs::read_to_string(project.join("aic.toml")).expect("read manifest");
-    assert!(manifest.contains("name = \"my_calc\""), "{manifest}");
+    let files = files_below(&project);
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(names, [".gitignore", "liyana.toml", "src/main.liy"]);
+    for (name, content) in &files {
+        let text = String::from_utf8_lossy(content).to_lowercase();
+        assert!(
+            !text.contains("aic"),
+            "{name} has a name from before: {text}"
+        );
+    }
+    let manifest = fs::read_to_string(project.join("liyana.toml")).expect("read manifest");
+    assert_eq!(
+        manifest,
+        "[package]\nname = \"my_calc\"\nmain = \"src/main.liy\"\n"
+    );
 
     let run = |args: &[&str], code: i32| {
         let output = run_aic_in_dir(&project, args);
         assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
         String::from_utf8_lossy(&output.stdout).to_string()
     };
-    run(&["fmt", "--check", "src/main.aic"], 0);
+    run(&["fmt", "--check", "src/main.liy"], 0);
     run_git(&project, &["init", "-q"]);
     run_git(&project, &["add", "-A"]);
     run_git(&project, &["commit", "-q", "-m", "init"]);
@@ -9225,65 +9238,74 @@ fn a_new_project_shows_only_files_of_its_author_in_git() {
     run(&["check"], 0);
     run(&["test"], 0);
     assert_eq!(run(&["run"], 0), "10\n");
-    run(&["build", "src/main.aic"], 0);
+    run(&["build", "src/main.liy"], 0);
     // The build puts nothing into the current directory for an output somewhere else.
     let elsewhere = dir.path().join("out");
     fs::create_dir(&elsewhere).expect("mkdir out");
     fs::remove_file(project.join("main")).expect("remove the program");
     let program = elsewhere.join("app").to_string_lossy().to_string();
-    run(&["build", "src/main.aic", "-o", &program], 0);
+    run(&["build", "src/main.liy", "-o", &program], 0);
     assert!(!project.join("main").exists() && !project.join("build.json").exists());
     assert_eq!(git_status(&project), "");
 
     fs::write(
-        project.join("tests/sum.aic"),
+        project.join("tests/sum.liy"),
         "#[test]\nfn test_sum() -> () {\n    assert_eq(1 + 1, 3);\n}\n",
     )
     .expect("write a test");
-    run(&["test", "tests/sum.aic"], 1);
+    run(&["test", "tests/sum.liy"], 1);
     let all = run(&["test"], 1);
-    assert_eq!(git_status(&project), "?? tests/sum.aic\n");
+    assert_eq!(git_status(&project), "?? tests/sum.liy\n");
 
     // The id is enough from each directory of the project.
     let id = all.split("replay: id=").nth(1).expect("a replay id");
     let id = id.split_whitespace().next().expect("a replay id");
     let again = run_aic_in_dir(&project.join("src"), &["test", "..", "--replay", id]);
     let text = String::from_utf8_lossy(&again.stdout).to_string();
-    assert!(text.contains("tests/sum.aic::test_sum"), "{text}");
+    assert!(text.contains("tests/sum.liy::test_sum"), "{text}");
 }
 
 #[test]
 fn init_changes_nothing_in_a_folder_with_a_project() {
     let dir = tempdir().expect("tempdir");
-    let manifest = (
-        "aic.toml",
-        "[package]\nname = \"mine\"\nversion = \"2.0.0\"\n",
-    );
-    let main = ("src/main.aic", "fn main() -> Int { 7 }\n");
     let other = ("README.md", "my notes\n");
-    for (name, files, named) in [
-        (
-            "both",
-            vec![manifest, main, other],
-            "`aic.toml` and `src/main.aic`;",
-        ),
-        ("manifest", vec![manifest, other], "has `aic.toml`;"),
-        ("main", vec![main, other], "has `src/main.aic`;"),
+    // A project from before the new names is one too.
+    for (manifest, main) in [
+        ("liyana.toml", "src/main.liy"),
+        ("aic.toml", "src/main.aic"),
     ] {
-        let project = dir.path().join(name);
-        for (file, text) in files {
-            let path = project.join(file);
-            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-            fs::write(path, text).expect("write a file");
+        for (files, named) in [
+            (
+                vec![manifest, main],
+                format!("has `{manifest}` and `{main}`;"),
+            ),
+            (vec![manifest], format!("has `{manifest}`;")),
+            (vec![main], format!("has `{main}`;")),
+        ] {
+            let name = files.join("-").replace('/', "_");
+            let project = dir.path().join(&name);
+            fs::create_dir_all(project.join("src")).expect("mkdir");
+            for file in files {
+                let text = match file == manifest {
+                    true => format!("[package]\nname = \"mine\"\nmain = \"{main}\"\n"),
+                    false => "fn main() -> Int { 0 }\n".to_string(),
+                };
+                fs::write(project.join(file), text).expect("write a file");
+            }
+            fs::write(project.join(other.0), other.1).expect("write a file");
+            let before = files_below(&project);
+            let refused = run_aic_in_dir(dir.path(), &["init", &name]);
+            assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
+            let text = String::from_utf8_lossy(&refused.stderr).to_string();
+            assert!(text.contains(&named), "{name}: {text}");
+            assert!(refused.stdout.is_empty(), "{name}: {refused:?}");
+            assert!(files_below(&project) == before, "{name}");
+            assert!(!project.join("docs").exists(), "{name}");
         }
-        let before = files_below(&project);
-        let refused = run_aic_in_dir(dir.path(), &["init", name]);
-        assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
-        let text = String::from_utf8_lossy(&refused.stderr).to_string();
-        assert!(text.contains(named), "{name}: {text}");
-        assert!(refused.stdout.is_empty(), "{name}: {refused:?}");
-        assert!(files_below(&project) == before, "{name}");
-        assert!(!project.join("docs").exists(), "{name}");
+        // It works as it is.
+        let project = dir.path().join(format!("{manifest}-src_{}", &main[4..]));
+        let ran = run_aic_in_dir(&project, &["run"]);
+        assert_eq!(ran.status.code(), Some(0), "{manifest}: {ran:?}");
     }
 
     // Other files are no problem, and all of them stay, also the rules for git.
@@ -9297,20 +9319,22 @@ fn init_changes_nothing_in_a_folder_with_a_project() {
     let created = run_aic_in_dir(&folder, &["init", "."]);
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     let mut after = files_below(&folder);
-    assert!(after.remove("aic.toml").is_some() && after.remove("src/main.aic").is_some());
+    assert!(after.remove("liyana.toml").is_some() && after.remove("src/main.liy").is_some());
     assert!(after == before);
 }
 
 #[cfg(unix)]
 #[test]
 fn init_does_not_write_through_a_link() {
-    let dir = tempdir().expect("tempdir");
-    let project = dir.path().join("app");
-    fs::create_dir(&project).expect("mkdir");
-    std::os::unix::fs::symlink("../shared.toml", project.join("aic.toml")).expect("link");
-    let refused = run_aic_in_dir(&project, &["init", "."]);
-    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
-    assert!(!dir.path().join("shared.toml").exists() && !project.join("src").exists());
+    for manifest in ["liyana.toml", "aic.toml"] {
+        let dir = tempdir().expect("tempdir");
+        let project = dir.path().join("app");
+        fs::create_dir(&project).expect("mkdir");
+        std::os::unix::fs::symlink("../shared.toml", project.join(manifest)).expect("link");
+        let refused = run_aic_in_dir(&project, &["init", "."]);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(!dir.path().join("shared.toml").exists() && !project.join("src").exists());
+    }
 }
 
 /// Each file below `root` with its content.
@@ -10420,8 +10444,8 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     for expected in [
         "[Agent-First aic Command Playbook](../aic-command-playbook.md)",
         "`liyana init` never replaces a file.",
-        "liyana check src/main.aic --json",
-        "liyana run src/main.aic",
+        "liyana check src/main.liy --json",
+        "liyana run src/main.liy",
         "liyana lock .",
     ] {
         assert!(

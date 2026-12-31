@@ -99,7 +99,7 @@ fn example_in(comment: &[&str]) -> Option<(Setting, Vec<String>)> {
     let start = comment.iter().position(|line| *line == "## Example")?;
     let code = comment[start + 1..]
         .iter()
-        .skip_while(|line| **line != "```aic")
+        .skip_while(|line| !["```liyana", "```aic"].contains(*line))
         .skip(1)
         .take_while(|line| **line != "```");
     let mut setting = Setting::default();
@@ -332,7 +332,7 @@ fn each_module_has_its_examples_tested_or_is_recorded_as_not_finished() {
 #[test]
 fn a_function_without_an_example_is_found() {
     let docs = read_docs(
-        "/// Text.\n///\n/// ## Example\n/// ```aic\n/// import std.vec;\n/// #[derive(Eq)]\n\
+        "/// Text.\n///\n/// ## Example\n/// ```liyana\n/// import std.vec;\n/// #[derive(Eq)]\n\
          /// struct Dot {\n///     x: Int,\n/// }\n///\n/// assert(true);\n/// ```\n\
          fn one() -> Int { 1 }\n\n/// Text.\nfn two() -> Int { 2 }\n\n/// Text.\nintrinsic fn three() -> Int;\n\n\
          /// Text.\npub(crate) fn four() -> Int { 4 }\n\n\

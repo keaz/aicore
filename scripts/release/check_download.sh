@@ -100,10 +100,10 @@ liyana init hello
 liyana check hello
 if [[ "$TARGET" != windows-* ]]; then
   # The runtime does not build on Windows at the moment (#429).
-  liyana run hello/src/main.aic
+  liyana run hello
 
   echo "== built programs"
-  liyana build hello/src/main.aic -o hello-program
+  liyana build hello -o hello-program
   ./hello-program
   # A server and a client in one program. It is no part of the archive.
   cp "$EXAMPLE" http_exchange.aic
