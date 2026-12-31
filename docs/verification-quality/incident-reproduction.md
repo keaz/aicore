@@ -11,7 +11,7 @@ Static `ensures` proof failure (`E4002`) followed by verifier-friendly fix.
 ## Step 1: Reproduce Failure
 
 ```bash
-aic check examples/verify/qv_contract_proof_fail.aic --json
+liyana check examples/verify/qv_contract_proof_fail.aic --json
 ```
 
 Expected signal:
@@ -24,7 +24,7 @@ Expected signal:
 Use the corrected contract formulation:
 
 ```bash
-aic check examples/verify/qv_contract_proof_fixed.aic --json
+liyana check examples/verify/qv_contract_proof_fixed.aic --json
 ```
 
 Expected signal:
@@ -35,7 +35,7 @@ Expected signal:
 ## Step 3: Runtime Sanity
 
 ```bash
-aic run examples/verify/qv_contract_proof_fixed.aic
+liyana run examples/verify/qv_contract_proof_fixed.aic
 ```
 
 Expected output: `7`

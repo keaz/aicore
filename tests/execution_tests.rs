@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use aicore::codegen::{
+use liyana::codegen::{
     compile_with_clang_artifact, compile_with_clang_artifact_with_options, ArtifactKind,
     CodegenOptions, CodegenOutput, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use aicore::diagnostics::Diagnostic;
-use aicore::driver::{has_errors, FrontendOutput};
-use aicore::package_loader::{Sources, ON_DISK};
-use aicore::{codegen, ir, resolver};
+use liyana::diagnostics::Diagnostic;
+use liyana::driver::{has_errors, FrontendOutput};
+use liyana::package_loader::{Sources, ON_DISK};
+use liyana::{codegen, ir, resolver};
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -341,7 +341,7 @@ fn assert_program_prints_42(source: &str) {
 }
 
 fn assert_unsupported_map_key_diagnostic(source: &str) {
-    // `aic check` rejects key types without `Hash` (E1361), so the program
+    // `liyana check` rejects key types without `Hash` (E1361), so the program
     // never reaches code generation.
     let dir = tempdir().expect("tempdir");
     let src = dir.path().join("main.aic");
@@ -1833,7 +1833,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 
 #[test]
 fn exec_bound_trait_methods_run_whatever_the_parameter_is_called() {
-    // #514: `fn s[X: Show](y: X)` failed `aic check` with `E1214` because
+    // #514: `fn s[X: Show](y: X)` failed `liyana check` with `E1214` because
     // `Show`'s own parameter `T` was not replaced by `X`.
     let src = r#"
 import std.io;
@@ -4554,7 +4554,7 @@ fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concur
 }
 "#;
     std::fs::write(&source, program).expect("write source");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .args(["run", "main.aic"])
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -4608,7 +4608,7 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
     std::fs::write(&source, program).expect("write source");
     let exe = dir.path().join("main");
-    let built = Command::new(support::aic())
+    let built = Command::new(support::liyana())
         .arg("build")
         .args([&source, Path::new("-o"), &exe])
         .current_dir(dir.path())
@@ -4657,7 +4657,7 @@ sys.stdout.write(text.decode().replace("\r\n", "\n"))
     assert_eq!(in_terminal(">result"), "");
     let written = std::fs::read_to_string(&result).expect("read the output");
     assert_eq!(written, "prompt> terminal no terminal\nno\n");
-    // `aic test` runs a test without real input and output. A person can sit at the
+    // `liyana test` runs a test without real input and output. A person can sit at the
     // terminal then too. The program prints nothing, and the exit code has the answer.
     assert_eq!(
         in_terminal("; echo $?; AIC_TEST_NO_REAL_IO=1 \"$0\"; echo $?"),
@@ -5910,7 +5910,7 @@ fn main() -> Int effects { env, io, net, proc } capabilities { env, io, net, pro
         "child" => println_str(listens()),
         "limited" => limited(f"{program} child"),
         "test" => {
-            // As in `aic test`, where a program prints nothing.
+            // As in `liyana test`, where a program prints nothing.
             let start = listens();
             let result = changed(env.set("AIC_TEST_NO_REAL_IO", "0"));
             return if f"{start} {result} {listens()}" == "denied refused denied" { 10 } else { 11 };
@@ -17340,7 +17340,7 @@ fn main() -> Int {
     let codes = front
         .diagnostics
         .iter()
-        .filter(|d| d.severity == aicore::diagnostics::Severity::Error)
+        .filter(|d| d.severity == liyana::diagnostics::Severity::Error)
         .map(|d| d.code.as_str())
         .collect::<Vec<_>>();
     assert!(codes.contains(&"E2001"), "codes={codes:?}");
@@ -22397,7 +22397,7 @@ impl ConvValue {
         }
     }
 
-    /// An AICore expression of type `ty` with this value. Literals hold
+    /// A Liyana expression of type `ty` with this value. Literals hold
     /// 64-bit values, so larger magnitudes are built from base-2^32 digits.
     fn expr(self, ty: &str) -> String {
         if self.mag <= i64::MAX as u128 {
@@ -22522,7 +22522,7 @@ fn exec_integer_conversions_match_two_complement_semantics() {
     );
 }
 
-/// An AICore Float64 expression with exactly this value.
+/// A Liyana Float64 expression with exactly this value.
 fn conv_f64_expr(x: f64) -> String {
     if x.is_nan() {
         "f64_nan()".to_string()
@@ -23605,8 +23605,8 @@ fn main() -> Int effects { io } capabilities { io } {
 fn exec_untyped_literals_reach_fixed_width_buffer_writers() {
     // #509: builtin lowerings generated their arguments without the
     // parameter type, so an untyped literal passed to a `std.buffer` writer
-    // was lowered as `Int` and `aic build` failed with E5011 although
-    // `aic check` passed. Every writer width and byte order gets a literal
+    // was lowered as `Int` and `liyana build` failed with E5011 although
+    // `liyana check` passed. Every writer width and byte order gets a literal
     // (with the range limits and negative values), and the first write is
     // the program from the issue.
     let src = r#"
@@ -23670,7 +23670,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_untyped_literals_reach_buffer_patch_writers() {
     // #509: the `buf_patch_*` family takes an `Int` offset and a fixed-width
-    // value; an untyped literal value failed with E5011 in `aic build`.
+    // value; an untyped literal value failed with E5011 in `liyana build`.
     let src = r#"
 import std.io;
 import std.buffer;
@@ -23814,7 +23814,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 
 #[test]
 fn exec_unit_values_from_the_issue_build_and_run() {
-    // #510: each program passed `aic check` and failed `aic build` because
+    // #510: each program passed `liyana check` and failed `liyana build` because
     // codegen emitted `alloca void`, `void %arg0` or `{ void }`.
     let cases = [
         ("fn main() -> Int { let u = (); 0 }\n", 0),
@@ -24057,8 +24057,8 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn exec_lets_typed_by_a_later_use_build_and_run() {
-    // #513: an unannotated `let` typed only by a later use passed `aic check`
-    // and failed `aic build` (`E5012` for `aic_vec_new_intrinsic`, then
+    // #513: an unannotated `let` typed only by a later use passed `liyana check`
+    // and failed `liyana build` (`E5012` for `aic_vec_new_intrinsic`, then
     // `E5001`). Each program now builds and runs.
     let cases = [
         (
@@ -24819,7 +24819,7 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
         let file = dir.path().join("main.aic");
         let program = dir.path().join("program");
         fs::write(&file, source).expect("write source");
-        let built = Command::new(support::aic())
+        let built = Command::new(support::liyana())
             .args(["build", "-O0"])
             .arg(&file)
             .arg("-o")

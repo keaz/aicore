@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the tests of `aic check --solver` that need the program `z3`.
+# Runs the tests of `liyana check --solver` that need the program `z3`.
 #
 # Without the tested version of `z3` they do not run, and the last line of the
 # output says so. AIC_REQUIRE_Z3=1 makes this an error, for the workflow.

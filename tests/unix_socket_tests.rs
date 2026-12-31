@@ -143,12 +143,12 @@ fn program() -> &'static Path {
             let source = folder.path().join("main.aic");
             fs::write(&source, PROGRAM).expect("write the program");
             let binary = folder.path().join("sockets");
-            let output = Command::new(support::aic())
+            let output = Command::new(support::liyana())
                 .args(["build", "-o"])
                 .args([&binary, &source])
                 .env("AIC_CHECK_LEAKS", "1")
                 .output()
-                .expect("run aic build");
+                .expect("run liyana build");
             assert!(output.status.success(), "{}", text(&output));
             (folder, binary)
         })
@@ -218,7 +218,7 @@ fn each_side_knows_the_user_of_the_other_one() {
     let (mut child, _out) = server(folder.path(), "s", "user");
     assert_eq!(run(folder.path(), &["ask", "s", "more"]), own_numbers());
 
-    // Programs that are not written in AICore can connect too, and can be the server.
+    // Programs that are not written in Liyana can connect too, and can be the server.
     let mut stream = UnixStream::connect(folder.path().join("s")).expect("connect");
     let mut bytes = [0; 100];
     let count = stream.read(&mut bytes).expect("read the answer");
@@ -303,7 +303,7 @@ fn a_listener_takes_no_file_from_somebody_else() {
     let in_use = "no listener: AddressInUse\n";
     let path = |name: &str| folder.path().join(name);
 
-    // A listener of AICore, one of another program, a file, and a file in place of the lock.
+    // A listener of Liyana, one of another program, a file, and a file in place of the lock.
     let (mut child, _out) = server(folder.path(), "s", "user");
     assert_eq!(run(folder.path(), &["serve", "s", "user"]), in_use);
     let other = UnixListener::bind(path("other")).expect("listen");

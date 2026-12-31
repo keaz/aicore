@@ -1,4 +1,4 @@
-//! `aic diff --ownership`: what got worse between two saved ownership reports.
+//! `liyana diff --ownership`: what got worse between two saved ownership reports.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ fn shop(edits: &[(&str, &str)]) -> String {
 }
 
 fn aic(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(folder)
         .output()

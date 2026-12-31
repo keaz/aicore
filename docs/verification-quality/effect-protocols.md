@@ -61,26 +61,26 @@ A handle of `std` has no such duty, because its owner closes it at the end of th
 Valid transitions:
 
 ```bash
-aic check examples/verify/file_protocol.aic --json
-aic check examples/verify/generic_channel_protocol_ok.aic --json
-aic check examples/verify/used_up_values.aic --json
-aic check examples/verify/must_end.aic --json
-aic check examples/verify/conn_states.aic --json
-aic check examples/verify/capability_protocol_ok.aic --json
+liyana check examples/verify/file_protocol.aic --json
+liyana check examples/verify/generic_channel_protocol_ok.aic --json
+liyana check examples/verify/used_up_values.aic --json
+liyana check examples/verify/must_end.aic --json
+liyana check examples/verify/conn_states.aic --json
+liyana check examples/verify/capability_protocol_ok.aic --json
 ```
 
 Invalid transitions (`E1214`, `E1277`, `E2009`, `E2025`-`E2027`):
 
 ```bash
-aic check examples/verify/file_protocol_invalid.aic --json
-aic check examples/verify/generic_channel_protocol_invalid.aic --json
-aic check examples/verify/net_proc_protocol_invalid.aic --json
-aic check examples/verify/used_up_values_invalid.aic --json
-aic check examples/verify/must_end_invalid.aic --json
-aic check examples/verify/must_end_list_invalid.aic --json
-aic check examples/verify/conn_states_invalid.aic --json
-aic check examples/verify/conn_protocol_invalid.aic --json
-aic check examples/verify/capability_missing_invalid.aic --json
+liyana check examples/verify/file_protocol_invalid.aic --json
+liyana check examples/verify/generic_channel_protocol_invalid.aic --json
+liyana check examples/verify/net_proc_protocol_invalid.aic --json
+liyana check examples/verify/used_up_values_invalid.aic --json
+liyana check examples/verify/must_end_invalid.aic --json
+liyana check examples/verify/must_end_list_invalid.aic --json
+liyana check examples/verify/conn_states_invalid.aic --json
+liyana check examples/verify/conn_protocol_invalid.aic --json
+liyana check examples/verify/capability_missing_invalid.aic --json
 ```
 
 ## Verifier-Friendly Pattern

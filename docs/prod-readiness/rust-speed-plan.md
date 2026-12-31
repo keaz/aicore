@@ -28,7 +28,7 @@ After the first plan, five programs were faster than Rust, and seven more needed
 
 ## How It Was Measured
 
-- **Machine:** Apple M4 Max, clang 23.1.7, Rust 1.100.1, the compiler of commit `67215dd2` and `aic build --release`. The table is from a quiet machine, as the best of all rounds.
+- **Machine:** Apple M4 Max, clang 23.1.7, Rust 1.100.1, the compiler of commit `67215dd2` and `liyana build --release`. The table is from a quiet machine, as the best of all rounds.
 - **The trials** ran next to other work. They are the best of 4 to 15 runs in turn. **Read their cycles as provisional**, with an error of about 5 %. Instructions change by less than 1 %.
 - **Rust** means the release profile of cargo without a change (`opt-level=3`). `make program-speed` uses `opt-level=2`. That changes only `bodies` (1.55 times slower) and `orders` (1.12).
 - **Programs:** the 17 pairs of [`make program-speed`](../verification-quality/program-speed.md), and `shapes` (traits, `dyn` and generic), `grid` (floats), `tasks` (channels and a lock) and `server` (TCP with small requests). The Rust side uses the standard library as a Rust programmer would, for example `BufWriter` and iterators. Both sides print the same. The programs of AICore have 54 to 112 KB, and those of Rust 436 to 579.
@@ -372,7 +372,7 @@ Step 5 and step 10 reversed a "no" of [the earlier study](ownership-optimization
 - **A cheaper check for overflow in `collatz`.** A multiplication with a constant can compare the range instead of a second multiplication. LLVM makes the same number of instructions from it. When both arms of the `if` are computed and one is chosen, the program needs twice the instructions and 4 % more cycles.
 - **Waiting in a loop before a task sleeps.** Fewer tasks sleep, but `tasks` needs more cycles and more time, with 5, 20 and 50 tries.
 - **Telling LLVM that two lists never overlap.** For ten lists in a struct, LLVM finds this out itself with a test before the loop.
-- **Telling LLVM that lists of different types never overlap.** Rust cannot promise this. For a sum in a field of a row, a value in a register would be 8 times faster. LLVM lost the marks on the way, because the generated code loads a list as a whole. It could work in a pass of `aic` before LLVM. That is an idea without a proof, so it is not a step.
+- **Telling LLVM that lists of different types never overlap.** Rust cannot promise this. For a sum in a field of a row, a value in a register would be 8 times faster. LLVM lost the marks on the way, because the generated code loads a list as a whole. It could work in a pass of `liyana` before LLVM. That is an idea without a proof, so it is not a step.
 - **Leaving out index checks that are proved** ([#653]). Seventeen programs needed 2.9 % more cycles and 4.4 % more instructions on average: `enums` 97 to 128, `updates` 55 to 65, `sort` 120 to 127. The branch of the check tells LLVM the range of the index, and without it some loops get worse code. `sieve` and `closures` gained nothing from it.
 - **Reserving the exact size of a list before a loop** ([#596]). For large lists it saves memory and no time. A list with 5 to 2,000 elements is different: with a `reserve`, the loop that fills it needs [25 to 67 % fewer cycles](ownership-optimizations.md#15-room-for-a-list-before-a-loop).
 

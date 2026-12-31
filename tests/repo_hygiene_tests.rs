@@ -61,7 +61,7 @@ fn no_document_has_a_path_of_a_local_computer() {
     assert_eq!(output.status.code(), Some(1), "{found}");
 }
 
-/// Paths written by `aic build`, `aic test`, `aic testgen`, the scripts,
+/// Paths written by `liyana build`, `liyana test`, `liyana testgen`, the scripts,
 /// editors and the OS.
 const ARTEFACT_PATHS: &[&str] = &[
     "build.json",
@@ -268,11 +268,11 @@ fn make_check_runs_every_test_file() {
     );
 }
 
-/// See `support::aic` in `tests/support/mod.rs`.
+/// See `support::liyana` in `tests/support/mod.rs`.
 #[test]
 fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
     let root = repo_root();
-    let of_cargo = ["CARGO_BIN_EXE", "_aic"].concat();
+    let of_cargo = ["CARGO_BIN_EXE", "_liyana"].concat();
     let mut wrong = Vec::new();
     let mut folders = vec![root.join("tests")];
     while let Some(folder) = folders.pop() {
@@ -294,11 +294,11 @@ fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
     assert!(
         wrong.is_empty(),
         "with `make -j`, a `cargo` command can replace the compiler while a test starts it; \
-         use `mod support;` and `support::aic()` in {wrong:?}"
+         use `mod support;` and `support::liyana()` in {wrong:?}"
     );
     let makefile = std::fs::read_to_string(root.join("Makefile")).expect("read Makefile");
     assert!(
-        !makefile.contains("target/debug/aic "),
+        !makefile.contains("target/debug/liyana "),
         "use $(COPY_AIC) and \"$$aic\" in the Makefile"
     );
 }
@@ -379,7 +379,7 @@ const LIBRARY_WITHOUT_SOURCES: &[&str] = &[
     "perf_gate::run_perf_gate",
 ];
 
-/// The paths of a `use` tree or of an expression, without `aicore::`.
+/// The paths of a `use` tree or of an expression, without `liyana::`.
 fn paths_of_library(text: &str) -> BTreeSet<String> {
     fn expand(prefix: &str, tree: &str, paths: &mut BTreeSet<String>) {
         let Some(open) = tree.find('{') else {
@@ -400,7 +400,7 @@ fn paths_of_library(text: &str) -> BTreeSet<String> {
         }
     }
     let mut paths = BTreeSet::new();
-    for (at, name) in text.match_indices("aicore::") {
+    for (at, name) in text.match_indices("liyana::") {
         let before = &text[..at];
         if before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '"') {
             continue;
@@ -434,7 +434,7 @@ fn tests_compile_with_the_functions_that_record_the_source() {
             let unknown = paths
                 .iter()
                 .filter(|path| !LIBRARY_WITHOUT_SOURCES.contains(&path.as_str()));
-            wrong.extend(unknown.map(|it| format!("{}: aicore::{it}", path.display())));
+            wrong.extend(unknown.map(|it| format!("{}: liyana::{it}", path.display())));
         }
     }
     assert!(
@@ -481,9 +481,9 @@ fn work_for_all_tests_of_a_file_is_recorded_for_none_of_them() {
 
 #[test]
 fn the_paths_of_the_library_are_found_in_each_form() {
-    let source = "use aicore::driver::{\n    self, has_errors, FrontendOutput};\n\
-                  use aicore::{ir, cost::{calls::unknown, Settings}, parser::parse as p};\n\
-                  fn f() { aicore::lexer::lex(\"\", \"\"); aicore::ir::Program::new(); }\n\
+    let source = "use liyana::driver::{\n    self, has_errors, FrontendOutput};\n\
+                  use liyana::{ir, cost::{calls::unknown, Settings}, parser::parse as p};\n\
+                  fn f() { liyana::lexer::lex(\"\", \"\"); liyana::ir::Program::new(); }\n\
                   use support::library::driver::build;\n";
     let expected = [
         "cost::calls::unknown",

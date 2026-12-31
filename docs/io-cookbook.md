@@ -156,7 +156,7 @@ fn frame() -> Result[ByteBuffer, BufferError] {
 
 Reference: `examples/data/binary_protocol.aic`.
 
-`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`: an `Int` value does not narrow into a fixed-width parameter (`E1214`). A plain literal needs no suffix: `0` and `1` take the `Int32` and `UInt8` types that `buf_write_i32_be` and `buf_write_u8` declare, and a literal out of that range is rejected by `aic check` (`E1204`). Reference: `examples/data/buffer_untyped_literals.aic`.
+`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`: an `Int` value does not narrow into a fixed-width parameter (`E1214`). A plain literal needs no suffix: `0` and `1` take the `Int32` and `UInt8` types that `buf_write_i32_be` and `buf_write_u8` declare, and a literal out of that range is rejected by `liyana check` (`E1204`). Reference: `examples/data/buffer_untyped_literals.aic`.
 
 Use `buf_close` when a frame buffer is no longer needed in long-lived workers to release memory eagerly.
 
@@ -250,7 +250,7 @@ Reference: `examples/core/catch_panic.aic` and `examples/io/sockets_close_themse
 
 ## 11. TLS Client Handshake + Typed Fallback
 
-Use `std.tls` for encrypted transport and branch on `TlsError`. A program with it needs OpenSSL when `aic` compiles it.
+Use `std.tls` for encrypted transport and branch on `TlsError`. A program with it needs OpenSSL when `liyana` compiles it.
 
 ```aic
 import std.tls;

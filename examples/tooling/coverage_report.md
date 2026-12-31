@@ -3,13 +3,13 @@
 Run the tests of a package and report the functions that they call:
 
 ```bash
-aic coverage examples/e7/agent_commands --report target/tooling/coverage.json
+liyana coverage examples/e7/agent_commands --report target/tooling/coverage.json
 ```
 
 Gate with a minimum threshold:
 
 ```bash
-aic coverage examples/e7/agent_commands --check --min 40 --report target/tooling/coverage-check.json
+liyana coverage examples/e7/agent_commands --check --min 40 --report target/tooling/coverage-check.json
 ```
 
 `coverage_pct` counts functions, not lines. A function with `"covered": false` is one that no test

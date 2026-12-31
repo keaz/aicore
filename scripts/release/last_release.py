@@ -145,7 +145,7 @@ def removal_problems(root: Path, release: Release) -> list[str]:
     def now(file: str) -> str:
         return (root / file).read_text(encoding="utf-8")
 
-    # A name can also become unstable or another kind: `aic std-compat` looks at that.
+    # A name can also become unstable or another kind: `liyana std-compat` looks at that.
     present = {
         (it.module, it.name) for it in public_names(now(BASELINE), with_unstable=True)
     }
@@ -257,11 +257,11 @@ def example_problems(
         elif outcome.codes != codes:
             found = ",".join(sorted(outcome.codes)) or "no code"
             problems.append(f"{example}: {EXPECTED} expects {','.join(sorted(codes))}, "
-                            f"and `aic {outcome.step}` reports {found}\n{outcome.output.rstrip()}")
+                            f"and `liyana {outcome.step}` reports {found}\n{outcome.output.rstrip()}")
     for outcome in outcomes:
         if outcome.codes is not None and outcome.example not in expected:
             problems.append(
-                f"{outcome.example}: it worked in {release.tag}, and `aic {outcome.step}` fails now. "
+                f"{outcome.example}: it worked in {release.tag}, and `liyana {outcome.step}` fails now. "
                 f"Correct the compiler, or put it with its line of {OPEN_CHANGES}/ into "
                 f"{EXPECTED}\n{outcome.output.rstrip()}"
             )

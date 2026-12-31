@@ -4,7 +4,7 @@
 
 Lexer, parser, formatter, statements, expressions and patterns. The [index](../ai-agent-implementation.md) has the other parts.
 
-## Source Formatter Trivia (`aic fmt`)
+## Source Formatter Trivia (`liyana fmt`)
 
 - `lexer::lex_with_comments` returns `Comment { text, span }` for every `//` and `/* */` comment. Plain `lexer::lex` scans the same bytes and reports the same errors without allocating comment text.
 - `formatter::format_source(source, file)` is the only entry point for formatting a file a person wrote. It prints from the IR and threads a `SourceContext` (source text, tokens, comment cursor) through the printer:
@@ -16,7 +16,7 @@ Lexer, parser, formatter, statements, expressions and patterns. The [index](../a
 - Lists (`src/formatter/lists.rs`): each comma-separated list goes through `Printer::list`, with the brackets of the source, so that a comma after the last item or a comment between the items keeps the lines. A new form with a comma-separated list has to use it too, and a new chain or clause has to open a group.
 - Parentheses: `Printer::operand` keeps written parentheses only where `is_clearer_in_parens` says so (`&&` in `||`, mixed bit operations).
 - Files and folders (`src/format_files.rs`): `format_path` gives an `Outcome` for each file; the command in `src/main.rs` only prints them and picks the exit code.
-- `format_source` re-parses its output and compares comment texts plus the span-free, canonicalized AST (`verify_formatted`). Any mismatch returns `FormatError::Verification`, and `aic fmt` exits `3` without writing.
+- `format_source` re-parses its output and compares comment texts plus the span-free, canonicalized AST (`verify_formatted`). Any mismatch returns `FormatError::Verification`, and `liyana fmt` exits `3` without writing.
 - `formatter::format_program(&ir)` remains the trivia-free printer for generated code (synthesize, scaffold, differential, fuzzing).
 - When adding syntax that the parser lowers, extend the printer to re-sugar it; `tests/formatter_tests.rs` formats every checked-in `.aic` file and fails on a guard trip, a changed comment, or a non-idempotent result.
 - User guide: [`docs/agent-tooling/commands/aic-fmt.md`](../../agent-tooling/commands/aic-fmt.md).
@@ -49,7 +49,7 @@ fn main() -> Int {
 - Threads that run the compiler have `COMPILER_THREAD_STACK_BYTES` (`src/driver.rs`). A level needs up to 190 KiB in a build without optimization. Start such a thread with `run_on_compiler_stack`.
 - A type can be far larger than the program. `src/typecheck/type_size.rs` has the limit for types that the type checker makes. It stops the type checker, because each further step would make a larger one.
 - Work that starts again for each level grows with a power of the depth. An analysis that searches for a state that does not change (`src/last_use.rs`, `src/ownership/data.rs`) has one search for a whole nest of loops, not one for each loop. A receiver of a method call is checked once (the field `receiver` in `src/typecheck.rs`).
-- `aic ir --emit json` indents at most 100 levels (`src/json_text.rs`).
+- `liyana ir --emit json` indents at most 100 levels (`src/json_text.rs`).
 
 ## Named Function Arguments (`[ERGO-T6]`)
 
@@ -118,7 +118,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 
 ## Block Comments, Binary/Octal Literals and Digit Separators (SYNTAX-T13, #459)
 
-- Lexer: `lex_block_comment` records nested `/* */` comments in the comment list that `lex_with_comments` returns, so `aic fmt` keeps them like line comments (E0002 when unclosed). `lex_number` reads a radix prefix (`0x`, `0b`, `0o`) and `lex_digit_run` digits with `_` separators (E0003 for a digit outside the base or no digits). Tokens keep the source text in `raw_text`.
+- Lexer: `lex_block_comment` records nested `/* */` comments in the comment list that `lex_with_comments` returns, so `liyana fmt` keeps them like line comments (E0002 when unclosed). `lex_number` reads a radix prefix (`0x`, `0b`, `0o`) and `lex_digit_run` digits with `_` separators (E0003 for a digit outside the base or no digits). Tokens keep the source text in `raw_text`.
 - `lexer::parse_int_literal_text` turns that text into its value (`u128`) for every radix and separator; the token keeps that exact value (see SYNTAX-T17 below).
 - Verification: `lexes_binary_octal_literals_and_digit_separators`, `lexes_nested_block_comments_as_comments`, formatter test `block_comments_and_new_literals_round_trip`, `exec_binary_octal_and_separated_literals`, `examples/core/number_literals.aic`.
 
@@ -154,7 +154,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - `E6008` says nothing about calls of trait methods through a bound or a `dyn` value, and nothing about function values. A `Result` of such a call is `E6009`.
 - The help and the fix of `E6008` need to know whether the first value can change. So the finder runs before the check of mutability and registers these values in `Checker::unchanged_values`. The walk in `src/typecheck/mutability.rs` meets each call and records a `Change`: assign, declare first (with the text to write), captured by a closure, or unknown. The errors are reported after both.
 - A fix is offered only for `Change::Assign`, for a place without an index. It inserts `place = ` before a statement, and it replaces the last expression of a block with an assignment and a `;`.
-- Code that a tool writes must not ignore a `Result`: `aic testgen` and `aic synthesize` write `let _ = ..;`.
+- Code that a tool writes must not ignore a `Result`: `liyana testgen` and `liyana synthesize` write `let _ = ..;`.
 - Tests: `tests/unused_result_tests.rs`. Examples: `examples/core/unused_result.aic` and `examples/core/unused_result_invalid.aic`.
 
 ## Ranges, Range Patterns and `@` Bindings (SYNTAX-T11, #458)
@@ -165,7 +165,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - Checker: `check_range_value` rewrites `a..b` to `range.new_range(a, b, false)`; `slice_lookup` rewrites `v[range]` to `range.slice_vec(v, start, end, inclusive)` (or `slice_*_by` for a `Range` value) and `finish_index_lookup` wraps it in the panicking match that indexing uses. `check_range_pattern` validates bounds (E1234/E1245/E1309).
 - Exhaustiveness: integer and `Char` patterns are `match_usefulness::Ctor::Range(lo, hi)` over `PatternTypes::int_domain`; columns are split at range boundaries (`range_boundaries`, `split_range`, `domain_pieces`), missing ranges are merged. `UInt128` values use an order-preserving `i128` encoding (`encode_pattern_int`).
 - Codegen: `gen_pattern_test` emits signed/unsigned `icmp` range checks, `fcmp oeq` for floats and stores `@` bindings before testing the inner pattern; the tuple fast path never sees these patterns (`pattern_is_flat` is false).
-- Std: `std/range.aic` (`Range`, `new_range`, `range_contains`, `range_len`, `range_is_empty`, `range_next`, the `Iterator` impl for `Range[Int]`, `slice_bounds`, `slice_vec`/`slice_string`/`slice_bytes` and their `_by` forms). The std API baseline is regenerated with `AIC_STD_ROOT=$PWD/std aic std-compat`.
+- Std: `std/range.aic` (`Range`, `new_range`, `range_contains`, `range_len`, `range_is_empty`, `range_next`, the `Iterator` impl for `Range[Int]`, `slice_bounds`, `slice_vec`/`slice_string`/`slice_bytes` and their `_by` forms). The std API baseline is regenerated with `AIC_STD_ROOT=$PWD/std liyana std-compat`.
 - Verification: `exec_range_negative_float_and_binding_patterns`, `exec_range_values_iteration_and_slices`, `exec_out_of_range_slices_panic`, `range_patterns_are_checked_and_split_for_exhaustiveness`, `open_ranges_and_non_integer_ranges_are_rejected_as_values`, `parses_range_float_negative_and_binding_patterns`, `parses_range_expressions_with_lowest_precedence`, `lexes_range_operators_and_at`, formatter test `ranges_and_new_patterns_round_trip`, golden `case33_ranges_and_patterns.aic`, `examples/core/ranges_and_patterns.aic`.
 
 ### `Char` and Fixed-Width Integer Ranges in `for` (SYNTAX-T19, #518)
@@ -198,7 +198,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - Arms without a comma: after an arm body that is a block form, `starts_an_arm` looks at the tokens that follow a `(`, `-` or `..=`. With a `=>` before the next `,` outside of brackets and closure parameters, it is the next arm: `Parser::next_arm` keeps the place, so that no call, operator or range is read at it. No valid expression has `=>` there, so `{ f }(1)` stays a call. Tests: `an_arm_with_a_block_needs_no_comma_before_any_pattern`, `a_block_in_an_arm_can_be_the_start_of_a_longer_expression`, `examples/core/forms_before_a_bracket.aic`.
 - Tuple fields: `parse_tuple_field_visibility` reads `pub (` as `pub` plus a parenthesized type, unless the parentheses start with `crate`, or hold only words and a type follows them (`pub(crat) Int`, `E1090`).
 - Parameters: `param_separator` runs after every parameter and receiver. When the next parameter follows without `,`, it reports `E1024` with a fix (on the `apply-fixes` list in `src/diag_fixes.rs`) and goes on as if the `,` were there.
-- Formatter: `Printer::head` prints conditions, scrutinees, contracts and named-field struct invariants with `in_head` set; `needs_parens_in_head` then puts struct literals, blocks, closures and valueless `break`/`return` in parentheses. `block`, `nested` and `parenthesized` clear the flag. `ContractPrinter` prints the clauses of `aic suggest-contracts` in the same way.
+- Formatter: `Printer::head` prints conditions, scrutinees, contracts and named-field struct invariants with `in_head` set; `needs_parens_in_head` then puts struct literals, blocks, closures and valueless `break`/`return` in parentheses. `block`, `nested` and `parenthesized` clear the flag. `ContractPrinter` prints the clauses of `liyana suggest-contracts` in the same way.
 - Verification: parser `missing_comma_after_a_receiver_is_one_error_with_a_fix`, `pub_tuple_fields_take_parenthesized_types`, `assignment_indexes_may_contain_braces`, `empty_braces_after_a_head_are_its_block`, `struct_literals_in_and_around_heads`; formatter `heads_with_empty_blocks_and_struct_literals_round_trip`, `braces_in_assignment_indexes_round_trip`; the grammar conformance suite (rules for these forms are no longer skipped); `closed_parser_gaps_check_and_build_alike` in `tests/check_build_parity_tests.rs`; `exec_braces_in_assignment_indexes_and_empty_head_blocks` in `tests/execution_tests.rs`. Examples: `examples/core/heads_indexes_and_pub_fields.aic` (prints 42), `examples/core/receiver_missing_comma_invalid.aic` (`E1024`).
 
 ## Loop Labels (SYNTAX-T10, #457)
@@ -247,14 +247,14 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 ## Block Expressions and `if` Without `else` (SYNTAX-T3, #450)
 
 - Language surface: `{ stmts; tail }` as an expression, `if cond { ... }` without `else`, block bodies in match arms (the arm comma is then optional), and block-like statements without `;`. Rules: `docs/reference/expressions.md`, `docs/reference/statements.md`.
-- Data model: `ast::ExprKind::Block` / `ir::ExprKind::Block { block }`; every walker that visits `UnsafeBlock` visits `Block` the same way, without the unsafe context. `if` without `else` is an `If` whose else block is empty and zero-width (`else_block.span.start == else_block.span.end`); the checker uses that to explain `E1220`, and `aic fmt` omits the `else`.
+- Data model: `ast::ExprKind::Block` / `ir::ExprKind::Block { block }`; every walker that visits `UnsafeBlock` visits `Block` the same way, without the unsafe context. `if` without `else` is an `If` whose else block is empty and zero-width (`else_block.span.start == else_block.span.end`); the checker uses that to explain `E1220`, and `liyana fmt` omits the `else`.
 - Parser: `parse_primary` accepts `{`; `is_block_like` decides when a statement may omit `;` and a match arm its comma.
 - Verification: `tests/execution_tests.rs` (`exec_block_expressions_and_if_without_else`), `src/parser.rs` and `src/typecheck.rs` unit tests, golden `tests/golden/case26_block_expressions.aic`, `examples/core/block_expressions.aic`, and `examples/io/signal_shutdown.aic` in `make examples-check`.
 
 ## Compound Assignment (SYNTAX-T2, #449)
 
 - Language surface: `+=`, `-=`, `*=`, `/=`, `%=` alongside the bitwise `&=`, `|=`, `^=`, `<<=`, `>>=`, `>>>=`, on any assignment place (`x`, `p.a.b`, `t.0`, `v[i]`, `items[i].qty`).
-- Data model: the parser no longer desugars compound assignment. `ast::Stmt::Assign.op` / `ir::Stmt::Assign.op` hold the operator and `expr` is the right operand, so `aic fmt` prints the compound form and indexed places need no expression for the element read.
+- Data model: the parser no longer desugars compound assignment. `ast::Stmt::Assign.op` / `ir::Stmt::Assign.op` hold the operator and `expr` is the right operand, so `liyana fmt` prints the compound form and indexed places need no expression for the element read.
 - Checker: the stored value is typed with `check_binary(op, place, rhs)`; a compound assignment reads the root, so it is checked for use after move.
 - Codegen (`gen_place_assign` in `src/codegen/generator_place.rs`): evaluates the right-hand side, reads the place (`read_place`, which panics on an out-of-range `Vec` index), applies `gen_binary`, and rebuilds the place.
 - Verification: `tests/execution_tests.rs` (`exec_compound_assignment_*`), `src/typecheck.rs` (`compound_assignment_is_type_checked`), `src/parser.rs` (`parses_every_compound_assignment_operator`), golden `tests/golden/case25_place_assignment.aic`, REPL test in `tests/e7_cli_tests.rs`.
@@ -275,7 +275,7 @@ Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, 
 - `src/lexer/templates.rs` finds the end of an f-string and the ends of its expressions (#525). `Scan` is the only code that knows this rule. The lexer uses it for the end of the token, `Parser::parse_template_literal` for each `}` (`end_of_expression`), rename for the names in the expressions (`tokens_in_template`), and `tests/grammar_conformance_tests.rs` for the expressions of the corpus (`template_expressions`). It keeps a list of open parts (text or code) and does not recurse. A string, char, raw or multiline string, comment, label or nested f-string in the code is skipped as a whole.
 - In an expression, `\"` can start and end a string or an f-string. `lex_template_expression` is the lexer with this rule; `lex` reports `\"` as `E0001`. So a pass that lexes the text between the braces must use `lex_template_expression`. The text of the token starts at `template_text_start`, because the quotes of a nested f-string can have two characters.
 - The scan reports a form without support as `E1001` with its own help. After most of them it still finds the end of the f-string, and the token becomes an empty string: the code behind it gets no error. When the scan cannot find the end, the first quote of the line that is not `\"` ends the f-string. Without such a quote it is `E0006`.
-- The text scanners of `aic synthesize` (`find_spec_body_start`, `find_matching_brace`, `strip_line_comment`) and of the fix for a missing effect (`Checker::own_text`) use the lexer, so a quote or a brace in a char, a string or an f-string does not end a clause.
+- The text scanners of `liyana synthesize` (`find_spec_body_start`, `find_matching_brace`, `strip_line_comment`) and of the fix for a missing effect (`Checker::own_text`) use the lexer, so a quote or a brace in a char, a string or an f-string does not end a clause.
 - Verification for #525: `lexer::templates::tests`, formatter test `f_strings_with_quotes_in_their_expressions_round_trip`, rename test `a_rename_of_a_variable_stays_in_its_scope`, `synthesize::tests::a_bracket_in_a_literal_or_in_a_comment_ends_no_spec`, `exec_fstring_expressions_have_quotes_and_braces_of_their_own`, `examples/core/fstring_expressions.aic`.
 - Escaped braces are supported via either `{{`/`}}` or `\{`/`\}`.
 - Parser/IR preserve template literals as explicit expression nodes.
@@ -301,7 +301,7 @@ fn main() -> Int {
 
 ## f-strings Without `std.string` (PARITY-T6, #507)
 
-- Before #507 the lowering produced `aic_string_format_intrinsic(template, aic_vec_push_intrinsic(aic_vec_of_intrinsic(a0), a1))`. Code generation lowers those calls only when the declaring std modules are loaded: without `std.vec`, `gen_vec_of_call` could not name `Vec[String]` (`parse_type_repr` returns `None` with no diagnostic), and without `std.string`, `sig_matches_shape` failed for `format` (`E5012`). A file that imported neither (or only `std.vec`) passed `aic check`, and then an unannotated `let g = f"..."` lost its binding (`E5001` at the next use), while a tail or annotated `let` built and silently produced an empty string.
+- Before #507 the lowering produced `aic_string_format_intrinsic(template, aic_vec_push_intrinsic(aic_vec_of_intrinsic(a0), a1))`. Code generation lowers those calls only when the declaring std modules are loaded: without `std.vec`, `gen_vec_of_call` could not name `Vec[String]` (`parse_type_repr` returns `None` with no diagnostic), and without `std.string`, `sig_matches_shape` failed for `format` (`E5012`). A file that imported neither (or only `std.vec`) passed `liyana check`, and then an unannotated `let g = f"..."` lost its binding (`E5001` at the next use), while a tail or annotated `let` built and silently produced an empty string.
 - Now `gen_call` (`src/codegen/generator_core.rs`) sends `$template_format` to `gen_template_format_call` (`src/codegen/generator_string_math.rs`). It lowers the template and each argument (`String`, else `E5011` as an internal backstop), stores the arguments in a `[N x { i8*, i64, i64 }]` array and calls `aic_rt_string_format` with it (the C side reads it as `AicString[N]`, like a `Vec[String]` buffer). It needs no std declaration. The array and the out slots come from `alloc_entry_slot_llvm` (new; `alloc_entry_slot` delegates to it), so they live in the entry block and an f-string in a loop does not grow the stack.
 - The `let` arm of `gen_block_with_expected_tail` reports `E5038` at the `let` when its initializer returns no value, did not diverge (`fctx.terminated`) and added no diagnostic. Before, that case dropped the binding or stored a default value with nothing reported. `E5038` is an internal backstop: no checked program reaches it.
 - Numbers and `Bool` need no block (#658). `gen_template_part` sees the `$display` call around such a part. `aic_rt_int_text_to` and `aic_rt_float_text_to` write the text into a room of 40 bytes on the stack (`NUMBER_ROOM`, `AIC_RT_NUMBER_ROOM`), and `Bool` chooses between two literals. No owner counts this text, so it is in `MemCtx::literals`. Only the f-string may read it.
@@ -324,7 +324,7 @@ fn main() -> Int {
 
 ## `if` / `match` Branch Types for Codegen (E5016 / E5007)
 
-- Codegen lowers the branches of an `if` or `match` one at a time and stores each into a result slot. A branch such as `None`, `Err(e)` or `Ok("x")` gets its full type only from a sibling branch, so without an expected type it lowered to an incomplete type (`Option[<?>]`) and codegen reported `E5016` (match) or `E5007` (if) on programs `aic check` accepts.
+- Codegen lowers the branches of an `if` or `match` one at a time and stores each into a result slot. A branch such as `None`, `Err(e)` or `Ok("x")` gets its full type only from a sibling branch, so without an expected type it lowered to an incomplete type (`Option[<?>]`) and codegen reported `E5016` (match) or `E5007` (if) on programs `liyana check` accepts.
 - The checker now records the type of every `if` and `match` expression in `expr_type_hints` (`Checker::record_branching_expr_type`, called from `check_expr_with_expected`): the merged branch type when it is complete, else a complete expected type the branches agree with. `()`, `!` and types that still contain `<?>` are not recorded. The type may name the enclosing function's type parameters (`Option[T]`).
 - `gen_expr_with_expected` uses the hint as the expected type when the caller passes none (`parse_expr_type_hint`). Inside a generic instance it substitutes `active_type_bindings` first. A hint for an `if` / `match` that codegen cannot lower (a closure type, a type parameter of a lifted closure) is dropped without a diagnostic, and the branches are lowered as before.
 - The context-free branch may come first or last; nested payloads (`Some(Err("x"))`, `Some(None)`), guarded arms, tuple, Bool and String scrutinees, `else if` chains and generic functions are covered.

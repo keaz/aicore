@@ -147,7 +147,7 @@ def build(aic: str, program: Path, output: Path, options: list[str], cache: str,
     with log.open("wb") as file:
         started = time.monotonic()
         process = subprocess.Popen(command, env=environment, stdout=file, stderr=file)
-        # The numbers are for `aic` and all programs that it started.
+        # The numbers are for `liyana` and all programs that it started.
         _, status, usage = os.wait4(process.pid, 0)
         seconds = time.monotonic() - started
     process.returncode = os.waitstatus_to_exitcode(status)

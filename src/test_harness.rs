@@ -48,7 +48,7 @@ pub struct HarnessCase {
     /// What a test with `#[allocation_limit(N)]` requested, also when it passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allocations: Option<Allocations>,
-    /// How the case ended, for `aic review`.
+    /// How the case ended, for `liyana review`.
     #[serde(skip)]
     pub end: CaseEnd,
 }
@@ -376,7 +376,7 @@ fn golden_case(path: &Path, mode: GoldenMode) -> anyhow::Result<String> {
             let snapshot_path = golden_snapshot_path(path);
             let expected = fs::read_to_string(&snapshot_path).map_err(|err| {
                 anyhow::anyhow!(
-                    "missing golden snapshot {} for {} (run `aic test {} --mode golden --update-golden`) ({err})",
+                    "missing golden snapshot {} for {} (run `liyana test {} --mode golden --update-golden`) ({err})",
                     snapshot_path.display(),
                     path.display(),
                     path.parent().unwrap_or_else(|| Path::new(".")).display()

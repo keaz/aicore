@@ -95,13 +95,13 @@ pub(super) fn check(
     }
     rules.ran = true;
     let root = new.root();
-    // As `aic test`: a project without snapshots only needs a stable form.
+    // As `liyana test`: a project without snapshots only needs a stable form.
     let mut files = old.files.checksums.keys();
     let golden_mode = match files.any(|path| old.is_in_project(path) && is_snapshot(path)) {
         true => GoldenMode::Check,
         false => GoldenMode::Legacy,
     };
-    // `aic test` compares the output of a test program, so that program needs an output.
+    // `liyana test` compares the output of a test program, so that program needs an output.
     let of_programs = RunSettings {
         sandbox: Some(match &sandbox {
             TestSandbox::NoRealIo => TestSandbox::Policy(SandboxPolicy::without_io()),

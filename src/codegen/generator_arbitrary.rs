@@ -7,7 +7,7 @@
 //!
 //! An enum asks for the number of a variant. The variants that end soonest come first, so
 //! the number 0 always leads to an end: a list of zeros makes the simplest value of a type.
-//! `std.testing` relies on that to end the values of recursive types, and `aic test` to
+//! `std.testing` relies on that to end the values of recursive types, and `liyana test` to
 //! make a counterexample smaller.
 
 use super::generator_memory::{drop_flag_index, hoist_allocas, is_vec_type, GlueKind};

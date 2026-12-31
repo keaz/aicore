@@ -1,6 +1,6 @@
 //! A command removes its temporary folders, however it ends.
 //!
-//! Every test gives `aic` a temporary folder of its own and looks what is left.
+//! Every test gives `liyana` a temporary folder of its own and looks what is left.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -42,7 +42,7 @@ impl Project {
     }
 
     fn command<S: AsRef<OsStr>>(&self, args: &[S]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(args)
             .current_dir(self.root.path())
@@ -55,7 +55,7 @@ impl Project {
         self.command(args).output().expect("run aic")
     }
 
-    /// The folders of `aic` that are left. Other programs, such as `xcrun`,
+    /// The folders of `liyana` that are left. Other programs, such as `xcrun`,
     /// keep files of their own there.
     fn left(&self) -> Vec<PathBuf> {
         let mut found = Vec::new();
@@ -177,7 +177,7 @@ fn wait_until(case: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// Ctrl-C and a time limit reach `aic` and the programs that it started, but
+/// Ctrl-C and a time limit reach `liyana` and the programs that it started, but
 /// not the shell that removes the folder. Nobody can catch `KILL`.
 #[cfg(unix)]
 #[test]
@@ -245,7 +245,7 @@ esac
     }
 }
 
-/// The program started before the shell that stops it, and `aic test` had no such shell.
+/// The program started before the shell that stops it, and `liyana test` had no such shell.
 #[cfg(unix)]
 #[test]
 fn a_program_ends_with_a_killed_command() {
@@ -274,7 +274,7 @@ fn waits() -> () effects { time } capabilities { time } { sleep_ms(120000); }
         let output = Command::new("ps").args(["-axo", "args="]).output();
         let output = output.expect("run ps");
         let commands = String::from_utf8_lossy(&output.stdout);
-        // The arguments of `aic` and of the compiler do not start with the folder.
+        // The arguments of `liyana` and of the compiler do not start with the folder.
         let mut commands = commands
             .lines()
             .map(|line| line.trim_start_matches("/private"));

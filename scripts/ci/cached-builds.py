@@ -5,11 +5,11 @@ build without it.
     cached-builds.py                 40 programs, for `make ci`
     cached-builds.py --all           every example that builds
     cached-builds.py --option=--release
-                                     builds with this option of `aic build`
+                                     builds with this option of `liyana build`
     cached-builds.py <program>..     only these files
 
 Each program is built in parts, as a large program is, so the gate also checks this
-division: the program in parts must do the same as the one that `aic run` makes.
+division: the program in parts must do the same as the one that `liyana run` makes.
 
 A full run also changes one file of the new compiler, and builds it again with the cache.
 This build has a limit of time, so nothing else of the gate runs beside it.
@@ -228,7 +228,7 @@ def main() -> int:
     parser.add_argument("programs", nargs="*", help="check only these files")
     parser.add_argument("--all", action="store_true", help="every example that builds")
     parser.add_argument(
-        "--option", action="append", default=[], help="another option for `aic build`"
+        "--option", action="append", default=[], help="another option for `liyana build`"
     )
     examples.add_common_options(parser)
     options = parser.parse_args()

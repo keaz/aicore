@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use aicore::perf_gate::{
+use liyana::perf_gate::{
     baseline_for_target, build_trend_report, host_target_label, load_budget, load_target_baselines,
     run_perf_gate, write_report, write_trend_report,
 };

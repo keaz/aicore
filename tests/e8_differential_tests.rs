@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use aicore::differential::run_randomized_roundtrip;
+use liyana::differential::run_randomized_roundtrip;
 
 mod support;
 

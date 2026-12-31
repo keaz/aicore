@@ -1,5 +1,5 @@
 //! The walk for operations that can stop a program: an overflow, a division, a shift and an
-//! index of a list (`aic check --solver`).
+//! index of a list (`liyana check --solver`).
 //!
 //! For a clause, the walk knows nothing about a list. Here it knows its length, because an
 //! index depends on it. The questions about clauses stay as they are, so the answers that a

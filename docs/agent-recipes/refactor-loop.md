@@ -16,7 +16,7 @@ Perform behavior-preserving refactors while keeping deterministic formatting and
 
 1. Enforce formatting stability.
 2. Re-check type/effect/contracts invariants.
-3. Compare the results of the changed functions with those of the old version: `aic diff --behavior <old> <new> --json`.
+3. Compare the results of the changed functions with those of the old version: `liyana diff --behavior <old> <new> --json`.
 4. Decide about each entry (see [change, compare, decide](../agent-tooling/commands/aic-diff.md#change-compare-decide)):
    - `different`: a refactoring must not have one. The arguments in `example` show it; repair the code and compare again.
    - `equal`: proved, nothing to do.
@@ -33,8 +33,8 @@ Perform behavior-preserving refactors while keeping deterministic formatting and
 ## Docs Test
 
 <!-- docs-test:start -->
-aic fmt examples/agent/lsp_workspace/src/main.aic --check
-aic check examples/agent/lsp_workspace/src/main.aic
-aic diff --behavior examples/e7/behavior_diff_v1.aic examples/e7/behavior_diff_v2.aic --json
-aic build examples/agent/lsp_workspace/src/main.aic --artifact lib -o target/agent-recipes/librefactor-loop.a
+liyana fmt examples/agent/lsp_workspace/src/main.aic --check
+liyana check examples/agent/lsp_workspace/src/main.aic
+liyana diff --behavior examples/e7/behavior_diff_v1.aic examples/e7/behavior_diff_v2.aic --json
+liyana build examples/agent/lsp_workspace/src/main.aic --artifact lib -o target/agent-recipes/librefactor-loop.a
 <!-- docs-test:end -->

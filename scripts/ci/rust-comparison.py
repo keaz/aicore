@@ -194,7 +194,7 @@ class Builder:
             rust = f"rustc {options} NAME.rs -o PROGRAM"
         else:
             rust = f"cargo build --release --locked --bin NAME, with the settings {options}"
-        return {"aic": "aic build NAME.aic --release -o PROGRAM", "rust": rust}
+        return {"aic": "liyana build NAME.aic --release -o PROGRAM", "rust": rust}
 
     def build_rust(self, case: Case) -> Path:
         if case.is_direct:

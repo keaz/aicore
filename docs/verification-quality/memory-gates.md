@@ -105,7 +105,7 @@ scripts/ci/nightly-local.sh main 900100000 50000
 
 ## The reference build
 
-`aic run --count-every-copy` is a hidden option. It turns off the three results of the analysis: which parameters are borrowed (`CallModes`), which names and captures are borrowed (`Borrows`), and what the last use of a value takes over (`LastUses`). Every copy is then counted, so no mistake in these results can reach the program. That makes its output the right one.
+`liyana run --count-every-copy` is a hidden option. It turns off the three results of the analysis: which parameters are borrowed (`CallModes`), which names and captures are borrowed (`Borrows`), and what the last use of a value takes over (`LastUses`). Every copy is then counted, so no mistake in these results can reach the program. That makes its output the right one.
 
 Values that hold a channel or a lock are the exception. The last copy closes the channel or lock, and the program can see that, so these values are borrowed and handed over as in the normal build. Otherwise a program that reads until its channel closes would wait for ever in the reference build. For these values, only the leak check and the sanitizers find a mistake.
 
@@ -130,7 +130,7 @@ reduced program (output):
 ```
 
 1. Run the printed command. Add `--reduce-seconds 600` for a smaller program.
-2. Save the reduced program and run it with `aic run FILE --check-leaks`, once with and once without `--count-every-copy`.
+2. Save the reduced program and run it with `liyana run FILE --check-leaks`, once with and once without `--count-every-copy`.
 3. If it is right with `--count-every-copy` and wrong without, the mistake is in the analysis or in the code that uses it: `src/ownership/data.rs`, `src/last_use.rs` or `src/codegen/generator_borrow.rs`. If it is wrong in both builds, look into `src/codegen/generator_memory.rs` and the runtime.
 4. Add the reduced program as a test to `tests/memory_management_tests.rs`.
 
@@ -138,7 +138,7 @@ reduced program (output):
 
 Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
 
-**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `AIC_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `aic` and `clang`; the programs themselves need less than a tenth of a second.
+**Programs in parts.** The compiler divides [a large program](../llvm-backend.md#large-programs-in-parts), so that the next build after a small change is fast. A program with 100 cases gets many parts, and needs about 40% more processor time with them. So the nightly run has parts in one of five programs (`--parts-every 5`) and builds the others as one, with `AIC_BUILD_PARTS=1`. The printed command has this variable too. All other checks are the same for both. Almost all the time goes to `liyana` and `clang`; the programs themselves need less than a tenth of a second.
 
 Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `AIC_STD_ROOT` set to its `std`).
 
@@ -322,7 +322,7 @@ When the same commit gives other counts on one system only, do not update the fi
 ### When the counts change
 
 1. Look at the places. A place in `std/` or in a program that you did not change means that the compiler or the runtime does more there.
-2. `aic run --count-memory benchmarks/memory/counts/NAME.aic` has the counts of all places of one program.
+2. `liyana run --count-memory benchmarks/memory/counts/NAME.aic` has the counts of all places of one program.
 3. When the new counts are right, or better, run `make memory-counts-update`. It prints each difference and writes `counts.json`, which has a line for each place. Commit the file together with the change, and give the reason for each count that rose in the message of the commit.
 
 `make memory-counts-update` writes nothing when one program has no counts, or prints something else than before. Then a program is wrong, and its counts say nothing. If the new output is right, change `output` in `counts.json` by hand first.
@@ -339,7 +339,7 @@ CI never writes `counts.json`: `--update` refuses to run there. The job has no s
 
 ## Ownership gate
 
-`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`aic diff --ownership`](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
+`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`liyana diff --ownership`](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
 
 The two gates answer different questions. The counts gate says what a program really did with one input. This gate says what each function can do, also on a path that the program does not take. So it finds a loss in a function before a program pays for it, and it names the value and the later read that cause a second owner.
 
@@ -350,7 +350,7 @@ The two gates answer different questions. The counts gate says what a program re
 | same | No function has a difference. Its lines can be others. |
 | changed | Functions are new or gone, and no other one costs more or less. |
 | better | A function does less, and none does more. |
-| review | `aic diff` cannot say it, for example because a function has another name and other costs. |
+| review | `liyana diff` cannot say it, for example because a function has another name and other costs. |
 | worse | A function can do something that it did not do before, or does it at one more place. |
 | not compared | There is no verdict, and the gate says why: the program does not compile, it has no reviewed report, it is gone, or the two reports do not fit, such as `model_differs` for another version of the cost model. |
 
@@ -360,7 +360,7 @@ A function that got worse makes its callers worse. The gate has one line for all
 
 Two kinds of findings can stop a build. All others only warn.
 
-| Finding | `kind` in `aic diff --ownership` |
+| Finding | `kind` in `liyana diff --ownership` |
 |---|---|
 | A value gets a second owner in a loop, and did not before. The next change of the value then copies it. | `share_added` with `new.in_loop` |
 | An operation was absent, and nobody knows now. Or there is one more reason for unknown answers. | `answer_lost`, `reason_added` |
@@ -378,7 +378,7 @@ A change can make a program worse and update its report in the same commit. So C
 
 ### When a report changes
 
-1. Look at the functions that the gate names. `aic check FILE --report-ownership --function NAME` says all about one function.
+1. Look at the functions that the gate names. `liyana check FILE --report-ownership --function NAME` says all about one function.
 2. When the new report is right, or better, run `make ownership-update`. It prints each difference and writes the reports that have one. Reports in which only lines moved stay as they are.
 3. Commit the reports together with the change, and give the reason for each loss in the message of the commit.
 
@@ -388,7 +388,7 @@ After a change of `model_version`, or of the first number in `schema_version`, a
 
 **Going back.** To turn the gate off, remove the variable, and it only warns again. Nothing else depends on it.
 
-**In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `aic diff` ends with 1 when a function is worse.
+**In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `liyana diff` ends with 1 when a function is worse.
 
 ## A build after a change
 
@@ -463,7 +463,7 @@ The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`.
 
 Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
 
-- The gates print the first report of each failed program as a whole, at most 150 lines of it. To see it again, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
+- The gates print the first report of each failed program as a whole, at most 150 lines of it. To see it again, run the program alone: `liyana run FILE --asan` or `liyana run FILE --tsan`.
 - ThreadSanitizer for Linux also reports a race between the use of a descriptor and its `close`. The one for macOS does not follow descriptors, so such a race shows up on Linux only.
 - ThreadSanitizer sees the `memcpy` and `memcmp` calls of a library that is built without it, but not its atomic steps. OpenSSL 3.5 and later read the table of their algorithm names without a lock, which is safe, and ThreadSanitizer reported a race there. So a build with `--tsan` fills this table before a second thread can use OpenSSL (`aic_rt_tls_fill_names` in `src/codegen/runtime/part04.c`). No report is hidden, so a race on a connection that two threads use still shows up.
 - On Linux, `FATAL: ThreadSanitizer: unexpected memory mapping` means that the system uses more random address bits than clang supports: `sudo sysctl vm.mmap_rnd_bits=28`.

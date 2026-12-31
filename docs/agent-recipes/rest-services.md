@@ -125,13 +125,13 @@ async_submit_bridge examples/io/async_await_submit_bridge.aic
 These are already exercised by CI (`scripts/ci/example-results.txt`), and should remain there.
 
 <!-- docs-test:start -->
-aic check examples/io/sockets_close_themselves.aic
-aic check examples/io/exact_reads.aic
-aic check examples/data/config_json.aic
-aic check examples/data/address_parts.aic
-aic check examples/core/catch_panic.aic
-aic check examples/io/async_net_event_loop.aic
-aic check examples/io/async_await_submit_bridge.aic
+liyana check examples/io/sockets_close_themselves.aic
+liyana check examples/io/exact_reads.aic
+liyana check examples/data/config_json.aic
+liyana check examples/data/address_parts.aic
+liyana check examples/core/catch_panic.aic
+liyana check examples/io/async_net_event_loop.aic
+liyana check examples/io/async_await_submit_bridge.aic
 <!-- docs-test:end -->
 
 ## 7. Agent Task Checklist (Issue Closure Gate)

@@ -52,7 +52,7 @@ fn main() -> Int {
 - Method contracts are verified and lowered exactly like free-function contracts. Inside a method, `self` and the other parameters are in scope, and `ensures` sees `result`.
 - A method in a `trait` block can have a contract too, with a default body or without one. Each `impl` takes it over: see [Contracts of trait methods](#contracts-of-trait-methods).
 - Repeated clauses mean "and". `requires x > 0 requires x < 10` checks both conditions, like `requires x > 0 && x < 10`, and the same holds for `ensures`, on free functions and on methods. Every clause is type-checked on its own (`E1200`/`E1201` point at the clause that is not `Bool`) and verified on its own (`E4001`/`E4002`/`E4003`/`E4005` point at that clause). At run time each clause that the verifier cannot discharge is checked in source order, so a call panics at the first clause that is false, and the panic location is that clause.
-- `aic fmt` keeps repeated clauses as written: all `requires` clauses in order, then all `ensures` clauses. Tools that report a contract as one value (`aic symbols`, `aic query`, `aic context`, `aic doc`, `aic diff`, `aic ast`) report the conjunction of all clauses, for example `(x > 0) && (x < 10)`. In `aic ast` the contract's `span` covers every clause, from the first one to the last.
+- `liyana fmt` keeps repeated clauses as written: all `requires` clauses in order, then all `ensures` clauses. Tools that report a contract as one value (`liyana symbols`, `liyana query`, `liyana context`, `liyana doc`, `liyana diff`, `liyana ast`) report the conjunction of all clauses, for example `(x > 0) && (x < 10)`. In `liyana ast` the contract's `span` covers every clause, from the first one to the last.
 - Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment or a `&mut self` method call changes a part of the struct (see [Statements](./statements.md)). `whole.part.set(0)` checks the invariant of `whole` when the method has returned, because the method does not know the structs around its receiver.
   - A struct that `json.decode_with` reads from a text is checked too. There a false invariant is `Err(InvalidInput(path))` and no panic.
   - A field that the invariant reads must still be there then: if it had one owner and moved out of the struct, the assignment or the call is `E1277`.
@@ -81,7 +81,7 @@ fn main() -> Int {
 - The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). A body only runs when its `requires` clauses are true, so they count as such conditions for `ensures`. The verifier splits an `if` at the end of the body into its paths and follows `+`, `-`, `*`, `/`, `%` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
 - A path with a value that breaks an `ensures` clause is an error only when it is certain that some call takes the path. The verifier is certain about comparisons of parameters with integers, and about one condition that is a `Bool` parameter or compares two parameters. After `if is_odd(x)` or `if x * x < 0` it is not, and the clause stays a run-time check.
 - A value of type `Float`, or one that can contain a `Float`, can be different from itself (NaN), and so can a type with its own `Eq`. So `requires x == x` stays a run-time check for them.
-- A call that always breaks a `requires` clause is an error (`E4006`), in each `aic check` and `aic build`. See [Calls](#calls).
+- A call that always breaks a `requires` clause is an error (`E4006`), in each `liyana check` and `liyana build`. See [Calls](#calls).
 - Runtime lowering (`lower_runtime_asserts`) performs:
   - `requires`: inserted as entry assertions, one per clause that is not discharged
   - `ensures`: inserted at each exit, one per clause that is not discharged: at the end of the body, at each `return`, and at each `?` that returns `None` or an error. A `return` or `?` in a closure leaves the closure, so the clauses of the function do not apply there.
@@ -231,7 +231,7 @@ fn main() -> Int { if is_even(10) { gcd(48, 18) - 6 } else { 1 } }
 
 ## Proofs about loops and recursion
 
-`aic check` and `aic build` prove what they can about these clauses, and leave out the checks of the proved ones (`E4005`). The compiler follows each way through the function. It knows integers as sums, such as `high - low - 1`, and the conditions on the way: of `if`, `while`, `match`, `&&`, `||`, `requires` and the invariants themselves. A clause that is wrong on each way is an error:
+`liyana check` and `liyana build` prove what they can about these clauses, and leave out the checks of the proved ones (`E4005`). The compiler follows each way through the function. It knows integers as sums, such as `high - low - 1`, and the conditions on the way: of `if`, `while`, `match`, `&&`, `||`, `requires` and the invariants themselves. A clause that is wrong on each way is an error:
 
 ```aic error=E4013
 fn count(n: Int) -> Int {
@@ -249,8 +249,8 @@ error[E4013]: the measure `n - i` does not get smaller in this loop
 
 - After the first pass, the compiler knows about a name that the loop changes only what the invariants say, and simple limits that it finds itself: `i` that starts at 0 and only grows is 0 or more.
 - A clause that can panic is never proved. `decreases 10 - i` needs a lower limit for `i`, because `10 - i` does not fit into an `Int` for each `i`. Add `invariant i >= 0`, or a `requires` clause.
-- `aic check --show-checks` finds more limits than a normal check, see [what the list knows](#what-the-list-knows-about-loops-and-results).
-- What needs a product of two names, a value from a vector or the result of a longer function stays a check at run time, with the note `E4003`. `aic check --solver` proves more of them.
+- `liyana check --show-checks` finds more limits than a normal check, see [what the list knows](#what-the-list-knows-about-loops-and-results).
+- What needs a product of two names, a value from a vector or the result of a longer function stays a check at run time, with the note `E4003`. `liyana check --solver` proves more of them.
 - The work for the proofs of one function has a limit. It counts steps and no time, so a program has the same proofs on each computer. A function gets there only with very many conditions inside of each other; its clauses can stay checks.
 
 A `total` function can have `while` loops and recursion when the compiler proves their measures. See [Total functions](./effects.md#total-functions).
@@ -259,14 +259,14 @@ Examples: `examples/verify/loops_and_recursion.aic` and `examples/verify/old_and
 
 ## Tools and the contract language
 
-- `aic fmt`, `aic doc` and the language server know all forms. Completion offers `old`, `forall`, `exists` and `decreases`, and the server marks them as keywords where they are clauses. Hover shows the head of a function without its clauses.
-- `aic diff --semantic` compares `requires` and `ensures` clauses, with old values and quantifiers in them. It does not report a change of a loop `invariant` or a `decreases` clause: they are no promise to a caller.
-- `aic testgen` makes tests for functions with `old` and quantifiers in their `ensures` clauses. It cannot work out a quantifier in a `requires` clause, so it finds no arguments for such a function and says so.
-- `aic suggest-contracts` suggests no `old`, no quantifier and no clause of a loop or of recursion. A suggested `requires` is the opposite of a check with which the function panics or returns `Err` or `None` (see the [CLI contract](../cli-contract.md#aic-suggest-contracts-output-modes)).
+- `liyana fmt`, `liyana doc` and the language server know all forms. Completion offers `old`, `forall`, `exists` and `decreases`, and the server marks them as keywords where they are clauses. Hover shows the head of a function without its clauses.
+- `liyana diff --semantic` compares `requires` and `ensures` clauses, with old values and quantifiers in them. It does not report a change of a loop `invariant` or a `decreases` clause: they are no promise to a caller.
+- `liyana testgen` makes tests for functions with `old` and quantifiers in their `ensures` clauses. It cannot work out a quantifier in a `requires` clause, so it finds no arguments for such a function and says so.
+- `liyana suggest-contracts` suggests no `old`, no quantifier and no clause of a loop or of recursion. A suggested `requires` is the opposite of a check with which the function panics or returns `Err` or `None` (see the [CLI contract](../cli-contract.md#liyana-suggest-contracts-output-modes)).
 
 ## Calls
 
-`aic check` looks at each call of a function with `requires` clauses. It is an error when no value that the arguments can have there fulfills a clause:
+`liyana check` looks at each call of a function with `requires` clauses. It is an error when no value that the arguments can have there fulfills a clause:
 
 ```aic error=E4006
 fn average(total: Int, count: Int) -> Int requires count > 0 { total / count }
@@ -357,7 +357,7 @@ error[E4015]: 'Small::fill' requires `liters > 9`, but the trait method 'Tank::f
 error[E4015]: 'Small::drain' requires `liters > 0`, but the trait method 'Tank::drain' requires nothing
 ```
 
-- When the compiler can neither prove that the clause of the `impl` is weaker nor find such values, it says so in a note (`E4016`), and the clause stays a check at run time. `aic check --solver` also asks `z3`: a proof removes the note, and values that break the clause are `E4015`.
+- When the compiler can neither prove that the clause of the `impl` is weaker nor find such values, it says so in a note (`E4016`), and the clause stays a check at run time. `liyana check --solver` also asks `z3`: a proof removes the note, and values that break the clause are `E4015`.
 - **An `impl` keeps the promise.** An `ensures` clause of the trait that the body breaks is `E4002`, also with own `ensures` clauses. The clause counts for every call that the method allows, also for arguments that only the `impl` allows. The message names the trait method.
 - **A call can rely only on the contract that it knows.** A call through a bound or on a `dyn` value must fulfill the `requires` clauses of the trait (`E4006`, with `--solver` also `E4007`), because another type can be behind it. A call on a value of a known type must fulfill those of its `impl`: `Large {}.fill(0)` above is right.
 - **At run time a method checks its own contract**, once, for each kind of call. So a value that only the `impl` allows is no panic there, also when the call came through the trait. The panic has the owner `Type::method`: `contract_violation{kind:requires,owner:Small::fill}`. Its place is the clause, or the head of the method when the trait is in another file. A default body belongs to the trait, so there the owner is `Trait::method`.
@@ -396,11 +396,11 @@ fn main() -> Int { share(12, -3) }
 AICore panic at main.aic:6:23: contract_violation{kind:ensures,owner:labs}: ensures failed in labs, a C function: `result >= 0` is false
 ```
 
-- `aic check` reads the clauses like those of other functions: a call that always breaks one is `E4006`, two that are never true together are `E4001`, and one that says nothing is `E4018`. Each clause that stays a check has the note `E4003`. `aic check --solver` proves calls, and uses `ensures` as a fact.
-- `aic check --show-checks` lists a call as open when `requires` has no proof there, and each `ensures` clause of a C function as open.
+- `liyana check` reads the clauses like those of other functions: a call that always breaks one is `E4006`, two that are never true together are `E4001`, and one that says nothing is `E4018`. Each clause that stays a check has the note `E4003`. `liyana check --solver` proves calls, and uses `ensures` as a fact.
+- `liyana check --show-checks` lists a call as open when `requires` has no proof there, and each `ensures` clause of a C function as open.
 - A clause can use what other clauses can use: the parameters with their methods (`text.len() > 0`), `result`, `old`, quantifiers, and functions without effects. C functions often use the number 0 for "no handle": `ensures result != 0`.
-- `aic check` never calls C code when it [runs functions](#functions-that-fail-when-they-run). It only checks the `requires` clauses of such a call.
-- `aic diff --semantic` reports a changed clause.
+- `liyana check` never calls C code when it [runs functions](#functions-that-fail-when-they-run). It only checks the `requires` clauses of such a call.
+- `liyana diff --semantic` reports a changed clause.
 - An `extern` function can have no `decreases` clause (`E4011`), and it cannot be `total`.
 
 **Limits:**
@@ -413,7 +413,7 @@ Examples: `examples/verify/extern_contracts.aic`, and `examples/verify/extern_co
 
 ## The solver
 
-`aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, about each place that makes or changes a struct with an `invariant`, and about each clause of a loop and each measure that has the note `E4003`.
+`liyana check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, about each place that makes or changes a struct with an `invariant`, and about each clause of a loop and each measure that has the note `E4003`.
 
 ```aic
 fn largest(a: Int, b: Int) -> Int ensures result >= a && result >= b {
@@ -432,7 +432,7 @@ note[E4005]: ensures contract for 'largest' is proved by the solver; the check a
 error[E4007]: 'take' requires `count >= 0`, but `count` is `-4` here for `n = -1`
 ```
 
-- **Proved** (`E4005`): no argument breaks the clause. The check at run time stays, because `aic build` does not use the solver: the same source gives the same program with and without `z3`.
+- **Proved** (`E4005`): no argument breaks the clause. The check at run time stays, because `liyana build` does not use the solver: the same source gives the same program with and without `z3`.
 - **Broken** (`E4007` for a call, `E4008` for an `ensures` clause or an invariant of a struct, `E4012` for an invariant of a loop, `E4013` for a measure): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
 - **Open** (`E4003`): the clause stays a check at run time, and the note says why, for example "the solver does not know the value of `k`". When a clause or the code before it uses a type that the solver does not look into, such as `Float64`, `Char`, `String` or a list, the note names the type: "the solver does not reason about `Float64` values".
 
@@ -471,11 +471,11 @@ In a project (a folder with `aic.toml`), `z3` answers each question once. The an
 
 The answers do not depend on the computer or on time: the questions have fixed seeds and a fixed number of steps, and only one version of `z3` is right (`E4009`).
 
-Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `aic check`; with `--solver`, the first one has only proofs, and the second one has two errors.
+Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `liyana check`; with `--solver`, the first one has only proofs, and the second one has two errors.
 
 ### Input that breaks an operation
 
-`aic check --solver` also asks about the operations that [`--show-checks`](#the-places-that-can-stop-a-program) calls open: an overflow, a division, a shift, and the index of an element of a `Vec`.
+`liyana check --solver` also asks about the operations that [`--show-checks`](#the-places-that-can-stop-a-program) calls open: an overflow, a division, a shift, and the index of an element of a `Vec`.
 
 ```aic
 import std.vec;
@@ -502,7 +502,7 @@ note[E4005]: `names[clamp(at, names.len())]` never stops the program; the solver
 
 - **`E4029`** has arguments with which the program stops at this place. The compiler runs the function with them first, and reports only what the run confirms. The function accepts these arguments, but your program can be one that never uses them.
 - **`E4005`** says that `z3` proves the operation and the compiler does not. This is so when the reason is in a called function: `z3` looks into its body, and the compiler counts on its clauses.
-- **The proposed clause.** `aic` looks for the smallest limits of the result of each called function in the package, compiles the program with them and without `z3`, and proposes a clause only when the compiler proves it and the operation too. Read the clause: it is a promise to all callers from then on. No command writes it into the source. `aic check --json` has it in `suggested_fixes` with the confidence `guess`, when the function is in the same file.
+- **The proposed clause.** `liyana` looks for the smallest limits of the result of each called function in the package, compiles the program with them and without `z3`, and proposes a clause only when the compiler proves it and the operation too. Read the clause: it is a promise to all callers from then on. No command writes it into the source. `liyana check --json` has it in `suggested_fixes` with the confidence `guess`, when the function is in the same file.
 - Both are notes. A program is accepted or refused in the same way without them, and it is the same program.
 
 An open place without a note is one where `z3` gave no answer, where no run confirmed the input, or that these questions leave out:
@@ -517,7 +517,7 @@ Example: `examples/verify/solver_operations.aic`.
 
 ## Functions that fail when they run
 
-`aic check` runs the functions of your package that have no effects, with a few small arguments: `0`, `1`, `-1`, the numbers in the function and their neighbours, the ends of the type, short texts and short lists. It passes only arguments that `requires` allows. It reports what it sees:
+`liyana check` runs the functions of your package that have no effects, with a few small arguments: `0`, `1`, `-1`, the numbers in the function and their neighbours, the ends of the type, short texts and short lists. It passes only arguments that `requires` allows. It reports what it sees:
 
 ```aic error=E4027
 import std.vec;
@@ -543,20 +543,20 @@ error[E4027]: 'reversed' breaks its own `ensures vec.vec_len(result) == vec.vec_
 - `E4027`: a result breaks `ensures` of the function itself. The message has the shortest arguments that were found.
 - `E4028`: a function stops for each tried argument, always at the same place. `v[v.len()]` is one. This error needs at least 8 calls that stop, or all values of the type. For lists, it also needs calls with up to 300 elements. A function with a text or with a list of lists never gets it, because a few values cannot stand for all of them.
 
-A function that stops only for some arguments is no error, because it can have a condition that nobody wrote down. `aic check --show-panics` lists these functions with the arguments and the reason. The list also has the functions that did not run, each with the reason:
+A function that stops only for some arguments is no error, because it can have a condition that nobody wrote down. `liyana check --show-panics` lists these functions with the arguments and the reason. The list also has the functions that did not run, each with the reason:
 
 - a function with effects, with type parameters, with `async` or `unsafe`, or with a `&mut self` parameter, and a test
 - a function with a parameter whose values only a function can make, such as a file, a `Map` or a function
 - a function that uses something with a result that depends on the computer, such as `math.sin`, or the text of a float
 - a function that needs more than 2,000 steps for a call (20,000 without parameters), or that calls itself more than 100 times. All calls of a function together get 5,000 steps, and more only for a function that stopped in each of them. A loop without an end is no error here, because no run can show that it has no end.
 
-This is no proof. A function that stops in no tried call can still stop for another argument: `aic check --solver` proves contracts, and `#[property]` tests try many more values. The tried calls are always the same, and the limits are numbers of steps, so each computer reports the same errors. `aic build` and the editor do not run the functions.
+This is no proof. A function that stops in no tried call can still stop for another argument: `liyana check --solver` proves contracts, and `#[property]` tests try many more values. The tried calls are always the same, and the limits are numbers of steps, so each computer reports the same errors. `liyana build` and the editor do not run the functions.
 
 Examples: `examples/verify/tried_calls_invalid.aic` has one function for each of the three errors, and `examples/verify/tried_calls.aic` has the right versions.
 
 ## What is proved, and what stays a check
 
-| Clause | `aic check` and `aic build` | `aic check --solver` also | At run time |
+| Clause | `liyana check` and `liyana build` | `liyana check --solver` also | At run time |
 |---|---|---|---|
 | `requires` of a function | true for each argument: `E4018`; never true: `E4001`; else `E4003` | nothing | a check when the function starts, unless the interval verifier proved the clause |
 | `requires` at a call | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | no check of its own: the called function checks its clauses |
@@ -564,15 +564,15 @@ Examples: `examples/verify/tried_calls_invalid.aic` has one function for each of
 | `ensures` | true for each result: `E4018`; proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
 | `requires` of a C function | as for a function; also `E4006` at a call | at a call: `E4005`, `E4007` or `E4003` | a check before each call of the C code, always |
 | `ensures` of a C function | true for each result: `E4018`; never true: `E4002`; else `E4003` | nothing: no proof about C code | a check after each call of the C code, always |
-| `invariant` of a struct | true for each value: `E4018`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause, or `aic build` proved it for this literal |
+| `invariant` of a struct | true for each value: `E4018`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause, or `liyana build` proved it for this literal |
 | the condition of a type | true for each value: `E4018`; never true: `E4004`; else `E4003` | nothing | a check for each `Port(n)`, unless the interval verifier proved the condition for all values |
-| the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above, unless `aic build` proved the condition there |
-| `invariant` of a loop | proved when the loop starts and after each pass: `E4005`; always false at one of them: `E4012`; else `E4003` | proved: `E4005`; can be broken: `E4012`; else `E4003` | a check each time before the condition, unless `aic build` proved the clause |
-| `decreases` | proved: `E4005`; never gets smaller: `E4013`; else `E4003` | proved: `E4005`; can be broken: `E4013`; else `E4003` | a check at each pass, or at each call that leads back, unless `aic build` proved it |
+| the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above, unless `liyana build` proved the condition there |
+| `invariant` of a loop | proved when the loop starts and after each pass: `E4005`; always false at one of them: `E4012`; else `E4003` | proved: `E4005`; can be broken: `E4012`; else `E4003` | a check each time before the condition, unless `liyana build` proved the clause |
+| `decreases` | proved: `E4005`; never gets smaller: `E4013`; else `E4003` | proved: `E4005`; can be broken: `E4013`; else `E4003` | a check at each pass, or at each call that leads back, unless `liyana build` proved it |
 
-Only the interval verifier and the proofs about loops, recursion and values with a condition remove a check, and they run in each `aic build`. A proof by the solver never does, for these reasons:
+Only the interval verifier and the proofs about loops, recursion and values with a condition remove a check, and they run in each `liyana build`. A proof by the solver never does, for these reasons:
 
-- `aic build` works without `z3`, and the same source must give the same program everywhere.
+- `liyana build` works without `z3`, and the same source must give the same program everywhere.
 - A proof about one call says nothing about the other callers. The check in the function is for all of them, also for calls through a function value.
 - The solver follows much more of the language than the other two. If it is wrong about a rule, the program still stops at the broken clause.
 
@@ -580,10 +580,10 @@ So a clause of a `total` function needs a proof without the solver: a check that
 
 ## The places that can stop a program
 
-A program stops when an operation overflows, an index is out of its list, a clause is broken or the code calls `panic`. `aic check --show-checks` lists the places in the functions of a package where this can happen, and what the compiler does not know there:
+A program stops when an operation overflows, an index is out of its list, a clause is broken or the code calls `panic`. `liyana check --show-checks` lists the places in the functions of a package where this can happen, and what the compiler does not know there:
 
 ```text
-$ aic check examples/verify/show_checks.aic --show-checks
+$ liyana check examples/verify/show_checks.aic --show-checks
 show_checks.aic:17:5: index (element): `values[index]` in verify.show_checks::pick
     not proved: index >= 0
            and: index < values.len()
@@ -618,7 +618,7 @@ There are six answers:
 
 What the list does not have:
 
-- The functions of `std` and of dependencies, and the functions for `aic test`. The last lines say how many test functions there are.
+- The functions of `std` and of dependencies, and the functions for `liyana test`. The last lines say how many test functions there are.
 - What happens inside a function of `std` that does not have the effect `panic`. For example, `string.repeat` stops when the length of its result is too large for an `Int`. The list has only the `requires` clauses of such a function.
 - What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
 
@@ -651,7 +651,7 @@ A proof counts only when each fact in it comes from the compiler, or from someth
 
 An overflow that needs more than 100 years has no proof, so its check stays too. All other kinds keep their checks. For an index this is a decision after a measurement: without the proved index checks, the programs of `make program-speed` need about 3 % more cycles, because LLVM then arranges some loops in a worse way.
 
-`AIC_CHECK_PROOFS=1 aic run` keeps all these checks, and stops the program with a message of its own when a proof is wrong. `make proofs-check` runs the examples and random programs this way.
+`AIC_CHECK_PROOFS=1 liyana run` keeps all these checks, and stops the program with a message of its own when a proof is wrong. `make proofs-check` runs the examples and random programs this way.
 
 `--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
 
@@ -681,7 +681,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-- It knows what the functions of `std` do with a length. `vec.push(v, x)` has one element more than `v`, and `string.trim(s)` is not longer than `s`. When the result depends on an argument, the compiler looks at the argument: `vec.remove_at(v, i)` has one element less only when `i` is an index of `v`. It reads this in the `ensures` clauses of `std`, and `aic doc` shows them at each function.
+- It knows what the functions of `std` do with a length. `vec.push(v, x)` has one element more than `v`, and `string.trim(s)` is not longer than `s`. When the result depends on an argument, the compiler looks at the argument: `vec.remove_at(v, i)` has one element less only when `i` is an index of `v`. It reads this in the `ensures` clauses of `std`, and `liyana doc` shows them at each function.
 - An `ensures` clause of your own function tells the same to its callers. `ensures vec.vec_len(result) == vec.vec_len(v) + 1` says what the length is, and `ensures match result { Some(i) => i >= 0 && i < v.len(), None => true }` says something about one variant.
 - It knows what is in a value of an enum. The index in `Some(i)` of `vec.index_of(v, x)` is an index of `v`, and when `vec.get(v, 3)` is `Some`, the list has at least four elements. This also works for `Some`, `Ok` and own enums that the function itself makes.
 - After a check that did not stop the program, its condition is true. After `v[i]`, `i` is an index of `v`, and after a call, the `requires` clauses of the function were true.
@@ -710,7 +710,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Use `string.char_count(s)` as the end of the loop. Then `s[i]` and `string.char_at(s, i)` have a proof, as long as nothing changes `s` between. For all characters in their order, `for c in char.chars(s)` (`std.char`) is faster, because `s[i]` counts from the start of the text each time. For the bytes, use `bytes.from_string(s)[i]`.
 
-A normal `aic check` does not follow the lengths, because this needs more time. `aic build` follows them only for [steps of integers](#overflow-checks-that-a-build-leaves-out).
+A normal `liyana check` does not follow the lengths, because this needs more time. `liyana build` follows them only for [steps of integers](#overflow-checks-that-a-build-leaves-out).
 
 Example: `examples/verify/known_lengths.aic`.
 
@@ -796,7 +796,7 @@ name = "shop"
 panic = "deny"
 ```
 
-Then an open place in the package is the error `E4021` of `aic check`, `aic build` and `aic run`, and the editor shows it:
+Then an open place in the package is the error `E4021` of `liyana check`, `liyana build` and `liyana run`, and the editor shows it:
 
 ```text
 error[E4021]: `a + b` can overflow, and this stops the program
@@ -805,7 +805,7 @@ error[E4021]: `a + b` can overflow, and this stops the program
       help: the compiler knows: a is any Int (a parameter); b is any Int (a parameter)
 ```
 
-`panic = "warn"` gives a warning for each place and the number of all places (`E4024`). It is for a package on its way to `"deny"`. Without the key nothing changes, and `aic init` does not write it.
+`panic = "warn"` gives a warning for each place and the number of all places (`E4024`). It is for a package on its way to `"deny"`. Without the key nothing changes, and `liyana init` does not write it.
 
 There are three ways to close a place. Try them in this order:
 
@@ -833,16 +833,16 @@ fn main() -> Int effects { io } capabilities { io } {
 - `#[may_panic(..)]` stands before a function or method with a body. It accepts all places of one kind in this function, and not those in the functions that it calls. For two kinds, write it twice.
 - The kinds are those of the [table](#the-places-that-can-stop-a-program): `overflow`, `index`, `division`, `shift`, `requires`, `ensures` and `invariant`. Without a kind or without a reason, it is `E4022`.
 - One that accepts nothing gets the warning `E4023`.
-- `aic check --show-checks` lists the accepted places with their reasons, and `aic diff --semantic` shows a new one (`accepted_places_changed`).
+- `liyana check --show-checks` lists the accepted places with their reasons, and `liyana diff --semantic` shows a new one (`accepted_places_changed`).
 
 What is allowed without an attribute:
 
 - **A call of `panic`.** The code shows it, so it is no mistake. The list has it. The same is true for a call of a function from `std` or from another package that has the effect `panic`, such as `assert`.
 - **A counter** that needs more than 100 years to overflow.
 - **An `ensures` clause of a C function.** Nothing can prove what C code returns. The program checks the clause after each call.
-- **The functions for `aic test`**, and the files outside of `src`, such as tests and examples.
+- **The functions for `liyana test`**, and the files outside of `src`, such as tests and examples.
 
-A proof that [counts on the invariant of a struct](#an-invariant-of-a-value-from-other-code) is enough in a package with a `main` function: the compiler sees the whole program. This holds for this program only, and `--show-checks` says so. In a package without `main`, and for `aic build --artifact lib` or `obj`, such a place is an error, because other code can leave a broken struct. Compare the values in the function, or write a `requires` clause.
+A proof that [counts on the invariant of a struct](#an-invariant-of-a-value-from-other-code) is enough in a package with a `main` function: the compiler sees the whole program. This holds for this program only, and `--show-checks` says so. In a package without `main`, and for `liyana build --artifact lib` or `obj`, such a place is an error, because other code can leave a broken struct. Compare the values in the function, or write a `requires` clause.
 
 **Each package has a setting of its own.** Your setting says nothing about a dependency, and the setting of a dependency gives no errors in your program. `--show-checks` names the dependencies that are not strict:
 
@@ -863,7 +863,7 @@ The list also says how many calls of `panic`, `assert` and the like there are. T
 
 The program does not change: each check stays, also at a place with a proof. The answers need no `z3` and are the same on each computer. A new version of the compiler can prove more. The proofs need time, so a check of a strict package takes longer.
 
-`aic suggest-contracts` and `aic check --show-checks` work with open places too, and help to close them.
+`liyana suggest-contracts` and `liyana check --show-checks` work with open places too, and help to close them.
 
 Example: `examples/verify/strict_package/`.
 
@@ -930,16 +930,16 @@ Each program checks the promise of a dependency again, with all of its code. Whe
 
 `#[no_panic]` and `panic = "deny"` answer two questions. The setting is about each place in your own package, and allows a call of `panic`. The attribute is about one function with everything below it, and allows no panic at all. A strict package has more proofs, so it is easier to write such functions there.
 
-The compiler makes the code of the whole program with all checks for this answer, and only when a function has the attribute. Then a check of a large program takes a few seconds longer. `aic diff --semantic` reports a promise that is gone as a breaking change. On anything else than a function with a body, with arguments or twice, the attribute is `E1386`.
+The compiler makes the code of the whole program with all checks for this answer, and only when a function has the attribute. Then a check of a large program takes a few seconds longer. `liyana diff --semantic` reports a promise that is gone as a breaking change. On anything else than a function with a body, with arguments or twice, the attribute is `E1386`.
 
 Examples: [`no_panic.aic`](../../examples/verify/no_panic.aic) and [`no_panic_invalid.aic`](../../examples/verify/no_panic_invalid.aic).
 
 ## What a program believes without a proof
 
-`aic check --trust` is for a person or an agent that reviews a program. It names the parts that the compiler only believes:
+`liyana check --trust` is for a person or an agent that reviews a program. It names the parts that the compiler only believes:
 
 ```text
-$ aic check examples/verify/trust_report.aic --trust
+$ liyana check examples/verify/trust_report.aic --trust
 trust: trust_report.aic
 C functions: 2
   trust_report.aic:14: extern "C" fn labs(value: Int) -> Int
@@ -995,7 +995,7 @@ what no report can show: docs/reference/contracts.md#what-the-trust-report-canno
 - **Packages without `panic = "deny"`**, other than your own.
 - **Functions of the runtime** that the program reaches, as a number for each module of `std`. Their code is a part of the compiler or written in C. The language itself needs a part of the runtime too, for example for memory, and to join texts. This part is not in the numbers.
 
-**Which code is in the report.** A package can have several entry files, and each one has a report of its own. It has the code of the program: the entry file and each module that it imports, directly or through another module, also from other packages. When a package has a module that nothing imports, its C functions are not in the report, because the program does not have them. A C function without a use is in the report when its module is imported. The report leaves out the functions for `aic test` and says how many there are.
+**Which code is in the report.** A package can have several entry files, and each one has a report of its own. It has the code of the program: the entry file and each module that it imports, directly or through another module, also from other packages. When a package has a module that nothing imports, its C functions are not in the report, because the program does not have them. A C function without a use is in the report when its module is imported. The report leaves out the functions for `liyana test` and says how many there are.
 
 **Other packages.** The text lists their C functions, their `unsafe` code and their accepted places, and only counts their other places for each kind. `--json` lists each of these places too. For `std` there are only numbers, in both forms, for all functions of the imported modules.
 
@@ -1018,7 +1018,7 @@ Example: `examples/verify/trust_report.aic`. For tools: [the schema](../agent-to
 
 ## Clauses that say nothing
 
-A clause is a promise only when some value would break it. `aic check` warns about one that is true for each value (`E4018`):
+A clause is a promise only when some value would break it. `liyana check` warns about one that is true for each value (`E4018`):
 
 ```aic
 fn half(n: Int) -> Int ensures result >= 0 || result < 0 { n / 2 }

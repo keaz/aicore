@@ -191,7 +191,7 @@ impl Parser {
         };
         self.refuse_extern_clause();
         let no_measure = NoMeasure {
-            reason: "an `extern` function has no body in AICore, so it cannot have a `decreases` clause",
+            reason: "an `extern` function has no body in Liyana, so it cannot have a `decreases` clause",
             help: "remove the clause; the compiler does not know whether C code ends",
         };
         let contract = self.parse_contract_clauses(Some(no_measure))?;
@@ -253,7 +253,7 @@ impl Parser {
 
         let clauses = self.current_span();
         let no_measure = NoMeasure {
-            reason: "an `intrinsic` function has no body in AICore, so it cannot have a `decreases` clause",
+            reason: "an `intrinsic` function has no body in Liyana, so it cannot have a `decreases` clause",
             help: "remove the clause",
         };
         let mut contract = self.parse_contract_clauses(Some(no_measure))?;

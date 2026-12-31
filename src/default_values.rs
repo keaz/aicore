@@ -1,5 +1,5 @@
 //! A first value for each type of the language and of `std` that has one.
-//! `aic scaffold` and `aic synthesize` write it into a function that has no body yet.
+//! `liyana scaffold` and `liyana synthesize` write it into a function that has no body yet.
 
 use crate::ast::{TypeExpr, TypeKind};
 use crate::const_eval::NumKind;

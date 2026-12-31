@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use aicore::fuzzing::{
+use liyana::fuzzing::{
     load_corpus, release_gate_ok, replay_regressions, run_seeded_fuzz, write_crash_repro_artifacts,
     FuzzConfig, FuzzTarget,
 };
@@ -103,7 +103,7 @@ fn parser_terminates_within_step_budget_on_repo_sources_and_recovery_mutations()
         .spawn(move || {
             for (idx, (_, source)) in worker_inputs.iter().enumerate() {
                 let (_program, diagnostics, stats) =
-                    aicore::parser::parse_with_stats(source, "termination.aic");
+                    liyana::parser::parse_with_stats(source, "termination.aic");
                 let hit_e1099 = diagnostics.iter().any(|d| d.code == "E1099");
                 if tx.send((idx, stats, hit_e1099)).is_err() {
                     return;

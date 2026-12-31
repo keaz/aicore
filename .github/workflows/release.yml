@@ -109,7 +109,7 @@ jobs:
         # on the oldest runner. docs/release/verify-download.md names its version.
         os: ${{ fromJSON(inputs.windows && '["ubuntu-22.04", "macos-latest", "windows-latest"]' || '["ubuntu-22.04", "macos-latest"]') }}
     env:
-      PROGRAM: target/release/aic${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      PROGRAM: target/release/liyana${{ matrix.os == 'windows-latest' && '.exe' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -129,7 +129,7 @@ jobs:
 
       # Without a cache: the program comes only from this commit and `Cargo.lock`.
       - name: Build binary
-        run: cargo build --release --locked --bin aic
+        run: cargo build --release --locked --bin liyana --bin aic
 
       - name: Compute release target
         shell: bash

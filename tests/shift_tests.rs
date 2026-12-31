@@ -62,9 +62,9 @@ fn output(folder: &Path, source: &str, options: &[&str]) -> String {
     let file = folder.join("main.aic");
     fs::write(&file, source).expect("write the source");
     let program = folder.join("program");
-    let mut build = Command::new(support::aic());
+    let mut build = Command::new(support::liyana());
     build.arg("build").arg(&file).arg("-o").arg(&program);
-    let built = build.args(options).output().expect("run aic build");
+    let built = build.args(options).output().expect("run liyana build");
     let errors = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{options:?}: {errors}");
     let ran = Command::new(&program).output().expect("run the program");
@@ -225,12 +225,12 @@ fn the_repl_reports_wrong_shifts_and_overflow() {
             "error: integer_overflow{op:neg,type:Int}: Int negation overflows",
         ),
     ];
-    let mut repl = Command::new(support::aic())
+    let mut repl = Command::new(support::liyana())
         .arg("repl")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("run aic repl");
+        .expect("run liyana repl");
     let mut input = repl.stdin.take().expect("stdin");
     for (line, _) in cases {
         writeln!(input, "{line}").expect("write a line");

@@ -8,7 +8,7 @@ use tempfile::tempdir;
 mod support;
 
 fn run_aic_in_dir(cwd: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(cwd)
         .output()

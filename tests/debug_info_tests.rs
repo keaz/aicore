@@ -1,4 +1,4 @@
-//! `aic build --debug-info`: what a debugger finds in a finished program.
+//! `liyana build --debug-info`: what a debugger finds in a finished program.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -179,7 +179,7 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
         let mut args = vec!["build", root.to_str().expect("path"), "--debug-info", "-o"];
         args.push(&program);
         args.extend(options);
-        run(support::aic(), &args).expect("aic");
+        run(support::liyana(), &args).expect("aic");
         program
     };
 
@@ -205,7 +205,7 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     // A large program is built in parts, and each part has its own debug information.
     let args = ["build", root.to_str().expect("path"), "--debug-info", "-o"];
     let in_parts = root.join("in_parts").to_str().expect("path").to_string();
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .arg(&in_parts)
         .env("AIC_BUILD_PARTS", "16")
@@ -254,7 +254,7 @@ fn old_symbols_do_not_belong_to_a_new_program() {
     let program = program.to_str().expect("path");
     let build = |source: &str, options: &[&str]| {
         fs::write(dir.path().join("main.aic"), source).expect("write source");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["build", "main.aic", "-o", program])
             .args(options)
             .current_dir(dir.path())

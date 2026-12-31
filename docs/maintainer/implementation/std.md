@@ -114,7 +114,7 @@ fn demo() -> Int {
 
 ## API doc command (E6-T4)
 
-`src/docgen.rs` + CLI `aic doc`:
+`src/docgen.rs` + CLI `liyana doc`:
 
 - Emits deterministic docs to output directory (default `docs/api`).
 - Produces:
@@ -137,9 +137,9 @@ fn demo() -> Int {
 - Compatibility baseline:
   - `docs/std-api-baseline.json`
 - Policy lint command:
-  - `aic std-compat --check --baseline docs/std-api-baseline.json`
+  - `liyana std-compat --check --baseline docs/std-api-baseline.json`
 - Constants and type aliases have the kinds `const` and `type` since schema version 3. `StdApiSymbol::declaration` reads the internal names of older baselines.
-- `visibility`, `crate_fields` and the methods are in the baseline since schema version 4. `resolver::effective_visibility` decides for `std`, where no modifier means public; `aic diff --semantic` uses it too. `visibility_changes` compares two snapshots, and `CompatReport` has breaking and compatible ones.
+- `visibility`, `crate_fields` and the methods are in the baseline since schema version 4. `resolver::effective_visibility` decides for `std`, where no modifier means public; `liyana diff --semantic` uses it too. `visibility_changes` compares two snapshots, and `CompatReport` has breaking and compatible ones.
 - `unstable` is in the baseline since schema version 6. `compare_snapshots` leaves out the symbols that the baseline has as unstable, and `new_marks` finds the stable ones that get the mark.
 - `src/unstable.rs` reports the uses of unstable parts (`E6010`) after the other checks, only for a program without errors. It asks the search of the editor (`lsp_names::Names::uses`) for each part, so a new way to name a declaration has to be known there. A program that loads no part with the mark pays nothing.
 - `tests/internal_names_tests.rs` runs the tools on a project that imports all of `std` and looks for internal names in their output.
@@ -217,8 +217,8 @@ Diagnostics:
 
 - `std.rand` gains `secure_bytes`, `secure_int` and `secure_range` (`Result[_, RandError]`, `effects { rand }`). Their intrinsics (`aic_rand_secure_*_intrinsic`) are bound in `INTRINSIC_BINDING_EXPECTATIONS` to `aic_rt_rand_secure_bytes` / `_int` / `_range`, lowered in `src/codegen/generator_io.rs` (`gen_rand_secure_*_call`, `wrap_rand_result`; error codes 1/2/3 map to `InvalidInput` / `Unavailable` / `Internal`). The runtime (`src/codegen/runtime/part01.c`) reads the OS generator through `aic_rt_os_random_fill`: `BCryptGenRandom` (Windows, linked with `-lbcrypt`), `getrandom` (Linux, `/dev/urandom` on `ENOSYS`), `getentropy` (macOS, FreeBSD, OpenBSD), `/dev/urandom` elsewhere. There is no PRNG fallback, and the test seeds do not apply. `aic_rt_crypto_fill_random` (behind `crypto.random_bytes`) now uses the same function; it used to fall back to the seeded PRNG, and always used it on Windows.
 - `std.testing` (`std/testing.aic`) provides `assert`, `assert_eq`, `assert_ne`, the `_msg` forms and `fail`. `assert_eq[T: AssertValue]` prints both values; `AssertValue` is implemented for the integer and float types, `Bool`, `Char` and `String`. The report format is documented in `docs/std-api/testing.md`.
-- Time limit of a test (`--timeout`): `src/test_program/run.rs` runs every program of `aic test` and `aic coverage`. Two threads read what the program writes, and the runner waits for the end of both outputs until the deadline; so it needs no polling for a program that ends in time. An attribute or property test keeps its text in the mock buffers of `runtime/part01.c`, where the runner cannot see it: `aic_rt_mock_stop_over_limit` ends the program at the same 64 MiB, with exit code 72 and a message, and the runner takes both together as the sign. `RunSettings` carries the limit and the recorder of `aic coverage` to the three runners. Tests: `tests/test_time_limit_tests.rs`. Example: `examples/test/endless_loop.aic`.
-- Test runners: `test_harness::parse_assertion_failure` reads the report from a failed test's output into `HarnessCase.assertion` (`aic test --json`).
+- Time limit of a test (`--timeout`): `src/test_program/run.rs` runs every program of `liyana test` and `liyana coverage`. Two threads read what the program writes, and the runner waits for the end of both outputs until the deadline; so it needs no polling for a program that ends in time. An attribute or property test keeps its text in the mock buffers of `runtime/part01.c`, where the runner cannot see it: `aic_rt_mock_stop_over_limit` ends the program at the same 64 MiB, with exit code 72 and a message, and the runner takes both together as the sign. `RunSettings` carries the limit and the recorder of `liyana coverage` to the three runners. Tests: `tests/test_time_limit_tests.rs`. Example: `examples/test/endless_loop.aic`.
+- Test runners: `test_harness::parse_assertion_failure` reads the report from a failed test's output into `HarnessCase.assertion` (`liyana test --json`).
 - Compiler fixes found on the way:
   - Trait-bound method calls (`v.show()` with `T: Show`) failed with `E1228` in any file with a `module` line: `find_trait_bound_method` looked the current function up by its `module::name` key in the bare-name map. It now uses `fn_sig_for_key` and `lookup_trait_info`.
   - `Char` receivers were missing from codegen's `method_receiver_type_name` (`E5012` for `impl Trait[Char]` methods).
@@ -226,7 +226,7 @@ Diagnostics:
   - A resource local (`Map`, `Set`, file handle, ...) moved into a returned struct or enum (`Holder { m: m }`, `Ok(Holder { m: m })`) was closed at function exit, so the caller got an empty map. Tail and `return` move-marking now runs when the returned type contains such a resource (`type_contains_explicit_drop`), not only when it is one.
   - Panics inside functions of other modules printed a line and column of the entry file. Now they name their own file (`src/codegen/panic_place.rs`).
 - Tests: `tests/std_essentials_tests.rs`; unit tests for the report parser in `src/test_harness.rs`.
-- Examples: `examples/crypto/secure_token.aic`, `examples/test/std_testing_asserts.aic`; `examples/e7/test_framework/tests.aic` now imports `std.testing` and passes `aic check`.
+- Examples: `examples/crypto/secure_token.aic`, `examples/test/std_testing_asserts.aic`; `examples/e7/test_framework/tests.aic` now imports `std.testing` and passes `liyana check`.
 
 ## Comments and Examples of Std (#534)
 

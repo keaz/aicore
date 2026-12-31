@@ -61,7 +61,7 @@ fn run(option: &str, source: &str) -> String {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", option])
         .arg(&file)
         .output()

@@ -9,16 +9,16 @@ profitability test and native timing on that architecture too.
 
 ## Reproduce
 
-Use a release `aic` with matching `std`, Python 3.10 or later, Clang, LLVM
+Use a release `liyana` with matching `std`, Python 3.10 or later, Clang, LLVM
 tools and Rust with the arm64 and x86-64 targets for the host OS. Run on a
 64-bit Mac or Linux machine. From the repository root, for example on macOS,
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-cargo build --locked --release --bin aic
+cargo build --locked --release --bin liyana
 dir=benchmarks/comparison/reductions
 python3 -B "$dir/test_reductions.py"
-python3 -B "$dir/reductions.py" target/release/aic target/reductions \
+python3 -B "$dir/reductions.py" target/release/liyana target/reductions \
   --llvm-bin "$(brew --prefix llvm)/bin"
 ```
 

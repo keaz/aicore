@@ -51,7 +51,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ## Run it
 Save the program as `words.aic`, and run it:
 ```bash
-aic run words.aic
+liyana run words.aic
 ```
 
 Expected output:

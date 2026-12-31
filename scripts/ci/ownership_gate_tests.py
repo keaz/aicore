@@ -27,8 +27,8 @@ spec.loader.exec_module(gate)
 gate_report = sys.modules["gate_report"]
 exemptions = sys.modules["exemptions"]
 
-# `aic check SOURCE --report-ownership=full --json` writes the program as its report, and
-# `aic diff --ownership --before OLD --after NEW --json` compares two of them. The file
+# `liyana check SOURCE --report-ownership=full --json` writes the program as its report, and
+# `liyana diff --ownership --before OLD --after NEW --json` compares two of them. The file
 # `compiler.json` next to it stands for a change of the compiler: other words for some words.
 COMPILER = r"""#!%s
 import json, os, sys
@@ -205,8 +205,8 @@ class Ownership(unittest.TestCase):
         self.assertEqual(
             two["commands"],
             [
-                "aic check programs/two.aic --report-ownership=full --json > now.json",
-                "aic diff --ownership --before reviewed/two.json --after now.json",
+                "liyana check programs/two.aic --report-ownership=full --json > now.json",
+                "liyana diff --ownership --before reviewed/two.json --after now.json",
             ],
         )
         self.compiler()
@@ -273,7 +273,7 @@ class Ownership(unittest.TestCase):
             (lambda: self.write("programs/three", {"main": "free"}), "no reviewed report"),
             (lambda: (self.root / "programs/two.aic").unlink(), "the program is gone"),
             (lambda: reviewed.write_text(other), "model_differs: make both reports"),
-            (lambda: reviewed.write_text("{"), "`aic diff` ended with 1"),
+            (lambda: reviewed.write_text("{"), "`liyana diff` ended with 1"),
         ):
             with self.subTest(reason=reason):
                 change()
@@ -384,7 +384,7 @@ class Ownership(unittest.TestCase):
         self.write("std/costs", {"std.costs::f": "free"})
         code, result, output = self.gate("--against", "main", AIC_REQUIRE_OWNERSHIP="1")
         self.assertEqual((code, self.verdicts(result, 1)), (0, {"std": "not_compared"}), output)
-        self.assertIn("std/costs.aic: `aic check` ended with 1: E1000: old", output)
+        self.assertIn("std/costs.aic: `liyana check` ended with 1: E1000: old", output)
 
     def test_an_older_commit_without_reports_is_said(self):
         self.git("init", "-q", "-b", "main")

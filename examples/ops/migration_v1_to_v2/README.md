@@ -1,6 +1,6 @@
 # Migration v1 to v2 Demo
 
-This directory contains intentionally legacy inputs used by `aic migrate`.
+This directory contains intentionally legacy inputs used by `liyana migrate`.
 
 ## Contents
 
@@ -10,17 +10,17 @@ This directory contains intentionally legacy inputs used by `aic migrate`.
 ## Dry-run report
 
 ```bash
-aic migrate examples/ops/migration_v1_to_v2 --dry-run --json
+liyana migrate examples/ops/migration_v1_to_v2 --dry-run --json
 ```
 
 ## Apply migration and write report
 
 ```bash
-aic migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
+liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
 ```
 
 ## Verify migrated source
 
 ```bash
-aic check examples/ops/migration_v1_to_v2/src/main.aic
+liyana check examples/ops/migration_v1_to_v2/src/main.aic
 ```

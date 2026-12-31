@@ -67,7 +67,7 @@ pub(super) struct Source<'a> {
     /// The name of the file in the folder of the build.
     file: &'a str,
     flags: Vec<String>,
-    /// What an error says that `aic` was doing.
+    /// What an error says that `liyana` was doing.
     action: &'a str,
     /// Borrow the text emitted by the compiler. The C runtime and the parts
     /// of an optimized program already have files of their own.

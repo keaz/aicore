@@ -50,7 +50,7 @@ fn same(a: String, b: String) -> String { if a == b { a } else { f"{a} but {b}" 
 "#;
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .output()
@@ -724,7 +724,7 @@ fn another_directory_is_refused() -> () effects { fs, panic } capabilities { fs 
 fn main() -> Int { 0 }
 "#;
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write the program");
-    let out = Command::new(support::aic())
+    let out = Command::new(support::liyana())
         .args(["test", "main.aic"])
         .current_dir(work.path())
         .env("TMPDIR", &tmp)

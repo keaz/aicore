@@ -38,7 +38,7 @@ fn main() -> Int effects { env, fs, io } capabilities { env, fs, io } {
 
 ## CLI manifest thresholds (`aic.toml`)
 
-The `aic metrics` command also loads deterministic threshold configuration from the nearest
+The `liyana metrics` command also loads deterministic threshold configuration from the nearest
 `aic.toml` file using a `[metrics]` section:
 
 ```toml
@@ -53,5 +53,5 @@ max_nesting_depth = 4
 Behavior:
 
 - All threshold keys are optional.
-- `aic metrics --check` uses configured thresholds.
+- `liyana metrics --check` uses configured thresholds.
 - `--max-cyclomatic` overrides configured `max_cyclomatic` for that invocation.

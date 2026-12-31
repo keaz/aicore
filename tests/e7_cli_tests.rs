@@ -3,9 +3,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use aicore::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
-use aicore::driver::sort_and_cap_diagnostics;
-use aicore::telemetry::read_events;
+use liyana::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
+use liyana::driver::sort_and_cap_diagnostics;
+use liyana::telemetry::read_events;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
@@ -18,7 +18,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -33,7 +33,7 @@ fn canonical_slash(path: &std::path::Path) -> String {
 }
 
 fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(cwd)
         .output()
@@ -45,7 +45,7 @@ fn run_aic_in_dir_with_env(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> std::process::Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(cwd);
     for (key, value) in envs {
         command.env(key, value);
@@ -54,7 +54,7 @@ fn run_aic_in_dir_with_env(
 }
 
 fn run_aic_with_env(args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(repo_root());
     for (key, value) in envs {
         command.env(key, value);
@@ -63,7 +63,7 @@ fn run_aic_with_env(args: &[&str], envs: &[(&str, &str)]) -> std::process::Outpu
 }
 
 fn run_repl_session(args: &[&str], input: &str) -> std::process::Output {
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .stdin(Stdio::piped())
@@ -713,7 +713,7 @@ impl DaemonHarness {
     }
 
     fn spawn_with_env(cwd: &std::path::Path, envs: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(support::aic())
+        let mut child = Command::new(support::liyana())
             .arg("daemon")
             .current_dir(cwd)
             .envs(envs.iter().copied())
@@ -765,7 +765,7 @@ fn cli_help_snapshots_are_stable() {
     let main_help = run_aic(&["--help"]);
     assert!(main_help.status.success());
     let main_help_text = String::from_utf8_lossy(&main_help.stdout);
-    assert!(main_help_text.contains("Usage: aic <COMMAND>"));
+    assert!(main_help_text.contains("Usage: liyana <COMMAND>"));
     for command in [
         "init",
         "setup",
@@ -815,7 +815,7 @@ fn cli_help_snapshots_are_stable() {
     let check_help = run_aic(&["check", "--help"]);
     assert!(check_help.status.success());
     let check_help_text = String::from_utf8_lossy(&check_help.stdout);
-    assert!(check_help_text.contains("Usage: aic check [OPTIONS] [INPUT]"));
+    assert!(check_help_text.contains("Usage: liyana check [OPTIONS] [INPUT]"));
     for flag in [
         "--json",
         "--sarif",
@@ -838,7 +838,7 @@ fn cli_help_snapshots_are_stable() {
     let ast_help = run_aic(&["ast", "--help"]);
     assert!(ast_help.status.success());
     let ast_help_text = String::from_utf8_lossy(&ast_help.stdout);
-    assert!(ast_help_text.contains("Usage: aic ast"));
+    assert!(ast_help_text.contains("Usage: liyana ast"));
     for flag in ["--json", "--offline"] {
         assert!(
             ast_help_text.contains(flag),
@@ -954,7 +954,7 @@ fn cli_help_snapshots_are_stable() {
     assert!(verify_intrinsics_help.status.success());
     let verify_intrinsics_help_text = String::from_utf8_lossy(&verify_intrinsics_help.stdout);
     assert!(
-        verify_intrinsics_help_text.contains("Usage: aic verify-intrinsics [OPTIONS] [INPUT]"),
+        verify_intrinsics_help_text.contains("Usage: liyana verify-intrinsics [OPTIONS] [INPUT]"),
         "verify-intrinsics help mismatch:\n{verify_intrinsics_help_text}"
     );
     assert!(
@@ -1505,7 +1505,7 @@ fn context_command_emits_ranked_context_window_payload() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         first.stdout, second.stdout,
-        "aic context --json output must be deterministic"
+        "liyana context --json output must be deterministic"
     );
 }
 
@@ -1808,7 +1808,7 @@ fn scaffold_outputs_are_compile_clean_for_happy_path_inputs() {
     assert_eq!(
         harness.status.code(),
         Some(0),
-        "aic test failed: {}",
+        "liyana test failed: {}",
         String::from_utf8_lossy(&harness.stderr)
     );
     let harness_json: Value = serde_json::from_slice(&harness.stdout).expect("test json");
@@ -1891,7 +1891,7 @@ fn scaffold_help_and_docs_are_consistent() {
 
     assert!(readme.contains("scaffold-guide.md"));
     assert!(cli_contract_doc.contains("Stable `scaffold` flags include"));
-    assert!(playbook.contains("aic scaffold struct|enum|fn|match|test"));
+    assert!(playbook.contains("liyana scaffold struct|enum|fn|match|test"));
     assert!(ai_impl.contains("docs/agent-tooling/scaffold-guide.md"));
 
     let struct_blocks = extract_markdown_fenced_blocks_after(&scaffold_doc, "## Struct", 2);
@@ -2025,7 +2025,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         first.stdout, second.stdout,
-        "aic synthesize --json output must be deterministic"
+        "liyana synthesize --json output must be deterministic"
     );
 
     let artifacts = synth_json["artifacts"].as_array().expect("artifacts");
@@ -2261,7 +2261,7 @@ fn testgen_command_emits_deterministic_harness_artifacts_and_runs_them() {
     assert_eq!(boundary_second.status.code(), Some(0));
     assert_eq!(
         boundary_first.stdout, boundary_second.stdout,
-        "aic testgen --json output must be deterministic for fixed seed"
+        "liyana testgen --json output must be deterministic for fixed seed"
     );
 
     for args in [
@@ -2714,7 +2714,7 @@ fn checkpoint_command_round_trips_restore_and_emits_deterministic_diff() {
     assert_eq!(diff_second.status.code(), Some(0));
     assert_eq!(
         diff_first.stdout, diff_second.stdout,
-        "aic checkpoint diff --json output must be deterministic"
+        "liyana checkpoint diff --json output must be deterministic"
     );
 
     let restore_output = run_aic_in_dir(
@@ -3743,7 +3743,7 @@ fn repl_persists_state_and_supports_meta_commands() {
     );
 
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("aic repl ready"));
+    assert!(text.contains("liyana repl ready"));
     assert!(text.contains("x = 41 : Int"), "stdout:\n{text}");
     assert!(text.contains("42 : Int"), "stdout:\n{text}");
     assert!(text.contains("\nInt\n"), "stdout:\n{text}");
@@ -3919,7 +3919,7 @@ fn check_shows_the_cause_and_says_what_it_leaves_out() {
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
-/// A `spec fn` is input for `aic synthesize`. One error says so, and the rest of the file
+/// A `spec fn` is input for `liyana synthesize`. One error says so, and the rest of the file
 /// still counts.
 #[test]
 fn check_says_what_a_spec_is_for() {
@@ -3951,7 +3951,10 @@ fn never_reached() {}
         let message = last["message"].as_str().expect("a message");
         assert!(message.ends_with("describes a function, and is no part of a program"));
         let help = last["help"][0].as_str().expect("a help");
-        assert!(help.starts_with("`aic synthesize --from spec "), "{help}");
+        assert!(
+            help.starts_with("`liyana synthesize --from spec "),
+            "{help}"
+        );
     }
 }
 
@@ -5540,13 +5543,13 @@ fn explain_and_contract_commands_work() {
 
 #[test]
 fn debug_dap_reports_missing_backend_when_path_is_empty() {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["debug", "dap"])
         .current_dir(repo_root())
         .env("PATH", "")
         .env_remove("AIC_DEBUG_ADAPTER")
         .output()
-        .expect("run aic debug dap with empty PATH");
+        .expect("run liyana debug dap with empty PATH");
     assert_eq!(
         output.status.code(),
         Some(3),
@@ -5612,7 +5615,7 @@ fn ast_command_emits_deterministic_typed_json_shape() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         first.stdout, second.stdout,
-        "aic ast --json output must be deterministic"
+        "liyana ast --json output must be deterministic"
     );
 
     let payload: Value = serde_json::from_slice(&first.stdout).expect("ast json");
@@ -5813,7 +5816,7 @@ fn testgen_schema_references_are_consistent_in_contract_and_docs() {
         "agent tooling README missing schema reference"
     );
     assert!(
-        tooling_readme.contains("aic testgen --strategy"),
+        tooling_readme.contains("liyana testgen --strategy"),
         "agent tooling README missing testgen command reference"
     );
 
@@ -6120,7 +6123,7 @@ fn check_reports_unsupported_trait_members_without_hanging() {
     // promptly. The bound is generous to tolerate slow CI process startup.
     assert!(
         elapsed < std::time::Duration::from_secs(10),
-        "aic check took {elapsed:?}"
+        "liyana check took {elapsed:?}"
     );
     let diags: Value = serde_json::from_slice(&output.stdout).expect("diagnostics json");
     let codes: Vec<&str> = diags
@@ -6179,7 +6182,7 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
                 break;
             }
         }
-        let output = output.expect("aic check output");
+        let output = output.expect("liyana check output");
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -6190,7 +6193,7 @@ fn check_single_file_is_fast_regardless_of_path_form_and_cwd() {
         );
         assert!(
             elapsed < std::time::Duration::from_secs(1),
-            "aic check took {elapsed:?} for cwd={} file={file}",
+            "liyana check took {elapsed:?} for cwd={} file={file}",
             cwd.display()
         );
     }
@@ -7141,7 +7144,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
 }
 "#;
     fs::write(project.path().join("wait.aic"), source).expect("write source");
-    let mut run = Command::new(support::aic())
+    let mut run = Command::new(support::liyana())
         .args(["run", "wait.aic"])
         .current_dir(project.path())
         .stdout(std::process::Stdio::piped())
@@ -7152,7 +7155,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
     output.read_line(&mut line).expect("read output");
     assert_eq!(line, "started\n");
 
-    // Nothing in `aic` can react to this signal.
+    // Nothing in `liyana` can react to this signal.
     run.kill().expect("stop aic");
     run.wait().expect("wait for aic");
 
@@ -7302,7 +7305,7 @@ fn a_program_with_tls_does_not_build_without_openssl() {
     let no_package = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
     let aic = |args: &[&str], envs: &[(&str, &str)]| {
         let output = run_aic_in_dir_with_env(folder.path(), args, envs);
-        // `aic test` has the error in its report, the others write it to stderr.
+        // `liyana test` has the error in its report, the others write it to stderr.
         let text = [output.stdout, output.stderr].concat();
         let text = String::from_utf8_lossy(&text).into_owned();
         (output.status.code(), text)
@@ -8706,7 +8709,7 @@ fn pkg_private_registry_auth_and_scope_workflow() {
 
 #[test]
 fn an_address_is_no_registry() {
-    // It was read as a folder, so `aic pkg search` found no packages (defect 116).
+    // It was read as a folder, so `liyana pkg search` found no packages (defect 116).
     let project = tempdir().expect("project");
     write_consumer_project(project.path());
     let root = project.path().to_str().expect("path");
@@ -8715,7 +8718,7 @@ fn an_address_is_no_registry() {
         let diag = expect_package_diagnostic(output, "E2116");
         assert_eq!(
             diag["message"],
-            format!("{place} has an address, and `aic` supports only a folder as a registry")
+            format!("{place} has an address, and `liyana` supports only a folder as a registry")
         );
         assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
     };
@@ -9381,7 +9384,7 @@ fn a_build_does_not_change_the_published_package() {
         .collect();
     assert_eq!(names, ["aic.toml", "src/main.aic"]);
 
-    // A file with the name of a program and another content is no program of `aic build`.
+    // A file with the name of a program and another content is no program of `liyana build`.
     fs::write(util.join("main.o"), "notes").expect("write a file");
     run(&["pkg", "publish", "util", "--registry", "notes"]);
     let notes = files_below(&dir.path().join("notes/packages/util/1.0.0"));
@@ -9394,7 +9397,7 @@ fn commands_leave_out_what_a_build_wrote() {
     let dir = tempdir().expect("tempdir");
     let app = dir.path().join("app");
     copy_dir_recursive(&repo_root().join("examples/e7/spec_first"), &app);
-    // `aic coverage` cannot read the files with specs.
+    // `liyana coverage` cannot read the files with specs.
     let specs = dir.path().join("specs");
     fs::rename(app.join("specs"), &specs).expect("move the specs");
     let test = "#[test]\nfn a_test() -> () {\n    assert(true);\n}\n";
@@ -10064,7 +10067,7 @@ fn doc_command_std_net_json_includes_all_declared_functions() {
 
     assert_eq!(
         documented_functions, declared_functions,
-        "std.net function coverage mismatch in aic doc json"
+        "std.net function coverage mismatch in liyana doc json"
     );
 }
 
@@ -10094,7 +10097,7 @@ fn checkpoint_docs_and_contract_references_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     assert!(
-        cli_contract_doc.contains("aic checkpoint"),
+        cli_contract_doc.contains("liyana checkpoint"),
         "cli contract doc missing checkpoint command reference"
     );
     assert!(
@@ -10105,7 +10108,7 @@ fn checkpoint_docs_and_contract_references_are_consistent() {
     let tooling_readme = fs::read_to_string(repo_root().join("docs/agent-tooling/README.md"))
         .expect("read agent tooling README");
     assert!(
-        tooling_readme.contains("aic checkpoint diff"),
+        tooling_readme.contains("liyana checkpoint diff"),
         "agent tooling README missing checkpoint command reference"
     );
 
@@ -10113,7 +10116,7 @@ fn checkpoint_docs_and_contract_references_are_consistent() {
         fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
             .expect("read command playbook");
     assert!(
-        playbook.contains("aic checkpoint"),
+        playbook.contains("liyana checkpoint"),
         "command playbook missing checkpoint command reference"
     );
 }
@@ -10153,7 +10156,7 @@ fn session_docs_and_contract_references_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     assert!(
-        cli_contract_doc.contains("aic session"),
+        cli_contract_doc.contains("liyana session"),
         "cli contract doc missing session command reference"
     );
     assert!(
@@ -10164,7 +10167,7 @@ fn session_docs_and_contract_references_are_consistent() {
     let tooling_readme = fs::read_to_string(repo_root().join("docs/agent-tooling/README.md"))
         .expect("read agent tooling README");
     assert!(
-        tooling_readme.contains("aic session merge"),
+        tooling_readme.contains("liyana session merge"),
         "agent tooling README missing session merge reference"
     );
 
@@ -10172,7 +10175,7 @@ fn session_docs_and_contract_references_are_consistent() {
         fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
             .expect("read command playbook");
     assert!(
-        playbook.contains("aic session"),
+        playbook.contains("liyana session"),
         "command playbook missing session command reference"
     );
 
@@ -10267,15 +10270,15 @@ fn validate_docs_and_contract_references_are_consistent() {
     let cli_contract_doc =
         fs::read_to_string(repo_root().join("docs/cli-contract.md")).expect("read cli contract");
     assert!(
-        cli_contract_doc.contains("aic validate-call"),
+        cli_contract_doc.contains("liyana validate-call"),
         "cli contract doc missing validate-call reference"
     );
     assert!(
-        cli_contract_doc.contains("aic validate-type"),
+        cli_contract_doc.contains("liyana validate-type"),
         "cli contract doc missing validate-type reference"
     );
     assert!(
-        cli_contract_doc.contains("aic suggest --partial"),
+        cli_contract_doc.contains("liyana suggest --partial"),
         "cli contract doc missing suggest reference"
     );
     assert!(
@@ -10298,7 +10301,7 @@ fn validate_docs_and_contract_references_are_consistent() {
         "agent tooling README missing validate-call schema"
     );
     assert!(
-        tooling_readme.contains("aic validate-call"),
+        tooling_readme.contains("liyana validate-call"),
         "agent tooling README missing validate-call command reference"
     );
     assert!(
@@ -10310,11 +10313,11 @@ fn validate_docs_and_contract_references_are_consistent() {
         "agent tooling README missing symbols schema"
     );
     assert!(
-        tooling_readme.contains("aic query"),
+        tooling_readme.contains("liyana query"),
         "agent tooling README missing query command reference"
     );
     assert!(
-        tooling_readme.contains("aic symbols"),
+        tooling_readme.contains("liyana symbols"),
         "agent tooling README missing symbols command reference"
     );
 
@@ -10322,19 +10325,19 @@ fn validate_docs_and_contract_references_are_consistent() {
         fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
             .expect("read command playbook");
     assert!(
-        playbook.contains("aic validate-call"),
+        playbook.contains("liyana validate-call"),
         "command playbook missing validate-call reference"
     );
     assert!(
-        playbook.contains("aic suggest --partial"),
+        playbook.contains("liyana suggest --partial"),
         "command playbook missing suggest partial reference"
     );
     assert!(
-        playbook.contains("aic query"),
+        playbook.contains("liyana query"),
         "command playbook missing query reference"
     );
     assert!(
-        playbook.contains("aic symbols"),
+        playbook.contains("liyana symbols"),
         "command playbook missing symbols reference"
     );
 }
@@ -10365,10 +10368,10 @@ fn language_feature_playbook_is_discoverable_and_grounded_in_reference_docs() {
         "[`pattern-matching.md`](../reference/pattern-matching.md)",
         "[`effects.md`](../reference/effects.md)",
         "[`docs/diagnostic-codes.md`](../diagnostic-codes.md)",
-        "aic fmt <file> --check",
-        "aic check <file> --json",
-        "aic ir <entry> --emit json",
-        "aic diff --semantic <old> <new> --fail-on-breaking",
+        "liyana fmt <file> --check",
+        "liyana check <file> --json",
+        "liyana ir <entry> --emit json",
+        "liyana diff --semantic <old> <new> --fail-on-breaking",
     ] {
         assert!(
             playbook.contains(expected),
@@ -10385,11 +10388,11 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
         fs::read_to_string(repo_root().join("docs/agent-tooling/aic-command-playbook.md"))
             .expect("read command playbook");
     let init_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-init.md"))
-        .expect("read aic init guide");
+        .expect("read liyana init guide");
     let lsp_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-lsp.md"))
-        .expect("read aic lsp guide");
+        .expect("read liyana lsp guide");
     let diff_doc = fs::read_to_string(repo_root().join("docs/agent-tooling/commands/aic-diff.md"))
-        .expect("read aic diff guide");
+        .expect("read liyana diff guide");
 
     for path in [
         "commands/aic-init.md",
@@ -10403,9 +10406,9 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
     }
 
     for link in [
-        "[`aic init`](commands/aic-init.md)",
-        "[`aic lsp`](commands/aic-lsp.md)",
-        "[`aic diff --semantic`](commands/aic-diff.md)",
+        "[`liyana init`](commands/aic-init.md)",
+        "[`liyana lsp`](commands/aic-lsp.md)",
+        "[`liyana diff --semantic`](commands/aic-diff.md)",
     ] {
         assert!(
             playbook.contains(link),
@@ -10415,14 +10418,14 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
 
     for expected in [
         "[Agent-First aic Command Playbook](../aic-command-playbook.md)",
-        "`aic init` never replaces a file.",
-        "aic check src/main.aic --json",
-        "aic run src/main.aic",
-        "aic lock .",
+        "`liyana init` never replaces a file.",
+        "liyana check src/main.aic --json",
+        "liyana run src/main.aic",
+        "liyana lock .",
     ] {
         assert!(
             init_doc.contains(expected),
-            "aic init guide missing `{expected}`"
+            "liyana init guide missing `{expected}`"
         );
     }
 
@@ -10431,11 +10434,11 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
         "JSON-RPC 2.0",
         "Minimal client launch config (stdio):",
         "## Deterministic agent loop handoff",
-        "aic check src/main.aic --json",
+        "liyana check src/main.aic --json",
     ] {
         assert!(
             lsp_doc.contains(expected),
-            "aic lsp guide missing `{expected}`"
+            "liyana lsp guide missing `{expected}`"
         );
     }
 
@@ -10443,12 +10446,12 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
         "[`src/semantic_diff.rs`](../../../src/semantic_diff.rs)",
         "--fail-on-breaking",
         "## Pre/post refactor snapshot workflow",
-        "aic diff --semantic before/main.aic src/main.aic --fail-on-breaking",
+        "liyana diff --semantic before/main.aic src/main.aic --fail-on-breaking",
         "Semantic diff can fail before comparison if parsing/import resolution fails.",
     ] {
         assert!(
             diff_doc.contains(expected),
-            "aic diff guide missing `{expected}`"
+            "liyana diff guide missing `{expected}`"
         );
     }
 }
@@ -10463,9 +10466,9 @@ fn agent_doc_entry_points_use_resolved_relative_links() {
         "[Agent tooling docs index](docs/agent-tooling/README.md)",
         "[Language feature playbook](docs/agent-tooling/language-feature-playbook.md)",
         "[CLI command playbook](docs/agent-tooling/aic-command-playbook.md)",
-        "[aic init deep dive](docs/agent-tooling/commands/aic-init.md)",
-        "[aic lsp deep dive](docs/agent-tooling/commands/aic-lsp.md)",
-        "[aic diff --semantic deep dive](docs/agent-tooling/commands/aic-diff.md)",
+        "[liyana init deep dive](docs/agent-tooling/commands/aic-init.md)",
+        "[liyana lsp deep dive](docs/agent-tooling/commands/aic-lsp.md)",
+        "[liyana diff --semantic deep dive](docs/agent-tooling/commands/aic-diff.md)",
     ] {
         assert!(
             root_readme.contains(expected),
@@ -10737,7 +10740,7 @@ fn expect_package_diagnostic(output: &std::process::Output, code: &str) -> Value
         .unwrap_or_else(|| panic!("missing {code} in {diags:#}"))
 }
 
-/// `code line:column message` of each diagnostic that `aic check` gives for a project
+/// `code line:column message` of each diagnostic that `liyana check` gives for a project
 /// with this manifest.
 fn check_manifest(manifest: &str) -> Vec<String> {
     let project = tempdir().expect("project");
@@ -10779,7 +10782,7 @@ fn check_manifest(manifest: &str) -> Vec<String> {
 
 #[test]
 fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
-    // `aic check` said nothing about them (defect 114).
+    // `liyana check` said nothing about them (defect 114).
     let manifest = concat!(
         "[package] # the package\n",
         "name = \"app#1\" # `#` can be in a string\n",
@@ -10818,7 +10821,7 @@ fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
         ["E2129 1:1 the key `name` is in no section: it does nothing"]
     );
 
-    // The other commands work, and `aic lock` writes its file.
+    // The other commands work, and `liyana lock` writes its file.
     let project = tempdir().expect("project");
     write_pkg_project(
         project.path(),
@@ -10842,7 +10845,7 @@ fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
 
 #[test]
 fn a_manifest_line_that_aic_cannot_use_is_an_error() {
-    // Each of them was an internal error, or `aic` said nothing (defects 114, 116).
+    // Each of them was an internal error, or `liyana` said nothing (defects 114, 116).
     for (manifest, expected) in [
         (
             "[package]\nname = app\n",
@@ -10951,7 +10954,7 @@ fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
         let diag = expect_package_diagnostic(&run_aic(&["check", root, "--json"]), "E2106");
         let shown = diag["message"].as_str().expect("message");
         assert!(shown.starts_with(message), "{shown}");
-        // The help says to run `aic lock`, so this command has to work.
+        // The help says to run `liyana lock`, so this command has to work.
         assert_eq!(written(), good);
         let check = run_aic(&["check", root]);
         assert_eq!(check.status.code(), Some(0), "{check:?}");
@@ -10985,7 +10988,7 @@ fn a_build_prints_the_warnings_of_the_program() {
 
 #[test]
 fn a_path_that_is_not_there_is_an_error_with_its_name() {
-    // `aic test missing` ran 0 tests with success, and `aic symbols --project missing`
+    // `liyana test missing` ran 0 tests with success, and `liyana symbols --project missing`
     // had the symbols of the project around it.
     let dir = tempdir().expect("dir");
     write_pkg_project(dir.path(), "app", "0.1.0", "app", "fn main() -> Int { 0 }");
@@ -11087,7 +11090,7 @@ fn a_dependency_without_a_folder_is_an_error_at_its_line() {
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
     let written = fs::read_to_string(app.join("aic.lock")).expect("read lockfile");
 
-    // With a lockfile there is one error too, and `aic lock` does not forget the package.
+    // With a lockfile there is one error too, and `liyana lock` does not forget the package.
     let moved = dir.path().join("moved");
     fs::rename(&util, &moved).expect("move package");
     assert_eq!(errors(&["check", root, "--json"]), ["E2107 app/aic.toml"]);
@@ -11134,10 +11137,10 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
         check_manifest("[package]\naic = \">=9.0\"\n"),
         ["E2128 2:7 invalid semantic version '9.0'"]
     );
-    // It is the first error, because a newer `aic` can know the other line.
+    // It is the first error, because a newer `liyana` can know the other line.
     let version = env!("CARGO_PKG_VERSION");
     let message = |line: u32| {
-        format!("E2130 {line}:7 this package needs `aic` in version `>=9.0.0`, and this is `aic` {version}")
+        format!("E2130 {line}:7 this package needs `liyana` in version `>=9.0.0`, and this is `liyana` {version}")
     };
     assert_eq!(
         check_manifest("[package]\nname = app\naic = \">=9.0.0\"\n"),
@@ -11165,7 +11168,7 @@ fn a_package_can_name_the_version_of_aic_that_it_needs() {
 
     let stored = registry.path().join("packages/util_pkg/0.1.0");
     let checksum =
-        || aicore::package_workflow::compute_package_checksum_for_path(&stored).expect("checksum");
+        || liyana::package_workflow::compute_package_checksum_for_path(&stored).expect("checksum");
     let old = checksum();
     fs::write(stored.join("aic.toml"), &newer).expect("write stored manifest");
     let index = registry.path().join("index/util_pkg.json");
@@ -11279,7 +11282,7 @@ fn package_diagnostic_e2106_lockfile_drift_after_manifest_edit() {
     assert_eq!(lock.status.code(), Some(0), "{lock:?}");
     assert!(app.join("aic.lock").exists());
 
-    // Editing the dependencies after `aic lock` leaves aic.lock stale.
+    // Editing the dependencies after `liyana lock` leaves aic.lock stale.
     add_util_dependency(&app);
     let check = run_aic(&["check", app_arg, "--json"]);
     let diag = expect_package_diagnostic(&check, "E2106");
@@ -11331,7 +11334,7 @@ fn package_diagnostic_e2108_offline_without_lockfile_or_cache() {
     let cache = app.join(".aic-cache");
     assert!(
         cache.is_dir(),
-        "aic lock should populate {}",
+        "liyana lock should populate {}",
         cache.display()
     );
     fs::remove_dir_all(&cache).expect("remove offline cache");
@@ -11342,7 +11345,7 @@ fn package_diagnostic_e2108_offline_without_lockfile_or_cache() {
         "offline cache entry missing for dependency 'util_pkg'"
     );
 
-    // Running `aic lock` online repopulates the cache.
+    // Running `liyana lock` online repopulates the cache.
     let relock = run_aic(&["lock", app_arg]);
     assert_eq!(relock.status.code(), Some(0), "{relock:?}");
     let fixed = run_aic(&["check", app_arg, "--offline", "--json"]);
@@ -11404,7 +11407,7 @@ fn package_diagnostic_e2110_invalid_install_specs() {
         registry_arg,
     ]);
     assert_eq!(no_spec.status.code(), Some(2));
-    match aicore::package_registry::install(consumer.path(), &[], Some(registry.path())) {
+    match liyana::package_registry::install(consumer.path(), &[], Some(registry.path())) {
         Ok(result) => panic!("install with no specs succeeded: {result:?}"),
         Err(diag) => {
             assert_eq!(diag.code, "E2110");
@@ -11708,7 +11711,7 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
     let file = diag["spans"][0]["file"].as_str().expect("span file");
     assert!(file.ends_with("aic.workspace.toml"), "{diag:#}");
 
-    // `aic lock` reports the same failure as a diagnostic (exit 1), not as an
+    // `liyana lock` reports the same failure as a diagnostic (exit 1), not as an
     // internal error.
     let lock = run_aic(&["lock", root_arg]);
     assert_eq!(lock.status.code(), Some(1), "{lock:?}");
@@ -11861,7 +11864,7 @@ fn every_entry_path_form_finds_the_project_root() {
     expect_ok("app/src/nested", &["check", "inner.aic"]);
 
     // A lockfile that matches `aic.toml` is no drift, from any directory, and
-    // `aic lock` finds the project from a subdirectory.
+    // `liyana lock` finds the project from a subdirectory.
     expect_ok("app/src", &["lock"]);
     assert!(app.join("aic.lock").exists());
     assert!(!app.join("src/aic.lock").exists());
@@ -12115,7 +12118,7 @@ fn workspace_members_are_found_from_a_subdirectory() {
     )
     .expect("write member source");
 
-    // `aic lock` in the workspace root locks the workspace, and in a member's
+    // `liyana lock` in the workspace root locks the workspace, and in a member's
     // subdirectory it writes the same workspace lockfile.
     for cwd in [root.clone(), member.join("src")] {
         let lock = run_aic_in_dir(&cwd, &["lock"]);

@@ -8,9 +8,9 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-smoke.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # All steps use a copy of the compiler. A `cargo run` for each step would put a
-# new file in the place of `target/debug/aic` each time, and a gate that starts
+# new file in the place of `target/debug/liyana` each time, and a gate that starts
 # the compiler in that moment, as in `make -j ci`, does not find it.
-AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/aic")")
+AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/liyana")")
 # A copy counts as an installed compiler, which uses the `std` in the home folder.
 export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
 
@@ -94,13 +94,13 @@ fi
 "${AIC[@]}" run "$MAIN_FILE" >"$TMP_DIR/run.out"
 RUN_RESULT="$(tr -d '\r' <"$TMP_DIR/run.out" | tail -n 1)"
 if [[ "$RUN_RESULT" != "10" ]]; then
-  echo "unexpected 'aic run' output: '$RUN_RESULT'" >&2
+  echo "unexpected 'liyana run' output: '$RUN_RESULT'" >&2
   exit 1
 fi
 
 "${AIC[@]}" run "$MAIN_FILE" --sandbox "$SANDBOX_PROFILE" >"$TMP_DIR/run-sandbox.out"
 SANDBOX_RESULT="$(tr -d '\r' <"$TMP_DIR/run-sandbox.out" | tail -n 1)"
 if [[ "$SANDBOX_RESULT" != "10" ]]; then
-  echo "unexpected 'aic run --sandbox $SANDBOX_PROFILE' output: '$SANDBOX_RESULT'" >&2
+  echo "unexpected 'liyana run --sandbox $SANDBOX_PROFILE' output: '$SANDBOX_RESULT'" >&2
   exit 1
 fi

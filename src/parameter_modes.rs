@@ -1,4 +1,4 @@
-//! Parameter modes by place in the source. The symbol query, `aic context`,
+//! Parameter modes by place in the source. The symbol query, `liyana context`,
 //! hover and the `std` API baseline list functions from parsed files; the modes
 //! come from the compiled program, so both meet at the file and position of a
 //! function.

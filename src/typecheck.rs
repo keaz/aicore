@@ -854,7 +854,7 @@ struct Checker<'a> {
     infinite_types: BTreeMap<TypeKey, InfiniteType>,
     const_types: BTreeMap<String, String>,
     // Compile-time values to evaluate after every item is checked, so that
-    // `aic check` reports what code generation's const evaluator would reject.
+    // `liyana check` reports what code generation's const evaluator would reject.
     compile_time_evals: CompileTimeEvals,
     current_item_index: usize,
     typed_holes: Vec<TypedHole>,
@@ -5043,7 +5043,7 @@ impl<'a> Checker<'a> {
                 func.span,
             )
             .with_help(
-                "declare only intrinsics the compiler implements (see `aic verify-intrinsics`), or write a plain function",
+                "declare only intrinsics the compiler implements (see `liyana verify-intrinsics`), or write a plain function",
             ),
         );
     }
@@ -19224,7 +19224,7 @@ impl Checker<'_> {
                 span,
                 "its `ensures` clause is checked at run time and panics when it does not hold"
                     .to_string(),
-                "the compiler could not prove the clause; state it as limits of an integer, or remove `total`. A proof by `aic check --solver` does not remove the check",
+                "the compiler could not prove the clause; state it as limits of an integer, or remove `total`. A proof by `liyana check --solver` does not remove the check",
             );
         }
     }
@@ -19469,7 +19469,7 @@ impl Checker<'_> {
                         OpenSubject::Requires { callee, node },
                         span,
                         message,
-                        "test the condition before the call, or put it into a `requires` clause of this function; a proof by `aic check --solver` does not count, because the check at run time stays",
+                        "test the condition before the call, or put it into a `requires` clause of this function; a proof by `liyana check --solver` does not count, because the check at run time stays",
                     );
                 }
             }
@@ -19590,7 +19590,7 @@ impl Checker<'_> {
             false => String::new(),
         };
         let help = format!(
-            "test the condition before, or put it into a `requires` clause of this function{or_try}; a proof by `aic check --solver` does not count"
+            "test the condition before, or put it into a `requires` clause of this function{or_try}; a proof by `liyana check --solver` does not count"
         );
         self.report_open_check(OpenSubject::Made(expr.node), expr.span, message, &help);
     }
@@ -24937,7 +24937,7 @@ mod type_argument_width_tests {
 #[cfg(test)]
 mod non_generic_type_argument_tests {
     //! Type arguments on a type that takes none (PARITY-T10, #511):
-    //! `Int[Bool]` passed `aic check` and failed `aic build` with E5019. It
+    //! `Int[Bool]` passed `liyana check` and failed `liyana build` with E5019. It
     //! is now E1250 wherever a type is written.
 
     use crate::diagnostics::{Diagnostic, Severity};
@@ -25136,7 +25136,7 @@ mod try_error_type_tests {
     //! `?` returns the operand's error value unchanged (PARITY-T11, #512),
     //! so the operand's error type must be the enclosing function's error
     //! type exactly. A `Result[Int, Int8]` operand in a function returning
-    //! `Result[Int, Int]` passed `aic check` and failed `aic build` with
+    //! `Result[Int, Int]` passed `liyana check` and failed `liyana build` with
     //! E5022; it is now E1262.
 
     use crate::diagnostics::{Diagnostic, Severity};

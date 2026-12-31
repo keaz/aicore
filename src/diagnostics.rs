@@ -238,7 +238,7 @@ fn fill_span_position(span: &mut DiagnosticSpan, lines: &Lines) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
-    /// The program means the same with the fix. `aic diag apply-fixes` applies it.
+    /// The program means the same with the fix. `liyana diag apply-fixes` applies it.
     #[default]
     Certain,
     /// One of several answers, such as a name that is only spelled alike. The reader
@@ -282,7 +282,7 @@ pub struct Diagnostic {
     /// `E4029`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried_call: Option<Box<TriedCall>>,
-    /// What a note about a clause says, for `aic review`. No other command shows it.
+    /// What a note about a clause says, for `liyana review`. No other command shows it.
     #[serde(skip)]
     pub clause: Option<ClauseProof>,
 }
@@ -318,7 +318,7 @@ pub enum ClauseKind {
 pub enum ProofMethod {
     /// The compiler, in each check and each build.
     Compiler,
-    /// `z3`, in `aic check --solver`.
+    /// `z3`, in `liyana check --solver`.
     Solver,
     None,
 }

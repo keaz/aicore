@@ -1,4 +1,4 @@
-//! Input that breaks an operation, and proofs that the compiler does not have (`aic check
+//! Input that breaks an operation, and proofs that the compiler does not have (`liyana check
 //! --solver`).
 //!
 //! The compiler leaves an operation open when its own rules do not prove it. `z3` then looks

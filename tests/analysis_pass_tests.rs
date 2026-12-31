@@ -82,7 +82,7 @@ impl Shop {
     fn run(&self, args: &[&str]) -> (Output, Passes) {
         let folder = tempfile::tempdir().expect("a folder");
         let events = folder.path().join("events.jsonl");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(args)
             .current_dir(self.root())
             .env("AIC_TELEMETRY_PATH", &events)

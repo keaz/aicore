@@ -1,4 +1,4 @@
-//! The report of what a program believes without a proof: `aic check --trust`.
+//! The report of what a program believes without a proof: `liyana check --trust`.
 //!
 //! It names the C functions, the `unsafe` code, the accepted places, the places that stay a
 //! check at run time, the packages that are not strict, and how many functions of the runtime
@@ -67,7 +67,7 @@ pub struct ProgramTrust {
     pub input: String,
     /// The program has a `main` function, so the compiler sees all of its code.
     pub is_program: bool,
-    /// The functions for `aic test`, which the report leaves out.
+    /// The functions for `liyana test`, which the report leaves out.
     pub tests_left_out: usize,
     /// The package of the program, those that it uses, and `std`.
     pub packages: Vec<PackageTrust>,

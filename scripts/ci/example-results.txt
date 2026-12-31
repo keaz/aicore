@@ -2,16 +2,16 @@
 #
 # Format: <path> <kind> [<text>]
 #
-#   prints <text>  `aic run` ends without an error, and this is the last line of the output
+#   prints <text>  `liyana run` ends without an error, and this is the last line of the output
 #   exits <code>   the program ends with this exit code
-#   stops <text>   `aic run` fails, and its output has this text (a pattern of `grep`)
-#   runs           `aic run` ends without an error
-#   check          `aic check` passes. A file needs this only when no line above names it:
+#   stops <text>   `liyana run` fails, and its output has this text (a pattern of `grep`)
+#   runs           `liyana run` ends without an error
+#   check          `liyana check` passes. A file needs this only when no line above names it:
 #                  `examples-check-all.py` checks each file, but it does not miss a deleted one
-#   fails          `aic check` fails for this project. A file has its line, with the codes,
+#   fails          `liyana check` fails for this project. A file has its line, with the codes,
 #                  in example-check-failures.txt
-#   fmt            `aic fmt` keeps the comments, and a second run changes nothing
-#   formatted      the file has the layout of `aic fmt`
+#   fmt            `liyana fmt` keeps the comments, and a second run changes nothing
+#   formatted      the file has the layout of `liyana fmt`
 #
 # Put a new line at its place in the order of `LC_ALL=C sort`, and not at the end. Two
 # changes that add an example then rarely touch the same place.

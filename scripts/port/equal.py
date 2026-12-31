@@ -556,7 +556,7 @@ def command_line(text: str) -> list[str]:
     words = shlex.split(text)
     program = shutil.which(words[0]) if words else None
     if program is None:
-        raise Unusable(f"there is no program `{text}`. For `target/debug/aic`, run `make build`")
+        raise Unusable(f"there is no program `{text}`. For `target/debug/liyana`, run `make build`")
     # The other words can be files too, such as the script of an interpreter.
     others = [str(Path(it).absolute()) if Path(it).is_file() else it for it in words[1:]]
     return [str(Path(program).absolute()), *others]

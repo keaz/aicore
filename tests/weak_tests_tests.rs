@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -16,7 +16,7 @@ use support::library::driver::run_frontend;
 
 const PROGRAM: &str = include_str!("../examples/verify/says_nothing.aic");
 
-/// The warnings of `aic check`, as `E4019 test_empty`: the code, and the text at the place.
+/// The warnings of `liyana check`, as `E4019 test_empty`: the code, and the text at the place.
 fn warnings(source: &str) -> Vec<String> {
     let folder = tempdir().expect("tempdir");
     let file = folder.path().join("main.aic");
@@ -78,12 +78,12 @@ fn is_small(n: Int) -> () effects { panic } { assert(n < 10); }
 const OF_HELPERS: &str = "E4018 result >= 0 || result < 0";
 
 fn aic(args: &[&str], folder: &Path) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let output = command.args(args).current_dir(folder).output();
     output.expect("run aic")
 }
 
-/// The result of `aic test` for `source`: whether it succeeds, and its report.
+/// The result of `liyana test` for `source`: whether it succeeds, and its report.
 fn report(source: &str, options: &[&str]) -> (bool, Value) {
     let folder = tempdir().expect("tempdir");
     fs::write(folder.path().join("main.aic"), source).expect("write source");
@@ -308,7 +308,7 @@ fn an_assertion_in_an_arm_can_say_that_the_arm_is_right() {
     }
 }
 
-/// `aic test` gives a file without `std.testing` its own assertions. Another function with
+/// `liyana test` gives a file without `std.testing` its own assertions. Another function with
 /// such a name is one when it can panic.
 #[test]
 fn an_own_function_can_be_an_assertion() {
@@ -418,7 +418,7 @@ fn aic_test_reports_a_warning_once() {
     assert_eq!(places(&one), ["E4018 1:32"]);
 }
 
-/// `aic test .` gives relative paths to the test files, and the compiler whole ones. Two
+/// `liyana test .` gives relative paths to the test files, and the compiler whole ones. Two
 /// files of tests use the same module.
 #[test]
 fn the_warnings_of_a_project_name_its_files() {

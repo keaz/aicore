@@ -1,11 +1,11 @@
-# `aic suggest-effects` workflow
+# `liyana suggest-effects` workflow
 
-Use `aic suggest-effects` to inspect inferred transitive effects/capabilities and apply deterministic missing-authority fixes.
+Use `liyana suggest-effects` to inspect inferred transitive effects/capabilities and apply deterministic missing-authority fixes.
 
 ## 1) Inspect suggestions
 
 ```bash
-aic suggest-effects examples/e7/suggest_effects_demo.aic
+liyana suggest-effects examples/e7/suggest_effects_demo.aic
 ```
 
 Each suggestion includes:
@@ -23,7 +23,7 @@ Each suggestion includes:
 ## 2) Preview missing-authority fixes
 
 ```bash
-aic diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
+liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
 ```
 
 This emits deterministic edit plans for missing declared effects/capabilities diagnostics (`E2001`, `E2005`, `E2009`).
@@ -31,9 +31,9 @@ This emits deterministic edit plans for missing declared effects/capabilities di
 ## 3) Apply fixes
 
 ```bash
-aic diag apply-fixes examples/e7/suggest_effects_demo.aic --json
+liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --json
 ```
 
 `required_capabilities` names what the function uses without a value for it. A function on an open file has `fs` in `required_effects` only.
 
-After apply mode, rerun `aic suggest-effects ...`; `suggestions` should be empty for fixed functions.
+After apply mode, rerun `liyana suggest-effects ...`; `suggestions` should be empty for fixed functions.

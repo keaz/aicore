@@ -1,4 +1,4 @@
-//! `aic check --show-checks`: the places that can stop a program, and what is proved.
+//! `liyana check --show-checks`: the places that can stop a program, and what is proved.
 
 use std::fs;
 use std::path::Path;
@@ -74,7 +74,7 @@ fn program(text: &str) -> TempDir {
 
 fn check(folder: &Path, args: &[&str]) -> Output {
     // The answers need no other program.
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("check")
         .args(args)
         .current_dir(folder)
@@ -383,7 +383,7 @@ fn the_answers_need_no_solver_and_no_other_program() {
     let folder = program(KINDS);
     let args = ["main.aic", "--show-checks=all", "--json"];
     let normal = check(folder.path(), &args);
-    let without_programs = Command::new(support::aic())
+    let without_programs = Command::new(support::liyana())
         .arg("check")
         .args(args)
         .current_dir(folder.path())
@@ -420,11 +420,11 @@ fn only_the_functions_of_the_package_are_in_the_list() {
         "util/src/half.aic",
         "module util.half;\n\npub fn part(a: Int, b: Int) -> Int { a / b }\n",
     );
-    let locked = Command::new(support::aic())
+    let locked = Command::new(support::liyana())
         .args(["lock", "."])
         .current_dir(root)
         .output()
-        .expect("run aic lock");
+        .expect("run liyana lock");
     assert!(locked.status.success(), "{locked:?}");
     let text = stdout(&check(root, &[".", "--show-checks"]));
     assert!(
@@ -534,7 +534,7 @@ fn the_reference_shows_the_real_output() {
     // The notes about the contracts come first.
     let list = &output[output.find("show_checks.aic:17").expect("the list")..];
     let page = fs::read_to_string(root.join("docs/reference/contracts.md")).expect("the page");
-    let shown = format!("$ aic check {example} --show-checks\n{list}```\n");
+    let shown = format!("$ liyana check {example} --show-checks\n{list}```\n");
     assert!(page.contains(&shown), "the page does not have:\n{shown}");
 }
 

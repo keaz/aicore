@@ -41,7 +41,7 @@ fn names(items: Vec[Noisy]) -> String {
 "#;
 
 fn run(file: &Path, options: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(file)
         .args(options)

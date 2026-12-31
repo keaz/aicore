@@ -625,7 +625,7 @@ impl AttributeTarget {
 /// Reported for an attribute that would do nothing without a message.
 pub(crate) const ATTRIBUTE_WITHOUT_EFFECT: &str = "E1376";
 
-/// The attributes that `aic test` reads.
+/// The attributes that `liyana test` reads.
 pub(crate) const TEST_ATTRIBUTES: &[&str] = &["test", "should_panic", "property", ALLOCATION_LIMIT];
 
 /// The names of all attributes that something reads. `#[unstable]` is not here: only `std`
@@ -1163,7 +1163,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `aic test` runs functions of a file, so the attributes of a test do
+    /// `liyana test` runs functions of a file, so the attributes of a test do
     /// nothing anywhere else.
     fn validate_test_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
         let has = |name: &str| attrs.iter().any(|attr| attr.name == name);
@@ -1278,7 +1278,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `aic test` calls a `#[test]` function without arguments.
+    /// `liyana test` calls a `#[test]` function without arguments.
     fn validate_test_parameters(
         &mut self,
         attrs: &[Attribute],
@@ -1289,11 +1289,11 @@ impl<'a> Parser<'a> {
             ([], []) => return,
             ([], _) => (
                 "type parameters",
-                "write the type for each of them: `aic test` cannot choose one",
+                "write the type for each of them: `liyana test` cannot choose one",
             ),
             _ => (
                 "parameters",
-                "write `#[property]` for a function that `aic test` calls with many values",
+                "write `#[property]` for a function that `liyana test` calls with many values",
             ),
         };
         for attr in attrs.iter().filter(|attr| attr.name == "test") {
@@ -2082,7 +2082,7 @@ impl<'a> Parser<'a> {
 
         self.refuse_extern_clause();
         let contract = self.parse_contract_clauses(Some((
-            "an `extern` function has no body in AICore, so it cannot have a `decreases` clause",
+            "an `extern` function has no body in Liyana, so it cannot have a `decreases` clause",
             "remove the clause; the compiler does not know whether C code ends",
         )))?;
         self.refuse_extern_clause();
@@ -2183,7 +2183,7 @@ impl<'a> Parser<'a> {
 
         let clauses = self.current_span();
         let contract = self.parse_contract_clauses(Some((
-            "an `intrinsic` function has no body in AICore, so it cannot have a `decreases` clause",
+            "an `intrinsic` function has no body in Liyana, so it cannot have a `decreases` clause",
             "remove the clause",
         )))?;
         if contract.requires.is_some() {
@@ -3899,7 +3899,7 @@ impl<'a> Parser<'a> {
                     self.file,
                     Span::new(open.start, end),
                 )
-                .with_help("AICore writes type arguments as `Vec[Int]`, `Map[String, Int]`, `Option[T]`")
+                .with_help("Liyana writes type arguments as `Vec[Int]`, `Map[String, Int]`, `Option[T]`")
                 .with_fix(SuggestedFix {
                     message: "replace '<' with '['".to_string(),
                     replacement: Some("[".to_string()),
@@ -7564,7 +7564,7 @@ impl<'a> Parser<'a> {
         is_spec && matches!(next, Some(TokenKind::KwFn))
     }
 
-    /// Reports a `spec fn`, which only `aic synthesize` reads, and skips all of it.
+    /// Reports a `spec fn`, which only `liyana synthesize` reads, and skips all of it.
     fn report_function_spec(&mut self) {
         let start = self.current_span();
         let name = match self.peek(2).map(|token| &token.kind) {
@@ -7579,7 +7579,7 @@ impl<'a> Parser<'a> {
                 start,
             )
             .with_help(format!(
-                "`aic synthesize --from spec {name}` writes the function and its tests from it"
+                "`liyana synthesize --from spec {name}` writes the function and its tests from it"
             )),
         );
         let mut depth = 0usize;
@@ -7936,7 +7936,7 @@ impl<'a> Parser<'a> {
                 self.file,
                 Span::new(target_span.start, op_span.end),
             )
-            .with_help("AICore has no increment or decrement operators")
+            .with_help("Liyana has no increment or decrement operators")
             .with_fix(SuggestedFix {
                 message: format!("replace '{written}' with '{}'", replacement.trim()),
                 replacement: Some(replacement.to_string()),
@@ -8040,7 +8040,7 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// `impl Trait for Type` (Rust): AICore writes `impl Trait[Type]`.
+    /// `impl Trait for Type` (Rust): Liyana writes `impl Trait[Type]`.
     /// Reports E1324 with a fix and returns the corrected head type, so the
     /// block parses as a trait implementation.
     fn recover_impl_trait_for(&mut self, trait_ty: TypeExpr) -> Option<TypeExpr> {

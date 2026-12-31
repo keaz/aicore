@@ -56,7 +56,7 @@ fn finish(mut child: Child, what: &str) -> Ran {
 }
 
 fn aic(folder: &Path, args: &[&str]) -> Ran {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command.env("AIC_STD_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/std"));
     command.stdin(Stdio::null());
@@ -64,14 +64,14 @@ fn aic(folder: &Path, args: &[&str]) -> Ran {
     finish(command.spawn().expect("start aic"), &args.join(" "))
 }
 
-/// Runs `aic <args>` on a file `t.aic` with `source`.
+/// Runs `liyana <args>` on a file `t.aic` with `source`.
 fn on_source(source: &str, args: &[&str]) -> Ran {
     let folder = tempdir().expect("temporary folder");
     fs::write(folder.path().join("t.aic"), source).expect("write the source");
     aic(folder.path(), args)
 }
 
-/// The number of errors in the output of `aic check`, and the text of the first.
+/// The number of errors in the output of `liyana check`, and the text of the first.
 fn first_error(output: &str) -> (usize, &str) {
     let mut errors = output.lines().filter(|line| line.starts_with("error["));
     let first = errors.next().unwrap_or_default();
@@ -440,7 +440,7 @@ fn the_language_server_goes_on_after_deep_code() {
     }
     send(json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null}));
 
-    let mut server = Command::new(support::aic());
+    let mut server = Command::new(support::liyana());
     server.arg("lsp").current_dir(folder.path());
     server.env("AIC_STD_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/std"));
     server

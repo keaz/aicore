@@ -284,7 +284,7 @@ enum Outcome {
 }
 
 fn run_aic(args: &[&str], cwd: &Path) -> (bool, String) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .current_dir(cwd)
         .env("NO_COLOR", "1")

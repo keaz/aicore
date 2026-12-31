@@ -44,7 +44,7 @@ impl Parser {
         let place = Span::new(target.start, operator.end);
         self.report(
             Diagnostic::error("E1325", message, self.file, place)
-                .with_help("AICore has no increment or decrement operators")
+                .with_help("Liyana has no increment or decrement operators")
                 .with_fix(fix),
         );
         self.bump(); // name

@@ -1,6 +1,6 @@
 """Read the optional compiler log and run the deterministic size series.
 
-python3 scripts/ci/compiler_work.py --aic target/release/aic --json work.json
+python3 scripts/ci/compiler_work.py --aic target/release/liyana --json work.json
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ def series(aic: str, sizes: list[int], seed: bool = False) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aic", type=Path, default=Path("target/release/aic"))
+    parser.add_argument("--aic", type=Path, default=Path("target/release/liyana"))
     parser.add_argument("--sizes", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--seed-extra-parse", action="store_true",
                         help="add an extra module to a body edit to exercise the failure path")

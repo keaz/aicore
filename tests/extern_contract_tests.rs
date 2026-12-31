@@ -213,7 +213,7 @@ fn project_of(sources: &[(&str, &str)], library: &str) -> TempDir {
 }
 
 fn aic(folder: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command
         .env_remove("AIC_CHECK_PROOFS")
@@ -371,7 +371,7 @@ fn the_claim_of_c_code_is_no_proof_of_the_compiler() {
     }
 }
 
-/// The codes and the messages of `aic check --json` that are no notes.
+/// The codes and the messages of `liyana check --json` that are no notes.
 fn findings(source: &str) -> Vec<String> {
     let folder = tempdir().expect("a folder");
     fs::write(folder.path().join("main.aic"), source).expect("write the program");
@@ -410,7 +410,7 @@ fn check_reads_the_clauses_like_those_of_other_functions() {
         ),
         (
             "effects { } decreases x",
-            &["E4011 an `extern` function has no body in AICore, so it cannot have a `decreases` clause"],
+            &["E4011 an `extern` function has no body in Liyana, so it cannot have a `decreases` clause"],
         ),
         (
             "effects { } requires x > 0 capabilities { io }",
@@ -493,7 +493,7 @@ fn the_proofs_of_a_caller_use_the_claim_and_the_claim_stays_open() {
     );
 }
 
-/// `aic check` runs functions without effects (#586). It must not run C code, but it sees that
+/// `liyana check` runs functions without effects (#586). It must not run C code, but it sees that
 /// a call breaks a clause.
 #[test]
 fn a_run_in_check_does_not_call_c_code() {

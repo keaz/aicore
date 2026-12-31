@@ -2,11 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use aicore::ast::{FloatLiteralSuffix, FloatLiteralWidth, Item, Stmt, TypeKind};
-use aicore::driver::has_errors;
-use aicore::formatter::format_program;
-use aicore::ir_builder::build;
-use aicore::toolchain::ENV_AIC_STD_ROOT;
+use liyana::ast::{FloatLiteralSuffix, FloatLiteralWidth, Item, Stmt, TypeKind};
+use liyana::driver::has_errors;
+use liyana::formatter::format_program;
+use liyana::ir_builder::build;
+use liyana::toolchain::ENV_AIC_STD_ROOT;
 use tempfile::tempdir;
 
 mod support;

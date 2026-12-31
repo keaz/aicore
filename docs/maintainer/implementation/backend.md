@@ -27,13 +27,13 @@ In `src/codegen/`:
 
 - `String` lowered as `{ i8*, i64, i64 }` (ptr-len-cap); its data is a counted block (see [Heap Memory](runtime.md#heap-memory-mem-t2-470))
 - runtime panic ABI: `aic_rt_panic(ptr, len, cap, line, column, file)`
-- an argument that a function of `std` cannot use is a `requires` clause of the function in `std/*.aic`, and not a check in C: so `aic check` finds the call (`E4006`), and the check runs once. `tests/std_argument_tests.rs` needs a wrong call for each clause. A call of a function with a contract always goes to its body and never straight to the intrinsic (`Generator::call_must_reach_function`)
+- an argument that a function of `std` cannot use is a `requires` clause of the function in `std/*.aic`, and not a check in C: so `liyana check` finds the call (`E4006`), and the check runs once. `tests/std_argument_tests.rs` needs a wrong call for each clause. A call of a function with a contract always goes to its body and never straight to the intrinsic (`Generator::call_must_reach_function`)
 - string runtime intrinsics surface deterministic panic payloads for texts that are too large and for memory that is not there:
   - `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`
   - valid empty-string results are preserved and are no longer used as failure sentinels
-- `aic build --debug-info` emits debug metadata and source-mapped panic locations (`src/codegen/debug_info.rs`)
+- `liyana build --debug-info` emits debug metadata and source-mapped panic locations (`src/codegen/debug_info.rs`)
   - The generator writes comment lines with places (`Generator::note_place`, `FnCtx::set_place`): for each expression, statement and end of a block. `DebugInfo::attach` runs in `finish()`, removes them, and puts `!dbg` on each instruction. New code that pushes instructions to `fctx.lines` needs nothing for it.
-  - LLVM drops the debug information of the whole module, with only a warning that `aic build` does not show, when a call in a function with a `!DISubprogram` has no `!dbg`. A pass that adds calls after `finish()` has to give them one, as `unwind::push_cleanup` does.
+  - LLVM drops the debug information of the whole module, with only a warning that `liyana build` does not show, when a call in a function with a `!DISubprogram` has no `!dbg`. A pass that adds calls after `finish()` has to give them one, as `unwind::push_cleanup` does.
   - The file of a function comes from `Resolution::module_files`. The spans of a function are offsets in the file of its module.
   - So a diagnostic of code generation needs the file of the function too. `Generator::with_file_of` sets `Generator::file` for the time that a function is generated. Generic instances are generated inside of the function that calls them, which can be in another file.
   - On macOS the build gives the program a UUID of its content after the link. `set_uuid_of_debug_symbols` writes the same one into the `.dSYM`.
@@ -45,14 +45,14 @@ In `src/codegen/`:
   - `src/codegen/debug_printers.py` is one script for lldb and gdb. `debug_printers.rs` puts it into the `.dSYM` or into the section `.debug_gdb_scripts`. It knows a `String`, a `Vec` and an enum by the names of their members, so a new name in `debug_types.rs` needs one there.
   - `src/codegen/runtime/trace_lines.c` reads the lines for a stack trace (DWARF 5, Mach-O and ELF). It is code only with `AIC_RT_TRACE_LINES`. Everything that it reads can be wrong, so each read goes through `aic_rt_trace_number` and its kind. The hash of a path is the same as in `panic_place.rs`.
   - Tests: `tests/debug_info_tests.rs` reads the line table of a finished program. `tests/trace_lines_tests.rs` has the trace, also with cut and changed files. `tests/debugger_tests.rs` starts lldb or gdb, and `make debugger-check` runs it.
-- `aic build --opt-level <LEVEL>` accepts `0..3` (`O0..O3`)
-- `aic build --release` defaults optimization to `O2` unless overridden with `--opt-level`/`-O`
-- `aic run` and `aic test` have the same two options (`LevelArgs` in `src/main.rs`, #543)
+- `liyana build --opt-level <LEVEL>` accepts `0..3` (`O0..O3`)
+- `liyana build --release` defaults optimization to `O2` unless overridden with `--opt-level`/`-O`
+- `liyana run` and `liyana test` have the same two options (`LevelArgs` in `src/main.rs`, #543)
   - `OptimizationLevel::Debug` is the default: nobody chose a level. `compile_with_clang_artifact_with_options_and_runtime` replaces it by `-O0` or `-O1` before `clang` starts, and is the only place that does. The size counts after all passes on the text, with the limit of `parts::is_large`. `of_observed_program` gives `-O0` for a debugger and for builds with a check.
   - `reach::push_with_linkage` writes the line `; of the source` before each function that is no helper. `reach::keep_calls` looks for this line and gives the function `noinline` and `"disable-tail-calls"="true"`. So a new helper needs the linkage `internal` in the generator, and a function of the source must not have it.
   - `RunSettings::opt_level` gives the level to each test program, and `HarnessReport::opt_level` names it. The replay file has it too, and it is part of the id of the replay.
   - `tests/execution_tests.rs` compiles its programs at the level in `AIC_EXEC_TEST_OPT_LEVEL`, and without it at the level of a debug build. `make test-exec-levels` runs them at `-O0` and `-O1`. A new helper there has to use its `compile_with_clang`.
-- `aic run --propagate-exit-code` (#538): `run_program` in `src/main.rs` says whether the program ran (`RunEnd`), and `exit_code_of_run` makes the exit code of it. Each new way to fail before the program starts is a `RunEnd::NotStarted` or an `Err`, so that the line on the standard error tells it apart.
+- `liyana run --propagate-exit-code` (#538): `run_program` in `src/main.rs` says whether the program ran (`RunEnd`), and `exit_code_of_run` makes the exit code of it. Each new way to fail before the program starts is a `RunEnd::NotStarted` or an `Err`, so that the line on the standard error tells it apart.
 - Wave 5C net endpoint/port ABI guarantee:
   - runtime net intrinsics remain `addr: String`-based at the boundary
   - typed endpoint/port wrappers are additive source-level helpers
@@ -60,7 +60,7 @@ In `src/codegen/`:
 
 ### Artifact modes
 
-- `aic build --artifact exe|obj|lib`
+- `liyana build --artifact exe|obj|lib`
 - `FrontendOutput::lowered_for` decides which functions C code can call: the `pub` functions of the entry package in a library, and in an executable those that the C code of its `[native]` table names (`CCode` in `src/codegen/c_callers.rs`). The linker for macOS does not see the calls of a shared library, so `flags_for_shared_libraries` tells it. They keep their plain name (`exported_names` in `src/codegen/generator_functions.rs`).
 
 ### Only the code that a program needs (`[SPEED-T1]`)
@@ -69,14 +69,14 @@ In `src/codegen/`:
 - Look a function up by its symbol, and never expect that another function was generated before: the order follows the uses.
 - `reach::push_with_linkage` gives the linkage `internal` in `finish()`. Passes before it see `define` without a linkage, and passes on the finished text see both forms.
 - `reach::only_reached` runs last, before clang. It leaves out routines for memory that turned out to have no use.
-- `CodegenOptions::functions` is `FunctionSet::All` for `aic build --all-functions`, the tests that compare `aic check` with `aic build`, and the unit tests that read the text of a function. Then each function is visible, as if C code could call it. The option is part of the compiler and not of a package, because only the code generator can report its own errors.
+- `CodegenOptions::functions` is `FunctionSet::All` for `liyana build --all-functions`, the tests that compare `liyana check` with `liyana build`, and the unit tests that read the text of a function. Then each function is visible, as if C code could call it. The option is part of the compiler and not of a package, because only the code generator can report its own errors.
 - The compiler passes `-dead_strip` or `--gc-sections` to the linker (`CompileOptions::dead_code_flag`). A function of the C runtime that only the linker would keep, such as one for `dlsym`, needs `__attribute__((used, retain))`. There is none today.
 - On Linux clang puts constants that end with a zero byte into one section, also with `-fdata-sections`, and GNU `ld` keeps or drops it as a whole. So give a table of characters in the C runtime its length without the zero byte: `static const char digits[64] = "..."`. Lengths of 4, 8, 16 and 32 bytes share a section too. The texts of messages have no such way, and about 5 KB of them are in each program.
 - Tests: `tests/dead_code_tests.rs`
 
 ### WebAssembly target (`[INTEROP-T2]`)
 
-- CLI target: `aic build --target wasm32 <input.aic>`
+- CLI target: `liyana build --target wasm32 <input.aic>`
 - clang triple: `wasm32-unknown-unknown`
 - output naming: default executable artifact uses `.wasm` extension
 - current wasm constraints:
@@ -130,7 +130,7 @@ Additional implementation guidance, troubleshooting, and runnable examples:
 
 ## Intrinsic binding verifier (AGX1-T3)
 
-`aic verify-intrinsics [INPUT] --json` validates intrinsic declarations against backend lowering expectations before release.
+`liyana verify-intrinsics [INPUT] --json` validates intrinsic declarations against backend lowering expectations before release.
 
 - verifies runtime ABI metadata (`intrinsic_abi = runtime`)
 - verifies every intrinsic has a known backend lowering: a runtime binding (`INTRINSIC_BINDING_EXPECTATIONS`) or a builtin lowering by name (`BUILTIN_INTRINSIC_LOWERINGS`)
@@ -145,8 +145,8 @@ Deterministic JSON fields:
 Examples:
 
 ```bash
-aic verify-intrinsics std --json
-aic verify-intrinsics examples/verify/intrinsics/invalid_bindings.aic --json
+liyana verify-intrinsics std --json
+liyana verify-intrinsics examples/verify/intrinsics/invalid_bindings.aic --json
 make intrinsic-placeholder-guard
 ```
 

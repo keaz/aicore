@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::ast::Item;
+use liyana::ast::Item;
 use tempfile::tempdir;
 
 mod support;
@@ -16,7 +16,7 @@ use support::library::driver::run_frontend;
 const MOST: &str = "9223372036854775807";
 const LEAST: &str = "-9223372036854775808";
 
-/// The function, a call that breaks its clause, and what `aic check` says after
+/// The function, a call that breaks its clause, and what `liyana check` says after
 /// "'<function>' requires". `$MOST` and `$LEAST` are the limits of `Int`. The compiler
 /// does not know what `hidden(n)` is, so such a call fails when the program runs.
 const WRONG_CALLS: &[(&str, &str, &str)] = &[
@@ -134,7 +134,7 @@ fn run(source: &str) -> String {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, source).expect("write program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .env("AIC_BACKTRACE", "0")

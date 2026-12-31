@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use aicore::execution_matrix::load_definition;
+use liyana::execution_matrix::load_definition;
 
 mod support;
 

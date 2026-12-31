@@ -1,4 +1,4 @@
-# `aic lsp` Agent Guide
+# `liyana lsp` Agent Guide
 
 *For AI agents that write AICore programs.*
 
@@ -10,7 +10,7 @@ Related docs:
 
 ## What it does
 
-`aic lsp` starts the AICore language server over stdio using JSON-RPC 2.0.
+`liyana lsp` starts the AICore language server over stdio using JSON-RPC 2.0.
 
 Implementation source: [`src/lsp.rs`](../../../src/lsp.rs).
 
@@ -30,7 +30,7 @@ run their own analyses.
 
 ## When to use
 
-Use `aic lsp` for long-lived interactive workflows:
+Use `liyana lsp` for long-lived interactive workflows:
 
 - live diagnostics while editing
 - hover/definition/completion driven refactors
@@ -38,13 +38,13 @@ Use `aic lsp` for long-lived interactive workflows:
 
 ## When not to use
 
-- CI and deterministic one-shot validation (prefer `aic check --json`, `aic fmt --check`).
+- CI and deterministic one-shot validation (prefer `liyana check --json`, `liyana fmt --check`).
 - Batch automation that does not need interactive editor state.
 
 ## Startup
 
 ```bash
-aic lsp
+liyana lsp
 ```
 
 Clients should send `initialize`, then `initialized`, then normal text-document requests.
@@ -120,7 +120,7 @@ Supports configuration updates via `workspace/didChangeConfiguration`:
 
 ## Costs in the hover text
 
-`aic.hover.ownership` (bool, off by default) adds what a call of the function costs, and whether its promises such as `#[no_alloc]` hold: the facts of [`aic context --ownership`](../../cli-contract.md#costs-in-aic-context-and-aic-query).
+`aic.hover.ownership` (bool, off by default) adds what a call of the function costs, and whether its promises such as `#[no_alloc]` hold: the facts of [`liyana context --ownership`](../../cli-contract.md#costs-in-liyana-context-and-liyana-query).
 
 - Send it in `initialize` as `initializationOptions.aic.hover.ownership`, or later as `settings.aic.hover.ownership` in `workspace/didChangeConfiguration`.
 - A server that knows the option answers `initialize` with `capabilities.experimental.aic.hover.ownership`. A client that does not send it gets the answers as before.
@@ -134,19 +134,19 @@ Supports configuration updates via `workspace/didChangeConfiguration`:
 - Wrong module resolution:
   - Ensure `rootUri` points at workspace root containing `aic.toml` and imports.
 - Non-deterministic local editor state:
-  - Re-check with `aic check <entry> --json` as canonical confirmation.
+  - Re-check with `liyana check <entry> --json` as canonical confirmation.
 - Formatting/code-action mismatch:
   - Verify the client supports `textDocument/formatting` and `textDocument/codeAction`.
-  - Re-run `aic fmt <entry> --check` and `aic check <entry> --json` to confirm canonical backend behavior.
+  - Re-run `liyana fmt <entry> --check` and `liyana check <entry> --json` to confirm canonical backend behavior.
 
 ## Deterministic agent loop handoff
 
-Use `aic lsp` for interactive editing state, but treat one-shot CLI commands as the canonical gate before applying automated changes or reporting success:
+Use `liyana lsp` for interactive editing state, but treat one-shot CLI commands as the canonical gate before applying automated changes or reporting success:
 
 ```bash
-aic lsp
+liyana lsp
 
 # deterministic confirmation before commit/apply
-aic fmt src/main.aic --check
-aic check src/main.aic --json
+liyana fmt src/main.aic --check
+liyana check src/main.aic --json
 ```

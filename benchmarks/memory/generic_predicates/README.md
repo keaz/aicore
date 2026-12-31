@@ -12,10 +12,10 @@ Use a native Unix host with Python 3.10 or newer, Clang, `size` and the runtime
 libraries needed for the requested sanitizers. From the repository root, run
 
 ```sh
-cargo build --locked --release --bin aic
+cargo build --locked --release --bin liyana
 study=benchmarks/memory/generic_predicates
 python3 -B "$study/test_measure.py"
-python3 -B "$study/measure.py" target/release/aic target/predicate-study \
+python3 -B "$study/measure.py" target/release/liyana target/predicate-study \
   --runs 21 --guards leaks asan tsan
 ```
 
@@ -180,7 +180,7 @@ at the call site but reaches a foreign operation through an unsafe block.
 With the same `study` variable and compiler as above, run
 
 ```sh
-target/release/aic build "$study/nested_get.aic" -O 2 --count-memory \
+target/release/liyana build "$study/nested_get.aic" -O 2 --count-memory \
   -o target/nested-get
 AIC_COUNT_MEMORY_OUTPUT="$PWD/target/nested-counts.json" target/nested-get
 ```

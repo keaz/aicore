@@ -1,4 +1,4 @@
-//! The parameter modes of functions, for people and tools: `aic context`, the
+//! The parameter modes of functions, for people and tools: `liyana context`, the
 //! symbol query, the documentation, hover and the baseline of the `std` API.
 //!
 //! The modes are those of [`check`] and of the analysis behind

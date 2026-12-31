@@ -5,13 +5,13 @@ Use the CLI grammar command to consume the frozen language grammar artifact.
 ## Print EBNF
 
 ```bash
-aic grammar --ebnf
+liyana grammar --ebnf
 ```
 
 ## Print JSON envelope
 
 ```bash
-aic grammar --json
+liyana grammar --json
 ```
 
 Expected JSON keys:

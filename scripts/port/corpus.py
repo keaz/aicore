@@ -109,7 +109,7 @@ class Repository:
     def same_as_head(self) -> tuple[set[str], float]:
         """The files with the text of `HEAD`, and the time when `HEAD` moved to it.
 
-        A command can write a file again with the same text, as `aic lock` does. That is no
+        A command can write a file again with the same text, as `liyana lock` does. That is no
         change, but the file gets a new time.
         """
         git = ["git", "-C", str(self.root)]
@@ -184,7 +184,7 @@ TEMPORARY_NAME = re.compile(rb"\.tmp[A-Za-z0-9]{6}(?![A-Za-z0-9])")
 COMMIT = re.compile(rb"\b[0-9a-f]{40}\b")
 CHECKSUM_OF_GIT = re.compile(rb'("git": \{[^}]*\},\s*"checksum": "sha256:)[0-9a-f]{64}')
 
-# An argument that a test takes from the answer before: a cursor of `aic context` or the
+# An argument that a test takes from the answer before: a cursor of `liyana context` or the
 # identifier of a replay. The compiler makes both from a path.
 COMMIT_OF_ANSWER = re.compile(r"\b[0-9a-f]{40}\b")
 FROM_AN_ANSWER = re.compile(r"\b[0-9a-f]{16}\b")

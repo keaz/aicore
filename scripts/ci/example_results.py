@@ -26,7 +26,7 @@ KINDS = {
     "fmt": False,
     "formatted": False,
 }
-# `aic check` passes for the examples of these lines.
+# `liyana check` passes for the examples of these lines.
 PASSING = {"prints", "exits", "runs", "check"}
 
 
@@ -57,7 +57,7 @@ def read_results(root: Path = ROOT, text: str | None = None) -> tuple[list[Resul
         if not (root / result.path).exists():
             problems.append(f"{place}: {result.path} does not exist")
         if result.kind == "fails" and result.path.endswith(".aic"):
-            problems.append(f"{place}: a file that fails `aic check` has its line, with the "
+            problems.append(f"{place}: a file that fails `liyana check` has its line, with the "
                             "codes, in example-check-failures.txt")
         if (result.path, result.kind) in seen:
             problems.append(f"{place}: {result.path} has two lines with `{result.kind}`")

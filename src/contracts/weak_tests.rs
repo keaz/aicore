@@ -1,6 +1,6 @@
 //! Tests that cannot find a mistake (`E4019`, `E4020`).
 //!
-//! `aic test` says "passed" about an empty test too. Each warning here has to be right, so
+//! `liyana test` says "passed" about an empty test too. Each warning here has to be right, so
 //! what this module does not understand counts as a check: a call of C code, or a condition
 //! that calls a function.
 
@@ -143,7 +143,7 @@ fn tries_values(func: &ir::Function) -> bool {
     kind_of_test(func) == Some("property") && !func.params.is_empty() && found
 }
 
-/// Whether `aic test` looks at the result of the test: it knows `Result`, and the names that
+/// Whether `liyana test` looks at the result of the test: it knows `Result`, and the names that
 /// the module of the test gives to one.
 fn returns_result(func: &ir::Function, module: &str, files: SourceFiles) -> bool {
     let program = files.program;
@@ -570,7 +570,7 @@ impl<'p> Graph<'p> {
         names.filter(move |name| name.rsplit("::").next() == Some(method))
     }
 
-    /// The effect `panic` alone says nothing: each test has it in `aic test`.
+    /// The effect `panic` alone says nothing: each test has it in `liyana test`.
     fn checks_something(&self, func: &ir::Function) -> bool {
         // The program can end in each of them.
         let panics = func.is_intrinsic && func.effects.iter().any(|it| it == "panic");

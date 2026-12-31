@@ -9,7 +9,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 1. Pass values by name: `size_of(users)`. You need no `&` for arguments, no `.clone()`, no lifetime and no `move`.
 2. `String`, `Vec`, `Bytes`, and structs, enums and tuples of them can be used any number of times. No use of them is ever an ownership error.
 3. A value with a resource handle (`Map`, `Set`, `FileHandle`, ...) or with a `drop` method has one owner. It moves when something keeps it, and a later use is `E1277`.
-4. The body of a function decides whether it takes such a value. The signature does not show it. Ask the compiler: `aic context --for function map.close_map`.
+4. The body of a function decides whether it takes such a value. The signature does not show it. Ask the compiler: `liyana context --for function map.close_map`.
 5. Memory and handles are released automatically. Do not add close or free calls only to avoid a leak.
 
 ## Which Types Move And Which Are Shared
@@ -106,20 +106,20 @@ fn main() -> Int effects { io } capabilities { io } {
 | `vec.take_at(v, i)`, `vec.swap_remove(v, i)` | `(Option[T], Vec[T])`: the element and the rest, or `None` and the whole vector when there is no element `i` |
 | `string.len(s)` | the number of bytes |
 
-`aic context --for function vec.take_at` prints the signature of every other function.
+`liyana context --for function vec.take_at` prints the signature of every other function.
 
 ## See What A Function Does With Its Parameters
 
-`aic context` prints the mode of every parameter that is not plain. The target can be a function of the project or of `std`:
+`liyana context` prints the mode of every parameter that is not plain. The target can be a function of the project or of `std`:
 
 ```text
-$ aic context --for function map.close_map
+$ liyana context --for function map.close_map
 context target: function std.map.close_map
 signature: fn close_map[K, V](m: Map[K, V]) -> Unit
 parameter modes:
   m takes: the caller loses the value
 ...
-$ aic context --for function map.size
+$ liyana context --for function map.size
 ...
 parameter modes:
   m borrows: the caller keeps the value
@@ -138,7 +138,7 @@ With `--json` the modes are in `target.parameters`:
 - `changes`: the function changes a `Map` or `Set` in the parameter, and the caller sees it.
 - `implementations`: the method is called through a trait, and the mode covers this number of implementations in the program. Another implementation can change it.
 
-A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `aic query --json`, `aic symbols --json`, `aic doc` and the hover text of `aic lsp` show the same modes.
+A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `liyana query --json`, `liyana symbols --json`, `liyana doc` and the hover text of `liyana lsp` show the same modes.
 
 ## Fix E1277
 
@@ -437,7 +437,7 @@ fn main() -> Int {
 }
 ```
 
-- `aic diag apply-fixes` does not repair `E1378`, because it cannot know the answer. `aic migrate` takes the third way for a whole project of older code.
+- `liyana diag apply-fixes` does not repair `E1378`, because it cannot know the answer. `liyana migrate` takes the third way for a whole project of older code.
 - A closure that changes a captured map has the effect `change`. When `E2016` names it, write `f: Fn() -> Int effects { change }`, or `fn run[effect E](f: Fn() -> Int effects { E })`. The function itself declares nothing (`E1379`).
 - In a closure, `&mut` of a captured map is `E1289`. Call a function there that takes the map and returns it.
 - One object changes without a sign in the signature: the position of a `ByteBuffer`.
@@ -627,17 +627,17 @@ fn main() -> Int {
 
 A second owner of data is not an error, but the next change of the value then copies it. Three tools show this:
 
-- `aic check --report-shares --json` lists the places where a value gets a second owner. It does not list allocations: `text = add(text, word)` in a loop, with `text + word` in `add`, copies the whole text in each turn and is no share. Use `text += word` there.
-- `aic check --report-ownership --function <name> --json` lists what a call of one function can cost, also in the functions that it calls: `possible` has the operations, `witnesses` the calls that lead to them, and `sites` the places in the function itself. `unknown` has the reasons for code that the compiler does not know; do not read it as "costs nothing". See [The Ownership Report](../agent-tooling/ownership-report.md).
+- `liyana check --report-shares --json` lists the places where a value gets a second owner. It does not list allocations: `text = add(text, word)` in a loop, with `text + word` in `add`, copies the whole text in each turn and is no share. Use `text += word` there.
+- `liyana check --report-ownership --function <name> --json` lists what a call of one function can cost, also in the functions that it calls: `possible` has the operations, `witnesses` the calls that lead to them, and `sites` the places in the function itself. `unknown` has the reasons for code that the compiler does not know; do not read it as "costs nothing". See [The Ownership Report](../agent-tooling/ownership-report.md).
 - `#[no_share]` before a function makes such a place in its body an error, `E1372`. It does not look into the functions that are called. Use it where a copy would be too slow.
 
-After a change, compare the costs instead of reading all of them again. Save the full report before and after, and `aic diff --ownership` has each function that is worse, with the reason and the place:
+After a change, compare the costs instead of reading all of them again. Save the full report before and after, and `liyana diff --ownership` has each function that is worse, with the reason and the place:
 
 ```bash
-aic check --report-ownership=full --json > before.json
+liyana check --report-ownership=full --json > before.json
 # ... change the program ...
-aic check --report-ownership=full --json > after.json
-aic diff --ownership --before before.json --after after.json --json
+liyana check --report-ownership=full --json > after.json
+liyana diff --ownership --before before.json --after after.json --json
 ```
 
 Go through `functions` in their order, and start with the function in `begins_in`: when it is as before, its callers are too. A change of `kind` `share_added` has `later_use` and `hints`. An answer that changed from `absent` to `unknown` is worse, and not the same. Exit code `2` means that nothing was compared. See [the guide](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports).
@@ -674,10 +674,10 @@ fn main() -> Int { append([], "a") }
 A build can be green and the program slower, or a promise gone. For a function where speed matters:
 
 1. **Save.** Write the full report of the project to `before.json`, as above.
-2. **Apply** the patch in a copy of the project, or make a checkpoint first (`aic checkpoint create`). Never change `before.json` afterwards.
-3. **Check.** `aic check` and `aic test` have to pass. Do not take `#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]` away to get there.
-4. **Compare both ways.** `aic diff --semantic <old file> <new file> --fail-on-breaking` finds a promise that is gone (`cost_contracts_changed`), also when the costs are still the same. `aic diff --ownership … --fail-on-regression` finds new costs, also in functions without a promise.
-5. **Find the cause.** Take the first function that is `worse`. `aic context --for function <name> --ownership --json` has its places, the most important ones first, and `evidence` with the command for all of them.
+2. **Apply** the patch in a copy of the project, or make a checkpoint first (`liyana checkpoint create`). Never change `before.json` afterwards.
+3. **Check.** `liyana check` and `liyana test` have to pass. Do not take `#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]` away to get there.
+4. **Compare both ways.** `liyana diff --semantic <old file> <new file> --fail-on-breaking` finds a promise that is gone (`cost_contracts_changed`), also when the costs are still the same. `liyana diff --ownership … --fail-on-regression` finds new costs, also in functions without a promise.
+5. **Find the cause.** Take the first function that is `worse`. `liyana context --for function <name> --ownership --json` has its places, the most important ones first, and `evidence` with the command for all of them.
 6. **Repair, then start again with step 3**, until both comparisons have nothing to say.
 
 Follow a hint only when the program still does the same in the same order. Moving `let before = list[i];` up is fine. Do not move a call that writes, can panic, waits for a lock or ends a value with `drop`: accept the copy, or build a new value.

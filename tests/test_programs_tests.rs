@@ -1,4 +1,4 @@
-//! `aic test` compiles one program for the tests of a file, and each test has a process
+//! `liyana test` compiles one program for the tests of a file, and each test has a process
 //! of its own (#541).
 
 use std::fs;
@@ -19,7 +19,7 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 }
 
 fn aic_test(project: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(["test", "."]).args(args).current_dir(project);
     // A stack trace has addresses, which differ in each process.
     command.env("AIC_BACKTRACE", "0");
@@ -177,7 +177,7 @@ fn main() -> Int { 0 }
     fs::write(project.path().join("src/main.aic"), source).expect("write main");
     let whole = project.path().to_string_lossy().into_owned();
     for path in [".", "src", "src/main.aic", &whole] {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(["test", path, "--json"])
             .env("AIC_BACKTRACE", "0");
@@ -202,7 +202,7 @@ version = \"0.1.0\"
 main = \"src/main.aic\"
 ";
 
-/// How often `aic test` starts clang for a file.
+/// How often `liyana test` starts clang for a file.
 #[cfg(unix)]
 fn compiler_runs(tests: &str) -> usize {
     use std::os::unix::fs::PermissionsExt;

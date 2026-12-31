@@ -1,4 +1,4 @@
-//! The test functions of a source file, for `aic test`.
+//! The test functions of a source file, for `liyana test`.
 //!
 //! The tokens say what a test is. So line breaks, comments and strings do not
 //! matter, and a file with a syntax error keeps its tests: they fail with it.
@@ -89,7 +89,7 @@ impl TestFunction {
     }
 }
 
-/// The errors of attributes that do nothing, or that have a wrong limit. `aic test`
+/// The errors of attributes that do nothing, or that have a wrong limit. `liyana test`
 /// reports them, because a test that never runs looks like a test that passes.
 pub(crate) fn attribute_errors(source: &str, file: &str) -> Vec<Diagnostic> {
     if !source.contains('#') {
@@ -191,7 +191,7 @@ impl<'a> TestFile<'a> {
     /// The file with functions that a new `main` can call: without the attributes of
     /// the tests, except those that can panic, with the effects of the assertions,
     /// and with another name for its own `main`. It has none of the tests `left_out`, and
-    /// no attribute that does nothing: `aic test` reports each of these as one failure.
+    /// no attribute that does nothing: `liyana test` reports each of these as one failure.
     /// The tests with one of the names `unchanged` have only the effects that they declare.
     pub(crate) fn runnable(
         &self,

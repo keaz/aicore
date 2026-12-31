@@ -12,97 +12,97 @@ use std::time::Instant;
 mod coverage;
 mod profile;
 
-use aicore::api_conformance;
-use aicore::attr_test_runner::run_attribute_tests_with_settings;
-use aicore::behavior_diff;
-use aicore::build_cache::BuildCache;
-use aicore::checkpoint;
-use aicore::checks;
-use aicore::cli_contract::{
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use liyana::api_conformance;
+use liyana::attr_test_runner::run_attribute_tests_with_settings;
+use liyana::behavior_diff;
+use liyana::build_cache::BuildCache;
+use liyana::checkpoint;
+use liyana::checks;
+use liyana::cli_contract::{
     contract_json, parse_protocol_flag, CLI_JSON_PROTOCOL_DEFAULT_VERSION, EXIT_DIAGNOSTIC_ERROR,
     EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
 };
-use aicore::codegen::{
+use liyana::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
     emit_llvm_from_lowered, llvm_text, ArtifactKind, CodegenOptions, CompileOptions, EnumStorage,
     FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
-use aicore::context_query;
-use aicore::contracts::trial::Trial;
-use aicore::cost::compare::{self, Comparison};
-use aicore::cost::evidence;
-use aicore::cost::report as ownership_report;
-use aicore::cost::{Profile, Settings};
-use aicore::count_memory;
-use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
-use aicore::diag_fixes::apply_safe_fixes;
-use aicore::diagnostic_explain::{explain, explain_text};
-use aicore::diagnostics::{
+use liyana::context_query;
+use liyana::contracts::trial::Trial;
+use liyana::cost::compare::{self, Comparison};
+use liyana::cost::evidence;
+use liyana::cost::report as ownership_report;
+use liyana::cost::{Profile, Settings};
+use liyana::count_memory;
+use liyana::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
+use liyana::diag_fixes::apply_safe_fixes;
+use liyana::diagnostic_explain::{explain, explain_text};
+use liyana::diagnostics::{
     short_paths_in, show_relative_paths, Diagnostic, DiagnosticError, Severity,
 };
-use aicore::docgen::{generate_docs, DocFormat};
-use aicore::driver::{
+use liyana::docgen::{generate_docs, DocFormat};
+use liyana::driver::{
     diagnostics_pretty, has_errors, run_frontend_for_build, run_frontend_with_options,
     run_frontend_without_tests, run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics,
     CappedDiagnostics, FrontendOptions, FrontendOutput,
 };
-use aicore::format_files::{format_path, not_verified_message, Outcome};
-use aicore::formatter::format_program;
-use aicore::full_check::{complete_check, Steps};
-use aicore::intrinsic_verifier::verify_intrinsics;
-use aicore::ir::migrate_json_to_current;
-use aicore::lsp;
-use aicore::machine_paths::canonical_machine_path;
-use aicore::metrics::{self, MetricsThresholdOverrides};
-use aicore::migration::{run_migration, write_report as write_migration_report};
-use aicore::ownership::{render_share_report, ShareEntry};
-use aicore::package_check::{check_package_entries, packages_of};
-use aicore::package_loader::{check_input, ON_DISK};
-use aicore::package_registry::{
+use liyana::format_files::{format_path, not_verified_message, Outcome};
+use liyana::formatter::format_program;
+use liyana::full_check::{complete_check, Steps};
+use liyana::intrinsic_verifier::verify_intrinsics;
+use liyana::ir::migrate_json_to_current;
+use liyana::lsp;
+use liyana::machine_paths::canonical_machine_path;
+use liyana::metrics::{self, MetricsThresholdOverrides};
+use liyana::migration::{run_migration, write_report as write_migration_report};
+use liyana::ownership::{render_share_report, ShareEntry};
+use liyana::package_check::{check_package_entries, packages_of};
+use liyana::package_loader::{check_input, ON_DISK};
+use liyana::package_registry::{
     install_with_options as pkg_install_with_options,
     publish_with_options as pkg_publish_with_options,
     search_with_options as pkg_search_with_options, RegistryClientOptions,
 };
-use aicore::package_workflow::{
+use liyana::package_workflow::{
     generate_and_write_lockfile_with, metrics_thresholds_for_input, native_link_config,
     workspace_build_plan, workspace_manifest_path, NativeLinkConfig, PackageOptions,
 };
-use aicore::parser;
-use aicore::patch_protocol::{self, PatchMode};
-use aicore::perf_gate::{
+use liyana::parser;
+use liyana::patch_protocol::{self, PatchMode};
+use liyana::perf_gate::{
     build_trend_report, host_target_label, load_budget, load_compare_baseline, run_perf_gate,
 };
-use aicore::port_forms;
-use aicore::port_tables;
-use aicore::project::{init_project, InitResult};
-use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
-use aicore::property_test_runner::run_property_tests_with_settings;
-use aicore::review;
-use aicore::sandbox::{
+use liyana::port_forms;
+use liyana::port_tables;
+use liyana::project::{init_project, InitResult};
+use liyana::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
+use liyana::property_test_runner::run_property_tests_with_settings;
+use liyana::review;
+use liyana::sandbox::{
     load_policy as load_sandbox_policy, run_with_policy, SandboxPolicy, SandboxProfile,
 };
-use aicore::sarif::diagnostics_to_sarif;
-use aicore::scaffold;
-use aicore::semantic_diff;
-use aicore::session;
-use aicore::std_policy::{
+use liyana::sarif::diagnostics_to_sarif;
+use liyana::scaffold;
+use liyana::semantic_diff;
+use liyana::session;
+use liyana::std_policy::{
     collect_std_api_snapshot, compare_snapshots, default_std_root, StdApiSnapshot,
     CHANGES_SCHEMA_VERSION, MODES_SCHEMA_VERSION, VISIBILITY_SCHEMA_VERSION,
 };
-use aicore::suggest_contracts::{self, SuggestContractsResponse};
-use aicore::symbol_query;
-use aicore::synthesize;
-use aicore::telemetry;
-use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode, ReplayMetadata};
-use aicore::test_jobs::default_jobs;
-use aicore::test_program::{RunSettings, DEFAULT_TIMEOUT};
-use aicore::testgen;
-use aicore::toolchain::install_std;
-use aicore::trust;
-use aicore::type_names::shown_string;
-use aicore::unused_analysis::PackageItems;
-use aicore::work_dir::WorkDir;
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use liyana::suggest_contracts::{self, SuggestContractsResponse};
+use liyana::symbol_query;
+use liyana::synthesize;
+use liyana::telemetry;
+use liyana::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode, ReplayMetadata};
+use liyana::test_jobs::default_jobs;
+use liyana::test_program::{RunSettings, DEFAULT_TIMEOUT};
+use liyana::testgen;
+use liyana::toolchain::install_std;
+use liyana::trust;
+use liyana::type_names::shown_string;
+use liyana::unused_analysis::PackageItems;
+use liyana::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
@@ -115,7 +115,12 @@ const GRAMMAR_EBNF: &str = include_str!("../docs/grammar.ebnf");
 const AST_RESPONSE_VERSION: &str = "1.0";
 
 #[derive(Parser)]
-#[command(name = "aic", version, about = "AICore compiler")]
+#[command(
+    name = "liyana",
+    bin_name = "liyana",
+    version,
+    about = "Liyana compiler"
+)]
 struct Cli {
     /// Only for the comparison of two compilers: the files of diagnostics have names from the
     /// current folder, and `std/` for those of the standard library
@@ -152,7 +157,7 @@ enum Command {
         /// Report where a value gets a second owner, and why
         #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
         report_shares: bool,
-        /// List which functions without effects stop when `aic check` tries a few calls, for
+        /// List which functions without effects stop when `liyana check` tries a few calls, for
         /// which arguments, and which ones did not run. This
         /// proves nothing: `--show-checks` lists the places that are not proved
         #[arg(long, conflicts_with_all = ["sarif", "show_holes", "report_shares"])]
@@ -537,7 +542,7 @@ enum Command {
         /// Compare what two versions of a program declare
         #[arg(long, group = "what", requires_all = ["old_file", "new_file"])]
         semantic: bool,
-        /// Compare two reports of `aic check --report-ownership --json`: which function
+        /// Compare two reports of `liyana check --report-ownership --json`: which function
         /// costs more now, and why
         #[arg(long, group = "what", requires_all = ["before", "after"])]
         ownership: bool,
@@ -742,7 +747,7 @@ struct RunArgs {
     /// The file for the report of `--count-memory`
     #[arg(long, value_name = "FILE", default_value = count_memory::DEFAULT_OUTPUT, requires = "count_memory")]
     count_memory_output: PathBuf,
-    /// Take each block of memory from the allocator of the system, as in `aic build`
+    /// Take each block of memory from the allocator of the system, as in `liyana build`
     #[arg(long)]
     system_allocator: bool,
     #[arg(long)]
@@ -1287,10 +1292,10 @@ fn grammar_contract_json() -> serde_json::Value {
 struct AstJsonResponse {
     version: &'static str,
     module: Option<String>,
-    ast: aicore::ast::Program,
-    ir: aicore::ir::Program,
+    ast: liyana::ast::Program,
+    ir: liyana::ir::Program,
     resolved_types: Vec<ResolvedTypeEntry>,
-    generic_instantiations: Vec<aicore::ir::GenericInstantiation>,
+    generic_instantiations: Vec<liyana::ir::GenericInstantiation>,
     function_effects: BTreeMap<String, Vec<String>>,
     contracts: AstContracts,
     import_graph: AstImportGraph,
@@ -1314,15 +1319,15 @@ struct AstFunctionContract {
     method_index: Option<usize>,
     module: Option<String>,
     function: String,
-    function_span: aicore::span::Span,
+    function_span: liyana::span::Span,
     requires: Option<AstContractClause>,
     ensures: Option<AstContractClause>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 struct AstContractClause {
-    span: aicore::span::Span,
-    expr: aicore::ast::Expr,
+    span: liyana::span::Span,
+    expr: liyana::ast::Expr,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1345,7 +1350,7 @@ struct CheckHolesResponse {
     holes: Vec<CheckHoleEntry>,
 }
 
-/// `aic check --report-shares --json`: the check response of the daemon with
+/// `liyana check --report-shares --json`: the check response of the daemon with
 /// the shares.
 #[derive(Debug, Serialize)]
 struct CheckSharesResponse {
@@ -1362,7 +1367,7 @@ struct CheckSharesResponse {
     duration_ms: u128,
 }
 
-/// `aic check --show-panics --json`: the check response of the daemon with what the runs
+/// `liyana check --show-panics --json`: the check response of the daemon with what the runs
 /// of the functions have shown.
 #[derive(Debug, Serialize)]
 struct CheckPanicsResponse {
@@ -1409,7 +1414,7 @@ fn build_ast_response(front: FrontendOutput) -> AstJsonResponse {
         .collect::<Vec<_>>();
     resolved_types.sort_by_key(|entry| entry.id);
 
-    let aicore::typecheck::TypecheckOutput {
+    let liyana::typecheck::TypecheckOutput {
         function_effect_usage,
         mut generic_instantiations,
         ..
@@ -1445,7 +1450,7 @@ fn build_ast_response(front: FrontendOutput) -> AstJsonResponse {
 }
 
 fn collect_contracts(
-    ast: &aicore::ast::Program,
+    ast: &liyana::ast::Program,
     item_modules: &[Option<Vec<String>>],
 ) -> AstContracts {
     let mut functions = Vec::new();
@@ -1454,7 +1459,7 @@ fn collect_contracts(
             .get(item_index)
             .and_then(|entry| entry.as_ref().map(|segments| segments.join(".")));
         match item {
-            aicore::ast::Item::Function(function) => {
+            liyana::ast::Item::Function(function) => {
                 push_function_contract(
                     &mut functions,
                     item_index,
@@ -1464,7 +1469,7 @@ fn collect_contracts(
                     function,
                 );
             }
-            aicore::ast::Item::Trait(trait_def) => {
+            liyana::ast::Item::Trait(trait_def) => {
                 for (method_index, method) in trait_def.methods.iter().enumerate() {
                     push_function_contract(
                         &mut functions,
@@ -1476,7 +1481,7 @@ fn collect_contracts(
                     );
                 }
             }
-            aicore::ast::Item::Impl(impl_def) => {
+            liyana::ast::Item::Impl(impl_def) => {
                 for (method_index, method) in impl_def.methods.iter().enumerate() {
                     push_function_contract(
                         &mut functions,
@@ -1488,9 +1493,9 @@ fn collect_contracts(
                     );
                 }
             }
-            aicore::ast::Item::Struct(_)
-            | aicore::ast::Item::Enum(_)
-            | aicore::ast::Item::Effect(_) => {}
+            liyana::ast::Item::Struct(_)
+            | liyana::ast::Item::Enum(_)
+            | liyana::ast::Item::Effect(_) => {}
         }
     }
     AstContracts { functions }
@@ -1502,7 +1507,7 @@ fn push_function_contract(
     method_index: Option<usize>,
     module: &Option<String>,
     function_name: String,
-    function: &aicore::ast::Function,
+    function: &liyana::ast::Function,
 ) {
     if function.requires.is_none() && function.ensures.is_none() {
         return;
@@ -1526,7 +1531,7 @@ fn push_function_contract(
 }
 
 fn collect_import_graph(
-    resolution: &aicore::resolver::Resolution,
+    resolution: &liyana::resolver::Resolution,
     item_modules: &[Option<Vec<String>>],
 ) -> AstImportGraph {
     let entry_module = resolution.entry_module.clone();
@@ -1732,7 +1737,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     return Ok(EXIT_DIAGNOSTIC_ERROR);
                 }
             };
-            println!("initialized AICore project at {}", path.display());
+            println!("initialized Liyana project at {}", path.display());
             if let Some(directory) = project.changed_from {
                 println!(
                     "the package is `{}`, because `{directory}` is not a valid name for a module",
@@ -1744,7 +1749,7 @@ fn run_cli() -> anyhow::Result<i32> {
         Command::Setup { std_root } => {
             let installed = install_std(std_root.as_deref())?;
             println!(
-                "installed AICore standard library at {}",
+                "installed Liyana standard library at {}",
                 installed.display()
             );
             EXIT_OK
@@ -1939,7 +1944,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
                 if show_panics {
                     match trials {
-                        Some(trials) => print!("{}", aicore::contracts::trial::render(&trials)),
+                        Some(trials) => print!("{}", liyana::contracts::trial::render(&trials)),
                         None => println!("panics: not computed, because the program has errors"),
                     }
                 }
@@ -1957,12 +1962,12 @@ fn run_cli() -> anyhow::Result<i32> {
             offline,
         } => {
             if !json {
-                anyhow::bail!("`aic ast` requires --json");
+                anyhow::bail!("`liyana ast` requires --json");
             }
             let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
             let has_any_errors = has_errors(&front.diagnostics);
             let response = build_ast_response(front);
-            let response = shown_string(aicore::json_text::to_indented(&response)?);
+            let response = shown_string(liyana::json_text::to_indented(&response)?);
             println!("{response}");
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR
@@ -1981,7 +1986,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 EXIT_DIAGNOSTIC_ERROR
             } else {
                 let options = FrontendOptions { offline };
-                match aicore::impact::analyze(&input, options, &front, &function) {
+                match liyana::impact::analyze(&input, options, &front, &function) {
                     Ok(report) => {
                         println!("{}", serde_json::to_string_pretty(&report)?);
                         EXIT_OK
@@ -1999,7 +2004,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 return Err(error.into());
             }
             let has_any_errors = has_errors(&front.diagnostics);
-            let report = aicore::suggest_effects::analyze(&front);
+            let report = liyana::suggest_effects::analyze(&front);
             println!("{}", serde_json::to_string_pretty(&report)?);
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR
@@ -2596,7 +2601,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     EmitKind::Json => {
                         println!(
                             "{}",
-                            shown_string(aicore::json_text::to_indented(&front.ir)?)
+                            shown_string(liyana::json_text::to_indented(&front.ir)?)
                         )
                     }
                     EmitKind::Text => println!("{}", shown_string(format_program(&front.ir))),
@@ -3501,7 +3506,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 replay_mock_no_real_io,
                 replay_mock_io_capture,
             );
-            let report_result = (|| -> anyhow::Result<aicore::test_harness::HarnessReport> {
+            let report_result = (|| -> anyhow::Result<liyana::test_harness::HarnessReport> {
                 let settings = RunSettings {
                     jobs: jobs.unwrap_or_else(default_jobs),
                     opt_level: opt_level.unwrap_or_default(),
@@ -3870,7 +3875,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 println!("{}", serde_json::to_string_pretty(&contract)?);
             } else {
                 println!(
-                    "AICore CLI contract v{}",
+                    "Liyana CLI contract v{}",
                     contract["version"].as_str().unwrap_or("1.0")
                 );
                 println!(
@@ -3902,14 +3907,14 @@ fn run_cli() -> anyhow::Result<i32> {
     Ok(exit)
 }
 
-/// How `aic run` ended.
+/// How `liyana run` ended.
 enum RunEnd {
-    /// `aic` has this exit code, because it could not start the program.
+    /// `liyana` has this exit code, because it could not start the program.
     NotStarted(i32),
     Program(ExitStatus),
 }
 
-/// The exit code of `aic run`. When it is the one of the program, a failure of `aic`
+/// The exit code of `liyana run`. When it is the one of the program, a failure of `liyana`
 /// needs a line that tells it apart.
 fn exit_code_of_run(end: anyhow::Result<RunEnd>, is_of_program: bool) -> anyhow::Result<i32> {
     let code = match &end {
@@ -3920,7 +3925,7 @@ fn exit_code_of_run(end: anyhow::Result<RunEnd>, is_of_program: bool) -> anyhow:
         Err(_) => EXIT_INTERNAL_ERROR,
     };
     if is_of_program {
-        eprintln!("aic run: exit code {code} is from `aic`, not from the program");
+        eprintln!("liyana run: exit code {code} is from `liyana`, not from the program");
     }
     end.map(|_| code)
 }
@@ -3929,7 +3934,7 @@ fn exit_code_of_run(end: anyhow::Result<RunEnd>, is_of_program: bool) -> anyhow:
 fn exit_code_of_program(status: ExitStatus) -> i32 {
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
-        eprintln!("aic run: signal {signal} ended the program");
+        eprintln!("liyana run: signal {signal} ended the program");
         return 128 + signal;
     }
     status.code().unwrap_or(EXIT_DIAGNOSTIC_ERROR)
@@ -3998,7 +4003,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
     let status = run_with_policy(&out, &options.args, &policy, Some(&trace_id), variables)?;
     if options.count_memory {
         if let Some(problem) = count_memory::problem_of_report(&counts) {
-            eprintln!("aic run: {problem}");
+            eprintln!("liyana run: {problem}");
         }
     }
     let attrs = BTreeMap::from([
@@ -4071,7 +4076,7 @@ fn resolve_debug_adapter_executable(explicit: Option<&Path>) -> anyhow::Result<P
 
     anyhow::bail!(
         "unable to locate a debug adapter backend. Install `lldb-dap` (or `lldb-vscode`) \
-and ensure it is on PATH, or pass `aic debug dap --adapter /path/to/lldb-dap`"
+and ensure it is on PATH, or pass `liyana debug dap --adapter /path/to/lldb-dap`"
     );
 }
 
@@ -4254,7 +4259,7 @@ fn run_repl(json: bool) -> anyhow::Result<()> {
     } else {
         repl_emit_text(
             &mut stdout,
-            "aic repl ready (:type <expr>, :effects <fn>, :history, :quit)",
+            "liyana repl ready (:type <expr>, :effects <fn>, :history, :quit)",
         )?;
     }
 
@@ -4554,7 +4559,7 @@ fn repl_emit_json(out: &mut impl Write, payload: &serde_json::Value) -> anyhow::
     Ok(())
 }
 
-fn parse_repl_statement(line: &str) -> Result<aicore::ast::Stmt, String> {
+fn parse_repl_statement(line: &str) -> Result<liyana::ast::Stmt, String> {
     let statement = if line.trim_end().ends_with(';') {
         line.trim().to_string()
     } else {
@@ -4573,7 +4578,7 @@ fn parse_repl_statement(line: &str) -> Result<aicore::ast::Stmt, String> {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(func) => Some(func),
+            liyana::ast::Item::Function(func) => Some(func),
             _ => None,
         })
         .ok_or_else(|| "parse failed: wrapper function missing".to_string())?;
@@ -4607,7 +4612,7 @@ fn repl_first_diagnostic(diagnostics: &[Diagnostic]) -> String {
 fn repl_eval_type(expr_source: &str, state: &ReplState) -> Result<String, String> {
     let stmt = parse_repl_statement(expr_source)?;
     let expr = match stmt {
-        aicore::ast::Stmt::Expr { expr, .. } => expr,
+        liyana::ast::Stmt::Expr { expr, .. } => expr,
         _ => return Err(":type expects an expression".to_string()),
     };
     let value = eval_repl_expr(&expr, &state.env)?;
@@ -4631,18 +4636,18 @@ fn repl_effects_text(effects: &[&str]) -> String {
 }
 
 fn eval_repl_statement(
-    stmt: &aicore::ast::Stmt,
+    stmt: &liyana::ast::Stmt,
     state: &mut ReplState,
 ) -> Result<ReplEvalResult, String> {
     match stmt {
-        aicore::ast::Stmt::Let {
+        liyana::ast::Stmt::Let {
             name,
             mutable,
             ty,
             expr,
             ..
         } => {
-            let discard = name == aicore::ast::DISCARD_BINDING;
+            let discard = name == liyana::ast::DISCARD_BINDING;
             if !discard && state.env.contains_key(name) {
                 return Err(format!("`{name}` is already defined"));
             }
@@ -4671,7 +4676,7 @@ fn eval_repl_statement(
                 binding: (!discard).then(|| name.clone()),
             })
         }
-        aicore::ast::Stmt::Assign {
+        liyana::ast::Stmt::Assign {
             target,
             path,
             op,
@@ -4686,10 +4691,10 @@ fn eval_repl_statement(
             let value = match op {
                 // `x op= e` evaluates as `x = x op e`.
                 Some(op) => {
-                    let combined = aicore::ast::Expr {
-                        kind: aicore::ast::ExprKind::Binary {
+                    let combined = liyana::ast::Expr {
+                        kind: liyana::ast::ExprKind::Binary {
                             op: *op,
-                            lhs: Box::new(aicore::ast::Expr::var(target.clone(), *span)),
+                            lhs: Box::new(liyana::ast::Expr::var(target.clone(), *span)),
                             rhs: Box::new(expr.clone()),
                         },
                         span: *span,
@@ -4718,7 +4723,7 @@ fn eval_repl_statement(
                 binding: Some(target.clone()),
             })
         }
-        aicore::ast::Stmt::Expr { expr, .. } => {
+        liyana::ast::Stmt::Expr { expr, .. } => {
             let value = eval_repl_expr(expr, &state.env)?;
             state.set_last(value.clone());
             Ok(ReplEvalResult {
@@ -4730,13 +4735,13 @@ fn eval_repl_statement(
     }
 }
 
-fn repl_type_expr_name(ty: &aicore::ast::TypeExpr) -> Result<&'static str, String> {
+fn repl_type_expr_name(ty: &liyana::ast::TypeExpr) -> Result<&'static str, String> {
     match &ty.kind {
-        aicore::ast::TypeKind::Unit => Ok("Unit"),
-        aicore::ast::TypeKind::DynTrait { trait_name } => Err(format!(
+        liyana::ast::TypeKind::Unit => Ok("Unit"),
+        liyana::ast::TypeKind::DynTrait { trait_name } => Err(format!(
             "dyn trait annotation `dyn {trait_name}` is not supported in repl"
         )),
-        aicore::ast::TypeKind::Named { name, args } => {
+        liyana::ast::TypeKind::Named { name, args } => {
             if !args.is_empty() {
                 return Err("generic type annotations are not supported in repl".to_string());
             }
@@ -4750,20 +4755,20 @@ fn repl_type_expr_name(ty: &aicore::ast::TypeExpr) -> Result<&'static str, Strin
                 other => Err(format!("unsupported type annotation `{other}` in repl")),
             }
         }
-        aicore::ast::TypeKind::WithEffects { .. } => {
+        liyana::ast::TypeKind::WithEffects { .. } => {
             Err("function types are not supported in repl".to_string())
         }
-        aicore::ast::TypeKind::Hole => {
+        liyana::ast::TypeKind::Hole => {
             Err("typed hole `_` annotations are not supported in repl".to_string())
         }
     }
 }
 
 fn eval_repl_expr(
-    expr: &aicore::ast::Expr,
+    expr: &liyana::ast::Expr,
     env: &BTreeMap<String, ReplBinding>,
 ) -> Result<ReplValue, String> {
-    use aicore::ast::{BinOp, ExprKind, UnaryOp};
+    use liyana::ast::{BinOp, ExprKind, UnaryOp};
 
     match &expr.kind {
         ExprKind::Int(v, ..) => i64::try_from(*v).map(ReplValue::Int).map_err(|_| {
@@ -5047,11 +5052,11 @@ fn repl_eq_values(left: &ReplValue, right: &ReplValue) -> Result<bool, String> {
 }
 
 fn repl_eval_order_comparison(
-    op: aicore::ast::BinOp,
+    op: liyana::ast::BinOp,
     left: ReplValue,
     right: ReplValue,
 ) -> Result<ReplValue, String> {
-    use aicore::ast::BinOp;
+    use liyana::ast::BinOp;
 
     let result = match (left, right) {
         (ReplValue::Int(a), ReplValue::Int(b)) => repl_apply_order(op, a, b),
@@ -5091,8 +5096,8 @@ fn repl_eval_order_comparison(
     Ok(ReplValue::Bool(result))
 }
 
-fn repl_apply_order<T: PartialOrd>(op: aicore::ast::BinOp, left: T, right: T) -> bool {
-    use aicore::ast::BinOp;
+fn repl_apply_order<T: PartialOrd>(op: liyana::ast::BinOp, left: T, right: T) -> bool {
+    use liyana::ast::BinOp;
 
     match op {
         BinOp::Lt => left < right,
@@ -5117,40 +5122,40 @@ fn repl_apply_order<T: PartialOrd>(op: aicore::ast::BinOp, left: T, right: T) ->
     }
 }
 
-fn repl_expr_kind_name(kind: &aicore::ast::ExprKind) -> &'static str {
+fn repl_expr_kind_name(kind: &liyana::ast::ExprKind) -> &'static str {
     match kind {
-        aicore::ast::ExprKind::Int(..) => "integer literal",
-        aicore::ast::ExprKind::Float(..) => "float literal",
-        aicore::ast::ExprKind::Bool(_) => "bool literal",
-        aicore::ast::ExprKind::Char(_) => "char literal",
-        aicore::ast::ExprKind::String(_) => "string literal",
-        aicore::ast::ExprKind::Unit => "unit literal",
-        aicore::ast::ExprKind::Var(_) => "variable",
-        aicore::ast::ExprKind::Call { .. } => "function call",
-        aicore::ast::ExprKind::TemplateLiteral { .. } => "template literal",
-        aicore::ast::ExprKind::Closure { .. } => "closure",
-        aicore::ast::ExprKind::If { .. } => "if expression",
-        aicore::ast::ExprKind::While { .. } => "while expression",
-        aicore::ast::ExprKind::Loop { .. } => "loop expression",
-        aicore::ast::ExprKind::Break { .. } => "break expression",
-        aicore::ast::ExprKind::Continue { .. } => "continue expression",
-        aicore::ast::ExprKind::Return { .. } => "return expression",
-        aicore::ast::ExprKind::Match { .. } => "match expression",
-        aicore::ast::ExprKind::Binary { .. } => "binary expression",
-        aicore::ast::ExprKind::Unary { .. } => "unary expression",
-        aicore::ast::ExprKind::Borrow { .. } => "borrow expression",
-        aicore::ast::ExprKind::Await { .. } => "await expression",
-        aicore::ast::ExprKind::Try { .. } => "try expression",
-        aicore::ast::ExprKind::UnsafeBlock { .. } => "unsafe block",
-        aicore::ast::ExprKind::Block { .. } => "block",
-        aicore::ast::ExprKind::StructInit { .. } => "struct initializer",
-        aicore::ast::ExprKind::FieldAccess { .. } => "field access",
+        liyana::ast::ExprKind::Int(..) => "integer literal",
+        liyana::ast::ExprKind::Float(..) => "float literal",
+        liyana::ast::ExprKind::Bool(_) => "bool literal",
+        liyana::ast::ExprKind::Char(_) => "char literal",
+        liyana::ast::ExprKind::String(_) => "string literal",
+        liyana::ast::ExprKind::Unit => "unit literal",
+        liyana::ast::ExprKind::Var(_) => "variable",
+        liyana::ast::ExprKind::Call { .. } => "function call",
+        liyana::ast::ExprKind::TemplateLiteral { .. } => "template literal",
+        liyana::ast::ExprKind::Closure { .. } => "closure",
+        liyana::ast::ExprKind::If { .. } => "if expression",
+        liyana::ast::ExprKind::While { .. } => "while expression",
+        liyana::ast::ExprKind::Loop { .. } => "loop expression",
+        liyana::ast::ExprKind::Break { .. } => "break expression",
+        liyana::ast::ExprKind::Continue { .. } => "continue expression",
+        liyana::ast::ExprKind::Return { .. } => "return expression",
+        liyana::ast::ExprKind::Match { .. } => "match expression",
+        liyana::ast::ExprKind::Binary { .. } => "binary expression",
+        liyana::ast::ExprKind::Unary { .. } => "unary expression",
+        liyana::ast::ExprKind::Borrow { .. } => "borrow expression",
+        liyana::ast::ExprKind::Await { .. } => "await expression",
+        liyana::ast::ExprKind::Try { .. } => "try expression",
+        liyana::ast::ExprKind::UnsafeBlock { .. } => "unsafe block",
+        liyana::ast::ExprKind::Block { .. } => "block",
+        liyana::ast::ExprKind::StructInit { .. } => "struct initializer",
+        liyana::ast::ExprKind::FieldAccess { .. } => "field access",
     }
 }
 
 fn merge_harness_reports(
-    base: &mut aicore::test_harness::HarnessReport,
-    mut extra: aicore::test_harness::HarnessReport,
+    base: &mut liyana::test_harness::HarnessReport,
+    mut extra: liyana::test_harness::HarnessReport,
 ) {
     base.total += extra.total;
     base.passed += extra.passed;
@@ -5344,7 +5349,7 @@ fn write_test_files(
     mode: TestModeArg,
     filter: Option<String>,
     seed: u64,
-    report: &mut aicore::test_harness::HarnessReport,
+    report: &mut liyana::test_harness::HarnessReport,
 ) -> anyhow::Result<()> {
     report.replay = if report.failed > 0 {
         let replay = persist_test_replay_artifact(output_dir, path, mode, filter, seed, report)?;
@@ -5364,7 +5369,7 @@ fn persist_test_replay_artifact(
     mode: TestModeArg,
     filter: Option<String>,
     seed: u64,
-    report: &aicore::test_harness::HarnessReport,
+    report: &liyana::test_harness::HarnessReport,
 ) -> anyhow::Result<ReplayMetadata> {
     use std::hash::{Hash, Hasher};
 
@@ -5474,9 +5479,9 @@ fn remove_old_replay_files(dir: &Path, newest: &Path) -> anyhow::Result<()> {
 /// The report with paths that start at the root of the project, for a file that can
 /// go to another machine or into git.
 fn report_for_file(
-    report: &aicore::test_harness::HarnessReport,
+    report: &liyana::test_harness::HarnessReport,
     root: &Path,
-) -> anyhow::Result<aicore::test_harness::HarnessReport> {
+) -> anyhow::Result<liyana::test_harness::HarnessReport> {
     let dir = project_dir(root);
     let in_project = |path: &Path| -> std::io::Result<String> {
         let relative = relative_path(dir, path)?;
@@ -5505,7 +5510,7 @@ fn report_for_file(
     Ok(result)
 }
 
-fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
+fn print_harness_report(report: &liyana::test_harness::HarnessReport) {
     use std::io::IsTerminal;
 
     let use_color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -5528,7 +5533,7 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
     };
 
     println!(
-        "aic test: total={} passed={} failed={} level={}",
+        "liyana test: total={} passed={} failed={} level={}",
         report.total,
         report.passed,
         failed_display,
@@ -5565,13 +5570,13 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
     }
 }
 
-/// Prints the warnings of a program that `aic build` compiles. They go to the standard
+/// Prints the warnings of a program that `liyana build` compiles. They go to the standard
 /// error, because the standard output says what was built.
 fn print_build_warnings(front: &FrontendOutput, diagnostics: &[Diagnostic]) {
     let mut warnings = diagnostics.to_vec();
-    warnings.extend(aicore::unused_analysis::unused_variables(front));
+    warnings.extend(liyana::unused_analysis::unused_variables(front));
     sort_diagnostics(&mut warnings);
-    aicore::diagnostics::dedup_diagnostics(&mut warnings);
+    liyana::diagnostics::dedup_diagnostics(&mut warnings);
     eprint!("{}", diagnostics_pretty(&warnings));
 }
 
@@ -5655,7 +5660,7 @@ fn build_file(
     Ok(EXIT_OK)
 }
 
-fn typed_holes_response(holes: Vec<aicore::typecheck::TypedHole>) -> CheckHolesResponse {
+fn typed_holes_response(holes: Vec<liyana::typecheck::TypedHole>) -> CheckHolesResponse {
     let files = holes
         .iter()
         .map(|hole| hole.file.clone())
@@ -5721,7 +5726,7 @@ impl CheckOptions<'_> {
 #[derive(Default)]
 struct CheckData {
     diagnostics: Vec<Diagnostic>,
-    holes: Vec<aicore::typecheck::TypedHole>,
+    holes: Vec<liyana::typecheck::TypedHole>,
     /// Only on request, and only for programs without errors.
     shares: Option<Vec<ShareEntry>>,
     /// Only on request, for each program without errors.
@@ -5778,10 +5783,10 @@ fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<Che
         data.diagnostics.extend(unused.warnings());
         sort_diagnostics(&mut data.diagnostics);
     }
-    aicore::diagnostics::dedup_diagnostics(&mut data.diagnostics);
-    aicore::diagnostics::attach_line_columns(&mut data.diagnostics);
+    liyana::diagnostics::dedup_diagnostics(&mut data.diagnostics);
+    liyana::diagnostics::attach_line_columns(&mut data.diagnostics);
     if let Some(trials) = &mut data.trials {
-        aicore::contracts::trial::attach_lines(trials, |file| {
+        liyana::contracts::trial::attach_lines(trials, |file| {
             fs::read_to_string(file).unwrap_or_default()
         });
     }
@@ -5798,7 +5803,7 @@ fn collect_check_data_unpositioned(
     };
     let mut all = CheckData::default();
     let mut reported = checks::Reported::default();
-    let mut request = aicore::package_loader::LoadRequest::for_input(input, &ON_DISK);
+    let mut request = liyana::package_loader::LoadRequest::for_input(input, &ON_DISK);
     let mut check = |file: &Path, last: bool| {
         if last {
             request.last_entry();
@@ -5851,7 +5856,7 @@ fn finalize_frontend_output(
     };
     let trials = complete_check(&mut front, steps, &ON_DISK, |front| {
         let Some(unused) = unused else {
-            return aicore::unused_analysis::unused_variables(front);
+            return liyana::unused_analysis::unused_variables(front);
         };
         let source = fs::read_to_string(&front.file);
         let warnings = source.map(|source| unused.add(front, frontend, &source));
@@ -6013,7 +6018,7 @@ fn materialize_content_addressed_artifact(
     Ok(())
 }
 
-/// Writes the manifest of `aic build --manifest`. Its paths lead from the directory
+/// Writes the manifest of `liyana build --manifest`. Its paths lead from the directory
 /// of the manifest to the files, so it has no path of this machine.
 fn write_build_manifest(
     manifest_path: &Path,
@@ -6077,7 +6082,7 @@ fn workspace_output_path(
         .join(default_build_output_name(entry, artifact, target))
 }
 
-/// The compiler of `aic build --compiler-mode <mode>`.
+/// The compiler of `liyana build --compiler-mode <mode>`.
 fn compiler_of_mode(mode: &str) -> Result<ReferenceCompiler, String> {
     match mode.trim().to_ascii_lowercase().as_str() {
         "reference" | "rust" | "rust-reference" | "fallback" | "rust-fallback" => {

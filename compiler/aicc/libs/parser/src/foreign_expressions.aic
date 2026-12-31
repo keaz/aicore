@@ -444,7 +444,7 @@ fn spread(view: View, i: Int, _code: String) -> Option[Found] {
     if !is_it {
         return None;
     };
-    let message = "AICore has no `...` for the elements of a value";
+    let message = "Liyana has no `...` for the elements of a value";
     let found = Found::swap(run(first, first + 2), "", message).with_help(
         "`left.append(right)` of `std.vec` makes one `Vec` of two: `v.append([1])`",
     );
@@ -559,7 +559,7 @@ fn fields_of_other(
     written: Vec[String],
     becomes: Vec[Piece],
 ) -> Found {
-    let message = "a struct value has all its fields: AICore has no `..` for the others";
+    let message = "a struct value has all its fields: Liyana has no `..` for the others";
     let is_place = view.is_operand(base) && !base.indexes().any(|i: Int| opens(view.kind(i)));
     let Some(others) = fields_of(view, name) else {
         return without_others(at, becomes, message);

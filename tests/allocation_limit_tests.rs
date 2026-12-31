@@ -17,13 +17,13 @@ fn project(text: &str) -> TempDir {
 }
 
 fn aic(project: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(project);
     command.env("AIC_BACKTRACE", "0");
     command.output().expect("run aic")
 }
 
-/// The report of `aic test --json`.
+/// The report of `liyana test --json`.
 fn report(project: &Path, args: &[&str]) -> Value {
     let output = aic(project, &[&["test", ".", "--json"], args].concat());
     serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
@@ -371,7 +371,7 @@ fn b_counts() -> () effects {{ panic, env }} capabilities {{ env }} {{
 "
     ));
     let harness = |filter: &str| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(["test", ".", "--filter", filter]);
         command.current_dir(project.path());
         let kept = tempdir().expect("tempdir");

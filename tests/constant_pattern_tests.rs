@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::diagnostics::{Diagnostic, Severity};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -32,7 +32,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(path)
         .output()

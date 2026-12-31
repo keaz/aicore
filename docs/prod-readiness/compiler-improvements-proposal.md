@@ -23,8 +23,8 @@ Each statement comes from a program that I ran, unless it has the mark *(read)* 
 
 The part that is needed exists already. The solver has an evaluator that confirms its counterexamples. In a trial I used it for more:
 
-1. **It finds panics and broken contracts that `aic check` does not mention.** It found all 9 of my small programs that always panic. In 176 functions of the examples it reported one, and that one is broken on purpose.
-2. **It compares two versions of a function.** I changed one operator in 402 places of working functions. `aic check` accepted 357 of these changes. The comparison showed a different result for 287 of them, with the arguments that show it. For an agent that changes code, this is the answer to "did I break something?".
+1. **It finds panics and broken contracts that `liyana check` does not mention.** It found all 9 of my small programs that always panic. In 176 functions of the examples it reported one, and that one is broken on purpose.
+2. **It compares two versions of a function.** I changed one operator in 402 places of working functions. `liyana check` accepted 357 of these changes. The comparison showed a different result for 287 of them, with the arguments that show it. For an agent that changes code, this is the answer to "did I break something?".
 3. **Its answers were right.** For 2,295 calls of 193 functions, the built program gave the same result each time.
 
 For speed, two causes of slow programs are not in any issue yet: a list such as `[a, b, c]` asks for memory twice and calls C for each value, and `text = text + part` copies the whole text each time. Both have a simple way out.
@@ -33,8 +33,8 @@ I recommend this order after the first release:
 
 | Step | What | Size |
 |---|---|---|
-| 1 | `aic check` runs functions without effects, and tries contracts | M |
-| 2 | `aic diff --behavior` compares two versions of the code | M |
+| 1 | `liyana check` runs functions without effects, and tries contracts | M |
+| 2 | `liyana diff --behavior` compares two versions of the code | M |
 | 3 | One request of memory for a list, and appending to a text in place | S and M |
 | 4 | The lock file shows the effects of each package | S |
 
@@ -46,7 +46,7 @@ I recommend this order after the first release:
 
 I used 25 programs of one or two lines. Each has one typical mistake. Two of them were not valid tests, so 23 count.
 
-| Result of `aic check` | Programs |
+| Result of `liyana check` | Programs |
 |---|---|
 | An error that names the mistake | 1 (an argument that breaks `requires`) |
 | A warning about an unused variable that leads to the mistake | 3 |
@@ -174,7 +174,7 @@ Two programs differ in one line: the second one reads a list after the call that
 | Requests of memory | 14 | 20,014 |
 | Bytes requested | 0.5 MB | 5,243 MB |
 
-`--report-shares` finds the place. `aic diff --semantic` reports no change when a parameter goes from "borrow" to "take".
+`--report-shares` finds the place. `liyana diff --semantic` reports no change when a parameter goes from "borrow" to "take".
 
 ### What the evidence says about each issue
 
@@ -212,7 +212,7 @@ This shows three things:
 4. #582, after texts append in place. That change makes a share of a text matter, so older numbers do not fit any more.
 5. #585, #583 and the other attributes.
 
-`aic diff --ownership` (#580) and [`aic diff --behavior`](#2-did-this-change-alter-the-behavior) belong together. The first one says that a change costs more, and the second one says that it gives the same results. An agent that makes code faster needs both answers.
+`liyana diff --ownership` (#580) and [`liyana diff --behavior`](#2-did-this-change-alter-the-behavior) belong together. The first one says that a change costs more, and the second one says that it gives the same results. An agent that makes code faster needs both answers.
 
 ## Part 3: Ideas that need the facts of this language
 
@@ -240,23 +240,23 @@ fn main() -> Int {
 }
 ```
 
-`aic check` says that the contract waits for run time (`E4003`). `aic check --solver` says that it does not know what `vec.new_vec()` does. In the trial, 5 of 6 made-up lists broke the contract, and the shortest one is `[1]`.
+`liyana check` says that the contract waits for run time (`E4003`). `liyana check --solver` says that it does not know what `vec.new_vec()` does. In the trial, 5 of 6 made-up lists broke the contract, and the shortest one is `[1]`.
 
-**Proposal.** `aic check` does three things for functions without effects:
+**Proposal.** `liyana check` does three things for functions without effects:
 
 1. It runs code that needs no arguments. A panic there is an error.
 2. It calls each function that has a contract with made-up values. A broken `ensures` is an error, with the values.
 3. It calls the other functions too. When each call panics, this is an error. When some panic, it says nothing, unless somebody asks.
 
-**Gain.** Proposal 3b wanted this for `aic test`. In `aic check` the answer comes earlier, without a build, and the solver is not needed. **Risks.** It knows only a part of the language. It could run 596 of 1,677 functions in the examples, and 80 of 301 in the packages and the calculator. Most others have effects or type parameters. When it does not know something, it must stay silent.
+**Gain.** Proposal 3b wanted this for `liyana test`. In `liyana check` the answer comes earlier, without a build, and the solver is not needed. **Risks.** It knows only a part of the language. It could run 596 of 1,677 functions in the examples, and 80 of 301 in the packages and the calculator. Most others have effects or type parameters. When it does not know something, it must stay silent.
 
 ### 2. Did this change alter the behavior?
 
 **Facts that it needs:** effects, contracts, the solver. **Covered:** a later idea of the older proposal. **Size:** M.
 
-**Today.** `aic diff --semantic` compares signatures and contracts. For a changed body it answers `"changes": []`, also when the results are different.
+**Today.** `liyana diff --semantic` compares signatures and contracts. For a changed body it answers `"changes": []`, also when the results are different.
 
-**Proposal.** `aic diff --behavior old new` answers in three steps for each function whose body changed:
+**Proposal.** `liyana diff --behavior old new` answers in three steps for each function whose body changed:
 
 1. It calls both versions with the same values and shows the shortest arguments with two different results.
 2. When it finds none, it asks the solver for a proof that both are equal.
@@ -266,7 +266,7 @@ fn main() -> Int {
 
 | Result | Changes |
 |---|---|
-| `aic check` refused the program | 45 |
+| `liyana check` refused the program | 45 |
 | Accepted, and the comparison showed a different result | 287 |
 | Accepted, and all results were equal | 60 |
 | Accepted, and nothing could be compared | 10 |
@@ -279,13 +279,13 @@ Without the old version, trying functions finds only panics. In a second set of 
 'clamp_bad' can return a value that breaks `result == clamp_old(n, low, high)`: `-2` for `n = 0`, `low = -1` and `high = -1`
 ```
 
-**Gain.** An agent can make a function faster or simpler and get an answer at once. This is the strongest part of [`aic review`](agent-features-proposal.md#5-aic-review-one-verdict-for-a-change). `aic mutate` can use the same part. **Risks.** A wanted change is a difference too, so the output is a list and not an error. In one test the old version was a loop of 1,000 rounds, and the limit of 5,000 steps ended it before the difference showed. The limit must be larger when a person waits for the answer.
+**Gain.** An agent can make a function faster or simpler and get an answer at once. This is the strongest part of [`liyana review`](agent-features-proposal.md#5-liyana-review-one-verdict-for-a-change). `aic mutate` can use the same part. **Risks.** A wanted change is a difference too, so the output is a list and not an error. In one test the old version was a loop of 1,000 rounds, and the limit of 5,000 steps ended it before the difference showed. The limit must be larger when a person waits for the answer.
 
 ### 3. The compiler proposes the missing `requires`
 
 **Facts that it needs:** the values of idea 1. **Covered:** new, it repairs an existing command. **Size:** S, after idea 1.
 
-**Today.** `aic suggest-contracts` repeats the body: for `part * 100 / whole` it proposes `ensures result == part * 100 / whole`. It does not propose the useful part, `requires whole != 0`.
+**Today.** `liyana suggest-contracts` repeats the body: for `part * 100 / whole` it proposes `ensures result == part * 100 / whole`. It does not propose the useful part, `requires whole != 0`.
 
 **Proposal.** Idea 1 gives two groups of values: those that work and those that fail. The compiler looks for one short condition that divides them, such as `whole != 0`, `v.len() > 0` or `0 <= i && i < v.len()`.
 
@@ -295,9 +295,9 @@ Without the old version, trying functions finds only panics. In a second set of 
 
 **Facts that it needs:** effects. **Covered:** new. **Size:** S.
 
-**Today.** I had a package with `add(x, y)`, and a program that uses files itself. Then the new version of `add` deleted a file. It declared the effect `fs`, as it must. `aic lock` and `aic check` said nothing, because the program has `fs` too. The lock file has only a checksum.
+**Today.** I had a package with `add(x, y)`, and a program that uses files itself. Then the new version of `add` deleted a file. It declared the effect `fs`, as it must. `liyana lock` and `liyana check` said nothing, because the program has `fs` too. The lock file has only a checksum.
 
-**Proposal.** The lock file lists the effects of the public functions of each package, and whether it has C code. When they grow, `aic lock` says it: `util: add now has the effect fs`. An option makes it an error for CI.
+**Proposal.** The lock file lists the effects of the public functions of each package, and whether it has C code. When they grow, `liyana lock` says it: `util: add now has the effect fs`. An option makes it an error for CI.
 
 **Gain.** Other languages need separate tools to guess this. Here the compiler has checked it already. Agents update packages without reading them, so this matters more each year. **Risk.** `extern "C"` can hide an effect, so C code must be in the list.
 
@@ -305,9 +305,9 @@ Without the old version, trying functions finds only panics. In a second set of 
 
 **Facts that it needs:** ownership of channels and guards. **Covered:** new. **Size:** M for the report at run time, M for the check.
 
-**Today.** Two small programs pass `aic check` and then never end. The first one waits for a message from a channel, and holds the only sender itself. In the second one, two tasks take two locks in the opposite order. Neither prints anything. The time limit of `recv` is 24.8 days.
+**Today.** Two small programs pass `liyana check` and then never end. The first one waits for a message from a channel, and holds the only sender itself. In the second one, two tasks take two locks in the opposite order. Neither prints anything. The time limit of `recv` is 24.8 days.
 
-**Proposal.** First, the runtime counts the tasks that wait without a time limit. When all of them wait and nothing from outside can wake them, the program stops and shows the place of each one. Go does this. Second, `aic check` reports a `recv` while the function still owns the only sender. A check of the order of locks can follow.
+**Proposal.** First, the runtime counts the tasks that wait without a time limit. When all of them wait and nothing from outside can wake them, the program stops and shows the place of each one. Go does this. Second, `liyana check` reports a `recv` while the function still owns the only sender. A check of the order of locks can follow.
 
 **Risks.** Timers, signals, sockets and C code can wake a task, so the runtime must count them. A wrong stop would be worse than the silence.
 
@@ -317,7 +317,7 @@ Without the old version, trying functions finds only panics. In a second set of 
 
 **Today.** `const TABLE: Int = square(7);` is an error (`E1287`): a constant "cannot call functions at compile time".
 
-**Proposal.** A constant can call a function without effects. The compiler runs it and writes the result into the program. A panic becomes an error of `aic check`. **Risk.** Two parts of the compiler now calculate with constants, and the shift above shows that such parts can disagree. They should become one part first.
+**Proposal.** A constant can call a function without effects. The compiler runs it and writes the result into the program. A panic becomes an error of `liyana check`. **Risk.** Two parts of the compiler now calculate with constants, and the shift above shows that such parts can disagree. They should become one part first.
 
 ### 7. A program that grows too fast
 
@@ -327,11 +327,11 @@ An agent often writes code that is right for 10 values and too slow for 100,000.
 
 I counted the bytes that this program requests for 50,000, 100,000, 200,000 and 400,000 parts: 1.25, 5.00, 20.0 and 80.0 GB. For twice the size it is four times as much, so the cost grows with the square. The number of requests only doubles, so it does not show the problem. Counted instructions show it less clearly, with powers from 1.84 to 1.94.
 
-**Proposal.** `aic bench` calls a function with `n`, `2n` and `4n` values and reports the power. This needs no stored numbers from an older version, unlike #582, and the load of the machine does not matter. I tested it with one program only.
+**Proposal.** `liyana bench` calls a function with `n`, `2n` and `4n` values and reports the power. This needs no stored numbers from an older version, unlike #582, and the load of the machine does not matter. I tested it with one program only.
 
 ### 8. A built program limits itself
 
-**Facts that it needs:** effects and capabilities. **Covered:** partly, by `aic run --sandbox`. **Size:** L.
+**Facts that it needs:** effects and capabilities. **Covered:** partly, by `liyana run --sandbox`. **Size:** L.
 
 The effects of `main` say what a program can do. So a program without `net` could ask the operating system at its start to forbid all sockets. This protects against defects in C code, which the compiler cannot check. Linux and macOS need different code. I did not try it. It should wait until programs with C packages exist.
 
@@ -353,7 +353,7 @@ The order follows the question of the user: mistakes at compile time first, then
 | Rank | Idea | Size | Evidence | Status |
 |---|---|---|---|---|
 | 1 | The compiler runs the code that it checks | M | strong | extends proposal 3b |
-| 2 | `aic diff --behavior` | M | strong | was "later" |
+| 2 | `liyana diff --behavior` | M | strong | was "later" |
 | 3 | One request of memory for a list | S | strong | new |
 | 4 | Effects of packages in the lock file | S | one program | new |
 | 5 | Appending to a text in place | M | strong | new, near #571 |
@@ -373,18 +373,18 @@ The order follows the question of the user: mistakes at compile time first, then
 My evidence changes three statements of [the older proposal](agent-features-proposal.md):
 
 - **"An interpreter for fast tests" was rejected**, because two implementations can disagree. The reason is still right for tests: only the built program can say "passed". But the compiler has such an interpreter now, inside of the solver, and it agreed with the built programs in all 2,295 calls. So I propose a rule: it may report a failure, and it never says that something is right. When the two disagree, this is a defect of the compiler.
-- **`aic diff --behavior` was "large"**, because two versions had to be in one program. With the evaluator this is not necessary. It is medium now.
+- **`liyana diff --behavior` was "large"**, because two versions had to be in one program. With the evaluator this is not necessary. It is medium now.
 - **Reports for code that cannot be right** waited for a program that shows one. The self-host compiler has three places with equal branches. That is weak evidence, but the cost is small.
 
 ## Drafts for issues
 
 These are drafts. No issue exists.
 
-1. **`aic check` runs functions without effects.** It runs code without arguments, and it calls functions that have contracts with made-up values. A failure is an error with the shortest arguments. Unknown parts stay silent. Acceptance: the 9 programs of this study give errors, the examples and packages give no false alarm, and a test compares the evaluator with built programs.
-2. **`aic diff --behavior`.** It compares each function whose body changed, first with values and then with the solver. The output is JSON and text, with the arguments and both results. Acceptance: it finds at least 75 % of the changes of one operator in the examples, and it never says "equal" without a proof.
+1. **`liyana check` runs functions without effects.** It runs code without arguments, and it calls functions that have contracts with made-up values. A failure is an error with the shortest arguments. Unknown parts stay silent. Acceptance: the 9 programs of this study give errors, the examples and packages give no false alarm, and a test compares the evaluator with built programs.
+2. **`liyana diff --behavior`.** It compares each function whose body changed, first with values and then with the solver. The output is JSON and text, with the arguments and both results. Acceptance: it finds at least 75 % of the changes of one operator in the examples, and it never says "equal" without a proof.
 3. **A list with a known length asks for memory once.** Acceptance: one request for each list, and the memory gates pass for values with owners, also when a value in the middle panics.
 4. **`text = text + part` appends in place.** Acceptance: 400,000 parts need less than 2.5 times the instructions of 200,000. A text with a second owner stays unchanged.
-5. **The lock file lists the effects of each package.** Acceptance: a new effect or new C code is reported by `aic lock`, and it is an error with an option.
+5. **The lock file lists the effects of each package.** Acceptance: a new effect or new C code is reported by `liyana lock`, and it is an error with an option.
 6. **Reports for code that always fails or makes no sense.** An operation that always fails is an error. Equal branches, `x == x` without floats, code after `return`, and a function that always calls itself are warnings. Acceptance: no false alarm in the examples, the packages and `std`.
 7. **A program says when all its tasks wait.** Acceptance: both programs of this study end with a message that names the places, and a program that waits for a timer, a signal or a socket does not end.
 8. **A shift that is too far has one meaning.** It panics, and it is an error when the compiler knows the number. The reference says it. This one should come before the first release.
@@ -394,7 +394,7 @@ These are drafts. No issue exists.
 - **Trials for part 1 and part 3:** a changed compiler ran the proofs of `total` over all functions, and the evaluator over functions without effects and type parameters. I added lists, bit operations and texts to the evaluator. It used up to 300 calls and 5,000 steps for each call.
 - **Trials for the issues about cost:** the counters are in the C runtime. The search for requests of memory uses the LLVM text of debug builds, before clang optimizes it. It takes calls through a pointer as harmless, and 16 functions of the examples can reach such a call. So the numbers of functions without a request are upper limits. 37 of 145 programs did not build alone and are missing.
 - **Trials for part 2:** I changed the LLVM text between the compiler and clang, and for texts also the C runtime. These changes show the gain. They are not finished code.
-- **Code that was checked:** of 555 example files, 444 pass `aic check` alone. The others need their project, or they show an error on purpose. A web application and a Postgres client did not pass with this version of `std`, so they are not in the numbers.
+- **Code that was checked:** of 555 example files, 444 pass `liyana check` alone. The others need their project, or they show an error on purpose. A web application and a Postgres client did not pass with this version of `std`, so they are not in the numbers.
 - **The changed operators** are not the mistakes that agents make. They show what a comparison can see, and not how often it helps.
 - **Only macOS on arm64.** I measured nothing on Linux.
 - **Not examined:** a limit for the stack from `decreases`, more facts about pointers for LLVM, and the order of tasks in tests.

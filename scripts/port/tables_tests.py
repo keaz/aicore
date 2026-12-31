@@ -162,7 +162,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("reads version 1 of the tables, not 2", out)
         code, out = self.run_tool("check", "/usr/bin/false")
-        self.assertEqual((code, out), (1, "port-tables: `aic port-tables`:\n"))
+        self.assertEqual((code, out), (1, "port-tables: `liyana port-tables`:\n"))
 
     def test_a_program_reads_the_values_of_the_rust_compiler(self) -> None:
         # Texts with each escape, and one that looks like a part of an f-string.

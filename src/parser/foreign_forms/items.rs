@@ -52,7 +52,7 @@ fn class(view: &View, i: usize, code: &str) -> Option<Found> {
     }
     let end = view.end_of_statement(i);
     let message = format!(
-        "AICore has no `{word}`: write a `struct` for the fields, and an `impl` for the methods"
+        "Liyana has no `{word}`: write a `struct` for the fields, and an `impl` for the methods"
     );
     let help = "`struct Point { x: Int }` and `impl Point { fn moved(self: Point, by: Int) -> Point { .. } }`";
     let is_field = |field: &Range<usize>| {
@@ -78,7 +78,7 @@ fn interface(view: &View, i: usize, code: &str) -> Option<Found> {
         return None;
     }
     let name = view.word(i + 1)?;
-    let message = format!("AICore has no `{word}`: write a `trait`");
+    let message = format!("Liyana has no `{word}`: write a `trait`");
     let help = format!(
         "`trait {name}[T] {{ fn area(self: T) -> Int; }}`, and `impl {name}[Square] {{ .. }}` for each type"
     );
@@ -94,7 +94,7 @@ fn go_type(view: &View, i: usize, _: &str) -> Option<Found> {
         return None;
     }
     if view.word(i) == Some("interface") {
-        let message = "AICore has no `interface`: write a `trait`";
+        let message = "Liyana has no `interface`: write a `trait`";
         let help = format!("`trait {name}[T] {{ fn area(self: T) -> Int; }}`");
         let found = Found::swap(first..view.end_of_statement(i), "", message);
         return Some(found.help(help).without_fix());

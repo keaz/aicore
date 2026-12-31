@@ -21,7 +21,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/e5/hello_int.aic
+liyana run examples/e5/hello_int.aic
 ```
 
 Expected output:

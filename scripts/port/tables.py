@@ -4,7 +4,7 @@
     tables.py write --aic AIC   write the files (`make port-tables`)
     tables.py check --aic AIC   are they what the Rust compiler has? (`make port-tables-check`)
 
-The hidden command `aic port-tables` prints the tables of the Rust compiler as JSON
+The hidden command `liyana port-tables` prints the tables of the Rust compiler as JSON
 (`src/port_tables.rs`), for `compiler/aicc/libs/tables/`. `nodes.py` reads the nodes of the syntax
 tree in `src/ast.rs`, for `compiler/aicc/libs/ast/`. `docs/selfhost/port-plan.md` says more.
 """
@@ -239,7 +239,7 @@ pub struct ForeignType { pub name: String, pub words: Vec[String] }
 def run(aic: str, *arguments: str) -> str:
     done = subprocess.run([aic, *arguments], capture_output=True, text=True, encoding="utf-8")
     if done.returncode:
-        raise Unusable(f"`aic {' '.join(arguments)}`:\n{done.stdout}{done.stderr}".rstrip())
+        raise Unusable(f"`liyana {' '.join(arguments)}`:\n{done.stdout}{done.stderr}".rstrip())
     return done.stdout
 
 
@@ -308,7 +308,7 @@ def check(root: Path, files: dict[Path, str], aic: str) -> None:
 def main(arguments: list[str], root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     parser.add_argument("command", choices=("write", "check"))
-    parser.add_argument("--aic", required=True, help="the Rust compiler, such as target/debug/aic")
+    parser.add_argument("--aic", required=True, help="the Rust compiler, such as target/debug/liyana")
     given = parser.parse_args(arguments)
     try:
         files = files_of(given.aic, root)

@@ -21,7 +21,7 @@ A library belongs in a package, and not in the compiler or `std`. [The rule](doc
 
 - a small program, and the command that you ran
 - what happened, and what you expected
-- the output of `aic --version` and `clang --version`, and your operating system
+- the output of `liyana --version` and `clang --version`, and your operating system
 
 For a security problem, please use the private form in [SECURITY.md](SECURITY.md).
 
@@ -37,10 +37,10 @@ git clone https://github.com/keaz/aicore-args.git
 cd aicore
 cargo build
 cd ../aicore-args
-AIC=../aicore/target/debug/aic ./ci.sh
+AIC=../aicore/target/debug/liyana ./ci.sh
 ```
 
-The first `cargo build` takes some minutes. If a check stops with `E2127` after you built a newer compiler, run `../aicore/target/debug/aic setup` once: it installs the `std` of this compiler.
+The first `cargo build` takes some minutes. If a check stops with `E2127` after you built a newer compiler, run `../aicore/target/debug/liyana setup` once: it installs the `std` of this compiler.
 
 For a package of your own, start with the [package workflow](docs/package-workflow.md). It lives in your repository, and you need no permission from us.
 

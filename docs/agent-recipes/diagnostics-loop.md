@@ -10,7 +10,7 @@ Triage failures quickly with machine-readable diagnostics and deterministic reme
 
 - Check envelope: `examples/agent/protocol_check.json`
 - Fix envelope: `examples/agent/protocol_fix.json`
-- CLI contract envelope: `aic contract --json`
+- CLI contract envelope: `liyana contract --json`
 
 ## Workflow
 
@@ -18,14 +18,14 @@ Triage failures quickly with machine-readable diagnostics and deterministic reme
 2. Explain primary code(s).
 3. Validate current CLI contract/protocol compatibility before automated retries.
 4. For effect/capability/protocol issues (`E2001`-`E2009`), run one deterministic remediation pass:
-   - `aic suggest-effects <file>`
-   - `aic diag apply-fixes <file> --json`
-   - `aic check <file> --json`
+   - `liyana suggest-effects <file>`
+   - `liyana diag apply-fixes <file> --json`
+   - `liyana check <file> --json`
    - Missing imports (`E1300`, `E1301`, `E1304`, `E1313`, `E2102`) and non-exhaustive matches (`E1246`-`E1249`, `E1290`) are fixed in the same pass: the match fix adds `unreachable(..)` arms and declares `panic` where needed. Replace those calls with real handling afterwards.
    - Read `applied_count` and `skipped[]`: each skipped entry names a diagnostic to fix by hand. `ok: false` with `applied_count: 0` means the pass could fix nothing.
 5. For test failures, capture and replay:
-   - `aic test <path> --json` (read `.replay.replay_id` + `.replay.artifact_path` on failures)
-   - `aic test <path> --replay <id|artifact> --json`
+   - `liyana test <path> --json` (read `.replay.replay_id` + `.replay.artifact_path` on failures)
+   - `liyana test <path> --replay <id|artifact> --json`
 
 ## Fallback Behavior
 
@@ -36,10 +36,10 @@ Triage failures quickly with machine-readable diagnostics and deterministic reme
 ## Docs Test
 
 <!-- docs-test:start -->
-! aic check examples/e7/diag_errors.aic --json
-aic explain E2001 --json
-! aic suggest-effects examples/e7/suggest_effects_demo.aic
-aic diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
-aic contract --json
-! aic test examples/test/replay_failure.aic --seed 777 --json
+! liyana check examples/e7/diag_errors.aic --json
+liyana explain E2001 --json
+! liyana suggest-effects examples/e7/suggest_effects_demo.aic
+liyana diag apply-fixes examples/e7/suggest_effects_demo.aic --dry-run --json
+liyana contract --json
+! liyana test examples/test/replay_failure.aic --seed 777 --json
 <!-- docs-test:end -->

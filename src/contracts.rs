@@ -335,7 +335,7 @@ pub(crate) fn check_contracts_of_traits(
 }
 
 /// Asks the solver about the clauses that [`verify_static`] left open and about the
-/// calls in the package of the entry file (`aic check --solver`). `front` has no
+/// calls in the package of the entry file (`liyana check --solver`). `front` has no
 /// errors.
 pub fn check_with_solver(front: &mut FrontendOutput) {
     let files = SourceFiles {
@@ -433,9 +433,9 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
 
 /// `z3` is not there, or it gives no answers. `message` says why.
 fn no_solver_error(message: &str, file: &str) -> Diagnostic {
-    let message = format!("`aic check --solver` cannot use the solver: {message}");
+    let message = format!("`liyana check --solver` cannot use the solver: {message}");
     Diagnostic::error("E4009", message, file, Span::new(0, 0))
-        .with_help("put the right version in `PATH`, or run `aic check` without `--solver`")
+        .with_help("put the right version in `PATH`, or run `liyana check` without `--solver`")
 }
 
 /// What the solver says about an own `requires` clause of a method of an `impl`.

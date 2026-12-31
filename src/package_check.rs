@@ -1,4 +1,4 @@
-//! The programs that `aic check <folder>` checks for a package.
+//! The programs that `liyana check <folder>` checks for a package.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use crate::package_workflow::{read_manifest, workspace_build_plan};
 use crate::parser;
 use crate::spec_files::is_spec_file;
 
-/// The folders of the packages that `aic check` checks for the folder `root`: the members of a
+/// The folders of the packages that `liyana check` checks for the folder `root`: the members of a
 /// workspace, or the folder itself. The error is about the workspace.
 pub fn packages_of(root: &Path) -> Result<Vec<PathBuf>, Diagnostic> {
     let plan = workspace_build_plan(root)?;

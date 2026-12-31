@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use aicore::conformance::load_catalog;
+use liyana::conformance::load_catalog;
 use tempfile::tempdir;
 
 mod support;
@@ -14,7 +14,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()

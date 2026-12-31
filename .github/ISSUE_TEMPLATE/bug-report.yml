@@ -18,7 +18,7 @@ body:
     id: command
     attributes:
       label: Command
-      placeholder: aic run bug.aic
+      placeholder: liyana run bug.aic
     validations:
       required: true
   - type: textarea
@@ -39,7 +39,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: The output of `aic --version` (or the commit), your system, and the output of `clang --version`.
+      description: The output of `liyana --version` (or the commit), your system, and the output of `clang --version`.
       value: |
         aic:
         System:

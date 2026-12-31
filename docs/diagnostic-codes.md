@@ -1,8 +1,8 @@
 # Diagnostic Code Registry (MVP)
 
-*For users of AICore.*
+*For users of Liyana.*
 
-AICore diagnostics use stable codes in `E####` format.
+Liyana diagnostics use stable codes in `E####` format.
 
 Registry source of truth:
 
@@ -19,10 +19,10 @@ Codes that are registered but not reported by the Rust compiler:
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
 - Retired: `E1042`, `E1085`, `E1096`, `E1097`, `E1283`, `E1292`, `E1336`, `E2006`, `E5101`-`E5105`,
   `E5201`-`E5205`, `E6007`. `E1042`, `E1096`, `E1097` and those of `E51xx` and `E52xx` were errors of
-  the first compiler in AICore, which `#672` removed.
+  the first compiler in Liyana, which `#672` removed.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1060`, `E1061`, `E1071`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
-- Of the compiler in AICore: `aicc` reports `E5200` for a command that it does not have
+- Of the compiler in Liyana: `aicc` reports `E5200` for a command that it does not have
   ([the port](selfhost/README.md)).
 
 ## Subsystem ranges
@@ -40,9 +40,9 @@ Codes that are registered but not reported by the Rust compiler:
 ## Enforcement
 
 - `Diagnostic::error` validates code format and registry membership.
-- New diagnostics must add a code to `diagnostic registry`, and a row to the [catalog](errors/catalog.md). A new code needs no line on this page. Change this page for a new range, a retired code, or a code of the build that `aic check` does not report ([parity](#checkbuild-parity)).
+- New diagnostics must add a code to `diagnostic registry`, and a row to the [catalog](errors/catalog.md). A new code needs no line on this page. Change this page for a new range, a retired code, or a code of the build that `liyana check` does not report ([parity](#checkbuild-parity)).
 - Unit tests fail if emitted codes are not registered.
-- `aic explain <CODE>` prints the catalog entry for every registered code: the cause, a wrong and a right example (or how the code is produced), and a fix strategy.
+- `liyana explain <CODE>` prints the catalog entry for every registered code: the cause, a wrong and a right example (or how the code is produced), and a fix strategy.
 
 Notes on some codes. The catalog has all of them:
 
@@ -82,12 +82,12 @@ Notes on some codes. The catalog has all of them:
 - `E1103`: an `impl` names something that is neither a trait nor a type, or an `impl` without a block names no trait.
 - `E1104`: trait impl arity mismatch.
 - `E1105`: conflicting duplicate trait impl. For blocks with type parameters see `E1351`.
-- `E1208`, `E1218`: an unknown variable or call target. The compiler looks for the name in `std` first (`min` is `math.min`, with `import std.math;`), then in the names of other languages (`println` is `println_str`, `vec.len` is `vec.vec_len`), then for a similar name (`countr` for `count`). Each fix has a `confidence`; `aic diag apply-fixes` applies only the `certain` ones, and a similar name is always a `guess`. See `docs/cli-contract.md`.
-- `E1228`: unknown type name in a signature, field, payload, alias, annotation, impl header, or trait method signature; also an unknown struct field or out-of-range tuple index, an unknown method for the receiver type, an unknown `dyn` trait in a method call, or a `for` source without `iter()`/`next()`, which is also a type parameter without the bound `Iterator` or `Iterable` (and a `Range` value whose elements are not integers or chars, such as `Range[Float64]`). For an unknown type name the help names the closest known type (`Strng` -> `String`). A type of another language (`i32`, `bool`, `str`, `HashMap`) has a fix with the type of AICore and its import. Unknown fields and methods get a "did you mean" help line and a fix with a `confidence` (`p.agee` -> `p.age`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`).
+- `E1208`, `E1218`: an unknown variable or call target. The compiler looks for the name in `std` first (`min` is `math.min`, with `import std.math;`), then in the names of other languages (`println` is `println_str`, `vec.len` is `vec.vec_len`), then for a similar name (`countr` for `count`). Each fix has a `confidence`; `liyana diag apply-fixes` applies only the `certain` ones, and a similar name is always a `guess`. See `docs/cli-contract.md`.
+- `E1228`: unknown type name in a signature, field, payload, alias, annotation, impl header, or trait method signature; also an unknown struct field or out-of-range tuple index, an unknown method for the receiver type, an unknown `dyn` trait in a method call, or a `for` source without `iter()`/`next()`, which is also a type parameter without the bound `Iterator` or `Iterable` (and a `Range` value whose elements are not integers or chars, such as `Range[Float64]`). For an unknown type name the help names the closest known type (`Strng` -> `String`). A type of another language (`i32`, `bool`, `str`, `HashMap`) has a fix with the type of Liyana and its import. Unknown fields and methods get a "did you mean" help line and a fix with a `confidence` (`p.agee` -> `p.age`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`).
 - `E1250`: a generic type with the wrong number of type arguments (`Option[Int, Int]`, `Fn` without a return type), or type arguments on a type that takes none: a primitive (`Int[Bool]`, `Float64[Bool]`, `String[Int]`), a struct or enum declared without generic parameters, or a generic parameter (`T[Int]`). It is reported wherever a type is written, including `as` targets and explicit call type arguments. The message has the form `generic arity mismatch for 'Int': expected 0, found 1`.
 - `E1256`: `await` used outside an async function.
 - `E1290`: non-exhaustive match over a tuple, struct, integer, string, char, or other type outside the `Bool`/`Option`/`Result`/enum codes (`E1246`-`E1249`); the message lists witness patterns such as `(Red, false)` or `_`.
-- `E1246`-`E1249`, `E1290`: the machine-applicable fix adds one `<pattern> => unreachable("...")` arm per missing pattern and declares `panic` on the function and its callers, so `aic diag apply-fixes` yields code that passes `aic check` in one run. There is no fix inside a `total fn`.
+- `E1246`-`E1249`, `E1290`: the machine-applicable fix adds one `<pattern> => unreachable("...")` arm per missing pattern and declares `panic` on the function and its callers, so `liyana diag apply-fixes` yields code that passes `liyana check` in one run. There is no fix inside a `total fn`.
 - `E1300`, `E1301`, `E1304`, `E1313`, `E2102` (missing import): the machine-applicable fix inserts `import <module>;` after the last import. `E2102` gets it only when one module is the answer (a module that is not directly imported, or a function that exactly one module defines). The fix goes into the file of the module that needs the import.
 - `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost. A change through a captured `RefMut` is allowed.
 - `E1340`: a closure that captured a `RefMut` runs in `panic.catch`, also when another function passes it on. `catch` goes on after a panic, so nobody outside of the closure may see a value that the panic left half changed. Everything else that a closure captures is its own, and the panic releases it.
@@ -147,10 +147,10 @@ Notes on some codes. The catalog has all of them:
 - `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object, `Async` value, a type of `std` that stands for a resource (`FileHandle`, `Task`, ...), a `Set`, a `Deque`, or a `Map` with other keys than `String`, or a type of another module that is private or has a private field and no `Serialize` or `Deserialize`. The help names the part and the reason. See [JSON Forms of Types](reference/json.md).
 - `E1320`: integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals and whose result does not fit its type (`let b: UInt8 = 200 + 100;`), or a shift by an amount of literals that is negative or not smaller than the number of bits (`x << 64`). At run time the same operation traps (see `docs/reference/integer-arithmetic.md`); a `const` initializer or field default reports `E1317` instead.
 - `E1321`: misuse of an integer overflow-policy method (`wrapping_*`, `checked_*`, `saturating_*`): a float receiver, an operand of another integer type, a method that does not exist (`wrapping_div`, `wrapping_rem`, `saturating_div`, `saturating_rem`), or `saturating_neg` on an unsigned type.
-- `E1322`: a Rust-style macro call `name!(..)` (`println!`, `format!`, `vec!`, `assert!`). AICore has no macros. The fix writes the function or the f-string: `println!("x = {}", x)` becomes `println_str(f"x = {x}")`, with the import. A format that an f-string does not have (`{:>5}`, `{0}`) has only the help. For another name the fix removes the `!`, which is `certain` when the file has a function with this name.
+- `E1322`: a Rust-style macro call `name!(..)` (`println!`, `format!`, `vec!`, `assert!`). Liyana has no macros. The fix writes the function or the f-string: `println!("x = {}", x)` becomes `println_str(f"x = {x}")`, with the import. A format that an f-string does not have (`{:>5}`, `{0}`) has only the help. For another name the fix removes the `!`, which is `certain` when the file has a function with this name.
 - `E1323`: type arguments in angle brackets (`Option<Int>`, `Map<String, Vec<Int>>`). The fix rewrites each `<`/`>` pair to `[`/`]`; nested closers (`>>`, `>>>`) are split.
-- `E1324`: `impl Trait for Type` (Rust). AICore writes `impl Trait[Type] { .. }`; the fix moves the type into the brackets.
-- `E1325`: statement syntax from another language: `var x = ..` (fix: `let mut`), `elif`/`elsif`/`elseif` (fix: `else if`), `x++;`/`x--;` (fix: `x += 1;`/`x -= 1;`). Also about 50 other forms, such as `for (i, x) in v`, `a ? b : c`, and `x = 1` in a `match` arm. The message names the form of AICore; the list is in `docs/reference/syntax.md`.
+- `E1324`: `impl Trait for Type` (Rust). Liyana writes `impl Trait[Type] { .. }`; the fix moves the type into the brackets.
+- `E1325`: statement syntax from another language: `var x = ..` (fix: `let mut`), `elif`/`elsif`/`elseif` (fix: `else if`), `x++;`/`x--;` (fix: `x += 1;`/`x -= 1;`). Also about 50 other forms, such as `for (i, x) in v`, `a ? b : c`, and `x = 1` in a `match` arm. The message names the form of Liyana; the list is in `docs/reference/syntax.md`.
 - `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
 - `E1327`: a value with a resource handle or a `drop` method is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first. Also a change of such a value through a second name (`let mut k = v[0]; k.n = 1;`), and a value whose method changes `self` in a `dyn` value.
 - `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle or has a `drop` method.
@@ -172,9 +172,9 @@ Notes on some codes. The catalog has all of them:
 - `E1373`: `#[no_share]` on something that is not a function or method with a body (a type, constant, field, parameter, `extern` or `intrinsic` declaration, trait method signature), or with arguments.
 - `E1374`: the `drop` method of a `Drop` implementation is called (`x.drop()`, `Type::drop(x)`, on a field, an element, a `dyn` value or a type parameter) or used as a function value. The owner of the value runs `drop`, so it would run twice (see [Memory](reference/memory.md#calling-drop)). A method named `drop` of another trait or of an inherent `impl` is not affected, but `fn drop(self) -> ()` of an inherent `impl` gets the warning `E1342`.
 - `E1375`: `Drop` is implemented for a type that is neither a struct or enum of the program nor a resource handle such as `Map` (see [Memory](reference/memory.md#ownership-of-resource-handles)). `drop` would not run for it, or it would change every use of a type that `std` declares.
-- `E1376`: an attribute that would do nothing: an unknown name, or `#[test]`, `#[should_panic]` or `#[property]` at a place or with arguments that `aic test` does not know. `aic test` reports it as a failed case, because a test that never runs looks like a test that passes. `#[unstable]` outside `std` has this code too.
+- `E1376`: an attribute that would do nothing: an unknown name, or `#[test]`, `#[should_panic]` or `#[property]` at a place or with arguments that `liyana test` does not know. `liyana test` reports it as a failed case, because a test that never runs looks like a test that passes. `#[unstable]` outside `std` has this code too.
 - `E1377`: a struct literal without parentheses before a block, as in `for tag in User { tags: [1] }.tags { .. }`. The fix adds the parentheses.
-- `E1378`: a function changes a `Map` or `Set` of its caller, and its signature does not say so (see [Memory](reference/memory.md#changes-of-a-map-or-set-of-the-caller)). One error for each parameter, at the first change; after several calls it names the last function too. The help shows the two forms: a `RefMut` (`&mut self` for a method), or the changed value as the result. The fix lends the value; `aic diag apply-fixes` leaves it to you, and `aic migrate` applies it.
+- `E1378`: a function changes a `Map` or `Set` of its caller, and its signature does not say so (see [Memory](reference/memory.md#changes-of-a-map-or-set-of-the-caller)). One error for each parameter, at the first change; after several calls it names the last function too. The help shows the two forms: a `RefMut` (`&mut self` for a method), or the changed value as the result. The fix lends the value; `liyana diag apply-fixes` leaves it to you, and `liyana migrate` applies it.
 - `E1379`: a function, method or `extern` declaration has the effect `change` in its `effects` clause. Only the type of a function value has it (see [Effects](reference/effects.md#the-effect-change)).
 - `E1381`: the code has more levels than the compiler accepts: 2,000 in all, 500 blocks, 64 loops, or 256 levels of a type (see [Syntax](reference/syntax.md#parsing)). Nothing after this place is read, so there is no other error.
 - `E1382`: a function marked `#[no_alloc]` can ask for heap memory (see [Memory](reference/memory.md#no_alloc)). Each place in the function is reported, with the calls that lead to the memory.
@@ -183,13 +183,13 @@ Notes on some codes. The catalog has all of them:
 - `E1385`: a promise such as `#[no_alloc]` is not proven, because the compiler does not know the code at a place: a C function, a function of the system, or a function value that other code can make. As a warning, nothing uses a generic function with the promise, so nothing checked it.
 - `E1386`: a promise such as `#[no_alloc]` on something that is not a function or method with a body, with arguments, or there twice. The fix corrects the last two.
 - `E1387`: `#[allocation_limit(N)]` on something that is no `#[test]`, with an argument that is not one number of bytes from 0 on, or there twice.
-- `E1388`: a test requested more bytes of memory than its `#[allocation_limit(N)]`. Only `aic test` reports it.
-- `E1389`: a test has a limit, and nobody knows how much memory it requested. Only `aic test` reports it.
+- `E1388`: a test requested more bytes of memory than its `#[allocation_limit(N)]`. Only `liyana test` reports it.
+- `E1389`: a test has a limit, and nobody knows how much memory it requested. Only `liyana test` reports it.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method), or a value with a `drop` method that is not `total` goes away in it. `E2014`: it may not terminate (`loop`, a `for` over an iterator, and a `while` loop or recursion without a `decreases` clause that the compiler proves, and each way back to it through the `drop` method of a value; `for i in a..b` / `a..=b` loops always end). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a `requires` or `invariant` clause or the condition of a type that the compiler cannot prove there, a run-time `ensures` check, `assert`).
 - `E2016`-`E2020`: effects in function types and effect variables (see [Effects](reference/effects.md#effects-in-function-types)). `E2016`: a function value has effects that the type of its place does not allow. `E2017`: the arguments of a call give an effect variable two values. `E2018`: a `dyn` value would hide the effects of a `drop` method (see [Effects of `drop` methods](reference/effects.md#effects-of-drop-methods)). `E2019`: an effect variable or an `effects` clause at a place that cannot have one. `E2020`: an effect variable that no parameter type and no bound uses.
 - `E2021`-`E2024`: declarations of effects, `effect db;` (see [Effects](reference/effects.md#declared-effects)). `E2021`: a wrong form. `E2022`: the name of an effect of the language. `E2023`: a function that other modules can call has an effect that they cannot name. `E2024` (warning): no function has the effect.
 - `E2025`-`E2027`: values that the program has to end, `#[must_end(commit, rollback)]` (see [Memory](reference/memory.md#values-that-must-be-ended)). `E2025`: a value is lost before one of the methods ended it, for example by a `?`. `E2026`: a value goes to a place where nobody can check its end, such as a closure, a `dyn` value, a task or a function that drops its argument. `E2027`: the attribute has a wrong place or list, no listed method ends a value for good, or its type has a `drop` method.
-- `E2030`: warning of `aic check --warn-unused` for a `capabilities` clause that names more than the function needs (see [Capabilities](reference/effects.md#capabilities)).
+- `E2030`: warning of `liyana check --warn-unused` for a `capabilities` clause that names more than the function needs (see [Capabilities](reference/effects.md#capabilities)).
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait. An `impl` reports it for the bound of a second or later type parameter of its trait, and a function with `#[property]` for a parameter whose type has no `Arbitrary`.
 - `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1, or a trait names an unknown supertrait.
@@ -226,7 +226,7 @@ Notes on some codes. The catalog has all of them:
 - `E1286`: closure return type mismatches expected `Fn(...) -> ...` context.
 - `E2100`: import names a module that does not resolve to any file. For a module that left `std`, the help names its successor.
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
-- `E2102`: symbol not accessible: a private item, trait or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, a function of a module that the using module does not import itself, or a user-written call to a runtime intrinsic. Also what `std` keeps for itself: a literal of a handle type (`FileHandle { handle: 0 }`), a use of its number, of the memory of a `Vec` or of a payload number, and a change of `v.len`. `aic diag apply-fixes` changes a match arm `Err(_) => FileHandle { handle: 0 }` in `main` to `Err(_) => return 1`.
+- `E2102`: symbol not accessible: a private item, trait or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, a function of a module that the using module does not import itself, or a user-written call to a runtime intrinsic. Also what `std` keeps for itself: a literal of a handle type (`FileHandle { handle: 0 }`), a use of its number, of the memory of a `Vec` or of a payload number, and a change of `v.len`. `liyana diag apply-fixes` changes a match arm `Err(_) => FileHandle { handle: 0 }` in `main` to `Err(_) => return 1`.
 - `E2103`: module import cycle (including a module importing itself).
 - `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits, several bounds of a type parameter or several supertraits of a `dyn` trait have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
@@ -251,22 +251,22 @@ Notes on some codes. The catalog has all of them:
 - `E2124`: package signature verification/trusted-key validation failure.
 - `E2125`: workspace manifest/member metadata is invalid or inconsistent.
 - `E2126`: workspace package dependency cycle detected.
-- `E2127`: the program uses a standard library that does not belong to this compiler. It is an error for the shared one (run `aic setup`). It is a warning for one that somebody named or edits: the one of `AIC_STD_ROOT` or the one in the source folder of the compiler. The message has the folder and both versions. It is also a warning when a project or a package has a file with the name of a module of `std`, such as `std/io.aic`: nothing uses the file.
-- `E2128`: a line of `aic.toml` cannot be used: a value of another form, a dependency without a `path` and a `git`, or an address, a tag or a commit of git that `aic` does not allow.
-- `E2129`: warning: `aic.toml` has a key or a section that `aic` does not know; it does nothing.
-- `E2130`: the package needs another version of `aic` (`aic = "..."` in `[package]`).
-- `E2131`: the file or the folder on the command line is not there, or it has no program. `aic check` and `aic diag` take a package without `main` and `src/main.aic`, but with other files under `src`, as a library.
+- `E2127`: the program uses a standard library that does not belong to this compiler. It is an error for the shared one (run `liyana setup`). It is a warning for one that somebody named or edits: the one of `AIC_STD_ROOT` or the one in the source folder of the compiler. The message has the folder and both versions. It is also a warning when a project or a package has a file with the name of a module of `std`, such as `std/io.aic`: nothing uses the file.
+- `E2128`: a line of `aic.toml` cannot be used: a value of another form, a dependency without a `path` and a `git`, or an address, a tag or a commit of git that `liyana` does not allow.
+- `E2129`: warning: `aic.toml` has a key or a section that `liyana` does not know; it does nothing.
+- `E2130`: the package needs another version of `liyana` (`aic = "..."` in `[package]`).
+- `E2131`: the file or the folder on the command line is not there, or it has no program. `liyana check` and `liyana diag` take a package without `main` and `src/main.aic`, but with other files under `src`, as a library.
 - `E2132`: the program needs two versions of one package. The error names both, and the way to each.
 - `E2133`: a tag of a git repository points to another commit than `aic.lock`. The error names both commits.
 - `E2134`: a git repository does not give the package: no connection, no such tag or commit, no `aic.toml`, or a submodule.
-- `E2135`: the package is written in a language that this `aic` does not know (`language = 2` in `[package]`).
-- `E2136`: warning, from version 1.0 of `aic`: `aic.toml` has no `language`. The fix adds the line.
+- `E2135`: the package is written in a language that this `liyana` does not know (`language = 2` in `[package]`).
+- `E2136`: warning, from version 1.0 of `liyana`: `aic.toml` has no `language`. The fix adds the line.
 - `E2137`: warning: a name in `unstable = [..]` of `[package]` is no unstable part of `std`; it does nothing.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
-- `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted. With `aic check --solver` also a contract or an operation that only `z3` proves: its check stays.
+- `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted. With `liyana check --solver` also a contract or an operation that only `z3` proves: its check stays.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.
-- `E4007`: with `aic check --solver`, a call that can break a `requires` clause, or a constructor that can break the condition of its type, with arguments that lead to it. `E4008`: with `--solver`, an `ensures` clause that can be false, with arguments and the result, or an invariant that a struct can break, with arguments.
-- `E4009`: `aic check --solver` finds no `z3`, or one with another version than 5.5.0.
+- `E4007`: with `liyana check --solver`, a call that can break a `requires` clause, or a constructor that can break the condition of its type, with arguments that lead to it. `E4008`: with `--solver`, an `ensures` clause that can be false, with arguments and the result, or an invariant that a struct can break, with arguments.
+- `E4009`: `liyana check --solver` finds no `z3`, or one with another version than 5.5.0.
 - `E4010`-`E4014`: the contract language (see [Contracts](reference/contracts.md#values-from-before-the-call)). `E4010`: `old` outside of `ensures`, in another `old`, with a name that has no value when the function starts, or with a value that has one owner; also `old(e)` in an `ensures` clause where the program has a function or a function parameter named `old`, because the clause does not call it. For `old(xs[i])` with the `i` of a quantifier, the help shows the right form, `old(xs)[i]`. `E4011`: `decreases` or a loop `invariant` at a place that has none, a second `decreases`, a measure that is not one `Int` (a tuple is none), a function without `decreases` in a circle of calls that has one, or such a circle through the `drop` method of a value; as a warning, a `decreases` clause without use. `E4012`: the `invariant` of a loop is not a `Bool`, or is always false when the loop starts or after a pass; with `--solver`, one that can be false, with arguments. `E4013`: a measure never gets smaller; with `--solver`, one that can stay the same or be negative, with arguments. `E4014`: the condition of `forall` or `exists` is not a `Bool`, or `return`, `break`, `continue` or `?` leaves it.
 - `E4015`: a method of an `impl` requires more than the [trait method](reference/contracts.md#contracts-of-trait-methods), with values that the trait allows and the `impl` does not. It is also the error for a `requires` clause in an `impl` when the trait method has none: before, that was allowed. Move the clause to the trait method, or test the value in the body.
 - `E4016` (note): a `requires` clause in an `impl` that the compiler cannot compare with those of the trait method. It stays a check at run time.
@@ -276,8 +276,8 @@ Notes on some codes. The catalog has all of them:
 - `E4020` (warning): an assertion that is always true: about constants only (`assert(true)`), a comparison of a value with itself (`assert_eq(x, x)`), or one that is true for each value of its type. Not in an arm of a `match` or a branch of an `if` when another one can fail.
 - `E4021`: a place that can stop the program, in a package with `panic = "deny"` ([rules](reference/contracts.md#a-package-that-cannot-stop-by-mistake)). With `panic = "warn"` it is a warning, and the warning `E4024` has the number of places.
 - `E4022`: a `#[may_panic(..)]` without a kind or a reason, with a wrong kind, twice for one kind, or not before a function or method with a body. `E4023` (warning): a `#[may_panic(..)]` that accepts nothing.
-- `E4026`: a function without parameters and without effects that always stops the program. `E4027`: a function whose result breaks its own `ensures` clause, with the arguments and the result. `E4028`: a function that stops for each argument that `aic check` tried. `aic check` and `aic diag` run the functions for these errors; `aic build` does not (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)).
-- `E4029` (note): with `aic check --solver`, an overflow, a division, a shift or an index that stops the program, with arguments that lead to it (see [Input that breaks an operation](reference/contracts.md#input-that-breaks-an-operation)).
+- `E4026`: a function without parameters and without effects that always stops the program. `E4027`: a function whose result breaks its own `ensures` clause, with the arguments and the result. `E4028`: a function that stops for each argument that `liyana check` tried. `liyana check` and `liyana diag` run the functions for these errors; `liyana build` does not (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)).
+- `E4029` (note): with `liyana check --solver`, an overflow, a division, a shift or an index that stops the program, with arguments that lead to it (see [Input that breaks an operation](reference/contracts.md#input-that-breaks-an-operation)).
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.
 - `E5022`: backend lowering failure for incompatible function `Result` return layout.
 - `E5023`: backstop for a const initializer the backend could not evaluate; the checker reports cycles (`E1316`), missing initializers (`E1288`), unsupported forms (`E1287`) and operand failures (`E1317`) first.
@@ -290,11 +290,11 @@ Notes on some codes. The catalog has all of them:
 - `E5034`: backend cannot lower the referenced function as a first-class function value.
 - `E5035`: closure helper return type mismatch during backend lowering.
 - `E5036`: backstop for JSON encode/decode of a value without a JSON form, such as a function; the checker reports `E1319` first.
-- `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch. `aic build` reports it for functions that the program reaches, and `aic build --all-functions` for all.
+- `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch. `liyana build` reports it for functions that the program reaches, and `liyana build --all-functions` for all.
 - `E5038`: backstop for a `let` whose initializer code generation could not lower without reporting why; it is reported at the `let` instead of dropping the binding or storing a default value.
-- `E5039`: an executable was asked for, but the entry file has no `main` function; build a library with `--artifact lib`, or run the tests with `aic test`.
+- `E5039`: an executable was asked for, but the entry file has no `main` function; build a library with `--artifact lib`, or run the tests with `liyana test`.
 - `E5040`: the program can open a TLS connection, and the build finds no OpenSSL or no `pkg-config`.
-- `E5041`: the sandbox policy of `aic run` denies something, and the program has C code, which the runtime cannot stop.
+- `E5041`: the sandbox policy of `liyana run` denies something, and the program has C code, which the runtime cannot stop.
 - `E6003`: typed hole (`_`) warning with inferred type/context.
 - `E6004`: unused import warning with safe remove-import autofix.
 - `E6005`: warning for a function, a method, a constant or a type that no code can reach.
@@ -302,25 +302,25 @@ Notes on some codes. The catalog has all of them:
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
 - `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`). Also for an `Ok(..)` or `Err(..)` that nothing uses, as in a branch of a `match` statement.
-- `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `aic.toml`. For packages with `language`, and from version 1.0 of `aic` for all programs.
+- `E6010`: a package uses a part of `std` with `#[unstable]` and does not name it in `unstable = [..]` of `aic.toml`. For packages with `language`, and from version 1.0 of `liyana` for all programs.
 
 ## Check/build parity
 
-A program that passes `aic check` must also build. `tests/check_build_parity_tests.rs` checks every `.aic` source under `examples/` and `tests/`: each one that passes the checker must lower through code generation without an `E5xxx` error. The only codegen errors that may follow a clean `aic check` are:
+A program that passes `liyana check` must also build. `tests/check_build_parity_tests.rs` checks every `.aic` source under `examples/` and `tests/`: each one that passes the checker must lower through code generation without an `E5xxx` error. The only codegen errors that may follow a clean `liyana check` are:
 
 | Code | Why the checker cannot catch it |
 |---|---|
 | `E5037` | Mutual polymorphic recursion (`f[T]` -> `g[Option[T]]` -> `f`) needs whole-program instantiation; the checker catches the direct form (`E1293`). |
 
-`E5039` does not belong to this list. It is about what the build makes: a file without `main` is right as a library, and `aic check` does not know that an executable is wanted. `E5040` does not belong to it either: the program is right, and the computer that builds it has no OpenSSL. `E5041` is about the policy that `aic run` has, and not about the program.
+`E5039` does not belong to this list. It is about what the build makes: a file without `main` is right as a library, and `liyana check` does not know that an executable is wanted. `E5040` does not belong to it either: the program is right, and the computer that builds it has no OpenSSL. `E5041` is about the policy that `liyana run` has, and not about the program.
 
 Any other `E5xxx` after a clean check is a compiler bug: add a checker rule (or fix code generation) and keep the gate green.
 
 ### Decisions behind the parity rules
 
 - **`std.*` module names are reserved.** Code generation lowers functions in `std.*` modules to runtime builtins by name, so a user file that claimed a `std.*` name could reach those lowerings with arbitrary signatures (`E5010`, `E5011`). Such a module can also make values out of addresses. Only files under a std root (`AIC_STD_ROOT`, the installed std, or the one in the source folder of the compiler) may declare `module std.*;`; any other file reports `E1314`. A `std/` folder of a project or of a package is no std root: to use another std, set `AIC_STD_ROOT`.
-- **User code may declare `intrinsic fn`, but only for intrinsics the compiler implements.** A declaration must name an intrinsic in the backend's binding or builtin-lowering tables and, for a runtime binding, use the signature the binding expects; otherwise it reports `E1315` at the declaration (the same rules as `aic verify-intrinsics`, `VI1002`/`VI1003`). Calling an intrinsic stays std-only (`E2102`), and an intrinsic declaration does not need `capabilities` (its callers carry the authority).
-- **Constants are evaluated by the checker.** `aic check` runs the evaluator code generation uses (`src/const_eval.rs`) on every const initializer and struct field default. Integer values are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: Int8 = 1 }` build, and a value that overflows its type is `E1317` instead of a wrapped value. String `==`, `!=`, ordering and `+` evaluate at compile time. So do lists and tuples, and tuple structs and newtypes with their invariants (`src/typecheck/struct_values.rs`), and code generation takes the value that the checker found.
+- **User code may declare `intrinsic fn`, but only for intrinsics the compiler implements.** A declaration must name an intrinsic in the backend's binding or builtin-lowering tables and, for a runtime binding, use the signature the binding expects; otherwise it reports `E1315` at the declaration (the same rules as `liyana verify-intrinsics`, `VI1002`/`VI1003`). Calling an intrinsic stays std-only (`E2102`), and an intrinsic declaration does not need `capabilities` (its callers carry the authority).
+- **Constants are evaluated by the checker.** `liyana check` runs the evaluator code generation uses (`src/const_eval.rs`) on every const initializer and struct field default. Integer values are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: Int8 = 1 }` build, and a value that overflows its type is `E1317` instead of a wrapped value. String `==`, `!=`, ordering and `+` evaluate at compile time. So do lists and tuples, and tuple structs and newtypes with their invariants (`src/typecheck/struct_values.rs`), and code generation takes the value that the checker found.
 
 The former "Known parity gaps" (`E5002`, `E5004`, `E5006`, `E5007`, `E5010`, `E5011`, `E5019`, `E5020`, `E5023`, `E5036`) are closed: each is an `internal` catalog row that names the checker code reporting its programs first.
 
@@ -351,7 +351,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E2020` | No parameter type and no bound uses the effect variable. | Use it in the type of a parameter, or remove it. |
 | `E2021` | An `effect` declaration has a wrong form (a body, type parameters, other effects, a missing `;`). | Write `effect name;`, one line for each effect. |
 | `E2022` | A declared effect has the name of an effect of the language. | Choose another name. |
-| `E2023` | A function is more visible than one of its declared effects, so callers in other modules cannot declare that effect. | Give the declaration the modifier of the function (`pub effect db;`), as the fix does, or make the function private. `aic diag apply-fixes` leaves that choice to you. |
+| `E2023` | A function is more visible than one of its declared effects, so callers in other modules cannot declare that effect. | Give the declaration the modifier of the function (`pub effect db;`), as the fix does, or make the function private. `liyana diag apply-fixes` leaves that choice to you. |
 | `E2024` | Warning (`--warn-unused`): no function has the declared effect. | Remove the declaration, or add the effect to the functions that it is about. |
 | `E2025` | A value of a type with `#[must_end(..)]` is lost on one way out of a function: the end of a scope, `return`, `?`, `break`, `continue`, or a new value in its place. | Call one of the listed methods on this path too, as the help shows, or give the value to a function that ends it. |
 | `E2026` | A value that must be ended goes to a place where nobody can check its end. | End the value before, and pass on data; the help names the other way for each place. |
@@ -361,9 +361,9 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E5024` | Backstop for an extern function with a non-`C` ABI or no native symbol name; the checker reports `E2120` first. | Use `extern \"C\"` plain signatures and wrapper functions. |
 | `E5025` | `break` reached backend outside loop context. | Ensure `break` is only emitted inside `loop`/`while`. |
 | `E5026` | `continue` reached backend outside loop context. | Ensure `continue` is only emitted inside `loop`/`while`. |
-| `E5200` | `aicc`, the compiler in AICore, does not have this command. | Use `aic`. |
+| `E5200` | `aicc`, the compiler in Liyana, does not have this command. | Use `liyana`. |
 | `E6001` | Deprecated std API usage warning (for example `std.time.now`). | Migrate to replacement API shown in diagnostic help (for example `std.time.now_ms`). |
-| `E6002` | `aic std-compat --check` detected baseline incompatibility. | Keep compatibility (or deprecate first), then regenerate baseline only for intentional additive API change. |
+| `E6002` | `liyana std-compat --check` detected baseline incompatibility. | Keep compatibility (or deprecate first), then regenerate baseline only for intentional additive API change. |
 | `E6003` | Typed hole (`_`) was accepted and inferred from context. | Replace `_` with the inferred concrete type when finalizing API/contracts. |
 | `E1296` | Typed hole (`_`) type could not be inferred, so the program cannot be built. | Write the concrete type, or call the function/use the field so the type can be inferred. |
 | `E1297` | Invalid assignment place (`x.f` on a value without fields, `p[i]` on a non-`Vec`, non-`Int` index). | Assign to a struct field, tuple element (`t.0`) or `Vec` element with an `Int` index. |
@@ -407,14 +407,14 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |
 | `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
 | `E1342` | `drop` of a trait `Drop` has a default body or another form than `fn drop(self: T) -> ();`, or (warning) a method `fn drop(self) -> ()` is not in an `impl Drop[Type]`. | Move the method into an `impl Drop[Type]`, or give it another name. End the method in the trait with `;`, and write `drop` in each `impl`. Work that types share goes into a function that each `drop` calls. |
-| `E1345` | The constants or types of an `impl` and of its trait differ. | Add `const NAME: Type = value;` or `type Name = Type;` to the `impl`, or remove the one that the trait does not declare. For the former form of `impl Iterator[Counter, Int]`, run `aic diag apply-fixes`. |
+| `E1345` | The constants or types of an `impl` and of its trait differ. | Add `const NAME: Type = value;` or `type Name = Type;` to the `impl`, or remove the one that the trait does not declare. For the former form of `impl Iterator[Counter, Int]`, run `liyana diag apply-fixes`. |
 | `E1346` | `T::NAME` without a bound that has `NAME`. | Add the bound to the type parameter: `[T: Packet]`. |
 | `E1347` | `T::NAME` fits two traits, or a constant or a type needs itself. | Name the trait: `Packet::SIZE::[T]`, `Source[T]::Item`. For an item that needs itself, give one of those on the way a value or a type of its own. |
 | `E1348` | A constant has another type than its trait declares, or a type has another `Item` than a bound says. | Write the type of the trait. For a bound `T: Source[Item = Int]`, use a type with this `Item`. |
 | `E1349` | The type of an `impl` has no `impl` of a supertrait. | Add the `impl` that the help names, such as `impl Shape[Crate] { .. }`. |
 | `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
 | `E1351` | Two `impl` blocks fit one type. | Remove one (or the name in `#[derive(..)]`), give one a bound that the type does not have, or put the special case into a struct of its own. |
-| `E1352` | Type parameter of an `impl` that is not declared, or that the header does not name. | Write `impl[T] Shape[Stack[T]]`; `aic diag apply-fixes` adds the `[T]`. Remove a parameter that the header does not need, or give it to the method. |
+| `E1352` | Type parameter of an `impl` that is not declared, or that the header does not name. | Write `impl[T] Shape[Stack[T]]`; `liyana diag apply-fixes` adds the `[T]`. Remove a parameter that the header does not need, or give it to the method. |
 | `E1353` | `Drop` or a core trait for all types. | Write the `impl` for a struct or enum. For `Drop` with a bound, add the bound to the struct: `struct Lease[T: Show]`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
@@ -436,7 +436,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1375` | `Drop` is implemented for a type that cannot have a `drop` method. | Put the value into a struct of the program and implement `Drop` for the struct. |
 | `E1376` | An attribute would do nothing. | Correct the name (the help names the nearest one), or move the attribute of a test before a function that is not `async` and not in an `impl` block. Write `#[property]` for a function with parameters. |
 | `E1377` | A struct literal in a head (`for`, `if let`, `while let`, ..) has no parentheses. | Write `for tag in (User { tags: [1] }).tags { .. }`. |
-| `E1378` | A function changes a `Map` or `Set` of its caller, and its signature does not say so. | When the caller should see the change, take a `RefMut` (`&mut self`) and call with `&mut`, or return the changed value. When it should not, work on a new map. For a whole project of older code, run `aic migrate`. |
+| `E1378` | A function changes a `Map` or `Set` of its caller, and its signature does not say so. | When the caller should see the change, take a `RefMut` (`&mut self`) and call with `&mut`, or return the changed value. When it should not, work on a new map. For a whole project of older code, run `liyana migrate`. |
 | `E1379` | A function declares the effect `change`. | Remove it. The parameters show what the function changes. |
 | `E1381` | The code has too many levels in each other. | Put an inner part into a binding or a function. Write a loop over a list for a very long chain. |
 | `E1382` | A `#[no_alloc]` function can ask for heap memory. | Follow the spans: they are the calls from the function to the memory. Let the caller make the value and hand it over, or remove `#[no_alloc]`. |

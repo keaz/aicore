@@ -26,7 +26,7 @@ gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 
 PROGRAMS = gate.SELECTED[:3]
-# `aic build <target> -o <output> ..`. A target in the cache has all its objects there, and
+# `liyana build <target> -o <output> ..`. A target in the cache has all its objects there, and
 # the changed compiler has all but one. The program ends with the number in the source.
 COMPILER = """#!/usr/bin/env python3
 import json, os, sys, time

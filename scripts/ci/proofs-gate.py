@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Proofs gate: runs every example program with the checks that are proved.
 
-`aic check --show-checks` says that some places cannot stop a program. With
+`liyana check --show-checks` says that some places cannot stop a program. With
 `AIC_CHECK_PROOFS=1`, a program keeps the checks at these places, also in `std`. When one of
 them fails, the proof is wrong, and the program ends with "AICore compiler error: a proof is
 wrong at ...". This gate builds and runs each example like this, and fails for that message.
@@ -78,7 +78,7 @@ def main() -> int:
         counts[status] = counts.get(status, 0) + 1
         if status != "right":
             failures.append(f"{program}: {status}: {detail}")
-    hint = "`aic check FILE --show-checks=all` lists the places and what the compiler proves"
+    hint = "`liyana check FILE --show-checks=all` lists the places and what the compiler proves"
     return examples.report("proofs-gate", counts, started, failures, hint)
 
 

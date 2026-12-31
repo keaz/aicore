@@ -12,8 +12,8 @@ Actions:
 
 1. run install with `--json` and capture diagnostics.
 2. align requirements to a shared semver range.
-3. rerun `aic pkg install ...`.
-4. regenerate lockfile (`aic lock <project>`).
+3. rerun `liyana pkg install ...`.
+4. regenerate lockfile (`liyana lock <project>`).
 
 ## Private registry auth/config (`E2117`, `E2118`)
 
@@ -35,7 +35,7 @@ Symptom:
 
 Actions:
 
-1. inspect `audit` records from `aic pkg install ... --json`.
+1. inspect `audit` records from `liyana pkg install ... --json`.
 2. verify `trusted_keys` environment variable value for the signature `key_id`.
 3. republish package with correct signing key if signature metadata is stale.
 4. rerun install and verify `audit[*].signature_verified == true` when required.
@@ -48,6 +48,6 @@ Symptom:
 
 Actions:
 
-1. run `aic lock <project-or-workspace>` online.
+1. run `liyana lock <project-or-workspace>` online.
 2. commit `aic.lock` changes.
 3. rerun offline check/build.

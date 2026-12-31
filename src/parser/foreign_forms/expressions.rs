@@ -285,7 +285,7 @@ impl View<'_> {
     }
 }
 
-/// `a // b;` of Python is `a` and a comment in AICore.
+/// `a // b;` of Python is `a` and a comment in Liyana.
 fn floor_division(view: &View, i: usize, code: &str) -> Option<Found> {
     let last = i.checked_sub(1)?;
     let is_missing_semi = matches!(code, "E1033" | "E1034" | "E1062" | "E1030");
@@ -420,7 +420,7 @@ fn spread(view: &View, i: usize, _: &str) -> Option<Found> {
             Some(TokenKind::LBrace)
         );
     is_it.then(|| {
-        let message = "AICore has no `...` for the elements of a value";
+        let message = "Liyana has no `...` for the elements of a value";
         Found::swap(first..first + 2, "", message)
             .help("`left.append(right)` of `std.vec` makes one `Vec` of two: `v.append([1])`")
             .without_fix()
@@ -511,7 +511,7 @@ fn struct_literal(view: &View, i: usize, code: &str) -> Option<Found> {
     }
     let at = open + 1..close;
     if let Some(base) = base {
-        let message = "a struct value has all its fields: AICore has no `..` for the others";
+        let message = "a struct value has all its fields: Liyana has no `..` for the others";
         let others = fields_of(view, name).filter(|_| view.is_operand(base.clone()));
         let is_place = !base.clone().any(|it| opens(view.kind(it)));
         let Some(others) = others.filter(|_| is_place) else {

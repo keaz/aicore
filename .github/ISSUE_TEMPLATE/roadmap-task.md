@@ -30,7 +30,7 @@ Implement this issue in the Rust compiler, std and runtime. Where the ledger say
 ## Definition of Done (repository policy, see AGENTS.md)
 
 - [ ] All scope items and acceptance criteria are fully implemented in code (no stub, dummy, TODO, placeholder or fake success path).
-- [ ] Changed components compile; `aic check` and `aic build` agree for every new test program.
+- [ ] Changed components compile; `liyana check` and `liyana build` agree for every new test program.
 - [ ] Unit tests cover the change, including edge cases and failure paths; existing tests still pass.
 - [ ] `make ci` passes locally, plus targeted tests for the changed subsystem.
 - [ ] User-facing docs (`docs/reference/*`, `docs/errors/catalog.md`, `README.md` where relevant) and AI-agent docs are updated.

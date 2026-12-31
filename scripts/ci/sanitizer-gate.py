@@ -124,7 +124,7 @@ def main() -> int:
         if status == "report" or (status == "stopped" and program not in may_stop):
             failures.append(f"{program}: {status}: {detail}")
     gate = f"{options.mode}-sanitizer-gate"
-    hint = f"run one program again with `aic run PROGRAM {MODES[options.mode][0]}`"
+    hint = f"run one program again with `liyana run PROGRAM {MODES[options.mode][0]}`"
     return examples.report(gate, counts, started, failures, hint)
 
 

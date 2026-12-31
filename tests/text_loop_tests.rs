@@ -28,7 +28,7 @@ fn shown(parts: Vec[String]) -> String {
 "#;
 
 fn aic(args: &[&str], parts: &str, file: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(file)
         .env("AIC_LEAK_TRACE", "1")

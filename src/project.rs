@@ -7,16 +7,16 @@ use crate::lexer::{self, TokenKind};
 const MANIFEST: &str = "aic.toml";
 const MAIN: &str = "src/main.aic";
 
-/// The files that `aic` writes into a project and can write again. The program goes
-/// to the current directory when `aic build` has no `-o`.
+/// The files that `liyana` writes into a project and can write again. The program goes
+/// to the current directory when `liyana build` has no `-o`.
 const INIT_GITIGNORE: &str = "\
-# Files that `aic` can make again
+# Files that `liyana` can make again
 .aic/
 .aic-cache/
 .aic-checkpoints/
 .aic-sessions/
 
-# The program of `aic build` without `-o`
+# The program of `liyana build` without `-o`
 /main
 /main.wasm
 /main.o

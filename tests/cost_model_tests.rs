@@ -12,10 +12,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use aicore::codegen::ArtifactKind;
-use aicore::cost;
-use aicore::cost::calls::{unknown_callbacks, Subject};
-use aicore::ownership::{KeptValue, Mode};
 use c_source::Question;
 use cost_model::events::{Event, Origin, Trace};
 use cost_model::llvm::{Module, Place};
@@ -24,6 +20,10 @@ use cost_model::runtime::Runtime;
 use cost_model::summary::Summaries;
 use cost_model::trace::{compile, same_file, Compiled, FileSites, Sites};
 use cost_model::{model, runtime};
+use liyana::codegen::ArtifactKind;
+use liyana::cost;
+use liyana::cost::calls::{unknown_callbacks, Subject};
+use liyana::ownership::{KeptValue, Mode};
 
 const CASES: &str = "tests/cost_model/cases";
 

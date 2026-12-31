@@ -41,7 +41,7 @@ def script(file: str):
 REAL_GATE = script("memory-speed.py").GATE
 
 COMPILER = """#!/bin/sh
-# aic build SOURCE --release -o PROGRAM
+# liyana build SOURCE --release -o PROGRAM
 cp "$2" "$5" && chmod +x "$5"
 """
 # Prints what the program says after `# count`, in the form of Cachegrind.

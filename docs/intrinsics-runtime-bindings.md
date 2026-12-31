@@ -25,7 +25,7 @@ Every `intrinsic fn` in `std` has exactly one backend lowering, of one of two ki
 - **Runtime binding**: the call becomes one call to a C runtime symbol. The declaration must match an entry in `INTRINSIC_BINDING_EXPECTATIONS` (`src/codegen/mod.rs`): the runtime symbol mapping exists and is non-empty, and the declared signature matches the expected lowering signature.
 - **Builtin lowering**: the code generator lowers the call by name with dedicated code (element sizes, struct layouts, handles), for example `aic_vec_push_intrinsic[T]`. The name must be listed in `BUILTIN_INTRINSIC_LOWERINGS` (`src/codegen/mod.rs`); a codegen unit test checks that the generator dispatches every listed name. Builtin intrinsics may be generic.
 
-No std function that the backend lowers has an AICore body: a declaration with a missing lowering, or with a signature its runtime binding does not expect, fails `aic check` with `E1315` instead of running a placeholder body, and `aic verify-intrinsics` reports it as `VI1002`/`VI1003`.
+No std function that the backend lowers has an AICore body: a declaration with a missing lowering, or with a signature its runtime binding does not expect, fails `liyana check` with `E1315` instead of running a placeholder body, and `liyana verify-intrinsics` reports it as `VI1002`/`VI1003`.
 
 ## Clauses about C code
 
@@ -36,11 +36,11 @@ intrinsic fn aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T]
     ensures vec_len(result) == vec_len(v) + 1;
 ```
 
-- `aic check --show-checks` uses them for its proofs, and `aic check --solver` for its questions about operations. A normal check does not read them, and no program checks them, so they cost nothing.
+- `liyana check --show-checks` uses them for its proofs, and `liyana check --solver` for its questions about operations. A normal check does not read them, and no program checks them, so they cost nothing.
 - **The compiler believes them.** So each clause must be right for all arguments, also for an index outside of the list. Read the C function before you write one.
 - `tests/std_clause_tests.rs` calls each intrinsic that has a clause with many arguments. It also puts a mistake into each comparison of each clause, and fails when no call finds the mistake. A new type of a parameter needs a line in the test.
 - A clause works best in one of two forms. `vec_len(result) == ..` says what a length is, and `match result { Some(_) => .., None => .. }` says when each variant comes back.
-- `aic doc` shows the clauses at the intrinsic, and at the function that only calls it.
+- `liyana doc` shows the clauses at the intrinsic, and at the function that only calls it.
 
 Two intrinsics have no clause, because they define what a clause can speak about: `aic_string_len_intrinsic` is the length of a text, and `aic_char_chars_intrinsic` is the list of its characters. A text has at most as many characters as bytes, and a clause cannot say this, because `std.string` imports `std.char`. So `src/contracts/rounds/lengths.rs` knows the two functions by name, together with this fact.
 
@@ -51,7 +51,7 @@ User modules may declare intrinsics too, under the same `E1315` rules, but only 
 Validate with:
 
 ```bash
-aic verify-intrinsics std --json
+liyana verify-intrinsics std --json
 ```
 
 The report counts `verified_bindings` (runtime bindings) and `builtin_lowerings`; for `std` their sum equals `intrinsic_declarations` and `issue_count` is 0. The command exits non-zero when any issue is found, and `make verify-intrinsics` (part of `make ci`) runs it on `std`.
@@ -74,7 +74,7 @@ These acceptance checks are wired into repository tests/examples:
   - `tests/execution_tests.rs::exec_prod_t1_intrinsics_runtime_smoke`
 - Intrinsic binding completeness over the standard library:
   - `tests/e7_cli_tests.rs::verify_intrinsics_std_runtime_bindings_emit_stable_json`
-  - `aic verify-intrinsics std --json`
+  - `liyana verify-intrinsics std --json`
 
 ## Side-Effect Boundaries
 
@@ -117,10 +117,10 @@ This rejects source-level body implementations for `aic_conc_*_intrinsic`, `aic_
   - `examples/io/prod_t1_intrinsics_runtime_smoke.aic`
 
 <!-- docs-test:start -->
-aic check examples/core/intrinsic_declaration_demo.aic
-! aic check examples/core/intrinsic_declaration_invalid_body.aic
-aic verify-intrinsics examples/verify/intrinsics/valid_bindings.aic --json
-! aic verify-intrinsics examples/verify/intrinsics/invalid_bindings.aic --json
-aic verify-intrinsics std --json
-aic run examples/io/prod_t1_intrinsics_runtime_smoke.aic
+liyana check examples/core/intrinsic_declaration_demo.aic
+! liyana check examples/core/intrinsic_declaration_invalid_body.aic
+liyana verify-intrinsics examples/verify/intrinsics/valid_bindings.aic --json
+! liyana verify-intrinsics examples/verify/intrinsics/invalid_bindings.aic --json
+liyana verify-intrinsics std --json
+liyana run examples/io/prod_t1_intrinsics_runtime_smoke.aic
 <!-- docs-test:end -->

@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::codegen::{emit_llvm, ArtifactKind, LinkOptions};
+use liyana::codegen::{emit_llvm, ArtifactKind, LinkOptions};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -290,7 +290,7 @@ fn build(source: &str, mode: Option<&str>) -> Program {
 }
 
 fn aic(args: &[&str], file: &Path, mode: Option<&str>) -> Command {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).arg(file).env_remove("AIC_CHECK_PROOFS");
     if let Some(mode) = mode {
         command.env("AIC_CHECK_PROOFS", mode);

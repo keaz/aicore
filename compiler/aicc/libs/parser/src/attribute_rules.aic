@@ -452,12 +452,12 @@ impl Parser {
         let (what, help) = if params.is_empty() {
             (
                 "type parameters",
-                "write the type for each of them: `aic test` cannot choose one",
+                "write the type for each of them: `liyana test` cannot choose one",
             )
         } else {
             (
                 "parameters",
-                "write `#[property]` for a function that `aic test` calls with many values",
+                "write `#[property]` for a function that `liyana test` calls with many values",
             )
         };
         for attr in named(attrs, TEST) {

@@ -181,7 +181,7 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         name: "test",
         snippet: "test]",
         detail: "attribute test marker on a function",
-        documentation: "Marks a function for `aic test` attribute-based discovery. Use `#[test]`.",
+        documentation: "Marks a function for `liyana test` attribute-based discovery. Use `#[test]`.",
     },
     AttributeCompletion {
         name: "should_panic",
@@ -193,7 +193,7 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         name: "property",
         snippet: "property(iterations = ${1:32})]",
         detail: "property test marker on a function",
-        documentation: "Marks a function that `aic test` calls with generated arguments. Use `#[property]` or `#[property(iterations = 32)]`.",
+        documentation: "Marks a function that `liyana test` calls with generated arguments. Use `#[property]` or `#[property(iterations = 32)]`.",
     },
     AttributeCompletion {
         name: "allocation_limit",
@@ -1401,7 +1401,7 @@ impl LspServer {
                     continue;
                 }
                 actions.push(json!({
-                    "title": format!("aic: {}", fix.message),
+                    "title": format!("liyana: {}", fix.message),
                     "kind": "quickfix",
                     "isPreferred": fix.confidence == crate::diagnostics::Confidence::Certain,
                     "diagnostics": [lsp_diag.clone()],

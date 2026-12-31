@@ -126,7 +126,7 @@ Notes:
 - `print_int` and `print_float` end the line, as `println_int` does. `print_str`, `print_bool`, `eprint_str` and `eprint_int` do not.
 - `print_float` writes the text of `string.float_to_string`, with `NaN`, `inf` and `-inf` for the special values.
 - `prompt` writes the message, flushes stdout, then reads one line.
-- `stdin_is_terminal`, `stdout_is_terminal` and `stderr_is_terminal` tell a person at a terminal from a pipe, a file or `/dev/null`, so that a program prints its prompt for a person only. In `aic test` the answer is always `false`, and so it is for input from `install_mock_reader`. For WebAssembly the host answers ([LLVM backend](llvm-backend.md#webassembly-runtime-strategy---target-wasm32)). Line editing and history are not in `std`.
+- `stdin_is_terminal`, `stdout_is_terminal` and `stderr_is_terminal` tell a person at a terminal from a pipe, a file or `/dev/null`, so that a program prints its prompt for a person only. In `liyana test` the answer is always `false`, and so it is for input from `install_mock_reader`. For WebAssembly the host answers ([LLVM backend](llvm-backend.md#webassembly-runtime-strategy---target-wasm32)). Line editing and history are not in `std`.
 - `read_char` expects a single UTF-8 scalar value from one input line.
 - Existing `Result[..., IoError]` APIs are unchanged; context chaining is opt-in via `from_*_error_with_context(...)`.
 - Context chain format is append-only and flattened as text (for example: `open config -> fs.NotFound -> io.EndOfInput -> bootstrap`).
@@ -289,7 +289,7 @@ Notes:
 
 - `add`/`has`/`discard` are the supported mutator/query APIs.
 - `to_vec` is deterministic: ascending members when the type has `Ord`, the order in which they came otherwise. See [Maps and Sets](reference/maps-and-sets.md#order).
-- A member type needs `Hash` and `Eq`, like the key of a `Map`; other types fail `aic check` with `E1361`.
+- A member type needs `Hash` and `Eq`, like the key of a `Map`; other types fail `liyana check` with `E1361`.
 
 ## `std.path`
 
@@ -882,7 +882,7 @@ Notes:
 - `tls_peer_cn` gives the last common name (CN) in the subject of the certificate. It is `ProtocolError` when there is none. It does not check the other side: `tls_connect` compares the name of the host with the certificate.
 - Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
-- A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
+- A program that opens TLS connections needs OpenSSL when `liyana` compiles it, and without it `liyana build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
 - Scalar taxonomy artifact for prior wave baseline: `docs/maintainer/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/maintainer/numeric-api-adoption-wave5.md` and `docs/maintainer/numeric-api-adoption-wave5.json`.
 
@@ -1051,7 +1051,7 @@ Notes:
   - `UInt32 -> Int` wrapper paths reject values above runtime `Int` compatibility ceiling (`2147483647`) with `InvalidInput`.
 - `buf_close` releases buffer storage explicitly; drop cleanup is idempotent and safe after explicit close.
 - unsigned reads/writes (`u16/u32/u64`) use typed `UInt16`/`UInt32`/`UInt64` signatures, and signed variants use `Int16`/`Int32`/`Int64`. Every value of the type can be written and read.
-- An unsuffixed integer literal passed to a writer or patch helper takes the parameter's type: `buf_write_u8(buf, 1)`, `buf_write_i16_be(buf, -2)` and `buf_patch_u32_be(buf, 0, 9)` need no `u8`/`i16`/`u32` suffix. `aic check` rejects a literal outside the parameter's range (`buf_write_u8(buf, 256)` and `buf_write_u16_le(buf, -1)` are `E1204`). A narrower integer value widens into the parameter (`buf_write_u16_be(buf, b)` with `b: UInt8`); an `Int` value does not narrow (`E1214`), so convert it first (`buf_position_u32` for a position).
+- An unsuffixed integer literal passed to a writer or patch helper takes the parameter's type: `buf_write_u8(buf, 1)`, `buf_write_i16_be(buf, -2)` and `buf_patch_u32_be(buf, 0, 9)` need no `u8`/`i16`/`u32` suffix. `liyana check` rejects a literal outside the parameter's range (`buf_write_u8(buf, 256)` and `buf_write_u16_le(buf, -1)` are `E1204`). A narrower integer value widens into the parameter (`buf_write_u16_be(buf, b)` with `b: UInt8`); an `Int` value does not narrow (`E1214`), so convert it first (`buf_position_u32` for a position).
 - For explicit unsigned frame-length reads, prefer `buf_read_u32_be` + `buf_read_bytes_u32`; `buf_read_length_prefixed` stays as a signed-compatibility entrypoint.
 - Frame-length policy for Wave 5A treats protocol length prefixes as unsigned (`UInt32`) and tracks compatibility wrappers in `docs/maintainer/numeric-api-adoption-wave5.md` (row `P1`).
 - patch helpers (`buf_patch_u*_be/le`) seek-write-restore the cursor for deterministic backfill fields.
@@ -1124,16 +1124,16 @@ Notes:
 ## Deterministic Validation Commands
 
 ```bash
-cargo run --quiet --bin aic -- std-compat
-cargo run --quiet --bin aic -- check examples/io/interactive_greeter.aic
-cargo run --quiet --bin aic -- check examples/io/tls_connect.aic
-cargo run --quiet --bin aic -- check examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- run examples/io/postgres_tls_scram_reference.aic
-cargo run --quiet --bin aic -- check examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin aic -- run examples/data/wave5_migration_buffer_u32.aic
-cargo run --quiet --bin aic -- check examples/data/wave5_numeric_end_to_end.aic
-cargo run --quiet --bin aic -- run examples/data/wave5_numeric_end_to_end.aic
+cargo run --quiet --bin liyana -- std-compat
+cargo run --quiet --bin liyana -- check examples/io/interactive_greeter.aic
+cargo run --quiet --bin liyana -- check examples/io/tls_connect.aic
+cargo run --quiet --bin liyana -- check examples/io/postgres_tls_scram_reference.aic
+cargo run --quiet --bin liyana -- run examples/io/postgres_tls_scram_reference.aic
+cargo run --quiet --bin liyana -- check examples/data/wave5_migration_buffer_u32.aic
+cargo run --quiet --bin liyana -- run examples/data/wave5_migration_buffer_u32.aic
+cargo run --quiet --bin liyana -- check examples/data/wave5_numeric_end_to_end.aic
+cargo run --quiet --bin liyana -- run examples/data/wave5_numeric_end_to_end.aic
 cargo test --locked --test unit_tests unit_wave5d_docs_examples_and_command_policy_markers_are_present
 cargo test --locked --test agent_recipe_tests wave5d_numeric_docs_examples_and_ci_policy_are_consistent
-cargo run --quiet --bin aic -- explain E2001
+cargo run --quiet --bin liyana -- explain E2001
 ```

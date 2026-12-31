@@ -1826,7 +1826,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
 /// codegen (element sizes, layouts, handles), rather than as one call to a
 /// runtime symbol listed in `INTRINSIC_BINDING_EXPECTATIONS`. Every
 /// `intrinsic fn` declared in std must appear in exactly one of the two
-/// tables; `aic verify-intrinsics` enforces this, and a codegen unit test
+/// tables; `liyana verify-intrinsics` enforces this, and a codegen unit test
 /// checks that each name below is dispatched by the generator.
 const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_arbitrary_intrinsic",
@@ -2998,7 +2998,7 @@ fn check_options(
 /// The version of the text of [`llvm_text`], without the changes of the generated code.
 pub const LLVM_TEXT_VERSION: u32 = 1;
 
-/// The LLVM text that `clang` gets for a build with these options, for `aic build --emit-llvm`.
+/// The LLVM text that `clang` gets for a build with these options, for `liyana build --emit-llvm`.
 /// This starts no `clang`, so debug information has the form for a new one.
 pub fn llvm_text(
     llvm_ir: &str,
@@ -3202,7 +3202,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 if objects.from_cache() == 0 {
                     return Err(error);
                 }
-                eprintln!("aic: the link failed, so the build cache is not used and all objects are made again");
+                eprintln!("liyana: the link failed, so the build cache is not used and all objects are made again");
                 if !objects.make_again(&sources, &files)? {
                     return Err(error);
                 }
@@ -3431,7 +3431,7 @@ fn pkg_config_flags(kind: &str, package: &str) -> Result<Vec<String>, String> {
 
 /// Gives an `obj` or `lib` artifact its own weak `aic_rt_panic` when the
 /// module calls it, so that a C program can link the artifact without the
-/// AICore runtime. Integer overflow checks, division guards and bounds
+/// Liyana runtime. Integer overflow checks, division guards and bounds
 /// checks panic through `aic_rt_panic`; the fallback prints the same
 /// `AICore panic at <file>:<line>:<column>: <message>` line to standard error and
 /// exits with status 1. The definition is weak: when the runtime is linked
@@ -3484,7 +3484,7 @@ fn add_library_panic_fallback(llvm_ir: &str, windows: bool) -> String {
     };
     out.push_str(&format!(
         r#"
-; Weak fallback for `obj`/`lib` artifacts linked without the AICore runtime.
+; Weak fallback for `obj`/`lib` artifacts linked without the Liyana runtime.
 @aic_rt_panic_fallback.prefix = private unnamed_addr constant [12 x i8] c"AICore panic"
 @aic_rt_panic_fallback.at = private unnamed_addr constant [4 x i8] c" at "
 @aic_rt_panic_fallback.colon = private unnamed_addr constant [1 x i8] c":"
@@ -4000,7 +4000,7 @@ const LIBRARY_EQ_STATE: &str =
 /// Gives an `obj` or `lib` artifact weak definitions of the reference
 /// counting functions it calls, so that a C program can still link a module
 /// that only passes strings, closures or values with `Drop` around without
-/// the AICore runtime. A linked runtime replaces them (see
+/// the Liyana runtime. A linked runtime replaces them (see
 /// `add_library_panic_fallback`).
 fn add_library_memory_fallback(llvm_ir: &str) -> String {
     let uses = |signature: &str| {
@@ -4037,7 +4037,7 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
         }
     }
     out.push_str(
-        "\n; Weak fallbacks for `obj`/`lib` artifacts linked without the AICore runtime.\n",
+        "\n; Weak fallbacks for `obj`/`lib` artifacts linked without the Liyana runtime.\n",
     );
     // An `extern "C"` declaration of `malloc`/`free` in the module is reused.
     for (symbol, declaration, used) in [

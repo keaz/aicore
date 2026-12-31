@@ -12,7 +12,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()

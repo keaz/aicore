@@ -275,7 +275,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-A struct literal in the `for` head must be in parentheses, as in every [head](./syntax.md#expressions). The `{` after a name starts the loop body there. `aic diag apply-fixes` adds the parentheses:
+A struct literal in the `for` head must be in parentheses, as in every [head](./syntax.md#expressions). The `{` after a name starts the loop body there. `liyana diag apply-fixes` adds the parentheses:
 
 ```aic error=E1377
 struct Counter {
@@ -310,7 +310,7 @@ impl Iterator[Counter, Int] {
 }
 ```
 
-This form is `E1345`. `aic diag apply-fixes <file>` rewrites each such `impl` of `Iterator` and `Iterable`: the types go from the head into the block, and the type parameters of the method go away. The method itself does not change. By hand:
+This form is `E1345`. `liyana diag apply-fixes <file>` rewrites each such `impl` of `Iterator` and `Iterable`: the types go from the head into the block, and the type parameters of the method go away. The method itself does not change. By hand:
 
 | Before | Now |
 |---|---|

@@ -1,17 +1,17 @@
-# `aic impact` blast-radius workflow
+# `liyana impact` blast-radius workflow
 
-Use `aic impact` to inspect who depends on a function and how risky a change is.
+Use `liyana impact` to inspect who depends on a function and how risky a change is.
 
 ## Run from a file path
 
 ```bash
-cargo run --quiet --bin aic -- impact normalize examples/e7/impact_demo.aic
+cargo run --quiet --bin liyana -- impact normalize examples/e7/impact_demo.aic
 ```
 
 ## Run from a package root
 
 ```bash
-cargo run --quiet --bin aic -- impact normalize
+cargo run --quiet --bin liyana -- impact normalize
 ```
 
 ## JSON fields
@@ -45,6 +45,6 @@ or when a file of the package that names an affected function has errors.
 `examples/e7/agent_commands` has two modules and a test file:
 
 ```bash
-cargo run --quiet --bin aic -- impact adult examples/e7/agent_commands
+cargo run --quiet --bin liyana -- impact adult examples/e7/agent_commands
 ```
 

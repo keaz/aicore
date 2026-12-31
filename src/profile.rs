@@ -4,17 +4,17 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use aicore::cli_contract::EXIT_DIAGNOSTIC_ERROR;
-use aicore::codegen::{
+use liyana::cli_contract::EXIT_DIAGNOSTIC_ERROR;
+use liyana::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_from_lowered, ArtifactKind, CodegenOptions,
     CompileOptions, OptimizationLevel,
 };
-use aicore::cost::Settings;
-use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_for_build, FrontendOptions};
-use aicore::project_root::find_project_root;
-use aicore::sandbox::{run_with_policy, SandboxPolicy};
-use aicore::telemetry;
-use aicore::work_dir::WorkDir;
+use liyana::cost::Settings;
+use liyana::driver::{diagnostics_pretty, has_errors, run_frontend_for_build, FrontendOptions};
+use liyana::project_root::find_project_root;
+use liyana::sandbox::{run_with_policy, SandboxPolicy};
+use liyana::telemetry;
+use liyana::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 
 use crate::RunEnd;

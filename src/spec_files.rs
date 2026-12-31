@@ -1,4 +1,4 @@
-//! Files with `spec fn` declarations, which are for `aic synthesize` and no part of a program.
+//! Files with `spec fn` declarations, which are for `liyana synthesize` and no part of a program.
 
 use crate::lexer::{lex, TokenKind};
 
@@ -6,7 +6,7 @@ use crate::lexer::{lex, TokenKind};
 /// project leave such a file out. A file that has also code of a program, a `module` line or
 /// an `import` is no spec file, and its `spec fn` is an error.
 ///
-/// A declaration with a mistake inside still counts: `aic synthesize` reports it.
+/// A declaration with a mistake inside still counts: `liyana synthesize` reports it.
 pub fn is_spec_file(source: &str) -> bool {
     if !source.contains("spec") {
         return false;

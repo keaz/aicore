@@ -1,15 +1,15 @@
 //! The additions and subtractions without a check at run time: which ones they are, and that
-//! `aic check --show-checks` says the same as the code of the program.
+//! `liyana check --show-checks` says the same as the code of the program.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::checks::{program_checks, FunctionChecks, Reported};
-use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, LinkOptions};
-use aicore::driver::{FrontendOptions, FrontendOutput};
-use aicore::ir;
+use liyana::checks::{program_checks, FunctionChecks, Reported};
+use liyana::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, LinkOptions};
+use liyana::driver::{FrontendOptions, FrontendOutput};
+use liyana::ir;
 use tempfile::tempdir;
 
 mod support;
@@ -202,7 +202,7 @@ fn front_of(file: &Path) -> FrontendOutput {
     front
 }
 
-/// `aic check --show-checks=all` for the functions of the package.
+/// `liyana check --show-checks=all` for the functions of the package.
 fn report_of(front: &FrontendOutput) -> Vec<FunctionChecks> {
     program_checks(front, &root(), &mut Reported::default()).functions
 }
@@ -253,7 +253,7 @@ fn checks_in_code(
         }
     }
     let instances = code.instances.iter();
-    let of = |(name, it): (&String, &aicore::codegen::Instance)| {
+    let of = |(name, it): (&String, &liyana::codegen::Instance)| {
         let mut places = found.get(name.as_str()).cloned().unwrap_or_default();
         places.sort_unstable();
         (it.function, places)
@@ -366,7 +366,7 @@ fn an_overflow_without_a_proof_stops_the_program_at_its_place() {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let build = |name: &str, checks_proofs: &str| {
         let program = folder.path().join(name);
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(["build", "--release"]).arg(&file);
         command.arg("-o").arg(&program);
         let out = command.env("AIC_CHECK_PROOFS", checks_proofs).output();

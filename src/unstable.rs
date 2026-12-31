@@ -188,7 +188,7 @@ impl Package {
                 let names = names.join(", ");
                 format!("to use it all the same, write `unstable = [{names}]` in `[package]` of `aic.toml`")
             }
-            None => "only a package can use it: `aic init` starts one".to_string(),
+            None => "only a package can use it: `liyana init` starts one".to_string(),
         };
         Diagnostic::error("E6010", message, file, place).with_help(help)
     }

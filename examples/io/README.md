@@ -17,7 +17,7 @@ Use these as the canonical entrypoint when checking `std.io`, `std.fs`, `std.env
 Most examples are runnable with:
 
 ```bash
-cargo run --quiet --bin aic -- run examples/io/<example>.aic
+cargo run --quiet --bin liyana -- run examples/io/<example>.aic
 ```
 
 For examples that depend on a live signal or external environment, check the file-level notes before running them in batch.

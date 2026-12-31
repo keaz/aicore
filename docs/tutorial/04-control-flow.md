@@ -44,7 +44,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/core/loop_control.aic
+liyana run examples/core/loop_control.aic
 ```
 
 Expected output:

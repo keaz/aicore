@@ -180,7 +180,7 @@ impl Parser {
         self.report(
             Diagnostic::error("E1323", message, self.file, Span::new(open.start, close + 1))
                 .with_help(
-                    "AICore writes type arguments as `Vec[Int]`, `Map[String, Int]`, `Option[T]`",
+                    "Liyana writes type arguments as `Vec[Int]`, `Map[String, Int]`, `Option[T]`",
                 )
                 .with_fix(certain_fix("replace '<' with '['", "[", open.start, open.end))
                 .with_fix(certain_fix("replace '>' with ']'", "]", close, close + 1)),

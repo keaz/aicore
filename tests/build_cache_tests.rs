@@ -42,7 +42,7 @@ impl Project {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(self.root.path());
         command.env("AIC_BUILD_CACHE", self.path("cache"));
         command
@@ -658,7 +658,7 @@ fn a_build_says_how_long_each_step_takes() {
     let telemetry = project.path("telemetry.jsonl");
     let path = telemetry.to_str().expect("a UTF-8 path");
     project.build(&["--debug-info"], &[("AIC_TELEMETRY_PATH", path)]);
-    let events = aicore::telemetry::read_events(&telemetry).expect("telemetry");
+    let events = liyana::telemetry::read_events(&telemetry).expect("telemetry");
     let time = |step: &str| {
         let mut of_step = events
             .iter()
@@ -784,7 +784,7 @@ fn a_build_says_how_many_parts_the_program_has() {
             let _ = fs::remove_file(&telemetry);
             let environment = [("AIC_TELEMETRY_PATH", path), ("AIC_BUILD_PARTS", number)];
             project.build(options, &environment);
-            let events = aicore::telemetry::read_events(&telemetry).expect("telemetry");
+            let events = liyana::telemetry::read_events(&telemetry).expect("telemetry");
             let mut objects = events.iter().filter(|event| {
                 event.command == "codegen" && event.phase.as_deref() == Some("objects")
             });

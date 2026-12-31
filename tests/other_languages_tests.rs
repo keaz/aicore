@@ -1,5 +1,5 @@
 //! Names and forms of other languages (DIAG-T7, #552). For each one the compiler has to give
-//! the right answer: a fix that makes the program valid, or a help with the form of AICore.
+//! the right answer: a fix that makes the program valid, or a help with the form of Liyana.
 
 mod support;
 
@@ -9,8 +9,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
-use aicore::diagnostics::{Confidence, Diagnostic};
+use liyana::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
+use liyana::diagnostics::{Confidence, Diagnostic};
 use tempfile::{tempdir, TempDir};
 
 use Answer::{Fix, Help};
@@ -515,7 +515,7 @@ fn two_runs_make_the_example_right() {
 }
 
 fn run(args: &[&str], path: &Path) -> String {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let out = command.args(args).arg(path).output().expect("run aic");
     let text = [out.stdout, out.stderr].concat();
     String::from_utf8_lossy(&text).into_owned()

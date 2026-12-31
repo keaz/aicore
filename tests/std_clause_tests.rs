@@ -1,7 +1,7 @@
 //! What `std` says about the results of its functions in C: each `ensures` clause of an
 //! `intrinsic fn` is right for many arguments.
 //!
-//! `aic check --show-checks` believes these clauses, because there is no code in AICore to
+//! `liyana check --show-checks` believes these clauses, because there is no code in Liyana to
 //! prove them with. So the test makes a copy of `std` in which no intrinsic function has a
 //! clause. A new function calls the intrinsic function and has its clauses, and a program
 //! checks the clauses of such a function when it returns. The program calls each of them with
@@ -454,7 +454,7 @@ fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{
         let source = plain + &own.map(Checked::declaration).collect::<String>();
         fs::write(copy.join(format!("{module}.aic")), source).expect("write a module");
     }
-    let out = Command::new(support::aic())
+    let out = Command::new(support::liyana())
         .args(["run", "main.aic"])
         .current_dir(folder.path())
         .env("AIC_STD_ROOT", &copy)
@@ -534,7 +534,7 @@ fn a_text_has_at_most_as_many_characters_as_bytes() {
     assert_eq!(stdout(&out), "0 true true true\n", "{errors}");
 }
 
-/// People read about the public function, so `aic doc` shows there what `std` says about the
+/// People read about the public function, so `liyana doc` shows there what `std` says about the
 /// function in C.
 #[test]
 fn aic_doc_shows_the_clauses_at_the_public_function() {

@@ -1,17 +1,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aicore::ast::Attribute;
-use aicore::attr_test_runner::run_attribute_tests_with_settings;
-use aicore::driver::{diagnostics_pretty, has_errors};
-use aicore::ir_builder;
-use aicore::package_workflow::{is_hidden, is_part_of_package};
-use aicore::parser;
-use aicore::project_root::{find_manifest_root, project_dir};
-use aicore::property_test_runner::run_property_tests_with_settings;
-use aicore::spec_files::is_spec_file;
-use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
-use aicore::test_program::{
+use liyana::ast::Attribute;
+use liyana::attr_test_runner::run_attribute_tests_with_settings;
+use liyana::driver::{diagnostics_pretty, has_errors};
+use liyana::ir_builder;
+use liyana::package_workflow::{is_hidden, is_part_of_package};
+use liyana::parser;
+use liyana::project_root::{find_manifest_root, project_dir};
+use liyana::property_test_runner::run_property_tests_with_settings;
+use liyana::spec_files::is_spec_file;
+use liyana::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
+use liyana::test_program::{
     declared_functions, CallRecorder, FunctionId, FunctionIds, RunSettings,
 };
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,7 @@ pub fn build_report(
     })
 }
 
-/// Runs what `aic test` runs in `root`, except the fixtures that run nothing.
+/// Runs what `liyana test` runs in `root`, except the fixtures that run nothing.
 fn run_tests(root: &Path, seed: u64, settings: &RunSettings) -> anyhow::Result<CoverageTests> {
     let golden = GoldenMode::Legacy;
     let reports = [
@@ -225,7 +225,7 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
     Ok(())
 }
 
-/// A folder of tests or of the fixtures of `aic test`.
+/// A folder of tests or of the fixtures of `liyana test`.
 fn is_test_dir(path: &Path) -> bool {
     let name = path.file_name().and_then(|part| part.to_str());
     matches!(name, Some("tests" | "run-pass" | "compile-fail" | "golden"))

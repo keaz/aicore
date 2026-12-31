@@ -15,12 +15,12 @@ This directory demonstrates `OPS-T2` sandbox policy behavior.
 - `net_blocked_demo.aic`
 - `proc_blocked_demo.aic`
 - `time_blocked_demo.aic`
-- `c_code_refused.aic`: a program with a C function. With a policy that denies something, `aic run` stops with `E5041` and does not start it
+- `c_code_refused.aic`: a program with a C function. With a policy that denies something, `liyana run` stops with `E5041` and does not start it
 
 Run with a policy file:
 
 ```bash
-aic run examples/ops/sandbox_profiles/fs_blocked_demo.aic \
+liyana run examples/ops/sandbox_profiles/fs_blocked_demo.aic \
   --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
 ```
 

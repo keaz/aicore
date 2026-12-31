@@ -268,7 +268,7 @@ fn program() -> &'static Path {
                     .status();
                 assert!(made.expect("run the tool").success(), "{tool}");
             }
-            let out = Command::new(support::aic())
+            let out = Command::new(support::liyana())
                 .args(["build", "src/main.aic", "-o", "program"])
                 .current_dir(dir.path())
                 .output()
@@ -414,7 +414,7 @@ fn the_reports_about_memory_do_not_lose_the_rest() {
     ] {
         let (dir, path) = file();
         let report = dir.path().join("report.json");
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(["run", "src/main.aic", option]);
         if option == "--count-memory" {
             command.arg("--count-memory-output").arg(&report);

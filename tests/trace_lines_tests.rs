@@ -58,7 +58,7 @@ fn build_with(options: &[&str], environment: &[(&str, &str)]) -> Program {
     fs::write(source.join("main.aic"), MAIN).expect("write main");
     fs::write(source.join("stock.aic"), STOCK).expect("write stock");
     let path = dir.path().join("program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "src/shop/main.aic", "-o", "program"])
         .args(options)
         .envs(environment.iter().copied())

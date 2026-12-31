@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use aicore::ast;
-use aicore::diag_fixes::apply_safe_fixes;
-use aicore::diagnostics::Diagnostic;
-use aicore::driver::FrontendOptions;
-use aicore::unused_analysis::analyze_unused_warnings;
+use liyana::ast;
+use liyana::diag_fixes::apply_safe_fixes;
+use liyana::diagnostics::Diagnostic;
+use liyana::driver::FrontendOptions;
+use liyana::unused_analysis::analyze_unused_warnings;
 use tempfile::{tempdir, TempDir};
 
 mod support;

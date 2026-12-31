@@ -23,9 +23,9 @@ The five most useful proposals:
 
 1. **[A function says what it changes](#1-a-function-says-what-it-changes).** Today a function without any effect can change the `Map` of its caller, and nothing in the signature shows it. Even a `requires` clause can do it. This is a hole in the promise "explicit effects", and an agent that reads only signatures draws wrong conclusions. The form that closes the hole exists already: `RefMut`.
 2. **[No value is lost in silence](#2-no-value-is-lost-in-silence).** `items.push(x);` does nothing, and it was the most frequent mistake in my programs. `fs.write_text(..);` hides an error, and nothing reports it. Both become errors.
-3. **[Contracts are tried without a test](#3-contracts-are-tried-without-a-test-and-weak-ones-show-it).** `aic test` calls each function that has a contract with made-up values. It also shows a wrong result that the contract would accept. By hand, this found all 3 broken functions among 16, with no false alarm, and it showed a gap in each of the 16 contracts.
-4. **[The compiler lists the checks that it left to run time](#4-the-compiler-lists-the-checks-that-it-left-to-run-time).** An index, a division or a `requires` clause that is not proved can stop the program. Today `aic check` is silent about it. The compiler has the facts already, because `total fn` uses them.
-5. **[`aic review`: one verdict for a change](#5-aic-review-one-verdict-for-a-change).** It answers the question "is this done?": it runs the checks and the tests, shows each contract and test that became weaker, and requires that new tests fail on the old code.
+3. **[Contracts are tried without a test](#3-contracts-are-tried-without-a-test-and-weak-ones-show-it).** `liyana test` calls each function that has a contract with made-up values. It also shows a wrong result that the contract would accept. By hand, this found all 3 broken functions among 16, with no false alarm, and it showed a gap in each of the 16 contracts.
+4. **[The compiler lists the checks that it left to run time](#4-the-compiler-lists-the-checks-that-it-left-to-run-time).** An index, a division or a `requires` clause that is not proved can stop the program. Today `liyana check` is silent about it. The compiler has the facts already, because `total fn` uses them.
+5. **[`liyana review`: one verdict for a change](#5-liyana-review-one-verdict-for-a-change).** It answers the question "is this done?": it runs the checks and the tests, shows each contract and test that became weaker, and requires that new tests fail on the old code.
 
 Before the first release I recommend four things. Proposals 1 and 2 make programs invalid that are valid today, so they get more expensive with each user. The small part of proposal 3 reports contracts and tests that say nothing. [Proposal 6](#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer) stops automatic fixes that write wrong code today. All other proposals can wait until after the release.
 
@@ -35,8 +35,8 @@ Each class of mistakes stands on one step of this ladder. A good proposal moves 
 
 | Step | A mistake is found | Example today |
 |---|---|---|
-| 4 | by `aic check`, always | a missing effect, swapped newtypes |
-| 3 | by `aic test`, without a test written for it | nothing today |
+| 4 | by `liyana check`, always | a missing effect, swapped newtypes |
+| 3 | by `liyana test`, without a test written for it | nothing today |
 | 2 | by a test that somebody wrote, or by a panic in use | an index out of range, a broken contract |
 | 1 | never: the program gives a wrong result | an ignored `push`, a hidden error, a `Map` that a "question" changes |
 
@@ -54,17 +54,17 @@ I wrote 11 programs of 60 to 170 lines from the documents only: a parser, a log 
 
 | What | Result |
 |---|---|
-| Programs that passed the first `aic check` | 2 of 11, and one of these two was wrong: it ignored a `push` |
+| Programs that passed the first `liyana check` | 2 of 11, and one of these two was wrong: it ignored a `push` |
 | Errors in the first rounds, in total | 28 |
-| More rounds until `aic check` passed, in total | 19 |
+| More rounds until `liyana check` passed, in total | 19 |
 | First answers with syntax errors only, which hid all type errors | 5 of 11 |
 | Programs with an ignored `push` | 4 of 11, in 8 places |
-| Programs that passed their own tests at once after `aic check` passed | 10 of 11 |
+| Programs that passed their own tests at once after `liyana check` passed | 10 of 11 |
 | Errors from one missing `#[derive(..)]` | 9, with 9 KB of JSON |
 
 So the type checker does its work: what passes is mostly right. The cost is in the first rounds, and in the mistakes that no step reports.
 
-The change of the calculator shows such a mistake. I added `log2` to the list of known names and forgot the case that computes it. An existing `_` arm took it. `log2(8)` printed `8`. `aic check` was clean, and all 11 tests passed. When I replaced the name `log2` in the list by another word, all 11 tests still passed.
+The change of the calculator shows such a mistake. I added `log2` to the list of known names and forgot the case that computes it. An existing `_` arm took it. `log2(8)` printed `8`. `liyana check` was clean, and all 11 tests passed. When I replaced the name `log2` in the list by another word, all 11 tests still passed.
 
 ### Six fresh agents
 
@@ -121,8 +121,8 @@ fn has_stock(stock: Map[String, Int], name: String) -> Bool {
 fn take(stock: Map[String, Int], name: String) -> Int requires has_stock(stock, name) || true { map.size(stock) }
 ```
 
-- After `has_stock(stock, "tea")` the map of the caller has one entry more. `aic check` says nothing.
-- `aic context` prints `stock borrows: the caller keeps the value`. This is true for the ownership and misleading for the content.
+- After `has_stock(stock, "tea")` the map of the caller has one entry more. `liyana check` says nothing.
+- `liyana context` prints `stock borrows: the caller keeps the value`. This is true for the ownership and misleading for the content.
 - `take` changes the map through its *contract*. The [contracts reference](../reference/contracts.md) says "A contract only reads".
 - The same works for a field (`map.insert(shop.stock, ..)`), in a `&self` method, for `Set`, and in a closure of the type `Fn() -> Int`. My closure gave 1 and then 5 for the same call.
 - A related case: my ledger program failed, because `ensures total(result) == total(ledger) + initial` read a map after the body had changed it. The right form is `old(total(ledger))`, and nothing said so.
@@ -144,7 +144,7 @@ error[E13xx]: `has_stock` changes its parameter `stock`, and its signature does 
 
 - The rule is also for a part of a parameter (a field, an element) and for `&self`.
 - A function can still change its own maps, and a map that it takes and returns.
-- `aic context`, `aic symbols` and the hover text get a third mode next to `borrows` and `takes`: `changes`.
+- `liyana context`, `liyana symbols` and the hover text get a third mode next to `borrows` and `takes`: `changes`.
 
 **Fit.** *Ownership:* `src/ownership.rs` computes already whether a function keeps a parameter. The new mode needs the same walk over the calls. *Effects:* a function without effects is then really pure for everything except time and memory. Proposals 3, 7 and 8 need this to be true. *Contracts:* a clause that calls such a function is `E2002`, as the reference promises.
 
@@ -167,7 +167,7 @@ fn save(text: String) -> () effects { fs } capabilities { fs } { fs.write_text("
 for n in all { if n != "" { found.push(n); }; };                                                   // warning E6008
 ```
 
-- `E6008` is a warning. `aic check` ends with success, and the program gives a wrong result. The help text says exactly what to write (`found = found.push(n);`), but there is no automatic fix.
+- `E6008` is a warning. `liyana check` ends with success, and the program gives a wrong result. The help text says exactly what to write (`found = found.push(n);`), but there is no automatic fix.
 - An ignored `Result` of a call with effects gets nothing at all, so a full disk is invisible.
 - Unused variables and parameters are found only with `--warn-unused`.
 
@@ -189,7 +189,7 @@ error[E60xx]: this call can fail, and its `Result` is not used
 
 **Risks.** Few programs need a change: a rough text search found 28 ignored results in 570 files of `std` and the examples, and none in two larger programs. Rust has the same rule as a warning ([S2]). Here an error is better, because an agent stops at the first "ok".
 
-**Test that it helps.** Count ignored values in programs that pass `aic check`: 8 in my 11 programs today, 0 afterwards.
+**Test that it helps.** Count ignored values in programs that pass `liyana check`: 8 in my 11 programs today, 0 afterwards.
 
 **Depends on:** nothing.
 
@@ -197,17 +197,17 @@ error[E60xx]: this call can fail, and its `Result` is not used
 
 **Goals:** 4 and 1. **Step:** 2 to 3.
 
-**What happens today.** A contract is proved, or it waits for a call that breaks it. `aic check` says "kept as residual runtime obligation" (`E4003`) for most contracts: 19 of 25 in my programs. With `--solver` it was 30 of 62. If no test makes the bad call, nobody hears about it. `aic testgen` writes tests, but somebody must run it, read them and keep them. `aic check --solver` finds counterexamples, but it needs `z3`, and it does not know what a call such as `vec.get` does.
+**What happens today.** A contract is proved, or it waits for a call that breaks it. `liyana check` says "kept as residual runtime obligation" (`E4003`) for most contracts: 19 of 25 in my programs. With `--solver` it was 30 of 62. If no test makes the bad call, nobody hears about it. `liyana testgen` writes tests, but somebody must run it, read them and keep them. `liyana check --solver` finds counterexamples, but it needs `z3`, and it does not know what a call such as `vec.get` does.
 
 **Part (a), small: report what says nothing.**
 
 - a clause that is true for each result, such as `ensures true` or `ensures result >= 0 || result < 0`
 - a test without a check, a check of constants (`assert(true)`), and a check of a value with itself (`assert_eq(x, x)`)
 
-**Part (b), medium: try each contract.** `aic test` calls each function that has a contract, no effects, and parameters for which values can be made. `requires` selects the values, and `ensures` is the judge.
+**Part (b), medium: try each contract.** `liyana test` calls each function that has a contract, no effects, and parameters for which values can be made. `requires` selects the values, and `ensures` is the judge.
 
 ```text
-$ aic test --contracts
+$ liyana test --contracts
 share           BROKEN     share(7, 2) = 3 breaks `result * parts == total` (6 == 7)
 gcd             100 calls, holds
 insertion_sort  100 calls, holds
@@ -233,12 +233,12 @@ The line with "gap" is the new idea. The tool takes the right result, changes it
 
 **Goals:** 1 and 3. **Step:** 2 to 4.
 
-**What happens today.** These functions pass `aic check` without a word: `v[i]`, `a / b`, and a call of `need(n)` where `need` has `requires n > 0`. Each one can stop the program. `total fn` refuses all of them with a good help text, but it is all or nothing. I marked all functions of 5 programs as `total`. 34 errors were calls of functions without the mark, and nearly all of these belong to `std`: `vec.vec_len` and `map.get` have no mark.
+**What happens today.** These functions pass `liyana check` without a word: `v[i]`, `a / b`, and a call of `need(n)` where `need` has `requires n > 0`. Each one can stop the program. `total fn` refuses all of them with a good help text, but it is all or nothing. I marked all functions of 5 programs as `total`. 34 errors were calls of functions without the mark, and nearly all of these belong to `std`: `vec.vec_len` and `map.get` have no mark.
 
 **Proposal.** A list of what is not proved, with the condition that is missing:
 
 ```text
-$ aic check --show-checks src/search.aic
+$ liyana check --show-checks src/search.aic
 3 checks stay at run time in 2 functions
 
   average  30:5   total / count    the divisor can be 0
@@ -258,24 +258,24 @@ $ aic check --show-checks src/search.aic
 
 **Cost:** medium. `src/totality.rs`, `src/contracts/intervals.rs`, `src/codegen/overflow_facts.rs`, `src/main.rs`, and marks in `std`.
 
-**Risks.** A long list in old code. So the default is a count, and `aic review` shows only new lines.
+**Risks.** A long list in old code. So the default is a count, and `liyana review` shows only new lines.
 
 **Test that it helps.** Give an agent 10 functions with an unproved index or division, with and without the list, and count the panics that hidden tests cause.
 
 **Depends on:** the loop proofs of #490. SPARK, the verifiable part of Ada, has "absence of run-time errors" as a level of its own, between correct data flow and the proof of properties ([S6]).
 
-### 5. `aic review`: one verdict for a change
+### 5. `liyana review`: one verdict for a change
 
 **Goals:** 4 and 3. **Step:** all of them, for one change.
 
-**What happens today.** The parts exist: `aic check`, `aic test`, `aic impact`, `aic coverage`, and `aic diff --semantic`, which reports a changed contract or signature between two files. An agent must know them all and put the results together. No command compares the *tests* of two versions, and none says "done".
+**What happens today.** The parts exist: `liyana check`, `liyana test`, `liyana impact`, `liyana coverage`, and `liyana diff --semantic`, which reports a changed contract or signature between two files. An agent must know them all and put the results together. No command compares the *tests* of two versions, and none says "done".
 
 This matters, because agents bend the test instead of the code. In ImpossibleBench a test contradicts the task on purpose, so an honest agent must fail. One model "passed" 76 % of the tasks of one kind ([S7]). DafnyBench counts a solution only when the contracts did not change ([S8]).
 
 **Proposal.**
 
 ```text
-$ aic review --base main
+$ liyana review --base main
 check       ok    0 errors
 tests       ok    14 passed, 10 of them call changed code
 contracts   STOP  merge: `result.len() == a.len() + b.len()` became `result.len() >= 0`
@@ -295,7 +295,7 @@ NOT DONE: 3 points
 
 **Fit.** *Effects:* a new effect of an old function is worth a line in each review. *Contracts:* the base version is the locked specification. Nothing is copied into a second file. *Ownership:* a parameter that changes from `borrows` to `takes` or `changes` is an API change.
 
-**Cost:** medium. `src/semantic_diff.rs` (tests, variants, whole projects), `src/main.rs`, reading a base from git or from `aic checkpoint`. No change of the type checker.
+**Cost:** medium. `src/semantic_diff.rs` (tests, variants, whole projects), `src/main.rs`, reading a base from git or from `liyana checkpoint`. No change of the type checker.
 
 **Risks.** It must use the other commands and not copy them. It takes as long as the tests, so #541 comes first.
 
@@ -307,7 +307,7 @@ NOT DONE: 3 points
 
 **Goals:** 1 and 3. **Step:** fewer rounds, and no wrong fixes.
 
-**What happens today.** An unknown name gets the word with the most similar letters, and `aic diag apply-fixes` writes it into the file:
+**What happens today.** An unknown name gets the word with the most similar letters, and `liyana diag apply-fixes` writes it into the file:
 
 | Written | Fix that is applied today | Right |
 |---|---|---|
@@ -356,7 +356,7 @@ error[E1218]: `map` has no function 'has'
 **Proposal.** The effects tell the test runner which calls can fail. So it can make them fail, one after the other:
 
 ```text
-$ aic test --faults
+$ liyana test --faults
 backup_keeps_the_old_file   6 calls can fail
   fs.write_text  backup.aic:31   ok        the test saw Err(Io)
   fs.delete      backup.aic:47   UNSEEN    the result is the same as without the failure
@@ -369,29 +369,29 @@ backup_keeps_the_old_file   6 calls can fail
 
 **Cost:** medium. A counter in the runtime functions of `fs`, `net`, `proc` and `time`, and `src/attr_test_runner.rs`.
 
-**Risks.** Many runs. A limit for each test, and only changed functions in `aic review`.
+**Risks.** Many runs. A limit for each test, and only changed functions in `liyana review`.
 
 **Test that it helps.** The 19 failures of this study must be reported. Then count hidden errors in agent programs with and without the command.
 
-**Depends on:** #497. Today `aic test` refuses real files, so there is little to try. SQLite tests its error paths in this way: the first call fails, then the second, and so on ([S11]).
+**Depends on:** #497. Today `liyana test` refuses real files, so there is little to try. SQLite tests its error paths in this way: the first call fails, then the second, and so on ([S11]).
 
 ### 8. Ask instead of guess
 
 **Goals:** 2 and 1. **Step:** fewer wrong assumptions.
 
-**(a) `aic eval`, small.** Documents do not answer each question. The comments in `std` do not answer these three, and one agent stopped at the first one:
+**(a) `liyana eval`, small.** Documents do not answer each question. The comments in `std` do not answer these three, and one agent stopped at the first one:
 
 ```text
-$ aic eval 'string.parse_int(" +5")'      $ aic eval 'vec.remove_at([1, 2, 3], 7)'
-$ aic eval 'string.split("a,,b", ",")'
+$ liyana eval 'string.parse_int(" +5")'      $ liyana eval 'vec.remove_at([1, 2, 3], 7)'
+$ liyana eval 'string.split("a,,b", ",")'
 ```
 
-Today an agent writes a program with 5 imports and waits about 2 seconds. `aic repl` says `unsupported expression in repl: function call`. The answers can surprise: `remove_at` with a wrong index returns the vector without a change. `aic eval` runs one expression and prints its value. It accepts only expressions without effects, so it is always safe to call.
+Today an agent writes a program with 5 imports and waits about 2 seconds. `liyana repl` says `unsupported expression in repl: function call`. The answers can surprise: `remove_at` with a wrong index returns the vector without a change. `liyana eval` runs one expression and prints its value. It accepts only expressions without effects, so it is always safe to call.
 
-**(b) Compact signatures, small.** `aic symbols` shows only the project, as much text as the source itself: 30 KB for a program of 32 KB. `aic query` finds nothing in `std`. The sources of `std` have 909 KB, and all their signatures 86 KB. One module needs 1 to 13 KB.
+**(b) Compact signatures, small.** `liyana symbols` shows only the project, as much text as the source itself: 30 KB for a program of 32 KB. `liyana query` finds nothing in `std`. The sources of `std` have 909 KB, and all their signatures 86 KB. One module needs 1 to 13 KB.
 
 ```text
-$ aic symbols std.map --brief
+$ liyana symbols std.map --brief
 struct Map[K, V]                                                  one owner
 fn insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]      changes m
 fn contains_key[K, V](m: Map[K, V], key: K) -> Bool
@@ -399,7 +399,7 @@ fn contains_key[K, V](m: Map[K, V], key: K) -> Bool
 
 Internal and deprecated functions are left out. `--budget 2000` cuts the text and says what is missing.
 
-**(c) One page for a new agent, small.** The page has the rules that differ from other languages, 8 KB at most, with tested examples. `aic explain guide` prints it, so it is there without the repository. The documents for agents and the reference have 886 KB today, too much to read for one task.
+**(c) One page for a new agent, small.** The page has the rules that differ from other languages, 8 KB at most, with tested examples. `liyana explain guide` prints it, so it is there without the repository. The documents for agents and the reference have 886 KB today, too much to read for one task.
 
 **Fit.** (a) needs true signatures, so proposal 1 comes first. (b) shows effects, contracts and the modes of parameters.
 
@@ -447,13 +447,13 @@ contract broken in share at 4:68: ensures result * parts == total
   called at 7:50
 ```
 
-A failed property test has its values today. New is `aic testgen --from-replay <id>`: it writes the case as a `#[test]`, so it stays in the project. Kani does this for its counterexamples ([S12]).
+A failed property test has its values today. New is `liyana testgen --from-replay <id>`: it writes the case as a `#[test]`, so it stays in the project. Kani does this for its counterexamples ([S12]).
 
 **Fit.** *Effects:* the runtime prints only numbers, `Bool`, `Char`, short texts and lengths. It never calls a `debug` method of the program. *Ownership:* values are read before they move, and only when the clause uses them.
 
 **Cost:** small to medium. `src/contracts.rs`, code generation of contract checks, the runtime.
 
-**Risks.** A text can be a password. So values are shown in `aic test` and in debug builds, and not in release builds.
+**Risks.** A text can be a password. So values are shown in `liyana test` and in debug builds, and not in release builds.
 
 **Test that it helps.** Give an agent 10 failing contracts with and without values, and count its runs until the fix.
 
@@ -463,7 +463,7 @@ A failed property test has its values today. New is `aic testgen --from-replay <
 
 **Goal:** 4. **Step:** shows gaps in tests.
 
-**What happens today.** `aic coverage` says which functions the tests call. It does not say whether a test would notice a mistake. In the calculator all lines around `log2` ran, and the wrong result stayed.
+**What happens today.** `liyana coverage` says which functions the tests call. It does not say whether a test would notice a mistake. In the calculator all lines around `log2` ran, and the wrong result stayed.
 
 **Proposal.** `aic mutate --for lookup` or `--base main` changes one operator, constant or condition at a time and runs the tests that call the function:
 
@@ -472,7 +472,7 @@ cache.aic:41:21   `clock + 1` -> `clock - 1`   nothing notices it
 8 changes: 2 refused by the compiler, 4 found by tests, 1 by a contract, 1 not found
 ```
 
-**Fit.** It finds gaps in tests, and proposal 3 finds gaps in contracts. *Effects:* only functions that `aic test` can run without real files or networks.
+**Fit.** It finds gaps in tests, and proposal 3 finds gaps in contracts. *Effects:* only functions that `liyana test` can run without real files or networks.
 
 **Cost:** medium. A new module on top of `src/patch_protocol.rs` and the test runners.
 
@@ -486,15 +486,15 @@ cache.aic:41:21   `clock + 1` -> `clock - 1`   nothing notices it
 
 **Goals:** 1 and 4. **Step:** keeps unfinished code visible.
 
-**What happens today.** `aic check --show-holes` shows a missing *type* (`let b: _ = ..`). For a missing *expression*, `_` is `E1041`, and `panic("todo")` needs `effects { panic }` in each caller.
+**What happens today.** `liyana check --show-holes` shows a missing *type* (`let b: _ = ..`). For a missing *expression*, `_` is `E1041`, and `panic("todo")` needs `effects { panic }` in each caller.
 
-**Proposal.** `todo("read the header")` fits each type. `aic check` prints a warning with the expected type and the names in scope that fit. `aic test` runs, and the open part panics when it is reached. `aic build --release` and `aic review` refuse the program.
+**Proposal.** `todo("read the header")` fits each type. `liyana check` prints a warning with the expected type and the names in scope that fit. `liyana test` runs, and the open part panics when it is reached. `liyana build --release` and `liyana review` refuse the program.
 
 **Fit.** *Effects:* it needs no `panic` effect, because the program is not finished. *Contracts:* a function with an open part has no proofs. *Ownership:* the open part uses nothing.
 
 **Cost:** medium. Parser, type checker, code generation.
 
-**Risks.** An agent can leave it behind and call the work done. So it makes sense only together with `aic review`.
+**Risks.** An agent can leave it behind and call the work done. So it makes sense only together with `liyana review`.
 
 **Evidence.** Weak. None of the six agents and none of my programs needed it: agents write whole functions. Research supports typed holes for a model that works inside of an editor ([S13]), and Gleam has `todo` ([S14]).
 
@@ -510,7 +510,7 @@ cache.aic:41:21   `clock + 1` -> `clock - 1`   nothing notices it
 | 6 | [The right answer for a wrong name](#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer) | 1, 3 | small | **before the first release** | automatic fixes write wrong code today |
 | 3b | [Contracts are tried without a test](#3-contracts-are-tried-without-a-test-and-weak-ones-show-it) | 4, 1 | medium | first after it | best effect for correct results at run time |
 | 4 | [List of the checks at run time](#4-the-compiler-lists-the-checks-that-it-left-to-run-time) | 1, 3 | medium | after | the facts exist, and `std` needs marks |
-| 5 | [`aic review`](#5-aic-review-one-verdict-for-a-change) | 4, 3 | medium | after | grows with 3, 4 and 7 |
+| 5 | [`liyana review`](#5-liyana-review-one-verdict-for-a-change) | 4, 3 | medium | after | grows with 3, 4 and 7 |
 | 8 | [Ask instead of guess](#8-ask-instead-of-guess) | 2, 1 | small | after, the page (c) can come earlier | saves reading, not mistakes |
 | 7 | [Error paths are tried](#7-error-paths-are-tried) | 4, 1 | medium | after #497 | nothing else finds hidden errors |
 | 9 | [All errors in one round](#9-all-errors-in-one-round-one-message-for-one-cause) | 3 | medium | after | saves rounds |
@@ -525,9 +525,9 @@ These ideas are sound, but they are not worth a place in the plan yet:
 | Keep the result of a test without effects until its code changes | 176 of 247 tests have no effects except `panic`, so their result depends only on the code. Unison does this ([S15]). | after #541, if tests are still slow |
 | Run tests with tasks in many controlled orders | The race above passed 35 of 37 runs. The effect `concurrency` marks the tests that need it. Shuttle does this for Rust ([S16]). Large. | when programs with tasks are common |
 | Warning when two arguments stand crosswise to the parameter names, as in `transfer(to, from)` | No false alarm in 2,118 calls, but also no hit. Google found 2,305 such mistakes in its code ([S17]). Small. Named arguments exist and are the fix. | with the next work on calls |
-| `aic diff --behavior`: call the old and the new version of a function with the same values | It would show the `log2` mistake. Large, because two versions must be in one program. | after proposal 3b, which makes the values |
+| `liyana diff --behavior`: call the old and the new version of a function with the same values | It would show the `log2` mistake. Large, because two versions must be in one program. | after proposal 3b, which makes the values |
 | Report code that cannot be right: `x == x`, `v[-1]`, `a / 0`, equal branches, code after `return` | The compiler reports none of them, and `a / 0` or `v[-1]` stops the program. None was in my 11 programs. Small. | when a program shows one |
-| Note for a new function that is equal to an existing one | A larger program has 14 groups of equal functions among 914, some with different names. | as a line in `aic review` |
+| Note for a new function that is equal to an existing one | A larger program has 14 groups of equal functions among 914, some with different names. | as a line in `liyana review` |
 
 ## Rejected ideas
 
@@ -540,19 +540,19 @@ These ideas are sound, but they are not worth a place in the plan yet:
 | Examples in the signature (`example half(4) == 2`) | This is `#[test]` in another place. |
 | Laws for traits, such as "`decode` undoes `encode`" | This is `#[property]`. |
 | A clause for errors (`fails NotFound when ..`) | `ensures match result { .. }` says it today. |
-| The specification in a file of its own, or in a lock file | Two places for one truth drift apart. `aic review` compares with the base version. |
+| The specification in a file of its own, or in a lock file | Two places for one truth drift apart. `liyana review` compares with the base version. |
 | Comments with an intent (`@intent "keeps the order"`), or links to requirement numbers | The compiler cannot check them. An old comment is worse than none. |
-| Forbid `_` for the own enums of a program | 53 of 74 matches in a larger program would be errors, and most are right. `aic review` names the places when a variant is new. |
+| Forbid `_` for the own enums of a program | 53 of 74 matches in a larger program would be errors, and most are right. `liyana review` names the places when a variant is new. |
 
 **They exist, or bring too little**
 
 | Idea | Reason |
 |---|---|
-| A check that stays running | `aic check` took 0.1 to 0.7 seconds, also for 4,500 lines. `aic daemon` exists. |
+| A check that stays running | `liyana check` took 0.1 to 0.7 seconds, also for 4,500 lines. `liyana daemon` exists. |
 | A new numbered form for errors | Codes, places, edits and JSON exist. Only the confidence of a fix is missing. |
 | Tests for the examples in documents | They exist for Markdown. The comments in `std` are #534. |
 | A trace of a run that can be searched | Large, much text, and no trial needed it. The values of [proposal 10](#10-a-failure-shows-its-values) answer the same question. |
-| Record all effects of a run and play them again | Large. `aic test --replay` repeats seeds and times today. Look again after #497. |
+| Record all effects of a run and play them again | Large. `liyana test --replay` repeats seeds and times today. Look again after #497. |
 | An MCP server | Each agent can call a command line, and the answers have JSON. Tool descriptions cost context in each session. |
 
 **They work against the core**
@@ -560,9 +560,9 @@ These ideas are sound, but they are not worth a place in the plan yet:
 | Idea | Reason |
 |---|---|
 | An interpreter for fast tests | Two implementations of one language can disagree, and correct results come first. |
-| Apply fixes inside of `aic check` | A check must not change files. |
+| Apply fixes inside of `liyana check` | A check must not change files. |
 | A language model in the compiler | Its answers are not the same each time. The compiler is deterministic. |
-| A grammar that forces a model to write only valid programs | Research shows fewer than half of the compile errors ([S18]), but it needs control over the model. Most agents have none. `aic grammar` exists for those that do. |
+| A grammar that forces a model to write only valid programs | Research shows fewer than half of the compile errors ([S18]), but it needs control over the model. Most agents have none. `liyana grammar` exists for those that do. |
 | Shorter syntax to save tokens | Reading costs more than writing, and clear code is easier to check. |
 
 ## Decisions for the user
@@ -572,7 +572,7 @@ Decided on 2026-12-25: question 3 as recommended. The accepted proposals also an
 1. **Must a function say that it changes a `Map` or `Set` of its caller?** I recommend yes, with `RefMut`, before the first release. It changes the language, so the decision is yours.
 2. **Is an ignored `Result` an error or a warning?** I recommend an error, with `let _ =` as the only way to ignore it.
 3. **Which proposals come before the first release?** I recommend 1, 2, 3a and 6. They add about one medium and three small pieces of work to #476.
-4. **What is the locked specification in `aic review`?** I recommend the base version in git, or a checkpoint. A changed contract stops the review until a person accepts it. I do not recommend a lock file.
+4. **What is the locked specification in `liyana review`?** I recommend the base version in git, or a checkpoint. A changed contract stops the review until a person accepts it. I do not recommend a lock file.
 5. **Do foreign forms stay errors?** I recommend yes, with exact hints.
 6. **Is one page of 8 KB the official start for agents?** I recommend yes, with a test by agents before each release.
 7. **Do messages of release builds show values?** I recommend no, because a value can be a secret.

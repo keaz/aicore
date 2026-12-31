@@ -1,14 +1,20 @@
 [package]
-name = "aicore"
+name = "liyana"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/keaz/aicore"
 build = "src/build.rs"
+default-run = "liyana"
 
 [[bin]]
-name = "aic"
+name = "liyana"
 path = "src/main.rs"
+
+# The old name of the command, until version 1.0.
+[[bin]]
+name = "aic"
+path = "src/bin/aic.rs"
 
 [dependencies]
 anyhow = "1"

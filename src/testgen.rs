@@ -1,4 +1,4 @@
-//! Tests for a function, a struct or an enum (`aic testgen`).
+//! Tests for a function, a struct or an enum (`liyana testgen`).
 //!
 //! The tests call the real program. [`search`] finds the arguments: those at the edges
 //! of the comparisons in the target, or those for each way of its `match` expressions.
@@ -289,7 +289,7 @@ impl Generator<'_> {
         self.check_arbitrary(&errors)?;
         if !errors.is_empty() {
             bail!(
-                "`aic testgen` cannot write tests for `{name}`: in a module of their own: {error}; \
+                "`liyana testgen` cannot write tests for `{name}`: in a module of their own: {error}; \
                  in {file}: {}",
                 error_text(&errors)
             );
@@ -297,7 +297,7 @@ impl Generator<'_> {
         let has_testing = target.imports.iter().any(|it| it == "import std.testing;");
         if content.contains("assert(") && !has_testing {
             notes.push(format!(
-                "add `import std.testing;` to {file}, so that `aic check` knows `assert`"
+                "add `import std.testing;` to {file}, so that `liyana check` knows `assert`"
             ));
         }
         let hint = normalize_separators_path(&target.file);
@@ -306,14 +306,14 @@ impl Generator<'_> {
         Ok((vec![artifact], notes))
     }
 
-    /// An error when `aic test` cannot make a parameter of the property.
+    /// An error when `liyana test` cannot make a parameter of the property.
     fn check_arbitrary(&self, errors: &[Diagnostic]) -> anyhow::Result<()> {
         let Some(error) = errors.iter().find(|it| it.code == NO_ARBITRARY_CODE) else {
             return Ok(());
         };
         let help = error.help.iter().map(|help| format!(". {help}"));
         bail!(
-            "`aic testgen` writes no property for `{}`: {}{}",
+            "`liyana testgen` writes no property for `{}`: {}{}",
             self.name,
             error.message,
             help.collect::<String>()
@@ -439,7 +439,7 @@ impl Generator<'_> {
     }
 }
 
-/// `source` in the form of `aic fmt`.
+/// `source` in the form of `liyana fmt`.
 fn formatted(source: &str, file: &str) -> anyhow::Result<String> {
     format_source(source, file)
         .map_err(|error| anyhow!("cannot format the generated tests: {error}"))

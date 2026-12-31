@@ -7,9 +7,9 @@ cd "$ROOT_DIR"
 
 ARTIFACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-examples.XXXXXX")"
 # Every check runs this copy of the compiler: another `cargo` command, as in
-# `make -j ci`, can put a new file in the place of `target/debug/aic`, and a
+# `make -j ci`, can put a new file in the place of `target/debug/liyana`, and a
 # program that starts in that moment is not found.
-AIC=("$ARTIFACT_DIR/aic")
+AIC=("$ARTIFACT_DIR/liyana")
 # A copy counts as an installed compiler, which uses the `std` in the home folder.
 export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
 # How many checks run at the same time, as in example_programs.py.
@@ -43,9 +43,9 @@ RESULTS="$ARTIFACT_DIR/results"
 
 build_compiler() {
   local target_dir
-  cargo build --quiet --locked --bin aic
+  cargo build --quiet --locked --bin liyana
   target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-  cp "$target_dir/debug/aic" "$ARTIFACT_DIR/aic"
+  cp "$target_dir/debug/liyana" "$ARTIFACT_DIR/liyana"
 }
 
 # Starts a check, a function of this script with its arguments, next to the
@@ -120,13 +120,13 @@ check_fmt_roundtrip() {
   mkdir -p "$ARTIFACT_DIR/fmt-roundtrip"
   cp "$file" "$copy"
   if ! "${AIC[@]}" fmt "$copy" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
-    echo "aic fmt failed for: $file" >&2
+    echo "liyana fmt failed for: $file" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
   if ! "${AIC[@]}" fmt "$copy" --check >/dev/null 2>"$EXAMPLE_ERR"; then
-    echo "aic fmt is not idempotent for: $file" >&2
+    echo "liyana fmt is not idempotent for: $file" >&2
     exit 1
   fi
   python3 - "$file" "$copy" <<'PY'
@@ -152,9 +152,9 @@ def comments(path):
 
 before, after = comments(sys.argv[1]), comments(sys.argv[2])
 if before != after:
-    raise SystemExit(f"aic fmt changed comments in {sys.argv[1]}: {len(before)} -> {len(after)}")
+    raise SystemExit(f"liyana fmt changed comments in {sys.argv[1]}: {len(before)} -> {len(after)}")
 if "<?>" in pathlib.Path(sys.argv[2]).read_text():
-    raise SystemExit(f"aic fmt printed an internal type marker for {sys.argv[1]}")
+    raise SystemExit(f"liyana fmt printed an internal type marker for {sys.argv[1]}")
 PY
 }
 
@@ -203,8 +203,8 @@ check_run_value() {
   fi
 }
 
-# `aic review` for a change from `<folder>/base` to `<folder>/candidate` prints
-# `<folder>/review.txt`. The other arguments are options of `aic review`. The names of the
+# `liyana review` for a change from `<folder>/base` to `<folder>/candidate` prints
+# `<folder>/review.txt`. The other arguments are options of `liyana review`. The names of the
 # commits and the ids are left out, because they depend on the time and on the texts of the
 # report.
 expect_review() {
@@ -231,7 +231,7 @@ check_review() {
     "${AIC[@]}" review --base HEAD "$@"
   ) >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
   if [[ "$code" != 1 ]]; then
-    echo "expected exit code 1, got $code: aic review $name $*" >&2
+    echo "expected exit code 1, got $code: liyana review $name $*" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
@@ -242,7 +242,7 @@ check_review() {
 }
 
 # Makes the repository of `examples/pkg/git_dependency`, as its README.md says, and runs
-# `aic lock` and then `aic` with the arguments. The last line of the output is `expected`.
+# `liyana lock` and then `liyana` with the arguments. The last line of the output is `expected`.
 check_git_dependency() {
   local expected="$1"
   shift
@@ -269,7 +269,7 @@ check_git_dependency() {
   fi
 }
 
-# `aic check --report-shares` prints what the file next to the example has.
+# `liyana check --report-shares` prints what the file next to the example has.
 expect_share_report() {
   in_parallel check_share_report "$@"
 }
@@ -289,7 +289,7 @@ check_share_report() {
   fi
 }
 
-# `aic check --report-ownership` prints what the file next to the example has.
+# `liyana check --report-ownership` prints what the file next to the example has.
 expect_ownership_report() {
   in_parallel check_ownership_report "$@"
 }
@@ -308,7 +308,7 @@ check_ownership_report() {
   fi
 }
 
-# `aic diff --ownership` for the reports of `<name>_v1.aic` and `<name>_v2.aic` prints
+# `liyana diff --ownership` for the reports of `<name>_v1.aic` and `<name>_v2.aic` prints
 # `<name>.txt`.
 expect_ownership_diff() {
   in_parallel check_ownership_diff "$@"
@@ -335,7 +335,7 @@ check_ownership_diff() {
   fi
 }
 
-# `aic diff --behavior` for `<name>_v1.aic` and `<name>_v2.aic` prints `<name>.txt`. With
+# `liyana diff --behavior` for `<name>_v1.aic` and `<name>_v2.aic` prints `<name>.txt`. With
 # `--fail-on-difference` it fails.
 #
 # The line about `z3` is left out, because not each computer has it. So the example has no
@@ -349,7 +349,7 @@ check_behavior_diff() {
   local code=0
   "${AIC[@]}" diff --behavior "${name}_v1.aic" "${name}_v2.aic" --fail-on-difference >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
   if [[ "$code" != 1 ]]; then
-    echo "expected exit code 1, got $code: aic diff --behavior $name" >&2
+    echo "expected exit code 1, got $code: liyana diff --behavior $name" >&2
     cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
@@ -387,7 +387,7 @@ check_costs_of_patches() {
   fi
 }
 
-# Runs `aic <command> [path]` inside a directory of an example project, so its
+# Runs `liyana <command> [path]` inside a directory of an example project, so its
 # entry path is relative to that directory. No path means the default entry.
 expect_output_in_dir() {
   in_parallel check_output_in_dir "$@"
@@ -729,7 +729,7 @@ python3 scripts/ci/example_results.py >"$RESULTS"
 build_compiler
 case "$MODE" in
   check)
-    # Every example file passes `aic check` or is listed, with its codes, in
+    # Every example file passes `liyana check` or is listed, with its codes, in
     # scripts/ci/example-check-failures.txt. It also checks the projects in
     # example-results.txt, and compares both lists.
     python3 scripts/ci/examples-check-all.py "${AIC[0]}" --jobs "$MAX_JOBS"
@@ -904,7 +904,7 @@ PY
     diff -r "examples/e7/patch_signatures" "$signature_project"
     "${AIC[@]}" patch --apply "$signature_project/patches/add_parameter_patch.json" --project "$signature_project" --json >/dev/null
     "${AIC[@]}" check "$signature_project" >/dev/null
-    # The files have the layout of `aic fmt` before the patch and after it.
+    # The files have the layout of `liyana fmt` before the patch and after it.
     "${AIC[@]}" fmt --check "$signature_project"
     test "$("${AIC[@]}" run "$signature_project")" = "$(printf '1\n0')"
     "${AIC[@]}" test "$signature_project" --json >"$ARTIFACT_DIR/patch_signatures_test_report.json"
@@ -917,7 +917,7 @@ PY
     fi
     python3 -m json.tool "$ARTIFACT_DIR/patch_invalid.json" >/dev/null
     grep -q '"kind": "validate_semantics"' "$ARTIFACT_DIR/patch_invalid.json"
-    # The function breaks its own contract, which `aic check` finds when it runs it.
+    # The function breaks its own contract, which `liyana check` finds when it runs it.
     if "${AIC[@]}" patch --apply "$invalid_patch_project/patches/failing_contract_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_contract.json"; then
       echo "expected a patch with a broken contract to fail but passed" >&2
       exit 1

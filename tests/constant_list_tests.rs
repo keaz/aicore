@@ -12,7 +12,7 @@ mod support;
 
 fn aic(folder: &Path, source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     std::fs::write(folder.join("main.aic"), source).expect("write the program");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg("main.aic")
         .current_dir(folder)

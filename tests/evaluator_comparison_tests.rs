@@ -1,11 +1,11 @@
-//! `aic check` runs functions in the compiler (`src/contracts/solver/evaluate.rs`). Each
+//! `liyana check` runs functions in the compiler (`src/contracts/solver/evaluate.rs`). Each
 //! result has to be the one of the built program, in debug and in release. A difference is
 //! a defect of the compiler.
 
 use std::collections::BTreeMap;
 use std::process::Command;
 
-use aicore::contracts::trial::{run_without_arguments, RunEnd};
+use liyana::contracts::trial::{run_without_arguments, RunEnd};
 use tempfile::tempdir;
 
 mod support;
@@ -63,12 +63,12 @@ fn compare(helpers: &str, cases: &[String], unknown: usize) {
 
     for release in [false, true] {
         let program = dir.path().join(if release { "release" } else { "debug" });
-        let mut build = Command::new(support::aic());
+        let mut build = Command::new(support::liyana());
         build.arg("build").arg(&file).arg("-o").arg(&program);
         if release {
             build.arg("--release");
         }
-        let built = build.output().expect("run aic build");
+        let built = build.output().expect("run liyana build");
         assert!(
             built.status.success(),
             "{}{}",

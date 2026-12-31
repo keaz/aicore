@@ -1,4 +1,4 @@
-//! `aic review --base <revision>` says what a change does to proofs, tests and callers (#593).
+//! `liyana review --base <revision>` says what a change does to proofs, tests and callers (#593).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
@@ -201,7 +201,7 @@ impl Shop {
     }
 
     fn command(&self, options: &[&str]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(["review", "--base", "base"])
             .args(options)
@@ -1194,7 +1194,7 @@ fn bad_changes_have_findings() {
 #[test]
 fn a_version_that_is_missing_is_no_good_answer() {
     let shop = Shop::new();
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(["review", "--json", "--base", "nowhere"]);
     let (code, report) = report_of({
         command.current_dir(shop.root());
@@ -1211,7 +1211,7 @@ fn a_version_that_is_missing_is_no_good_answer() {
     assert_eq!(shop.outcome(&["missing"]), ["unknown sources no_project"]);
 
     let folder = tempdir().expect("tempdir");
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .args(["review", "--json", "--base", "base"])
         .current_dir(folder.path());
@@ -1384,7 +1384,7 @@ fn a_review_that_is_stopped_leaves_nothing() {
     assert_eq!(shop.snapshot(), before);
 }
 
-/// A folder with a program `z3` that `aic` cannot use.
+/// A folder with a program `z3` that `liyana` cannot use.
 #[cfg(unix)]
 fn other_solver() -> TempDir {
     use std::os::unix::fs::PermissionsExt;
@@ -1454,7 +1454,7 @@ fn a_clause_says_who_proved_it_and_whether_the_program_checks_it() {
     assert_eq!(clauses_of(&report, "largest"), [unavailable]);
 }
 
-/// The folders that `aic` writes have answers of `z3`. Those of a commit do not count.
+/// The folders that `liyana` writes have answers of `z3`. Those of a commit do not count.
 #[test]
 fn a_review_takes_no_answers_from_the_change() {
     let shop = Shop::new();
@@ -1802,7 +1802,7 @@ fn a_lock_file_can_bring_other_code() {
     other.commit("rates");
     other.git(&["tag", "--no-sign", "v1"]);
     let lock = || {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.arg("lock").current_dir(shop.root());
         let (code, _, error) = output_of({
             command.env("AIC_HOME", home.path());
@@ -2330,7 +2330,7 @@ fn the_report_of_a_bug_fix_is_enough_to_run_it_again() {
     let text = |value: &Value| value.as_str().map_or(value.to_string(), str::to_string);
     let used = &report["options"];
     assert_eq!(used["bug_fix"], true);
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .current_dir(&folder)
         .args(["review", "--json", "--bug-fix"]);

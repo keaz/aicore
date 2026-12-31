@@ -1,4 +1,4 @@
-//! `aic check` and `aic test` have the same rules for a file with tests (#544).
+//! `liyana check` and `liyana test` have the same rules for a file with tests (#544).
 
 use std::fs;
 use std::path::Path;
@@ -10,12 +10,12 @@ use tempfile::tempdir;
 mod support;
 
 fn aic(folder: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command.output().expect("run aic")
 }
 
-/// The errors of `aic check`, with their codes.
+/// The errors of `liyana check`, with their codes.
 fn check(folder: &Path, file: &str) -> (String, Vec<String>) {
     let output = aic(folder, &["check", file]);
     let text = String::from_utf8(output.stdout).expect("UTF-8");
@@ -25,7 +25,7 @@ fn check(folder: &Path, file: &str) -> (String, Vec<String>) {
     (text, codes)
 }
 
-/// The cases of `aic test`: whether each passed, and its details.
+/// The cases of `liyana test`: whether each passed, and its details.
 fn test(folder: &Path) -> Vec<(bool, String)> {
     let output = aic(folder, &["test", ".", "--json"]);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
@@ -117,7 +117,7 @@ const CASES: &[Case] = &[
     },
     same("#[test]\nfn t() { asserts(1 + \"a\"); }\n", &["E1218", "E1230"]),
     same("#[test]\nfn t() { assert(true) \n", &["E1030"]),
-    // `aic test` could not call these.
+    // `liyana test` could not call these.
     same("#[test]\nfn t(a: Int) { assert(a == a); }\n", &["E1376"]),
     same("#[test]\nfn t[T]() { assert(true); }\n", &["E1376"]),
     same("#[property]\nfn p[T](a: T) { assert(true); }\n", &["E1258"]),
@@ -165,7 +165,7 @@ fn check_and_test_report_the_same_errors() {
                 false => line.trim().to_string(),
             });
             if *passed != codes.is_empty() || !errors.all(|error| details.contains(&error)) {
-                wrong.push(format!("{source}{text}`aic test`: {details}"));
+                wrong.push(format!("{source}{text}`liyana test`: {details}"));
             }
         }
     }

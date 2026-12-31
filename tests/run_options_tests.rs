@@ -1,11 +1,11 @@
-//! `--propagate-exit-code` of `aic run` (#538), and the optimization level of `aic run`
-//! and `aic test` (#543).
+//! `--propagate-exit-code` of `liyana run` (#538), and the optimization level of `liyana run`
+//! and `liyana test` (#543).
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use aicore::telemetry::read_events;
+use liyana::telemetry::read_events;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -27,7 +27,7 @@ impl Project {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(self.0.path());
         command.env("AIC_TELEMETRY_PATH", self.path("events.jsonl"));
         command
@@ -65,7 +65,7 @@ fn main() -> Int effects { env, io, panic } capabilities { env, io } {
         Some("panic") => panic("no"),
         Some("abort") => unsafe { abort() },
         Some("exit") => env.exit(5i32),
-        Some("claims") => eprint_str("aic run: signal 9 ended the program\n"),
+        Some("claims") => eprint_str("liyana run: signal 9 ended the program\n"),
         _ => (),
     };
     3
@@ -102,7 +102,7 @@ fn a_run_can_end_with_the_exit_code_of_the_program() {
         let without = stderr(&output);
         let is_claim = args.contains(&"claims");
         assert_eq!(
-            without.contains("aic run:"),
+            without.contains("liyana run:"),
             is_claim,
             "{args:?}: {without}"
         );
@@ -110,9 +110,9 @@ fn a_run_can_end_with_the_exit_code_of_the_program() {
         let output = project.aic(&[&["run", "--propagate-exit-code"], args].concat());
         assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
         let text = stderr(&output);
-        assert!(!text.contains("is from `aic`"), "{args:?}: {text}");
+        assert!(!text.contains("is from `liyana`"), "{args:?}: {text}");
         if cfg!(unix) {
-            let is_signal = text.contains("aic run: signal 6 ended the program");
+            let is_signal = text.contains("liyana run: signal 6 ended the program");
             assert_eq!(is_signal, args.contains(&"abort"), "{args:?}: {text}");
         }
     }
@@ -140,7 +140,7 @@ fn a_failure_of_aic_does_not_look_like_an_exit_code_of_the_program() {
         (&["good.aic", "--profile", "--profile-output", "."], 3),
     ];
     for (args, code) in cases {
-        let line = format!("aic run: exit code {code} is from `aic`, not from the program\n");
+        let line = format!("liyana run: exit code {code} is from `liyana`, not from the program\n");
         for (option, count) in [(&[][..], 0), (&["--propagate-exit-code"], 1)] {
             let output = project.aic(&[&["run"], option, args].concat());
             assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
@@ -244,7 +244,10 @@ fn a_test_run_names_its_level_and_a_replay_keeps_it() {
     let output = project.aic(&["test", "tests.aic", "-O1"]);
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let first = text.lines().next();
-    assert_eq!(first, Some("aic test: total=2 passed=1 failed=1 level=O1"));
+    assert_eq!(
+        first,
+        Some("liyana test: total=2 passed=1 failed=1 level=O1")
+    );
 }
 
 /// A program that expects a value from a fixture has the level too.

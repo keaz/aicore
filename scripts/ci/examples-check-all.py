@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Run `aic check` on every example file and compare with the expectations.
+"""Run `liyana check` on every example file and compare with the expectations.
 
-Every `*.aic` file under `examples/` must pass `aic check`, unless
+Every `*.aic` file under `examples/` must pass `liyana check`, unless
 `scripts/ci/example-check-failures.txt` lists it. A listed file must fail
-`aic check` and report exactly the listed diagnostic codes. The gate also fails
+`liyana check` and report exactly the listed diagnostic codes. The gate also fails
 when the list names a file that no longer exists, names a file twice, or has
 no reason for an entry, so the list cannot go stale unnoticed.
 
 The gate works with a copy of the compiler: every `cargo` command that runs at
 the same time, as in `make -j ci`, puts a new file in the place of
-`target/debug/aic`, and a program that starts in that moment is not found.
+`target/debug/liyana`, and a program that starts in that moment is not found.
 
 The gate also compares its results with `scripts/ci/example-results.txt`. A project
 directory in that list is one more thing to check.
@@ -110,7 +110,7 @@ def main() -> int:
         passed, output = outcomes[path]
         if (ROOT / path).exists() and passed != passes:
             errors.append(
-                f"{path}: aic check {'passed' if passed else 'failed'}, "
+                f"{path}: liyana check {'passed' if passed else 'failed'}, "
                 f"{RESULTS.name} expects the opposite\n{output.rstrip()}"
             )
 
@@ -121,17 +121,17 @@ def main() -> int:
         if want is None:
             if not passed:
                 errors.append(
-                    f"{path}: aic check failed ({', '.join(sorted(codes)) or 'no code'}); "
+                    f"{path}: liyana check failed ({', '.join(sorted(codes)) or 'no code'}); "
                     f"fix the example or list it in {EXPECTATIONS.name}\n{output.rstrip()}"
                 )
         elif passed:
             errors.append(
-                f"{path}: aic check passed, but {EXPECTATIONS.name} expects "
+                f"{path}: liyana check passed, but {EXPECTATIONS.name} expects "
                 f"{','.join(sorted(want))}; remove the entry"
             )
         elif codes != want:
             errors.append(
-                f"{path}: aic check reported {','.join(sorted(codes)) or 'no code'}, "
+                f"{path}: liyana check reported {','.join(sorted(codes)) or 'no code'}, "
                 f"{EXPECTATIONS.name} expects {','.join(sorted(want))}\n{output.rstrip()}"
             )
 

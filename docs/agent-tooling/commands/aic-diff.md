@@ -1,8 +1,8 @@
-# `aic diff` Agent Guide
+# `liyana diff` Agent Guide
 
 *For AI agents that write AICore programs.*
 
-`aic diff` compares two versions of a program in one of three ways:
+`liyana diff` compares two versions of a program in one of three ways:
 
 - `--semantic` compares two source files: what do they declare, and what breaks a caller? This is the first part of this guide.
 - `--ownership` compares two saved reports: what does each function cost now, and did not before? See [Compare two ownership reports](#compare-two-ownership-reports).
@@ -15,7 +15,7 @@ Related docs:
 
 ## What it does
 
-`aic diff --semantic <old-file> <new-file>` compares the API of two AIC inputs and emits deterministic JSON: functions and methods, structs, enums and type aliases, traits and `impl` blocks, constants, associated types and declared effects.
+`liyana diff --semantic <old-file> <new-file>` compares the API of two AIC inputs and emits deterministic JSON: functions and methods, structs, enums and type aliases, traits and `impl` blocks, constants, associated types and declared effects.
 
 Implementation source: [`src/semantic_diff.rs`](../../../src/semantic_diff.rs).
 
@@ -32,8 +32,8 @@ High-value moments:
 ## Usage
 
 ```bash
-aic diff --semantic old/main.aic new/main.aic
-aic diff --semantic old/main.aic new/main.aic --fail-on-breaking
+liyana diff --semantic old/main.aic new/main.aic
+liyana diff --semantic old/main.aic new/main.aic --fail-on-breaking
 ```
 
 `--fail-on-breaking` exits non-zero when `summary.breaking > 0`.
@@ -91,8 +91,8 @@ An `impl` that is new or gone is one change, without its methods, and so is a st
 
 No signature shows what a function does with its parameters, and which values it copies when they change. Two kinds of changes do:
 
-- `parameter_mode_changed` has the parameter in `old` and `new`, in the form of `aic symbols --json`: `name`, `mode` (`borrows` or `takes`), `value` (`unique` for a value with one owner, `data`, or `generic` for a type parameter) and the flags `only_if_result_kept` and `uses_up`. See [the mode of a parameter](../../reference/memory.md#how-to-see-the-mode-of-a-parameter).
-- `share_added` has the value in `new`, in the form of `aic check --report-shares --json`: `value`, `type`, `kept_by`, `reason` and `in_loop`, with the line and the column of the value (`at`) and of the next read (`later_use`) in the new file. With `in_loop: true` each turn of a loop makes the second owner, and a change of the value then copies it each time. See [ownership of data](../../reference/memory.md#ownership-of-data).
+- `parameter_mode_changed` has the parameter in `old` and `new`, in the form of `liyana symbols --json`: `name`, `mode` (`borrows` or `takes`), `value` (`unique` for a value with one owner, `data`, or `generic` for a type parameter) and the flags `only_if_result_kept` and `uses_up`. See [the mode of a parameter](../../reference/memory.md#how-to-see-the-mode-of-a-parameter).
+- `share_added` has the value in `new`, in the form of `liyana check --report-shares --json`: `value`, `type`, `kept_by`, `reason` and `in_loop`, with the line and the column of the value (`at`) and of the next read (`later_use`) in the new file. With `in_loop: true` each turn of a loop makes the second owner, and a change of the value then copies it each time. See [ownership of data](../../reference/memory.md#ownership-of-data).
 
 ```json
 {
@@ -116,9 +116,9 @@ What gives no entry:
 
 - a change of comments, of the layout, of the order of the functions, or of the name of a variable
 - a share that is gone or has left a loop
-- a parameter that the function borrows now and took before. This breaks the callers in one case: a value with [`#[must_end(..)]`](../../reference/memory.md#values-that-must-be-ended) that the function ended before. The callers have to end it now, and `aic check` tells them (`E2025`)
+- a parameter that the function borrows now and took before. This breaks the callers in one case: a value with [`#[must_end(..)]`](../../reference/memory.md#values-that-must-be-ended) that the function ended before. The callers have to end it now, and `liyana check` tells them (`E2025`)
 - a parameter with another type: `params_changed` says that the callers have to change
-- the shares of a function that is new. `aic check --report-shares` lists them
+- the shares of a function that is new. `liyana check --report-shares` lists them
 - a version that does not compile. Its other changes are there
 
 Contract-classification detail values:
@@ -136,7 +136,7 @@ Contract-classification detail values:
 - `effects_changed`, `capabilities_changed`:
   - an added effect or capability is breaking, because the callers need it too
   - a removed one is non-breaking
-- `cost_contracts_changed`: breaking when `detail.removed` has a promise, because a caller with the same promise relies on it, and because the function can get slower now without an error; non-breaking for a new one. `aic diff --ownership` does not see this change: the costs can be the same
+- `cost_contracts_changed`: breaking when `detail.removed` has a promise, because a caller with the same promise relies on it, and because the function can get slower now without an error; non-breaking for a new one. `liyana diff --ownership` does not see this change: the costs can be the same
 - `accepted_places_changed`: non-breaking, because the caller writes and gets the same. Look at each new reason in a review: from now on, the function can stop the program at such a place without an error
 - `requires_changed`:
   - adding/changing preconditions is breaking
@@ -174,11 +174,11 @@ Contract-classification detail values:
 
 ```bash
 # baseline check
-aic check old/main.aic --json
-aic check new/main.aic --json
+liyana check old/main.aic --json
+liyana check new/main.aic --json
 
 # compatibility gate
-aic diff --semantic old/main.aic new/main.aic --fail-on-breaking
+liyana diff --semantic old/main.aic new/main.aic --fail-on-breaking
 ```
 
 ## Pre/post refactor snapshot workflow
@@ -187,11 +187,11 @@ aic diff --semantic old/main.aic new/main.aic --fail-on-breaking
 cp src/main.aic before/main.aic
 
 # apply automated or manual refactor
-aic fmt src/main.aic --check
-aic check src/main.aic --json
+liyana fmt src/main.aic --check
+liyana check src/main.aic --json
 
 # compatibility decision
-aic diff --semantic before/main.aic src/main.aic --fail-on-breaking
+liyana diff --semantic before/main.aic src/main.aic --fail-on-breaking
 ```
 
 ## Failure handling
@@ -200,21 +200,21 @@ Semantic diff can fail before comparison if parsing/import resolution fails.
 
 If that happens:
 
-1. Run `aic check <file> --json` on each side first.
+1. Run `liyana check <file> --json` on each side first.
 2. Fix parse/type/import errors.
 3. Re-run semantic diff.
 
 ## Compare two ownership reports
 
-`aic diff --ownership` compares two reports of [`aic check --report-ownership --json`](../ownership-report.md). It says which function costs more now, why, and where. It reads only the two files: it runs no program and compiles nothing.
+`liyana diff --ownership` compares two reports of [`liyana check --report-ownership --json`](../ownership-report.md). It says which function costs more now, why, and where. It reads only the two files: it runs no program and compiles nothing.
 
 ```bash
-aic check --report-ownership=full --json > before.json
+liyana check --report-ownership=full --json > before.json
 # ... change the program ...
-aic check --report-ownership=full --json > after.json
-aic diff --ownership --before before.json --after after.json
-aic diff --ownership --before before.json --after after.json --json
-aic diff --ownership --before before.json --after after.json --fail-on-regression
+liyana check --report-ownership=full --json > after.json
+liyana diff --ownership --before before.json --after after.json
+liyana diff --ownership --before before.json --after after.json --json
+liyana diff --ownership --before before.json --after after.json --fail-on-regression
 ```
 
 Implementation source: [`src/cost/compare.rs`](../../../src/cost/compare.rs). The schema is [`ownership-diff.schema.json`](../schemas/ownership-diff.schema.json).
@@ -315,7 +315,7 @@ With `ok: false` nothing was compared. `error.code` says why, and `summary` and 
 When one of the reports is wrong, `error` also says which one and where:
 
 ```json
-{"code":"not_a_report","message":"new.json is not an ownership report: `programs[0].functions[2].line` of the function `shop.main::total` is missing; make it with `aic check --report-ownership=full --json`","report":"after","file":"new.json","field":"programs[0].functions[2].line","key":"shop.main::total"}
+{"code":"not_a_report","message":"new.json is not an ownership report: `programs[0].functions[2].line` of the function `shop.main::total` is missing; make it with `liyana check --report-ownership=full --json`","report":"after","file":"new.json","field":"programs[0].functions[2].line","key":"shop.main::total"}
 ```
 
 `report` is `before` or `after`. `field` is missing when the whole file is wrong, and `key` when the place is not in a function. The reader checks each report against [the published schema](../schemas/ownership-report.schema.json), so a report that a tool changed must still have all of its fields, also those with the value `null`. Fields that the schema does not have are fine, and a report with a newer second number in `schema_version` can also have new words, such as another operation.
@@ -332,13 +332,13 @@ When one of the reports is wrong, `error` also says which one and where:
 
 ## Compare the results of functions
 
-`aic diff --behavior` calls each changed function in both versions with the same arguments. It answers the question after a refactoring: does a function return something else now? No test is needed for it, and nobody has to write arguments.
+`liyana diff --behavior` calls each changed function in both versions with the same arguments. It answers the question after a refactoring: does a function return something else now? No test is needed for it, and nobody has to write arguments.
 
 ```bash
-aic diff --behavior old/main.aic new/main.aic
-aic diff --behavior old/main.aic new/main.aic --json
-aic diff --behavior old/main.aic new/main.aic --fail-on-difference
-aic diff --behavior old/main.aic new/main.aic --max-steps 1000000
+liyana diff --behavior old/main.aic new/main.aic
+liyana diff --behavior old/main.aic new/main.aic --json
+liyana diff --behavior old/main.aic new/main.aic --fail-on-difference
+liyana diff --behavior old/main.aic new/main.aic --max-steps 1000000
 ```
 
 Both arguments are a file or a folder with `aic.toml`. For the example in this repository the answer is:
@@ -355,7 +355,7 @@ behavior: 4 changed functions compared, 2 not compared, 1 unchanged
     contract: only the new version accepts 30 calls, the first for `total = 0` and `people = 0`
   examples/e7/behavior_diff_v2.aic:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
   examples/e7/behavior_diff_v2.aic:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
-note: a change of the contract does not count for `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`
+note: a change of the contract does not count for `--fail-on-difference`; use `liyana diff --semantic --fail-on-breaking`
 ```
 
 Implementation source: [`src/behavior_diff.rs`](../../../src/behavior_diff.rs). The schema is [`behavior-diff.schema.json`](../schemas/behavior-diff.schema.json).
@@ -378,14 +378,14 @@ Implementation source: [`src/behavior_diff.rs`](../../../src/behavior_diff.rs). 
 |---|---|---|
 | `different` | One call ends in two ways. `example` has the shortest arguments that were found, and what each version does. | Decide whether you wanted this. |
 | `no_difference` | `calls` calls ended in the same way. This is **no proof**. | Look at the change, and write a test for the values that matter. |
-| `same_when_both_return` | Proved: when both versions return, the results are equal. It is not proved that both return for the same arguments: one of them can stop or never end. | Look at the arguments with which a version can stop, with `aic check --show-checks`. |
+| `same_when_both_return` | Proved: when both versions return, the results are equal. It is not proved that both return for the same arguments: one of them can stop or never end. | Look at the arguments with which a version can stop, with `liyana check --show-checks`. |
 | `equal` | Proved: for all arguments that both versions accept, both return the same result, or both stop. | Nothing. |
 | `not_compared` | No call says anything. `reason` says why. | Test the function. |
 
 - A stop of the program is a result too, for example a division by zero or an index that is not in the list. When both versions stop, that is no difference. If the reasons are different, for example a wrong index before and a division by zero now, `other_stop` has the first arguments.
-- Only the program `z3` can prove something, and `proof.by` names it. It must be in `PATH` in the version that [`aic check --solver`](../../reference/contracts.md#the-solver) needs. `solver.ran` says whether it ran, and `solver.reason` why not. Without it no function is `equal`.
+- Only the program `z3` can prove something, and `proof.by` names it. It must be in `PATH` in the version that [`liyana check --solver`](../../reference/contracts.md#the-solver) needs. `solver.ran` says whether it ran, and `solver.reason` why not. Without it no function is `equal`.
 - A difference with `found_by: "z3"` is real: both versions ran with these arguments. But it does not count for `--fail-on-difference`, because a computer without `z3` does not find it. So the exit code is the same on each computer.
-- A call that only one version accepts says nothing about the result. It is in `contract_changes`, with the first arguments. It does not count for `--fail-on-difference`: use `aic diff --semantic --fail-on-breaking` for the contract.
+- A call that only one version accepts says nothing about the result. It is in `contract_changes`, with the first arguments. It does not count for `--fail-on-difference`: use `liyana diff --semantic --fail-on-breaking` for the contract.
 
 ### Limits
 
@@ -398,8 +398,8 @@ Implementation source: [`src/behavior_diff.rs`](../../../src/behavior_diff.rs). 
 ### Change, compare, decide
 
 1. Keep the old version, for example with `git worktree add ../before HEAD`.
-2. Change the code, and run `aic check`.
-3. Run `aic diff --behavior ../before . --json`.
+2. Change the code, and run `liyana check`.
+3. Run `liyana diff --behavior ../before . --json`.
 4. For each `different`: is this what you wanted? If not, the arguments in `example` are a test that fails. Repair the code, and go back to step 3. If yes, write the arguments into a test and into the message of the commit.
 5. For each entry in `contract_changes`: did you want to accept other arguments?
 6. For each `no_difference` and `not_compared`: name them in the review. Do not write "equal": only `equal` is a proof.

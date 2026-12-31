@@ -304,7 +304,7 @@ impl Parser {
         self.refuse(
             "E1003",
             f"`spec fn {name}` describes a function, and is no part of a program",
-            f"`aic synthesize --from spec {name}` writes the function and its tests from it",
+            f"`liyana synthesize --from spec {name}` writes the function and its tests from it",
             place,
         );
         let mut depth = 0;

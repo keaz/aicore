@@ -1,8 +1,8 @@
-//! The errors of `aic check` for one program.
+//! The errors of `liyana check` for one program.
 //!
 //! The frontend finds most of them. A command that says whether a program is right also needs
 //! those that come after it, and gets all of them here, so that none can be forgotten. A new
-//! check of `aic check` belongs into [`complete_check`].
+//! check of `liyana check` belongs into [`complete_check`].
 
 use crate::contracts::trial::{check_by_running, Trial};
 use crate::contracts::{ask_about_operations, check_with_solver};
@@ -10,7 +10,7 @@ use crate::diagnostics::{attach_positions, Diagnostic};
 use crate::driver::{has_errors, sort_diagnostics, FrontendOptions, FrontendOutput};
 use crate::package_loader::Sources;
 
-/// The steps after the frontend. The default is `aic check` without an option.
+/// The steps after the frontend. The default is `liyana check` without an option.
 #[derive(Debug, Clone, Copy)]
 pub struct Steps<'a> {
     /// `[checks] panic = ".."` in `aic.toml`.
@@ -19,7 +19,7 @@ pub struct Steps<'a> {
     pub runs: bool,
     /// The functions that ran for another program of the same check.
     pub known: &'a [Trial],
-    /// `aic check --solver`, which reads the texts on the disk.
+    /// `liyana check --solver`, which reads the texts on the disk.
     pub solver: Option<FrontendOptions>,
 }
 

@@ -1,6 +1,6 @@
-"""Shows the values of an AICore program in lldb and gdb in the way the source has them.
+"""Shows the values of a Liyana program in lldb and gdb in the way the source has them.
 
-`aic build --debug-info` puts this file into the debug information. A type is known by
+`liyana build --debug-info` puts this file into the debug information. A type is known by
 its name and its members: a `String` and a `Vec` have `ptr`, `len` and `cap`, and an enum
 has the enumeration `variant`.
 

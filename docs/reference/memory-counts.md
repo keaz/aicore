@@ -1,6 +1,6 @@
 # Counts of Memory Operations
 
-`aic run --count-memory` counts what a program does with its heap memory: how many blocks it asks for, how many bytes it copies, and how often it counts a reference. The numbers are exact and the same in each run of a program that does the same work, so two reports can be compared. Use them to find out why a program is slow or uses much memory, and to see that a change of the source has the effect that you want.
+`liyana run --count-memory` counts what a program does with its heap memory: how many blocks it asks for, how many bytes it copies, and how often it counts a reference. The numbers are exact and the same in each run of a program that does the same work, so two reports can be compared. Use them to find out why a program is slow or uses much memory, and to see that a change of the source has the effect that you want.
 
 The counts do not measure time. A program that counts is slower than a normal one. Measure its speed with a normal build.
 
@@ -19,16 +19,16 @@ In this repository `make memory-counts` compares the counts of some programs wit
 ## Get a report
 
 ```bash
-aic run --count-memory main.aic                                  # writes memory-counts.json
-aic run --count-memory --count-memory-output /tmp/a.json main.aic
-aic build --count-memory main.aic -o app && ./app                # writes memory-counts.json
+liyana run --count-memory main.aic                                  # writes memory-counts.json
+liyana run --count-memory --count-memory-output /tmp/a.json main.aic
+liyana build --count-memory main.aic -o app && ./app                # writes memory-counts.json
 AIC_COUNT_MEMORY_OUTPUT=/tmp/a.json ./app
 ```
 
 - The report is a file. It is never mixed with the output of the program, and the program prints the same as without the option.
-- A program from `aic build --count-memory` writes to the path in the variable `AIC_COUNT_MEMORY_OUTPUT`. Without the variable it writes `memory-counts.json` in the folder where it runs. The program does not see the variable, and the programs that it starts do not get it.
+- A program from `liyana build --count-memory` writes to the path in the variable `AIC_COUNT_MEMORY_OUTPUT`. Without the variable it writes `memory-counts.json` in the folder where it runs. The program does not see the variable, and the programs that it starts do not get it.
 - The option works with each optimization level, for programs (`exe`) and for libraries (`lib`). A library counts when the program that uses it runs, and it writes to `memory-counts.json` too.
-- `aic run` prints a line to the standard error when the [report is not complete](#reports-that-are-not-complete). The exit code stays the one of the program.
+- `liyana run` prints a line to the standard error when the [report is not complete](#reports-that-are-not-complete). The exit code stays the one of the program.
 - The option is not for object files, `wasm32`, Windows and builds of a workspace, and not together with `--check-leaks`, `--asan`, `--tsan` and `--profile`. These end with exit code 2.
 - With `--count-every-copy` the report has the counts of a program that never borrows and never moves a value.
 
@@ -49,7 +49,7 @@ A *block* is one piece of heap memory: the buffer of a `Vec`, the bytes of a `St
 | `free` | A block went back to the allocator, after its last `release` or because of a `reallocate`. Memory of the runtime for itself is not in this number. |
 | `check_unique` | A write asked whether its block has one owner (`count`), and how often the answer was yes (`unique`). |
 | `cross_thread` | A value went to another thread: `marked` blocks that several threads can use after that, so their counts need atomic operations, and `copied` blocks. |
-| `bookkeeping` | How much of `allocate` is memory of the runtime for itself: for example its tables of tasks and channels, the list that it needs to release a very deep value, or the output that `aic test` keeps. |
+| `bookkeeping` | How much of `allocate` is memory of the runtime for itself: for example its tables of tasks and channels, the list that it needs to release a very deep value, or the output that `liyana test` keeps. |
 | `static_data` | A `retain` or `release` of a value in the program file, like the text `"abc"`. It changes no count. |
 
 Some rules follow from this:

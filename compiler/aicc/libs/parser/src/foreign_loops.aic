@@ -323,7 +323,7 @@ pub(crate) fn do_while(view: View, i: Int, _code: String) -> Option[Found] {
     ]
         .append(view.operand(condition))
         .push(Written(" { break; } }"));
-    let message = "AICore has no `do`: write `loop { ..; if !a { break; } }`";
+    let message = "Liyana has no `do`: write `loop { ..; if !a { break; } }`";
     // `continue` goes to the start of the `loop`, and does not look at the condition.
     let has_continue = view.find(run(i, close), KwContinue).is_some();
     Some(Found::new(run(i - 1, end), becomes, message).guess_if(has_continue))

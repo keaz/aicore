@@ -24,7 +24,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 }
 
 fn aic(args: &[&str], entry: &Path) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).arg(entry);
     command.env("AIC_LEAK_TRACE", "1");
     command.output().expect("run aic")
@@ -571,7 +571,7 @@ fn an_alias_opens_no_private_field() {
     assert_errors_of(&files, &expected);
 }
 
-/// `aic patch` finds an arm by the alias and checks the new one.
+/// `liyana patch` finds an arm by the alias and checks the new one.
 #[test]
 fn a_patch_can_name_the_alias() {
     let items = "enum Kind { One(Int), Two }\ntype Sort = Kind;\nfn size(kind: Kind) -> Int {\n    match kind {\n        Sort::One(n) => n,\n        Sort::Two => 0,\n    }\n}";
@@ -585,11 +585,11 @@ fn a_patch_can_name_the_alias() {
         "before_pattern": "Sort::One(n)", "arm_pattern": "Sort::One(1)", "body": "7"
     }]}"#;
     std::fs::write(&patch, operations).expect("write");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["patch", "--apply", "--project"])
         .args([&entry, &patch])
         .output()
-        .expect("aic patch");
+        .expect("liyana patch");
     assert!(output.status.success(), "{output:?}");
     let output = aic(&["run"], &entry);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n", "{output:?}");

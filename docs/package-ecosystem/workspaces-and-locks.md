@@ -15,9 +15,9 @@ Reference workspace: `examples/pkg/workspace_demo/`.
 ## Deterministic workspace commands
 
 ```bash
-aic check examples/pkg/workspace_demo
-aic lock examples/pkg/workspace_demo
-aic build examples/pkg/workspace_demo
+liyana check examples/pkg/workspace_demo
+liyana lock examples/pkg/workspace_demo
+liyana build examples/pkg/workspace_demo
 ```
 
 Behavior guarantees:
@@ -47,7 +47,7 @@ Schema compatibility:
 Offline mode:
 
 ```bash
-aic check examples/pkg/workspace_demo --offline
+liyana check examples/pkg/workspace_demo --offline
 ```
 
 Offline lock/cache diagnostics:

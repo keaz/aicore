@@ -1,4 +1,4 @@
-//! The report of the places that can stop a program: `aic check --show-checks`.
+//! The report of the places that can stop a program: `liyana check --show-checks`.
 //!
 //! A program checks an index, an addition and a `requires` clause when it runs. The report
 //! says which of these checks the compiler proves, and for each other one what is missing.
@@ -64,7 +64,7 @@ pub struct ProgramChecks {
     pub input: String,
     /// The number of places of each kind, also of those that the report leaves out.
     pub counts: BTreeMap<&'static str, Counts>,
-    /// The functions for `aic test`, which the report leaves out.
+    /// The functions for `liyana test`, which the report leaves out.
     pub tests_left_out: usize,
     /// `[checks]` of `aic.toml`. `null` without it.
     pub setting: Option<Setting>,

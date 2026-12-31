@@ -26,13 +26,13 @@ This example shows a reproducible CI-friendly private registry flow.
 ## 2. Publish
 
 ```bash
-aic pkg publish path/to/pkg --registry private --registry-config aic.registry.json --token "$AIC_PRIVATE_TOKEN"
+liyana pkg publish path/to/pkg --registry private --registry-config aic.registry.json --token "$AIC_PRIVATE_TOKEN"
 ```
 
 ## 3. Install with Scope Routing
 
 ```bash
-aic pkg install corp/http_client@^1.2.0 --path path/to/app --registry-config aic.registry.json
+liyana pkg install corp/http_client@^1.2.0 --path path/to/app --registry-config aic.registry.json
 ```
 
 `corp/` packages resolve to `private`, while non-scoped packages use `public`.
@@ -45,4 +45,4 @@ If the primary private registry path is unavailable or missing package metadata,
 
 - Commit `aic.toml`, `aic.lock`, and `aic.registry.json`.
 - Keep secrets out of source control (`token_env` + CI secret injection).
-- Use `aic check --offline` / `aic build --offline` after lockfile refresh.
+- Use `liyana check --offline` / `liyana build --offline` after lockfile refresh.

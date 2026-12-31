@@ -237,7 +237,7 @@ fn run_examples(module: &str) {
         let source = program(module, setting, &examples);
         let dir = tempfile::tempdir().expect("make a folder");
         fs::write(dir.path().join("main.aic"), &source).expect("write the program");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["run", "main.aic"])
             .current_dir(dir.path())
             .stdin(Stdio::null())

@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Output};
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
-use aicore::driver::has_errors;
+use liyana::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
+use liyana::driver::has_errors;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -32,12 +32,12 @@ impl Project {
     }
 
     fn aic(&self, args: &[&str]) -> Output {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         let command = command.args(args).current_dir(self.root.path());
         command.output().expect("run aic")
     }
 
-    /// Runs `aic` and gives what it writes to stdout.
+    /// Runs `liyana` and gives what it writes to stdout.
     fn succeeds(&self, args: &[&str]) -> String {
         let output = self.aic(args);
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:#?}");

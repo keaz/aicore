@@ -2,16 +2,16 @@ use std::fs;
 use std::path::Path;
 use std::{collections::BTreeSet, path::PathBuf};
 
-use aicore::codegen::emit_llvm;
-use aicore::contracts::verify_static;
-use aicore::diagnostics::Severity;
-use aicore::driver::has_errors;
-use aicore::formatter::format_program;
-use aicore::ir_builder::build;
-use aicore::project::init_project;
-use aicore::resolver::resolve;
-use aicore::toolchain::ENV_AIC_STD_ROOT;
-use aicore::typecheck::check;
+use liyana::codegen::emit_llvm;
+use liyana::contracts::verify_static;
+use liyana::diagnostics::Severity;
+use liyana::driver::has_errors;
+use liyana::formatter::format_program;
+use liyana::ir_builder::build;
+use liyana::project::init_project;
+use liyana::resolver::resolve;
+use liyana::toolchain::ENV_AIC_STD_ROOT;
+use liyana::typecheck::check;
 use tempfile::tempdir;
 
 #[path = "support/example_checks.rs"]
@@ -21,17 +21,17 @@ mod support;
 use support::library::driver::run_frontend;
 use support::library::parser::parse;
 
-fn lower(source: &str) -> aicore::ir::Program {
+fn lower(source: &str) -> liyana::ir::Program {
     let (program, diags) = parse(source, "unit.aic");
     assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
     build(&program.expect("program"))
 }
 
-fn symbol_ids(ir: &aicore::ir::Program) -> Vec<u32> {
+fn symbol_ids(ir: &liyana::ir::Program) -> Vec<u32> {
     ir.symbols.iter().map(|s| s.id.0).collect()
 }
 
-fn type_ids(ir: &aicore::ir::Program) -> Vec<u32> {
+fn type_ids(ir: &liyana::ir::Program) -> Vec<u32> {
     ir.types.iter().map(|t| t.id.0).collect()
 }
 
@@ -57,7 +57,7 @@ fn assert_delegate_call(
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(function) if function.name == function_name => {
+            liyana::ast::Item::Function(function) if function.name == function_name => {
                 Some(function)
             }
             _ => None,
@@ -75,21 +75,21 @@ fn assert_delegate_call(
         .unwrap_or_else(|| panic!("`{function_name}` should have a tail expression"));
     // A wrapper that makes the owner of a handle matches on the delegated call.
     let tail = match &tail.kind {
-        aicore::ast::ExprKind::Match { expr, .. } => expr,
+        liyana::ast::ExprKind::Match { expr, .. } => expr,
         _ => tail,
     };
 
     match &tail.kind {
-        aicore::ast::ExprKind::Call { callee, args, .. } => {
+        liyana::ast::ExprKind::Call { callee, args, .. } => {
             match &callee.kind {
-                aicore::ast::ExprKind::Var(name) => {
+                liyana::ast::ExprKind::Var(name) => {
                     assert_eq!(
                         name, delegate_name,
                         "`{function_name}` should call `{delegate_name}`"
                     );
                 }
-                aicore::ast::ExprKind::FieldAccess { base, field } => match &base.kind {
-                    aicore::ast::ExprKind::Var(module_name) => {
+                liyana::ast::ExprKind::FieldAccess { base, field } => match &base.kind {
+                    liyana::ast::ExprKind::Var(module_name) => {
                         assert_eq!(
                             format!("{module_name}.{field}"),
                             delegate_name,
@@ -112,18 +112,18 @@ fn assert_delegate_call(
     }
 }
 
-fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
+fn collect_ir_call_paths(expr: &liyana::ir::Expr, out: &mut Vec<String>) {
     match &expr.kind {
-        aicore::ir::ExprKind::Call { callee, args, .. } => {
+        liyana::ir::ExprKind::Call { callee, args, .. } => {
             let mut segments = Vec::new();
             let mut current = &callee.kind;
             loop {
                 match current {
-                    aicore::ir::ExprKind::Var(name) => {
+                    liyana::ir::ExprKind::Var(name) => {
                         segments.push(name.clone());
                         break;
                     }
-                    aicore::ir::ExprKind::FieldAccess { base, field } => {
+                    liyana::ir::ExprKind::FieldAccess { base, field } => {
                         segments.push(field.clone());
                         current = &base.kind;
                     }
@@ -139,17 +139,17 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
                 collect_ir_call_paths(arg, out);
             }
         }
-        aicore::ir::ExprKind::TemplateLiteral { args, .. } => {
+        liyana::ir::ExprKind::TemplateLiteral { args, .. } => {
             for arg in args {
                 collect_ir_call_paths(arg, out);
             }
         }
-        aicore::ir::ExprKind::Closure { body, .. }
-        | aicore::ir::ExprKind::UnsafeBlock { block: body }
-        | aicore::ir::ExprKind::Block { block: body } => {
+        liyana::ir::ExprKind::Closure { body, .. }
+        | liyana::ir::ExprKind::UnsafeBlock { block: body }
+        | liyana::ir::ExprKind::Block { block: body } => {
             collect_ir_call_paths_in_block(body, out);
         }
-        aicore::ir::ExprKind::If {
+        liyana::ir::ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -158,30 +158,30 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
             collect_ir_call_paths_in_block(then_block, out);
             collect_ir_call_paths_in_block(else_block, out);
         }
-        aicore::ir::ExprKind::While { cond, body, .. } => {
+        liyana::ir::ExprKind::While { cond, body, .. } => {
             collect_ir_call_paths(cond, out);
             collect_ir_call_paths_in_block(body, out);
         }
-        aicore::ir::ExprKind::Loop { body, .. } => collect_ir_call_paths_in_block(body, out),
-        aicore::ir::ExprKind::Break {
+        liyana::ir::ExprKind::Loop { body, .. } => collect_ir_call_paths_in_block(body, out),
+        liyana::ir::ExprKind::Break {
             expr: Some(inner), ..
         }
-        | aicore::ir::ExprKind::Return { expr: Some(inner) }
-        | aicore::ir::ExprKind::Borrow { expr: inner, .. }
-        | aicore::ir::ExprKind::Await { expr: inner }
-        | aicore::ir::ExprKind::Try { expr: inner }
-        | aicore::ir::ExprKind::Unary { expr: inner, .. } => collect_ir_call_paths(inner, out),
-        aicore::ir::ExprKind::Break { expr: None, .. }
-        | aicore::ir::ExprKind::Return { expr: None }
-        | aicore::ir::ExprKind::Continue { .. }
-        | aicore::ir::ExprKind::Int(..)
-        | aicore::ir::ExprKind::Float(..)
-        | aicore::ir::ExprKind::Bool(_)
-        | aicore::ir::ExprKind::Char(_)
-        | aicore::ir::ExprKind::String(_)
-        | aicore::ir::ExprKind::Unit
-        | aicore::ir::ExprKind::Var(_) => {}
-        aicore::ir::ExprKind::Match { expr, arms } => {
+        | liyana::ir::ExprKind::Return { expr: Some(inner) }
+        | liyana::ir::ExprKind::Borrow { expr: inner, .. }
+        | liyana::ir::ExprKind::Await { expr: inner }
+        | liyana::ir::ExprKind::Try { expr: inner }
+        | liyana::ir::ExprKind::Unary { expr: inner, .. } => collect_ir_call_paths(inner, out),
+        liyana::ir::ExprKind::Break { expr: None, .. }
+        | liyana::ir::ExprKind::Return { expr: None }
+        | liyana::ir::ExprKind::Continue { .. }
+        | liyana::ir::ExprKind::Int(..)
+        | liyana::ir::ExprKind::Float(..)
+        | liyana::ir::ExprKind::Bool(_)
+        | liyana::ir::ExprKind::Char(_)
+        | liyana::ir::ExprKind::String(_)
+        | liyana::ir::ExprKind::Unit
+        | liyana::ir::ExprKind::Var(_) => {}
+        liyana::ir::ExprKind::Match { expr, arms } => {
             collect_ir_call_paths(expr, out);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
@@ -190,25 +190,25 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
                 collect_ir_call_paths(&arm.body, out);
             }
         }
-        aicore::ir::ExprKind::Binary { lhs, rhs, .. } => {
+        liyana::ir::ExprKind::Binary { lhs, rhs, .. } => {
             collect_ir_call_paths(lhs, out);
             collect_ir_call_paths(rhs, out);
         }
-        aicore::ir::ExprKind::StructInit { fields, .. } => {
+        liyana::ir::ExprKind::StructInit { fields, .. } => {
             for (_, value, _) in fields {
                 collect_ir_call_paths(value, out);
             }
         }
-        aicore::ir::ExprKind::FieldAccess { base, .. } => collect_ir_call_paths(base, out),
+        liyana::ir::ExprKind::FieldAccess { base, .. } => collect_ir_call_paths(base, out),
     }
 }
 
 fn collect_ir_call_paths_and_symbols(
-    expr: &aicore::ir::Expr,
-    out: &mut Vec<(String, Option<aicore::ir::SymbolId>)>,
+    expr: &liyana::ir::Expr,
+    out: &mut Vec<(String, Option<liyana::ir::SymbolId>)>,
 ) {
     match &expr.kind {
-        aicore::ir::ExprKind::Call {
+        liyana::ir::ExprKind::Call {
             callee,
             args,
             symbol,
@@ -218,11 +218,11 @@ fn collect_ir_call_paths_and_symbols(
             let mut current = &callee.kind;
             loop {
                 match current {
-                    aicore::ir::ExprKind::Var(name) => {
+                    liyana::ir::ExprKind::Var(name) => {
                         segments.push(name.clone());
                         break;
                     }
-                    aicore::ir::ExprKind::FieldAccess { base, field } => {
+                    liyana::ir::ExprKind::FieldAccess { base, field } => {
                         segments.push(field.clone());
                         current = &base.kind;
                     }
@@ -238,17 +238,17 @@ fn collect_ir_call_paths_and_symbols(
                 collect_ir_call_paths_and_symbols(arg, out);
             }
         }
-        aicore::ir::ExprKind::TemplateLiteral { args, .. } => {
+        liyana::ir::ExprKind::TemplateLiteral { args, .. } => {
             for arg in args {
                 collect_ir_call_paths_and_symbols(arg, out);
             }
         }
-        aicore::ir::ExprKind::Closure { body, .. }
-        | aicore::ir::ExprKind::UnsafeBlock { block: body }
-        | aicore::ir::ExprKind::Block { block: body } => {
+        liyana::ir::ExprKind::Closure { body, .. }
+        | liyana::ir::ExprKind::UnsafeBlock { block: body }
+        | liyana::ir::ExprKind::Block { block: body } => {
             collect_ir_call_paths_and_symbols_in_block(body, out);
         }
-        aicore::ir::ExprKind::If {
+        liyana::ir::ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -257,34 +257,34 @@ fn collect_ir_call_paths_and_symbols(
             collect_ir_call_paths_and_symbols_in_block(then_block, out);
             collect_ir_call_paths_and_symbols_in_block(else_block, out);
         }
-        aicore::ir::ExprKind::While { cond, body, .. } => {
+        liyana::ir::ExprKind::While { cond, body, .. } => {
             collect_ir_call_paths_and_symbols(cond, out);
             collect_ir_call_paths_and_symbols_in_block(body, out);
         }
-        aicore::ir::ExprKind::Loop { body, .. } => {
+        liyana::ir::ExprKind::Loop { body, .. } => {
             collect_ir_call_paths_and_symbols_in_block(body, out)
         }
-        aicore::ir::ExprKind::Break {
+        liyana::ir::ExprKind::Break {
             expr: Some(inner), ..
         }
-        | aicore::ir::ExprKind::Return { expr: Some(inner) }
-        | aicore::ir::ExprKind::Borrow { expr: inner, .. }
-        | aicore::ir::ExprKind::Await { expr: inner }
-        | aicore::ir::ExprKind::Try { expr: inner }
-        | aicore::ir::ExprKind::Unary { expr: inner, .. } => {
+        | liyana::ir::ExprKind::Return { expr: Some(inner) }
+        | liyana::ir::ExprKind::Borrow { expr: inner, .. }
+        | liyana::ir::ExprKind::Await { expr: inner }
+        | liyana::ir::ExprKind::Try { expr: inner }
+        | liyana::ir::ExprKind::Unary { expr: inner, .. } => {
             collect_ir_call_paths_and_symbols(inner, out)
         }
-        aicore::ir::ExprKind::Break { expr: None, .. }
-        | aicore::ir::ExprKind::Return { expr: None }
-        | aicore::ir::ExprKind::Continue { .. }
-        | aicore::ir::ExprKind::Int(..)
-        | aicore::ir::ExprKind::Float(..)
-        | aicore::ir::ExprKind::Bool(_)
-        | aicore::ir::ExprKind::Char(_)
-        | aicore::ir::ExprKind::String(_)
-        | aicore::ir::ExprKind::Unit
-        | aicore::ir::ExprKind::Var(_) => {}
-        aicore::ir::ExprKind::Match { expr, arms } => {
+        liyana::ir::ExprKind::Break { expr: None, .. }
+        | liyana::ir::ExprKind::Return { expr: None }
+        | liyana::ir::ExprKind::Continue { .. }
+        | liyana::ir::ExprKind::Int(..)
+        | liyana::ir::ExprKind::Float(..)
+        | liyana::ir::ExprKind::Bool(_)
+        | liyana::ir::ExprKind::Char(_)
+        | liyana::ir::ExprKind::String(_)
+        | liyana::ir::ExprKind::Unit
+        | liyana::ir::ExprKind::Var(_) => {}
+        liyana::ir::ExprKind::Match { expr, arms } => {
             collect_ir_call_paths_and_symbols(expr, out);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
@@ -293,32 +293,32 @@ fn collect_ir_call_paths_and_symbols(
                 collect_ir_call_paths_and_symbols(&arm.body, out);
             }
         }
-        aicore::ir::ExprKind::Binary { lhs, rhs, .. } => {
+        liyana::ir::ExprKind::Binary { lhs, rhs, .. } => {
             collect_ir_call_paths_and_symbols(lhs, out);
             collect_ir_call_paths_and_symbols(rhs, out);
         }
-        aicore::ir::ExprKind::StructInit { fields, .. } => {
+        liyana::ir::ExprKind::StructInit { fields, .. } => {
             for (_, value, _) in fields {
                 collect_ir_call_paths_and_symbols(value, out);
             }
         }
-        aicore::ir::ExprKind::FieldAccess { base, .. } => {
+        liyana::ir::ExprKind::FieldAccess { base, .. } => {
             collect_ir_call_paths_and_symbols(base, out)
         }
     }
 }
 
-fn collect_ir_call_paths_in_block(block: &aicore::ir::Block, out: &mut Vec<String>) {
+fn collect_ir_call_paths_in_block(block: &liyana::ir::Block, out: &mut Vec<String>) {
     for stmt in &block.stmts {
         match stmt {
-            aicore::ir::Stmt::Let { expr, .. }
-            | aicore::ir::Stmt::Assign { expr, .. }
-            | aicore::ir::Stmt::Expr { expr, .. }
-            | aicore::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths(expr, out),
-            aicore::ir::Stmt::Return {
+            liyana::ir::Stmt::Let { expr, .. }
+            | liyana::ir::Stmt::Assign { expr, .. }
+            | liyana::ir::Stmt::Expr { expr, .. }
+            | liyana::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths(expr, out),
+            liyana::ir::Stmt::Return {
                 expr: Some(expr), ..
             } => collect_ir_call_paths(expr, out),
-            aicore::ir::Stmt::Return { expr: None, .. } => {}
+            liyana::ir::Stmt::Return { expr: None, .. } => {}
         }
     }
     if let Some(tail) = &block.tail {
@@ -327,19 +327,19 @@ fn collect_ir_call_paths_in_block(block: &aicore::ir::Block, out: &mut Vec<Strin
 }
 
 fn collect_ir_call_paths_and_symbols_in_block(
-    block: &aicore::ir::Block,
-    out: &mut Vec<(String, Option<aicore::ir::SymbolId>)>,
+    block: &liyana::ir::Block,
+    out: &mut Vec<(String, Option<liyana::ir::SymbolId>)>,
 ) {
     for stmt in &block.stmts {
         match stmt {
-            aicore::ir::Stmt::Let { expr, .. }
-            | aicore::ir::Stmt::Assign { expr, .. }
-            | aicore::ir::Stmt::Expr { expr, .. }
-            | aicore::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths_and_symbols(expr, out),
-            aicore::ir::Stmt::Return {
+            liyana::ir::Stmt::Let { expr, .. }
+            | liyana::ir::Stmt::Assign { expr, .. }
+            | liyana::ir::Stmt::Expr { expr, .. }
+            | liyana::ir::Stmt::Assert { expr, .. } => collect_ir_call_paths_and_symbols(expr, out),
+            liyana::ir::Stmt::Return {
                 expr: Some(expr), ..
             } => collect_ir_call_paths_and_symbols(expr, out),
-            aicore::ir::Stmt::Return { expr: None, .. } => {}
+            liyana::ir::Stmt::Return { expr: None, .. } => {}
         }
     }
     if let Some(tail) = &block.tail {
@@ -356,7 +356,7 @@ fn assert_intrinsic_declaration(source: &str, file: &str, function_name: &str, a
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(function) if function.name == function_name => {
+            liyana::ast::Item::Function(function) if function.name == function_name => {
                 Some(function)
             }
             _ => None,
@@ -395,7 +395,7 @@ fn unit_parse_function_generics() {
     assert!(diags.is_empty());
     let program = program.expect("program");
     match &program.items[0] {
-        aicore::ast::Item::Function(f) => assert_eq!(f.generics.len(), 1),
+        liyana::ast::Item::Function(f) => assert_eq!(f.generics.len(), 1),
         _ => panic!("expected fn"),
     }
 }
@@ -2945,7 +2945,7 @@ fn main() -> Int effects { time, io, fs } capabilities { time, io, fs } {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("main function");
@@ -3020,13 +3020,13 @@ fn none(x: Int) -> Int {
 }
 "#;
 
-fn ast_function<'a>(program: &'a aicore::ast::Program, name: &str) -> &'a aicore::ast::Function {
+fn ast_function<'a>(program: &'a liyana::ast::Program, name: &str) -> &'a liyana::ast::Function {
     program
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ast::Item::Function(func) if func.name == name => Some(func),
-            aicore::ast::Item::Impl(impl_def) => {
+            liyana::ast::Item::Function(func) if func.name == name => Some(func),
+            liyana::ast::Item::Impl(impl_def) => {
                 impl_def.methods.iter().find(|method| method.name == name)
             }
             _ => None,
@@ -3034,7 +3034,7 @@ fn ast_function<'a>(program: &'a aicore::ast::Program, name: &str) -> &'a aicore
         .unwrap_or_else(|| panic!("missing function {name}"))
 }
 
-fn clause_texts<'a>(source: &'a str, clauses: &[&aicore::ast::Expr]) -> Vec<&'a str> {
+fn clause_texts<'a>(source: &'a str, clauses: &[&liyana::ast::Expr]) -> Vec<&'a str> {
     clauses
         .iter()
         .map(|clause| &source[clause.span.start..clause.span.end])
@@ -3061,8 +3061,8 @@ fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
     // The folded contract is one `&&` chain, so every consumer that reads
     // `requires` as a whole sees all three clauses.
     match &f.requires.as_ref().expect("requires").kind {
-        aicore::ast::ExprKind::Binary {
-            op: aicore::ast::BinOp::And,
+        liyana::ast::ExprKind::Binary {
+            op: liyana::ast::BinOp::And,
             lhs,
             rhs,
         } => {
@@ -3072,8 +3072,8 @@ fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
             );
             assert!(matches!(
                 lhs.kind,
-                aicore::ast::ExprKind::Binary {
-                    op: aicore::ast::BinOp::And,
+                liyana::ast::ExprKind::Binary {
+                    op: liyana::ast::BinOp::And,
                     ..
                 }
             ));
@@ -3109,7 +3109,7 @@ fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
     assert_eq!(
         clause_texts(
             REPEATED_CONTRACTS_SRC,
-            &aicore::ast::contract_clauses(whole, 7)
+            &liyana::ast::contract_clauses(whole, 7)
         ),
         vec!["x > 0", "x < 5"]
     );
@@ -3257,11 +3257,11 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("main function");
-    let aicore::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
+    let liyana::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
         panic!("expected let statement");
     };
     let expr_meta = expr
@@ -3270,7 +3270,7 @@ fn main() -> Int {
     assert_eq!(expr_meta.suffix_text, "u8");
 
     let match_expr = main_fn.body.tail.as_ref().expect("tail match");
-    let aicore::ir::ExprKind::Match { arms, .. } = &match_expr.kind else {
+    let liyana::ir::ExprKind::Match { arms, .. } = &match_expr.kind else {
         panic!("expected match expression");
     };
     let pattern_meta = arms[0]
@@ -3302,11 +3302,11 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("main function");
-    let aicore::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
+    let liyana::ir::Stmt::Let { expr, .. } = &main_fn.body.stmts[0] else {
         panic!("expected let statement");
     };
     let expr_meta = expr
@@ -3317,7 +3317,7 @@ fn main() -> Int {
         expr_meta.raw_literal_text,
         "340282366920938463463374607431768211455"
     );
-    assert_eq!(expr_meta.kind.width, aicore::ir::IntLiteralWidth::W128);
+    assert_eq!(expr_meta.kind.width, liyana::ir::IntLiteralWidth::W128);
 
     let formatted = format_program(&ir);
     assert!(
@@ -6128,7 +6128,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         .expect("read docs/prod-readiness/service-and-p2p-capability-boundary.md");
 
     assert!(
-        readme.contains("without it `aic build` stops with `E5040`"),
+        readme.contains("without it `liyana build` stops with `E5040`"),
         "README must say what a program with TLS needs"
     );
     assert!(
@@ -6143,7 +6143,7 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
     );
     assert!(
         !io_agent.contains("async TLS APIs stay partial")
-            && io_agent.contains("without it `aic build` stops with `E5040`"),
+            && io_agent.contains("without it `liyana build` stops with `E5040`"),
         "io agent guide must not describe TLS async support as partial once the support contract is explicit"
     );
     assert!(
@@ -6939,14 +6939,14 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let output = std::process::Command::new(support::aic())
+    let output = std::process::Command::new(support::liyana())
         .arg("build")
         .arg(root.join("main.aic"))
         .arg("-o")
         .arg(root.join("main"))
         .env(ENV_AIC_STD_ROOT, root.join("std"))
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stdout} {stderr}");
@@ -7478,7 +7478,7 @@ fn unit_diagnostic_registry_covers_all_emitted_codes() {
 
     for code in &seen {
         assert!(
-            aicore::diagnostic_codes::is_registered(code),
+            liyana::diagnostic_codes::is_registered(code),
             "missing registry entry for {code}"
         );
     }
@@ -7734,12 +7734,12 @@ fn main() -> Int {
     .expect("write main");
 
     // Its own process, because a change of the variable here would reach the other tests.
-    let output = std::process::Command::new(support::aic())
+    let output = std::process::Command::new(support::liyana())
         .arg("check")
         .arg(root.join("src/main.aic"))
         .env(ENV_AIC_STD_ROOT, std_root.join("std"))
         .output()
-        .expect("run aic check");
+        .expect("run liyana check");
     assert!(
         output.status.success(),
         "stdout={}\nstderr={}",
@@ -8708,8 +8708,8 @@ pub fn total() -> Int {
 }
 
 fn error_diagnostics(
-    out: &aicore::driver::FrontendOutput,
-) -> Vec<&aicore::diagnostics::Diagnostic> {
+    out: &liyana::driver::FrontendOutput,
+) -> Vec<&liyana::diagnostics::Diagnostic> {
     out.diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -8821,7 +8821,7 @@ pub fn mode() -> Mode { On }
 pub fn tagged[T: Tag](value: T) -> Int { value.tag() }
 "#;
 
-fn check_beside_private_items(app_items: &str) -> aicore::driver::FrontendOutput {
+fn check_beside_private_items(app_items: &str) -> liyana::driver::FrontendOutput {
     let dir = tempdir().expect("tempdir");
     let entry = dir.path().join("main.aic");
     fs::write(dir.path().join("items.aic"), PRIVATE_ITEMS).expect("write items");
@@ -9173,7 +9173,7 @@ pub fn add(x: Int, y: Int) -> Int {
 
 /// Writes `files` (paths relative to the project root) and runs the
 /// frontend on `main.aic`.
-fn frontend_for_modules(files: &[(&str, &str)]) -> aicore::driver::FrontendOutput {
+fn frontend_for_modules(files: &[(&str, &str)]) -> liyana::driver::FrontendOutput {
     let dir = tempdir().expect("tempdir");
     for (path, text) in files {
         let file = dir.path().join(path);
@@ -9577,7 +9577,7 @@ fn main() -> Int effects { io } capabilities { io } {
         .iter()
         .zip(out.item_modules.iter())
         .find_map(|(item, module)| match item {
-            aicore::ir::Item::Function(func)
+            liyana::ir::Item::Function(func)
                 if module.as_ref().map(|m| m.join(".")) == Some("std.net".to_string())
                     && func.name == "async_runtime_pressure_u32" =>
             {
@@ -9594,7 +9594,7 @@ fn main() -> Int effects { io } capabilities { io } {
         .iter()
         .zip(out.item_modules.iter())
         .find_map(|(item, module)| match item {
-            aicore::ir::Item::Function(func)
+            liyana::ir::Item::Function(func)
                 if module.as_ref().map(|m| m.join(".")) == Some("std.net".to_string())
                     && func.name == "async_runtime_pressure_u32" =>
             {
@@ -9611,7 +9611,7 @@ fn main() -> Int effects { io } capabilities { io } {
         .iter()
         .zip(out.item_modules.iter())
         .filter_map(|(item, module)| match item {
-            aicore::ir::Item::Function(func) => {
+            liyana::ir::Item::Function(func) => {
                 let mut calls = Vec::new();
                 collect_ir_call_paths_in_block(&func.body, &mut calls);
                 let unresolved = calls
@@ -9688,7 +9688,7 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "task" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "task" => Some(func),
             _ => None,
         })
         .expect("expected task function item");
@@ -9697,7 +9697,7 @@ fn main() -> Int {
         .stmts
         .iter()
         .filter_map(|stmt| match stmt {
-            aicore::ir::Stmt::Let { ty: Some(ty), .. } => out
+            liyana::ir::Stmt::Let { ty: Some(ty), .. } => out
                 .ir
                 .types
                 .iter()
@@ -9717,14 +9717,14 @@ fn main() -> Int {
         .items
         .iter()
         .find_map(|item| match item {
-            aicore::ir::Item::Function(func) if func.name == "main" => Some(func),
+            liyana::ir::Item::Function(func) if func.name == "main" => Some(func),
             _ => None,
         })
         .expect("expected main function item");
     assert!(
         matches!(
             main_fn.body.stmts.first(),
-            Some(aicore::ir::Stmt::Let { ty: None, .. })
+            Some(liyana::ir::Stmt::Let { ty: None, .. })
         ),
         "non-async let bindings should keep their inferred type off the IR surface\nir={:#?}",
         out.ir
@@ -10123,7 +10123,7 @@ fn main() -> Int {
         .generic_instantiations
         .iter()
         .filter(|inst| {
-            inst.kind == aicore::ir::GenericInstantiationKind::Function && inst.name == "map_option"
+            inst.kind == liyana::ir::GenericInstantiationKind::Function && inst.name == "map_option"
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -10201,7 +10201,7 @@ fn main() -> Int {
         .generic_instantiations
         .iter()
         .filter(|inst| {
-            inst.kind == aicore::ir::GenericInstantiationKind::Function
+            inst.kind == liyana::ir::GenericInstantiationKind::Function
                 && inst.name == "first"
                 && inst.type_args == vec!["Int".to_string()]
         })
@@ -10479,7 +10479,7 @@ fn unit_typecheck_rejects_null_symbol_at_ir_boundary() {
     let symbol = ir
         .symbols
         .iter_mut()
-        .find(|s| matches!(s.kind, aicore::ir::SymbolKind::Function))
+        .find(|s| matches!(s.kind, liyana::ir::SymbolKind::Function))
         .expect("function symbol");
     symbol.name = "null".to_string();
 
@@ -10856,7 +10856,7 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
         "std/bytes.aic must join the two parts in one step"
     );
     // Backend-lowered intrinsics are signature-only declarations; the code
-    // generator provides their implementation (see `aic verify-intrinsics`).
+    // generator provides their implementation (see `liyana verify-intrinsics`).
     assert_intrinsic_declaration(
         &bytes_source,
         "std/bytes.aic",

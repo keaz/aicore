@@ -5,21 +5,21 @@
 AICore exposes an LSP server via:
 
 ```bash
-aic lsp
+liyana lsp
 ```
 
 For interactive expression evaluation, AICore also exposes:
 
 ```bash
-aic repl
+liyana repl
 ```
 
-Use `aic repl --json` for machine-consumable line-delimited JSON events (`ready`, `result`, `type`, `effects`, `error`, `bye`), which is useful for AI-agent tool integration.
+Use `liyana repl --json` for machine-consumable line-delimited JSON events (`ready`, `result`, `type`, `effects`, `error`, `bye`), which is useful for AI-agent tool integration.
 
 For deterministic tooling artifacts:
 
-- `aic coverage <input> --report <path>` runs the tests and emits JSON with the functions that they call (and supports `--check --min <pct>` threshold gates).
-- `aic run <input> --profile --profile-output <path>` writes a deterministic profile JSON report with top functions and `self_time_ms`/`total_time_ms`.
+- `liyana coverage <input> --report <path>` runs the tests and emits JSON with the functions that they call (and supports `--check --min <pct>` threshold gates).
+- `liyana run <input> --profile --profile-output <path>` writes a deterministic profile JSON report with top functions and `self_time_ms`/`total_time_ms`.
 
 Implemented LSP capabilities:
 
@@ -38,9 +38,9 @@ Implemented LSP capabilities:
 
 Each name leads to its declaration: a function, a type, a method, a variant, a field, a variable. On a part of a module path, as in `import std.io;`, `io.print_str("a")` or `shapes.main.area(3)`, the server opens the file of this module at its `module` line. This works for `std`, for the packages of the project and for its own modules.
 
-For `std`, an installed `aic` opens the file that your program uses, in the folder that all projects share: `~/.aic/toolchains/<aic-version>/std` (see [the setup guide](local-machine-setup.md#4-the-standard-library-for-all-projects)). The files are read-only. The server writes the folder when it is missing. When the first import of `std` has the warning `E2127`, the folder belongs to another version of `aic`, and `aic setup` replaces it.
+For `std`, an installed `liyana` opens the file that your program uses, in the folder that all projects share: `~/.aic/toolchains/<aic-version>/std` (see [the setup guide](local-machine-setup.md#4-the-standard-library-for-all-projects)). The files are read-only. The server writes the folder when it is missing. When the first import of `std` has the warning `E2127`, the folder belongs to another version of `liyana`, and `liyana setup` replaces it.
 
-To work on `std` itself, start the server from the build folder of the compiler (`target/debug/aic lsp`), so that it uses the `std/` of the repository.
+To work on `std` itself, start the server from the build folder of the compiler (`target/debug/liyana lsp`), so that it uses the `std/` of the repository.
 
 Addresses (`file://` URIs) can have codes such as `%20`, and the server writes them so. The columns of a position are UTF-16 units, the default of the protocol.
 
@@ -84,7 +84,7 @@ Autofix code actions are sourced from diagnostic `suggested_fixes` payloads and 
 
 ## REPL commands
 
-Inside `aic repl`, supported commands are:
+Inside `liyana repl`, supported commands are:
 
 - `:type <expr>`
 - `:effects <fn>`
@@ -99,8 +99,8 @@ In non-JSON mode, control characters are applied as line edits before evaluation
 Example history flow:
 
 ```text
-$ aic repl
-aic repl ready (:type <expr>, :effects <fn>, :history, :quit)
+$ liyana repl
+liyana repl ready (:type <expr>, :effects <fn>, :history, :quit)
 let x = 7
 x = 7 : Int
 !!
@@ -120,7 +120,7 @@ Prototype extension source is included in-repo:
 
 Use any client that accepts a stdio server command:
 
-- command: `aic`
+- command: `liyana`
 - args: `lsp`
 - language id: `aic`
 - file extension: `.aic`
@@ -129,7 +129,7 @@ Use any client that accepts a stdio server command:
 
 `contributes.languages` entry:
 
-- id: `aic`
+- id: `liyana`
 - extensions: [`.aic`]
 
 `contributes.configuration` should point format-on-save to the AIC language server.
@@ -150,9 +150,9 @@ AICore: Create launch.json
 
 Debugger runtime path:
 
-- VSCode extension starts DAP with `aic debug dap`.
-- `aic debug dap` resolves `lldb-dap`/`lldb-vscode` (or `--adapter <path>`).
-- For `.aic` launch targets, extension performs `aic build --debug-info` before launching.
+- VSCode extension starts DAP with `liyana debug dap`.
+- `liyana debug dap` resolves `lldb-dap`/`lldb-vscode` (or `--adapter <path>`).
+- For `.aic` launch targets, extension performs `liyana build --debug-info` before launching.
 
 ## Neovim setup (`nvim-lspconfig`)
 

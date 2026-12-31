@@ -15,10 +15,10 @@ cp -R examples/pkg/git_dependency /tmp/git_dependency
 cd /tmp/git_dependency/greeting
 git init && git add --all && git commit --message "Version 0.1.0" && git tag v0.1.0
 cd ../app
-aic lock
-aic run
+liyana lock
+liyana run
 ```
 
-`aic lock` writes the commit of the tag and a checksum of the files into `aic.lock`. From then on, `aic run --offline` works too, because the package is in the cache.
+`liyana lock` writes the commit of the tag and a checksum of the files into `aic.lock`. From then on, `liyana run --offline` works too, because the package is in the cache.
 
 `scripts/ci/examples.sh` runs these commands.

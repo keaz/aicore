@@ -5,9 +5,9 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use aicore::ast::{Field, Item, Visibility};
-use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
+use liyana::ast::{Field, Item, Visibility};
+use liyana::diagnostics::{Diagnostic, Severity};
+use liyana::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
 
 mod support;
@@ -39,7 +39,7 @@ fn check(cases: &[(&str, &str, &[&str])]) {
 }
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .env("AIC_BACKTRACE", "0")
@@ -280,7 +280,7 @@ fn only_std_changes_the_length_of_a_vector() {
     )]);
 }
 
-/// The message names what makes a value, and `aic diag apply-fixes` changes the arm of
+/// The message names what makes a value, and `liyana diag apply-fixes` changes the arm of
 /// a `match` that has none. Only `main` has an obvious way out.
 #[test]
 fn apply_fixes_leaves_main_where_there_is_no_file() {

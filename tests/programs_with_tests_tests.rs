@@ -1,5 +1,5 @@
-//! A program can have its tests in the file with `main` (defect 99). `aic check` checks
-//! them with what `aic test` gives them, and `aic build` and `aic run` leave them out.
+//! A program can have its tests in the file with `main` (defect 99). `liyana check` checks
+//! them with what `liyana test` gives them, and `liyana build` and `liyana run` leave them out.
 
 use std::fs;
 use std::io::Write;
@@ -24,7 +24,7 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 }
 
 fn aic(project: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(project);
     command.output().expect("run aic")
 }
@@ -33,7 +33,7 @@ fn json_of(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
 }
 
-/// The code, the line and the message of each error of `aic check`.
+/// The code, the line and the message of each error of `liyana check`.
 fn check(project: &Path) -> Vec<(String, u64, String)> {
     let found = json_of(&aic(project, &["check", ".", "--json"]));
     let found = found.as_array().or_else(|| found["diagnostics"].as_array());
@@ -173,7 +173,7 @@ fn add(a: Int, b: Int) -> Int { a + b }
     }
 }
 
-/// `aic build` keeps such a function, so `aic check` must not accept its call.
+/// `liyana build` keeps such a function, so `liyana check` must not accept its call.
 #[test]
 fn only_tests_have_the_assertions() {
     let source = "module app.main;
@@ -367,7 +367,7 @@ fn add(a: Int, b: Int) -> Int { a + b }
 #[test] fn wrong() { assert(1); }
 ";
     let project = project(&[("main.aic", &format!("{source}{MAIN}"))]);
-    let mut daemon = Command::new(support::aic())
+    let mut daemon = Command::new(support::liyana())
         .arg("daemon")
         .current_dir(project.path())
         .stdin(Stdio::piped())

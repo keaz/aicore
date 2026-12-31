@@ -1,4 +1,4 @@
-//! Macro calls of Rust, `println!("x = {}", x)`. AICore has functions and f-strings for
+//! Macro calls of Rust, `println!("x = {}", x)`. Liyana has functions and f-strings for
 //! them (`E1322`).
 
 use super::*;
@@ -24,7 +24,7 @@ impl Parser<'_> {
             "vec" => "write the list between `[` and `]`: `[1, 2]`; `vec.new_vec()` from std.vec is an empty one".to_string(),
             _ => format!("call the function `{name}(..)` without `!`"),
         };
-        let message = format!("`{name}!` is a macro call, and AICore has no macros");
+        let message = format!("`{name}!` is a macro call, and Liyana has no macros");
         let mut error = Diagnostic::error("E1322", message, self.file, bang).with_help(help);
 
         let open = self.index + 1;

@@ -33,12 +33,12 @@ fn run(source: &str, check: &str, limits: &[(&str, &str)]) -> Output {
     let file = folder.path().join("main.aic");
     let program = folder.path().join("program");
     std::fs::write(&file, source).expect("write the program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "-o"])
         .args([&program, &file])
         .env(check, "1")
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     Command::new(program)
         .envs(limits.iter().copied())

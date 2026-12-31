@@ -111,7 +111,7 @@ fn test_a_form_without_an_equal_one_has_a_help() -> () effects { panic } {
             "a function that can fail gives a `Result[T, E]`",
         ),
         (body("throw e;"), "write `return Err(e)`"),
-        (body("go f(1);"), "AICore has no `go`"),
+        (body("go f(1);"), "Liyana has no `go`"),
         (body("defer f(1);"), "`impl Drop`"),
         (body("del x;"), "at the end of its block"),
         (body("if a = 2 { }"), "write `==` to compare"),

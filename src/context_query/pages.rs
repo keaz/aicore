@@ -109,7 +109,8 @@ impl FromStr for Cursor {
                 state: Some(state).filter(|it| is_digest(it))?.to_string(),
             })
         };
-        read().ok_or_else(|| "this is not the `next_cursor` of an `aic context` answer".to_string())
+        read()
+            .ok_or_else(|| "this is not the `next_cursor` of a `liyana context` answer".to_string())
     }
 }
 
@@ -143,7 +144,7 @@ impl Cutter<'_> {
                 "the cursor belongs to another query: repeat the target, `--depth` and `--project` of the answer that has it"
             ),
             Some(cursor) if cursor.state != state || cursor.offset >= total => bail!(
-                "the cursor is out of date, because the project or `aic` changed after the answer that has it: start again without `--cursor`"
+                "the cursor is out of date, because the project or `liyana` changed after the answer that has it: start again without `--cursor`"
             ),
             Some(cursor) => cursor.offset,
         };

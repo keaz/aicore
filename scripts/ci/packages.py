@@ -8,7 +8,7 @@
 
 A change of the language can break a package that lives in another repository.
 So this script gets the newest version of each package and runs what its author
-runs: `aic check` and `aic test`, and `aic build` for its examples. It goes on
+runs: `liyana check` and `liyana test`, and `liyana build` for its examples. It goes on
 after a broken package, and its last line names all of them.
 
 It also builds the tests and the examples with the checks that the compiler proves, which
@@ -16,7 +16,7 @@ finds a wrong proof. And it compares the proved places of the package with
 `benchmarks/checks/packages.json`: a package that loses a proof is broken.
 
 It does not run the `ci.sh` of a package. That script also checks the format, and
-after a change of `aic fmt` no package can pass with the old and the new compiler.
+after a change of `liyana fmt` no package can pass with the old and the new compiler.
 What the tests of a package need is in its line of the list.
 
 It needs the network for the addresses of the list, so `make ci` does not run
@@ -129,16 +129,16 @@ def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str
     for project in [package, *examples_of(package)]:
         shown = project.relative_to(package)
         if (project / "aic.toml").is_file() and not (project / "aic.lock").exists():
-            run(f"aic lock {shown}", [aic, "lock", str(project)], env)
-        run(f"aic check {shown}", [aic, "check", str(project)], env)
+            run(f"liyana lock {shown}", [aic, "lock", str(project)], env)
+        run(f"liyana check {shown}", [aic, "check", str(project)], env)
         if project == package:
-            run("aic test", [aic, "test", str(project)], env)
+            run("liyana test", [aic, "test", str(project)], env)
             checked = env | {"AIC_CHECK_PROOFS": "1"}
-            run("aic test with AIC_CHECK_PROOFS=1", [aic, "test", str(project)], checked)
+            run("liyana test with AIC_CHECK_PROOFS=1", [aic, "test", str(project)], checked)
         else:
             program = project / "src/main.aic" if project.is_dir() else project
             build = [aic, "build", str(program), "-o", str(folder / "example")]
-            run(f"aic build {shown}", build, env)
+            run(f"liyana build {shown}", build, env)
 
 
 @contextmanager
@@ -151,12 +151,12 @@ def environment(aic: str | None) -> Iterator[tuple[str, dict[str, str], Path]]:
             GIT_ALLOW_PROTOCOL="https:ssh:file",
             GIT_TERMINAL_PROMPT="0",
         )
-        yield aic or examples.copy_compiler(Path(scratch) / "aic"), env, Path(scratch)
+        yield aic or examples.copy_compiler(Path(scratch) / "liyana"), env, Path(scratch)
 
 
 def proved_places(aic: str, package: Path, env: dict[str, str]) -> Functions:
     command = [aic, "check", str(package), "--show-checks=all", "--json"]
-    functions = report_of(run("aic check --show-checks", command, env), 0)
+    functions = report_of(run("liyana check --show-checks", command, env), 0)
     if isinstance(functions, str):
         raise Broken(functions)
     return functions

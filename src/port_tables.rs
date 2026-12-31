@@ -1,7 +1,7 @@
-//! The tables that the compiler in AICore shares with this one, as JSON (`#664`).
+//! The tables that the compiler in Liyana shares with this one, as JSON (`#664`).
 //!
-//! The hidden command `aic port-tables` prints them, and `scripts/port/tables.py` writes
-//! AICore source from them. So nobody writes a table a second time. The section "The Tables"
+//! The hidden command `liyana port-tables` prints them, and `scripts/port/tables.py` writes
+//! Liyana source from them. So nobody writes a table a second time. The section "The Tables"
 //! of `docs/selfhost/port-plan.md` says what each one is.
 
 use anyhow::Context;

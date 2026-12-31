@@ -1323,7 +1323,11 @@ fn acquire_state_lock_with_options(
                 if let Some(observation) = inspect_and_reclaim_state_lock(&path, stale_lock_ttl_ms)
                 {
                     if observation.summary.starts_with("reclaimed stale lock") {
-                        eprintln!("aic session: {} ({})", observation.summary, path.display());
+                        eprintln!(
+                            "liyana session: {} ({})",
+                            observation.summary,
+                            path.display()
+                        );
                         last_observation = Some(observation.summary);
                         continue;
                     }

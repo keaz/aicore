@@ -14,17 +14,17 @@ It maps implementation steps directly to deterministic checks and CI evidence.
 Implementation-to-check mapping:
 
 1. Frame startup/auth payloads with `std.buffer`.
-Command check: `aic check examples/io/postgres_tls_scram_reference.aic`
+Command check: `liyana check examples/io/postgres_tls_scram_reference.aic`
 2. Derive SCRAM proof with `std.crypto` (`pbkdf2_sha256`, `hmac_sha256_raw`).
-Command check: `aic run examples/io/postgres_tls_scram_reference.aic -- success`
+Command check: `liyana run examples/io/postgres_tls_scram_reference.aic -- success`
 3. Enforce TLS secure default and explicit unsafe audit path.
-Command check: `aic run examples/io/postgres_tls_scram_reference.aic -- bad-cert`
+Command check: `liyana run examples/io/postgres_tls_scram_reference.aic -- bad-cert`
 4. Validate timeout and pool-capacity negative semantics.
 Command checks:
-- `aic run examples/io/postgres_tls_scram_reference.aic -- timeout`
-- `aic run examples/io/postgres_tls_scram_reference.aic -- pool-exhausted`
+- `liyana run examples/io/postgres_tls_scram_reference.aic -- timeout`
+- `liyana run examples/io/postgres_tls_scram_reference.aic -- pool-exhausted`
 5. Validate deterministic replay suite.
-Command check: `aic run examples/io/postgres_tls_scram_reference.aic`
+Command check: `liyana run examples/io/postgres_tls_scram_reference.aic`
 
 ## Fallback Behavior
 
@@ -43,10 +43,10 @@ If runtime environment cannot complete a live handshake, keep this replay contra
 ## Docs Test Commands
 
 <!-- docs-test:start -->
-aic check examples/io/postgres_tls_scram_reference.aic
-aic run examples/io/postgres_tls_scram_reference.aic
-aic run examples/io/postgres_tls_scram_reference.aic -- bad-cert
-aic run examples/io/postgres_tls_scram_reference.aic -- auth-failure
-aic run examples/io/postgres_tls_scram_reference.aic -- timeout
-aic run examples/io/postgres_tls_scram_reference.aic -- pool-exhausted
+liyana check examples/io/postgres_tls_scram_reference.aic
+liyana run examples/io/postgres_tls_scram_reference.aic
+liyana run examples/io/postgres_tls_scram_reference.aic -- bad-cert
+liyana run examples/io/postgres_tls_scram_reference.aic -- auth-failure
+liyana run examples/io/postgres_tls_scram_reference.aic -- timeout
+liyana run examples/io/postgres_tls_scram_reference.aic -- pool-exhausted
 <!-- docs-test:end -->

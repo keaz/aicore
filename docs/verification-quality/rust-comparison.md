@@ -24,7 +24,7 @@ A factor to Rust depends on two things that a single number does not show: the p
 | `checked-o2` | `opt-level=2` | stops the program | the comparison of commit `2efa4857` |
 | `program-speed` | `opt-level=2` | wraps | the factors that `make program-speed` shows |
 
-AICore is always `aic build --release`, and an overflow always stops it. **With `release` and `program-speed`, a part of each factor is the price of this check, and no fault of the compiler.** The script tests each profile with a program that overflows, before it measures.
+AICore is always `liyana build --release`, and an overflow always stops it. **With `release` and `program-speed`, a part of each factor is the price of this check, and no fault of the compiler.** The script tests each profile with a program that overflows, before it measures.
 
 The check covers the code of the programs and their crates. The standard library of Rust is already compiled, so the setting does not reach most of it.
 
@@ -90,7 +90,7 @@ python3 scripts/ci/rust-comparison.py run --set original-2efa4857 --profile chec
 This works in a clean checkout, without another file. The profile `checked-o2` and the default of one warmup and 11 rounds are the settings of the old comparison. The old comparison used Apple clang for AICore. On a Mac with another `clang` first in the path, put `AIC_CLANG=/usr/bin/clang` in front of `run`. The report names the clang that it used. The programs are built with these commands, and the report has them too:
 
 ```text
-aic build NAME.aic --release -o PROGRAM
+liyana build NAME.aic --release -o PROGRAM
 rustc -C opt-level=2 -C overflow-checks=yes NAME.rs -o PROGRAM
 ```
 

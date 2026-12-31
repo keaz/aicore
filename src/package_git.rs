@@ -2,7 +2,7 @@
 //!
 //! The cache is one folder for all projects of the user, with a folder for each commit. A
 //! commit names its content, so an entry never changes, and it does not matter from which
-//! address it came. An entry gets its name when it is complete. Then another `aic` can read
+//! address it came. An entry gets its name when it is complete. Then another `liyana` can read
 //! it already, so only a damaged entry is ever replaced.
 
 use std::collections::BTreeMap;
@@ -163,7 +163,7 @@ impl Request<'_> {
                 "cannot get the package `{name}` from `{}`: {problem}",
                 source.url
             ),
-            "`aic` runs the installed `git` with its settings and credentials; `git ls-remote` with this address shows whether it can read the repository",
+            "`liyana` runs the installed `git` with its settings and credentials; `git ls-remote` with this address shows whether it can read the repository",
         )
     }
 
@@ -208,7 +208,7 @@ impl Request<'_> {
                 "the tag `{tag}` of the package `{}` has moved: `aic.lock` has the commit `{locked}`, and in `{}` it is now at `{found}`",
                 self.name, self.source.url
             ),
-            "a tag of a version must not move, so ask the author of the package; if the new commit is right, delete `aic.lock` and run `aic lock`",
+            "a tag of a version must not move, so ask the author of the package; if the new commit is right, delete `aic.lock` and run `liyana lock`",
         )
     }
 
@@ -238,7 +238,7 @@ impl Request<'_> {
                         "the package `{name}` from `{}` is not in the cache, and `--offline` gets nothing",
                         self.source.url
                     ),
-                    "run `aic lock` or the same command without `--offline` once",
+                    "run `liyana lock` or the same command without `--offline` once",
                 ),
             });
         }

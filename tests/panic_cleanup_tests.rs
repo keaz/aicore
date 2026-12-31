@@ -3,7 +3,7 @@
 //! `Lease` prints when it is dropped, so the expected output of each program
 //! states what is dropped, how often and in which order. Each case runs in a task
 //! of its own, because a panic ends there: `run` prints `panic` for it and goes
-//! on. Programs run under `aic run --check-leaks`: a block that the panic did not
+//! on. Programs run under `liyana run --check-leaks`: a block that the panic did not
 //! release, or released twice, fails the test.
 //!
 //! `scripts/ci/memory-fuzz.py --panics` does the same with random programs.
@@ -57,7 +57,7 @@ fn run_program(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

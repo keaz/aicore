@@ -2,7 +2,7 @@
 
 *For AI agents that write AICore programs.*
 
-`aic daemon` exposes a line-delimited JSON-RPC 2.0 interface over stdio for long-lived check/build and collaboration-session workflows.
+`liyana daemon` exposes a line-delimited JSON-RPC 2.0 interface over stdio for long-lived check/build and collaboration-session workflows.
 
 Goals:
 
@@ -13,7 +13,7 @@ Goals:
 ## Start daemon
 
 ```bash
-aic daemon
+liyana daemon
 ```
 
 Each request is a single JSON line. Each response is a single JSON line.
@@ -38,7 +38,7 @@ Each request is a single JSON line. Each response is a single JSON line.
 {"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"examples/agent/incremental_demo/app/src/main.aic","offline":false}}
 ```
 
-`input` is a file or a directory with `aic.toml`. A directory is checked as `aic check <directory>` does: its main file and each other file under `src`.
+`input` is a file or a directory with `aic.toml`. A directory is checked as `liyana check <directory>` does: its main file and each other file under `src`.
 
 `check` response includes:
 
@@ -186,13 +186,13 @@ may leave the previous executable on disk and returns a null digest.
 Run:
 
 ```bash
-aic daemon < examples/agent/incremental_demo/requests/parse_check_build_shutdown.jsonl
+liyana daemon < examples/agent/incremental_demo/requests/parse_check_build_shutdown.jsonl
 ```
 
 For stale-lock recovery workflows, first seed a stale `.aic-sessions/.state.lock`, then run:
 
 ```bash
-aic daemon < examples/agent/incremental_demo/requests/session_lock_recovery.jsonl
+liyana daemon < examples/agent/incremental_demo/requests/session_lock_recovery.jsonl
 ```
 
 ## Failure handling

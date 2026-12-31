@@ -54,7 +54,7 @@ impl Project {
     }
 
     fn command(&self, arguments: &str) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(arguments.split_whitespace())
             .current_dir(self.0.path())
@@ -90,18 +90,18 @@ fn table() -> Vec<Vec<String>> {
         let cells = row.trim_matches('|').split('|');
         cells.map(|it| it.trim().to_string()).collect::<Vec<_>>()
     });
-    let is_form = |row: &Vec<String>| row.len() == 4 && row[1].starts_with("`aic ");
+    let is_form = |row: &Vec<String>| row.len() == 4 && row[1].starts_with("`liyana ");
     cells.filter(is_form).collect()
 }
 
 fn command_in(row: &[String]) -> &str {
-    let command = row[1].trim_matches('`').strip_prefix("aic ");
-    command.expect("a command of aic")
+    let command = row[1].trim_matches('`').strip_prefix("liyana ");
+    command.expect("a command of liyana")
 }
 
 fn version_of(command: &str) -> Value {
     let row = table().into_iter().find(|row| command_in(row) == command);
-    let row = row.unwrap_or_else(|| panic!("the table has no `aic {command}`"));
+    let row = row.unwrap_or_else(|| panic!("the table has no `liyana {command}`"));
     serde_json::from_str(&row[2]).unwrap_or(json!(row[2]))
 }
 
@@ -331,7 +331,7 @@ fn each_form_is_the_same_in_another_folder() {
                 !text.contains(&*folder) && !text.contains(ROOT),
                 "{command}"
             );
-            assert!(one == two, "`aic {command}` depends on its folder");
+            assert!(one == two, "`liyana {command}` depends on its folder");
         }
     }
 }

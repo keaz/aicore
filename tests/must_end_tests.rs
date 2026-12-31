@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::diagnostics::{Diagnostic, Severity};
 
 mod support;
 

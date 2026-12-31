@@ -1,4 +1,4 @@
-//! `support::aic()` while the tests record: for each test a link to the program of
+//! `support::liyana()` while the tests record: for each test a link to the program of
 //! `tests/port/recorder.rs`. The file next to a link names the test and the compiler.
 
 use std::collections::BTreeMap;
@@ -39,7 +39,7 @@ pub fn recorder(caller: Caller, compiler: &str) -> &'static str {
     }
     let folder = links(&caller.folder).join(known.len().to_string());
     std::fs::create_dir_all(&folder).expect("make the folder for a link");
-    let link = folder.join("aic");
+    let link = folder.join("liyana");
     let mut fields = caller.fields();
     fields.push(("compiler".to_string(), compiler.as_bytes().to_vec()));
     write_link(program(&caller.folder), &link, &fields);
@@ -63,7 +63,7 @@ pub fn copy_recorder(from: &Path, to: &Path) -> bool {
         return false;
     };
     // In the same folder, because the compiler looks for `std` next to itself.
-    let copy = to.with_file_name("aic-that-is-recorded");
+    let copy = to.with_file_name("liyana-that-is-recorded");
     let mut fields = corpus::decode(&bytes);
     for (name, value) in &mut fields {
         if name == "compiler" {

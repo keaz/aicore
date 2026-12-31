@@ -1,4 +1,4 @@
-# `aic fmt` Guide
+# `liyana fmt` Guide
 
 *For AI agents that write AICore programs.*
 
@@ -9,16 +9,16 @@ Related docs:
 
 ## What it does
 
-`aic fmt <file>` rewrites a source file in canonical layout. `aic fmt <file> --check`
+`liyana fmt <file>` rewrites a source file in canonical layout. `liyana fmt <file> --check`
 only compares: it exits `0` when the file is already canonical and `1` (with
 `format check failed: <file>` on stderr) when it is not. The file is never written in
 `--check` mode.
 
-`aic fmt <folder>` does the same for each `.aic` file below the folder, in the order of
+`liyana fmt <folder>` does the same for each `.aic` file below the folder, in the order of
 the paths. It leaves out files and folders whose name starts with a dot (`.aic`,
 `.aic-cache`, `.git`, `._main.aic`), `target` and `node_modules`, and it does not follow
 links to folders. It also leaves out a [spec file](../../cli-contract.md#spec-files), which
-is for `aic synthesize` and no program. With `--check` it names each file that would change, one
+is for `liyana synthesize` and no program. With `--check` it names each file that would change, one
 line for each. A file with a syntax error does not stop the others.
 
 The formatter re-prints the program from the parsed IR, so indentation, line breaks and
@@ -36,10 +36,10 @@ Everything other than whitespace that the programmer wrote is kept:
 ## Usage
 
 ```bash
-aic fmt src/main.aic
-aic fmt src/main.aic --check
-aic fmt .                       # each file of the project
-aic fmt . --check
+liyana fmt src/main.aic
+liyana fmt src/main.aic --check
+liyana fmt .                       # each file of the project
+liyana fmt . --check
 ```
 
 ## Line breaks
@@ -146,7 +146,7 @@ These rewrites change spelling but not meaning, and are applied on every run:
 
 ## Safety check
 
-Before `aic fmt` writes anything, it re-parses its own output and compares it with
+Before `liyana fmt` writes anything, it re-parses its own output and compares it with
 the input:
 
 1. the output must parse without errors;
@@ -155,8 +155,8 @@ the input:
 4. the parsed program must be identical apart from source positions and the
    canonicalizations above.
 
-If any check fails, `aic fmt` exits with the internal-error code, does not touch the file,
-and prints ``internal error: `aic fmt` has a defect: formatter self-check failed: ... <file> is
+If any check fails, `liyana fmt` exits with the internal-error code, does not touch the file,
+and prints ``internal error: `liyana fmt` has a defect: formatter self-check failed: ... <file> is
 unchanged``. Report it with the input file.
 
 ## Exit codes
@@ -172,15 +172,15 @@ For a folder, the exit code is the highest one of its files.
 
 ## Programmatic use
 
-- `aicore::formatter::format_source(source, file)` is the `aic fmt` pipeline: parse,
+- `liyana::formatter::format_source(source, file)` is the `liyana fmt` pipeline: parse,
   format with comments, and verify. It returns `FormatError::Diagnostics` for parse
   errors and `FormatError::Verification` when the safety check fails.
-- `aicore::formatter::format_program(&ir)` prints an IR program that has no source
+- `liyana::formatter::format_program(&ir)` prints an IR program that has no source
   text (generated code). It cannot print comments, and a tuple `let` loses trailing
   `_` positions because the IR does not record them.
-- `aicore::format_files::format_path(path, is_check)` formats a file or a folder and
+- `liyana::format_files::format_path(path, is_check)` formats a file or a folder and
   returns what happened to each file.
-- `aicore::lexer::lex_with_comments(source, file)` returns tokens plus `Comment { text, span }`
+- `liyana::lexer::lex_with_comments(source, file)` returns tokens plus `Comment { text, span }`
   trivia; `lex` returns tokens only.
 
 The LSP `textDocument/formatting` request uses `format_source`, so editor formatting

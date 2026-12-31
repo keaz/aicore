@@ -1,11 +1,11 @@
 # Unused warnings workflow (`--warn-unused`)
 
-Use this workflow to produce deterministic, agent-readable unused-symbol warnings and apply safe autofixes. `aic check` always reports unused variables (`E6006`); the other warnings need `--warn-unused`.
+Use this workflow to produce deterministic, agent-readable unused-symbol warnings and apply safe autofixes. `liyana check` always reports unused variables (`E6006`); the other warnings need `--warn-unused`.
 
 ## 1) Inspect warnings
 
 ```bash
-aic check examples/e7/unused_warnings.aic --warn-unused --json
+liyana check examples/e7/unused_warnings.aic --warn-unused --json
 ```
 
 Expected warning codes in output:
@@ -17,13 +17,13 @@ Expected warning codes in output:
 A package has the warnings for all of its modules. In `examples/e7/unused_items`, all five are in the file that `main.aic` imports:
 
 ```bash
-aic check examples/e7/unused_items --warn-unused
+liyana check examples/e7/unused_items --warn-unused
 ```
 
 ## 2) Preview safe fixes
 
 ```bash
-aic diag apply-fixes examples/e7/unused_warnings.aic --warn-unused --dry-run --json
+liyana diag apply-fixes examples/e7/unused_warnings.aic --warn-unused --dry-run --json
 ```
 
 This emits deterministic edit plans without writing files.
@@ -31,7 +31,7 @@ This emits deterministic edit plans without writing files.
 ## 3) Apply safe fixes
 
 ```bash
-aic diag apply-fixes examples/e7/unused_warnings.aic --warn-unused --json
+liyana diag apply-fixes examples/e7/unused_warnings.aic --warn-unused --json
 ```
 
 Safe unused-symbol autofixes currently include:
@@ -43,7 +43,7 @@ The file has no errors after the fixes. Remove an item that is reported with `E6
 
 ## Which files have warnings
 
-- **Imports, functions, methods, constants and types:** all modules of the package. `aic check <folder>` looks at each file under `src`, and `aic check <file>` at the modules that the file imports, directly or through others. Modules of other packages and of `std` have no warnings.
+- **Imports, functions, methods, constants and types:** all modules of the package. `liyana check <folder>` looks at each file under `src`, and `liyana check <file>` at the modules that the file imports, directly or through others. Modules of other packages and of `std` have no warnings.
 - **Effects, capabilities and variables:** the entry file. This is the file on the command line, or the `main` file of the project in `aic.toml`.
 
 An item has one warning, also when several programs of the package contain it. A program with errors has no unused warnings, because an error can hide a use.

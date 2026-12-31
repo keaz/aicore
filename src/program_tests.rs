@@ -1,10 +1,10 @@
 //! The test functions of a loaded program, for the commands that do not run them.
 //!
-//! `aic build` and `aic run` leave the tests out ([`leave_out`]). The other commands
-//! check them with what they get in `aic test` ([`Additions`]).
+//! `liyana build` and `liyana run` leave the tests out ([`leave_out`]). The other commands
+//! check them with what they get in `liyana test` ([`Additions`]).
 //!
 //! A test that another function of the program names is a function like the others.
-//! Every command takes it as it is written, so `aic check` and `aic build` agree.
+//! Every command takes it as it is written, so `liyana check` and `liyana build` agree.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -25,7 +25,7 @@ type ItemModules = Vec<Option<Vec<String>>>;
 /// The modules that each module imports.
 type Imports = BTreeMap<String, BTreeSet<String>>;
 
-/// Whether `aic test` runs a function with these attributes.
+/// Whether `liyana test` runs a function with these attributes.
 pub(crate) fn is_test(attrs: &[ast::Attribute]) -> bool {
     let mut names = attrs.iter().map(|attr| attr.name.as_str());
     names.any(|name| matches!(name, "test" | "property"))
@@ -199,7 +199,7 @@ pub(crate) fn imported_assertions(file: &Path, options: LoadOptions) -> BTreeSet
         .collect()
 }
 
-/// What the tests of a program get in `aic test`: effects, and the assertions that they
+/// What the tests of a program get in `liyana test`: effects, and the assertions that they
 /// call and that their file neither has nor imports.
 pub(crate) struct Additions {
     /// The index of each test, with the assertions that it gets.
@@ -251,7 +251,7 @@ impl Additions {
     }
 
     /// Lets the tests call the functions, and gives the tests the effects and the
-    /// capability that they have in `aic test`.
+    /// capability that they have in `liyana test`.
     pub(crate) fn complete(&self, program: &mut ir::Program) {
         for (index, calls) in &self.tests {
             let Some(ir::Item::Function(test)) = program.items.get_mut(*index) else {
@@ -273,7 +273,7 @@ impl Additions {
 }
 
 /// No source has this name, and a message shows `name`. So only the tests can call the
-/// function, as in the program that `aic build` makes.
+/// function, as in the program that `liyana build` makes.
 fn added_name(name: &str) -> String {
     separate_name(name, "")
 }

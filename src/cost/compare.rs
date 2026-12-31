@@ -1,4 +1,4 @@
-//! Compares two saved ownership reports: `aic diff --ownership`. It says for each
+//! Compares two saved ownership reports: `liyana diff --ownership`. It says for each
 //! function what got worse, why, and where. It runs no program and compiles nothing.
 //!
 //! An answer that was absent and that nobody knows now is worse. A new function is not:

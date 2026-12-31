@@ -1,4 +1,4 @@
-//! `aic run --count-memory` and `aic build --count-memory` (#581): the exact numbers of
+//! `liyana run --count-memory` and `liyana build --count-memory` (#581): the exact numbers of
 //! memory operations, and what the report says when it cannot have them.
 #![cfg(unix)]
 
@@ -160,7 +160,7 @@ fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Count
     let folder = tempdir().expect("a folder");
     let program = write_program(folder.path(), body);
     let path = folder.path().join("counts.json");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--propagate-exit-code", "--count-memory"])
         .arg("--count-memory-output")
         .arg(&path)
@@ -1010,7 +1010,7 @@ fn a_growth_belongs_to_its_place() {
 fn the_example_shows_a_growth_of_each_kind() {
     let folder = tempdir().expect("a folder");
     let path = folder.path().join("counts.json");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--count-memory", "--count-memory-output"])
         .arg(&path)
         .arg("examples/core/vector_growth.aic")
@@ -1164,7 +1164,7 @@ fn one_snapshot_drains_maps_and_sets_with_linear_allocation() {
     let binary = folder
         .path()
         .join(format!("drains{}", std::env::consts::EXE_SUFFIX));
-    let build = Command::new(support::aic())
+    let build = Command::new(support::liyana())
         .args([
             "build",
             "benchmarks/memory/candidates/drains.aic",
@@ -1398,7 +1398,7 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
         fs::write(path, text).expect("write a file");
     }
     let path = folder.path().join("counts.json");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--propagate-exit-code", "--count-memory"])
         .arg("--count-memory-output")
         .args([&path, &folder.path().join("app")])
@@ -1464,7 +1464,7 @@ fn a_report_says_when_it_is_not_complete() {
         assert_eq!(counted.report["incomplete_reasons"], json!([reason]));
         assert!(
             counted.stderr().ends_with(&format!(
-                "aic run: the memory counts in {path} are not complete: {reason}\n"
+                "liyana run: the memory counts in {path} are not complete: {reason}\n"
             )),
             "{}",
             counted.stderr()
@@ -1499,7 +1499,7 @@ fn a_report_says_when_it_is_not_complete() {
     // The program runs also when the report cannot be written.
     let folder = tempdir().expect("a folder");
     let program = write_program(folder.path(), vector);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--count-memory", "--count-memory-output"])
         .arg(folder.path().join("missing/counts.json"))
         .arg(&program)
@@ -1513,7 +1513,7 @@ fn a_report_says_when_it_is_not_complete() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("aic run: there are no memory counts in "),
+        stderr.contains("liyana run: there are no memory counts in "),
         "{stderr}"
     );
 }
@@ -1536,13 +1536,13 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
     }"#;
     let program = write_program(folder.path(), body);
     let build = |name: &str, options: &[&str]| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["build", "--release", "--output"])
             .arg(folder.path().join(name))
             .args(options)
             .arg(&program)
             .output()
-            .expect("run aic build");
+            .expect("run liyana build");
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{stdout}{stderr}");
@@ -1608,7 +1608,7 @@ fn counting_needs_a_program_with_its_runtime() {
         ),
     ];
     for (options, message) in refused {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(options).arg("--count-memory").arg(&program);
         if options[0] == "run" {
             command.arg("--profile");
@@ -1737,7 +1737,7 @@ fn main() -> Int {{
     );
     let folder = tempdir().expect("a folder");
     let program = write_program(folder.path(), &plain);
-    let report = Command::new(support::aic())
+    let report = Command::new(support::liyana())
         .args(["check", "--report-ownership", "--json", "--function"])
         .args(["numbers"])
         .arg(&program)

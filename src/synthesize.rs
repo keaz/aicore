@@ -718,7 +718,7 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
                 render_manual_synthesize_diagnostic(
                     None,
                     "error",
-                    "keep `effects`, `capabilities`, `requires`, and `ensures` inside the spec body for `aic synthesize`",
+                    "keep `effects`, `capabilities`, `requires`, and `ensures` inside the spec body for `liyana synthesize`",
                     file,
                     source,
                     Span::new(
@@ -964,7 +964,7 @@ fn parse_spec_body(
                     "Supported clauses are `requires`, `ensures`, `effects { ... }`, and `capabilities { ... }`.".to_string(),
                 ],
                 vec![
-                    "Rewrite the line to one of the supported clause forms before re-running `aic synthesize`.".to_string(),
+                    "Rewrite the line to one of the supported clause forms before re-running `liyana synthesize`.".to_string(),
                 ],
             ),
         ));
@@ -1185,7 +1185,7 @@ fn render_mapped_synthesize_diagnostic(
         .collect::<Vec<_>>();
     if remediations.is_empty() {
         remediations.push(
-            "Correct the spec clause syntax and rerun `aic synthesize --from spec <name>`."
+            "Correct the spec clause syntax and rerun `liyana synthesize --from spec <name>`."
                 .to_string(),
         );
     }
@@ -1256,7 +1256,7 @@ fn validate_signature_type(
             render_manual_synthesize_diagnostic(
                 None,
                 "error",
-                format!("type holes are not supported in the {context} for `aic synthesize`"),
+                format!("type holes are not supported in the {context} for `liyana synthesize`"),
                 &spec.file,
                 &spec.source,
                 spec.source_map.resolve_span(ty.span).span,
@@ -1270,7 +1270,7 @@ fn validate_signature_type(
             render_manual_synthesize_diagnostic(
                 None,
                 "error",
-                format!("dynamic trait type `dyn {trait_name}` is not supported in the {context} for `aic synthesize`"),
+                format!("dynamic trait type `dyn {trait_name}` is not supported in the {context} for `liyana synthesize`"),
                 &spec.file,
                 &spec.source,
                 spec.source_map.resolve_span(ty.span).span,
@@ -1286,13 +1286,13 @@ fn validate_signature_type(
             render_manual_synthesize_diagnostic(
                 None,
                 "error",
-                format!("function types are not supported in the {context} for `aic synthesize`"),
+                format!("function types are not supported in the {context} for `liyana synthesize`"),
                 &spec.file,
                 &spec.source,
                 spec.source_map.resolve_span(ty.span).span,
                 None,
                 vec![
-                    "The generated test needs a value for each parameter, and `aic synthesize` cannot make up a function.".to_string(),
+                    "The generated test needs a value for each parameter, and `liyana synthesize` cannot make up a function.".to_string(),
                 ],
                 vec!["Write this function and its tests without a spec.".to_string()],
             ),
@@ -1316,7 +1316,7 @@ fn validate_signature_type(
                         render_manual_synthesize_diagnostic(
                             None,
                             "error",
-                            format!("type `{name}` is not supported in the {context} for `aic synthesize`"),
+                            format!("type `{name}` is not supported in the {context} for `liyana synthesize`"),
                             &spec.file,
                             &spec.source,
                             spec.source_map.resolve_span(ty.span).span,
@@ -1454,7 +1454,7 @@ fn path_has_component(path: &Path, needle: &str) -> bool {
         .any(|component| component.as_os_str().to_string_lossy() == needle)
 }
 
-/// Whether the module is a file of `aic testgen` or `aic synthesize`.
+/// Whether the module is a file of `liyana testgen` or `liyana synthesize`.
 fn is_generated_module(module: Option<&str>) -> bool {
     let mut parts = module.unwrap_or_default().split('.');
     parts.next() == Some("generated") && matches!(parts.next(), Some("testgen" | "synthesize"))

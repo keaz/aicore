@@ -25,7 +25,7 @@ const LOCKFILE_NAME: &str = "aic.lock";
 const WORKSPACE_MANIFEST_NAME: &str = "aic.workspace.toml";
 const CACHE_DIR_NAME: &str = ".aic-cache";
 const LOCKFILE_SCHEMA_VERSION: u32 = 2;
-/// Only a lockfile with a package from git has this version, so that an earlier `aic` can read
+/// Only a lockfile with a package from git has this version, so that an earlier `liyana` can read
 /// the others.
 const LOCKFILE_SCHEMA_VERSION_WITH_GIT: u32 = 3;
 
@@ -59,7 +59,7 @@ pub struct Manifest {
     pub unstable: Vec<(String, Span)>,
     /// `panic = "deny"` in `[checks]`, with the place of the value.
     pub panic: Option<(PanicSetting, Span)>,
-    /// The keys and sections that `aic` does not know, and a missing `language`.
+    /// The keys and sections that `liyana` does not know, and a missing `language`.
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -597,7 +597,7 @@ pub(crate) fn resolve_with_checksums(
                         &shown(&lock_path),
                         Span::new(0, 0),
                     )
-                    .with_help("run `aic lock` to regenerate aic.lock from the manifest"),
+                    .with_help("run `liyana lock` to regenerate aic.lock from the manifest"),
                 );
             }
         }
@@ -611,7 +611,7 @@ pub(crate) fn resolve_with_checksums(
                     &shown(&lock_path),
                     Span::new(0, 0),
                 )
-                .with_help("run `aic lock` from the workspace root to regenerate lock metadata"),
+                .with_help("run `liyana lock` from the workspace root to regenerate lock metadata"),
             );
         }
 
@@ -655,7 +655,7 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&lock_path),
                             Span::new(0, 0),
                         )
-                        .with_help("run `aic lock` online to populate the dependency cache"),
+                        .with_help("run `liyana lock` online to populate the dependency cache"),
                     );
                     continue;
                 }
@@ -671,11 +671,11 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&cache_root),
                             Span::new(0, 0),
                         )
-                        .with_help("run `aic lock` online to refresh the corrupted cache entry"),
+                        .with_help("run `liyana lock` online to refresh the corrupted cache entry"),
                     );
                     continue;
                 }
-                // `aic lock` read this manifest with the `aic` of that day.
+                // `liyana lock` read this manifest with the `liyana` of that day.
                 if let Err(err) = read_manifest(&cache_root) {
                     diagnostics.push(diagnostic_of(err, |err| {
                         Diagnostic::error(
@@ -720,7 +720,7 @@ pub(crate) fn resolve_with_checksums(
                             &shown(&source_root),
                             Span::new(0, 0),
                         )
-                        .with_help("run `aic lock` if this change is intentional"),
+                        .with_help("run `liyana lock` if this change is intentional"),
                     );
                     continue;
                 }
@@ -737,7 +737,7 @@ pub(crate) fn resolve_with_checksums(
                     &shown(&lock_root),
                     Span::new(0, 0),
                 )
-                .with_help("run `aic lock` online first"),
+                .with_help("run `liyana lock` online first"),
             );
         }
         if let Some(LockedPackages { lock, .. }) = &expected {
@@ -929,7 +929,7 @@ fn generate_lockfile_with(
         let message = format!("there is no `aic.toml` in `{shown}`");
         DiagnosticError::from(
             Diagnostic::error("E2131", message, &shown, Span::new(0, 0))
-                .with_help("only a package has a lockfile; `aic init` starts one"),
+                .with_help("only a package has a lockfile; `liyana init` starts one"),
         )
     })?;
     let locked =
@@ -1034,7 +1034,7 @@ fn read_lockfile(
     let text = fs::read_to_string(&path)?;
     let unusable = |message: String| {
         let diagnostic = Diagnostic::error("E2106", message, &shown(&path), Span::new(0, 0));
-        DiagnosticError::from(diagnostic.with_help("run `aic lock` to write the file again"))
+        DiagnosticError::from(diagnostic.with_help("run `liyana lock` to write the file again"))
     };
     let mut lock = serde_json::from_str::<Lockfile>(&text)
         .map_err(|err| unusable(format!("the lockfile cannot be read: {err}")))?;
@@ -1046,7 +1046,7 @@ fn read_lockfile(
         LOCKFILE_SCHEMA_VERSION | LOCKFILE_SCHEMA_VERSION_WITH_GIT => {}
         _ => {
             return Err(unusable(format!(
-                "the lockfile has the schema version {}, and this `aic` reads up to {LOCKFILE_SCHEMA_VERSION_WITH_GIT}",
+                "the lockfile has the schema version {}, and this `liyana` reads up to {LOCKFILE_SCHEMA_VERSION_WITH_GIT}",
                 lock.schema_version
             ))
             .into());
@@ -1329,7 +1329,7 @@ fn cache_path_for_dep(project_root: &Path, dep: &LockedDependency) -> PathBuf {
         .join(format!("{}-{}", dep.name, short))
 }
 
-/// Makes `dst` a copy of `src`. Another `aic` can use the cache of the same project
+/// Makes `dst` a copy of `src`. Another `liyana` can use the cache of the same project
 /// at this moment, so the entry changes only when it has to, and in one step.
 fn sync_cache_entry(src: &Path, dst: &Path) -> anyhow::Result<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1372,7 +1372,7 @@ pub(crate) fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 /// Whether a file or folder in the folder of a package belongs to the package. The others
-/// are of git, or `aic` writes them. The checksum, a published package, an installed one
+/// are of git, or `liyana` writes them. The checksum, a published package, an installed one
 /// and the cache have to agree on this, so all of them ask here.
 pub fn is_part_of_package(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str);
@@ -1434,7 +1434,7 @@ pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::R
     Ok(())
 }
 
-/// Whether `aic build` wrote the file: it keeps a copy in the folder `.aic` next to it.
+/// Whether `liyana build` wrote the file: it keeps a copy in the folder `.aic` next to it.
 fn is_build_output(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return false;
@@ -1506,7 +1506,7 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
 ///
 /// Messages print real paths, with one exception: when `written_root` is empty,
 /// the working directory is the project root and the entry path was written from
-/// it (`aic check src/main.aic`), so files of the project are printed relative
+/// it (`liyana check src/main.aic`), so files of the project are printed relative
 /// to it as well (`aic.lock`).
 fn message_path(written_root: &Path, project_root: &Path, path: &Path) -> String {
     let relative = if written_root.as_os_str().is_empty() {

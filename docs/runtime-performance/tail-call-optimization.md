@@ -45,6 +45,6 @@ This example validates:
 
 ```bash
 cargo test --locked --test execution_tests exec_tail_call_ -- --nocapture
-cargo run --quiet --bin aic -- check examples/core/tail_call_optimization.aic
-cargo run --quiet --bin aic -- run examples/core/tail_call_optimization.aic
+cargo run --quiet --bin liyana -- check examples/core/tail_call_optimization.aic
+cargo run --quiet --bin liyana -- run examples/core/tail_call_optimization.aic
 ```

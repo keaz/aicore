@@ -8,14 +8,14 @@ This page says what comes next. It has no dates: a version comes when its work i
 
 - Everything that is finished on `main`. The folder [changes](../changes/README.md) has the list, and what breaks older programs.
 - Faster programs: enums that need less memory, a faster runtime for texts, lists and JSON.
-- More proofs: `aic check --show-checks` lists [the places that can stop a program](reference/contracts.md#the-places-that-can-stop-a-program). A package can demand that there are none ([setting](reference/contracts.md#a-package-that-cannot-stop-by-mistake)), and `aic check --trust` names [what a program believes without a proof](reference/contracts.md#what-a-program-believes-without-a-proof) ([design](prod-readiness/compile-time-proofs-proposal.md)). No version waits for this.
+- More proofs: `liyana check --show-checks` lists [the places that can stop a program](reference/contracts.md#the-places-that-can-stop-a-program). A package can demand that there are none ([setting](reference/contracts.md#a-package-that-cannot-stop-by-mistake)), and `liyana check --trust` names [what a program believes without a proof](reference/contracts.md#what-a-program-believes-without-a-proof) ([design](prod-readiness/compile-time-proofs-proposal.md)). No version waits for this.
 
 ## Before version 1.0
 
 - Programs that are nearly as fast as the same ones in Rust ([plan and measurements](prod-readiness/rust-speed-plan.md)).
 - Long tests of the memory in each night, seven of them in a row without a fault ([#591](https://github.com/keaz/aicore/issues/591)).
 - Packages that are easy to find and to change ([#606](https://github.com/keaz/aicore/issues/606)).
-- From 1.0 on, an update of `aic` breaks no program ([language versions](adr/0005-language-versions.md)). Until then, a new version can.
+- From 1.0 on, an update of `liyana` breaks no program ([language versions](adr/0005-language-versions.md)). Until then, a new version can.
 
 ## A compiler that is written in AICore
 

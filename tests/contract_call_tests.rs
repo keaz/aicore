@@ -1,6 +1,6 @@
 //! Calls that always break a `requires` clause (`E4006`, VERIFY-T3, #489).
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;

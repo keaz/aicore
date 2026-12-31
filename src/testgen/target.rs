@@ -48,7 +48,7 @@ pub(super) fn load(symbol: &SymbolRecord) -> anyhow::Result<FrontendOutput> {
     let front = run_frontend(Path::new(file))?;
     if has_errors(&front.diagnostics) {
         let error = error_text(&front.diagnostics);
-        bail!("the program has errors, and `aic testgen` needs one that passes `aic check {file}`: {error}");
+        bail!("the program has errors, and `liyana testgen` needs one that passes `liyana check {file}`: {error}");
     }
     Ok(front)
 }

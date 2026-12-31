@@ -6,7 +6,7 @@
     memory-counts.py --update       write the counts of this build, and print what changed
 
 The programs in `benchmarks/memory/counts/` and `benchmarks/memory/speed/` have a fixed
-input. `aic build --count-memory` counts what they do: blocks, bytes, copies, references.
+input. `liyana build --count-memory` counts what they do: blocks, bytes, copies, references.
 The counts do not depend on the machine or its load, so each difference comes from a
 change of the compiler, of the runtime, of `std` or of the program. Time is the matter of
 `memory-speed.py`.
@@ -228,7 +228,7 @@ def measure(aic: str, source: Path) -> Measured:
         scratch = Path(name)
         program, path = scratch / "program", scratch / "counts.json"
         options = ("--release", "--count-memory", "-o", str(program))
-        run("`aic build`", aic, "build", str(source), *options, scratch=scratch)
+        run("`liyana build`", aic, "build", str(source), *options, scratch=scratch)
         env = {"AIC_COUNT_MEMORY_OUTPUT": str(path)}
         output = run("the program", str(program), scratch=scratch, env=env)
         report = read_report(path)

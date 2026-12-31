@@ -40,7 +40,7 @@ impl Eq[Same] { fn eq(self: Same, other: Same) -> Bool { self.id == other.id } }
 "#;
 
 fn aic(args: &[&str], parts: &str, file: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(file)
         .env("AIC_LEAK_TRACE", "1")
@@ -481,7 +481,7 @@ fn a_list_in_a_map_changes_without_a_copy() {
         let shares = aic(&["check", "--report-shares"], "1", &file);
         let shares = String::from_utf8_lossy(&shares.stdout).into_owned();
         assert!(shares.contains("shares: none"), "{shares}");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["run", "--check-leaks"])
             .arg(&file)
             .env("AIC_LEAK_STATS", "1")

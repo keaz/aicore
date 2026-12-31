@@ -318,7 +318,7 @@ fn no_byte_of_a_secret_stays_in_the_memory() {
             let dir = dir.path();
             scope.spawn(support::corpus::in_new_thread(move || {
                 let program = format!("app{level}");
-                let built = Command::new(support::aic())
+                let built = Command::new(support::liyana())
                     .args(["build", "src/main.aic", level, "-o", &program])
                     .env("AIC_CHECK_LEAKS", "1")
                     .current_dir(dir)
@@ -354,7 +354,7 @@ fn a_secret_cannot_get_into_a_text() {
         );
         let file = dir.path().join("main.aic");
         std::fs::write(&file, source).expect("write the program");
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("check")
             .arg(&file)
             .output()

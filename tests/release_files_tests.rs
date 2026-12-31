@@ -51,6 +51,14 @@ fn write_program(path: &Path, content: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make it a program");
 }
 
+/// Scripts in the place of `liyana` and `aic`. Returns the path of `liyana`.
+fn write_programs(dir: &Path, liyana: &str, aic: &str) -> PathBuf {
+    write_program(&dir.join("aic"), aic);
+    let program = dir.join("liyana");
+    write_program(&program, liyana);
+    program
+}
+
 fn release_files(args: &[&str]) -> Output {
     Command::new("python3")
         .arg("scripts/release/release_files.py")
@@ -107,11 +115,11 @@ impl Release {
         release
     }
 
-    /// The same with a script that says that it is `aic`.
+    /// The same with scripts in the place of the programs.
     fn with_script() -> Release {
         let dir = tempdir().expect("tempdir");
-        let program = dir.path().join("aic");
-        write_program(&program, "#!/bin/sh\necho \"started\"\nexit 9\n");
+        let script = "#!/bin/sh\necho \"started\"\nexit 9\n";
+        let program = write_programs(dir.path(), script, script);
         Release::new(&program)
     }
 
@@ -157,14 +165,14 @@ impl Release {
 }
 
 /// On macOS the script gives the archive the mark of a browser first. The home
-/// folder is empty, so this is a computer that never had `aic`.
+/// folder is empty, so this is a computer that never had `liyana`.
 #[test]
 fn a_user_can_check_install_and_use_a_download() {
     let release = Release::new(Path::new(support::compiler_for_archive()));
     let output = release.check();
     let text = text(&output);
     assert!(output.status.success(), "{text}");
-    assert!(text.contains("installed AICore standard library"), "{text}");
+    assert!(text.contains("installed Liyana standard library"), "{text}");
     assert!(text.contains("check: ok"), "{text}");
     assert!(text.contains("served 2"), "{text}");
 
@@ -206,19 +214,64 @@ fn a_download_that_is_not_in_the_list_of_checksums_fails() {
 #[test]
 fn a_program_of_another_version_fails() {
     let dir = tempdir().expect("tempdir");
-    let program = dir.path().join("aic");
-    write_program(&program, "#!/bin/sh\necho 'aic 0.0.1'\n");
+    let script = "#!/bin/sh\necho 'liyana 0.0.1'\n";
+    let program = write_programs(dir.path(), script, script);
     let output = Release::new(&program).check();
     let text = text(&output);
     assert!(!output.status.success(), "{text}");
-    assert!(text.contains("the program says `aic 0.0.1`"), "{text}");
+    assert!(text.contains("the program says `liyana 0.0.1`"), "{text}");
+}
+
+#[test]
+fn an_old_name_that_starts_another_version_fails() {
+    let dir = tempdir().expect("tempdir");
+    let new = format!(
+        "#!/bin/sh\necho 'liyana {}'\n",
+        version().trim_start_matches('v')
+    );
+    let program = write_programs(dir.path(), &new, "#!/bin/sh\necho 'aic 0.0.1'\n");
+    let output = Release::new(&program).check();
+    let text = text(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("`aic` says `aic 0.0.1`"), "{text}");
+}
+
+#[test]
+fn an_archive_needs_both_programs() {
+    let dir = tempdir().expect("tempdir");
+    let program = write_programs(dir.path(), "#!/bin/sh\n", "#!/bin/sh\n");
+    let output = dir.path().join("release");
+    let pack = |program: &Path| {
+        let packed = release_files(&[
+            "pack",
+            "--program",
+            program.to_str().expect("path"),
+            "--version",
+            &version(),
+            "--target",
+            &target(),
+            "--output",
+            output.to_str().expect("path"),
+        ]);
+        assert!(!packed.status.success(), "{}", text(&packed));
+        assert!(!output.exists(), "nothing is written");
+        text(&packed)
+    };
+    let old = dir.path().join("aic");
+    let message = pack(&old);
+    assert!(
+        message.contains("must have the name `liyana`, not `aic`"),
+        "{message}"
+    );
+    fs::remove_file(&old).expect("remove");
+    let message = pack(&program);
+    assert!(message.contains("there is no program at"), "{message}");
 }
 
 #[test]
 fn the_archive_has_the_licenses_and_depends_only_on_its_input() {
     let dir = tempdir().expect("tempdir");
-    let program = dir.path().join("aic");
-    write_program(&program, "#!/bin/sh\n");
+    let program = write_programs(dir.path(), "#!/bin/sh\n", "#!/bin/sh\n");
     let first = Release::new(&program);
     let second = Release::new(&program);
     assert_eq!(
@@ -233,6 +286,7 @@ fn the_archive_has_the_licenses_and_depends_only_on_its_input() {
         .expect("run tar");
     let folder = format!("aicore-{}-{}", version(), target());
     let expected: Vec<String> = [
+        "liyana",
         "aic",
         "LICENSE-MIT",
         "LICENSE-APACHE",
@@ -599,10 +653,10 @@ fn the_script_uses_the_commands_of_the_page() {
         "gh attestation verify ",
         "tar ",
         "xattr -dr ",
-        "aic setup",
-        "aic init ",
-        "aic check ",
-        "aic run ",
+        "liyana setup",
+        "liyana init ",
+        "liyana check ",
+        "liyana run ",
     ] {
         let of_page: Vec<_> = page.iter().filter(|line| line.starts_with(start)).collect();
         assert_eq!(of_page.len(), 1, "commands of the page with `{start}`");

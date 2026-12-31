@@ -1,6 +1,6 @@
 //! Reference-counted heap memory (#470, ADR 0001).
 //!
-//! Every program runs under `aic run --check-leaks`. That build of the runtime
+//! Every program runs under `liyana run --check-leaks`. That build of the runtime
 //! reports blocks that are still live at exit, and stops at a double release,
 //! a use of a released block and a write to a released block. A test
 //! therefore fails on a leak as well as on a value that is freed too early.
@@ -29,7 +29,7 @@ fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Out
 
 /// Runs `file`. The folder `std` next to it can add modules to the `std` of the compiler.
 fn run_file_with_leak_check(file: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let std = file.with_file_name("std");
     if std.is_dir() {
         command.env("AIC_STD_ROOT", std);
@@ -1752,13 +1752,13 @@ fn an_unlock_costs_as_much_as_the_change() {
     let file = dir.path().join("main.aic");
     std::fs::write(&file, CHANGES_BEHIND_A_LOCK).expect("write source");
     let binary = dir.path().join("changes");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "--release"])
         .arg(&file)
         .arg("-o")
         .arg(&binary)
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     for kind in 1..=9 {
         // This needs less than a tenth of a second. With a walk through the whole value
@@ -2940,7 +2940,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
     let output = |option: Option<&str>| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("run")
             .arg(&file)
             .arg("--check-leaks")
@@ -5072,7 +5072,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
@@ -5518,10 +5518,10 @@ fn build_program(dir: &Path, name: &str, source: &str, env: &[(&str, &str)]) -> 
     let file = dir.join(format!("{name}.aic"));
     std::fs::write(&file, source).expect("write source");
     let program = dir.join(name);
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.arg("build").arg(&file).arg("-o").arg(&program);
     let output = command.envs(env.iter().copied()).output();
-    let output = output.expect("run aic build");
+    let output = output.expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     program
 }
@@ -8039,14 +8039,14 @@ STEPS    }
     let file = dir.join("main.aic");
     std::fs::write(&file, source).expect("write source");
     let binary = dir.join("growing");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("build")
         .arg(&file)
         .arg("-o")
         .arg(&binary)
         .env("AIC_CHECK_LEAKS", "1")
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{output:?}");
     binary
 }
@@ -9020,7 +9020,7 @@ fn assert_same_as_one_that_always_asks(source: &str, lines: &[&str]) {
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
     let run = |options: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.arg("run").args(options).arg(&file);
         let output = command.output().expect("run aic");
         let stderr = String::from_utf8_lossy(&output.stderr);

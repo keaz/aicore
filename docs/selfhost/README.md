@@ -2,7 +2,7 @@
 
 *For the maintainer of AICore.*
 
-The Rust compiler in `src/` is the only compiler for programs, and every command of `aic` uses it. It is ported to AICore part by part. The new compiler is in `compiler/aicc/`, and its program is `aicc`. It has the lexer and the parser, with the commands `aicc tokens` and `aicc syntax`. No release has it.
+The Rust compiler in `src/` is the only compiler for programs, and every command of `liyana` uses it. It is ported to AICore part by part. The new compiler is in `compiler/aicc/`, and its program is `aicc`. It has the lexer and the parser, with the commands `aicc tokens` and `aicc syntax`. No release has it.
 
 - [The Way To A Self-Hosted Compiler](port-decision.md): the decision, the milestones, and when the port stops (`docs/selfhost/port-decision.md`)
 - [The Plan Of The Port](port-plan.md): when each phase starts, the numbers of the gates, and what a change does that touches both compilers (`docs/selfhost/port-plan.md`)
@@ -14,4 +14,4 @@ The Rust compiler in `src/` is the only compiler for programs, and every command
 
 ## The First Compiler In AICore
 
-Until 30 December 2026, this repository had another compiler in AICore, for a small part of the language. It could build itself and little else, so it was a demonstrator and never a choice for programs. The port does not use its code. `#672` removed it, together with its gates, its documents and the modes `selfhost`, `supported`, `default` and `experimental` of `aic build --compiler-mode`. The history of git has all of it: `e9cb9db4` is the last commit with these files.
+Until 30 December 2026, this repository had another compiler in AICore, for a small part of the language. It could build itself and little else, so it was a demonstrator and never a choice for programs. The port does not use its code. `#672` removed it, together with its gates, its documents and the modes `selfhost`, `supported`, `default` and `experimental` of `liyana build --compiler-mode`. The history of git has all of it: `e9cb9db4` is the last commit with these files.

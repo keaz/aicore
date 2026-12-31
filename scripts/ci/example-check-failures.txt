@@ -1,7 +1,7 @@
-# Examples that fail `aic check` on purpose.
+# Examples that fail `liyana check` on purpose.
 #
 # `scripts/ci/examples-check-all.py` (run by `make examples-check`) runs
-# `aic check` on every `*.aic` file under `examples/`. A file that is not
+# `liyana check` on every `*.aic` file under `examples/`. A file that is not
 # listed here must pass. A listed file must fail and report exactly the
 # listed codes (errors, warnings and notes), so an entry goes stale as soon
 # as the compiler changes what the file reports.
@@ -89,9 +89,9 @@ examples/e2/cycle_a.aic E2103 # import cycle demonstration (with cycle_b.aic)
 examples/e2/cycle_b.aic E2103 # import cycle demonstration (with cycle_a.aic)
 examples/e2/recovery_bad_file.aic E1041 # parser recovery demonstration
 examples/e4/transitive_effect_violation.aic E2001,E2005,E2009 # shows transitive effect errors
-examples/e7/diag_errors.aic E1300,E2001,E2009 # input for `aic diag` output tests
-examples/e7/explain_trigger.aic E1208 # input for `aic explain`
-examples/e7/suggest_effects_demo.aic E2001,E2005,E2009 # input for `aic suggest-effects`
+examples/e7/diag_errors.aic E1300,E2001,E2009 # input for `liyana diag` output tests
+examples/e7/explain_trigger.aic E1208 # input for `liyana explain`
+examples/e7/suggest_effects_demo.aic E2001,E2005,E2009 # input for `liyana suggest-effects`
 examples/e8/conformance_pack/diagnostics/missing_effect.aic E2001,E2009 # conformance pack negative case
 examples/effects_reject.aic E2001,E2005,E2009 # shows effect errors
 examples/io/effect_misuse_fs.aic E2001,E2009 # shows a missing fs effect
@@ -109,7 +109,7 @@ examples/verify/generic_channel_protocol_invalid.aic E1277 # shows a channel pro
 examples/verify/net_proc_protocol_invalid.aic E1277 # shows a net/proc protocol violation
 examples/verify/used_up_values_invalid.aic E1277 # shows uses of a channel or a task after the call that ended it
 examples/verify/loops_and_recursion_invalid.aic E4012,E4013 # shows clauses of loops and recursive functions that are always wrong
-examples/verify/tried_calls_invalid.aic E4003,E4026,E4027,E4028 # shows functions that fail when `aic check` runs them
+examples/verify/tried_calls_invalid.aic E4003,E4026,E4027,E4028 # shows functions that fail when `liyana check` runs them
 examples/verify/contract_exits.aic E4003,E4027 # shows the checks of `ensures` at each exit, two of which fail when the program runs
 examples/contracts_abs_fail.aic E4003,E4027 # the program breaks its `ensures` clause when it runs
 examples/e4/contracts_all_returns.aic E4003,E4027 # the program breaks its `ensures` clause at an early `return`
@@ -121,24 +121,24 @@ examples/verify/forged_handles_invalid.aic E2102 # shows the ways to make a file
 examples/verify/conn_states_invalid.aic E1214 # shows calls in the wrong state of a connection
 examples/verify/conn_protocol_invalid.aic E1277,E2025 # shows a connection that is used after its end or never closed
 examples/verify/qv_contract_proof_fail.aic E4002 # shows a contract the verifier disproves
-examples/verify/generated_tests/tests/generated/compile-fail/effect_print_free_missing_effect.aic E2001,E2009,E4003 # generated `compile-fail` case of `aic testgen` (a call without its effect)
+examples/verify/generated_tests/tests/generated/compile-fail/effect_print_free_missing_effect.aic E2001,E2009,E4003 # generated `compile-fail` case of `liyana testgen` (a call without its effect)
 examples/verify/newtypes_invalid.aic E1204,E1214,E1230,E1231,E1317,E4003 # shows values of newtypes that are mixed up, and a constant with a false invariant
 examples/verify/refinement_types_invalid.aic E1214,E1269,E1317,E1368,E1369,E4003,E4004 # shows values that no check of the condition of their type covers
 examples/verify/refinement_values_invalid.aic E4003,E4006 # shows values that always break the condition of their type
 examples/verify/trait_contracts_invalid.aic E4002,E4003,E4005,E4006,E4015 # shows an `impl` that breaks the contract of its trait
 examples/vscode/error_lens_diagnostics.aic E1202 # VS Code error lens fixture
 
-# Fixtures of `aic test`. The tests of a file pass a plain `aic check`.
-examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E2009 # `aic test` compile-fail case (expect-error)
+# Fixtures of `liyana test`. The tests of a file pass a plain `liyana check`.
+examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E2009 # `liyana test` compile-fail case (expect-error)
 
 # Tool inputs that are not programs.
-examples/e7/spec_first/specs/price_after.aic E1003 # `spec fn` file for `aic synthesize`
-examples/e7/spec_first/specs/price_from.aic E1003 # `spec fn` file for `aic synthesize`
-examples/e7/spec_first/specs/validate_user.aic E1003 # `spec fn` file for `aic synthesize`
-examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003 # `spec fn` file for `aic synthesize`
-examples/ops/migration_v1_to_v2/src/main.aic E1051 # pre-migration source for `aic migrate` (uses null)
-examples/verify/intrinsics/invalid_bindings.aic E1228,E1315 # `aic verify-intrinsics` negative fixture
-examples/verify/intrinsics/valid_bindings.aic E1228 # `aic verify-intrinsics` fixture; declarations only, std error types not imported
+examples/e7/spec_first/specs/price_after.aic E1003 # `spec fn` file for `liyana synthesize`
+examples/e7/spec_first/specs/price_from.aic E1003 # `spec fn` file for `liyana synthesize`
+examples/e7/spec_first/specs/validate_user.aic E1003 # `spec fn` file for `liyana synthesize`
+examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003 # `spec fn` file for `liyana synthesize`
+examples/ops/migration_v1_to_v2/src/main.aic E1051 # pre-migration source for `liyana migrate` (uses null)
+examples/verify/intrinsics/invalid_bindings.aic E1228,E1315 # `liyana verify-intrinsics` negative fixture
+examples/verify/intrinsics/valid_bindings.aic E1228 # `liyana verify-intrinsics` fixture; declarations only, std error types not imported
 examples/verify/no_panic_invalid.aic E1385,E1390,E4003 # shows functions marked `#[no_panic]` that can panic, and one that calls C code
 examples/verify/std_clauses_invalid.aic E4006 # shows calls that functions of `std` cannot do
 examples/vscode/call_hierarchy_workspace/main.aic E1208 # VS Code call hierarchy fixture with fully qualified cross-file calls

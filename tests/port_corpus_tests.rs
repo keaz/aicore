@@ -121,8 +121,8 @@ fn compiles_a_new_source() {
     let folder = tempdir().expect("a folder");
     write(folder.path(), &[("wrong.aic", NEW_SOURCE)]);
     let found = run_frontend(&folder.path().join("wrong.aic")).expect("check");
-    assert!(aicore::driver::has_errors(&found.diagnostics));
-    let output = Command::new(support::aic())
+    assert!(liyana::driver::has_errors(&found.diagnostics));
+    let output = Command::new(support::liyana())
         .args(["check", "wrong.aic", "--json"])
         .current_dir(folder.path())
         .output()
@@ -154,7 +154,7 @@ fn compiles_packages() {
             ),
         ],
     );
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("check")
         .current_dir(folder.path().join("app"))
         .output()
@@ -168,7 +168,7 @@ fn asks_a_daemon() {
     let folder = tempdir().expect("a folder");
     let source = "fn main() -> Int { a_name_that_only_the_daemon_gets }\n";
     write(folder.path(), &[("main.aic", source)]);
-    let mut daemon = Command::new(support::aic())
+    let mut daemon = Command::new(support::liyana())
         .arg("daemon")
         .current_dir(folder.path())
         .stdin(Stdio::piped())
@@ -188,7 +188,7 @@ fn asks_a_daemon() {
     assert!(text(&output).contains("E1208"), "{}", text(&output));
 }
 
-/// The project of an editor, and its messages for `aic lsp`: two files are opened directly after
+/// The project of an editor, and its messages for `liyana lsp`: two files are opened directly after
 /// each other, one of them changes, and both are closed.
 fn project_and_messages(folder: &Path) -> Vec<Vec<u8>> {
     let main = "import app.new;\nfn main() -> Int { 0 }\n";
@@ -250,7 +250,7 @@ fn in_pieces(messages: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
     vec![vec![all.clone()], messages.to_vec(), of(1), of(97)]
 }
 
-/// Gives the pieces to a process of `aic <command>`. The records of each message, as names and
+/// Gives the pieces to a process of `liyana <command>`. The records of each message, as names and
 /// texts of files, and all bytes for the process.
 fn states(folder: &Path, command: &str, pieces: &[Vec<u8>]) -> (Vec<Vec<String>>, Vec<u8>) {
     let records = tempdir().expect("a folder");
@@ -363,7 +363,7 @@ fn opens_two_files_in_an_editor() {
     let folder = folder.path().canonicalize().expect("the path");
     let messages = project_and_messages(&folder);
     for pieces in in_pieces(&messages[..7]) {
-        let mut server = Command::new(support::aic())
+        let mut server = Command::new(support::liyana())
             .arg("lsp")
             .current_dir(&folder)
             .stdin(Stdio::piped())
@@ -417,7 +417,7 @@ fn has_files_that_only_an_editor_has() {
     let main = folder.join("src/main.aic");
     let found = run_frontend_with_sources(&main, Default::default(), &texts.into());
     let found = found.expect("check").diagnostics;
-    assert!(!aicore::driver::has_errors(&found), "{found:#?}");
+    assert!(!liyana::driver::has_errors(&found), "{found:#?}");
 }
 
 #[test]

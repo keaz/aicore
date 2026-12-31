@@ -2,12 +2,12 @@
 //! values (TRAIT-T7, #483): the order of the entries, who owns them, and the
 //! diagnostics of types that cannot be stored.
 //!
-//! The programs run under `aic run --check-leaks`, which reports a key or value
+//! The programs run under `liyana run --check-leaks`, which reports a key or value
 //! that is never released and stops at one that is released twice.
 
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -43,7 +43,7 @@ fn run(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
@@ -197,7 +197,7 @@ fn the_order_is_the_same_in_each_run_and_for_each_hash() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{other_hash}{ORDER}")).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

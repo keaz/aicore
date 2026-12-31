@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -35,7 +35,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 
 fn assert_lines(files: &[(&str, &str)], expected: &[&str]) {
     let (_dir, entry) = project(files);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&entry)
         .env("AIC_LEAK_TRACE", "1")

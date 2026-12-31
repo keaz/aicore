@@ -1,4 +1,4 @@
-//! `aic context --ownership` and `aic query --ownership`: what a call of a function costs,
+//! `liyana context --ownership` and `liyana query --ownership`: what a call of a function costs,
 //! for agents. Older clients get the answers that they know.
 
 use std::fs;
@@ -14,7 +14,7 @@ mod support;
 const EXAMPLE: &str = "examples/e7/ownership_patch";
 
 fn aic(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(folder)
         .output()
@@ -110,7 +110,7 @@ fn a_client_that_does_not_ask_gets_the_answers_that_it_knows() {
     new["protocol_version"] = json!("1.1");
     assert_eq!(new, pages);
 
-    // `aic patch` has nothing new in this version.
+    // `liyana patch` has nothing new in this version.
     let patch = |version: &str| {
         let file = format!("{EXAMPLE}/patches/later_read.json");
         let args = ["patch", "--preview", &file, "--project", EXAMPLE, "--json"];
@@ -167,7 +167,7 @@ fn an_answer_says_what_it_leaves_out_and_how_to_get_it() {
     // The command of the answer gives the rest. It is about the same texts.
     let command = total["evidence"].as_array().expect("a command").iter();
     let command: Vec<&str> = command.map(|it| it.as_str().expect("a word")).collect();
-    assert_eq!(command[0], "aic");
+    assert_eq!(command[0], "liyana");
     let report = json_of(&aic(folder.path(), &command[1..]));
     let program = &report["programs"][0];
     assert_eq!(program["digest"], ownership["digest"]);
@@ -195,7 +195,7 @@ fn an_answer_says_what_it_leaves_out_and_how_to_get_it() {
         "{text}"
     );
     assert!(
-        text.contains("all: aic check . --report-ownership --function shop::total"),
+        text.contains("all: liyana check . --report-ownership --function shop::total"),
         "{text}"
     );
 }

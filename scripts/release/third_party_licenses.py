@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the licenses of the Rust packages that are linked into `aic`.
+"""Write the licenses of the Rust packages that are linked into `liyana`.
 
     third_party_licenses.py --target macos-arm64
 
@@ -163,9 +163,9 @@ def licenses_text(target: str, manifest: Path = ROOT / "Cargo.toml") -> str:
             parts.append(f"Source: {package['repository']}\n")
         parts.append(f"{line}\n\n" + "\n\n".join(texts(package, licenses)) + "\n\n")
     return (
-        "Licenses of other software in `aic`\n\n"
-        f"The compiler `aic` for {target} contains these Rust packages. Their licenses ask for\n"
-        "the texts below. They do not cover the programs that you build with `aic`.\n\n"
+        "Licenses of other software in `liyana`\n\n"
+        f"The compiler `liyana` for {target} contains these Rust packages. Their licenses ask for\n"
+        "the texts below. They do not cover the programs that you build with `liyana`.\n\n"
         + "\n".join(summary)
         + "\n\n"
         + "".join(parts)

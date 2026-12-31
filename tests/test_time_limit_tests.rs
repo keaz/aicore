@@ -1,12 +1,12 @@
-//! `aic test` and `aic coverage` stop a test that never ends.
+//! `liyana test` and `liyana coverage` stop a test that never ends.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use aicore::test_harness::{GoldenMode, HarnessCase, HarnessMode};
-use aicore::test_program::RunSettings;
+use liyana::test_harness::{GoldenMode, HarnessCase, HarnessMode};
+use liyana::test_program::RunSettings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -73,7 +73,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 fn aic(project: &Path, args: &[&str]) -> (Output, Value) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .current_dir(project)
         .output()
@@ -293,7 +293,7 @@ fn starts_a_process() -> () effects { proc, env, panic } capabilities { proc, en
 ";
     fs::write(&test, source).expect("write test");
     let start = Instant::now();
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["test", ".", "--timeout", "3"])
         .current_dir(folder.path())
         .env("AIC_TEST_NO_REAL_IO", "0")

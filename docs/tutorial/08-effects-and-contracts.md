@@ -26,7 +26,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Run it:
 ```bash
-aic run examples/e4/verified_abs.aic
+liyana run examples/e4/verified_abs.aic
 ```
 
 Expected output:
@@ -52,7 +52,7 @@ fn main() -> Int effects { fs, io, time } capabilities { fs, io, time } {
 
 Run it:
 ```bash
-aic run examples/e4/effect_decl.aic
+liyana run examples/e4/effect_decl.aic
 ```
 
 Expected output:

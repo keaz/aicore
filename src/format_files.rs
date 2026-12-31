@@ -1,4 +1,4 @@
-//! `aic fmt` for a file, or for each `.aic` file below a folder.
+//! `liyana fmt` for a file, or for each `.aic` file below a folder.
 
 use std::fs;
 use std::io;
@@ -25,7 +25,7 @@ pub enum Outcome {
 }
 
 /// Formats `input`, or each `.aic` file below it. With `is_check`, no file changes. A spec
-/// file below a folder is for `aic synthesize` and no program, so it is not in the result.
+/// file below a folder is for `liyana synthesize` and no program, so it is not in the result.
 pub fn format_path(input: &Path, is_check: bool) -> Vec<(PathBuf, Outcome)> {
     if !input.is_dir() {
         let outcome = format_file(input, is_check).unwrap_or_else(Outcome::Unusable);
@@ -58,7 +58,7 @@ fn format_file(file: &Path, is_check: bool) -> io::Result<Outcome> {
 /// What the user reads for [`Outcome::NotVerified`].
 pub fn not_verified_message(file: &Path, error: &FormatError) -> String {
     let file = file.display();
-    format!("internal error: `aic fmt` has a defect: {error}. {file} is unchanged")
+    format!("internal error: `liyana fmt` has a defect: {error}. {file} is unchanged")
 }
 
 /// Writes the `result` of the formatter for `file`, which has the text `source`.
@@ -149,7 +149,7 @@ mod tests {
         };
         assert_eq!(fs::read_to_string(&file).expect("read"), WRONG);
         let message = not_verified_message(Path::new("a.aic"), &error);
-        let expected = "internal error: `aic fmt` has a defect: formatter self-check failed: changes `Int`. a.aic is unchanged";
+        let expected = "internal error: `liyana fmt` has a defect: formatter self-check failed: changes `Int`. a.aic is unchanged";
         assert_eq!(message, expected);
     }
 

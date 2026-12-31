@@ -145,7 +145,7 @@ impl ContextReport {
     }
 }
 
-/// What `aic context` is asked for.
+/// What `liyana context` is asked for.
 #[derive(Debug, Clone, Copy)]
 pub struct ContextQuery<'a> {
     /// A folder or the file of a program.

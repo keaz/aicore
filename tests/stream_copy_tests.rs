@@ -14,7 +14,7 @@ const WORKLOAD: &str = include_str!("../benchmarks/memory/streams/copy.aic");
 fn build(dir: &Path, name: &str, source: &str, counted: bool) -> PathBuf {
     fs::write(dir.join("main.aic"), source).expect("source");
     let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .current_dir(dir)
         .args(["build", "--release", "main.aic", "-o"])

@@ -1,4 +1,4 @@
-//! What `aic check --solver` says about operations that can stop a program (#615).
+//! What `liyana check --solver` says about operations that can stop a program (#615).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
@@ -90,7 +90,7 @@ fn path_without_z3(dir: &Path) -> OsString {
 }
 
 fn aic(args: &[&str], file: &Path) -> Command {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.arg(args[0]).arg(file).args(&args[1..]);
     command
 }
@@ -99,7 +99,7 @@ fn output(command: &mut Command) -> Output {
     command.output().expect("run aic")
 }
 
-/// The diagnostics of `aic check --json` for `source`.
+/// The diagnostics of `liyana check --json` for `source`.
 fn check(source: &str, args: &[&str]) -> Vec<Value> {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("operations.aic");
@@ -167,7 +167,7 @@ fn the_compiler_proves_a_place_with_the_proposed_clause() {
     let mut fixes = Vec::new();
     for note in &notes {
         for fix in note["suggested_fixes"].as_array().expect("fixes") {
-            // `aic diag apply-fixes` leaves it to the programmer.
+            // `liyana diag apply-fixes` leaves it to the programmer.
             assert_eq!(fix["confidence"], "guess", "{fix}");
             let start = fix["start"].as_u64().expect("start") as usize;
             fixes.push((start, text(&fix["replacement"]).to_string()));
@@ -275,7 +275,10 @@ fn a_check_and_a_program_are_the_same_with_and_without_z3() {
         assert!(programs[0] == programs[1], "the programs differ: {source}");
     }
     let started = dir.path().join("started");
-    assert!(!started.exists(), "only `aic check --solver` starts `z3`");
+    assert!(
+        !started.exists(),
+        "only `liyana check --solver` starts `z3`"
+    );
 }
 
 #[test]

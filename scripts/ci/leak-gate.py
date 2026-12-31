@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Leak gate: runs every example program under `aic run --check-leaks`.
+"""Leak gate: runs every example program under `liyana run --check-leaks`.
 
 The gate takes every `examples/**/*.aic` file that has a `main` function. A
 program passes when it finishes and the runtime reports no live heap block and

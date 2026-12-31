@@ -1,4 +1,4 @@
-//! Stops the programs of `aic run` and `aic test` when `aic` ends first, for
+//! Stops the programs of `liyana run` and `liyana test` when `liyana` ends first, for
 //! example because a time limit stopped it.
 //!
 //! One shell for this process has a list of the programs that run. It reads the

@@ -126,10 +126,10 @@ class NightlyCommand(unittest.TestCase):
             shutil.copy2(examples.ROOT / script, self.checkout / script)
         shutil.copy2(examples.ROOT / "Makefile", self.checkout / "Makefile")
         self.write("python/sitecustomize.py", LINUX)
-        built = json.dumps({"reason": "compiler-artifact", "executable": str(self.root / "aic")})
+        built = json.dumps({"reason": "compiler-artifact", "executable": str(self.root / "liyana")})
         release = CARGO.removeprefix("#!/bin/sh\n")
         cargo = f"#!/bin/sh\ncase \"$*\" in *json) echo '{built}'; exit 0 ;; esac\n{release}"
-        self.write("aic", speed.COMPILER)
+        self.write("liyana", speed.COMPILER)
         self.write("tools/cargo", cargo)
         self.write("tools/valgrind", VALGRIND)
         self.write("tools/clang", "#!/bin/sh\necho 'clang version 1'\n")

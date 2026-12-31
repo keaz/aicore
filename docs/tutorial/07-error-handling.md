@@ -37,7 +37,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/core/result_propagation.aic
+liyana run examples/core/result_propagation.aic
 ```
 
 Expected output:

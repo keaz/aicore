@@ -1,4 +1,4 @@
-//! The answers for a list of all places that can stop a program (`aic check --show-checks`).
+//! The answers for a list of all places that can stop a program (`liyana check --show-checks`).
 //!
 //! A normal check asks only about `total` functions, loops with clauses and types with a
 //! condition. Here the walk also asks about each index, each way out of a function with

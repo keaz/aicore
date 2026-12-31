@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::Diagnostic;
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::Diagnostic;
 use tempfile::tempdir;
 
 mod support;
@@ -719,7 +719,7 @@ fn all_{name}() -> () {effects} {{
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("runs.aic");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()
@@ -992,7 +992,10 @@ fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
     );
     runs.push_str("    0\n}\n");
     std::fs::write(&file, &runs).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let errors = stdout.lines().filter(|line| line.starts_with("error"));
@@ -1190,7 +1193,10 @@ fn a_total_function_without_an_error_does_not_panic() {
     )
     .unwrap();
     std::fs::write(&file, &runs).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let errors = stdout.lines().filter(|line| line.starts_with("error"));
@@ -1311,7 +1317,10 @@ fn second[T](a: T, b: T) -> T { b }
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("small.aic");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let lines = stdout.lines().collect::<Vec<_>>();
@@ -1462,7 +1471,10 @@ fn a_small_function_in_its_caller_does_what_it_does_alone() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("returns.aic");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = Command::new(support::liyana())
+        .arg("run")
+        .arg(&file)
+        .output();
     let output = output.expect("run aic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let lines = stdout.lines().collect::<Vec<_>>();

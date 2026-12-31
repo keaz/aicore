@@ -1,8 +1,8 @@
 //! Forms of other languages (DIAG-T7, #552).
 //!
-//! The parser knows AICore only. When it stops at an error, [`FORMS`] has a look at the
+//! The parser knows Liyana only. When it stops at an error, [`FORMS`] has a look at the
 //! tokens there. For a form of another language the error is `E1325` and names the form of
-//! AICore, and the parser reads the file again with that form in its place. So one mistake
+//! Liyana, and the parser reads the file again with that form in its place. So one mistake
 //! is one error, the text after it is checked too, and a fix has the text that the parser
 //! has accepted. A program without errors never gets here.
 
@@ -64,7 +64,7 @@ fn text(it: &str) -> Part {
 }
 
 impl Found {
-    /// The form in the tokens `at` is `becomes` in AICore.
+    /// The form in the tokens `at` is `becomes` in Liyana.
     fn new(at: Range<usize>, becomes: Vec<Part>, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -602,7 +602,7 @@ pub(super) fn parse<'a>(
     }
 }
 
-/// Errors about the meaning of a text that has the form of AICore: a name that is there twice,
+/// Errors about the meaning of a text that has the form of Liyana: a name that is there twice,
 /// or an attribute that does not exist.
 const ERRORS_OF_MEANING: [&str; 4] = ["E1111", "E1245", "E1252", "E1376"];
 

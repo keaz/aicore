@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use aicore::codegen::{
+use liyana::codegen::{
     emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, LinkOptions,
 };
-use aicore::diagnostics::Severity;
-use aicore::driver::{run_frontend, FrontendOutput};
-use aicore::ir;
-use aicore::span::Span;
+use liyana::diagnostics::Severity;
+use liyana::driver::{run_frontend, FrontendOutput};
+use liyana::ir;
+use liyana::span::Span;
 
 use super::events::{Event, Origin, Trace};
 use super::llvm::Place;

@@ -3,13 +3,13 @@
 Build with deterministic metadata and optional hash verification:
 
 ```bash
-aic build examples/e7/cli_smoke.aic \
+liyana build examples/e7/cli_smoke.aic \
   -o target/e7/cli_smoke.hermetic \
   --manifest target/e7/build.json \
   --verify-hash <expected-sha256>
 ```
 
-Without `--manifest`, `aic build` writes no manifest.
+Without `--manifest`, `liyana build` writes no manifest.
 
 The manifest contains:
 

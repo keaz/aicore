@@ -8,7 +8,7 @@
 //! # The two measures of a text
 //!
 //! The length of a text counts bytes, and the indexes of `text[i]` count characters. No code
-//! in AICore can say what they are, so two functions in C define them: [`LENGTH`] gives the
+//! in Liyana can say what they are, so two functions in C define them: [`LENGTH`] gives the
 //! first one, and [`CHARACTERS`] the list with the second one as its length. **These are the
 //! only two functions of `std` that the proofs know by name**, and `Walk::measured` is the
 //! only place that uses the names. They stay for two reasons:

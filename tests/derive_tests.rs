@@ -1,14 +1,14 @@
 //! `#[derive(..)]` for the core traits and for JSON (TRAIT-T6, #482): derived traits do
 //! what an `impl` with the same rule does, in programs that run under
-//! `aic run --check-leaks`, and the diagnostics of derives that are not possible.
+//! `liyana run --check-leaks`, and the diagnostics of derives that are not possible.
 //!
-//! Every program here passes `aic check` first, so a program that the checker
+//! Every program here passes `liyana check` first, so a program that the checker
 //! accepts and the code generator refuses fails its test.
 
 use std::path::Path;
 use std::process::Command;
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -27,7 +27,7 @@ trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 "#;
 
 fn assert_file_lines(entry: &Path, expected: &[&str]) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(entry)
         .env("AIC_LEAK_TRACE", "1")

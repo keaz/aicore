@@ -12,9 +12,9 @@ This example demonstrates workspace package graphs with deterministic build orde
 ## Commands
 
 ```bash
-aic check examples/pkg/workspace_demo
-aic lock examples/pkg/workspace_demo
-aic build examples/pkg/workspace_demo
+liyana check examples/pkg/workspace_demo
+liyana lock examples/pkg/workspace_demo
+liyana build examples/pkg/workspace_demo
 ```
 
 ## Expected behavior

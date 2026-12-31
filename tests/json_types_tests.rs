@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::ast::{Item, TypeKind, Visibility};
-use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
+use liyana::ast::{Item, TypeKind, Visibility};
+use liyana::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
 
 mod support;
@@ -44,7 +44,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .current_dir(dir.path())

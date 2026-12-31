@@ -3,13 +3,13 @@
 //!
 //! A new number comes only with a change that breaks programs, so today only 1 exists, and no
 //! part of the compiler asks for the number of a package. The promise starts with version 1.0
-//! of `aic`. Until then, a package can have the key, and gets the rules of 1.0 for the
+//! of `liyana`. Until then, a package can have the key, and gets the rules of 1.0 for the
 //! unstable parts of `std` (`crate::unstable`).
 
 /// The newest version of the language that this compiler knows.
 pub const NEWEST: u32 = 1;
 
-/// This version of `aic`.
+/// This version of `liyana`.
 pub(crate) const AIC: &str = env!("CARGO_PKG_VERSION");
 
 /// Whether the version `aic` of the compiler gives the promise of version 1.0.
@@ -18,7 +18,7 @@ pub(crate) fn is_promised(aic: &str) -> bool {
     major.is_some_and(|major: u32| major >= 1)
 }
 
-/// The text of the `aic.toml` that `aic init` writes, in the version `aic` of the compiler.
+/// The text of the `aic.toml` that `liyana init` writes, in the version `aic` of the compiler.
 pub(crate) fn new_manifest(package: &str, main: &str, aic: &str) -> String {
     let language = match is_promised(aic) {
         true => format!("language = {NEWEST}\n"),

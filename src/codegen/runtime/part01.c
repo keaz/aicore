@@ -668,7 +668,7 @@ static int aic_rt_allocation_must_fail(void) {
 #endif
 
 /*
- * The counts of `aic run --count-memory` and `aic build --count-memory`, see
+ * The counts of `liyana run --count-memory` and `liyana build --count-memory`, see
  * docs/reference/memory-counts.md. In every other build the calls below are empty
  * macros, so a program has no trace of them.
  *
@@ -1082,7 +1082,7 @@ static int aic_rt_count_threads_run(void) {
     return 1;
 }
 
-/* Writes the counts, at the end of the program. `aic test` calls it at the end of a
+/* Writes the counts, at the end of the program. `liyana test` calls it at the end of a
  * test, so that its own work after the test does not count. */
 void aic_rt_count_end(void) {
     static atomic_flag has_ended = ATOMIC_FLAG_INIT;
@@ -3953,7 +3953,7 @@ static int aic_rt_sandbox_flag_enabled(const char* name, int default_value) {
     return 1;
 }
 
-/* What `aic run` or `aic test` allows this program. */
+/* What `liyana run` or `liyana test` allows this program. */
 typedef struct {
     int allow_fs;
     int allow_net;
@@ -5045,7 +5045,7 @@ void aic_rt_println_str(const char* ptr, int64_t len, int64_t cap) {
     }
 }
 
-/* The values of a property for `aic test`, which reads them from the real standard output.
+/* The values of a property for `liyana test`, which reads them from the real standard output.
    So this is the only output that the test isolation lets through. */
 void aic_rt_test_report(const char* ptr, int64_t len, int64_t cap) {
     (void)cap;

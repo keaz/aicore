@@ -1,13 +1,13 @@
-//! `aic testgen`: the generated tests pass for the program and fail when somebody
+//! `liyana testgen`: the generated tests pass for the program and fail when somebody
 //! breaks it (VERIFY-T12, #496).
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::driver::has_errors;
-use aicore::test_harness::HarnessMode;
-use aicore::testgen::{TestgenArtifact, TestgenResponse, TestgenStrategy};
+use liyana::driver::has_errors;
+use liyana::test_harness::HarnessMode;
+use liyana::testgen::{TestgenArtifact, TestgenResponse, TestgenStrategy};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -1203,7 +1203,7 @@ fn main() -> Int { low(2, 1) - 1 }
     );
     let again = generated(project.path(), TestgenStrategy::Boundary, "function low");
     assert_eq!(&only_artifact(&again).content, content);
-    // The file has a `main`, and `aic test` runs its tests.
+    // The file has a `main`, and `liyana test` runs its tests.
     assert_eq!(failing_files(project.path()), Vec::<String>::new());
 }
 
@@ -1290,7 +1290,7 @@ fn main() -> Int { 0 }
     );
     let error = |name| error(project.path(), Boundary, name, None);
     let wrong = error("function wrong");
-    assert!(wrong.contains("aic check"), "{wrong}");
+    assert!(wrong.contains("liyana check"), "{wrong}");
     assert!(wrong.contains("E12"), "{wrong}");
 
     write(

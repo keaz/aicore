@@ -24,7 +24,7 @@ A security problem is corrected as soon as possible, before other work. The proj
 |---|---|
 | `linux-x64` | Supported: CI runs all tests on it |
 | `macos-arm64` | Supported: CI runs the tests of programs and the compiler in AICore on it, and the maintainers run all tests before a push |
-| Linux on ARM, macOS on Intel | `aic` can be built from source. The project makes no download for it, and CI does not test it |
+| Linux on ARM, macOS on Intel | `liyana` can be built from source. The project makes no download for it, and CI does not test it |
 | Windows | Not supported at the moment. The tests do not pass, and a panic runs no `drop` methods there |
 
 ## How CI Checks This Page

@@ -5,8 +5,8 @@
     ownership-gate.py --against REF  also compare with the commit where this branch left REF
     ownership-gate.py --update       write the reports of this build, and print what changed
 
-`aic check --report-ownership=full` says for each function which operations it can do and
-which values get a second owner, and `aic diff --ownership` compares two such reports.
+`liyana check --report-ownership=full` says for each function which operations it can do and
+which values get a second owner, and `liyana diff --ownership` compares two such reports.
 Both only read the source, so this gate runs no program. The programs are those of
 `memory-counts.py`, which counts what they really do.
 
@@ -67,7 +67,7 @@ STD = "std"
 
 SHOWN_FUNCTIONS = 8
 
-# The verdicts of `aic diff --ownership`, and the word for a program that has one.
+# The verdicts of `liyana diff --ownership`, and the word for a program that has one.
 WORDS = {
     "worse": "worse",
     "review": "review",
@@ -106,7 +106,7 @@ class NotCompared(Exception):
 class Verdict(NamedTuple):
     word: str
     reason: str = ""
-    # The functions of `aic diff --ownership`, the worst first. `can_stop` has the kinds of
+    # The functions of `liyana diff --ownership`, the worst first. `can_stop` has the kinds of
     # findings that can stop a build, and `accepted` the exceptions for such findings.
     functions: list[dict] = []
     # What made a program worse: `the compiler`, `std`, or both.
@@ -130,9 +130,9 @@ def make_report(aic: str, source: Path, std: Path | None = None) -> bytes:
                 aic, "check", str(source), *options, scratch=Path(scratch), env=env
             )
         except subprocess.TimeoutExpired as error:
-            raise NotCompared(f"`aic check` did not end after {error.timeout:.0f} s") from error
+            raise NotCompared(f"`liyana check` did not end after {error.timeout:.0f} s") from error
     if result.returncode != 0:
-        raise NotCompared(f"`aic check` ended with {result.returncode}: {problem(result)}")
+        raise NotCompared(f"`liyana check` ended with {result.returncode}: {problem(result)}")
     return result.stdout
 
 
@@ -181,7 +181,7 @@ def readable(value: object, indent: int = 0) -> str:
 
 
 def stopping_kinds(function: dict) -> list[str]:
-    # `aic diff` is not sure that this is the function of before.
+    # `liyana diff` is not sure that this is the function of before.
     if function.get("match") == "maybe_renamed":
         return []
     kinds = [
@@ -236,12 +236,12 @@ def compare(aic: str, before: bytes | NotCompared | None, now: bytes | NotCompar
         try:
             result = examples.run_aic(aic, "diff", "--ownership", *files, "--json", scratch=scratch)
         except subprocess.TimeoutExpired as error:
-            return Verdict("not compared", f"`aic diff` did not end after {error.timeout:.0f} s")
+            return Verdict("not compared", f"`liyana diff` did not end after {error.timeout:.0f} s")
     try:
         comparison = json.loads(result.stdout)
         version = comparison["schema_version"]
     except (ValueError, KeyError, TypeError):
-        reason = f"`aic diff` ended with {result.returncode}: {first_error(result)}"
+        reason = f"`liyana diff` ended with {result.returncode}: {first_error(result)}"
         return Verdict("not compared", reason)
     if version.split(".")[0] != "1":
         return Verdict("not compared", f"the comparison has the form {version}, this needs 1.x")
@@ -373,8 +373,8 @@ def commands(title: str, program: str) -> list[str]:
     else:
         before = "before.json"
     lines = [
-        f"aic check {program} --report-ownership=full --json > now.json",
-        f"aic diff --ownership --before {before} --after now.json",
+        f"liyana check {program} --report-ownership=full --json > now.json",
+        f"liyana diff --ownership --before {before} --after now.json",
     ]
     if before == "before.json":
         file = f"{REVIEWED}/{Path(program).stem}.json"

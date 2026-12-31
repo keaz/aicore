@@ -1,8 +1,8 @@
 //! The text of `aic.toml` and `aic.workspace.toml`.
 //!
-//! Both are TOML with one value on each line; only a list can have several. A key or a section that `aic` does
-//! not know is a warning, because `aic` works without it. Each other line that
-//! `aic` cannot use is an error: without its value the program can be another one.
+//! Both are TOML with one value on each line; only a list can have several. A key or a section that `liyana` does
+//! not know is a warning, because `liyana` works without it. Each other line that
+//! `liyana` cannot use is an error: without its value the program can be another one.
 
 use std::path::Path;
 
@@ -429,28 +429,28 @@ impl Reader<'_> {
         }
         Err(Diagnostic::error(
             "E2130",
-            format!("this package needs `aic` in version `{needed}`, and this is `aic` {this}"),
+            format!("this package needs `liyana` in version `{needed}`, and this is `liyana` {this}"),
             self.file,
             value.span(),
         )
         .with_help(
-            "use an `aic` with this version, or change `aic` in `[package]` when the package works with this one",
+            "use a `liyana` with this version, or change `aic` in `[package]` when the package works with this one",
         ))
     }
 
-    /// The number of `language = 1`. The language of a newer `aic` is one clear error, before
-    /// this `aic` reads anything that it does not know.
+    /// The number of `language = 1`. The language of a newer `liyana` is one clear error, before
+    /// this `liyana` reads anything that it does not know.
     fn language(&self, value: Text, package: &str, aic: &str) -> Result<u32, Diagnostic> {
         let newest = language::NEWEST;
         match value.text.parse::<u32>() {
             Ok(number) if (1..=newest).contains(&number) => Ok(number),
             Ok(number) if number > newest => {
                 let message = format!(
-                    "the package `{package}` is written in language {number}, and this `aic` {aic} \
+                    "the package `{package}` is written in language {number}, and this `liyana` {aic} \
                      knows only the languages up to {newest}"
                 );
                 Err(Diagnostic::error("E2135", message, self.file, value.span())
-                    .with_help("use a newer version of `aic`"))
+                    .with_help("use a newer version of `liyana`"))
             }
             _ => Err(self.error(
                 value,
@@ -561,7 +561,7 @@ impl Reader<'_> {
                         value,
                         format!("the dependency `{name}` has no `path` and no `git`"),
                         format!(
-                            "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, `{name} = {{ git = \"...\", tag = \"v0.1.0\" }}` with its repository, or run `aic pkg install {name}`, which gets it from a registry and writes this line"
+                            "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, `{name} = {{ git = \"...\", tag = \"v0.1.0\" }}` with its repository, or run `liyana pkg install {name}`, which gets it from a registry and writes this line"
                         ),
                     ),
                 })
@@ -737,12 +737,12 @@ mod tests {
         assert_eq!(error.code, "E2135");
         assert_eq!(
             error.message,
-            "the package `tools` is written in language 2, and this `aic` 1.4.0 knows only the \
+            "the package `tools` is written in language 2, and this `liyana` 1.4.0 knows only the \
              languages up to 1"
         );
         let error = parse_for("1.4.0", "[package]\nlanguage = 9\n").expect_err("no name");
         assert!(error.message.contains("`demo`"), "{}", error.message);
-        // `aic` says more: which version has the language.
+        // `liyana` says more: which version has the language.
         let both = "[package]\nlanguage = 2\naic = \">=9.0.0\"\n";
         assert_eq!(parse_for("1.4.0", both).expect_err("newer").code, "E2130");
         for wrong in ["0", "-1", "\"1\"", "1.0", "new", ""] {

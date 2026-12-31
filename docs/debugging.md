@@ -5,7 +5,7 @@
 This workflow uses compiler-emitted debug metadata from:
 
 ```bash
-aic build <input.aic> --debug-info -o <output-binary>
+liyana build <input.aic> --debug-info -o <output-binary>
 ```
 
 `--debug-info` enables LLVM debug metadata and compiles with `clang -g`.
@@ -19,7 +19,7 @@ temporary folder of the build is not needed and is removed.
 Example:
 
 ```bash
-aic build examples/e5/panic_line_map.aic --debug-info -o target/debug/panic_line_map_dbg
+liyana build examples/e5/panic_line_map.aic --debug-info -o target/debug/panic_line_map_dbg
 ```
 
 Expected CLI output format:
@@ -34,7 +34,7 @@ Running the binary directly (outside a debugger) should still show source-mapped
 AICore panic at panic_line_map.aic:4:11: panic_line_map example
 ```
 
-The place is the file, the line and the column of the code that panics, also without `--debug-info`, with `--release` and in `aic test`:
+The place is the file, the line and the column of the code that panics, also without `--debug-info`, with `--release` and in `liyana test`:
 
 - The path starts at the folder of the project, such as `src/shop/stock.aic`, or at the folder of the file in a program without `aic.toml`. A file of another package has the name of this package in front, such as `util/src/half.aic`. The program never contains the other folders of the computer that built it.
 - A failed contract names the clause, a failed invariant the clause at the struct.
@@ -224,7 +224,7 @@ Notes:
 AICore exposes a DAP bridge command:
 
 ```bash
-aic debug dap
+liyana debug dap
 ```
 
 Backend resolution order:
@@ -240,4 +240,4 @@ For VSCode, use `tools/vscode-aic` and run the command palette action:
 AICore: Create launch.json
 ```
 
-The extension launches `aic debug dap` and auto-builds `.aic` entry files with `--debug-info`.
+The extension launches `liyana debug dap` and auto-builds `.aic` entry files with `--debug-info`.

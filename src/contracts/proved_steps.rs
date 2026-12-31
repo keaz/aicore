@@ -5,7 +5,7 @@
 //! are enough. Here the proof is that of [`places`](super::places), which also follows
 //! conditions, loops and the lengths of lists: `count += 1` below `if count < v.len()` has no
 //! check. A wrong proof would give a program a wrong number without a panic, so less counts
-//! here than for the list of `aic check --show-checks`:
+//! here than for the list of `liyana check --show-checks`:
 //!
 //! - No fact comes from an `ensures` clause of a C function, or from an invariant of a value
 //!   that the function did not make itself. Nobody has shown these.

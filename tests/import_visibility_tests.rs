@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use aicore::diagnostics::{Confidence, Diagnostic, Severity};
+use liyana::diagnostics::{Confidence, Diagnostic, Severity};
 use tempfile::TempDir;
 
 mod support;
@@ -56,7 +56,7 @@ fn errors(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 fn aic(root: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(root);
     command.output().expect("run aic")
 }

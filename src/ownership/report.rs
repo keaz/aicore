@@ -1,4 +1,4 @@
-//! The report of second owners: `aic check --report-shares`.
+//! The report of second owners: `liyana check --report-shares`.
 
 use std::fmt::Write;
 

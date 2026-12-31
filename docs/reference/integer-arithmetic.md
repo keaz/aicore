@@ -39,13 +39,13 @@ overflows (<MIN> / -1)`, and a zero divisor panics with
 A negated integer literal is a constant, not a negation at run time: `-128i8`
 is `Int8`'s minimum and does not trap, although `128i8` alone does not fit.
 
-When every operand of `+`, `-`, `*` or `/` is an integer literal, `aic check`
+When every operand of `+`, `-`, `*` or `/` is an integer literal, `liyana check`
 evaluates the operation, and a result that does not fit is the compile-time
 error `E1320` (`let b: UInt8 = 200 + 100;`). The evaluation is exact on every
 width, so a `UInt128` product above `Int128`'s maximum that fits `UInt128`
 (range `0..=340282366920938463463374607431768211455`) is accepted. A `const`
 initializer or struct field default that overflows is `E1317` instead. A
-literal division by zero (`5 / 0`) is not caught by `aic check`; it panics at
+literal division by zero (`5 / 0`) is not caught by `liyana check`; it panics at
 run time.
 
 ## Literal ranges
@@ -75,7 +75,7 @@ A literal outside its type is the compile-time error `E1204` (`E1234` for a
 pattern), with the type's range: `let x = 9223372036854775808;` (an `Int`),
 `let y: UInt64 = 18446744073709551616;`, `9223372036854775808i64` (only
 `-9223372036854775808i64` fits). A value above `UInt128`'s maximum is `E0004`.
-`aic check`, `aic build`, `const` evaluation and `aic fmt` use the same
+`liyana check`, `liyana build`, `const` evaluation and `liyana fmt` use the same
 exact value, for every type. One limit remains: the contract verifier reasons
 in `Int`, so a `requires` or `ensures` clause with a literal outside `Int`'s
 range stays a run-time check (`E4003` note).
@@ -151,7 +151,7 @@ fn bit(flags: UInt32, n: UInt32) -> Bool requires n < 32 {
 like the others: `x << 3`, `x << (n & 127)`, or a bound in `requires`. In optimized builds (`-O1` and
 above) LLVM removes further checks that its own range analysis proves.
 
-`aic check --show-checks` lists the operations that can still stop a program, and
+`liyana check --show-checks` lists the operations that can still stop a program, and
 what the compiler does not know about their values. It proves more than the list
 above, for example from the conditions of `if` and `while`. For `+` and `-` with at
 most 64 bits, a build leaves these checks out too
@@ -174,7 +174,7 @@ have no separate budget.
 ## Object and static library artifacts
 
 An overflow check (like a division or bounds check) panics through the runtime
-function `aic_rt_panic`. `aic build --artifact obj` emits the module object
+function `aic_rt_panic`. `liyana build --artifact obj` emits the module object
 without the runtime, and the runtime object inside an `--artifact lib` archive
 pulls in the whole runtime (TLS, sockets and their libraries). So that a C
 program can link either artifact on its own, the compiler gives the module a
@@ -220,7 +220,7 @@ optimization:
 | `x >> n` with `n: Int8 = -1` | panic `shift_out_of_range{op:shr,type:Int8}: Int8 shift amount is not in 0..8` |
 | `x >>>= n` with `n: UInt128 = 128` | panic `shift_out_of_range{op:ushr,type:UInt128}: UInt128 shift amount is not in 0..128` |
 
-When the amount is made of integer literals only and is not allowed, `aic check`
+When the amount is made of integer literals only and is not allowed, `liyana check`
 reports it: `E1320`, or `E1317` in a `const` initializer and in the default of a
 field.
 

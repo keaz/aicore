@@ -175,7 +175,7 @@ fn switch(view: View, i: Int, _code: String) -> Option[Found] {
     if !view.is(end - 1, RBrace) {
         return None;
     };
-    let message = "AICore has no `switch`: write `match x { 1 => a, 2 | 3 => b, _ => c }`";
+    let message = "Liyana has no `switch`: write `match x { 1 => a, 2 | 3 => b, _ => c }`";
     let found = Found::swap(run(start, end), "", message).with_help(
         "an arm of a `match` ends by itself, without a `break`, and all values need an arm",
     );
@@ -191,7 +191,7 @@ fn try_catch(view: View, i: Int, _code: String) -> Option[Found] {
     while view.is_word(end, ["catch", "except", "finally"]) {
         end = view.end_of_statement(end);
     };
-    let message = "AICore has no exceptions: a function that can fail gives a `Result[T, E]`";
+    let message = "Liyana has no exceptions: a function that can fail gives a `Result[T, E]`";
     let found = Found::swap(run(start, end), "", message).with_help(
         "`f()?` gives an error on to the caller, and `match f() { Ok(value) => a, Err(error) => b }` handles it",
     );
@@ -202,7 +202,7 @@ fn throw(view: View, i: Int, _code: String) -> Option[Found] {
     let start = statement_with(view, i, ["throw", "raise"])?;
     let end = view.end_from(start + 1);
     let becomes = [Written("return Err("), Kept(run(start + 1, end)), Written(")")];
-    let message = "AICore has no exceptions: write `return Err(e)` in a function that gives a `Result[T, E]`";
+    let message = "Liyana has no exceptions: write `return Err(e)` in a function that gives a `Result[T, E]`";
     let found = Found::new(run(start, end), becomes, message).with_help(
         "`panic(\"text\")` stops the program, for an error that nobody can handle",
     );
@@ -211,7 +211,7 @@ fn throw(view: View, i: Int, _code: String) -> Option[Found] {
 
 fn go(view: View, i: Int, _code: String) -> Option[Found] {
     let start = statement_with(view, i, ["go"])?;
-    let message = "AICore has no `go`: write `concurrent.try_spawn(|| -> () { f() })` with `import std.concurrent;`";
+    let message = "Liyana has no `go`: write `concurrent.try_spawn(|| -> () { f() })` with `import std.concurrent;`";
     let found = Found::swap(run(start, view.end_of_statement(start)), "", message).with_help(
         "`concurrent.join(task)` waits for the task and gives its result",
     );
@@ -220,7 +220,7 @@ fn go(view: View, i: Int, _code: String) -> Option[Found] {
 
 fn defer(view: View, i: Int, _code: String) -> Option[Found] {
     let start = statement_with(view, i, ["defer"])?;
-    let message = "AICore has no `defer`: a value with an `impl Drop` cleans up at the end of its block";
+    let message = "Liyana has no `defer`: a value with an `impl Drop` cleans up at the end of its block";
     let found = Found::swap(run(start, view.end_of_statement(start)), "", message).with_help(
         "`impl Drop[Lease] { fn drop(self: Lease) -> () { .. } }` runs on each way out of the block",
     );
@@ -230,7 +230,7 @@ fn defer(view: View, i: Int, _code: String) -> Option[Found] {
 /// `del x;` of Python, `delete x;` of C++.
 fn delete(view: View, i: Int, _code: String) -> Option[Found] {
     let start = statement_with(view, i, ["del", "delete"])?;
-    let message = "AICore frees a value at the end of its block";
+    let message = "Liyana frees a value at the end of its block";
     let found = Found::swap(run(start, view.end_of_statement(start)), "", message).with_help(
         "`map.remove(m, key)` takes one entry out of a `Map`, and `vec.remove_at(v, index)` one value out of a `Vec`",
     );
@@ -249,7 +249,7 @@ fn hash_comment(view: View, i: Int, _code: String) -> Option[Found] {
     let line = run(i, view.end_of_line(i));
     if view.touches_next(i) && view.is_word(i + 1, ["include", "define"]) {
         let help = "`import std.io;` makes the functions of a module visible, and `const LIMIT: Int = 5;` is a constant";
-        let found = Found::swap(line, "", "AICore has no preprocessor").with_help(help);
+        let found = Found::swap(line, "", "Liyana has no preprocessor").with_help(help);
         return Some(found.without_fix());
     };
     let mut found = Found::new(line, [], "a comment starts with `//`");

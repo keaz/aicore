@@ -26,7 +26,7 @@ async fn main() -> Int effects { io } capabilities { io } {
 
 ## Run it
 ```bash
-aic run examples/core/async_ping.aic
+liyana run examples/core/async_ping.aic
 ```
 
 Expected output:

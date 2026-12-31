@@ -612,7 +612,7 @@ fn main() -> Int {
     }
 }
 
-/// The code of a program that passes `aic check`.
+/// The code of a program that passes `liyana check`.
 fn emit_checked(src: &str) -> String {
     emit_checked_with(src, ALL_FUNCTIONS)
 }

@@ -4,7 +4,7 @@
     checks-gate.py            compare this build with benchmarks/checks/examples.json
     checks-gate.py --update   write the list of this build, and print what changed
 
-`aic check --show-checks` says for each place that can stop a program whether the compiler
+`liyana check --show-checks` says for each place that can stop a program whether the compiler
 proves that it does not. A change of the compiler can lose such a proof, and nobody sees it,
 because the program still has its check. This gate fails then. A place with a new proof is
 only a note, except when the program has no check there any more: then somebody has to look at

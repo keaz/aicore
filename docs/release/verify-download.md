@@ -81,22 +81,22 @@ Then put the program into a folder of your `PATH`, and write the standard librar
 mkdir -p "$HOME/.local/bin"
 cp "$NAME/aic" "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
-aic --version
-aic setup
+liyana --version
+liyana setup
 ```
 
 Add the line with `export` to the file of your shell, for example `~/.zshrc` or `~/.bashrc`.
 
-`aic` needs `clang` to build programs. On macOS, `xcode-select --install` installs it. For Linux, and for programs that open TLS connections, see the [setup guide](../local-machine-setup.md#1-prerequisites).
+`liyana` needs `clang` to build programs. On macOS, `xcode-select --install` installs it. For Linux, and for programs that open TLS connections, see the [setup guide](../local-machine-setup.md#1-prerequisites).
 
-The folder also has the licenses: `LICENSE-MIT` and `LICENSE-APACHE` for AICore, and `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` for software of other authors in the program `aic`. [COPYRIGHT.md](../../COPYRIGHT.md) explains them, also for the programs that you build. When you give `aic` to other people, give them these files too.
+The folder also has the licenses: `LICENSE-MIT` and `LICENSE-APACHE` for AICore, and `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` for software of other authors in the program `liyana`. [COPYRIGHT.md](../../COPYRIGHT.md) explains them, also for the programs that you build. When you give `liyana` to other people, give them these files too.
 
 ## 5. Try it
 
 ```bash
-aic init hello
-aic check hello
-aic run hello/src/main.aic
+liyana init hello
+liyana check hello
+liyana run hello/src/main.aic
 ```
 
 ## Windows

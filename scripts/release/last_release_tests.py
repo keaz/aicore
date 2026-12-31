@@ -33,7 +33,7 @@ NOT_FINISHING = {
     "examples/needs_library.aic": "needs a library",
 }
 """
-# `aic check FILE` and `aic build FILE -o OUTPUT`: a comment in the file says what fails.
+# `liyana check FILE` and `liyana build FILE -o OUTPUT`: a comment in the file says what fails.
 COMPILER = """#!/bin/sh
 grep -q "$1 fails" "$2" || exit 0
 echo "error[E1234]: broken"
@@ -73,7 +73,7 @@ class LastRelease(unittest.TestCase):
     def version(self, version: str, symbols: list[dict[str, object]], tag: bool = False,
                 deprecated: str = "", modules: str = "", items: str = "", changes: str = "",
                 ) -> None:
-        self.write("Cargo.toml", f'[package]\nname = "aicore"\nversion = "{version}"\n')
+        self.write("Cargo.toml", f'[package]\nname = "liyana"\nversion = "{version}"\n')
         self.write(last_release.BASELINE, json.dumps({"symbols": symbols}))
         policy = POLICY.format(deprecated=deprecated, modules=modules, items=items)
         self.write(last_release.POLICY, policy)
@@ -200,14 +200,14 @@ class LastRelease(unittest.TestCase):
 
         code, text = self.examples("")
         self.assertEqual(code, 1)
-        self.assertIn("examples/old.aic: it worked in v0.1.0, and `aic check` fails now", text)
-        self.assertIn("examples/deep/old_code.aic: it worked in v0.1.0, and `aic build` fails", text)
+        self.assertIn("examples/old.aic: it worked in v0.1.0, and `liyana check` fails now", text)
+        self.assertIn("examples/deep/old_code.aic: it worked in v0.1.0, and `liyana build` fails", text)
         self.assertIn("error[E1234]: broken", text)
 
         wrong = entries.replace("E1234", "E1111") + "examples/good.aic E1234 # x\n" \
             "examples/wrong.aic E1000 # x\n"
         code, text = self.examples(wrong)
-        self.assertIn("expects E1111, and `aic check` reports E1234", text)
+        self.assertIn("expects E1111, and `liyana check` reports E1234", text)
         self.assertIn("examples/good.aic: it works; remove it", text)
         self.assertIn("examples/wrong.aic: v0.1.0 has nothing with this name that worked", text)
 
@@ -255,7 +255,7 @@ exit 1
         self.assertIn("packages of v0.1.0: 1 programs", text)
         code, text = packages("#!/bin/sh\necho 'error[E1234]: broken'\nexit 1\n")
         self.assertEqual(code, 1)
-        self.assertIn("package:tools: it worked in v0.1.0, and `aic test` fails now", text)
+        self.assertIn("package:tools: it worked in v0.1.0, and `liyana test` fails now", text)
 
     def test_the_list_is_empty_after_1_0(self) -> None:
         release = last_release.Release("v1.0.0", (1, 0, 0))

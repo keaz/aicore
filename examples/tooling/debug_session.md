@@ -1,11 +1,11 @@
-# Example Debug Session (`aic build --debug-info`)
+# Example Debug Session (`liyana build --debug-info`)
 
 This is a concrete session you can replay locally.
 
 ## Build
 
 ```bash
-aic build examples/e5/panic_line_map.aic --debug-info -o target/debug/panic_line_map_dbg
+liyana build examples/e5/panic_line_map.aic --debug-info -o target/debug/panic_line_map_dbg
 ```
 
 Output:

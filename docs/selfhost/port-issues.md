@@ -14,7 +14,7 @@ This file has the text of each GitHub issue that is necessary to make the compil
 | Largest parts | code generation 70,588, type check 42,061, contracts 28,850, ownership 18,769, parser 15,548, cost 8,897 | the same, for each folder |
 | C runtime (stays in C) | 34,376 lines | `find src -name '*.c' -o -name '*.h'` |
 | Frozen compiler | 44,132 lines, 5 commands | `find compiler -name '*.aic'` |
-| Commands of `aic` | 45 | `enum` of commands in `src/main.rs` |
+| Commands of `liyana` | 45 | `enum` of commands in `src/main.rs` |
 | AICore files in the repository | 865 | `git ls-files '*.aic'` |
 | Test files in `tests/` | 129 files, 2,741 tests. 72 files call the Rust library, 57 only start the program | `grep -l "aicore::" tests/*.rs` |
 | Things to be ready first (`port-decision.md`) | all closed: #558, #562, #565, #567, #568, #573, #574 | `gh issue view` |
@@ -24,12 +24,12 @@ Three gaps of the language are known before the work starts:
 
 - A program cannot set the size of a stack. The Rust compiler runs on a thread with 64 MiB (`COMPILER_THREAD_STACK_BYTES`), because the parser and the type checker call themselves for each level of the source.
 - A `Map` cannot be a value in a `Map` (`E1362`), and `map.get` returns a copy of the value. The Rust compiler has 1,892 uses of `BTreeMap`, many of them with a map or a large struct as the value.
-- `aic` has no command that writes the tokens, and no option of `aic build` that writes only the LLVM text.
+- `liyana` has no command that writes the tokens, and no option of `liyana build` that writes only the LLVM text.
 
 ## Words Of This File
 
-- **Reference:** the Rust compiler, `aic`.
-- **Candidate:** the new compiler in AICore. Its proposed place is `compiler/aicc/`, and its program is `aicc` until it becomes `aic` (SELF-T36).
+- **Reference:** the Rust compiler, `liyana`.
+- **Candidate:** the new compiler in AICore. Its proposed place is `compiler/aicc/`, and its program is `aicc` until it becomes `liyana` (SELF-T36).
 - **Corpus:** all inputs of the comparison (SELF-T2).
 - **Equal:** the same bytes on standard output and standard error, and the same exit code, for one command and one entry of the corpus.
 - **Ratchet list:** the list of pairs (command, entry of the corpus) that must be equal. An issue adds pairs. No change removes a pair without a reason in the commit message.
@@ -53,7 +53,7 @@ Three gaps of the language are known before the work starts:
 | C | S2 | SELF-T14 to SELF-T21 | All diagnostics and the intermediate form are equal |
 | D | S3 | SELF-T22 to SELF-T26 | The LLVM text is equal, and built programs behave the same |
 | E | S4 | SELF-T27 to SELF-T32 | The candidate builds itself, and `make ci` passes with it |
-| F | S5 | SELF-T33 to SELF-T42, then #419 | The candidate is `aic`. The Rust compiler is removed or kept by a decision |
+| F | S5 | SELF-T33 to SELF-T42, then #419 | The candidate is `liyana`. The Rust compiler is removed or kept by a decision |
 
 Phases C and D can each have two or three sessions at the same time, because their issues touch different packages. All other issues go one after the other.
 
@@ -147,7 +147,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - **Milestone:** before S1. **Depends on:** SELF-T3. **Size:** M.
 
-**Problem.** A part can be compared only when the reference can write its result. Today this is true for the syntax tree (`aic ast --json`) and the intermediate form (`aic ir --emit json`). It is not true for the tokens and for the LLVM text. For names, types, ownership, proofs and costs, the forms exist in parts.
+**Problem.** A part can be compared only when the reference can write its result. Today this is true for the syntax tree (`liyana ast --json`) and the intermediate form (`liyana ir --emit json`). It is not true for the tokens and for the LLVM text. For names, types, ownership, proofs and costs, the forms exist in parts.
 
 **Scope.**
 
@@ -160,7 +160,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 - [ ] `docs/selfhost/port-interfaces.md` has a table: result, command, version of the form, milestone that uses it.
 - [ ] For each form, two runs of the reference are equal for the whole corpus (`make port-equal-all` with the reference on both sides).
 - [ ] The run in a second folder with another path gives the same bytes.
-- [ ] `aic build` has an option that writes the LLVM text and starts no `clang`.
+- [ ] `liyana build` has an option that writes the LLVM text and starts no `clang`.
 - [ ] A unit test for each new form, with a program that has an error.
 
 **Out of scope.** A change of what the compiler does.
@@ -181,7 +181,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - [ ] Each tracked file under `src/` has an entry. A new file without an entry makes `make ci` fail.
 - [ ] A new diagnostic code in `src/diagnostic_codes.rs` without new generated files makes `make ci` fail. A test proves it.
-- [ ] The generated AICore files pass `aic check` and `aic fmt --check`.
+- [ ] The generated AICore files pass `liyana check` and `liyana fmt --check`.
 - [ ] `make port-status` prints the report.
 
 **Out of scope.** The use of the tables (from SELF-T9 on).
@@ -226,7 +226,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 - [ ] The measurement is in the issue, before and after.
 - [ ] The read without a copy is at most 1.5 times slower than `BTreeMap::get` of Rust for the measured program.
 - [ ] `map.get` keeps its meaning. No existing program changes.
-- [ ] Wrong uses (a change of the map while a value is borrowed) are errors of `aic check` with a code of their own, and a test covers each.
+- [ ] Wrong uses (a change of the map while a value is borrowed) are errors of `liyana check` with a code of their own, and a test covers each.
 - [ ] `docs/reference/maps-and-sets.md` has the new rules, and an example runs in CI.
 - [ ] `make memory-fuzz`, `make examples-asan-check` and `make ownership-check` pass.
 
@@ -240,8 +240,8 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - `compiler/aicc/` as a workspace: `libs/source`, `libs/diagnostics`, `libs/json_text`, `libs/tables` (SELF-T5) and `tools/aicc`.
 - `aicc` has `--version` and refuses each other command with one fixed diagnostic.
-- `make port-build` builds `aicc` with the reference, and `make port-test` runs `aic test` for each package. Both are parts of `make ci`.
-- Rules that CI checks for all sources of the candidate: `aic fmt --check`, `aic check --warn-unused` without a finding, no function with more than a fixed number of lines (proposed: 150), and `make port-names-check`: no text of the candidate names a file, a function or a package of the repository.
+- `make port-build` builds `aicc` with the reference, and `make port-test` runs `liyana test` for each package. Both are parts of `make ci`.
+- Rules that CI checks for all sources of the candidate: `liyana fmt --check`, `liyana check --warn-unused` without a finding, no function with more than a fixed number of lines (proposed: 150), and `make port-names-check`: no text of the candidate names a file, a function or a package of the repository.
 - `libs/json_text` writes numbers, texts and nested values as `serde_json` does, in the short and in the long form.
 - `libs/diagnostics` writes a diagnostic as text and as JSON as `src/diagnostics.rs` does.
 
@@ -272,7 +272,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 - [ ] `tokens` is equal for all entries of the corpus, also for those with errors. The pairs are on the ratchet list.
 - [ ] The files of `tests/fuzz/corpus` and `tests/fuzz/regressions` are equal too, and no input ends `aicc` with a panic.
 - [ ] Time and memory ratio for the whole corpus are in the issue.
-- [ ] The unit tests of `src/lexer.rs` exist as tests of the package, and `aic test` runs them.
+- [ ] The unit tests of `src/lexer.rs` exist as tests of the package, and `liyana test` runs them.
 - [ ] The ledger says `equal` for the files of the lexer.
 
 ### [SELF-T10] The syntax tree and `ast --json`
@@ -337,7 +337,7 @@ The epic lists SELF-T1 to SELF-T42 and #419 with their state, and it links this 
 
 - [ ] `rg -n "aic_selfhost|selfhost-bootstrap|compiler/aic/"` finds only the change log and the records of decisions.
 - [ ] `make ci` passes, and the issue names how much shorter it is.
-- [ ] `docs/cli-contract.md` and the help text of `aic` have no removed mode. A removed mode gives an error that names the record.
+- [ ] `docs/cli-contract.md` and the help text of `liyana` have no removed mode. A removed mode gives an error that names the record.
 - [ ] `CHANGELOG.md` has the removal. #419 has a comment with the new evidence (the ledger).
 - [ ] All links of `docs/` work (`make docs-check`).
 
@@ -359,7 +359,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - [ ] The form "resolved modules and names" is equal for all entries of the corpus.
 - [ ] All diagnostics of these parts (the `E21xx` codes, and the codes for imports and visibility) are equal for the entries that have them.
-- [ ] `std` is embedded in `aicc` in the same way as in `aic`, and `AIC_STD_ROOT` has the same effect.
+- [ ] `std` is embedded in `aicc` in the same way as in `liyana`, and `AIC_STD_ROOT` has the same effect.
 - [ ] A workspace and a package with a git dependency in the cache are entries of the corpus and are equal.
 
 ### [SELF-T15] Type check 1: declarations, generics, traits and associated types
@@ -452,7 +452,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S2. **Depends on:** SELF-T17 to SELF-T20. **Size:** L.
 
-**Problem.** Rust source: `src/ir.rs`, `src/ir_builder.rs`, `src/ir_builder/`, `src/template_lowering.rs`, `src/mangle.rs` (about 4,400 lines). After this issue, the candidate does all of `aic check`.
+**Problem.** Rust source: `src/ir.rs`, `src/ir_builder.rs`, `src/ir_builder/`, `src/template_lowering.rs`, `src/mangle.rs` (about 4,400 lines). After this issue, the candidate does all of `liyana check`.
 
 **Scope.** The intermediate form with its identifiers (`docs/id-allocation.md`), `aicc ir --emit json` and `--emit text`, `ir-migrate`, and the gate.
 
@@ -483,7 +483,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 **Acceptance criteria.**
 
 - [ ] The LLVM text at `-O0` is equal for all entries of the corpus that use only these parts. The issue names the count.
-- [ ] A program that adds two numbers builds with `aicc`, runs, and overflows with the same message and exit code as with `aic`.
+- [ ] A program that adds two numbers builds with `aicc`, runs, and overflows with the same message and exit code as with `liyana`.
 - [ ] The order of all functions, types and names in the text does not depend on a hash or on a thread. Two runs are equal.
 
 ### [SELF-T23] Code generation 2: generics, traits, closures, collections and texts
@@ -520,7 +520,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Problem.** A build has options that change the text: `-O0` to `-O3`, `--release`, debug information with files, lines and variables (#567), only reachable functions (#562), `internal`, sanitizers, counters for memory, coverage, the kind of the result (program, object, library), and `--target`.
 
-**Scope.** All options of `aic build` and `aic run` that change the LLVM text, and all targets that the reference accepts on Linux and macOS, with WebAssembly.
+**Scope.** All options of `liyana build` and `liyana run` that change the LLVM text, and all targets that the reference accepts on Linux and macOS, with WebAssembly.
 
 **Acceptance criteria.**
 
@@ -532,7 +532,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S3. **Depends on:** SELF-T25. **Size:** L.
 
-**Problem.** Rust source: `src/codegen/objects.rs`, `src/codegen/parts.rs`, `src/toolchain.rs`, `src/build_cache.rs`, `src/build.rs`, and the C runtime that `aic` carries in itself. After this issue, `aicc build` gives a program without the reference.
+**Problem.** Rust source: `src/codegen/objects.rs`, `src/codegen/parts.rs`, `src/toolchain.rs`, `src/build_cache.rs`, `src/build.rs`, and the C runtime that `liyana` carries in itself. After this issue, `aicc build` gives a program without the reference.
 
 **Scope.** Find and check `clang`, write the C runtime or use the prepared one (#566), compile the parts in parallel, reuse the results of the last build (#574) with the same keys, link with the same arguments, optimization across the runtime. `clang` starts with a list of arguments (#558). The gate.
 
@@ -554,9 +554,9 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S4. **Depends on:** SELF-T26. **Size:** L.
 
-**Problem.** `aic` reads its command line with the Rust library `clap`. The help texts, the errors for a wrong option and the exit codes are a contract (`docs/cli-contract.md`, `src/cli_contract.rs`). `std.args` left `std` with #559, so the candidate needs its own reader.
+**Problem.** `liyana` reads its command line with the Rust library `clap`. The help texts, the errors for a wrong option and the exit codes are a contract (`docs/cli-contract.md`, `src/cli_contract.rs`). `std.args` left `std` with #559, so the candidate needs its own reader.
 
-**Scope.** A reader for the command line in `compiler/aicc/libs/cli`, written for the candidate and not for `std`. The five commands with all their options, the environment variables that `aic` reads, colours and the check for a terminal, `--json` everywhere, the exit codes, and `run` with the exit code of the program (#538).
+**Scope.** A reader for the command line in `compiler/aicc/libs/cli`, written for the candidate and not for `std`. The five commands with all their options, the environment variables that `liyana` reads, colours and the check for a terminal, `--json` everywhere, the exit codes, and `run` with the exit code of the program (#538).
 
 **Acceptance criteria.**
 
@@ -571,7 +571,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Problem.** Rust source: `src/package_workflow.rs`, `src/package_workflow/`, `src/package_git.rs`, `src/package_git/`, `src/package_registry.rs`, `src/migration.rs`, `src/migration/` (about 7,700 lines).
 
-**Scope.** `aic lock`, `aic pkg`, `aic init`, `aic setup`, `aic cache`, `aic migrate`: fetch a git dependency with the installed `git`, the cache for all projects, `--offline`, checksums with SHA-256, one version of each package, and the check `aic = ">=..."`.
+**Scope.** `liyana lock`, `liyana pkg`, `liyana init`, `liyana setup`, `liyana cache`, `liyana migrate`: fetch a git dependency with the installed `git`, the cache for all projects, `--offline`, checksums with SHA-256, one version of each package, and the check `aic = ">=..."`.
 
 **Acceptance criteria.**
 
@@ -580,7 +580,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 - [ ] `tests/check_package_tests.rs` and the package tests of `tests/e7_*` pass with the candidate.
 - [ ] An address of a repository cannot start another command. The test of the reference runs with the candidate.
 
-### [SELF-T29] `aic test`
+### [SELF-T29] `liyana test`
 
 - **Milestone:** S4. **Depends on:** SELF-T27. Can go at the same time as SELF-T28. **Size:** L.
 
@@ -593,7 +593,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 - [ ] `test --json` is equal for all packages of `examples/test/` and for the tests of `std`.
 - [ ] The order of the report does not depend on the number of jobs.
 - [ ] `make std-doc-check` passes with the candidate.
-- [ ] `aicc test` runs all tests of `compiler/aicc/`, with the same results as `aic test`.
+- [ ] `aicc test` runs all tests of `compiler/aicc/`, with the same results as `liyana test`.
 
 ### [SELF-T30] The tests of the repository run with either compiler
 
@@ -635,7 +635,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S4. **Depends on:** SELF-T30, SELF-T31. **Size:** L.
 
-**Problem.** Until now, each part was compared alone. The gate proves that the candidate does the work of `aic` in all checks of the project.
+**Problem.** Until now, each part was compared alone. The gate proves that the candidate does the work of `liyana` in all checks of the project.
 
 **Scope.** `make ci AIC_UNDER_TEST=<stage 2>` for each target that needs only the thirteen commands of S4. A target that needs another command uses the reference for that command, and the issue lists these targets. A CI job runs the gate on each push to `main`.
 
@@ -705,7 +705,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 **Scope.**
 
 - The release has both programs. The thirteen commands of S4 use the candidate: `check`, `build`, `run`, `test`, `ast`, `ir`, `ir-migrate`, `lock`, `pkg`, `init`, `setup`, `cache` and `migrate`. `--compiler-mode reference` and `AIC_COMPILER_MODE=reference` use the Rust compiler for one command or for all. The other commands use the Rust compiler until SELF-T37 to SELF-T39 are done.
-- `aic --version` names both compilers. `aic check --compare` runs both and prints a difference in a form that a user can put into an issue.
+- `liyana --version` names both compilers. `liyana check --compare` runs both and prints a difference in a form that a user can put into an issue.
 - The release workflow runs its checks for both modes, and the packages build in both modes.
 - An issue template "The two compilers differ".
 
@@ -721,7 +721,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S5. **Depends on:** SELF-T32. Can go at the same time as SELF-T33 to SELF-T36. **Size:** XL.
 
-**Problem.** `aic` has 45 commands. The candidate has thirteen after S4. `port-decision.md` says that the others "come last, or stay in Rust". While one of them uses the Rust front end, the Rust compiler cannot go away.
+**Problem.** `liyana` has 45 commands. The candidate has thirteen after S4. `port-decision.md` says that the others "come last, or stay in Rust". While one of them uses the Rust front end, the Rust compiler cannot go away.
 
 **Scope.**
 
@@ -768,7 +768,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 - **Milestone:** S5. **Depends on:** SELF-T36. **Size:** M.
 
-**Problem.** When the Rust compiler is gone, the source of `aic` can be built only by an `aic`. A new developer, a CI job and a packager need one command that gets a trusted older `aic` and builds the new one.
+**Problem.** When the Rust compiler is gone, the source of `liyana` can be built only by a `liyana`. A new developer, a CI job and a packager need one command that gets a trusted older `liyana` and builds the new one.
 
 **Scope.**
 
@@ -779,7 +779,7 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Acceptance criteria.**
 
-- [ ] On a new machine with only `git`, `make`, `python3` and `clang` (a CI job on Linux and on macOS), `make bootstrap` gives an `aic` that passes `make ci-fast`.
+- [ ] On a new machine with only `git`, `make`, `python3` and `clang` (a CI job on Linux and on macOS), `make bootstrap` gives a `liyana` that passes `make ci-fast`.
 - [ ] A seed with a wrong checksum stops the build before it runs the file.
 - [ ] The release workflow builds the release with the seed, and the result has the same bytes as stage 3 of a second build on another runner.
 - [ ] `docs/local-machine-setup.md` and `CONTRIBUTING.md` have the new first steps.
@@ -792,9 +792,9 @@ Each issue of this phase adds its diagnostics to the ratchet list in this way: a
 
 **Scope.**
 
-- `make ci` runs with the candidate alone: its tests with `aic test`, the ratchet list replaced by the tests that SELF-T30 names, and the rules of SELF-T8 in the place of `clippy`.
+- `make ci` runs with the candidate alone: its tests with `liyana test`, the ratchet list replaced by the tests that SELF-T30 names, and the rules of SELF-T8 in the place of `clippy`.
 - The tests of the state `program` move from Rust test files to a form that needs no `cargo`.
-- The release files: a list of the parts of `aic` without `Cargo.lock`, the licenses of the C runtime and of the libraries that it links, the checksums of the sources, the attestation. `make security-audit` and `make repro-check` get new content.
+- The release files: a list of the parts of `liyana` without `Cargo.lock`, the licenses of the C runtime and of the libraries that it links, the checksums of the sources, the attestation. `make security-audit` and `make repro-check` get new content.
 
 **Acceptance criteria.**
 

@@ -23,7 +23,7 @@ class Exemption(NamedTuple):
     program: str
     # The function as the gate names it.
     function: str
-    # A `kind` of `aic diff --ownership`, or a count such as `copy.count`.
+    # A `kind` of `liyana diff --ownership`, or a count such as `copy.count`.
     kind: str
     owner: str
     reason: str
@@ -53,7 +53,7 @@ def is_day(text: str) -> bool:
 
 def is_count(kind: str) -> bool:
     """The counts of `memory-counts.py` have a point in their name, the kinds of
-    `aic diff --ownership` have none."""
+    `liyana diff --ownership` have none."""
     return "." in kind
 
 

@@ -111,6 +111,6 @@ def prepare(repo: Path, scratch: Path) -> None:
 
 def build(repo: Path, scratch: Path, target: Path) -> Path:
     prepare(repo, scratch)
-    subprocess.run(["cargo", "build", "--bin", "aic", "--locked", "--release"],
+    subprocess.run(["cargo", "build", "--bin", "liyana", "--locked", "--release"],
                    cwd=scratch, check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
-    return target / "release" / ("aic.exe" if os.name == "nt" else "aic")
+    return target / "release" / ("liyana.exe" if os.name == "nt" else "liyana")

@@ -24,7 +24,7 @@ This workflow demonstrates deterministic UTF-8 validation and lossy decoding for
 Run:
 
 ```bash
-cargo run --quiet --bin aic -- run examples/data/string_encoding.aic
+cargo run --quiet --bin liyana -- run examples/data/string_encoding.aic
 ```
 
 Expected output: `42`.
@@ -40,7 +40,7 @@ fn main() -> Int {
 }
 ```
 
-`aic check` reports that the call breaks the clause of `repeat`:
+`liyana check` reports that the call breaks the clause of `repeat`:
 
 ```text
 error[E4006]: 'repeat' requires `count >= 0`, but `count` is `-1` here

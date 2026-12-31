@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 #[path = "newtype_tests/facts.rs"]
@@ -31,7 +31,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 }
 
 fn run(entry: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(entry)
         .env("AIC_LEAK_TRACE", "1")

@@ -161,17 +161,17 @@ See `docs/data-text/cookbook.md` for ingest-transform-emit patterns, including t
 ## CI Validation Commands
 
 ```bash
-cargo run --quiet --bin aic -- run examples/data/log_parse_regex.aic
-cargo run --quiet --bin aic -- run examples/data/regex_capture_groups.aic
-cargo run --quiet --bin aic -- run examples/data/config_json.aic
-cargo run --quiet --bin aic -- run examples/data/serde_models.aic
-cargo run --quiet --bin aic -- run examples/data/serde_negative_cases.aic
-cargo run --quiet --bin aic -- run examples/data/address_parts.aic
-cargo run --quiet --bin aic -- run examples/data/audit_timestamps.aic
-cargo run --quiet --bin aic -- run examples/data/time_utils.aic
-cargo run --quiet --bin aic -- run examples/data/bytes_api_roundtrip.aic
-cargo run --quiet --bin aic -- run examples/data/ingest_transform_emit.aic
-cargo run --quiet --bin aic -- run examples/data/data_stack_negative_cases.aic
+cargo run --quiet --bin liyana -- run examples/data/log_parse_regex.aic
+cargo run --quiet --bin liyana -- run examples/data/regex_capture_groups.aic
+cargo run --quiet --bin liyana -- run examples/data/config_json.aic
+cargo run --quiet --bin liyana -- run examples/data/serde_models.aic
+cargo run --quiet --bin liyana -- run examples/data/serde_negative_cases.aic
+cargo run --quiet --bin liyana -- run examples/data/address_parts.aic
+cargo run --quiet --bin liyana -- run examples/data/audit_timestamps.aic
+cargo run --quiet --bin liyana -- run examples/data/time_utils.aic
+cargo run --quiet --bin liyana -- run examples/data/bytes_api_roundtrip.aic
+cargo run --quiet --bin liyana -- run examples/data/ingest_transform_emit.aic
+cargo run --quiet --bin liyana -- run examples/data/data_stack_negative_cases.aic
 ```
 
 Each command above is expected to print `42` on the last line.

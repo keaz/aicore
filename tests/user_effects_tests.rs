@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
-use aicore::driver::FrontendOptions;
-use aicore::unused_analysis::analyze_unused_warnings;
+use liyana::diagnostics::Diagnostic;
+use liyana::driver::FrontendOptions;
+use liyana::unused_analysis::analyze_unused_warnings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -57,7 +57,7 @@ fn messages(source: &str) -> Vec<String> {
 }
 
 fn aic(args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).output().expect("run aic")
 }
 
@@ -316,7 +316,7 @@ fn an_effect_needs_the_import_of_its_module() {
     );
 }
 
-/// `aic diag apply-fixes` writes the effect of a function two calls away, and the
+/// `liyana diag apply-fixes` writes the effect of a function two calls away, and the
 /// import that its name needs.
 #[test]
 fn fixes_write_the_effect_and_its_import() {

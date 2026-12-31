@@ -51,8 +51,8 @@ pub(crate) fn kind_of(address: &str) -> Result<Kind, Problem> {
             ("https" | "ssh", _) => {}
             _ => {
                 return Err(format!(
-                    "begins with `{scheme}://`, and `aic` gets packages only over `https` and `ssh`"
-                ))
+                "begins with `{scheme}://`, and `liyana` gets packages only over `https` and `ssh`"
+            ))
             }
         }
         return check_server(user, host, path);

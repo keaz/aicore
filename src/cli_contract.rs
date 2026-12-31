@@ -3,6 +3,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const CLI_CONTRACT_VERSION: &str = "1.0";
+/// The name of the command, and the older names that still start it. See `src/bin/aic.rs`.
+pub const CLI_NAME: &str = "liyana";
+pub const CLI_FORMER_NAMES: &[&str] = &["aic"];
+/// The protocol keeps the name that it had before the command became `liyana`.
 pub const CLI_JSON_PROTOCOL_NAME: &str = "aic-compiler-json";
 /// The version of an answer when the call names none.
 pub const CLI_JSON_PROTOCOL_DEFAULT_VERSION: &str = "1.0";
@@ -44,13 +48,13 @@ pub struct SurfaceSchemaContract {
 pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "init",
-        description: "Initialize a new AICore project scaffold",
+        description: "Initialize a new Liyana project scaffold",
         stable_flags: &[],
         output_modes: &["text"],
     },
     CommandContract {
         name: "setup",
-        description: "Install AICore standard library into global toolchain location",
+        description: "Install Liyana standard library into global toolchain location",
         stable_flags: &["--std-root"],
         output_modes: &["text"],
     },
@@ -370,7 +374,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     },
     CommandContract {
         name: "debug",
-        description: "Run Debug Adapter Protocol bridge (`aic debug dap`)",
+        description: "Run Debug Adapter Protocol bridge (`liyana debug dap`)",
         stable_flags: &["subcommands:dap", "dap --adapter"],
         output_modes: &["dap-stdio"],
     },
@@ -475,7 +479,7 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         phase: "check",
         schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
         example_path: "examples/agent/protocol_check.json",
-        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`, and `aic check --show-panics --json`, with `panics`.",
+        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `liyana check --report-shares --json`, with `shares`, and `liyana check --show-panics --json`, with `panics`.",
     },
     PhaseSchemaContract {
         phase: "ownership",
@@ -586,12 +590,12 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
     SurfaceSchemaContract {
         surface: "cli.ast --json",
         schema_path: "docs/agent-tooling/schemas/ast-response.schema.json",
-        description: "Typed AST/IR metadata envelope emitted by `aic ast --json`.",
+        description: "Typed AST/IR metadata envelope emitted by `liyana ast --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.check --json",
         schema_path: "docs/diagnostics.schema.json",
-        description: "Raw diagnostics array emitted by `aic check --json`.",
+        description: "Raw diagnostics array emitted by `liyana check --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.check --report-shares --json",
@@ -636,57 +640,57 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
     SurfaceSchemaContract {
         surface: "cli.context --json",
         schema_path: "docs/agent-tooling/schemas/context-response.schema.json",
-        description: "Context-window response emitted by `aic context --json`.",
+        description: "Context-window response emitted by `liyana context --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.diag --json",
         schema_path: "docs/diagnostics.schema.json",
-        description: "Raw diagnostics array emitted by `aic diag --json`.",
+        description: "Raw diagnostics array emitted by `liyana diag --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.diag apply-fixes --json",
         schema_path: "docs/agent-tooling/schemas/fix-response.schema.json",
-        description: "Autofix envelope emitted by `aic diag apply-fixes --json`.",
+        description: "Autofix envelope emitted by `liyana diag apply-fixes --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.patch --json",
         schema_path: "docs/agent-tooling/schemas/patch-response.schema.json",
-        description: "Patch preview/apply envelope emitted by `aic patch --json`.",
+        description: "Patch preview/apply envelope emitted by `liyana patch --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.query --json",
         schema_path: "docs/agent-tooling/schemas/query-response.schema.json",
-        description: "Semantic query envelope emitted by `aic query --json`.",
+        description: "Semantic query envelope emitted by `liyana query --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.session --json",
         schema_path: "docs/agent-tooling/schemas/session-response.schema.json",
-        description: "Session/lock/conflict/merge envelope emitted by `aic session ... --json`.",
+        description: "Session/lock/conflict/merge envelope emitted by `liyana session ... --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.suggest --json",
         schema_path: "docs/agent-tooling/schemas/suggest-response.schema.json",
-        description: "Suggestion envelope emitted by `aic suggest --json`.",
+        description: "Suggestion envelope emitted by `liyana suggest --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.symbols --json",
         schema_path: "docs/agent-tooling/schemas/symbols-response.schema.json",
-        description: "Workspace symbol index envelope emitted by `aic symbols --json`.",
+        description: "Workspace symbol index envelope emitted by `liyana symbols --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.testgen --json",
         schema_path: "docs/agent-tooling/schemas/testgen-response.schema.json",
-        description: "Test generation envelope emitted by `aic testgen --json`.",
+        description: "Test generation envelope emitted by `liyana testgen --json`.",
     },
     SurfaceSchemaContract {
         surface: "cli.validate-call",
         schema_path: "docs/agent-tooling/schemas/validate-call-response.schema.json",
-        description: "Validate-call envelope emitted by `aic validate-call`.",
+        description: "Validate-call envelope emitted by `liyana validate-call`.",
     },
     SurfaceSchemaContract {
         surface: "cli.validate-type",
         schema_path: "docs/agent-tooling/schemas/validate-type-response.schema.json",
-        description: "Validate-type envelope emitted by `aic validate-type`.",
+        description: "Validate-type envelope emitted by `liyana validate-type`.",
     },
     SurfaceSchemaContract {
         surface: "daemon.build",
@@ -733,7 +737,7 @@ pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[
 pub fn parse_protocol_flag(raw: &str) -> Result<&'static str, String> {
     let supported = CLI_JSON_PROTOCOL_SUPPORTED_VERSIONS.join(", ");
     let (version, _) = negotiate_protocol_version(&[raw.trim().to_string()]);
-    version.ok_or_else(|| format!("this `aic` has the versions {supported}"))
+    version.ok_or_else(|| format!("this `liyana` has the versions {supported}"))
 }
 
 pub fn contract_json(requested_versions: &[String]) -> Value {
@@ -773,6 +777,7 @@ pub fn contract_json(requested_versions: &[String]) -> Value {
 
     serde_json::json!({
         "version": CLI_CONTRACT_VERSION,
+        "command": { "name": CLI_NAME, "former_names": CLI_FORMER_NAMES },
         "exit_codes": {
             EXIT_OK.to_string(): "success",
             EXIT_DIAGNOSTIC_ERROR.to_string(): "diagnostic or runtime failure",
@@ -886,6 +891,8 @@ mod tests {
             .find(|schema| schema.phase == "check")
             .expect("check schema contract");
         assert_eq!(value["version"], "1.0");
+        assert_eq!(value["command"]["name"], "liyana");
+        assert_eq!(value["command"]["former_names"], serde_json::json!(["aic"]));
         assert!(value["commands"].is_array());
         assert!(value["exit_codes"].is_object());
         assert_eq!(value["protocol"]["name"], "aic-compiler-json");

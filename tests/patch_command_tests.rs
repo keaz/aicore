@@ -1,4 +1,4 @@
-//! `aic patch` and the other commands of a project agree with each other (#632).
+//! `liyana patch` and the other commands of a project agree with each other (#632).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -37,7 +37,7 @@ impl Project {
     }
 
     fn aic(&self, args: &[&str]) -> Output {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(self.root());
         command.output().expect("run aic")
     }
@@ -76,7 +76,7 @@ impl Project {
         found
     }
 
-    /// The code, the message and the place of each error of `aic check .`.
+    /// The code, the message and the place of each error of `liyana check .`.
     fn errors(&self) -> Vec<(String, String)> {
         let found = self.json(&["check", ".", "--json"]);
         let found = found.as_array().expect("an array").iter();
@@ -91,7 +91,7 @@ impl Project {
         found.collect()
     }
 
-    /// Both modes refuse the operations because of the errors that `aic check` has for the
+    /// Both modes refuse the operations because of the errors that `liyana check` has for the
     /// same text, and change no file. Gives the codes and the message.
     fn assert_same_errors(&self, operations: Value) -> (Vec<String>, String) {
         let before = self.files();
@@ -167,7 +167,7 @@ fn a_patch_has_the_open_places_of_a_strict_package() {
     assert_eq!(project.errors(), []);
 }
 
-/// `aic check .` checks each file under `src`, also when `main` does not use it.
+/// `liyana check .` checks each file under `src`, also when `main` does not use it.
 #[test]
 fn a_patch_has_the_errors_of_files_that_the_main_program_does_not_use() {
     let lib = "module demo.lib;\n\npub fn one() -> Int {\n    1\n}\n";

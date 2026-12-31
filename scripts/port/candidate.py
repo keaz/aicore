@@ -50,7 +50,7 @@ def run(aic: str, *arguments: str, root: Path) -> subprocess.CompletedProcess[st
 def long_functions(aic: str, file: str, root: Path) -> Iterator[str]:
     done = run(aic, "metrics", file, root=root)
     if done.returncode:
-        yield f"{file}: `aic metrics` fails:\n{done.stdout}{done.stderr}".rstrip()
+        yield f"{file}: `liyana metrics` fails:\n{done.stdout}{done.stderr}".rstrip()
         return
     for function in json.loads(done.stdout)["functions"]:
         if function["lines"] > MOST_LINES:
@@ -63,7 +63,7 @@ def long_functions(aic: str, file: str, root: Path) -> Iterator[str]:
 def problems_of_file(aic: str, file: str, root: Path) -> list[str]:
     found = []
     if run(aic, "fmt", "--check", file, root=root).returncode:
-        found.append(f"{file}: not formatted, or wrong syntax. Run `aic fmt {file}`")
+        found.append(f"{file}: not formatted, or wrong syntax. Run `liyana fmt {file}`")
     if not file.startswith(GENERATED):
         found += long_functions(aic, file, root)
     return found
@@ -74,7 +74,7 @@ def problems_of_check(aic: str, root: Path) -> list[str]:
     if done.returncode == 0 and json.loads(done.stdout) == []:
         return []
     shown = run(aic, "check", "--warn-unused", str(CANDIDATE), root=root)
-    return [f"`aic check --warn-unused {CANDIDATE}` has findings:\n{shown.stdout}{shown.stderr}"]
+    return [f"`liyana check --warn-unused {CANDIDATE}` has findings:\n{shown.stdout}{shown.stderr}"]
 
 
 def rules(aic: str, root: Path) -> list[str]:
@@ -138,7 +138,7 @@ def texts_of(source: str) -> Iterator[Text]:
                 braces.pop()
             part = TEMPLATE.match(source, at)
             if part is None:
-                return  # `aic fmt` shows the error.
+                return  # `liyana fmt` shows the error.
             yield Text(source.count("\n", 0, at) + 1, ESCAPE.sub(" ", part["part"]))
             at = part.end()
             if part["end"] == "{":
@@ -231,7 +231,7 @@ def main(arguments: list[str], root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("rules")
-    checking.add_argument("--aic", required=True, help="the reference, such as target/debug/aic")
+    checking.add_argument("--aic", required=True, help="the reference, such as target/debug/liyana")
     commands.add_parser("names")
     given = parser.parse_args(arguments)
     try:

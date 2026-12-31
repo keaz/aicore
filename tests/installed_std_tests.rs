@@ -1,4 +1,4 @@
-//! The `std` of an installed compiler: a copy of `aic` outside of its build folder.
+//! The `std` of an installed compiler: a copy of `liyana` outside of its build folder.
 //! `src/toolchain.rs` has the tests for the order of the places.
 
 use std::collections::BTreeSet;
@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::std_policy::{Successor, REMOVED_FIELDS, REMOVED_ITEMS, REMOVED_MODULES};
+use liyana::std_policy::{Successor, REMOVED_FIELDS, REMOVED_ITEMS, REMOVED_MODULES};
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -22,7 +22,7 @@ impl Installed {
     fn new() -> Self {
         let folder = tempdir().expect("tempdir");
         let aic = folder.path().join("aic");
-        support::copy_compiler(support::aic().as_ref(), &aic);
+        support::copy_compiler(support::liyana().as_ref(), &aic);
         Self { folder, aic }
     }
 
@@ -104,7 +104,7 @@ fn an_installed_compiler_brings_its_std() {
     assert_eq!(installed.check(&map, Some(&of_source)), []);
 }
 
-/// Nothing replaces a `std` of another compiler but `aic setup`. No compiler takes one by
+/// Nothing replaces a `std` of another compiler but `liyana setup`. No compiler takes one by
 /// itself, and none uses one that somebody named without a warning.
 #[test]
 fn a_std_of_another_compiler_gets_a_message() {
@@ -126,13 +126,13 @@ fn a_std_of_another_compiler_gets_a_message() {
         &*std,
         "it is version ",
         "was built with version ",
-        "run `aic setup`",
+        "run `liyana setup`",
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
     }
     assert!(old.exists());
 
-    // `aic setup` makes it right, and it does not touch other folders.
+    // `liyana setup` makes it right, and it does not touch other folders.
     let setup = installed.run(&["setup"]);
     assert_eq!(setup.status.code(), Some(0), "{setup:?}");
     assert!(!old.exists());
@@ -256,7 +256,7 @@ fn a_field_that_left_a_type_of_std_names_its_successor() {
                 "module app.main;\nimport {module};\nfn f() -> {ty} {{ {ty} {{ {field}: None() }} }}\nfn g(value: {ty}) -> () {{ let _ = value.{field}; }}\nfn main() -> Int {{ 0 }}\n"
             );
             installed.write("main.aic", &source);
-            let output = Command::new(support::aic())
+            let output = Command::new(support::liyana())
                 .args(["check", "main.aic", "--json"])
                 .current_dir(installed.folder.path())
                 .env_remove("AIC_STD_ROOT")
@@ -324,7 +324,7 @@ fn a_name_that_left_a_module_of_std_names_its_successor() {
     }
     lines.push("fn main() -> Int { 0 }".to_string());
     installed.write("main.aic", &lines.join("\n"));
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["check", "main.aic", "--json", "--max-errors", "1000"])
         .current_dir(installed.folder.path())
         .env_remove("AIC_STD_ROOT")
@@ -350,7 +350,7 @@ fn send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Int { ch.handle + va
 fn main() -> Int { send_int(IntChannel { handle: 1 }, 2, 3) }
 ";
     installed.write("own.aic", own);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "own.aic", "--propagate-exit-code"])
         .current_dir(installed.folder.path())
         .env_remove("AIC_STD_ROOT")
@@ -368,7 +368,7 @@ fn a_compiler_in_its_build_folder_uses_the_std_of_its_source() {
     fs::create_dir_all(installed.std()).expect("make std");
     fs::write(&old, OLD_IO).expect("write io");
     for home in [installed.folder.path().join("home"), "none".into()] {
-        let check = Command::new(support::aic())
+        let check = Command::new(support::liyana())
             .args(["check", "main.aic", "--json"])
             .current_dir(installed.folder.path())
             .env("AIC_HOME", &home)

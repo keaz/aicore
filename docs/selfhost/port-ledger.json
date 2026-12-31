@@ -9,6 +9,7 @@
 "src/attr_test_runner.rs": {"issue": 688, "package": "libs/test_runner", "state": "not-started"},
 "src/behavior_diff.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
 "src/behavior_diff/definitions.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},
+"src/bin/aic.rs": {"issue": 770, "package": null, "state": "stays-in-rust"},
 "src/build.rs": {"issue": 685, "package": "libs/link", "state": "not-started"},
 "src/build_cache.rs": {"issue": 685, "package": "libs/link", "state": "not-started"},
 "src/checkpoint.rs": {"issue": 697, "package": "libs/agents", "state": "not-started"},

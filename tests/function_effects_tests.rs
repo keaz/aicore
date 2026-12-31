@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -67,7 +67,7 @@ fn assert_codes(lines: &str) {
 }
 
 fn aic(args: &[&str], file: &Path) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).arg(file).output().expect("run aic")
 }
 
@@ -618,7 +618,7 @@ fn the_call_validator_fills_effect_variables() {
     std::fs::write(dir.path().join("aic.toml"), package).expect("write aic.toml");
     std::fs::create_dir(dir.path().join("src")).expect("create src");
     std::fs::write(dir.path().join("src/main.aic"), PRELUDE).expect("write program");
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .args(["validate-call", "apply", "--project"])
         .arg(dir.path());
@@ -731,13 +731,13 @@ fn make() -> Fn(Int) -> Int effects { io } capabilities { io } {
 ";
     let (program, errors) = support::library::parser::parse(source, "main.aic");
     assert!(errors.is_empty(), "{errors:#?}");
-    let ir = aicore::ir_builder::build(&program.expect("a program"));
-    assert_eq!(aicore::formatter::format_program(&ir), source);
+    let ir = liyana::ir_builder::build(&program.expect("a program"));
+    assert_eq!(liyana::formatter::format_program(&ir), source);
     assert_eq!(format_source(source, "main.aic").expect("format"), source);
 }
 
 /// `cause` has one effect of its own and one of a function that it calls. Both errors have
-/// the same complete clause as fix, because `aic diag apply-fixes` takes no fix when two
+/// the same complete clause as fix, because `liyana diag apply-fixes` takes no fix when two
 /// of them write different texts to one place.
 #[test]
 fn the_errors_of_one_function_have_one_fix() {
@@ -761,7 +761,7 @@ fn main() -> Int { cause(); 0 }
     assert!(direct.iter().all(|fix| behind.contains(fix)), "{found:#?}");
 
     let (folder, file) = write_program(source);
-    let fixed = Command::new(support::aic())
+    let fixed = Command::new(support::liyana())
         .args(["diag", "apply-fixes", "main.aic"])
         .current_dir(folder.path())
         .output()

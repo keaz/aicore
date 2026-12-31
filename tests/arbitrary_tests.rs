@@ -1,10 +1,10 @@
 //! `Arbitrary` and `Gen` of `std.testing` (TRAIT-T6, #482): the values that a seed or a
-//! list of choices makes, in programs that run under `aic run --check-leaks`, and the
-//! diagnostics. `src/property_test_runner.rs` tests how `aic test` uses them.
+//! list of choices makes, in programs that run under `liyana run --check-leaks`, and the
+//! diagnostics. `src/property_test_runner.rs` tests how `liyana test` uses them.
 
 use std::process::Command;
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -29,7 +29,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .env("AIC_LEAK_TRACE", "1")

@@ -1,6 +1,6 @@
 //! The declarations of runtime functions that are in each module.
 //!
-//! The compiler in AICore gets them from here too (`crate::port_tables`). Code that needs
+//! The compiler in Liyana gets them from here too (`crate::port_tables`). Code that needs
 //! another function declares it itself, because that text can depend on a type.
 
 pub const IN_EACH_MODULE: &str = "\

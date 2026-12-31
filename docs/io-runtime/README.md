@@ -50,7 +50,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 - Windows `std.net` partial substrate: UDP, DNS, socket tuning, peer-address, and shutdown-tuning helpers are implemented through the shared runtime backend but are not yet covered by Windows CI smoke; library authors should keep typed `NetError` branches around those paths until broader validation lands.
 - Windows `std.net` typed fallback contract: unsupported socket-option paths return `NetError::Io`; invalid-handle/type misuse remains `NetError::InvalidInput`; peer-close still surfaces `NetError::ConnectionClosed`.
 - Windows: `std.proc` operations can still surface `ProcError::Io` and `ProcError::UnknownProcess`; branch on typed errors instead of assuming success.
-- `std.tls` is supported on builds that compile the OpenSSL-backed TLS runtime; a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. Other programs load no OpenSSL.
+- `std.tls` is supported on builds that compile the OpenSSL-backed TLS runtime; a program that opens TLS connections needs OpenSSL when `liyana` compiles it, and without it `liyana build` stops with `E5040`. Other programs load no OpenSSL.
 - Supported OpenSSL versions are 3.x and 4.x (found through `pkg-config openssl`). Host name verification matches `subjectAltName` DNS entries only, never the subject CN, on both versions. See `docs/std-api/tls.md` ("OpenSSL" and "The Name of the Server").
 - On supported TLS builds, async pressure snapshots report occupied-slot depth and configured slot limit rather than a separate reactor queue.
 - Windows and other non-Linux/macOS targets: `std.signal` returns `SignalError::UnsupportedPlatform`.
@@ -124,14 +124,14 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 Run all IO examples:
 
 ```bash
-cargo run --quiet --bin aic -- run examples/io/fs_all_ops.aic
-cargo run --quiet --bin aic -- run examples/io/cli_file_pipeline.aic
-cargo run --quiet --bin aic -- run examples/io/process_pipeline.aic
-cargo run --quiet --bin aic -- run examples/io/tcp_echo.aic
-cargo run --quiet --bin aic -- run examples/io/async_await_submit_bridge.aic
-cargo run --quiet --bin aic -- run examples/io/worker_pool.aic
-cargo run --quiet --bin aic -- run examples/io/generic_channel_types.aic
-cargo run --quiet --bin aic -- run examples/io/structured_concurrency.aic
+cargo run --quiet --bin liyana -- run examples/io/fs_all_ops.aic
+cargo run --quiet --bin liyana -- run examples/io/cli_file_pipeline.aic
+cargo run --quiet --bin liyana -- run examples/io/process_pipeline.aic
+cargo run --quiet --bin liyana -- run examples/io/tcp_echo.aic
+cargo run --quiet --bin liyana -- run examples/io/async_await_submit_bridge.aic
+cargo run --quiet --bin liyana -- run examples/io/worker_pool.aic
+cargo run --quiet --bin liyana -- run examples/io/generic_channel_types.aic
+cargo run --quiet --bin liyana -- run examples/io/structured_concurrency.aic
 ```
 
 Expected final line for each: `42`.

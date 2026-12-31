@@ -52,7 +52,7 @@ The same limit decides the [level of a debug build](#optimization-levels-perf-t1
 For a repeatable body edit, the measurement script changes the output of `--version` in a temporary copy of `compiler/aicc/tools/aicc/src/main.aic`. After timing the build, the script runs the resulting compiler with that option. The exact output must contain the new marker, with a successful exit, empty stderr and at least one rebuilt object. An all-hit body edit fails the measurement. An unchanged trial restores both edited files to their original contents.
 
 ```sh
-AIC_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --aic target/release/aic \
+AIC_BUILD_JOBS=4 python3 scripts/ci/edit-builds.py --aic target/release/liyana \
   --input large --profile debug-info --edit unchanged --edit body --runs 3 \
   --compare --json target/body-edits.json
 ```
@@ -68,13 +68,13 @@ The first command checks every edited executable against a clean build. The seco
 also runs a generated program after each change to check its result.
 
 ```sh
-cargo build --locked --release --bin aic
-python3 scripts/ci/edit-builds.py --aic target/release/aic --input small --profile debug --compare --compiler-work --json target/edits.json
-python3 scripts/ci/compiler_work.py --aic target/release/aic --sizes 4 8 16 --json target/series.json
+cargo build --locked --release --bin liyana
+python3 scripts/ci/edit-builds.py --aic target/release/liyana --input small --profile debug --compare --compiler-work --json target/edits.json
+python3 scripts/ci/compiler_work.py --aic target/release/liyana --sizes 4 8 16 --json target/series.json
 ```
 
 For one command, set `AIC_COMPILER_WORK_PATH` to a fresh JSONL path before
-`aic check`, `aic build` or `aic run --profile`. The compiler appends version 1
+`liyana check`, `liyana build` or `liyana run --profile`. The compiler appends version 1
 events there. The regular telemetry, profile, performance budgets and agent replies
 keep their existing formats. Timing with the work log enabled includes the cost of
 recording it. Time release programs separately.
@@ -268,9 +268,9 @@ Match lowering notes:
 
 CLI supports:
 
-- `aic build --artifact exe` (default)
-- `aic build --artifact obj`
-- `aic build --artifact lib`
+- `liyana build --artifact exe` (default)
+- `liyana build --artifact obj`
+- `liyana build --artifact lib`
 
 Artifact behavior:
 
@@ -289,13 +289,13 @@ A built program contains the functions that it uses, the functions that these us
 - The code generator starts with `main`, or with the exported functions of a library. In a program with [C code of its own](package-workflow.md#manifest-linkage), it also starts with the `pub` functions that this C code calls. It writes a function when the text so far names it: in a call, in a closure, in the table of a `dyn` or `Box` value, or in the routine that calls a `drop` method. LLVM never sees the other functions.
 - All functions except `main` and the exported ones have the linkage `internal`. So LLVM can put a function into its only caller and leave it out.
 - The linker leaves out the functions and data of the C runtime and of static C libraries that nothing uses (`-dead_strip` on macOS, `--gc-sections` on Linux). A program that prints a number is smaller than 100 KB. `wasm-ld` does the same for WebAssembly. A C function that a program finds by its name at run time (`dlsym`) has no use that the linker sees: mark it with `__attribute__((used, retain))`.
-- `aic check` and `aic build` report the errors of the checker for all functions, also for those that nothing calls. The [errors of the code generator](diagnostic-codes.md) (`E5xxx`) are only for functions that the program reaches. `aic build --all-functions` translates all functions and reports them all. Use it to test a compiler or a package, not for a program that you ship.
+- `liyana check` and `liyana build` report the errors of the checker for all functions, also for those that nothing calls. The [errors of the code generator](diagnostic-codes.md) (`E5xxx`) are only for functions that the program reaches. `liyana build --all-functions` translates all functions and reports them all. Use it to test a compiler or a package, not for a program that you ship.
 
 A [stack trace](debugging.md) of a debug build has a line for each call. With `--release` and with `-O1` to `-O3`, LLVM puts functions into their callers, and those have no line of their own in a trace.
 
 ### Names that a library exports
 
-`aic build --artifact lib` and `--artifact obj` export the `pub` functions of the package of the entry file. C code calls the function `name` as `aic_name`:
+`liyana build --artifact lib` and `--artifact obj` export the `pub` functions of the package of the entry file. C code calls the function `name` as `aic_name`:
 
 ```aic
 fn squared(x: Int) -> Int { x * x }
@@ -315,13 +315,13 @@ The example `examples/e5/library_from_c.aic` has the commands for a C program th
 
 ## Optimization Levels (`[PERF-T1]`)
 
-`aic build`, `aic run` and `aic test` have the same options for the optimization level:
+`liyana build`, `liyana run` and `liyana test` have the same options for the optimization level:
 
 - `--opt-level <LEVEL>` where `<LEVEL>` is `0|1|2|3` or `O0|O1|O2|O3`
 - short form: `-O0`, `-O1`, `-O2`, `-O3`
 - `--release` defaults to `O2` unless explicitly overridden by `--opt-level`/`-O`
 
-Without one of them it is a debug build, and `aic` chooses the level:
+Without one of them it is a debug build, and `liyana` chooses the level:
 
 | Debug build of | Level | Why |
 |---|---|---|
@@ -333,7 +333,7 @@ Without one of them it is a debug build, and `aic` chooses the level:
 - **A program that grows over the limit** gets `-O0` from then on. It does the same, but it can need several times as long, and its builds need less time. `-O1` or `-O0` on the command line gives each program this level.
 - **Each function stays a function of its own.** The functions and closures of the source, of `std` and of packages get the attributes `noinline` and `"disable-tail-calls"="true"`, so a stack trace names the same functions as with `-O0`. `reach::keep_calls` sets them. The helpers that the compiler makes, such as the one that releases a value, still go into their callers. An `-O1` that you write does not set the attributes: that program is faster, and its traces are shorter.
 - **Guaranteed [tail calls](runtime-performance/tail-call-optimization.md)** need no stack at each level. They are `musttail` calls, which the attribute does not change.
-- **The first build** with a new `aic` or `clang` compiles the C runtime at this level, which takes about 1.3 s longer than at `-O0`. Later builds get it from [the build cache](cli-contract.md#the-build-cache).
+- **The first build** with a new `liyana` or `clang` compiles the C runtime at this level, which takes about 1.3 s longer than at `-O0`. Later builds get it from [the build cache](cli-contract.md#the-build-cache).
 - **The stack.** A function usually needs less of it than with `-O0`. In eleven recursive programs on arm64 the calls went 1.4 to 8.5 times as deep.
 
 ### Optimization across the C runtime
@@ -359,30 +359,30 @@ Examples:
 
 ```bash
 # debug-oriented build
-cargo run --quiet --bin aic -- build examples/core/opt_levels_demo.aic -O0
+cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.aic -O0
 
 # release-oriented default (O2)
-cargo run --quiet --bin aic -- build examples/core/opt_levels_demo.aic --release
+cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.aic --release
 
 # explicit max optimization
-cargo run --quiet --bin aic -- build examples/core/opt_levels_demo.aic --release -O3
+cargo run --quiet --bin liyana -- build examples/core/opt_levels_demo.aic --release -O3
 
 # run a program, and tests, with the code of a release
-cargo run --quiet --bin aic -- run examples/core/opt_levels_demo.aic --release
-cargo run --quiet --bin aic -- test examples/test/edge_values.aic --release
+cargo run --quiet --bin liyana -- run examples/core/opt_levels_demo.aic --release
+cargo run --quiet --bin liyana -- test examples/test/edge_values.aic --release
 ```
 
 Validation references:
 
 - `tests/e7_cli_tests.rs` (flag propagation + release default)
-- `tests/run_options_tests.rs` (the levels of `aic build`, `aic run` and `aic test`, with and without an option)
+- `tests/run_options_tests.rs` (the levels of `liyana build`, `liyana run` and `liyana test`, with and without an option)
 - `make test-exec-levels` (all execution tests at `-O0` and at `-O1`; the CI job `execution-levels` runs it on Linux and macOS)
 - `tests/execution_tests.rs` (semantic equivalence across O0..O3 + O2 vs O0 speed check)
 - `examples/core/opt_levels_demo.aic`
 
 ## Cross-Compilation Targets (`--target`)
 
-`aic build` now accepts explicit target labels:
+`liyana build` now accepts explicit target labels:
 
 - `x86_64-linux` -> `x86_64-unknown-linux-gnu`
 - `aarch64-linux` -> `aarch64-unknown-linux-gnu`
@@ -395,17 +395,17 @@ Examples:
 
 ```bash
 # Explicit host target build
-cargo run --quiet --bin aic -- build examples/core/cross_compile_targets.aic --target aarch64-macos
+cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.aic --target aarch64-macos
 
 # Build object/library artifacts for a non-host target
-cargo run --quiet --bin aic -- build examples/e5/object_link_main.aic --artifact obj --target x86_64-linux
-cargo run --quiet --bin aic -- build examples/e5/object_link_main.aic --artifact lib --target x86_64-linux
+cargo run --quiet --bin liyana -- build examples/e5/object_link_main.aic --artifact obj --target x86_64-linux
+cargo run --quiet --bin liyana -- build examples/e5/object_link_main.aic --artifact lib --target x86_64-linux
 
 # Build WebAssembly module
-cargo run --quiet --bin aic -- build examples/interop/wasm_hello_world.aic --target wasm32
+cargo run --quiet --bin liyana -- build examples/interop/wasm_hello_world.aic --target wasm32
 ```
 
-When `--target` is omitted, `aic` uses the host build target.
+When `--target` is omitted, `liyana` uses the host build target.
 
 CI verification for this surface runs:
 
@@ -415,7 +415,7 @@ CI verification for this surface runs:
 
 ## WebAssembly Runtime Strategy (`--target wasm32`)
 
-`aic build --target wasm32` uses a wasm-specific executable pipeline:
+`liyana build --target wasm32` uses a wasm-specific executable pipeline:
 
 - clang target triple: `wasm32-unknown-unknown`
 - linker flags: no entrypoint CRT startup (`--no-entry`)
@@ -440,7 +440,7 @@ Behavioral notes:
 
 ## Static Link Mode (`--static-link`)
 
-`aic build --static-link` enables static linking for executable artifacts.
+`liyana build --static-link` enables static linking for executable artifacts.
 
 - Supported today: linux targets (`x86_64-linux`, `aarch64-linux`)
 - Not supported: non-executable artifacts (`obj`, `lib`)
@@ -448,7 +448,7 @@ Behavioral notes:
 Example:
 
 ```bash
-cargo run --quiet --bin aic -- build examples/core/cross_compile_targets.aic --target x86_64-linux --static-link
+cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.aic --target x86_64-linux --static-link
 ```
 
 ## Panic ABI and Source Mapping (E5-T6)
@@ -469,12 +469,12 @@ path the message has, and which functions of `std` name the place of their call.
 
 ## Debug Metadata Mode (E5-T6)
 
-Use `--debug-info` on `aic build` to enable debug metadata emission and `clang -g` compilation.
+Use `--debug-info` on `liyana build` to enable debug metadata emission and `clang -g` compilation.
 
 Example:
 
 ```bash
-cargo run --quiet --bin aic -- build examples/e5/panic_line_map.aic --debug-info -o panic_dbg
+cargo run --quiet --bin liyana -- build examples/e5/panic_line_map.aic --debug-info -o panic_dbg
 ```
 
 When enabled, emitted IR includes:

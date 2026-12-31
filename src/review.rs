@@ -1,4 +1,4 @@
-//! `aic review --base <revision>`: what a change of a project does to its proofs, its tests
+//! `liyana review --base <revision>`: what a change of a project does to its proofs, its tests
 //! and its callers, in one report with one verdict.
 //!
 //! The two versions are copies: the files of a commit, and the files of the checkout or of
@@ -6,7 +6,7 @@
 //! the checks:
 //!
 //! - [`programs`] compiles the programs, and asks the other parts of the compiler,
-//! - [`api`] reads the changes that `aic diff --semantic` finds,
+//! - [`api`] reads the changes that `liyana diff --semantic` finds,
 //! - [`assertions`] compares the text of the tests,
 //! - [`rules`] says what the tests may do, and runs them,
 //! - [`regression`] runs the new tests on the base too,
@@ -289,7 +289,7 @@ pub struct Summary {
     pub unknown: usize,
 }
 
-/// The report of `aic review`.
+/// The report of `liyana review`.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub schema_version: &'static str,
@@ -315,7 +315,7 @@ pub struct Report {
     pub clauses: Vec<Clause>,
     /// The changed functions that ran in both versions.
     pub comparisons: Vec<Comparison>,
-    /// What `aic diff --semantic` finds.
+    /// What `liyana diff --semantic` finds.
     pub changes: Vec<SemanticChange>,
     pub rules: Rules,
     pub tests: Vec<TestResult>,

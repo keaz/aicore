@@ -48,7 +48,7 @@ fn assert_prints(declarations: &str, cases: &[(&str, &str)]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, program(declarations, &body.join("\n"))).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .output()

@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::{Diagnostic, Severity};
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::{Diagnostic, Severity};
 use tempfile::tempdir;
 
 mod support;
@@ -792,7 +792,7 @@ fn outcomes(
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("runs.aic");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

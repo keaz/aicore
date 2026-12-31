@@ -8,8 +8,8 @@ S1 is the first part of [the port](port-plan.md) and the test of the whole plan 
 
 ## What Was Measured
 
-- The reference is `aic`, and the candidate is `aicc`, both from `b65388d1`.
-- Both are release builds: `cargo build --release` and `aic build --release`.
+- The reference is `liyana`, and the candidate is `aicc`, both from `b65388d1`.
+- Both are release builds: `cargo build --release` and `liyana build --release`.
 - The commands are `tokens` and `syntax`. `ast --json` has the results of later parts and belongs to S2 (`#680`).
 - The corpus has 11,880 entries. All 23,760 pairs are equal: output, errors and exit code.
 - The systems are macOS arm64 with 14 processors and Linux arm64 with 4 processors and 8 GB. The plan names `linux-x64` for a gate. It is **not measured** with a release build of the reference, [see below](#on-x86-64).
@@ -57,7 +57,7 @@ The longest run is `syntax` for the third file: 190 ms against 72 ms on macOS, a
 
 ### The Size Of The Programs
 
-| System | `aicc` | `aic` |
+| System | `aicc` | `liyana` |
 |---|---:|---:|
 | macOS | 1,979,344 bytes | 39,095,776 bytes |
 | Linux | 2,147,880 bytes | 39,728,632 bytes |

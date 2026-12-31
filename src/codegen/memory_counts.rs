@@ -1,5 +1,5 @@
-//! Builds that count memory operations: `aic run --count-memory` and
-//! `aic build --count-memory`.
+//! Builds that count memory operations: `liyana run --count-memory` and
+//! `liyana build --count-memory`.
 //!
 //! The runtime counts, because generated code calls it for each operation in such a
 //! build (see `generator_memory::count_in_runtime`). [`CountedCode::llvm_ir`] adds what

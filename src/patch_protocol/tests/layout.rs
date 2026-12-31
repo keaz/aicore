@@ -3,7 +3,7 @@
 use super::*;
 use crate::formatter::format_source;
 
-/// It has the layout of `aic fmt`.
+/// It has the layout of `liyana fmt`.
 const TIDY: &str = r#"module demo.shapes;
 
 import std.io;
@@ -246,7 +246,7 @@ fn a_file_with_the_layout_keeps_it_after_each_operation() {
     }
 }
 
-/// The lines of a file with another layout stay, and the new ones have that of `aic fmt`.
+/// The lines of a file with another layout stay, and the new ones have that of `liyana fmt`.
 #[test]
 fn a_file_with_another_layout_changes_only_in_the_lines_of_the_patch() {
     let source = with_unit(TIDY)

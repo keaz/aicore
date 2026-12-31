@@ -9,8 +9,8 @@ This guide covers migration to the current IO runtime surface in `std.io`, `std.
 Capture the current standard-library snapshot before and after migration work:
 
 ```bash
-cargo run --quiet --bin aic -- std-compat > docs/std-api-baseline.json
-cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseline.json
+cargo run --quiet --bin liyana -- std-compat > docs/std-api-baseline.json
+cargo run --quiet --bin liyana -- std-compat --check --baseline docs/std-api-baseline.json
 ```
 
 ## Intrinsic verification gate
@@ -18,7 +18,7 @@ cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseli
 Before merging runtime-bound std changes, validate intrinsic declarations:
 
 ```bash
-cargo run --quiet --bin aic -- verify-intrinsics std --json
+cargo run --quiet --bin liyana -- verify-intrinsics std --json
 ```
 
 This check fails for missing lowering mappings, signature drift, or unsupported intrinsic ABI metadata.
@@ -204,7 +204,7 @@ A program can no longer make a handle out of a number, and it can no longer read
 
 The rule holds for `FileHandle`, the sockets, `TlsServer`, `TlsStream`, `AsyncReadySet`, `ProcHandle`, `ByteBuffer`, `Secret`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, and the async operations. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
 
-`aic diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
+`liyana diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
 
 | Before | Now |
 |---|---|
@@ -378,5 +378,5 @@ Use these maintained examples as migration anchors:
 1. Align function signatures with `docs/io-api-reference.md`.
 2. Add missing effects and re-run typecheck.
 3. Add typed `Result` handling for all new fallible APIs.
-4. Update examples to compile (`aic check`) and run where deterministic.
+4. Update examples to compile (`liyana check`) and run where deterministic.
 5. Re-run docs/examples checks.

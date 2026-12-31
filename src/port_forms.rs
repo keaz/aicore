@@ -1,5 +1,5 @@
 //! The text forms of results between two parts of the compiler, for the comparison with the
-//! compiler that is written in AICore: `aic tokens`, `aic syntax` and `aic names`.
+//! compiler that is written in Liyana: `liyana tokens`, `liyana syntax` and `liyana names`.
 //!
 //! Each form is JSON with one record in a line, without spaces, and starts with its name and
 //! its version. `docs/selfhost/port-interfaces.md` lists these forms and those that other

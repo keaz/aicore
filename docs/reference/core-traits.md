@@ -189,7 +189,7 @@ How deep the value can be:
 
 ## Memory
 
-Comparing, hashing and formatting only borrow their operands. They make no second owner, so `aic check --report-shares` lists nothing for them, and they are allowed in a `#[no_share]` function.
+Comparing, hashing and formatting only borrow their operands. They make no second owner, so `liyana check --report-shares` lists nothing for them, and they are allowed in a `#[no_share]` function.
 
 - This also holds for a value with one owner. A struct with a `drop` method or with a `Map` field has `==` like any other struct. A struct with a file handle has `==` when its author writes `impl Eq`.
 - A method of an `impl` may only borrow the values with one owner. A method that keeps, returns or ends its parameter is `E1357`. For data it may do so; the caller then keeps its own reference.

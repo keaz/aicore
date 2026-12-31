@@ -4795,7 +4795,7 @@ static void aic_rt_conc_tl_leave(AicConcThreadLocalSlot** slot) {
     AicConcThreadLocalSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_tl_leave) = \
         (AicConcThreadLocalSlot*)aic_rt_slot_enter(&aic_rt_conc_tls, handle)
 
-/* Every thread that runs AICore code calls this at its end. */
+/* Every thread that runs Liyana code calls this at its end. */
 static void aic_rt_conc_slots_thread_ends(void) {
     aic_rt_slots_thread_ends();
     aic_rt_slot_give_back(&aic_rt_conc_payloads, &aic_rt_conc_payload_spares);

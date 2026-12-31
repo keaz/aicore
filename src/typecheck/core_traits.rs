@@ -722,7 +722,7 @@ impl Checker<'_> {
         self.core_trait_failure(self.core_trait_of(bound)?, ty)
     }
 
-    /// `aic test` makes the arguments of a function with `#[property]` (`E1258`).
+    /// `liyana test` makes the arguments of a function with `#[property]` (`E1258`).
     pub(super) fn check_property_params(&mut self, func: &ir::Function) {
         if !func.attrs.iter().any(|attr| attr.name == "property") {
             return;
@@ -741,7 +741,9 @@ impl Checker<'_> {
             };
             let is_open = |param: &ir::GenericParam| crate::type_params::names(&ty, &param.name);
             let help = match func.generics.iter().any(is_open) {
-                true => Some("`aic test` has no type for a type parameter; write one here".into()),
+                true => {
+                    Some("`liyana test` has no type for a type parameter; write one here".into())
+                }
                 false => self.core_trait_failure(CoreTrait::Arbitrary, &ty),
             };
             if let Some(help) = help {

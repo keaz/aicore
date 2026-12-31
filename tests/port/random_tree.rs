@@ -2,7 +2,7 @@
 //!
 //! `serde` tells a [`Random`] the names of the fields and the variants while it reads, so a new
 //! node, field or variant is in the values without a change here. [`Random`] makes the value in
-//! Rust, and at the same time the text that `std.json` of AICore reads as the same value.
+//! Rust, and at the same time the text that `std.json` of Liyana reads as the same value.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Write};
@@ -24,7 +24,7 @@ const ENDS: [(&str, &str); 3] = [
     ("TypeKind", "Unit"),
 ];
 
-/// The fields that are not in the JSON of the reference, with a value for AICore.
+/// The fields that are not in the JSON of the reference, with a value for Liyana.
 const FIELDS_WITHOUT_JSON: [(&str, &str); 1] = [(
     "ImplDef",
     r#","head":{"start":0,"end":0},"has_block":false"#,
@@ -206,7 +206,7 @@ impl<'de> Deserializer<'de> for &mut Random {
         visitor.visit_u64(value)
     }
 
-    /// An `Int` of AICore has 63 bits for it.
+    /// An `Int` of Liyana has 63 bits for it.
     fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Done<V::Value> {
         let value = self.unsigned(63);
         self.add(value);

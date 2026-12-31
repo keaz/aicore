@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -710,10 +710,10 @@ fn the_clause_of_the_impl_counts() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// Runs the program with `aic run` and returns what it prints.
+/// Runs the program with `liyana run` and returns what it prints.
 fn run(source: &str) -> String {
     let (dir, file) = write_program(source);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .current_dir(dir.path())

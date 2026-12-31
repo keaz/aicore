@@ -166,7 +166,7 @@ impl Caller {
                 .map(|(_, value)| current.join(value))
                 .filter(|path| is_input(path)),
         );
-        // `aic check` alone checks the package of the folder.
+        // `liyana check` alone checks the package of the folder.
         if inputs.is_empty() && root_with_manifest(&canonical(current)).is_some() {
             inputs.push(current.to_path_buf());
         }
@@ -244,7 +244,7 @@ impl Caller {
                 .filter(|it| **it == input || (is_whole && it.starts_with(&tree.root)));
             tree.files.extend(new.cloned());
             // Files of one folder that a test made are one entry, such as the two programs
-            // of `aic diff`.
+            // of `liyana diff`.
             while let Some(at) = trees
                 .iter()
                 .position(|it| self.is_temporary(&common_folder(&it.root, &tree.root)))
@@ -280,7 +280,7 @@ impl Caller {
     }
 }
 
-/// The messages of a test for one process of `aic lsp` or `aic daemon`.
+/// The messages of a test for one process of `liyana lsp` or `liyana daemon`.
 ///
 /// A read of the input can end in the middle of a message, or have several of them. So the
 /// records come from whole messages only, one after the other.
@@ -335,7 +335,7 @@ impl Conversation {
     /// The bytes behind the last whole message, at the end of the input.
     pub fn rest(&mut self) -> Vec<u8> {
         let bytes = std::mem::take(&mut self.waiting);
-        // `aic daemon` takes a last line without its end.
+        // `liyana daemon` takes a last line without its end.
         if !self.is_lsp {
             self.message(&bytes);
         }
@@ -394,7 +394,7 @@ impl Conversation {
         self.caller.inputs_with(&inputs, &self.texts, command);
     }
 
-    /// The file of a URI, or of a path as `aic daemon` gets it.
+    /// The file of a URI, or of a path as `liyana daemon` gets it.
     fn path_of(&self, value: &str) -> PathBuf {
         let Some(path) = value.strip_prefix("file://") else {
             return self.folder.join(value);
@@ -430,7 +430,7 @@ fn lsp_message(bytes: &[u8]) -> Option<(usize, usize)> {
             length = value.trim().parse::<usize>().ok();
         }
     }
-    // Without a length `aic lsp` ends with an error, so it gets the lines at once.
+    // Without a length `liyana lsp` ends with an error, so it gets the lines at once.
     let end = at + length.unwrap_or(0);
     (bytes.len() >= end).then_some((at, end))
 }

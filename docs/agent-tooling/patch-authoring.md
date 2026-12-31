@@ -2,7 +2,7 @@
 
 *For AI agents that write AICore programs.*
 
-Use `aic patch` for deterministic symbol-aware edits that can be previewed before they are applied.
+Use `liyana patch` for deterministic symbol-aware edits that can be previewed before they are applied.
 
 ## Contracts
 
@@ -17,16 +17,16 @@ Use `aic patch` for deterministic symbol-aware edits that can be previewed befor
 2. Run preview first:
 
 ```bash
-aic patch --preview examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
+liyana patch --preview examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
 ```
 
 3. Apply only after preview is clean:
 
 ```bash
-aic patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
+liyana patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
 ```
 
-4. Run `aic test <project>`. The patch has the errors of `aic check` already, so the check needs no run of its own.
+4. Run `liyana test <project>`. The patch has the errors of `liyana check` already, so the check needs no run of its own.
 
 These two calls know nothing of each other: when somebody changes the file between them, the apply plans its edits for the new text and can replace a change that you have not seen. Use a [receipt](#apply-only-what-you-previewed) when other people or agents work in the project.
 
@@ -35,16 +35,16 @@ These two calls know nothing of each other: when somebody changes the file betwe
 With `--protocol 1.1`, a preview gives a `receipt`, and an apply needs it. The apply writes nothing when the project is not the one of the preview any more.
 
 ```bash
-aic patch --preview patch.json --project . --protocol 1.1 --json > preview.json
+liyana patch --preview patch.json --project . --protocol 1.1 --json > preview.json
 jq --slurpfile preview preview.json '.receipt = $preview[0].receipt' patch.json > guarded.json
-aic patch --apply guarded.json --project . --protocol 1.1 --json
+liyana patch --apply guarded.json --project . --protocol 1.1 --json
 ```
 
 The document of the apply is the document of the preview with the `receipt` of the answer, without a change. A preview does not look at a receipt, so the same document can get a new one. Without `--protocol`, a document with a receipt is checked in the same way, and one without it works as before.
 
 The receipt has:
 
-- `protocol_version` and `compiler`: another version of `aic` can plan other edits
+- `protocol_version` and `compiler`: another version of `liyana` can plan other edits
 - `project_root`: the folder of the project
 - `operations`: a digest of the operations in their order. The layout of the JSON does not matter
 - `edits`: a digest of the texts that the patch gives its files
@@ -58,7 +58,7 @@ A refused apply has conflicts of the kind `receipt`:
 {
   "operation_index": 0,
   "kind": "receipt",
-  "message": "files changed after the preview: /work/app/src/main.aic. No file is changed: make a new preview with `aic patch --preview --protocol 1.1 --json`",
+  "message": "files changed after the preview: /work/app/src/main.aic. No file is changed: make a new preview with `liyana patch --preview --protocol 1.1 --json`",
   "file": "/work/app/src/main.aic",
   "reason": "files_changed",
   "paths": ["/work/app/src/main.aic"],
@@ -70,7 +70,7 @@ A refused apply has conflicts of the kind `receipt`:
 | --- | --- |
 | `missing` | The document has no receipt |
 | `malformed` | The receipt has another form |
-| `other_compiler` | The preview is from another version of `aic` or of the protocol |
+| `other_compiler` | The preview is from another version of `liyana` or of the protocol |
 | `other_project` | The preview is for another folder |
 | `other_operations` | The operations or their order changed |
 | `files_changed` | The files in `paths` have another text |
@@ -78,15 +78,15 @@ A refused apply has conflicts of the kind `receipt`:
 | `files_removed` | The files in `paths` are gone, or the type check does not read them any more |
 | `other_edits` | The same operations and files give other edits |
 
-The recovery is always the same: read the files in `paths`, make a new preview, and look at its edits. `aic patch` never tries again by itself, because the operations can be wrong for the new text.
+The recovery is always the same: read the files in `paths`, make a new preview, and look at its edits. `liyana patch` never tries again by itself, because the operations can be wrong for the new text.
 
-`aic session conflicts` and `aic session merge` check the receipt of a document in a plan too, and report a conflict of the kind `patch_receipt`.
+`liyana session conflicts` and `liyana session merge` check the receipt of a document in a plan too, and report a conflict of the kind `patch_receipt`.
 
 ### What the receipt cannot promise
 
 A file system has no lock that all programs respect. Between the last check and the last rename, which are a few system calls, another program can still do this:
 
-- It can change a file that the patch only depends on, such as an imported module. The patch is written, and `aic check` shows an error if the two do not fit.
+- It can change a file that the patch only depends on, such as an imported module. The patch is written, and `liyana check` shows an error if the two do not fit.
 - It can create the file that a `create_file` is about to create. The new file of the patch replaces it.
 - It can write to a file of the patch that it has open since before the rename. The text goes to the old file, which is removed.
 
@@ -115,11 +115,11 @@ No operation renames something everywhere. Replace the item and its uses in one 
 
 ### The layout of the new text
 
-The text that a patch adds gets the layout of [`aic fmt`](commands/aic-fmt.md), so a document can have it on one line or with any indentation. Comments stay. The edits of a preview show this text, and the apply writes the same.
+The text that a patch adds gets the layout of [`liyana fmt`](commands/aic-fmt.md), so a document can have it on one line or with any indentation. Comments stay. The edits of a preview show this text, and the apply writes the same.
 
-- A file that passes `aic fmt --check` also passes after the patch. There is no need for `aic fmt` after it, which would make the receipt of a later preview old.
+- A file that passes `liyana fmt --check` also passes after the patch. There is no need for `liyana fmt` after it, which would make the receipt of a later preview old.
 - In a file with another layout, only the lines of the patch change. A new item, body or arm has the layout, and the rest of the file stays. A signature with another layout gets only its new parts.
-- `create_file` writes the whole text with the layout, but not that of a spec file, which `aic fmt` leaves out too.
+- `create_file` writes the whole text with the layout, but not that of a spec file, which `liyana fmt` leaves out too.
 
 ### Names of items
 
@@ -172,7 +172,7 @@ Required fields:
 
 - `kind: "create_file"`
 - `target_file`: a path in the project that ends in `.aic`. The file must not exist. Missing folders are created.
-- `content`: the text of the file, which can be only the `module` line. The file gets [the layout of `aic fmt`](#the-layout-of-the-new-text)
+- `content`: the text of the file, which can be only the `module` line. The file gets [the layout of `liyana fmt`](#the-layout-of-the-new-text)
 
 Example:
 
@@ -184,7 +184,7 @@ Example:
 }
 ```
 
-The file can also be a [spec file](../cli-contract.md#spec-files), which has only `spec fn` declarations for `aic synthesize`:
+The file can also be a [spec file](../cli-contract.md#spec-files), which has only `spec fn` declarations for `liyana synthesize`:
 
 ```json
 {
@@ -194,7 +194,7 @@ The file can also be a [spec file](../cli-contract.md#spec-files), which has onl
 }
 ```
 
-The check of the patch reads it as `aic synthesize --from spec half` does: the declaration has the right form, the project has the types of its signature (an operation of the same document can add them), and no other `spec fn` has the name. The message names the line and the column. The other operations do not change a spec file. Edit its text for this.
+The check of the patch reads it as `liyana synthesize --from spec half` does: the declaration has the right form, the project has the types of its signature (an operation of the same document can add them), and no other `spec fn` has the name. The message names the line and the column. The other operations do not change a spec file. Edit its text for this.
 
 ### `add_import`
 
@@ -553,22 +553,22 @@ Common conflict kinds:
 - `plan`: requested symbol/arm/field could not be planned
 - `overlap`: two operations target the same semantic location
 - `validate`: patched source no longer parses
-- `validate_semantics`: `aic check` would refuse the project after the last operation, see [the check of a patch](#the-check-of-a-patch). `operation_index` is the operation that brought the error. The message has up to three errors, each with its code and its place in the new text
+- `validate_semantics`: `liyana check` would refuse the project after the last operation, see [the check of a patch](#the-check-of-a-patch). `operation_index` is the operation that brought the error. The message has up to three errors, each with its code and its place in the new text
 - `write_prepare`: failed to stage temporary patch output before commit
 - `precondition`: source changed between planning and commit; apply aborted before writes
 - `commit`: atomic commit/replace phase failed; rollback attempted automatically
 
 ## The check of a patch
 
-A preview and an apply refuse a patch when `aic check` without options would refuse the project afterwards. The check covers the programs that `aic check <project>` covers: the main program, each file under `src` that it does not use, and the members of a workspace. It also covers each changed file that is in none of them, such as one in `tests`. It finds:
+A preview and an apply refuse a patch when `liyana check` without options would refuse the project afterwards. The check covers the programs that `liyana check <project>` covers: the main program, each file under `src` that it does not use, and the members of a workspace. It also covers each changed file that is in none of them, such as one in `tests`. It finds:
 
 - errors of syntax, names, types, effects and contracts;
 - with [`[checks] panic = "deny"`](../reference/contracts.md#a-package-that-cannot-stop-by-mistake) in `aic.toml`, each place that can stop the program (`E4021`);
 - functions that fail when the check runs them (`E4026` to `E4028`), such as a function that breaks its own `ensures`.
 
-`aic check <project>` does not read the files outside of `src`, such as tests. A document that changes a signature or a type, or that replaces or removes something, can break them. So the patch also gets the errors of syntax, names, types, effects and contracts in each such file of the package that has the name. An error that the file had before does not matter. The files in the folders `compile-fail` and `golden` are left out, because their errors are what they test. In the example [above](#a-new-parameter), the patch is refused when it forgets the test.
+`liyana check <project>` does not read the files outside of `src`, such as tests. A document that changes a signature or a type, or that replaces or removes something, can break them. So the patch also gets the errors of syntax, names, types, effects and contracts in each such file of the package that has the name. An error that the file had before does not matter. The files in the folders `compile-fail` and `golden` are left out, because their errors are what they test. In the example [above](#a-new-parameter), the patch is refused when it forgets the test.
 
-Warnings are not in the answer, and the check does not use `z3`. Run `aic check --solver` for its answers.
+Warnings are not in the answer, and the check does not use `z3`. Run `liyana check --solver` for its answers.
 
 An error that the project had before the patch:
 

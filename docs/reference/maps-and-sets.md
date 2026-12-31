@@ -249,7 +249,7 @@ So a value from a map is always the value at the time of the read. No program ca
 
 A map owns its keys and values.
 
-- `insert` keeps the key and the value that it gets. If you need one of them later, the value gets a second owner, and `aic check --report-shares` shows the place. When the map has the key already, the new key is released.
+- `insert` keeps the key and the value that it gets. If you need one of them later, the value gets a second owner, and `liyana check --report-shares` shows the place. When the map has the key already, the new key is released.
 - `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`, or use `update`, which makes no copy: `map.update(m, k, [], |list| { let mut changed = list; changed[i] = x; changed })`.
 - A replaced, removed or cleared entry is released at once. The rest goes with the map, at the end of its owner or with `close_map`.
 - When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), the storage of its keys and values is marked as shared between threads, see [Values that cross threads](./memory.md#values-that-cross-threads). Nothing is copied. This also happens after the program reads the field `handle` of a map.

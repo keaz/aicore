@@ -27,7 +27,7 @@ const UNUSED_VARIABLE_CODE: &str = "E6006";
 const UNUSED_EFFECT_CODE: &str = "E2024";
 const UNUSED_CAPABILITY_CODE: &str = "E2030";
 
-/// The warnings for one program, as `aic check --warn-unused` gives them for its entry file.
+/// The warnings for one program, as `liyana check --warn-unused` gives them for its entry file.
 /// `source` is the text of this file, and `options` are the ones that `front` was made with.
 /// A program with errors has no warnings, because an error can hide a use.
 pub fn analyze_unused_warnings(
@@ -161,7 +161,7 @@ fn unused_effects(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
 /// allows them to every `impl`, and with the clause for a declared effect the author says
 /// that the function itself does the work, so both stay.
 fn unused_capabilities(front: &FrontendOutput, uses: &Uses, source: &str) -> Vec<Diagnostic> {
-    // A test without a clause has the capabilities of `aic test`.
+    // A test without a clause has the capabilities of `liyana test`.
     let has_clause = |index: usize| match front.ast.items.get(index) {
         Some(ast::Item::Function(func)) => !func.capabilities.is_empty(),
         _ => true,

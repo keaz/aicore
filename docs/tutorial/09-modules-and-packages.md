@@ -35,7 +35,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Run it:
 ```bash
-aic run examples/e2/multi_file_app/src/main.aic
+liyana run examples/e2/multi_file_app/src/main.aic
 ```
 
 Expected output:
@@ -68,7 +68,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 Run it:
 ```bash
-aic run examples/pkg/consume_http_client.aic
+liyana run examples/pkg/consume_http_client.aic
 ```
 
 Expected output:

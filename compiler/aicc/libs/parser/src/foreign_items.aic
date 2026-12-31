@@ -65,7 +65,7 @@ fn class(view: View, i: Int, code: String) -> Option[Found] {
         return None;
     };
     let end = view.end_of_statement(i);
-    let message = f"AICore has no `{word}`: write a `struct` for the fields, and an `impl` for the methods";
+    let message = f"Liyana has no `{word}`: write a `struct` for the fields, and an `impl` for the methods";
     let help = "`struct Point { x: Int }` and `impl Point { fn moved(self: Point, by: Int) -> Point { .. } }`";
     let is_field = |field: Run| view.has_word(field.start) && view.is(field.start + 1, Colon);
     let fields: Vec[Run] = if view.is(i + 2, LBrace) {
@@ -90,7 +90,7 @@ fn interface(view: View, i: Int, code: String) -> Option[Found] {
     if word != "interface" && word != "protocol" {
         return None;
     };
-    let message = f"AICore has no `{word}`: write a `trait`";
+    let message = f"Liyana has no `{word}`: write a `trait`";
     let found = Found::swap(run(i, view.end_of_statement(i)), "", message).with_help(
         f"`trait {name}[T] \{ fn area(self: T) -> Int; \}`, and `impl {name}[Square] \{ .. \}` for each type",
     );
@@ -105,7 +105,7 @@ fn go_type(view: View, i: Int, _code: String) -> Option[Found] {
         return None;
     };
     if view.is_word(i, ["interface"]) {
-        let message = "AICore has no `interface`: write a `trait`";
+        let message = "Liyana has no `interface`: write a `trait`";
         let found = Found::swap(run(first, view.end_of_statement(i)), "", message).with_help(
             f"`trait {name}[T] \{ fn area(self: T) -> Int; \}`",
         );

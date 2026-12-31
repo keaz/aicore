@@ -19,14 +19,14 @@ Diagnose and resolve parser/type diagnostics with deterministic autofix planning
 
 ## Fallback Behavior
 
-- If no fix suggestions are available: run `aic explain <code>` and patch manually.
+- If no fix suggestions are available: run `liyana explain <code>` and patch manually.
 - If fix conflicts are reported: apply non-conflicting edits first, then rerun dry-run.
 - If diagnostics remain after patching: switch to refactor loop to reduce change scope.
 
 ## Docs Test
 
 <!-- docs-test:start -->
-! aic check examples/agent/fixable_imports.aic --json
-aic diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
-aic explain E1033 --json
+! liyana check examples/agent/fixable_imports.aic --json
+liyana diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
+liyana explain E1033 --json
 <!-- docs-test:end -->

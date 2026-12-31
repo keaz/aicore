@@ -1,4 +1,4 @@
-//! `aic check --warn-unused` for the imports and the items of all modules of a package.
+//! `liyana check --warn-unused` for the imports and the items of all modules of a package.
 
 use std::fs;
 use std::path::Path;
@@ -25,12 +25,12 @@ fn write(dir: &Path, name: &str, text: &str) {
 }
 
 fn aic(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(dir);
     command.output().expect("run aic")
 }
 
-/// The unused imports and items that `aic check` names for `input`, as `file: kind name`, in
+/// The unused imports and items that `liyana check` names for `input`, as `file: kind name`, in
 /// the order of the output.
 fn unused(dir: &Path, input: &str) -> Vec<String> {
     let output = aic(dir, &["check", input, "--warn-unused", "--json"]);
@@ -113,7 +113,7 @@ fn main() -> Int { util.make().next() }
     );
 }
 
-/// The modules of a library are for other programs, which `aic check` does not see.
+/// The modules of a library are for other programs, which `liyana check` does not see.
 #[test]
 fn what_a_library_offers_is_used() {
     let util = "module app.util;

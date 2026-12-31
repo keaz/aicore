@@ -1,13 +1,13 @@
 //! The core traits of `std.traits` (TRAIT-T5, #481): equality, order, hash,
 //! text and clone of nested data, in programs that run under
-//! `aic run --check-leaks`, and the diagnostics of types without a trait.
+//! `liyana run --check-leaks`, and the diagnostics of types without a trait.
 //!
-//! Every program here passes `aic check` first, so a program that the checker
+//! Every program here passes `liyana check` first, so a program that the checker
 //! accepts and the code generator refuses fails its test.
 
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -32,7 +32,7 @@ fn aic(command: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg(command[0])
         .arg(&file)
         .args(&command[1..])

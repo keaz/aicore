@@ -151,11 +151,11 @@ pub struct OtherStd {
     pub is_error: bool,
 }
 
-const RUN_SETUP: &str = "run `aic setup` to install the standard library of this compiler";
+const RUN_SETUP: &str = "run `liyana setup` to install the standard library of this compiler";
 
 fn other_version(root: &Path) -> String {
     format!(
-        "the standard library in '{}' does not belong to this compiler: it is version {}, and aic {} was built with version {}",
+        "the standard library in '{}' does not belong to this compiler: it is version {}, and liyana {} was built with version {}",
         crate::machine_paths::normalize_separators_path(root),
         version_in(root),
         env!("CARGO_PKG_VERSION"),
@@ -166,7 +166,7 @@ fn other_version(root: &Path) -> String {
 fn source_is_gone(root: &Path) -> String {
     let root = crate::machine_paths::normalize_separators_path(root);
     format!(
-        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `aic setup --std-root <folder>` and set `{ENV_AIC_STD_ROOT}` to that folder"
+        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `liyana setup --std-root <folder>` and set `{ENV_AIC_STD_ROOT}` to that folder"
     )
 }
 
@@ -408,11 +408,11 @@ fn write_missing_std(destination: &Path) -> anyhow::Result<()> {
     let written = write_std_next_to(destination)
         .and_then(|new| fs::rename(&new, destination).inspect_err(|_| remove(&new)));
     match written {
-        // Another `aic` was faster.
+        // Another `liyana` was faster.
         Err(_) if has_files() => Ok(()),
         written => written.with_context(|| {
             format!(
-                "cannot write the standard library to {}; set {ENV_AIC_HOME} to a folder that `aic` can write to",
+                "cannot write the standard library to {}; set {ENV_AIC_HOME} to a folder that `liyana` can write to",
                 destination.display()
             )
         }),
@@ -535,7 +535,7 @@ mod tests {
         assert_eq!(file, Some(shared.join("io.aic")));
         // The tools take no `std` that is not the one of the compiler.
         let error = places.for_tools().expect_err("another std").to_string();
-        assert!(error.contains("run `aic setup`"), "{error}");
+        assert!(error.contains("run `liyana setup`"), "{error}");
 
         // A compiler in its build folder does not know the shared folder.
         let of_build = Places::besides_configured(Some(source.clone()), Some(shared));
@@ -620,7 +620,7 @@ mod tests {
             error.contains("does not belong to this compiler"),
             "{error}"
         );
-        assert!(error.contains("run `aic setup`"), "{error}");
+        assert!(error.contains("run `liyana setup`"), "{error}");
         assert_eq!(fs::read_dir(&shared).expect("std").count(), 1);
     }
 
@@ -665,12 +665,12 @@ mod tests {
     #[test]
     fn a_folder_of_cargo_has_its_mark() {
         let folder = tempdir().expect("tempdir");
-        let program = folder.path().join("target/debug/aic");
+        let program = folder.path().join("target/debug/liyana");
         assert!(!is_in_folder_of_cargo(&program));
         fs::create_dir_all(folder.path().join("target")).expect("make folder");
         fs::write(folder.path().join("target/.rustc_info.json"), "{}").expect("write mark");
         assert!(is_in_folder_of_cargo(&program));
-        assert!(!is_in_folder_of_cargo(&folder.path().join("bin/aic")));
+        assert!(!is_in_folder_of_cargo(&folder.path().join("bin/liyana")));
     }
 
     #[test]
@@ -720,7 +720,7 @@ mod tests {
                 let message = "does not belong to this compiler";
                 assert!(it.message.contains(message), "{}", it.message);
                 // Only the shared `std` comes without a decision of somebody.
-                assert_eq!(it.is_error, it.help.contains("aic setup"));
+                assert_eq!(it.is_error, it.help.contains("liyana setup"));
                 assert!(it.message.contains(&own_version()), "{}", it.message);
                 it.help
             })
@@ -742,7 +742,7 @@ mod tests {
         for (places, expected) in [
             (configured(&old), "AIC_STD_ROOT"),
             (source(&old), "build the compiler again"),
-            (shared(&old), "aic setup"),
+            (shared(&old), "liyana setup"),
         ] {
             let found = help(places.clone(), &io).expect("a message");
             assert!(found.contains(expected), "{found}");

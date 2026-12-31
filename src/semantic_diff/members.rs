@@ -1,4 +1,4 @@
-//! What `aic diff --semantic` compares besides functions: traits, `impl` blocks, and the
+//! What `liyana diff --semantic` compares besides functions: traits, `impl` blocks, and the
 //! constants and types in them. The methods are functions with a name such as
 //! `Circle::area`, `Show::show` or `Show[Circle]::show`.
 

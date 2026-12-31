@@ -48,8 +48,8 @@ This is the largest gap, because #554 to #556 make each web program depend on pa
 **What does not:**
 
 - `{ git = "..", tag = ".." }` gives `internal error: dependency table missing 'path'`. A registry address with `https://` is read as a folder and gives `no packages found` (defects).
-- Two packages that need different versions of a third one: `aic lock` writes a lock file without a word, and then `aic check` says `E2105: duplicate module declaration`. Nothing names the two versions.
-- `aic check` of a package without a `main` does not look at modules that nothing imports (defect).
+- Two packages that need different versions of a third one: `liyana lock` writes a lock file without a word, and then `liyana check` says `E2105: duplicate module declaration`. Nothing names the two versions.
+- `liyana check` of a package without a `main` does not look at modules that nothing imports (defect).
 
 **The order:**
 
@@ -69,7 +69,7 @@ This is the largest gap, because #554 to #556 make each web program depend on pa
 
 ### What is good
 
-- **Correctness of the tools.** `aic check` and `aic build` agree in all my programs. Error messages have a position, a code and mostly a useful hint.
+- **Correctness of the tools.** `liyana check` and `liyana build` agree in all my programs. Error messages have a position, a code and mostly a useful hint.
 - **Load.** The web application of part 2 answered 128,000 requests, and its memory grew from 3,008 KB to 3,040 KB. With 4,000 open connections it had 4,002 threads and 143 MB, and it still answered in 0.05 to 0.13 s. After the connections closed it had 2 threads and 15 MB.
 - **Hostile input.** The HTTP server refuses a request with two different lengths, or with a length and chunks. JSON with 100,000 levels, or 5 million times `[`, gives an error and no crash. The regular expression `^(a|aa)+$` on 36 characters needs less than 1 ms.
 - **TLS as a client.** A wrong host name, an expired and a self-signed certificate give three different errors.
@@ -80,7 +80,7 @@ This is the largest gap, because #554 to #556 make each web program depend on pa
 | Area | Today | Needed for |
 |---|---|---|
 | Built programs | All macOS programs link two OpenSSL libraries by the path of Homebrew, so they do not start on a Mac without them. When `pkg-config` is not found, the build says nothing, and each TLS call of the program returns `ProtocolError`. | first release (defect). #476 needs the solution, see decision 2 |
-| Manifest | Unknown keys and sections of `aic.toml` are ignored. `aic = ">=9.0"` passes with compiler 0.1.0. `aic pkg install` writes the absolute path of the registry folder into `aic.toml`. | first release (defects) |
+| Manifest | Unknown keys and sections of `aic.toml` are ignored. `aic = ">=9.0"` passes with compiler 0.1.0. `liyana pkg install` writes the absolute path of the registry folder into `aic.toml`. | first release (defects) |
 | Processes | `std.proc` starts each command with `/bin/sh -c`. There is no function that takes a list of arguments. `proc.run("echo converting " + name)` with `name = "photo.png; echo INJECTED"` ran the second command. | first release |
 | CI | The last green run on `main` was on 2026-11-16 *(read)*. The Windows jobs are red by decision. See [below](#red-jobs-on-github) for the others. | first release, tracked (#429) |
 | Release | No tag and no download *(read)*. The provenance file is signed with a shared secret (HMAC), so only the owner of the secret can verify it, and a user cannot *(read: `src/release_ops.rs`)*. | first release |
@@ -91,7 +91,7 @@ This is the largest gap, because #554 to #556 make each web program depend on pa
 | Documentation of `std` | Hundreds of functions have the text "with module-specific arguments" and no example. The list of the project counts 4,423 such lines *(read: `scripts/ci/std_doc_placeholders.json`)*. | version 1.0 |
 | Editor | Completion, hover, definition, rename, formatting and actions exist. "Find all references" and help for arguments do not *(read)*. The extension is not published (#217). | version 1.0 |
 | Security of `std` | `crypto.pbkdf2` is 10 times slower than OpenSSL (defect). `crypto.random_bytes` returns an empty value when the system gives no random numbers, and no error *(read: `part01.c`)*. | version 1.0 |
-| Packages without a program | `aic check` says `check: ok` for a library with a broken module, because it checks only what `main` reaches. | defect |
+| Packages without a program | `liyana check` says `check: ok` for a library with a broken module, because it checks only what `main` reaches. | defect |
 | Platforms | macOS on Apple processors and Linux have tests. The release list names macOS on Intel, but the job runs on an Apple processor *(read)*. | tracked (#476) |
 
 ### Red jobs on GitHub
@@ -167,7 +167,7 @@ So the limit of 20 % in #554 is reachable for requests per second. The processor
 
 ### Other library parts in the core
 
-#553 to #556 cover the largest parts. I looked at each module of `std`, the commands of `aic` and the runtime with the same rule. These parts are left:
+#553 to #556 cover the largest parts. I looked at each module of `std`, the commands of `liyana` and the runtime with the same rule. These parts are left:
 
 | Part | What it is | Users in the repository | Recommendation |
 |---|---|---|---|
@@ -176,13 +176,13 @@ So the limit of 20 % in #554 is reachable for requests per second. The processor
 | `std.url` (232 lines, 3 intrinsics in C) | A parser for addresses of the web | 2 | With the HTTP package of #554, without C code |
 | `recv_framed` and its variants in `std.net` and `std.tls` (16 functions) | One form of a protocol: a length of 4 bytes, then the data. Written with `recv_exact` | tests only | Package or example. `recv_exact` stays |
 | `spawn_task(value, delay_ms)`, `spawn_group`, `select_first`, `IntChannel` in `std.concurrent` | Old functions for tests. `spawn_task` waits and returns its number. The generic `spawn`, `scoped`, `Channel[T]` and `select2` replace them | up to 4 examples | Remove |
-| `aic release` (1,934 lines) | Builds the release of `aic` itself: list of parts, provenance, support table, self-host mode | the CI of this project | Scripts of the project, and out of the command for users |
+| `aic release` (1,934 lines) | Builds the release of `liyana` itself: list of parts, provenance, support table, self-host mode | the CI of this project | Scripts of the project, and out of the command for users |
 
-These stay, by the same rule: `net`, `tls`, `crypto`, `fs`, `proc`, `time`, `rand`, `signal` need the system. `json` and `testing` belong to `derive` and to `aic test`. `bytes`, `buffer`, `regex`, `path`, `math` and the collections are a basic part of a standard library.
+These stay, by the same rule: `net`, `tls`, `crypto`, `fs`, `proc`, `time`, `rand`, `signal` need the system. `json` and `testing` belong to `derive` and to `liyana test`. `bytes`, `buffer`, `regex`, `path`, `math` and the collections are a basic part of a standard library.
 
 ### The part in the browser
 
-`aic build --target wasm32` makes modules of 458 to 2,964 bytes. But a program with a `Vec` or a text needs functions such as `aic_rt_vec_new` from its host, and the project ships no such host. A panic is not possible there, which is a documented limit. So the browser part of an application must be JavaScript today.
+`liyana build --target wasm32` makes modules of 458 to 2,964 bytes. But a program with a `Vec` or a text needs functions such as `aic_rt_vec_new` from its host, and the project ships no such host. A panic is not possible there, which is a documented limit. So the browser part of an application must be JavaScript today.
 
 That does not matter for the goal. A server sends HTML and JavaScript, as most web applications do. I recommend to keep WebAssembly out of version 1.0 (issue 23).
 
@@ -190,7 +190,7 @@ That does not matter for the goal. A server sends HTML and JavaScript, as most w
 
 ### Measurements
 
-Processor time in seconds, `aic build --release` against `rustc -C opt-level=2`. Both programs of a pair print the same result. Each number is the best of 3 to 5 runs that took turns, because the machine was busy.
+Processor time in seconds, `liyana build --release` against `rustc -C opt-level=2`. Both programs of a pair print the same result. Each number is the best of 3 to 5 runs that took turns, because the machine was busy.
 
 | Program | AICore | Rust | Factor | AICore with `-flto` |
 |---|---|---|---|---|
@@ -230,7 +230,7 @@ I kept only what `main` reaches in the LLVM text. "All" is the build of today. P
 
 So functions that nothing calls are still sent to clang. The program with the Postgres client calls little of the package, so a real application gains less than this one.
 
-**Profile of that program** (18,629 lines, debug build): 15.4 s of processor time in the best run. clang needs 13.1 s of it, almost all of it for these functions, and `aic` itself 2.4 to 3.4 s. The C runtime needs only 0.4 s. The text has 67 MB for 2,757 functions, because each type is written out at each use. With the reached functions only, a debug build would need about 4 s *(estimate)*.
+**Profile of that program** (18,629 lines, debug build): 15.4 s of processor time in the best run. clang needs 13.1 s of it, almost all of it for these functions, and `liyana` itself 2.4 to 3.4 s. The C runtime needs only 0.4 s. The text has 67 MB for 2,757 functions, because each type is written out at each use. With the reached functions only, a debug build would need about 4 s *(estimate)*.
 
 ### What the two best changes can break
 
@@ -241,11 +241,11 @@ So functions that nothing calls are still sent to clang. The program with the Po
 | Stack traces | The same names in a debug build. In a release build more functions go inline and leave the trace |
 | Debug information | A breakpoint in lldb stops at the same line |
 | Position of a panic | The same |
-| `aic test` and threads | The same results. The notes application answered 30,000 requests |
+| `liyana test` and threads | The same results. The notes application answered 30,000 requests |
 | `--artifact lib` and `obj` | They must keep visible names. Today a library shows more than 500 functions, among them all of `std`, and no document says which names are for users. The rule could be: the `pub` functions of the entry package. The weak `aic_rt_panic` and its group must stay weak and visible |
 | Functions that only data refers to | Tables for `Box`, `dyn` and closures hold pointers to functions. My first count missed them, and clang refused the text. The search must follow data too |
 | `extern` | AICore calls C, and C does not call AICore by name *(read)*. So nothing breaks today |
-| Errors of code generation | A function that nothing calls gives no `E5xxx` any more in `aic build`. The tests that compare `check` and `build` need a mode that writes all functions |
+| Errors of code generation | A function that nothing calls gives no `E5xxx` any more in `liyana build`. The tests that compare `check` and `build` need a mode that writes all functions |
 
 **Inline access to vectors and bytes** (issue 8):
 
@@ -260,7 +260,7 @@ So functions that nothing calls are still sent to clang. The program with the Po
 
 ### Time to build
 
-| Program | `aic check` | Debug build | Release build |
+| Program | `liyana check` | Debug build | Release build |
 |---|---|---|---|
 | Notes application, 600 lines | 0.27 s | – | 6 s |
 | Generated, 18,209 lines | 1.07 s | 4.9 s | 17.4 s with `internal` |
@@ -303,7 +303,7 @@ Its slowness is a fault of its design and not of the language: it searches for e
 | Start again with an own design | A clean design in good AICore | No reference for each step. Two compilers with different decisions for years | no |
 | **Port the Rust compiler part by part** | Each part has an exact reference, and the test programs exist already | Needs a stable language, and changes must go into both during the port | **recommended** |
 
-A part-by-part port is possible, because the parts have clear results that can be compared. I ran `aic ast --json` and `aic ir --emit json` twice on 320 files, and all results were equal. The LLVM text of the web application was equal too, byte for byte. So the gate of each step is simple: **the new part gives the same bytes as the Rust part, for all 708 AICore files of the repository and for all wrong programs of the tests.**
+A part-by-part port is possible, because the parts have clear results that can be compared. I ran `liyana ast --json` and `liyana ir --emit json` twice on 320 files, and all results were equal. The LLVM text of the web application was equal too, byte for byte. So the gate of each step is simple: **the new part gives the same bytes as the Rust part, for all 708 AICore files of the repository and for all wrong programs of the tests.**
 
 ### Milestones
 
@@ -329,7 +329,7 @@ The C runtime (33,043 lines) stays in C. "Self-hosting" means the compiler, not 
 | The language changes during the port | Start only after version 1.0, when the language has a version policy (issue 16) |
 | The new compiler is too slow | Do issues 6, 8, 9 and 11 first. The gate of S1 stops the work early if it is not enough |
 | Nobody needs the result | S1 is useful alone: it is the largest real program in AICore, and it will find defects |
-| First build without an older `aic` | Keep the last Rust compiler as a tagged release for the first stage |
+| First build without an older `liyana` | Keep the last Rust compiler as a tagged release for the first stage |
 
 ### What must be ready first
 
@@ -351,7 +351,7 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 
 - **Problem:** A dependency must be a folder on the same computer. #554 to #556 move large parts of `std` into packages, so most programs will need packages. Two versions of one package give a lock file without an error, and then `E2105`.
 - **Scope:** `{ git, tag }` and `{ git, rev }` in `aic.toml`, for the project and for the packages that it uses. The package is at the root of its repository. The lock file has the commit and the checksum. A cache for all projects, `--offline`, and the credentials of the installed `git`. One version of each package in a program. No version ranges and no server. A CI job builds a list of packages with the new compiler, each night and before a release.
-- **Acceptance criteria:** A project with a git dependency builds on a second computer from `aic.toml` and `aic.lock` only. A changed tag is an error with the two commits. Two versions of one package are one error of `aic lock`, with both paths to the package. `--offline` works after the first fetch and gives a clear error before it. A repository address cannot start another command. The packages of #554 are used this way in a test. The CI job names the package that a change of the compiler breaks.
+- **Acceptance criteria:** A project with a git dependency builds on a second computer from `aic.toml` and `aic.lock` only. A changed tag is an error with the two commits. Two versions of one package are one error of `liyana lock`, with both paths to the package. `--offline` works after the first fetch and gives a clear error before it. A repository address cannot start another command. The packages of #554 are used this way in a test. The CI job names the package that a change of the compiler breaks.
 - **Priority:** high. **Size:** L. **Depends on:** nothing. It must land before or with #554, and before the first release.
 
 #### 2. `[PROC-T1]` Start a program with a list of arguments (#558)
@@ -379,14 +379,14 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 
 - **Problem:** The signature uses a shared secret, so a user cannot check it. On macOS, the system may also stop a downloaded program that has no signature of Apple *(not tested)*.
 - **Scope:** A public signature or the build attestation of GitHub, a file with checksums, and a page that shows the check. Decide about the signature of Apple, or document the way without it.
-- **Acceptance criteria:** A user checks a download with public information only. A changed file fails. The installation text works on a Mac that never had `aic`.
+- **Acceptance criteria:** A user checks a download with public information only. A changed file fails. The installation text works on a Mac that never had `liyana`.
 - **Priority:** high. **Size:** S to M. **Depends on:** nothing. #476 depends on it.
 
 #### 6. `[SPEED-T1]` Write only the functions that a program can reach (#562)
 
 - **Problem:** Rank 1 of part 3. A program of 10 lines gives 838 functions, and clang compiles all of them. For a program with the Postgres client, they cost 12 of the 15 s of a debug build.
 - **Scope:** Two steps, each one useful alone. First `internal` for each function except `main` and the names that a library exports. Then write only what `main`, the exported functions and the tests reach, through calls, closures, tables for `dyn` and `Box`, and `Drop`. A rule for the names that `--artifact lib` and `obj` export. A mode that writes all functions, for the tests of the compiler.
-- **Acceptance criteria:** The program of 10 lines has fewer than 100 functions. The debug build of the program with the Postgres client needs at most half of its processor time of today, and its release build at most a quarter. Each risk of [the table](#what-the-two-best-changes-can-break) has a test. Errors of `aic check` in functions that nothing calls are still reported.
+- **Acceptance criteria:** The program of 10 lines has fewer than 100 functions. The debug build of the program with the Postgres client needs at most half of its processor time of today, and its release build at most a quarter. Each risk of [the table](#what-the-two-best-changes-can-break) has a test. Errors of `liyana check` in functions that nothing calls are still reported.
 - **Priority:** high: the best gain for its size. **Size:** S for the first step, M for the second. **Depends on:** nothing.
 
 ### Before version 1.0
@@ -408,7 +408,7 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 #### 9. `[SPEED-T4]` A prepared runtime, and optimization across the runtime (#566)
 
 - **Problem:** Rank 3 of part 3.
-- **Scope:** `aic` ships the compiled runtime for debug and release, or keeps it in a cache. `--release` uses link-time optimization where the linker has it.
+- **Scope:** `liyana` ships the compiled runtime for debug and release, or keeps it in a cache. `--release` uses link-time optimization where the linker has it.
 - **Acceptance criteria:** A release build of a small program needs less than 1 s of processor time. The strings and enum programs reach the values of the column with `-flto`. A changed `clang` or runtime never uses an old file. Builds stay reproducible.
 - **Priority:** medium. **Size:** M. **Depends on:** 6, 7, decision 5.
 
@@ -457,7 +457,7 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 #### 16. `[LANG-T8]` A policy for language versions (#573)
 
 - **Problem:** No rule says how the language may change after the first release, and a program cannot say for which version it was written.
-- **Scope:** Version 0.x may break programs, with a migration note and an automatic `aic migrate` where possible. From 1.0, a program names its language version in `aic.toml`, and old versions stay valid. The parts of `std` have a mark for stable and unstable.
+- **Scope:** Version 0.x may break programs, with a migration note and an automatic `liyana migrate` where possible. From 1.0, a program names its language version in `aic.toml`, and old versions stay valid. The parts of `std` have a mark for stable and unstable.
 - **Acceptance criteria:** A decision record. A test with a program of the last version for each later release. A warning for each function that goes away, one version earlier.
 - **Priority:** high for 1.0. **Size:** M. **Depends on:** the correction of the ignored `aic = ".."` in `aic.toml` (defect).
 
@@ -518,6 +518,6 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 
 - **Machine:** one Mac with an Apple processor and 14 cores. Other builds ran at the same time (load 15 to 80). So I used processor time and the best of several runs. Differences below 10 % mean nothing.
 - **Comparison:** the programs of a pair do the same steps and print the same result. They are small, so they show the cost of one feature and not of a real application.
-- **Trials:** for `internal`, inline access and `-flto`, a small script stood between `aic` and `clang` and changed the text or the options. For the reached functions I used the passes `internalize` and `globaldce` of LLVM. The compiler did not change.
+- **Trials:** for `internal`, inline access and `-flto`, a small script stood between `liyana` and `clang` and changed the text or the options. For the reached functions I used the passes `internalize` and `globaldce` of LLVM. The compiler did not change.
 - **Not tested:** nothing ran on Linux, on Windows or on a second Mac. I did not run programs for days, because the nightly runs do that. I did not run the bootstrap of the self-host compiler, because it needs about 6 GB of memory *(read: `docs/selfhost/bootstrap-budgets.v1.json`)*.
 - **Results can be old soon.** Several sessions change the compiler each day. Check the evidence of an issue again before the work starts.

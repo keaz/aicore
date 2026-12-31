@@ -1,12 +1,12 @@
-//! Contracts with the solver: `aic check --solver` (VERIFY-T3, #489).
+//! Contracts with the solver: `liyana check --solver` (VERIFY-T3, #489).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
 use std::path::Path;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::Severity;
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::Severity;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -45,7 +45,7 @@ fn half(o: Option[Int]) -> Option[Int] { let v = o?; if v % 2 == 0 { Some(v / 2)
 extern "C" fn labs(x: Int) -> Int effects { } requires x > -100 ensures result >= x && result >= 0;
 "#;
 
-/// `findings_on_this_stack` on the stack that `aic` uses, because the thread of a
+/// `findings_on_this_stack` on the stack that `liyana` uses, because the thread of a
 /// test has too little for deep conditions in a build without optimization.
 fn findings(function: &str) -> Vec<String> {
     let function = function.to_string();
@@ -606,7 +606,7 @@ fn a_closure_has_no_error_for_its_calls() {
     );
 }
 
-/// Says the right version when `aic` asks for it, and else reads the question.
+/// Says the right version when `liyana` asks for it, and else reads the question.
 #[cfg(unix)]
 const READ_QUESTION: &str = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi
 while read -r line; do :; done"#;
@@ -621,7 +621,7 @@ impl Program {
         let dir = tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("bin")).expect("bin");
         let program = Self { dir };
-        // Only a run with a large argument breaks the clause: `aic check` tries small ones.
+        // Only a run with a large argument breaks the clause: `liyana check` tries small ones.
         program.set_clause("result != 100003");
         program
     }
@@ -632,7 +632,7 @@ impl Program {
         std::fs::write(self.dir.path().join("main.aic"), source).expect("write source");
     }
 
-    /// Runs `aic check --solver` with a `PATH` that has only `z3` with this text, or
+    /// Runs `liyana check --solver` with a `PATH` that has only `z3` with this text, or
     /// nothing.
     fn check(&self, z3: Option<&str>) -> (String, Option<i32>) {
         let path = self.dir.path().join("bin");
@@ -646,7 +646,7 @@ impl Program {
                 std::fs::set_permissions(&program, mode).expect("mode");
             }
         }
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["check", "--solver", "main.aic"])
             .current_dir(self.dir.path())
             .env("PATH", &path)
@@ -674,7 +674,7 @@ fn a_missing_or_different_solver_is_an_error() {
     ] {
         let (stdout, code) = Program::new().check(z3);
         let expected =
-            format!("error[E4009]: `aic check --solver` cannot use the solver: {expected}");
+            format!("error[E4009]: `liyana check --solver` cannot use the solver: {expected}");
         assert!(stdout.contains(&expected), "{stdout}");
         assert_eq!(code, Some(1), "{stdout}");
     }
@@ -741,7 +741,7 @@ fn a_project_keeps_the_answers() {
     check("a run with `x = 5` did not confirm the solver", 5);
 }
 
-/// The examples say what `aic check --solver` finds, and the kept answers give the
+/// The examples say what `liyana check --solver` finds, and the kept answers give the
 /// same output.
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
@@ -764,7 +764,7 @@ fn the_examples_show_a_proof_and_a_counterexample() {
         let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
         std::fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
         let check = || {
-            let output = Command::new(support::aic())
+            let output = Command::new(support::liyana())
                 .args(["check", "--solver", "main.aic"])
                 .current_dir(project.path())
                 .output()

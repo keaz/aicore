@@ -21,7 +21,7 @@ Safety rules:
 - extern declarations can have `requires` and `ensures` clauses, which the program checks [at each call](../reference/contracts.md#contracts-of-c-functions)
 - extern declarations must otherwise remain plain (`E2121`)
 - extern calls require explicit `unsafe` boundary (`E2122`)
-- `aic run` with a sandbox policy that denies something refuses programs with extern functions or `[native]` entries (`E5041`)
+- `liyana run` with a sandbox policy that denies something refuses programs with extern functions or `[native]` entries (`E5041`)
 - unsupported ABI types are rejected (`E2123`)
 - raw value coverage includes the existing fixed-width scalars for params/returns, plus `String` parameters as the current target's `ptr-len-cap` view
 
@@ -43,7 +43,7 @@ Publish with signature metadata:
 ```bash
 AIC_PKG_SIGNING_KEY=secret \
 AIC_PKG_SIGNING_KEY_ID=corp \
-  aic pkg publish /tmp/pkg --registry /tmp/registry
+  liyana pkg publish /tmp/pkg --registry /tmp/registry
 ```
 
 Install with trusted key verification using `aic.registry.json` trust policy:
@@ -62,7 +62,7 @@ Trust diagnostics:
 
 ## WebAssembly host interop (`--target wasm32`)
 
-`aic build --target wasm32` compiles to `wasm32-unknown-unknown` and keeps runtime calls host-bound instead of linking native runtime C shims.
+`liyana build --target wasm32` compiles to `wasm32-unknown-unknown` and keeps runtime calls host-bound instead of linking native runtime C shims.
 
 Practical implications:
 

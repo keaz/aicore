@@ -106,14 +106,14 @@ fn stops(options: &[&str], marks: &[&str], parts: &str) -> Vec<Stop> {
     stops_with(options, marks, parts, false)
 }
 
-/// The same, with the script that `aic build` puts into the debug information.
+/// The same, with the script that `liyana build` puts into the debug information.
 fn stops_with(options: &[&str], marks: &[&str], parts: &str, has_script: bool) -> Vec<Stop> {
     // Not in `TMPDIR`: macOS asks the user before a program that lldb starts can read a
     // removable disk, and the program waits for the answer.
     let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
     let main = dir.path().join("main.aic");
     fs::write(&main, MAIN).expect("write main");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "main.aic", "--debug-info", "-o", "program"])
         .args(options)
         .env("AIC_BUILD_PARTS", parts)

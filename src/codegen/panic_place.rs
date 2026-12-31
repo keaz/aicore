@@ -124,7 +124,7 @@ impl SourceFile {
     }
 
     /// The line and the column of `offset`. The column counts characters, as the ones of
-    /// `aic check` do. Text that a tool added has none.
+    /// `liyana check` do. Text that a tool added has none.
     fn position(&self, offset: usize) -> Option<(u64, u64)> {
         let offset = match &self.edited {
             Some(edited) => edited.original_offset(offset)?,

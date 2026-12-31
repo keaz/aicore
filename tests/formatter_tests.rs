@@ -1,11 +1,11 @@
-//! End-to-end checks for `aic fmt`: comment and hole preservation through the
+//! End-to-end checks for `liyana fmt`: comment and hole preservation through the
 //! CLI, and a corpus run over every checked-in `.aic` file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::formatter::FormatError;
+use liyana::formatter::FormatError;
 use tempfile::tempdir;
 
 mod support;
@@ -18,7 +18,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -46,7 +46,7 @@ fn fmt_cli_keeps_comments_and_typed_holes() {
     let output = run_aic(&["fmt", &path_arg]);
     assert!(
         output.status.success(),
-        "aic fmt failed\nstdout={}\nstderr={}",
+        "liyana fmt failed\nstdout={}\nstderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -102,7 +102,7 @@ fn fmt_cli_formats_each_file_of_a_folder() {
     };
     let read = |path: &str| fs::read_to_string(dir.path().join(path)).expect("read source");
     let fmt = |args: &[&str]| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("fmt")
             .args(args)
             .current_dir(dir.path())

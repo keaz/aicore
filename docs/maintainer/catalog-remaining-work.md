@@ -47,7 +47,7 @@ test per code (`E2101`, `E2106`, `E2108`, `E2110`, `E2111`, `E2113`, `E2115`, `E
 the code in the `--json` output and that the documented fix clears it; the rows cite them. Found on
 the way and fixed in the rows: `E2101` needs the imported file at `src/app/util.aic`, not
 `src/util.aic`; duplicate workspace member paths are merged, not reported; an empty spec list reaches
-`E2110` only through the library (the CLI requires a spec). `aic lock` now reports `E2125` as a
+`E2110` only through the library (the CLI requires a spec). `liyana lock` now reports `E2125` as a
 diagnostic with exit 1 instead of an internal error (exit 3). Not tested: the `E2111` read and write
 failures while rewriting `[dependencies]`, which need a file-permission failure.
 
@@ -58,9 +58,9 @@ Settled in Wave 2, item 2.5 (#467). The claims about the first compiler in AICor
 
 - `E5034`: probed; a `&mut self` method used as a value reports `E1303` first.
 
-## 6. `aic explain` text is still range-generic (done)
+## 6. `liyana explain` text is still range-generic (done)
 
-Settled in Wave 2, item 2.5 (#467): `aic explain` builds each entry from the code's catalog row
+Settled in Wave 2, item 2.5 (#467): `liyana explain` builds each entry from the code's catalog row
 (cause, wrong and right example or how the code is produced, fix strategy); see
 "Explain command" in [`implementation/tools.md`](implementation/tools.md#explain-command-e7-t3).
 

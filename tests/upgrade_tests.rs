@@ -1,6 +1,6 @@
 //! What the rename to Liyana (#768) must not break for a program of an older version.
 //!
-//! `tests/upgrade/workspace-0.1` is a project as `aic` 0.1.0 reads it. Its files keep the old
+//! `tests/upgrade/workspace-0.1` is a project as `liyana` 0.1.0 reads it. Its files keep the old
 //! names. `tests/upgrade/baseline.json` has the command line contract from before the rename
 //! (`scripts/release/rename_baseline.py`). The names, and how long the old ones work, are in
 //! `docs/compatibility-migration-policy.md`.
@@ -42,9 +42,9 @@ fn old_workspace() -> (TempDir, PathBuf) {
     (folder, workspace)
 }
 
-/// The standard output of `aic <args>` in `folder`. The command has to succeed.
+/// The standard output of `liyana <args>` in `folder`. The command has to succeed.
 fn output_of(folder: &Path, args: &[&str]) -> String {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .current_dir(folder)
         .output()

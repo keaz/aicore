@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aicore::diagnostics::Severity;
-use aicore::lexer::{lex_template_expression, template_expressions, Token, TokenKind, KEYWORDS};
-use aicore::parser::parse_with_stats;
+use liyana::diagnostics::Severity;
+use liyana::lexer::{lex_template_expression, template_expressions, Token, TokenKind, KEYWORDS};
+use liyana::parser::parse_with_stats;
 
 mod support;
 
@@ -1274,7 +1274,7 @@ impl<'g> Generator<'g> {
 
 /// The rule from the grammar header (L1 and L2) that a generated program
 /// breaks, if any. These are parser rules that depend on nearby tokens, so
-/// EBNF cannot state them; such programs are not valid AICore and are
+/// EBNF cannot state them; such programs are not valid Liyana and are
 /// skipped.
 fn broken_lookahead_rule(grammar: &Grammar, tokens: &[GenToken]) -> Option<&'static str> {
     let ends_type_name = |token: &GenToken| {

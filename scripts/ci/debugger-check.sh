@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the tests of `aic build --debug-info` that need lldb or gdb.
+# Runs the tests of `liyana build --debug-info` that need lldb or gdb.
 #
 # Without a debugger that can start a program they do not run, and the last line of the
 # output says so. AIC_REQUIRE_DEBUGGER=1 makes this an error, for the workflow.

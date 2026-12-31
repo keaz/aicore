@@ -1,4 +1,4 @@
-//! `aic impact`: which functions, tests and contracts a change of one function
+//! `liyana impact`: which functions, tests and contracts a change of one function
 //! can reach.
 //!
 //! The callers come from the type checker, so names are resolved like in a
@@ -429,7 +429,7 @@ impl FunctionNode {
             || name.starts_with("test_")
             || name.ends_with("_test")
             || module.is_some_and(module_is_test_like)
-            // `aic test` runs the `main` function of these files.
+            // `liyana test` runs the `main` function of these files.
             || name == "main" && label.is_some_and(|label| has_directory(label, "run-pass"));
         Self {
             name: name.to_string(),
@@ -464,7 +464,7 @@ impl OtherFiles {
         }
         let root = root.unwrap_or_default();
         let loaded = loaded_files(front);
-        // The other fixtures of `aic test` hold programs that do not run. A
+        // The other fixtures of `liyana test` hold programs that do not run. A
         // directory with an own `aic.toml` is another package.
         paths.retain(|path| {
             let label = path.to_string_lossy();

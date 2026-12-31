@@ -4,11 +4,11 @@
     report-times.py                              this compiler, both programs, 5 runs
     report-times.py --aic old=a/aic --aic new=b/aic    two compilers in turn
     report-times.py --input large --run full     only the full report of the large program
-    report-times.py --run review --state edited    `aic review` of the edited program
+    report-times.py --run review --state edited    `liyana review` of the edited program
     report-times.py --phases                     how long each phase takes, and how often it runs
     report-times.py --json times.json            writes all runs to a file
 
-Without `--run`, it measures `aic check` and the two ownership reports. `context`, `query` and
+Without `--run`, it measures `liyana check` and the two ownership reports. `context`, `query` and
 `review` are the requests of an agent, and the first two ask for `--ownership`.
 
 The small program is `benchmarks/speed/orders.aic`. The large one is the compiler that is

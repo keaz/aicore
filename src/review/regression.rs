@@ -237,7 +237,7 @@ fn selected<'v>(sides: &Sides<'v>) -> Vec<Selected<'v>> {
     selected
 }
 
-/// The programs that are tests as a whole. `aic` runs none of them on the base. The answer
+/// The programs that are tests as a whole. `liyana` runs none of them on the base. The answer
 /// says whether one of them is open.
 fn whole_programs(sides: &Sides, found: &mut Found, is_shown: &mut bool) -> bool {
     let Sides { old, new, .. } = sides;

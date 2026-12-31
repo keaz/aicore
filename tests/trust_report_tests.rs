@@ -1,4 +1,4 @@
-//! `aic check --trust`: what a program believes without a proof.
+//! `liyana check --trust`: what a program believes without a proof.
 
 use std::fs;
 use std::path::Path;
@@ -20,7 +20,7 @@ fn write(root: &Path, file: &str, text: &str) {
 }
 
 fn check(folder: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let command = command.arg("check").args(args).current_dir(folder);
     command.output().expect("run aic")
 }
@@ -119,7 +119,7 @@ fn two_packages(own: &str, setting_of_prices: &str) -> TempDir {
         "module prices.hidden;\n\
          extern \"C\" fn llabs(value: Int) -> Int effects { };\n",
     );
-    let lock = Command::new(support::aic())
+    let lock = Command::new(support::liyana())
         .args(["lock", "app"])
         .current_dir(root)
         .output();
@@ -339,7 +339,7 @@ fn std_is_only_counted() {
         std["places"]["overflow"]["proved"].as_u64() > Some(0),
         "{std:#}"
     );
-    // All code of `std` is a part of the compiler or written in AICore.
+    // All code of `std` is a part of the compiler or written in Liyana.
     for kind in ["c_functions", "unsafe_functions", "unsafe_blocks"] {
         assert_eq!(std[kind], 0, "{kind}");
     }
@@ -425,7 +425,7 @@ fn the_reference_shows_the_real_output() {
     // The notes about the contracts come first.
     let report = &output[output.find("trust:").expect("the report")..];
     let page = fs::read_to_string(root.join("docs/reference/contracts.md")).expect("the page");
-    let shown = format!("$ aic check {EXAMPLE} --trust\n{report}```\n");
+    let shown = format!("$ liyana check {EXAMPLE} --trust\n{report}```\n");
     assert!(page.contains(&shown), "the page does not have:\n{shown}");
 }
 
@@ -445,7 +445,7 @@ fn a_program_with_errors_has_no_report() {
     assert!(stdout(&out).contains("trust: not computed"));
 }
 
-/// A strict package with an open place is an error of `aic check`. This report only shows it.
+/// A strict package with an open place is an error of `liyana check`. This report only shows it.
 #[test]
 fn an_open_place_is_no_error() {
     let folder = tempdir().expect("a folder");

@@ -70,7 +70,7 @@ fn build(folder: &Path, source: &str, flags: &[&str], env: &[(&str, &str)]) -> P
     let file = folder.join("main.aic");
     let program = folder.join("program");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("build")
         .arg(&file)
         .args(flags)
@@ -78,7 +78,7 @@ fn build(folder: &Path, source: &str, flags: &[&str], env: &[(&str, &str)]) -> P
         .arg(&program)
         .envs(env.iter().copied())
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(output.status.success(), "{}", text_of(&output));
     program
 }
@@ -163,7 +163,7 @@ fn racy() -> () { unsafe { touch() } }
     };
     run(Command::new("clang").args(["-g", "-fsanitize=thread", "-c", "touch.c"]));
     let build = ["build", ".", "-o", "program"];
-    run(Command::new(support::aic())
+    run(Command::new(support::liyana())
         .args(build)
         .env("AIC_TSAN", "1"));
     let program = path("program");
@@ -346,11 +346,11 @@ fn a_program_for_webassembly_gets_an_error() {
     let file = folder.path().join("main.aic");
     std::fs::write(&file, walk_in_a_task(LARGE, 10)).expect("write source");
     let program = folder.path().join("main.wasm");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["build", "--target", "wasm32", "-o"])
         .args([&program, &file])
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     let text = text_of(&output);
     if text.contains("wasm32-unknown-unknown") {
         eprintln!("no toolchain for WebAssembly: {text}");

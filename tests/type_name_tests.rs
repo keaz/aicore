@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
 
-use aicore::ast;
-use aicore::diagnostics::Severity;
-use aicore::package_loader::{PackageLoadResult, ON_DISK};
-use aicore::type_names::{self, separate, Modules};
+use liyana::ast;
+use liyana::diagnostics::Severity;
+use liyana::package_loader::{PackageLoadResult, ON_DISK};
+use liyana::type_names::{self, separate, Modules};
 
 mod support;
 
@@ -51,7 +51,7 @@ fn errors(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .output()

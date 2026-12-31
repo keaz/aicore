@@ -29,7 +29,7 @@ TIMEOUT_SECONDS = 60
 # So long, `scratch_folder` waits for programs that still write in the folder.
 REMOVE_SECONDS = 15
 
-# Examples that do not pass `aic check`, on purpose.
+# Examples that do not pass `liyana check`, on purpose.
 CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
 
 # Programs that panic in `main`, on purpose. They clean up like all others.
@@ -92,13 +92,13 @@ def find_programs() -> list[str]:
     ]
 
 
-# `aic check` finds these errors when it runs functions, which a build does not do. E4003
+# `liyana check` finds these errors when it runs functions, which a build does not do. E4003
 # is a note.
 NOT_IN_A_BUILD = {"E4003", "E4026", "E4027", "E4028"}
 
 
 def read_check_failures() -> set[str]:
-    """The examples that do not build. The others that fail `aic check` still run."""
+    """The examples that do not build. The others that fail `liyana check` still run."""
     lines = CHECK_FAILURES.read_text(encoding="utf-8").splitlines()
     entries = [line.split() for line in lines if line.strip() and not line.startswith("#")]
     return {entry[0] for entry in entries if set(entry[1].split(",")) - NOT_IN_A_BUILD}
@@ -111,7 +111,7 @@ def missing_files(gate: str, *lists: Iterable[str]) -> list[str]:
 
 
 def build_compiler() -> str:
-    command = ["cargo", "build", "--locked", "--bin", "aic", "--message-format=json"]
+    command = ["cargo", "build", "--locked", "--bin", "liyana", "--message-format=json"]
     result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         raise SystemExit("cargo build failed")
@@ -119,7 +119,7 @@ def build_compiler() -> str:
         message = json.loads(line)
         if message.get("reason") == "compiler-artifact" and message.get("executable"):
             return message["executable"]
-    raise SystemExit("cargo did not report the path of `aic`")
+    raise SystemExit("cargo did not report the path of `liyana`")
 
 
 def copy_compiler(target: Path) -> str:
@@ -149,12 +149,12 @@ def add_common_options(parser: argparse.ArgumentParser) -> None:
 def compiler(options: argparse.Namespace) -> str:
     """The path of the compiler for this gate. It is a copy when the gate builds
     the compiler: every `cargo` command that runs at the same time, as in
-    `make -j ci`, puts a new file in the place of `target/debug/aic`, and a
+    `make -j ci`, puts a new file in the place of `target/debug/liyana`, and a
     program that starts in that moment fails with exit code 126.
     """
     if options.aic:
         return str(Path(options.aic).resolve())
-    return copy_compiler(Path(compiler_copy.name) / "aic")
+    return copy_compiler(Path(compiler_copy.name) / "liyana")
 
 
 def prepare_native_package(program: str, scratch: Path) -> Path | None:
@@ -179,7 +179,7 @@ def scratch_folder(prefix: str) -> Iterator[Path]:
     """A folder for the temporary files of `run_aic`, which goes away at the end.
 
     After a time limit, other programs can still change it: a compiler that ends in this
-    moment, and the shell that removes the folders of a stopped `aic`. So this tries again
+    moment, and the shell that removes the folders of a stopped `liyana`. So this tries again
     for a while, and a folder that stays never hides the result of the run.
     """
     folder = Path(tempfile.mkdtemp(prefix=prefix))
@@ -197,7 +197,7 @@ def scratch_folder(prefix: str) -> Iterator[Path]:
 
 @contextmanager
 def example(program: str) -> Iterator[tuple[str, Path]]:
-    """The argument of `aic run` for `program`, and a directory for its runs."""
+    """The argument of `liyana run` for `program`, and a directory for its runs."""
     with scratch_folder("aic-example.") as scratch:
         yield str(prepare_native_package(program, scratch) or program), scratch
 
@@ -215,11 +215,11 @@ def run_aic(
     folder: Path | None = None,
     memory: int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Runs `aic` in `folder`, or in the repository, with its temporary files in
+    """Runs `liyana` in `folder`, or in the repository, with its temporary files in
     `scratch`. Raises `subprocess.TimeoutExpired` when it needs longer than
     `timeout` seconds, and `OutOfMemory` when it uses more than `memory` bytes.
 
-    `aic` and all programs that it starts are one process group, and the whole
+    `liyana` and all programs that it starts are one process group, and the whole
     group ends with the time limit or with the gate. If something kills the gate
     itself, the limit on processor time still ends a program that never stops.
     """

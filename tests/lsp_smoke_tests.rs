@@ -48,7 +48,7 @@ fn read_message(reader: &mut dyn BufRead) -> Value {
 #[test]
 fn lsp_hover_definition_and_formatting_smoke() {
     let repo = repo_root();
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&repo)
         .stdin(Stdio::piped())
@@ -328,7 +328,7 @@ fn lsp_formatting_keeps_comments_and_typed_holes() {
     fs::write(&file, text).expect("write source");
     let uri = file_uri(&file);
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -398,7 +398,7 @@ fn lsp_formatting_keeps_comments_and_typed_holes() {
 fn lsp_diagnostics_codes_match_cli_check() {
     let repo = repo_root();
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&repo)
         .stdin(Stdio::piped())
@@ -448,7 +448,7 @@ fn lsp_diagnostics_codes_match_cli_check() {
         let publish = read_message(&mut stdout);
         let lsp_codes = codes(&publish["params"]["diagnostics"]);
 
-        let cli = Command::new(support::aic())
+        let cli = Command::new(support::liyana())
             .arg("check")
             .arg(&file)
             .arg("--json")
@@ -485,7 +485,7 @@ fn lsp_hover_shows_which_parameters_a_function_takes() {
     fs::write(&file, text).expect("write source");
     let uri = file_uri(&file);
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .env("AIC_STD_ROOT", repo_root().join("std"))
@@ -580,7 +580,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     // The editor has the newer text of the main file.
     fs::write(source.join("main.aic"), "module app.main;\n").expect("main");
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&project)
         .stdin(Stdio::piped())
@@ -676,7 +676,7 @@ fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
     let saved = "fn main() -> Int {\n    0\n}\n";
     fs::write(&main, saved).expect("main");
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(&project)
         .stdin(Stdio::piped())
@@ -809,7 +809,7 @@ fn lsp_goes_to_the_file_of_a_module() {
         fs::write(file, text).expect("write file");
     }
     let aic = folder.join("aic");
-    support::copy_compiler(support::aic().as_ref(), &aic);
+    support::copy_compiler(support::liyana().as_ref(), &aic);
     let mut child = Command::new(&aic)
         .arg("lsp")
         .current_dir(folder.join("app"))
@@ -897,7 +897,7 @@ fn lsp_knows_the_type_parameters_of_an_impl() {
                 impl[Any] Shape[Stack[Any]] { fn area(self: Stack[Any]) -> Int { 1 } }\n\
                 fn main() -> Int { Stack { item: Stack { item: 1 } }.total(2) }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -996,7 +996,7 @@ fn lsp_finds_a_field_behind_a_converting_try() {
                 fn item() -> Result[Item, Low] { Ok(Item { size: 2 }) }\n\
                 fn size() -> Result[Int, High] { Ok(item()?.size) }\nfn main() -> Int { 0 }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1047,7 +1047,7 @@ fn lsp_knows_declared_effects() {
     fs::write(source.join("app/storage.aic"), storage).expect("storage");
     fs::write(source.join("main.aic"), main).expect("main");
 
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1120,7 +1120,7 @@ fn lsp_knows_effect_variables() {
                 fn other[effect E](g: Fn() -> Int effects { E }) -> Int effects { E } { g() }\n\
                 fn main() -> Int { apply(|n: Int| -> Int { n }, 1) + other(|| -> Int { 2 }) }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1212,7 +1212,7 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
                 fn size(name: String) -> Int { name.len() }\n\
                 fn main() -> Int { size(\"tea\") }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -1265,7 +1265,7 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     for line in ["app.main::size: none\n", "#[no_alloc]: kept\n"] {
         assert!(hover.contains(line), "{hover}");
     }
-    assert!(hover.contains("aic check "), "{hover}");
+    assert!(hover.contains("liyana check "), "{hover}");
 
     // The text in the editor counts, not the one on the disk.
     let edited = main.replace("name.len()", "f\"{name}!\".len()");
@@ -1285,7 +1285,7 @@ fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
     assert!(child.wait().expect("lsp exit").success());
 }
 
-/// A running `aic lsp` for a project in a folder of its own.
+/// A running `liyana lsp` for a project in a folder of its own.
 struct Editor {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -1305,7 +1305,7 @@ impl Editor {
             fs::create_dir_all(path.parent().expect("parent")).expect("folder");
             fs::write(path, text).expect("file");
         }
-        let mut child = Command::new(support::aic())
+        let mut child = Command::new(support::liyana())
             .arg("lsp")
             .current_dir(&project)
             .stdin(Stdio::piped())

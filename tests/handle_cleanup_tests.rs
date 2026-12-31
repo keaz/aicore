@@ -2,7 +2,7 @@
 //!
 //! `Res` holds a map and prints when it is closed, so the expected output of
 //! each program states what is closed, how often and in which order. Programs
-//! run under `aic run --check-leaks`: handles that are open at exit, leaked
+//! run under `liyana run --check-leaks`: handles that are open at exit, leaked
 //! blocks, double releases and uses after a release fail the test.
 //!
 //! The compile-time side, which moves are errors, is in `ownership_tests.rs`.
@@ -140,7 +140,7 @@ fn assert_program_with(dir: &Path, source: &str, expected: &str, variables: &[(&
     // Some programs hold more files at the same time than the usual limit.
     let raise = "ulimit -n 8192 2>/dev/null || ulimit -n \"$(ulimit -Hn)\"; exec \"$@\"";
     let output = Command::new("sh")
-        .args(["-c", raise, "sh", support::aic(), "run"])
+        .args(["-c", raise, "sh", support::liyana(), "run"])
         .arg(&file)
         .arg("--check-leaks")
         .current_dir(dir)
@@ -2829,7 +2829,7 @@ fn tl_get_without_a_thread_local_ends_the_program() {
 fn ends_with(source: &str, message: &str) {
     let dir = tempdir().expect("tempdir");
     let file = write_program(dir.path(), source);
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .env("AIC_STD_ROOT", dir.path().join("std"))
         .arg("run")
         .arg(&file)
@@ -2979,7 +2979,7 @@ fn main() -> Int effects { io, fs, concurrency, time, proc, env } capabilities {
 /// The objects in the leak report of the program.
 fn reported_handles(dir: &Path, source: &str) -> serde_json::Value {
     let file = write_program(dir, &format!("{NET_PRELUDE}{source}"));
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .current_dir(dir)
         .env("AIC_STD_ROOT", dir.join("std"))
         .arg("run")

@@ -1,7 +1,7 @@
 //! Compile-time evaluation of `const` initializers and struct field defaults.
 //!
 //! The type checker and the LLVM backend share this evaluator so that every
-//! initializer `aic check` accepts also evaluates in `aic build`. Integer
+//! initializer `liyana check` accepts also evaluates in `liyana build`. Integer
 //! values are exact and carry the integer kind they were typed with;
 //! a result that does not fit its kind is an overflow error instead of a
 //! silently wrapped value. A `Float32` value is rounded after each operation,

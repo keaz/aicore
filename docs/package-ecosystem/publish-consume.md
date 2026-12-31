@@ -17,10 +17,10 @@ module http_client.main;
 fn get() -> Int { 42 }
 AIC
 
-aic pkg publish /tmp/http_client --registry /tmp/aic-registry
+liyana pkg publish /tmp/http_client --registry /tmp/aic-registry
 ```
 
-`aic pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `aic` writes: `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-replay` and `.aic-sessions`. It leaves out the files `._*` of macOS and `.aic` files whose names begin with a point. It also leaves out a file that `aic build` wrote into the folder, such as `main` or `main.o`: `aic build` keeps a copy with the same name and content in the folder `.aic` next to it. Every other file goes into the registry. A program goes there too when its copy in `.aic` is deleted.
+`liyana pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `liyana` writes: `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-replay` and `.aic-sessions`. It leaves out the files `._*` of macOS and `.aic` files whose names begin with a point. It also leaves out a file that `liyana build` wrote into the folder, such as `main` or `main.o`: `liyana build` keeps a copy with the same name and content in the folder `.aic` next to it. Every other file goes into the registry. A program goes there too when its copy in `.aic` is deleted.
 
 The checksum counts `aic.toml` and all `.aic` files that a published package has, so a build does not change it.
 
@@ -40,9 +40,9 @@ import http_client.main;
 fn main() -> Int { http_client.main.get() }
 AIC
 
-aic pkg search http --registry /tmp/aic-registry
-aic pkg install http_client@^1.0.0 --path /tmp/consumer --registry /tmp/aic-registry
-aic check /tmp/consumer
+liyana pkg search http --registry /tmp/aic-registry
+liyana pkg install http_client@^1.0.0 --path /tmp/consumer --registry /tmp/aic-registry
+liyana check /tmp/consumer
 ```
 
 ## Private registry + scopes + auth
@@ -71,7 +71,7 @@ Install scoped package:
 
 ```bash
 AIC_PRIVATE_TOKEN=super-secret \
-  aic pkg install corp/http_client@^1.0.0 --path /tmp/consumer --json
+  liyana pkg install corp/http_client@^1.0.0 --path /tmp/consumer --json
 ```
 
 Expected deterministic failures:

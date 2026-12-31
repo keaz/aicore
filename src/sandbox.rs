@@ -123,7 +123,7 @@ impl SandboxPolicy {
     }
 
     /// An error for all C code of a program, when the policy denies something. The runtime of
-    /// AICore checks the permissions, and C code calls the system without it. An object file
+    /// Liyana checks the permissions, and C code calls the system without it. An object file
     /// can run code before `main`, also when the program declares no C function. `manifest`
     /// is the `aic.toml` that `link` comes from.
     pub fn errors_for_c_code(

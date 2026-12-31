@@ -1,20 +1,20 @@
 use std::fs;
 use std::process::{Command, Stdio};
 
-use aicore::codegen::{
+use liyana::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm, ArtifactKind, CompileOptions, LinkOptions,
 };
-use aicore::driver::has_errors;
+use liyana::driver::has_errors;
 use tempfile::tempdir;
 
 mod support;
 
 use support::library::driver::run_frontend;
 
-fn lower(source: &str) -> aicore::ir::Program {
+fn lower(source: &str) -> liyana::ir::Program {
     let (program, diags) = support::library::parser::parse(source, "ffi_string_return.aic");
     assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
-    aicore::ir_builder::build(&program.expect("program"))
+    liyana::ir_builder::build(&program.expect("program"))
 }
 
 fn compile_and_run_with_c_stub(source: &str, c_stub: &str) -> (i32, String, String) {
@@ -91,9 +91,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = aicore::resolver::resolve(&ir, "ffi_string_return.aic");
+    let (res, resolve_diags) = liyana::resolver::resolve(&ir, "ffi_string_return.aic");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = aicore::typecheck::check(&ir, &res, "ffi_string_return.aic");
+    let out = liyana::typecheck::check(&ir, &res, "ffi_string_return.aic");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 
     let llvm = emit_llvm(&ir, "ffi_string_return.aic").expect("emit llvm");
@@ -128,9 +128,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = aicore::resolver::resolve(&ir, "ffi_string_return.aic");
+    let (res, resolve_diags) = liyana::resolver::resolve(&ir, "ffi_string_return.aic");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = aicore::typecheck::check(&ir, &res, "ffi_string_return.aic");
+    let out = liyana::typecheck::check(&ir, &res, "ffi_string_return.aic");
     assert!(out.diagnostics.is_empty(), "diags={:#?}", out.diagnostics);
 
     let llvm = emit_llvm(&ir, "ffi_string_return.aic").expect("emit llvm");
@@ -167,9 +167,9 @@ fn main() -> Int {
 }
 "#;
     let ir = lower(src);
-    let (res, resolve_diags) = aicore::resolver::resolve(&ir, "ffi_string_return.aic");
+    let (res, resolve_diags) = liyana::resolver::resolve(&ir, "ffi_string_return.aic");
     assert!(resolve_diags.is_empty(), "resolve={resolve_diags:#?}");
-    let out = aicore::typecheck::check(&ir, &res, "ffi_string_return.aic");
+    let out = liyana::typecheck::check(&ir, &res, "ffi_string_return.aic");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E2123"),
         "diags={:#?}",

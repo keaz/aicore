@@ -15,7 +15,7 @@ use crate::semantic_diff::{render_expr, render_type};
 use crate::spec_files::is_spec_file;
 use crate::test_functions::{TestFile, TestKind};
 
-/// The folders with the programs of `aic test` that are whole files.
+/// The folders with the programs of `liyana test` that are whole files.
 const FIXTURES: [&str; 3] = ["run-pass", "compile-fail", "golden"];
 
 pub(super) struct Version {
@@ -85,7 +85,7 @@ impl Version {
         Ok(version)
     }
 
-    /// Takes the folders that `aic` writes out of the copy. They have answers of `z3` for
+    /// Takes the folders that `liyana` writes out of the copy. They have answers of `z3` for
     /// example, and a commit can bring such a file with a wrong answer.
     fn remove_answers(&self) -> Result<(), String> {
         for path in self.files.checksums.keys().filter(|path| is_of_aic(path)) {
@@ -174,7 +174,7 @@ impl Version {
     }
 }
 
-/// Whether a file is in a folder that `aic` writes itself.
+/// Whether a file is in a folder that `liyana` writes itself.
 fn is_of_aic(path: &str) -> bool {
     path.split('/').any(|it| it == ".aic" || it == ".aic-cache")
 }

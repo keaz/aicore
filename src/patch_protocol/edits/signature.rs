@@ -145,7 +145,7 @@ impl SourceFile<'_> {
         Ok(self.with_header_layout(plan, line + indent.len(), function.body.span.start))
     }
 
-    /// When the header between `start` and `end` has the layout of `aic fmt`, it also has it
+    /// When the header between `start` and `end` has the layout of `liyana fmt`, it also has it
     /// after the plan. Another header changes only in the parts of the plan.
     fn with_header_layout(&self, plan: Plan, start: usize, end: usize) -> Plan {
         let (Some(first), Some(last)) = (plan.edits.first(), plan.edits.last()) else {

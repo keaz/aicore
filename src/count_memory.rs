@@ -57,7 +57,7 @@ impl CountedBuild<'_> {
     }
 }
 
-/// The generated code of a test program that counts. Its report is only for `aic test`, so
+/// The generated code of a test program that counts. Its report is only for `liyana test`, so
 /// it does not say what was built.
 pub(crate) fn instrument_test(
     front: &FrontendOutput,

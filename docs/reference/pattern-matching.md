@@ -43,7 +43,7 @@ struct_pattern  = variant_path "{" (field_pattern ("," field_pattern)* ","?)? ("
 field_pattern   = ident (":" pattern)? ;   (* `x` alone binds the field to `x` *)
 ```
 
-A whole example that `aic check` and `aic build` accept:
+A whole example that `liyana check` and `liyana build` accept:
 
 ```aic
 enum Shape {
@@ -102,7 +102,7 @@ fn main() -> Int {
 - Or-pattern rules (`p1 | p2 | ...`):
   - each alternative must bind the same set of variable names (`E1271`)
   - each shared binding name must resolve to compatible types across alternatives (`E1272`)
-- The `,` after an arm is optional when its body ends with the `}` of a block, an `if`, a `match`, a loop or an `unsafe` block. The next pattern can start with any token, also with `(`, `-` or `..=`: `(_, false) => { 1 } (true, true) => 2` has two arms. Without a pattern and its `=>` behind it, such a token continues the body: `_ => { f }(1)` calls `f`. `aic fmt` writes the `,`.
+- The `,` after an arm is optional when its body ends with the `}` of a block, an `if`, a `match`, a loop or an `unsafe` block. The next pattern can start with any token, also with `(`, `-` or `..=`: `(_, false) => { 1 } (true, true) => 2` has two arms. Without a pattern and its `=>` behind it, such a token continues the body: `_ => { f }(1)` calls `f`. `liyana fmt` writes the `,`.
 - Guard rules:
   - guard expression must type-check as `Bool` (`E1270`)
   - guarded arms are typed, but they do not count toward exhaustiveness coverage
@@ -124,7 +124,7 @@ fn main() -> Int {
   }
   ```
 
-- A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches. The suggested fix inserts one arm per listed witness, `<witness> => unreachable("unhandled pattern: <witness>")`, and adds `effects { panic }` to the function (`aic diag apply-fixes` applies it):
+- A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches. The suggested fix inserts one arm per listed witness, `<witness> => unreachable("unhandled pattern: <witness>")`, and adds `effects { panic }` to the function (`liyana diag apply-fixes` applies it):
   - `E1246` for `Bool`, `E1247` for `Option`, `E1248` for `Result`, `E1249` for declared enums
   - `E1290` for every other type (tuples, structs, integers, strings, chars)
   - when every missing value is a whole variant (`Blue`, `Some(_)`), the message names the variants (``missing variant `Some` ``); otherwise it shows the witness patterns (`Some(Blue)`, `(Red, false)`, `_`)
@@ -151,7 +151,7 @@ fn main() -> Int {
   - bare uppercase identifier is a variant without a payload or a constant, and never a new variable. An unknown name is an error (`E1245`), which names a constant with a similar name.
   - bare lowercase identifier is treated as variable-binding pattern
   - a qualified path is a variant (`Enum::Variant`, `Option::Some`, `Result::Err`) or a constant (`codes.LIMIT`, `Header::SIZE`). The enum of a variant must be the scrutinee's type (`E1245`).
-- Code generation lowers every pattern the checker accepts, so `aic check` and `aic build` agree on the patterns of a match. Arm bodies agree too: an arm such as `None` or `Err(e)` that fixes only part of its type takes the type of the whole `match`, also when it is the tail of a block (`Some(t) => { let n = t.name; Some(Thing { name: n }) }`). A `let` without a type annotation needs no annotation for this.
+- Code generation lowers every pattern the checker accepts, so `liyana check` and `liyana build` agree on the patterns of a match. Arm bodies agree too: an arm such as `None` or `Err(e)` that fixes only part of its type takes the type of the whole `match`, also when it is the tail of a block (`Some(t) => { let n = t.name; Some(Thing { name: n }) }`). A `let` without a type annotation needs no annotation for this.
 - Pattern lowering details:
   - integer literals of every width and char literals compare with `icmp`; strings compare by content
   - enum variants test the tag; variant payloads, tuple elements, and struct fields are matched recursively to any depth (`Some(Some(Some(7)))`, `Rect((w, 0))`, `Pixel { lit: true, color: Red, level }`)
@@ -181,7 +181,7 @@ fn main() -> Int {
 }
 ```
 
-- **Which name is a constant.** A name alone that starts with a capital letter, and each path: `LIMIT`, `codes.LIMIT` for a module, `Header::SIZE` for a type. A variant of the matched type with the same name goes first. A name alone that starts with a small letter is always a new variable, which matches every value. When a constant has the same name, `aic check` warns (`E1393`).
+- **Which name is a constant.** A name alone that starts with a capital letter, and each path: `LIMIT`, `codes.LIMIT` for a module, `Header::SIZE` for a type. A variant of the matched type with the same name goes first. A name alone that starts with a small letter is always a new variable, which matches every value. When a constant has the same name, `liyana check` warns (`E1393`).
 - **At the end of a range** there is no new variable, so a constant with a small letter works there too.
 - **Which constants.** The type is an integer type, `Bool`, `Char` or `String`, and it is the type of the matched value. A constant does not widen: an `Int32` constant for an `Int` is `E1394`, and the fix compares the values in a guard. For a [refinement type](./types.md), the constant has this type or the one of the values inside. A float has no constant pattern, and a value with parts has none.
 - **The value** counts for the check, as if the pattern had the literal: a missing value (`E1246`, `E1290`), an arm that is never reached (`E1251`, also for two constants with one value) and a range without a value (`E1309`).

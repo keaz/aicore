@@ -832,7 +832,7 @@ impl PatchedProject {
         })
     }
 
-    /// Finds the errors that `aic check` finds for the project with the texts after the last
+    /// Finds the errors that `liyana check` finds for the project with the texts after the last
     /// operation, and those of each changed file that no other program has. Gives the files
     /// that this read. The error has the operation that brought it.
     fn check(
@@ -900,7 +900,7 @@ impl PatchedProject {
         ))
     }
 
-    /// The files outside of `src`, such as tests, that have one of `names`. `aic check` for
+    /// The files outside of `src`, such as tests, that have one of `names`. `liyana check` for
     /// the project does not read them, and a new signature can break them.
     fn other_users(
         &self,
@@ -915,7 +915,7 @@ impl PatchedProject {
         let packages = packages_of(&self.root)
             .map_err(|error| anyhow::anyhow!(describe_diagnostic(&error)))?;
         let is_user = |file: &PathBuf| {
-            // These fixtures of `aic test` have errors that they expect. A folder with an
+            // These fixtures of `liyana test` have errors that they expect. A folder with an
             // own `aic.toml` is another package.
             let mut folders = file.ancestors().skip(1).filter_map(|it| it.file_name());
             if folders.any(|name| name == "compile-fail" || name == "golden") {
@@ -934,7 +934,7 @@ impl PatchedProject {
         Ok(files)
     }
 
-    /// Checks the programs of `aic check`, and then each file of `changed` that none of them
+    /// Checks the programs of `liyana check`, and then each file of `changed` that none of them
     /// has. Each of `users` only has to pass the type check. Stops at the first program for
     /// which `wanted` gives errors, and otherwise gives the files that the checks read.
     fn search(
@@ -1234,7 +1234,7 @@ fn names_with_a_new_form(operation: &PatchOperation, file: &SourceFile) -> BTree
     }
 }
 
-/// Checks the program of `input` as `aic check` does. `trials` has the functions that ran for
+/// Checks the program of `input` as `liyana check` does. `trials` has the functions that ran for
 /// another program with the same texts, and gets those of this one. Without it, only the
 /// frontend checks the program.
 fn check_program(
@@ -1291,7 +1291,7 @@ fn check_program(
     }
 }
 
-/// Checks a file for `aic synthesize`, which no program has.
+/// Checks a file for `liyana synthesize`, which no program has.
 fn check_spec_file(root: &Path, file: &Path, text: &str, sources: &Sources) -> Check {
     let errors = synthesize::spec_errors(root, file, text, sources);
     let errors = errors.unwrap_or_else(|error| vec![format!("{error:#}")]);

@@ -1,25 +1,25 @@
-# `aic review` Agent Guide
+# `liyana review` Agent Guide
 
 *For AI agents that write AICore programs.*
 
-`aic review --base <commit>` compares a change with a commit and says what the change does to contracts, tests, callers and to what the code may do. It has one verdict, for a person and for a program.
+`liyana review --base <commit>` compares a change with a commit and says what the change does to contracts, tests, callers and to what the code may do. It has one verdict, for a person and for a program.
 
 Tests show that a change works. They do not show that somebody deleted a test, that a contract promises less, or that a new case falls into `_`. That is what this command looks for.
 
 Related docs:
 
-- [`aic diff`](aic-diff.md): the comparisons of two versions that the review uses
+- [`liyana diff`](aic-diff.md): the comparisons of two versions that the review uses
 - [Contracts](../../reference/contracts.md)
 - [The schema of the report](../schemas/review.schema.json)
-- [The CLI contract](../../cli-contract.md#aic-review-output-modes)
+- [The CLI contract](../../cli-contract.md#liyana-review-output-modes)
 
 ## Usage
 
 ```bash
-aic review --base main
-aic review --base main --json
-aic review shops/first --base v1.2.0 --head feature --solver
-aic review --base main --bug-fix
+liyana review --base main
+liyana review --base main --json
+liyana review shops/first --base v1.2.0 --head feature --solver
+liyana review --base main --bug-fix
 ```
 
 | Option | Meaning |
@@ -29,7 +29,7 @@ aic review --base main --bug-fix
 | `--head <REVISION>` | Review this commit. Without it, the review takes the files of the checkout: also changes that no commit has, and new files that git does not ignore. |
 | `--solver` | Ask `z3` about the contracts too. |
 | `--timeout <SECONDS>` | The most seconds for each test program, 60 without the option. |
-| `--seed <N>` | The seed of the tests, as for `aic test`. |
+| `--seed <N>` | The seed of the tests, as for `liyana test`. |
 | `--max-steps <N>` | The most steps of one call when a changed function runs in both versions. |
 | `--bug-fix` | The change repairs a defect, so a new test has to fail on the base ([more](#a-bug-fix)). |
 | `--accept <ID> --reason <TEXT>` | Accept one finding. Both options can come more than once, in the same order. |
@@ -159,7 +159,7 @@ Each item of the report has a `check` and a `reason`. A finding with `review` in
 A change must not choose the rules for its own check.
 
 - Without `--sandbox-config`, tests get no real files, no network and no other programs. A test program that prints something can still print it.
-- With `--sandbox-config rules.json`, the review reads `rules.json` **of the base**. When the change has another one, that is a finding (`test_rules_changed`), and the tests still run with the rules of the base. The form of the file is the one of [`aic run --sandbox-config`](../../cli-contract.md).
+- With `--sandbox-config rules.json`, the review reads `rules.json` **of the base**. When the change has another one, that is a finding (`test_rules_changed`), and the tests still run with the rules of the base. The form of the file is the one of [`liyana run --sandbox-config`](../../cli-contract.md).
 - C code calls the system without the runtime of the language, so no rule holds it. When a change has new C code, another native library or other packages, the tests do not run until somebody accepts these findings. `rules.c_functions` lists all C functions of the project and of the packages in the repository that it uses, also those that did not change.
 
 ## A bug fix
@@ -206,14 +206,14 @@ The check `regression_tests` passes when at least one test shows the defect and 
 
 `regression.put_in_base` lists all of it.
 
-**What counts.** Each side runs each test twice, with the same seed, the same time limit and the rules of the base. Only a failed assertion shows the defect: `assert`, `fail` or `panic` in the code of the tests, or a test with `#[should_panic]` that does not panic. When the program itself stops on the base, `aic` cannot know whether this is the defect that you mean, so the item has no answer until somebody accepts it.
+**What counts.** Each side runs each test twice, with the same seed, the same time limit and the rules of the base. Only a failed assertion shows the defect: `assert`, `fail` or `panic` in the code of the tests, or a test with `#[should_panic]` that does not panic. When the program itself stops on the base, `liyana` cannot know whether this is the defect that you mean, so the item has no answer until somebody accepts it.
 
 `regression.tests` has the results of each test. The report also has the two commits, the checksums, the seed and the time limit, and that is all that another run needs. Use `--head <commit>` when another person has to repeat the review.
 
 ## Accept a finding
 
 ```bash
-aic review --base main --accept 868d1ee50c2f84fa --reason "Lost parcels get no discount"
+liyana review --base main --accept 868d1ee50c2f84fa --reason "Lost parcels get no discount"
 ```
 
 There is no file for exceptions, because a change could bring its own. The report lists each exception with its reason.
@@ -231,7 +231,7 @@ Nobody can accept an item without an answer. The one exception is a test of a [b
 | `proof` | `compiler`, `solver` or `none`: who proved it |
 | `runtime_check` | whether the built program checks it |
 
-`fn constant() -> Int ensures result > 0 { 1 }` has the proof `compiler` and no check. A clause that only `z3` proves has the proof `solver` and keeps its check, because `aic build` does not ask `z3`.
+`fn constant() -> Int ensures result > 0 { 1 }` has the proof `compiler` and no check. A clause that only `z3` proves has the proof `solver` and keeps its check, because `liyana build` does not ask `z3`.
 
 `evidence` puts it into one word: `proved`, `sampled` (calls ran and did not break it, which is no proof), `unresolved`, or `unavailable` (the solver was requested, and it is not there).
 
@@ -254,13 +254,13 @@ A report for `--evidence` is a JSON file:
 }
 ```
 
-- `base` and `candidate` are the checksums that `aic review --json` shows. With others, the report is about other files: `stale_evidence`.
+- `base` and `candidate` are the checksums that `liyana review --json` shows. With others, the report is about other files: `stale_evidence`.
 - `status` is `passed`, `findings` or `unknown`.
-- Such a report only makes a verdict worse. `passed` answers for no check of `aic review`.
+- Such a report only makes a verdict worse. `passed` answers for no check of `liyana review`.
 
 ## Steps for an agent
 
-1. Run `aic review --base <commit> --json`.
+1. Run `liyana review --base <commit> --json`.
 2. For `incomplete`, look at `unknown` first: a missing answer can hide a finding.
 3. For each finding with `proved`, change the code. An assertion or a contract goes back to what it was.
 4. For each finding with `review`, decide with the task in mind. Name the arm for a new variant instead of accepting `_`.
@@ -276,4 +276,4 @@ A report for `--evidence` is a JSON file:
 - In a file outside of a folder `tests`, a function is an assertion only when its name starts with `assert` or is `fail`, or when the file has tests. A weaker `must_be_paid` in `src/checks.aic` shows only as a changed function.
 - It does not run the tests of the base. A test that failed before is a finding too. `--bug-fix` runs the new tests of the candidate there.
 - It does not run or compare the packages outside of the project. For those in the repository it looks at C code and dependencies only. A package with a `path` outside of the repository is not in the copies, so the project does not compile there.
-- A test with random input or a race can pass once. `aic review` runs each test once, and with `--bug-fix` the new ones twice more on each side.
+- A test with random input or a race can pass once. `liyana review` runs each test once, and with `--bug-fix` the new ones twice more on each side.

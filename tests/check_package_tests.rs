@@ -1,4 +1,4 @@
-//! `aic check <folder>` checks each file under `src` of a package, also a file that the
+//! `liyana check <folder>` checks each file under `src` of a package, also a file that the
 //! main file does not import.
 
 use std::fs;
@@ -28,9 +28,9 @@ fn package(files: &[(&str, &str)]) -> TempDir {
     folder
 }
 
-/// The exit code of `aic <args>` in `folder`, and `code file:line` for each diagnostic.
+/// The exit code of `liyana <args>` in `folder`, and `code file:line` for each diagnostic.
 fn found(folder: &Path, args: &[&str]) -> (i32, Vec<String>) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .arg("--json")
         .current_dir(folder)
@@ -75,7 +75,7 @@ fn a_folder_checks_the_files_that_main_does_not_import() {
     ] {
         assert_eq!(found(folder, args), error, "{args:?}");
     }
-    // A file is the program that it is, as in `aic build`.
+    // A file is the program that it is, as in `liyana build`.
     assert_eq!(found(folder, &["check", "src/main.aic"]), fine);
     assert_eq!(found(folder, &["check", "src/shapes/sides.aic"]), error);
 }
@@ -168,7 +168,7 @@ fn a_workspace_checks_each_file_of_its_members() {
 }
 
 /// A main file with a name in `aic.toml` must exist, and a package needs at least one file.
-/// The error is the one of `aic build`, and names the package.
+/// The error is the one of `liyana build`, and names the package.
 #[test]
 fn a_package_without_its_program_is_an_error() {
     let folder = package(&[
@@ -194,7 +194,7 @@ fn the_daemon_checks_the_same_files() {
         ("src/area.aic", AREA),
         ("src/sides.aic", BROKEN),
     ]);
-    let mut daemon = Command::new(support::aic())
+    let mut daemon = Command::new(support::liyana())
         .arg("daemon")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

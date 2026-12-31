@@ -29,7 +29,7 @@ const OPEN: [(&str, &str, &str); 7] = [
     ("requires", "fn f(a: Int) -> Int { half(a) }", "n >= 0"),
     (
         "ensures",
-        // `aic check` runs a function without effects, and would find the broken clause.
+        // `liyana check` runs a function without effects, and would find the broken clause.
         "fn f(a: Int) -> Int effects { io } capabilities { io } ensures result > 0 \
          { print_int(a); a }",
         "result > 0",
@@ -56,7 +56,7 @@ fn package(manifest: &str, code: &str) -> TempDir {
 }
 
 fn aic(folder: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command.output().expect("run aic")
 }
@@ -65,7 +65,7 @@ fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The diagnostics about panics of `aic check` for the package, and whether it passes.
+/// The diagnostics about panics of `liyana check` for the package, and whether it passes.
 fn found(folder: &Path) -> (Vec<Value>, bool) {
     let out = aic(folder, &["check", ".", "--json"]);
     let all: Vec<Value> = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -345,7 +345,7 @@ fn the_answers_need_no_solver() {
         "fn f(a: Int, v: Vec[Int]) -> Int { if a > 0 && a < v.len() { v[a] / a } else { v[0] } }";
     let folder = package(DENY, &with_main(code));
     let with = aic(folder.path(), &["check", ".", "--json"]);
-    let without = Command::new(support::aic())
+    let without = Command::new(support::liyana())
         .args(["check", ".", "--json"])
         .current_dir(folder.path())
         .env("PATH", folder.path())

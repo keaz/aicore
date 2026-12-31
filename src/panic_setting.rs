@@ -3,7 +3,7 @@
 //! `"warn"` it is a warning. `#[may_panic(overflow, reason = "..")]` before a function accepts
 //! its places of one kind.
 //!
-//! The places and the proofs are those of `aic check --show-checks` (`crate::checks`). A
+//! The places and the proofs are those of `liyana check --show-checks` (`crate::checks`). A
 //! package has the setting for its own code only: an error in the code of somebody else would
 //! help nobody.
 

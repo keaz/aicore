@@ -356,7 +356,7 @@ pub(super) fn check_total_methods(files: SourceFiles) -> Vec<Diagnostic> {
                 let file = files.of_item(index);
                 let error = Diagnostic::error("E2015", message, file, head_of(method)).with_help(
                     "the compiler could not prove the clause; state it as limits of an integer, \
-                     or remove `total`. A proof by `aic check --solver` does not remove the check",
+                     or remove `total`. A proof by `liyana check --solver` does not remove the check",
                 );
                 diagnostics.push(of_trait.with_ensures(error, written));
             }

@@ -6,9 +6,9 @@
 use std::fs;
 use std::thread;
 
-use aicore::diagnostics::Severity;
-use aicore::ir;
-use aicore::ownership::ParamMode;
+use liyana::diagnostics::Severity;
+use liyana::ir;
+use liyana::ownership::ParamMode;
 
 mod support;
 

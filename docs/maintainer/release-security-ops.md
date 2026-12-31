@@ -18,7 +18,7 @@ E9 covers:
 
 ## Commands
 
-The commands for the release of AICore itself are scripts of this repository, in `scripts/release/`. `aic` has no commands for them.
+The commands for the release of AICore itself are scripts of this repository, in `scripts/release/`. `liyana` has no commands for them.
 
 ### Reproducibility manifest
 
@@ -74,26 +74,26 @@ python3 scripts/release/release_ops.py policy
 Run deterministic migration analysis:
 
 ```bash
-aic migrate examples/ops/migration_v1_to_v2 --dry-run --json
+liyana migrate examples/ops/migration_v1_to_v2 --dry-run --json
 ```
 
 Apply known migrations and persist a report:
 
 ```bash
-aic migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
+liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
 ```
 
-`aic migrate` changes only files of the project. The folders that `aic` writes, such as `.aic-checkpoints/` and `.aic-cache/`, and the programs that `aic build` wrote stay as they are. So `aic checkpoint create` before a migration gives you a way back.
+`liyana migrate` changes only files of the project. The folders that `liyana` writes, such as `.aic-checkpoints/` and `.aic-cache/`, and the programs that `liyana build` wrote stay as they are. So `liyana checkpoint create` before a migration gives you a way back.
 
 ## Sandbox Profiles
 
-`aic run` supports sandbox profiles:
+`liyana run` supports sandbox profiles:
 
 ```bash
-aic run examples/option_match.aic --sandbox none
-aic run examples/option_match.aic --sandbox ci
-aic run examples/option_match.aic --sandbox strict
-aic run examples/ops/sandbox_profiles/fs_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
+liyana run examples/option_match.aic --sandbox none
+liyana run examples/option_match.aic --sandbox ci
+liyana run examples/option_match.aic --sandbox strict
+liyana run examples/ops/sandbox_profiles/fs_blocked_demo.aic --sandbox-config examples/ops/sandbox_profiles/profiles/strict.json
 ```
 
 Profile policy:
@@ -127,7 +127,7 @@ Disallowed runtime operations emit machine-readable diagnostics on stderr:
 {"code":"sandbox_policy_violation","trace_id":"ops-trace-001","profile":"ops-test","domain":"fs","operation":"read_text"}
 ```
 
-The program cannot change its own policy, and `aic run` refuses a program with C code when the policy denies something (`E5041`). Other programs, such as a shell, go around it: see [sandbox operations](../security-ops/sandbox-operations.md).
+The program cannot change its own policy, and `liyana run` refuses a program with C code when the policy denies something (`E5041`). Other programs, such as a shell, go around it: see [sandbox operations](../security-ops/sandbox-operations.md).
 
 ## Observability Telemetry
 
@@ -136,7 +136,7 @@ Enable structured telemetry events for compiler/runtime phases:
 ```bash
 AIC_TRACE_ID=ops-trace-001 \
 AIC_TELEMETRY_PATH=target/ops/telemetry.jsonl \
-aic check examples/ops/observability_demo/main.aic
+liyana check examples/ops/observability_demo/main.aic
 ```
 
 Telemetry schema and runbook:

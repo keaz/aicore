@@ -1,7 +1,7 @@
-//! Canonical AICore source printer.
+//! Canonical Liyana source printer.
 //!
 //! [`format_program`] prints an IR program with no access to the original
-//! text (used for generated code). [`format_source`] is what `aic fmt` uses:
+//! text (used for generated code). [`format_source`] is what `liyana fmt` uses:
 //! it formats source text, re-emits `//` comments, keeps literal spellings,
 //! and verifies the result before handing it back.
 
@@ -106,7 +106,7 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
-/// Formats AICore source text, keeping every `//` comment.
+/// Formats Liyana source text, keeping every `//` comment.
 ///
 /// Comments are re-emitted on their own lines before the item, statement,
 /// field, variant, method, or match arm that follows them, or at the end of
@@ -120,7 +120,7 @@ impl std::error::Error for FormatError {}
 pub fn format_source(source: &str, file: &str) -> Result<String, FormatError> {
     let (program, diagnostics) = parser::parse_as_written(source, file);
     if diagnostics.iter().any(Diagnostic::is_error) {
-        // The errors are the ones of `aic check`.
+        // The errors are the ones of `liyana check`.
         let (_, diagnostics) = parser::parse(source, file);
         return Err(FormatError::Diagnostics(diagnostics));
     }

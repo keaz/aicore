@@ -78,7 +78,7 @@ fn output_with(body: &str, options: &[&str]) -> String {
     fs::write(dir.join("folder/data"), "text of data").expect("write a file");
     let file = dir.join("main.aic");
     fs::write(&file, format!("{PRELUDE}\n{MAIN} {{\n{body}\n0\n}}\n")).expect("write a program");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .args(options)

@@ -1,10 +1,10 @@
-//! `aic explain <code>`: per-code explanations built from the diagnostic
+//! `liyana explain <code>`: per-code explanations built from the diagnostic
 //! catalog (`docs/errors/catalog.md`, see [`crate::diagnostic_catalog`]).
 //!
 //! Each explanation gives the cause (the catalog description), a wrong and a
 //! right example (the catalog's trigger and fix programs) and a fix strategy:
 //! the edit that turns the wrong example into the right one, whether
-//! `aic diag apply-fixes` applies the compiler's own fix, and how to confirm
+//! `liyana diag apply-fixes` applies the compiler's own fix, and how to confirm
 //! the fix. Codes produced outside a single source file (packages, the CLI)
 //! explain how they are produced and resolved.
 
@@ -49,8 +49,8 @@ pub fn explain(code: &str) -> DiagnosticExplanation {
             normalized,
             "invalid diagnostic code format",
             "diagnostic codes must use E#### format",
-            vec!["use `aic explain E1234` format".to_string()],
-            vec!["aic explain E2001".to_string()],
+            vec!["use `liyana explain E1234` format".to_string()],
+            vec!["liyana explain E2001".to_string()],
         );
     }
     if !is_registered(&normalized) {
@@ -60,9 +60,9 @@ pub fn explain(code: &str) -> DiagnosticExplanation {
             "this code is not in the current diagnostic registry",
             vec![
                 "check the compiler version and diagnostic registry".to_string(),
-                "run `aic diag --json <file>` to inspect emitted codes".to_string(),
+                "run `liyana diag --json <file>` to inspect emitted codes".to_string(),
             ],
-            vec!["aic diag --json examples/e7/explain_trigger.aic".to_string()],
+            vec!["liyana diag --json examples/e7/explain_trigger.aic".to_string()],
         );
     }
     let Some(row) = catalog_row(&normalized) else {
@@ -158,7 +158,7 @@ fn subsystem(number: u32) -> (&'static str, &'static [&'static str]) {
         4000..=4099 => ("contract diagnostic", &["docs/reference/contracts.md"]),
         5000..=5099 => ("code generation diagnostic", &["docs/llvm-backend.md"]),
         5100..=5299 => (
-            "diagnostic of the compiler in AICore",
+            "diagnostic of the compiler in Liyana",
             &["docs/selfhost/port-plan.md"],
         ),
         6000..=6999 => (
@@ -171,9 +171,9 @@ fn subsystem(number: u32) -> (&'static str, &'static [&'static str]) {
 
 fn mode_label(mode: &str) -> &'static str {
     match mode {
-        "check" => "reported by `aic check`",
-        "warn-unused" => "warning from `aic check --warn-unused`",
-        "build" => "reported by `aic build` code generation",
+        "check" => "reported by `liyana check`",
+        "warn-unused" => "warning from `liyana check --warn-unused`",
+        "build" => "reported by `liyana build` code generation",
         "cli" => "reported by a CLI command",
         "package" => "reported while loading modules and packages",
         "internal" => "internal check that accepted programs do not reach",
@@ -197,17 +197,17 @@ fn runnable_strategy(code: &str, mode: &str, wrong: &str, right: &str) -> Vec<St
     }
     if applies_fixes_for(code) {
         strategy.push(
-            "Run `aic diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic."
+            "Run `liyana diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic."
                 .to_string(),
         );
     }
     strategy.push(
         match mode {
-            "warn-unused" => "Re-run `aic check --warn-unused` to confirm the warning is gone.",
+            "warn-unused" => "Re-run `liyana check --warn-unused` to confirm the warning is gone.",
             "build" => {
-                "Re-run `aic build`: code generation reports this code after `aic check` passes."
+                "Re-run `liyana build`: code generation reports this code after `liyana check` passes."
             }
-            _ => "Re-run `aic check` to confirm the code is gone.",
+            _ => "Re-run `liyana check` to confirm the code is gone.",
         }
         .to_string(),
     );
@@ -451,7 +451,7 @@ mod tests {
             enum_match.remediation[0],
             "Change the wrong example into the right one: insert `, B => 2`."
         );
-        assert!(enum_match.remediation[1].contains("aic diag apply-fixes"));
+        assert!(enum_match.remediation[1].contains("liyana diag apply-fixes"));
         let text = explain_text(&enum_match);
         assert!(text.contains("wrong example:\n  enum E { A, B }"), "{text}");
         assert!(text.contains("right example:\n  enum E { A, B }"), "{text}");

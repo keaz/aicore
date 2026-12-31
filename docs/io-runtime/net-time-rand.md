@@ -347,7 +347,7 @@ session tokens and anything an attacker must not predict.
 - They never fall back to the pseudo-random generator. When the source fails
   they return `Err(Unavailable)`.
 - They cannot be seeded: `seed`, `AIC_TEST_SEED` and `AIC_TEST_MODE` do not
-  affect them, so their values are not reproducible under `aic test`.
+  affect them, so their values are not reproducible under `liyana test`.
 - `secure_bytes(0)` is empty; a negative count is `Err(InvalidInput)`;
   `Err(Internal)` means the result could not be allocated.
 - `secure_int()` is uniform over every `Int` value, negative values included.
@@ -366,7 +366,7 @@ session tokens and anything an attacker must not predict.
 - Deterministic test-mode overrides:
   - `AIC_TEST_SEED=<seed>` forces process-level RNG seed on first random call.
   - `AIC_TEST_MODE=1` forces deterministic default seed when `AIC_TEST_SEED` is unset.
-  - `aic test` sets deterministic test-mode environment by default (`AIC_TEST_MODE=1`, default seed/time when unset).
+  - `liyana test` sets deterministic test-mode environment by default (`AIC_TEST_MODE=1`, default seed/time when unset).
 
 ### Example
 

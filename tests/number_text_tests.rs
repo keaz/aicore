@@ -22,7 +22,7 @@ fn assert_prints(source: &str, expected: &[&str]) {
     let program = folder.path().join("main.aic");
     fs::write(&program, source).expect("write the program");
     let aic = |args: &[&str]| {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command.args(args).current_dir(folder.path());
         command.output().expect("run aic")
     };

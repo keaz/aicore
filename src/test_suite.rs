@@ -4,7 +4,7 @@
 //! runner compiles the file one time and starts the program one time for each test. A
 //! panic, a time limit or an `exit` ends only the process of its own test.
 //!
-//! The builder first checks the file with the rules of `aic check`, so both commands report
+//! The builder first checks the file with the rules of `liyana check`, so both commands report
 //! the same errors (#544). An error in one test must not stop the others, so the program
 //! leaves out each test with an error. An error at another place is the result of all tests.
 

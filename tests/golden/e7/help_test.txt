@@ -1,4 +1,4 @@
-Usage: aic test [OPTIONS] [PATH]
+Usage: liyana test [OPTIONS] [PATH]
 
 Arguments:
   [PATH]  [default: .]

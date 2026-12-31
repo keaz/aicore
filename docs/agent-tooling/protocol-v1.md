@@ -9,7 +9,7 @@ This document defines machine-facing contracts for parse/ast/check/build/fix/tes
 Query contract metadata and negotiate protocol versions:
 
 ```bash
-aic contract --json --accept-version 1.2,1.0
+liyana contract --json --accept-version 1.2,1.0
 ```
 
 Negotiation rules:
@@ -25,14 +25,14 @@ An answer has the negotiated version only when the call asks for it with `--prot
 | Version | What it adds |
 | --- | --- |
 | `1.0` | All commands |
-| `1.1` | `aic patch`: the preview gives a `receipt`, and the apply needs it ([guide](patch-authoring.md#apply-only-what-you-previewed))<br>`aic context`: the answer says how much of each section it has, and gives cursors for the rest ([reference](../cli-contract.md#pages-of-aic-context)) |
-| `1.2` | `aic context` and `aic query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-aic-context-and-aic-query)) |
+| `1.1` | `liyana patch`: the preview gives a `receipt`, and the apply needs it ([guide](patch-authoring.md#apply-only-what-you-previewed))<br>`liyana context`: the answer says how much of each section it has, and gives cursors for the rest ([reference](../cli-contract.md#pages-of-liyana-context)) |
+| `1.2` | `liyana context` and `liyana query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-liyana-context-and-liyana-query)) |
 
 ## Published schemas
 
 - Parse response: `docs/agent-tooling/schemas/parse-response.schema.json`
 - AST response: `docs/agent-tooling/schemas/ast-response.schema.json`
-- Check response: `docs/agent-tooling/schemas/check-response.schema.json` (also `aic check --report-shares --json`, with `shares`, and `aic check --show-panics --json`, with `panics`)
+- Check response: `docs/agent-tooling/schemas/check-response.schema.json` (also `liyana check --report-shares --json`, with `shares`, and `liyana check --show-panics --json`, with `panics`)
 - Ownership report: `docs/agent-tooling/schemas/ownership-report.schema.json`, see [The Ownership Report](ownership-report.md)
 - Places that can stop a program: `docs/agent-tooling/schemas/checks-report.schema.json`, see [the reference](../reference/contracts.md#the-places-that-can-stop-a-program)
 - What a program believes without a proof: `docs/agent-tooling/schemas/trust-report.schema.json`, see [the reference](../reference/contracts.md#what-a-program-believes-without-a-proof)
@@ -56,8 +56,8 @@ An answer has the negotiated version only when the call asks for it with `--prot
 ## Canonical schema-to-surface mapping
 
 - `docs/diagnostics.schema.json`
-  - `aic check --json`
-  - `aic diag --json`
+  - `liyana check --json`
+  - `liyana diag --json`
 - `docs/agent-tooling/schemas/parse-response.schema.json`
   - daemon JSON-RPC `parse` method `result`
 - `docs/agent-tooling/schemas/check-response.schema.json`
@@ -65,48 +65,48 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - `docs/agent-tooling/schemas/build-response.schema.json`
   - daemon JSON-RPC `build` method `result`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
-  - `aic check --report-ownership --json`
+  - `liyana check --report-ownership --json`
 - `docs/agent-tooling/schemas/checks-report.schema.json`
-  - `aic check --show-checks --json`
+  - `liyana check --show-checks --json`
 - `docs/agent-tooling/schemas/trust-report.schema.json`
-  - `aic check --trust --json`
+  - `liyana check --trust --json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
-  - `aic diff --ownership --json`
+  - `liyana diff --ownership --json`
 - `docs/agent-tooling/schemas/behavior-diff.schema.json`
-  - `aic diff --behavior --json`
+  - `liyana diff --behavior --json`
 - `docs/agent-tooling/schemas/review.schema.json`
-  - `aic review --json`
+  - `liyana review --json`
 - `docs/agent-tooling/schemas/ast-response.schema.json`
-  - `aic ast --json`
+  - `liyana ast --json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
-  - `aic diag apply-fixes --json`
+  - `liyana diag apply-fixes --json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
-  - `aic testgen --json`
+  - `liyana testgen --json`
 - `docs/agent-tooling/schemas/session-response.schema.json`
-  - `aic session ... --json`
+  - `liyana session ... --json`
 - `docs/agent-tooling/schemas/patch-response.schema.json`
-  - `aic patch --json`
+  - `liyana patch --json`
 - `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
-  - `aic patch --protocol 1.1 --json`
+  - `liyana patch --protocol 1.1 --json`
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
-  - `aic validate-call`
+  - `liyana validate-call`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
-  - `aic validate-type`
+  - `liyana validate-type`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
-  - `aic suggest --json`
+  - `liyana suggest --json`
 - `docs/agent-tooling/schemas/context-response.schema.json`
-  - `aic context --json`
+  - `liyana context --json`
 - `docs/agent-tooling/schemas/context-response-1.1.schema.json`
-  - `aic context --protocol 1.1 --json`
-  - `aic context --cursor <next_cursor> --json`
+  - `liyana context --protocol 1.1 --json`
+  - `liyana context --cursor <next_cursor> --json`
 - `docs/agent-tooling/schemas/context-response-1.2.schema.json`
-  - `aic context --ownership --json`
+  - `liyana context --ownership --json`
 - `docs/agent-tooling/schemas/query-response.schema.json`
-  - `aic query --json`
+  - `liyana query --json`
 - `docs/agent-tooling/schemas/query-response-1.2.schema.json`
-  - `aic query --ownership --json`
+  - `liyana query --ownership --json`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
-  - `aic symbols --json`
+  - `liyana symbols --json`
 
 Positive fixtures:
 
@@ -151,7 +151,7 @@ Negative/error fixtures:
 - Any protocol surface that embeds `diagnostics[]` may include optional `diagnostics[*].reasoning`.
 - Absence is the explicit fallback: no strategy pack is available yet for that diagnostic code/message variant.
 - When present, `reasoning.schema_version` versions the nested reasoning object independently from the outer protocol version.
-- `aic check --json` and `aic diag --json` must emit reasoning for the currently supported high-frequency families: `E1033`, `E1100`, `E1214`, `E1218`, `E1250`, `E2001`, `E2102`.
+- `liyana check --json` and `liyana diag --json` must emit reasoning for the currently supported high-frequency families: `E1033`, `E1100`, `E1214`, `E1218`, `E1250`, `E2001`, `E2102`.
 - Within `reasoning`, `hypotheses[]` are sorted deterministically by descending `confidence`, then stable identity fields.
 - For multi-file programs, `diagnostics[*].spans[*].file` must identify the originating source file for that span (not the entry file fallback) whenever the span comes from real source.
 
@@ -160,7 +160,7 @@ Negative/error fixtures:
 - `spans[*].start` and `spans[*].end` are byte offsets into the file; `end` is exclusive.
 - `spans[*].start_line`, `start_column`, `end_line` and `end_column` are optional 1-based positions for the same offsets. Columns count Unicode scalar values (not bytes or UTF-16 units); `end_column` is exclusive. They are emitted whenever the span's file is readable and omitted otherwise, so consumers must fall back to byte offsets when they are absent.
 - Human-readable output prints `file:line:column` when positions are known, otherwise `file:start-end`.
-- Each diagnostic is emitted once: `aic check` and `aic diag` drop exact duplicates while keeping the original order.
+- Each diagnostic is emitted once: `liyana check` and `liyana diag` drop exact duplicates while keeping the original order.
 
 ## Path normalization guarantees
 
@@ -195,7 +195,7 @@ Session lock symbol `file` and lock-key path segments remain project-relative by
 Reference command:
 
 ```bash
-aic diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
+liyana diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
 ```
 
 Behavior:
@@ -237,10 +237,10 @@ See `docs/agent-tooling/incremental-daemon.md` for:
 Reference commands:
 
 ```bash
-aic session create --project examples/e7/session_protocol --label alpha --json
-aic session lock acquire sess-0002 --for function handle_result --operation-id op-valid-modify --project examples/e7/session_protocol --json
-aic session conflicts examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
-aic session merge examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
+liyana session create --project examples/e7/session_protocol --label alpha --json
+liyana session lock acquire sess-0002 --for function handle_result --operation-id op-valid-modify --project examples/e7/session_protocol --json
+liyana session conflicts examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
+liyana session merge examples/e7/session_protocol/plans/valid_plan.json --project examples/e7/session_protocol --json
 ```
 
 Behavior:
@@ -256,8 +256,8 @@ Behavior:
 Reference commands:
 
 ```bash
-aic patch --preview examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
-aic patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
+liyana patch --preview examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
+liyana patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project examples/e7/patch_protocol --json
 ```
 
 Behavior:
@@ -269,16 +269,16 @@ Behavior:
 - apply precondition/prepare failures (`precondition`, `write_prepare`) abort before commit, and commit failures (`commit`) trigger rollback
 - overlapping semantic targets are rejected as `conflicts[].kind = "overlap"` before any write
 - with `--protocol 1.1`, an apply needs the receipt of a preview and writes nothing when the project changed after it (`conflicts[].kind = "receipt"`, with `reason`, `paths[]` and `recovery`)
-- candidate states with an error of syntax, or with an error that `aic check` finds, are rejected with stable `conflicts[]` entries that include `operation_index`, `message`, and optional `file`
+- candidate states with an error of syntax, or with an error that `liyana check` finds, are rejected with stable `conflicts[]` entries that include `operation_index`, `message`, and optional `file`
 
 ## API conformance fast-path workflow
 
 Reference commands:
 
 ```bash
-aic validate-call math.add --arg Int --arg Int --project examples/e7/api_conformance
-aic validate-type 'Result[User, AppError]' --project examples/e7/api_conformance
-aic suggest --partial add --project examples/e7/api_conformance --limit 5
+liyana validate-call math.add --arg Int --arg Int --project examples/e7/api_conformance
+liyana validate-type 'Result[User, AppError]' --project examples/e7/api_conformance
+liyana suggest --partial add --project examples/e7/api_conformance --limit 5
 ```
 
 Behavior:
@@ -294,7 +294,7 @@ Behavior:
 Reference command:
 
 ```bash
-aic context --project examples/e7/context_query --for function process_user --depth 2 --limit 3 --json
+liyana context --project examples/e7/context_query --for function process_user --depth 2 --limit 3 --json
 ```
 
 Behavior:
@@ -302,8 +302,8 @@ Behavior:
 - `context` emits a deterministic focused context envelope with `target`, top-level `signature`, ranked `dependencies[]`, `callers[]`, `contracts`, and `related_tests[]`
 - `--depth` expands transitive call and caller closure predictably; larger values may reveal additional indirect dependencies/callers
 - `--limit` truncates ranked `dependencies[]`, `callers[]`, and `related_tests[]` after deterministic ordering
-- with `--protocol 1.1`, `sections` has `returned`, `total` and `complete` for each list, and `--cursor <next_cursor>` gives the next page of one list ([reference](../cli-contract.md#pages-of-aic-context)). Version 1.0 does not say that entries are missing
-- with `--ownership`, `ownership` has the costs of the target: possible operations, the most important places with their hints, the state of promises such as `#[no_alloc]`, and the command for the rest ([reference](../cli-contract.md#costs-in-aic-context-and-aic-query))
+- with `--protocol 1.1`, `sections` has `returned`, `total` and `complete` for each list, and `--cursor <next_cursor>` gives the next page of one list ([reference](../cli-contract.md#pages-of-liyana-context)). Version 1.0 does not say that entries are missing
+- with `--ownership`, `ownership` has the costs of the target: possible operations, the most important places with their hints, the state of promises such as `#[no_alloc]`, and the command for the rest ([reference](../cli-contract.md#costs-in-liyana-context-and-liyana-query))
 - invalid or ambiguous targets return stable non-zero diagnostics instead of partial JSON output
 
 ## Semantic query workflow
@@ -311,8 +311,8 @@ Behavior:
 Reference commands:
 
 ```bash
-aic query --project examples/e7/symbol_query --kind function --name 'validate*' --module demo.search --effects io --has-contract --generic-over T --limit 10 --json
-aic symbols --project examples/e7/symbol_query --json
+liyana query --project examples/e7/symbol_query --kind function --name 'validate*' --module demo.search --effects io --has-contract --generic-over T --limit 10 --json
+liyana symbols --project examples/e7/symbol_query --json
 ```
 
 Behavior:

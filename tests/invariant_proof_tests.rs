@@ -1,4 +1,4 @@
-//! What the list of `aic check --show-checks` says about a struct with an `invariant` that a
+//! What the list of `liyana check --show-checks` says about a struct with an `invariant` that a
 //! function got from somewhere else.
 //!
 //! The list counts on the invariant and names the struct, so that nobody takes the answer for

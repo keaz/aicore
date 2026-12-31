@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 
 CARGO ?= cargo
-AIC ?= cargo run --quiet --bin aic --
+AIC ?= cargo run --quiet --bin liyana --
 # Empty runs execution tests with the libtest default (one thread per CPU).
 EXEC_TEST_THREADS ?=
 # The programs of `make memory-fuzz-nightly`.
@@ -16,10 +16,10 @@ AGENT_PAIR ?= edit-by-another
 MEMORY_SOAK_REQUESTS ?= 1000000
 
 # Puts a copy of the compiler at `$$aic`. With `make -j`, a `cargo` command of
-# another job can replace `target/debug/aic` while a target starts it.
+# another job can replace `target/debug/liyana` while a target starts it.
 # A copy counts as an installed compiler, so it gets the path of our `std`.
 COPY_AIC = export AIC_STD_ROOT="$(CURDIR)/std"; \
-	aic="$$(python3 scripts/ci/example_programs.py target/tmp/$@/aic)"
+	aic="$$(python3 scripts/ci/example_programs.py target/tmp/$@/liyana)"
 
 # Names of the tests in `execution_tests` whose programs start threads.
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
@@ -337,14 +337,14 @@ memory-fuzz:
 
 # The front end takes most of the time, so this uses a release build.
 memory-fuzz-nightly:
-	$(CARGO) build --locked --release --bin aic
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 \
+	$(CARGO) build --locked --release --bin liyana
+	python3 scripts/ci/memory-fuzz.py --aic target/release/liyana --batch 100 --normal-every 5 --parts-every 5 \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$(MEMORY_FUZZ_COUNT)" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 --panics calls \
+	python3 scripts/ci/memory-fuzz.py --aic target/release/liyana --batch 100 --normal-every 5 --parts-every 5 --panics calls \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
-	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --normal-every 5 --parts-every 5 --panics drops \
+	python3 scripts/ci/memory-fuzz.py --aic target/release/liyana --batch 100 --normal-every 5 --parts-every 5 --panics drops \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
 
@@ -410,9 +410,9 @@ proofs-check:
 	python3 scripts/ci/proof-fuzz.py
 
 proofs-check-nightly:
-	$(CARGO) build --locked --release --bin aic
-	python3 scripts/ci/proofs-gate.py --aic target/release/aic --compare
-	python3 scripts/ci/proof-fuzz.py --aic target/release/aic --compare \
+	$(CARGO) build --locked --release --bin liyana
+	python3 scripts/ci/proofs-gate.py --aic target/release/liyana --compare
+	python3 scripts/ci/proof-fuzz.py --aic target/release/liyana --compare \
 		--output target/e8/proof-fuzz \
 		--first-seed "$(PROOF_FUZZ_FIRST_SEED)" --count "$(PROOF_FUZZ_COUNT)"
 	AIC_CHECK_PROOFS=1 $(MAKE) test-exec
@@ -558,21 +558,21 @@ docs-check:
 		test -f docs/security-ops/postgres-tls-scram-replay.v1.json; \
 		python3 -m json.tool docs/security-ops/postgres-tls-scram-replay.v1.json >/dev/null; \
 	fi
-	@grep -q "aic init" README.md
-	@grep -q "aic check" README.md
-	@grep -q "aic fmt" README.md
-	@grep -q "aic ir" README.md
-	@grep -q "aic ir-migrate" README.md
-	@grep -q "aic migrate" README.md
-	@grep -q "aic build" README.md
-	@grep -q "aic lock" README.md
-	@grep -q "aic doc" README.md
-	@grep -q "aic explain" README.md
-	@grep -q "aic lsp" README.md
-	@grep -q "aic daemon" README.md
-	@grep -q "aic test" README.md
-	@grep -q "aic run" README.md
-	@grep -q "aic contract" README.md
+	@grep -q "liyana init" README.md
+	@grep -q "liyana check" README.md
+	@grep -q "liyana fmt" README.md
+	@grep -q "liyana ir" README.md
+	@grep -q "liyana ir-migrate" README.md
+	@grep -q "liyana migrate" README.md
+	@grep -q "liyana build" README.md
+	@grep -q "liyana lock" README.md
+	@grep -q "liyana doc" README.md
+	@grep -q "liyana explain" README.md
+	@grep -q "liyana lsp" README.md
+	@grep -q "liyana daemon" README.md
+	@grep -q "liyana test" README.md
+	@grep -q "liyana run" README.md
+	@grep -q "liyana contract" README.md
 	@grep -q "docs/agent-recipes/rest-services.md" README.md
 	@$(CARGO) test --locked --test agent_recipe_tests tutorial_chapters_and_agent_steps_contract_is_deterministic -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_explain_human_and_machine_readable_outputs -- --exact

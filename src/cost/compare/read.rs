@@ -1,4 +1,4 @@
-//! Reads a saved report of `aic check --report-ownership --json`. It takes only the
+//! Reads a saved report of `liyana check --report-ownership --json`. It takes only the
 //! fields that the comparison needs, so a report with more fields is fine.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -178,7 +178,7 @@ impl Unusable {
     }
 }
 
-const HOW: &str = "make it with `aic check --report-ownership=full --json`";
+const HOW: &str = "make it with `liyana check --report-ownership=full --json`";
 
 impl Saved {
     /// The report in `path`, which has answers.

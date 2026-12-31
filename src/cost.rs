@@ -38,7 +38,7 @@ use summary::Summaries;
 /// The build that an answer is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Profile {
-    /// An executable, and `aic check`.
+    /// An executable, and `liyana check`.
     Program,
     /// An object file or a library for C code.
     Library,
@@ -71,7 +71,7 @@ pub struct Settings<'a> {
 }
 
 impl<'a> Settings<'a> {
-    /// An executable for this computer, which `aic check` judges.
+    /// An executable for this computer, which `liyana check` judges.
     pub fn of_program(link: &'a LinkOptions) -> Self {
         Self {
             artifact: ArtifactKind::Exe,

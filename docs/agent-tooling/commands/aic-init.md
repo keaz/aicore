@@ -1,4 +1,4 @@
-# `aic init` Agent Guide
+# `liyana init` Agent Guide
 
 *For AI agents that write AICore programs.*
 
@@ -9,11 +9,11 @@ Related docs:
 
 ## What it does
 
-`aic init [path]` scaffolds a project with:
+`liyana init [path]` scaffolds a project with:
 
 - `aic.toml`, with the name of the folder as the name of the package
 - `src/main.aic`
-- `.gitignore`, for the files that `aic` writes and can write again
+- `.gitignore`, for the files that `liyana` writes and can write again
 - `examples/`
 - `docs/`
 - `tests/`
@@ -39,7 +39,7 @@ The name of the folder must be a valid name for a module: ASCII letters, digits 
 
 ## When to use
 
-Use `aic init` when an agent needs a clean AICore project root and no existing package/workspace structure exists.
+Use `liyana init` when an agent needs a clean AICore project root and no existing package/workspace structure exists.
 
 ## When not to use
 
@@ -48,7 +48,7 @@ Use `aic init` when an agent needs a clean AICore project root and no existing p
 
 ## Folders that have files already
 
-- `aic init` never replaces a file.
+- `liyana init` never replaces a file.
 - When `aic.toml` or `src/main.aic` exists, it changes nothing, names the files that exist on stderr, and ends with the exit code `1`:
 
   ```text
@@ -57,7 +57,7 @@ Use `aic init` when an agent needs a clean AICore project root and no existing p
   ```
 
 - There is no option to replace them. For a new project in the same folder, delete these files first.
-- Other files, such as `README.md` or `.git`, are no problem. An existing `.gitignore` stays as it is, so add the lines for the files of `aic` to it: `.aic/`, `.aic-cache/`, `.aic-checkpoints/` and `.aic-sessions/`.
+- Other files, such as `README.md` or `.git`, are no problem. An existing `.gitignore` stays as it is, so add the lines for the files of `liyana` to it: `.aic/`, `.aic-cache/`, `.aic-checkpoints/` and `.aic-sessions/`.
 
 ## Common failure modes
 
@@ -68,19 +68,19 @@ Use `aic init` when an agent needs a clean AICore project root and no existing p
 ## Deterministic follow-up commands
 
 ```bash
-aic init my_service
+liyana init my_service
 cd my_service
 
-aic setup                # optional if std is not installed yet
-aic check src/main.aic
-aic run src/main.aic
-aic lock .
+liyana setup                # optional if std is not installed yet
+liyana check src/main.aic
+liyana run src/main.aic
+liyana lock .
 ```
 
 ## Agent checklist
 
 1. Choose a folder without an `aic.toml` and a `src/main.aic`.
-2. Run `aic init <path>`, and stop when the exit code is not `0`.
-3. Run `aic check src/main.aic --json`.
-4. If std imports fail, run `aic setup` and retry check.
-5. Capture deterministic baseline by running `aic lock .`.
+2. Run `liyana init <path>`, and stop when the exit code is not `0`.
+3. Run `liyana check src/main.aic --json`.
+4. If std imports fail, run `liyana setup` and retry check.
+5. Capture deterministic baseline by running `liyana lock .`.

@@ -99,7 +99,7 @@ Notes:
 
 - `Bool` results for write/copy/move/delete are success flags (`true` on success).
 - `copy` of a file onto itself, also through a link, is `Err(InvalidInput())`, and the file keeps its content. A copy that fails in the middle leaves a part of the content in the target.
-- `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `aic test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
+- `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `liyana test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
 - `read_bytes`, `write_bytes`, and `append_bytes` are the binary-oriented path helpers.
 - Always pair `open_*` with `file_close` in long-lived flows.
 - `walk_dir` returns the names of everything below a directory, relative to it: `a`, `a/b.txt`. A directory comes before its content, and the order is not fixed otherwise. Links are in the list, and the walk does not follow them. A directory that the program cannot read ends the walk with its error.
@@ -271,7 +271,7 @@ impl Dir {
 - `delete` removes a file, a link or an empty directory. For a link, the target stays.
 - An open `Dir` or `ReadDir` takes one of the file handles of the process and closes itself.
 - `scratch_dir` makes its directory in `TMPDIR`, or in `/tmp`. The directory goes away with the value, with all that is in it. Links in it are removed and not followed.
-- In `aic test`, `scratch_dir` and the files in it work. `open_dir` and the functions with a path stay refused.
+- In `liyana test`, `scratch_dir` and the files in it work. `open_dir` and the functions with a path stay refused.
 - Windows has no such check of a name, so both functions return `Io` there.
 
 `examples/io/scoped_directory.aic` shows all of it.

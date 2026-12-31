@@ -54,7 +54,7 @@ fn missing(input: String) -> Diagnostic {
     if path.is_abs(input) {
         error
     } else {
-        error.with_help("the path is relative to the folder in which `aic` runs")
+        error.with_help("the path is relative to the folder in which `liyana` runs")
     }
 }
 

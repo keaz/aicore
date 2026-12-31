@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -32,7 +32,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(path)
         .env("AIC_LEAK_TRACE", "1")
@@ -213,11 +213,11 @@ fn a_conversion_works_across_modules_without_an_import() {
     // The tools name the method that `?` runs.
     let (dir, entry) = project(&files);
     let method = Path::new("into_error");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("impact")
         .args([method, &entry])
         .output()
-        .expect("run aic impact");
+        .expect("run liyana impact");
     let impact: serde_json::Value = serde_json::from_slice(&output.stdout).expect("impact");
     assert_eq!(impact["function"], "app.errors.LoadError::into_error");
     assert_eq!(impact["direct_callers"][0], "errors.main.first");

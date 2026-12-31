@@ -487,7 +487,7 @@ impl Report<'_> {
         if self.is_library && self.panics.is_none() {
             diagnostic = diagnostic.with_help(
                 "this is the answer for an object file or a library: C code can call each `pub` \
-                 function, so it owns its parameters. `aic check` judges an executable",
+                 function, so it owns its parameters. `liyana check` judges an executable",
             );
         }
         diagnostic

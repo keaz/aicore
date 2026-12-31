@@ -153,7 +153,7 @@ impl<'a> Generator<'a> {
             debug.attach(&mut self.out);
         }
         let mut text = String::new();
-        text.push_str("; AICore LLVM IR (deterministic)\n");
+        text.push_str("; Liyana LLVM IR (deterministic)\n");
         if self.debug.is_some() {
             let source_file = escape_llvm_string(self.file);
             text.push_str(&format!("source_filename = \"{}\"\n", source_file));

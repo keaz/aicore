@@ -146,7 +146,7 @@ fn truncate_for_report(text: &str) -> String {
 fn run_case(root: &Path, run: &ScheduledRun) -> StressOutcome {
     let trace_id = format!("e8-conc-{:x}-{}-{}", run.seed, run.round, run.case_id);
     let started = Instant::now();
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", run.case_path.as_str()])
         .current_dir(root)
         .env("AIC_TEST_MODE", "1")
@@ -312,14 +312,14 @@ fn each_value_of_a_channel_comes_once_and_ends_once() {
     let dir = tempfile::tempdir().expect("tempdir");
     let binary = dir.path().join("stress");
     for options in [&["--release"][..], &[]] {
-        let built = Command::new(support::aic())
+        let built = Command::new(support::liyana())
             .arg("build")
             .args(options)
             .arg(&source)
             .arg("-o")
             .arg(&binary)
             .output()
-            .expect("run aic build");
+            .expect("run liyana build");
         assert!(built.status.success(), "{built:?}");
         for _ in 0..5 {
             let output = run_for(&mut Command::new(&binary), Duration::from_secs(60));
@@ -345,11 +345,11 @@ ended 7";
 
 /// The output of a program of `tests/runtime` that must not leave a block behind.
 fn output_without_leaks(name: &str) -> String {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(repo_root().join("tests/runtime").join(name))
         .output()
-        .expect("run aic run");
+        .expect("run liyana run");
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).expect("utf-8")
 }
@@ -432,13 +432,13 @@ closed
 fn select2_ends_at_its_time_limit_in_a_sandbox_without_a_clock() {
     let dir = tempfile::tempdir().expect("tempdir");
     let binary = dir.path().join("select");
-    let built = Command::new(support::aic())
+    let built = Command::new(support::liyana())
         .arg("build")
         .arg(repo_root().join("tests/runtime/channel_select_sandbox.aic"))
         .arg("-o")
         .arg(&binary)
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(built.status.success(), "{built:?}");
     let mut command = Command::new(&binary);
     command.env("AIC_SANDBOX_ALLOW_TIME", "0");

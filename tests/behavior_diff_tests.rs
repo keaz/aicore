@@ -1,4 +1,4 @@
-//! `aic diff --behavior` calls two versions of a function with the same arguments (#587).
+//! `liyana diff --behavior` calls two versions of a function with the same arguments (#587).
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
@@ -42,9 +42,9 @@ impl Versions {
         self
     }
 
-    /// The code, the output and the errors of `aic diff --behavior`.
+    /// The code, the output and the errors of `liyana diff --behavior`.
     fn run(&self, options: &[&str]) -> (Option<i32>, String, String) {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(["diff", "--behavior", "old.aic", "new.aic"])
             .args(options)
@@ -394,7 +394,8 @@ fn a_change_of_requires_is_a_change_of_the_contract() {
     );
     let (code, text, _) = versions.run(&["--fail-on-difference"]);
     assert_eq!(code, Some(0), "{text}");
-    let note = "a change of the contract does not count for `--fail-on-difference`; use `aic diff \
+    let note =
+        "a change of the contract does not count for `--fail-on-difference`; use `liyana diff \
          --semantic --fail-on-breaking`";
     assert!(text.contains(note), "{text}");
     assert!(
@@ -551,7 +552,7 @@ fn projects_are_compared_with_their_modules() {
         root
     };
     let (old, new) = (project("old", "n * 3"), project("new", "n * 4"));
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["diff", "--behavior", "--json"])
         .args([&old, &new])
         .output()

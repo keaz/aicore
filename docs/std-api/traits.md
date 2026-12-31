@@ -66,7 +66,7 @@ test (1) before ship (2): true
 
 ## Errors
 
-A type without the trait is an error of `aic check`, and the help names the missing part or the `impl` to write:
+A type without the trait is an error of `liyana check`, and the help names the missing part or the `impl` to write:
 
 ```aic error=E1355
 struct Task { priority: Int }

@@ -3,13 +3,13 @@
 Run with profiling and write `profile.json`:
 
 ```bash
-aic run examples/e7/cli_smoke.aic --profile
+liyana run examples/e7/cli_smoke.aic --profile
 ```
 
 Write to a custom path:
 
 ```bash
-aic run examples/e7/cli_smoke.aic --profile --profile-output target/tooling/profile.json
+liyana run examples/e7/cli_smoke.aic --profile --profile-output target/tooling/profile.json
 ```
 
 Report shape:

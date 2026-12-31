@@ -6,12 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::codegen::{ArtifactKind, LinkOptions};
-use aicore::cost::events::Trace;
-use aicore::cost::model::{Costs, Operation, Unknown};
-use aicore::cost::summary::{Answer, Fact, Summaries, Witness, MOST_STEPS};
-use aicore::cost::{analyze, Settings};
-use aicore::driver::has_errors;
+use liyana::codegen::{ArtifactKind, LinkOptions};
+use liyana::cost::events::Trace;
+use liyana::cost::model::{Costs, Operation, Unknown};
+use liyana::cost::summary::{Answer, Fact, Summaries, Witness, MOST_STEPS};
+use liyana::cost::{analyze, Settings};
+use liyana::driver::has_errors;
 use tempfile::TempDir;
 
 mod support;
@@ -364,7 +364,7 @@ fn a_release_asks_for_memory_only_when_its_type_has_no_known_end() {
 /// A type without a circle can be too deep as well.
 #[test]
 fn the_analysis_counts_how_deep_a_release_goes() {
-    let limit = aicore::cost::runtime().nested_releases;
+    let limit = liyana::cost::runtime().nested_releases;
     let mut source = String::from("import std.vec;\n\nstruct S1 { items: Vec[String] }\n");
     for level in 2..=limit {
         source.push_str(&format!(
@@ -600,7 +600,7 @@ fn main() -> Int {
     );
 }
 
-/// `aic check` looks at functions that `main` does not use.
+/// `liyana check` looks at functions that `main` does not use.
 #[test]
 fn a_function_that_nothing_calls_has_costs() {
     let summaries = costs(
@@ -796,7 +796,7 @@ fn the_program_allocates_only_where_the_answer_says_so() {
         // The program counts the letters of its first argument. It looks whether there is
         // a second one.
         let allocations = |arguments: &[&str]| -> u64 {
-            let output = Command::new(support::aic())
+            let output = Command::new(support::liyana())
                 .args(["run", "--check-leaks", level])
                 .arg(package.main())
                 .arg("--")

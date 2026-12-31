@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -69,7 +69,7 @@ fn assert_codes(lines: &str) {
 }
 
 fn aic(args: &[&str], dir: &Path) -> (Option<i32>, String, String) {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let output = command
         .args(args)
         .current_dir(dir)

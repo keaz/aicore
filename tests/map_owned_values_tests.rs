@@ -6,7 +6,7 @@
 
 use std::process::Command;
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -77,7 +77,7 @@ fn assert_prints(body: &str, expected: &str) {
     );
     std::fs::write(&file, source).expect("write program");
     for option in ["--asan", "--check-leaks"] {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(["run", option])
             .arg(&file)
             .output()

@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use aicore::ast::{Block, Expr, ExprKind, MatchArm, Pattern, PatternKind, Program, Stmt, UnaryOp};
-use aicore::diagnostic_catalog::parse_catalog;
-use aicore::diagnostics::{
+use liyana::ast::{Block, Expr, ExprKind, MatchArm, Pattern, PatternKind, Program, Stmt, UnaryOp};
+use liyana::diagnostic_catalog::parse_catalog;
+use liyana::diagnostics::{
     attach_line_columns, Confidence, Diagnostic, DiagnosticSpan, Severity, TriedCall, TriedValue,
 };
-use aicore::driver::diagnostics_pretty;
-use aicore::json_text::to_indented;
-use aicore::span::Span;
+use liyana::driver::diagnostics_pretty;
+use liyana::json_text::to_indented;
+use liyana::span::Span;
 use serde_json::{json, Map, Number, Value};
 use tempfile::{tempdir, TempDir};
 
@@ -35,7 +35,7 @@ fn repository() -> &'static Path {
 fn build(package: &str) -> (TempDir, PathBuf) {
     let folder = tempdir().expect("tempdir");
     let program = folder.path().join("program");
-    let done = Command::new(support::aic())
+    let done = Command::new(support::liyana())
         .current_dir(repository())
         .args(["build", package, "-o"])
         .arg(&program)
@@ -223,8 +223,8 @@ fn assert_answers(answer: &str, expected: impl Iterator<Item = String>) {
 /// The code generator also tests these debug sizes against LLVM field offsets.
 #[test]
 fn common_nodes_fit_within_twice_the_rust_size() {
-    use aicore::ast::{BinOp, Item, TypeExpr, TypeKind, Visibility};
-    use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
+    use liyana::ast::{BinOp, Item, TypeExpr, TypeKind, Visibility};
+    use liyana::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
     use std::mem::size_of;
 
     let llvm = run_on_compiler_stack("node sizes", || {
@@ -514,7 +514,7 @@ fn aicc_has_a_version_and_refuses_each_other_command() {
     let version = format!("aicc {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(run(&["--version"]), (Some(0), version, String::new()));
     let refused = "error[E5200]: `aicc` does not have this command\n      \
-                   help: it has only `tokens`, `syntax` and `--version` until the commands of `aic` are ported to it\n";
+                   help: it has only `tokens`, `syntax` and `--version` until the commands of `liyana` are ported to it\n";
     for arguments in [
         &[][..],
         &["check", "main.aic"],

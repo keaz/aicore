@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -18,7 +18,7 @@ fn aic(args: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .arg(&file)
         .output()
@@ -489,7 +489,7 @@ impl Acct {
 }
 
 /// A local in a clause of an `async fn` had no type in the build, so a program that
-/// `aic check` accepted did not build.
+/// `liyana check` accepted did not build.
 #[test]
 fn a_clause_of_an_async_function_has_locals() {
     let items = "async fn wait(n: Int) -> Int
@@ -1321,7 +1321,7 @@ fn main() -> Int effects { io } capabilities { io } {
     for (name, text) in files {
         std::fs::write(dir.path().join(name), text).expect("write file");
     }
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(dir.path().join("src/main.aic"))
         .output()

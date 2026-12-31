@@ -4,13 +4,13 @@
 //! parameter is in none of them: `reads::[Int, String](1, text)` for
 //! `fn reads[A, B](a: A, text: String) -> Bool`.
 //!
-//! The programs run under `aic run --check-leaks`, because an instance of another
+//! The programs run under `liyana run --check-leaks`, because an instance of another
 //! type also releases a value of another type.
 
 use std::process::Command;
 
-use aicore::codegen::emit_llvm;
-use aicore::driver::has_errors;
+use liyana::codegen::emit_llvm;
+use liyana::driver::has_errors;
 use tempfile::tempdir;
 
 mod support;
@@ -21,7 +21,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .env("AIC_LEAK_TRACE", "1")
@@ -175,7 +175,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 #[test]
 fn an_arm_says_what_the_matched_value_is() {
-    // `aic check` accepted these. The open type was `Int` in the build, so the
+    // `liyana check` accepted these. The open type was `Int` in the build, so the
     // build failed for every other type.
     assert_lines(
         r#"
@@ -219,7 +219,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn a_text_shows_a_value_with_the_type_of_a_later_use() {
-    // The text said that each value was a `String`. So `aic check` refused some of these
+    // The text said that each value was a `String`. So `liyana check` refused some of these
     // lines, and it accepted the one with `Some(n) = o`, but the build failed.
     assert_lines(
         r#"
@@ -368,11 +368,11 @@ fn main() -> Int { tagged::[Int](3) }
 
 #[test]
 fn a_broken_file_keeps_partial_names_and_all_syntax_fixes() {
-    use aicore::driver::FrontendOptions;
+    use liyana::driver::FrontendOptions;
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     let check = |flags: &[&str], status: i32| {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .arg("check")
             .arg(&file)
             .args(flags)

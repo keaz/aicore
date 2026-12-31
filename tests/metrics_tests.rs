@@ -1,6 +1,6 @@
 use std::fs;
 
-use aicore::metrics::{
+use liyana::metrics::{
     apply_thresholds, resolve_thresholds, MetricsThresholdOverrides, MetricsThresholds,
     DEFAULT_MAX_CYCLOMATIC,
 };

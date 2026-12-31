@@ -26,7 +26,7 @@ pub(super) struct Commits<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Purpose {
-    /// `aic lock`: the repositories say where their tags are. `aic.lock` is the old one.
+    /// `liyana lock`: the repositories say where their tags are. `aic.lock` is the old one.
     Lock,
     /// Each other command: only `aic.lock` counts.
     Use,
@@ -76,7 +76,7 @@ impl<'a> Commits<'a> {
                         source.url,
                         source.wanted.shown()
                     ),
-                    "run `aic lock` without `--offline` once",
+                    "run `liyana lock` without `--offline` once",
                 ))
             }
             (Purpose::Use, _, None) => {
@@ -87,7 +87,7 @@ impl<'a> Commits<'a> {
                         source.wanted.shown(),
                         source.url
                     ),
-                    "run `aic lock`: only the commit in `aic.lock` says which files a package from git has",
+                    "run `liyana lock`: only the commit in `aic.lock` says which files a package from git has",
                 ))
             }
         };
@@ -114,7 +114,7 @@ pub(super) fn wrong_checksum(name: &str, git: &LockedGit, locked: &str, found: &
             "checksum mismatch for dependency '{name}': expected {locked}, found {found} for the commit `{}`",
             git.commit
         ),
-        "`aic.lock` was changed by hand or by a merge; run `aic lock` to write it again",
+        "`aic.lock` was changed by hand or by a merge; run `liyana lock` to write it again",
     )
 }
 
@@ -425,7 +425,7 @@ fn missing_folder(package_root: &Path, dependency: &ManifestDependency, path: &s
     };
     let help = match &dependency.resolved_version {
         Some(version) => {
-            format!("`aic pkg install {name}@{version}` gets it from the registry again")
+            format!("`liyana pkg install {name}@{version}` gets it from the registry again")
         }
         None => "correct the path, or put the package into this folder".to_string(),
     };

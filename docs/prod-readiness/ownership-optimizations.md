@@ -50,7 +50,7 @@ So #585 closes MEM-T12: the first two parts are not built, and the third gets an
 - **Raw results.** [`results.jsonl`](../../benchmarks/memory/candidates/results.jsonl) has every run and all counts. To repeat them:
 
 ```bash
-python3 benchmarks/memory/candidates/measure.py target/debug/aic after --raw results.jsonl
+python3 benchmarks/memory/candidates/measure.py target/debug/liyana after --raw results.jsonl
 ```
 
 The numbers 546 and 427 (candidate 10) and 842 and 521 (candidate 11) come from earlier trials on `e3dd6f42`, with changed copies of the generated code or the runtime. They are not in the raw results.
@@ -355,7 +355,7 @@ A copy of a vector costs a share for each element with data in it. None of the c
 
 ## What It Cost the Compiler
 
-The first compiler in AICore, with 44,000 lines, was the largest program in the repository until `#672` removed it. `aic check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
+The first compiler in AICore, with 44,000 lines, was the largest program in the repository until `#672` removed it. `liyana check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
 
 The prototypes for the candidates 4 and 5 were not measured here, because they are not finished. They look at the type of each called function value once.
 

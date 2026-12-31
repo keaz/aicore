@@ -786,7 +786,7 @@ fn api_parameters(
     index.complete(std::iter::once(place));
     let Some(modes) = index.get(place.0, place.1, place.2) else {
         anyhow::bail!(
-            "the parameter modes of `{}` are not known: {} does not compile; run `aic check` on it",
+            "the parameter modes of `{}` are not known: {} does not compile; run `liyana check` on it",
             func.name,
             file.display()
         );

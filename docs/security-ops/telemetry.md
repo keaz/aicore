@@ -6,12 +6,12 @@
 
 ## Enable telemetry
 
-Set environment variables before invoking `aic`:
+Set environment variables before invoking `liyana`:
 
 ```bash
 AIC_TRACE_ID=my-trace-id \
 AIC_TELEMETRY_PATH=target/ops/telemetry.jsonl \
-aic check examples/ops/observability_demo/main.aic
+liyana check examples/ops/observability_demo/main.aic
 ```
 
 - `AIC_TRACE_ID`: optional explicit correlation identifier.

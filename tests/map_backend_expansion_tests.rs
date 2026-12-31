@@ -1,8 +1,8 @@
 use std::fs;
 use std::process::{Command, Stdio};
 
-use aicore::codegen::{compile_with_clang, emit_llvm};
-use aicore::driver::has_errors;
+use liyana::codegen::{compile_with_clang, emit_llvm};
+use liyana::driver::has_errors;
 use tempfile::tempdir;
 
 mod support;

@@ -161,7 +161,7 @@ Verifier-focused examples:
 
 ### Reproducibility pipeline (E9-T1)
 
-- Script: `scripts/release/release_ops.py` (`manifest`, `verify-manifest`). The release of `aic` is no part of `aic`.
+- Script: `scripts/release/release_ops.py` (`manifest`, `verify-manifest`). The release of `liyana` is no part of `liyana`.
 - Local CI: `make repro-check`
 
 ### Release automation (E9-T2)
@@ -192,7 +192,7 @@ Verifier-focused examples:
 - Runtime limits module:
   - `src/sandbox.rs`
 - CLI:
-  - `aic run ... --sandbox none|ci|strict`
+  - `liyana run ... --sandbox none|ci|strict`
 - Linux implementation:
   - `prlimit` wrapper in `run_with_limits(...)`
 - Permissions in the runtime (`part01.c`):
@@ -217,8 +217,8 @@ Verifier-focused examples:
   - `docs/security-ops/migration.md`
   - `docs/security-ops/incident-response.md`
 - CLI:
-  - `aic migrate <path> --dry-run --json`
-  - `aic migrate <path> --report <file>`
+  - `liyana migrate <path> --dry-run --json`
+  - `liyana migrate <path> --report <file>`
 - Check: `scripts/release/release_ops.py policy`
   - `BRANCH_FIELDS` has the kinds of promises that `docs/release/compatibility-matrix.json` can make, so a promise such as a number of days needs a change of the script. `docs/release/lts-policy.md` has to name each branch and each system of that file.
 
@@ -307,7 +307,7 @@ Verifier-focused examples:
 - `examples/io/tcp_echo_client.aic`
 
 What an example does has a line in `scripts/ci/example-results.txt`, in
-alphabetical order: its last line of output, its exit code, or that `aic fmt`
+alphabetical order: its last line of output, its exit code, or that `liyana fmt`
 keeps it. `scripts/ci/example_results.py` reads the list and refuses a wrong
 line. `scripts/ci/examples.sh` starts a check for each line, and has the checks
 that need several commands. It writes all
@@ -326,7 +326,7 @@ uses `if` and `exit 1`.
 
 ## Docs Match the Implementation (REL-T2, #475)
 
-- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `aic check` and `aic build --artifact obj --all-functions`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `aic check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
+- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `liyana check` and `liyana build --artifact obj --all-functions`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `liyana check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
 - When you change behaviour that a doc example shows, the doc test fails until the example is updated. Prefer a whole program over `fragment`; use `error=` for wrong examples so the code they show stays the code the compiler reports.
 - Links: `tests/doc_links_tests.rs`, also run by `make docs-check`, checks each link to a file or a heading of this repository in the pages of its list `PAGES`, and that `Cargo.toml`, the README, `COPYRIGHT.md` and the editor extension name the same license.
 - Grammar: `docs/grammar.ebnf` (`mvp-grammar-v8`, `GRAMMAR_VERSION` in `src/main.rs`) is checked by `tests/grammar_conformance_tests.rs`, also run by `make docs-check`: the EBNF file must be well formed (no undefined, duplicate or unreachable rules); every lexer keyword and `TokenKind` must appear in it (contextual keywords are listed in the test); 2000 programs generated from it with a fixed seed must parse with no error, and every alternative must be generated at least once; an Earley recognizer must accept every file under `examples/`, `tests/golden/` and `std/` that the parser accepts, and these files together must use every rule (`Recognizer::add_used`), so that the corpus of the port has each rule. Restrictions that EBNF cannot state are listed in the grammar header (rules L1 to L5). A parser change that adds syntax fails this test until the grammar has it.
@@ -350,7 +350,7 @@ uses `if` and `exit 1`.
 - `tests/support/corpus.rs` writes the records. It uses only `std`, because three programs contain it: the test files, the library in its unit tests (`src/lib.rs`, module `port_corpus`), and `tests/port/recorder.rs`.
 - `tests/port/recorder.rs` stands in front of the compiler. `tests/support/recording.rs` builds it with `rustc` in the folder of the records, and gives each test a link of its own to it. The file next to the link names the test.
 - `tests/support/library.rs` has the functions of the library that compile a source. Each one writes a record and calls the function of the same name.
-- `scripts/port/corpus.py` makes the corpus from the records and compares them. It ignores a record that is older than its test program or than the last change of a source, prints the number of these records, and fails when one of their tests did not run again. A file with the text of `HEAD` changed when `HEAD` moved the last time, and not when a command wrote it again: `aic lock` in the examples does that while the tests run. `scripts/port/corpus_tests.py` tests it.
+- `scripts/port/corpus.py` makes the corpus from the records and compares them. It ignores a record that is older than its test program or than the last change of a source, prints the number of these records, and fails when one of their tests did not run again. A file with the text of `HEAD` changed when `HEAD` moved the last time, and not when a command wrote it again: `liyana lock` in the examples does that while the tests run. `scripts/port/corpus_tests.py` tests it.
 - `tests/port_corpus_tests.rs` shows that a new wrong program in a test makes the check fail until the update.
 
 ## The Comparison Of Two Compilers (SELF-T3, #662)
@@ -368,7 +368,7 @@ uses `if` and `exit 1`.
 [port-interfaces.md](../../selfhost/port-interfaces.md) has the table of the forms and their rules. The parts:
 
 - `src/port_forms.rs` writes the tokens, the syntax tree and the names, one record in each line. The names come from `NamedProgram` in `src/driver.rs`. It runs `resolve_names`, the same function as each check, and stops before the type checker.
-- `llvm_text` in `src/codegen/mod.rs` gives the text for `aic build --emit-llvm`. `ClangInput` has all passes over the text before `clang`, and a build uses it too, so the two cannot differ.
+- `llvm_text` in `src/codegen/mod.rs` gives the text for `liyana build --emit-llvm`. `ClangInput` has all passes over the text before `clang`, and a build uses it too, so the two cannot differ.
 - `show_relative_paths` in `src/diagnostics.rs` is for `--relative-paths`. It changes only how a diagnostic is written, its places and its texts, and not the diagnostic.
 - `tests/port_forms_tests.rs` tests each form with a right program and one with an error, in two folders. It also compares the table with `COMMANDS` in `scripts/port/equal.py` and with the versions that the compiler writes.
 
@@ -376,7 +376,7 @@ uses `if` and `exit 1`.
 
 [The plan of the port](../../selfhost/port-plan.md#the-workspace-of-the-candidate) describes the packages, the commands and the rules. The parts:
 
-- `scripts/port/candidate.py` checks the rules. The number of lines of a function comes from `aic metrics`. `texts_of` finds the texts of a source in AICore and in Rust: it follows the braces in an f-string, because the code in them is no text, but can have texts.
+- `scripts/port/candidate.py` checks the rules. The number of lines of a function comes from `liyana metrics`. `texts_of` finds the texts of a source in AICore and in Rust: it follows the braces in an f-string, because the code in them is no text, but can have texts.
 - `scripts/port/candidate_tests.py` breaks each rule once in a small repository. `make port-rules-check` runs it first.
 - `tests/port_libraries_tests.rs` compares `libs/json_text` with `serde_json` for more than 500 values, and `libs/diagnostics` with the Rust compiler for the diagnostics of the programs in the catalog. It compares `libs/ast` with `serde_json` for 1,000 random trees and for two trees with 2,000 levels.
 - `tests/port/random_tree.rs` makes a random value of each type that `serde` can read, and the text that `std.json` reads as the same value. It takes the variant that was the least frequent until then. The test fails when a variant is in the trees fewer than 5 times, or when an optional field, a list or a `bool` always has the same content.
@@ -387,7 +387,7 @@ uses `if` and `exit 1`.
 [The plan of the port](../../selfhost/port-plan.md#the-ledger) describes the states of the ledger and [the tables](../../selfhost/port-plan.md#the-tables). The parts:
 
 - `scripts/port/ledger.py` checks, changes and reports `docs/selfhost/port-ledger.json`. It asks git for the files in `src/`, also for new ones that nobody added yet. `scripts/port/ledger_tests.py` tests it in a small repository.
-- `src/port_tables.rs` gives the tables as JSON, for the hidden command `aic port-tables`. Two lists have a new form for that: the macro `keywords!` in `src/lexer.rs` makes the list of the keywords and the `match` that finds one from the same lines, and `src/codegen/runtime_declarations.rs` has the text that `finish` writes into each module. The language server uses the same list of keywords.
+- `src/port_tables.rs` gives the tables as JSON, for the hidden command `liyana port-tables`. Two lists have a new form for that: the macro `keywords!` in `src/lexer.rs` makes the list of the keywords and the `match` that finds one from the same lines, and `src/codegen/runtime_declarations.rs` has the text that `finish` writes into each module. The language server uses the same list of keywords.
 - `scripts/port/tables.py` writes AICore source from the JSON, and the formatter of the compiler gives it its form. A field that the tool does not know is an error, so no value can get lost.
 - `scripts/port/nodes.py` (`#669`) reads the declarations in `src/ast.rs` for [the nodes](../../selfhost/port-plan.md#the-nodes). It counts each derived `Serialize` in the file, so a declaration that it cannot read is an error too.
 - `scripts/port/tables_tests.py` needs a compiler in `AIC`. A small script in front of it plays a compiler with a new diagnostic code: then the check fails until `make port-tables` runs. The same happens for a new field in a copy of `src/ast.rs`. Another test builds a program that prints each row, and compares the rows with the JSON.

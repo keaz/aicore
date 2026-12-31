@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use support::aic;
+use support::liyana;
 use tempfile::TempDir;
 
 /// A folder with repositories, projects and home folders.
@@ -80,7 +80,7 @@ impl Place {
     }
 
     fn command(&self, home: &str, folder: &Path, arguments: &[&str]) -> Command {
-        let mut command = Command::new(aic());
+        let mut command = Command::new(liyana());
         command.args(arguments).current_dir(folder);
         command.env("HOME", self.path(home));
         command.env("AIC_HOME", self.path(home).join(".aic"));
@@ -185,7 +185,7 @@ fn a_project_builds_on_a_second_computer_and_offline() {
 
     let text = place.error("one", &first, &["check", "."], "E2106");
     assert!(
-        text.contains("`http`") && text.contains("run `aic lock`"),
+        text.contains("`http`") && text.contains("run `liyana lock`"),
         "{text}"
     );
     place.ok("one", &first, &["lock"]);
@@ -395,7 +395,7 @@ fn a_fetch_that_stops_leaves_no_entry() {
     assert!(text.contains("error[E2134]"), "{text}");
     assert!(place.cached("one").is_empty(), "{:?}", place.cached("one"));
 
-    // `aic` ends in the middle of the first file.
+    // `liyana` ends in the middle of the first file.
     let mut command = place.command("one", &project, &["lock"]);
     command.env("PATH", place.other_git("exec sleep 60"));
     let mut child = command.stderr(Stdio::null()).spawn().expect("start aic");
@@ -593,7 +593,7 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
 fn run_job(list: &Path) -> Output {
     let mut command = Command::new("python3");
     command
-        .args(["scripts/ci/packages.py", "--aic", aic(), "--list"])
+        .args(["scripts/ci/packages.py", "--aic", liyana(), "--list"])
         .arg(list)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env_remove("AIC_TEST_NO_REAL_IO");
@@ -620,7 +620,7 @@ fn the_job_for_the_packages_names_a_broken_one() {
     let shown = text(&output);
     assert_eq!(output.status.code(), Some(1), "{shown}");
     assert!(
-        shown.contains("BROKEN  http v0.10.0: aic check examples/broken.aic"),
+        shown.contains("BROKEN  http v0.10.0: liyana check examples/broken.aic"),
         "{shown}"
     );
     assert!(shown.contains("ok      json v0.1.0"), "{shown}");
@@ -632,7 +632,7 @@ fn the_job_for_the_packages_names_a_broken_one() {
     assert!(output.status.success() && text(&output).contains("nothing was built"));
 }
 
-/// `aic test` refuses sockets, so the line of a package whose tests need them says so.
+/// `liyana test` refuses sockets, so the line of a package whose tests need them says so.
 #[test]
 fn the_job_for_the_packages_uses_the_settings_of_a_package() {
     let place = Place::new();
@@ -661,7 +661,7 @@ fn a_socket_opens() -> () effects { net, panic } capabilities { net } {
     let shown = text(&run_job(&list.join("packages.txt")));
     assert!(shown.contains("ok      server v0.1.0"), "{shown}");
     assert!(
-        shown.contains("BROKEN  other v0.1.0: aic test: exit code 1"),
+        shown.contains("BROKEN  other v0.1.0: liyana test: exit code 1"),
         "{shown}"
     );
     let output = run_job(&list.join("wrong.txt"));

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use aicore::telemetry::read_events;
+use liyana::telemetry::read_events;
 use tempfile::tempdir;
 
 mod support;
@@ -12,7 +12,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -20,7 +20,7 @@ fn run_aic(args: &[&str]) -> std::process::Output {
 }
 
 fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(cwd)
         .output()
@@ -28,7 +28,7 @@ fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output 
 }
 
 fn run_aic_with_env(args: &[&str], key: &str, value: &str) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .env(key, value)
@@ -37,7 +37,7 @@ fn run_aic_with_env(args: &[&str], key: &str, value: &str) -> std::process::Outp
 }
 
 fn run_aic_with_envs(args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(repo_root());
     for (key, value) in envs {
         command.env(key, value);
@@ -87,7 +87,7 @@ fn build_compiler_mode_fallback_uses_rust_reference_path() {
     );
 }
 
-/// #672 removed the first compiler in AICore, and these modes with it.
+/// #672 removed the first compiler in Liyana, and these modes with it.
 #[test]
 fn a_removed_compiler_mode_gives_an_error_that_names_the_record() {
     let dir = tempdir().expect("tempdir");
@@ -559,7 +559,7 @@ fn a_policy_that_denies_something_refuses_c_code() {
     write("no-time.json", &policy(true, false));
     write("open.json", &policy(true, true));
     let run = |args: &[&str]| {
-        Command::new(support::aic())
+        Command::new(support::liyana())
             .arg("run")
             .args(args)
             .current_dir(dir.path())
@@ -709,7 +709,7 @@ fn strict_profile_selection_blocks_fs_while_none_allows_it() {
     assert_eq!(none.status.code(), Some(1), "stderr={:?}", none.stderr);
 }
 
-/// The release of `aic` itself is the work of scripts in this repository (#559).
+/// The release of `liyana` itself is the work of scripts in this repository (#559).
 #[test]
 fn aic_has_no_command_for_its_own_release() {
     let out = run_aic(&["release", "manifest"]);
@@ -858,7 +858,7 @@ fn the_sbom_has_the_packages_of_the_lockfile() {
     let sbom: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).expect("read sbom")).expect("sbom json");
     assert_eq!(sbom["format"], "aicore-sbom-v1");
-    assert_eq!(sbom["root_package"]["name"], "aicore");
+    assert_eq!(sbom["root_package"]["name"], "liyana");
     assert_eq!(sbom["root_package"]["version"], env!("CARGO_PKG_VERSION"));
 
     let lock = fs::read_to_string(repo_root().join("Cargo.lock")).expect("read Cargo.lock");

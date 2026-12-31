@@ -139,7 +139,7 @@ impl FrontendOutput {
         })
     }
 
-    /// Finds the values of data types that get a second owner (`aic check
+    /// Finds the values of data types that get a second owner (`liyana check
     /// --report-shares`). The program must have no errors: the analysis relies
     /// on resolved calls and checked types.
     pub fn share_report(&mut self) -> Vec<ownership::ShareEntry> {
@@ -237,8 +237,8 @@ impl FrontendOutput {
                 crate::span::Span::new(0, 0),
             )
             .with_help(
-                "add `fn main() -> Int { 0 }`, build a library with `aic build --artifact lib`, \
-                 or run the tests of the file with `aic test`",
+                "add `fn main() -> Int { 0 }`, build a library with `liyana build --artifact lib`, \
+                 or run the tests of the file with `liyana test`",
             )];
             attach_line_columns(&mut missing);
             diagnostics.extend(missing);
@@ -885,7 +885,7 @@ fn run_frontend_and_keep_costs(
     Ok(front)
 }
 
-/// What the loader and the resolver know about a program, for `aic names`.
+/// What the loader and the resolver know about a program, for `liyana names`.
 pub struct NamedProgram {
     /// Nothing when the compiler read no program.
     pub(crate) names: Option<(ir::Program, Resolution)>,
@@ -917,7 +917,7 @@ impl NamedProgram {
             )
         });
         if load_failed {
-            // Like `aic check`: the others are mostly results of the first ones.
+            // Like `liyana check`: the others are mostly results of the first ones.
             diagnostics.truncate(loaded);
         }
         let mut item_modules = Vec::new();

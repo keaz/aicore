@@ -51,14 +51,14 @@ fn project(has_hidden_files: bool) -> TempDir {
 }
 
 fn run(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(folder)
         .output()
         .expect("run aic")
 }
 
-/// The exit code and the text of `aic <args>`, without the times and the path of the folder.
+/// The exit code and the text of `liyana <args>`, without the times and the path of the folder.
 fn answer(folder: &Path, args: &[&str]) -> (Option<i32>, String) {
     let output = run(folder, args);
     let text = [output.stdout, output.stderr].concat();

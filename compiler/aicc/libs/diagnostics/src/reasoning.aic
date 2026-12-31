@@ -59,7 +59,7 @@ fn missing_semicolon(
     };
     let mut actions = [
         "Apply the suggested semicolon fix.",
-        "Re-run `aic check --json` after the syntax repair to discard recovery noise.",
+        "Re-run `liyana check --json` after the syntax repair to discard recovery noise.",
     ];
     actions = vec.append(actions, help);
     // What the catalog of the errors says about this code.
@@ -67,8 +67,8 @@ fn missing_semicolon(
         actions,
         [
             "Change the wrong example into the right one: insert `;`.",
-            "Run `aic diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic.",
-            "Re-run `aic check` to confirm the code is gone.",
+            "Run `liyana diag apply-fixes <file>`: it applies the fix the compiler attaches to this diagnostic.",
+            "Re-run `liyana check` to confirm the code is gone.",
         ],
     );
     DiagnosticReasoning {

@@ -1,6 +1,6 @@
 //! `panic.catch`: a program goes on after a panic (MEM-T6, #474).
 //!
-//! The programs run under `aic run --check-leaks`, which finds a value that a
+//! The programs run under `liyana run --check-leaks`, which finds a value that a
 //! caught panic released twice or never. `Lease` prints when it is dropped.
 //! `tests/panic_cleanup_tests.rs` tests what each function releases.
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::process::{Command, Output};
 use std::thread;
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 use tempfile::tempdir;
 
 mod support;
@@ -72,7 +72,7 @@ fn run_with(source: &str, flag: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg(flag)
@@ -521,7 +521,7 @@ fn new_state() -> State {
 
 /// The check of an invariant comes after the change, and a panic can leave a place
 /// empty. So a `drop` method and a lock whose mark the program removed can show a
-/// struct whose invariant is false. This is why `aic check --solver` does not take the invariant of an argument as a fact.
+/// struct whose invariant is false. This is why `liyana check --solver` does not take the invariant of an argument as a fact.
 #[test]
 fn a_panic_can_leave_a_struct_whose_invariant_is_false() {
     assert_output_with(

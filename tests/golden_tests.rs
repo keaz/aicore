@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use aicore::formatter::format_program;
-use aicore::ir_builder::build;
+use liyana::formatter::format_program;
+use liyana::ir_builder::build;
 
 mod support;
 
@@ -241,7 +241,7 @@ fn golden_parse_diagnostics_for_common_mistakes() {
         let mut edits = Vec::new();
         for diag in &diags {
             let span = &diag.spans[0];
-            let (line, col) = aicore::diagnostics::offset_to_line_col(&source, span.start);
+            let (line, col) = liyana::diagnostics::offset_to_line_col(&source, span.start);
             rendered.push_str(&format!(
                 "{} {}:{} {}\n",
                 diag.code, line, col, diag.message
@@ -260,7 +260,7 @@ fn golden_parse_diagnostics_for_common_mistakes() {
                     &source[start..end],
                     replacement
                 ));
-                edits.push(aicore::diag_fixes::FixEdit {
+                edits.push(liyana::diag_fixes::FixEdit {
                     file: file.clone(),
                     start,
                     end,
@@ -278,7 +278,7 @@ fn golden_parse_diagnostics_for_common_mistakes() {
             assert_eq!(rendered, expected, "diagnostics changed for {file}");
         }
         if !edits.is_empty() {
-            let fixed = aicore::diag_fixes::apply_text_edits(&source, &edits).expect("apply");
+            let fixed = liyana::diag_fixes::apply_text_edits(&source, &edits).expect("apply");
             let (_, after) = parse(&fixed, &file);
             assert!(
                 after.is_empty(),

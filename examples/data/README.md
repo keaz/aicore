@@ -27,7 +27,7 @@ Use these as the canonical entrypoint when checking `std.regex`, `std.json`, `st
 Most examples are runnable with:
 
 ```bash
-cargo run --quiet --bin aic -- run examples/data/<example>.aic
+cargo run --quiet --bin liyana -- run examples/data/<example>.aic
 ```
 
-Negative cases are documented inline and should be checked with `aic check` when the example is meant to fail.
+Negative cases are documented inline and should be checked with `liyana check` when the example is meant to fail.

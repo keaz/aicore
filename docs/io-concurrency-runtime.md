@@ -664,7 +664,7 @@ Use these curated examples as the migration and implementation baseline for agen
 - Cancellation and select:
   - `examples/io/structured_concurrency.aic`
   - `examples/io/select_multi_channel.aic`
-- Misuse diagnostics (expected to fail under `aic check`):
+- Misuse diagnostics (expected to fail under `liyana check`):
   - `examples/verify/generic_channel_protocol_invalid.aic` (use after close; `E1277`)
 
 CI integration:
@@ -703,5 +703,5 @@ Common agent-facing failures and fixes:
 - `examples/io/structured_concurrency.aic`
 - `examples/io/select_multi_channel.aic`
 - `examples/io/async_await_submit_bridge.aic`
-- `examples/verify/generic_channel_protocol_ok.aic` (`aic check`)
-- `examples/verify/generic_channel_protocol_invalid.aic` (`aic check`, expected `E1277`)
+- `examples/verify/generic_channel_protocol_ok.aic` (`liyana check`)
+- `examples/verify/generic_channel_protocol_invalid.aic` (`liyana check`, expected `E1277`)

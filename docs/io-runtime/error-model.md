@@ -6,7 +6,7 @@ This document maps compile-time diagnostics and runtime errors to practical reme
 
 ## Compile-Time Diagnostics (Structured)
 
-Use `aic check --json` for machine-readable diagnostics.
+Use `liyana check --json` for machine-readable diagnostics.
 
 | Code | Meaning | Typical cause | Suggested remediation |
 |---|---|---|---|

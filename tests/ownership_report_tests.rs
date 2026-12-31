@@ -1,4 +1,4 @@
-//! `aic check --report-ownership`: what the functions of a package cost, for tools.
+//! `liyana check --report-ownership`: what the functions of a package cost, for tools.
 
 use std::fs;
 use std::path::Path;
@@ -20,7 +20,7 @@ fn write(root: &Path, file: &str, text: &str) {
 }
 
 fn check(folder: &Path, args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("check")
         .args(args)
         .current_dir(folder)
@@ -815,7 +815,7 @@ impl Filled {
 
 fn output_of(folder: &Path, source: &str) -> String {
     write(folder, "lists.aic", source);
-    let out = Command::new(support::aic())
+    let out = Command::new(support::liyana())
         .args(["run", "lists.aic"])
         .current_dir(folder)
         .output()
@@ -1104,7 +1104,7 @@ fn main() -> Int effects { io } capabilities { io } {
     assert!(advised.contains("// Keep the order visible."));
     let run = |text: &str| {
         write(root, "drains.aic", text);
-        let out = Command::new(support::aic())
+        let out = Command::new(support::liyana())
             .args(["run", "--check-leaks", "drains.aic"])
             .current_dir(root)
             .output()

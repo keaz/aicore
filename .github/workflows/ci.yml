@@ -520,7 +520,7 @@ jobs:
               exit 1
               ;;
           esac
-          cargo run --quiet --bin aic -- \
+          cargo run --quiet --bin liyana -- \
             build examples/core/cross_compile_targets.aic \
             --target "$target" \
             -o target/cross-target-smoke
@@ -529,7 +529,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo run --quiet --bin aic -- build examples/core/cross_compile_targets.aic --target x86_64-windows -o target/cross-target-smoke.exe
+          cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.aic --target x86_64-windows -o target/cross-target-smoke.exe
 
       - name: Cross-target object matrix smoke (Linux/macOS)
         if: runner.os != 'Windows'
@@ -544,7 +544,7 @@ jobs:
             x86_64-windows
           )
           for target in "${targets[@]}"; do
-            cargo run --quiet --bin aic -- \
+            cargo run --quiet --bin liyana -- \
               build examples/core/cross_compile_targets.aic \
               --artifact obj \
               --target "$target" \
@@ -563,7 +563,7 @@ jobs:
             "x86_64-windows"
           )
           foreach ($target in $targets) {
-            cargo run --quiet --bin aic -- build examples/core/cross_compile_targets.aic --artifact obj --target $target -o "target/cross-target-$target.o"
+            cargo run --quiet --bin liyana -- build examples/core/cross_compile_targets.aic --artifact obj --target $target -o "target/cross-target-$target.o"
           }
 
       - name: Library tests

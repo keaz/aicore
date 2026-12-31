@@ -1,6 +1,6 @@
-//! The checkout of the user, which `aic` only reads.
+//! The checkout of the user, which `liyana` only reads.
 //!
-//! `aic review` compares two versions of a project. It writes the files of both into folders
+//! `liyana review` compares two versions of a project. It writes the files of both into folders
 //! of its own. Nothing here changes the checkout, its index or the new files in it.
 
 use std::collections::BTreeMap;

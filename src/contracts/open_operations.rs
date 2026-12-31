@@ -1,6 +1,6 @@
-//! What `z3` says about the operations that the compiler does not prove (`aic check --solver`).
+//! What `z3` says about the operations that the compiler does not prove (`liyana check --solver`).
 //!
-//! `aic check --show-checks` lists these operations. Here each of them gets one of two notes:
+//! `liyana check --show-checks` lists these operations. Here each of them gets one of two notes:
 //!
 //! - `E4029`: arguments with which the program stops there. A run has confirmed them.
 //! - `E4005`: `z3` proves that the program never stops there. When an `ensures` clause of a

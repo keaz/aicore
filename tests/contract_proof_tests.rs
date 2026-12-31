@@ -7,7 +7,7 @@
 //! in a task, so a panic is an outcome too. The same goes for random calls: one
 //! that the compiler refuses must break the clause in each run that reaches it.
 //!
-//! The same functions go to the solver (`aic check --solver`) in a test that needs
+//! The same functions go to the solver (`liyana check --solver`) in a test that needs
 //! `z3`. Its proofs must be right too, and each of its examples must break the
 //! clause in a run.
 
@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::process::Command;
 
-use aicore::contracts::check_with_solver;
-use aicore::diagnostics::Diagnostic;
+use liyana::contracts::check_with_solver;
+use liyana::diagnostics::Diagnostic;
 use tempfile::tempdir;
 
 mod support;
@@ -636,7 +636,7 @@ fn run{index}() -> () {effects} {{
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("runs.aic");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .output()

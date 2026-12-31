@@ -3,19 +3,19 @@
 
 use std::process::{Command, Output};
 
-use aicore::diagnostics::Diagnostic;
+use liyana::diagnostics::Diagnostic;
 use tempfile::tempdir;
 
 mod support;
 
 use support::library::driver::{run_frontend, run_on_compiler_stack};
 
-/// Runs `aic` with `args` and a file that has `source`. Returns the file as it is then, too.
+/// Runs `liyana` with `args` and a file that has `source`. Returns the file as it is then, too.
 fn aic(args: &[&str], source: &str) -> (Output, String) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     let output = command.args(args).arg(&file).output().expect("run aic");
     let source = std::fs::read_to_string(&file).expect("read source");
     (output, source)
@@ -374,7 +374,7 @@ fn a_wrong_name_is_an_error() {
     }
 }
 
-/// `aic fmt` keeps the attribute, and its form does not change a second time.
+/// `liyana fmt` keeps the attribute, and its form does not change a second time.
 #[test]
 fn the_formatter_keeps_the_name() {
     let source = "struct A { #[name(\"x\")] a: Int, b: Int }\n\

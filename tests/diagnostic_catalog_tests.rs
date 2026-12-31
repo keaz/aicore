@@ -9,10 +9,10 @@
 //! For the runnable modes the trigger and fix columns are single-file AIC
 //! programs, and this test runs them:
 //!
-//! - `check`: the frontend, or the unused variables that `aic check` adds, must
+//! - `check`: the frontend, or the unused variables that `liyana check` adds, must
 //!   report the code for the trigger.
 //! - `warn-unused`: as `check`, plus the unused-analysis warnings that
-//!   `aic check --warn-unused` adds.
+//!   `liyana check --warn-unused` adds.
 //! - `build`: the trigger passes the frontend, and the build of an
 //!   executable or code generation reports the code.
 //!
@@ -29,17 +29,17 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, LinkOptions};
-use aicore::contracts::trial::check_by_running;
-use aicore::cost::Settings;
-use aicore::diagnostic_catalog::{
+use liyana::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, LinkOptions};
+use liyana::contracts::trial::check_by_running;
+use liyana::cost::Settings;
+use liyana::diagnostic_catalog::{
     parse_catalog, program_of, split_cells, CatalogRow, DESCRIBED_MODES, RUNNABLE_MODES,
 };
-use aicore::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
-use aicore::diagnostic_explain::explain;
-use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::driver::{has_errors, FrontendOptions};
-use aicore::unused_analysis::{analyze_unused_warnings, unused_variables};
+use liyana::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
+use liyana::diagnostic_explain::explain;
+use liyana::diagnostics::{Diagnostic, Severity};
+use liyana::driver::{has_errors, FrontendOptions};
+use liyana::unused_analysis::{analyze_unused_warnings, unused_variables};
 
 mod support;
 
@@ -337,7 +337,7 @@ fn parse_catalog_reports_malformed_rows() {
     };
     validate_row(&bad_mode, &mut found);
     let prose_trigger = CatalogRow {
-        trigger: "Run `aic check` on a package".to_string(),
+        trigger: "Run `liyana check` on a package".to_string(),
         ..rows[0].clone()
     };
     validate_row(&prose_trigger, &mut found);
@@ -368,13 +368,13 @@ fn run_program_reports_codes_for_each_mode() {
     assert_eq!(plain.codes, ["E6006"]);
 }
 
-/// `aic explain` reads the catalog compiled into the binary: each entry
+/// `liyana explain` reads the catalog compiled into the binary: each entry
 /// carries its own row's description and programs.
 #[test]
 fn explain_entries_match_the_catalog_rows() {
     for row in catalog_rows() {
         let entry = explain(&row.code);
-        assert!(entry.known, "{} is not known to aic explain", row.code);
+        assert!(entry.known, "{} is not known to liyana explain", row.code);
         assert_eq!(entry.summary, row.description, "{}", row.code);
         assert_eq!(
             entry.mode.as_deref(),

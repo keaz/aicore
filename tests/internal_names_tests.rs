@@ -47,7 +47,7 @@ fn main() -> Int { LIMIT - 3 }
     write("src/main.aic", &source);
 
     let run = |args: &[&str]| -> String {
-        let output = Command::new(support::aic())
+        let output = Command::new(support::liyana())
             .args(args)
             .current_dir(dir.path())
             .env("AIC_STD_ROOT", root.join("std"))

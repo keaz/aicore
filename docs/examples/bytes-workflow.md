@@ -23,7 +23,7 @@ This workflow demonstrates first-class `std.bytes` payloads and compile-intent u
 Run:
 
 ```bash
-cargo run --quiet --bin aic -- run examples/data/bytes_api_roundtrip.aic
+cargo run --quiet --bin liyana -- run examples/data/bytes_api_roundtrip.aic
 ```
 
 Expected output: `42`.

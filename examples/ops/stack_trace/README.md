@@ -6,7 +6,7 @@ exist.
 ## The trace
 
 ```bash
-aic build examples/ops/stack_trace/src/main.aic --debug-info -o stack_trace
+liyana build examples/ops/stack_trace/src/main.aic --debug-info -o stack_trace
 AIC_BACKTRACE=1 ./stack_trace
 ```
 

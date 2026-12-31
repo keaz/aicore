@@ -47,7 +47,7 @@ impl Parser {
         let open = self.index + 1;
         let is_call = self.tokens[open].kind == LParen;
         let is_list = name == "vec" && self.tokens[open].kind == LBracket;
-        let message = f"`{name}!` is a macro call, and AICore has no macros";
+        let message = f"`{name}!` is a macro call, and Liyana has no macros";
         let error = Diagnostic::error("E1322", message, self.file, bang).with_help(help_for_macro(
             name,
         ));

@@ -2,14 +2,14 @@
 //! borrow ends at its last use, and no reference gets away from its place.
 //!
 //! The first tests check programs. The programs of the others run under
-//! `aic run --check-leaks`, which finds a value that is released too early,
+//! `liyana run --check-leaks`, which finds a value that is released too early,
 //! twice or never.
 
 use std::fs;
 use std::process::{Command, Output};
 use std::thread;
 
-use aicore::diagnostics::Severity;
+use liyana::diagnostics::Severity;
 
 mod support;
 
@@ -931,7 +931,7 @@ fn aic_run(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, source).expect("write source");
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

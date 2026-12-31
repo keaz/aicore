@@ -14,7 +14,7 @@ const OUT_OF_MEMORY: i32 = 71;
 
 fn build(source: &Path, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
     let binary = source.with_extension("bin");
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .arg("build")
         .arg(source)
         .args(flags)
@@ -22,7 +22,7 @@ fn build(source: &Path, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
         .arg(&binary)
         .envs(env.iter().copied())
         .output()
-        .expect("run aic build");
+        .expect("run liyana build");
     assert!(
         output.status.success(),
         "{}{}",

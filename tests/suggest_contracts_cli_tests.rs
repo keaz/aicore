@@ -7,7 +7,7 @@ use tempfile::TempDir;
 mod support;
 
 fn run_aic(args: &[&str]) -> Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .output()
         .expect("run aic")

@@ -1,6 +1,6 @@
-//! What `aic diff --semantic` says about ownership: parameters that a function takes now
+//! What `liyana diff --semantic` says about ownership: parameters that a function takes now
 //! and borrowed before, and values that get a second owner in the new version only. Both
-//! come from the analysis behind `aic symbols` and `aic check --report-shares`, so a
+//! come from the analysis behind `liyana symbols` and `liyana check --report-shares`, so a
 //! change of comments, names or the layout gives no entry.
 
 use std::path::Path;
@@ -25,7 +25,7 @@ impl ModeChange<'_> {
         self.after.loses_more_than(self.before)
     }
 
-    /// The old and the new mode, in the form of `aic symbols --json`.
+    /// The old and the new mode, in the form of `liyana symbols --json`.
     pub(super) fn values(&self) -> [Option<Value>; 2] {
         [self.before, self.after].map(|param| Some(json!(param)))
     }
@@ -68,7 +68,7 @@ pub(super) fn new_shares<'f>(
     new.into_iter().map(|index| &after[index]).collect()
 }
 
-/// The share in the form of `aic check --report-shares --json`, with the position in the
+/// The share in the form of `liyana check --report-shares --json`, with the position in the
 /// new file and without its path.
 pub(super) fn share_value(share: &ShareEntry) -> Value {
     let position =

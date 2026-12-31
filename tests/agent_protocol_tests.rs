@@ -15,7 +15,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(support::aic())
+    Command::new(support::liyana())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -44,7 +44,7 @@ fn run_daemon_requests(requests: &[Value]) -> Vec<Value> {
 }
 
 fn run_daemon_requests_in_cwd(cwd: &Path, requests: &[Value]) -> Vec<Value> {
-    let mut child = Command::new(support::aic())
+    let mut child = Command::new(support::liyana())
         .arg("daemon")
         .current_dir(cwd)
         .stdin(Stdio::piped())
@@ -536,7 +536,7 @@ fn patch_request_schema_agrees_with_the_reader() {
         let document = json!({ "operations": [operation] });
         assert_eq!(compiled.is_valid(&document), is_right, "{document}");
         let read =
-            serde_json::from_value::<aicore::patch_protocol::PatchDocument>(document.clone());
+            serde_json::from_value::<liyana::patch_protocol::PatchDocument>(document.clone());
         assert_eq!(read.is_ok(), is_right, "{document}");
     }
 }
@@ -604,7 +604,7 @@ fn guarded_patches_validate_against_their_schemas() {
     let preview = run("--preview", "valid_patch", &["--protocol", "1.1"]);
     document["receipt"] = preview["receipt"].clone();
     let read = |document: &Value| {
-        serde_json::from_value::<aicore::patch_protocol::PatchDocument>(document.clone()).is_ok()
+        serde_json::from_value::<liyana::patch_protocol::PatchDocument>(document.clone()).is_ok()
     };
     assert!(request.is_valid(&document) && read(&document));
     document["receipt"]["more"] = json!(1);
@@ -1123,7 +1123,7 @@ fn daemon_check_paths_are_stable_for_relative_and_absolute_inputs() {
     }
 }
 
-/// The daemon reports what `aic check` reports, also the variables that nothing reads.
+/// The daemon reports what `liyana check` reports, also the variables that nothing reads.
 #[test]
 fn daemon_check_reports_unused_variables() {
     let responses = run_daemon_requests(&[
@@ -1370,7 +1370,7 @@ fn documented_protocol_fixtures_smoke_against_live_surfaces() {
     assert_valid_against_schema(
         "docs/agent-tooling/schemas/check-response.schema.json",
         &shares,
-        "aic check --report-shares --json",
+        "liyana check --report-shares --json",
     );
 
     let context_fixture = read_json("examples/agent/protocol_context.json");

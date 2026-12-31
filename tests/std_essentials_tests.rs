@@ -17,7 +17,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn aic(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .args(args)
         .current_dir(cwd)
@@ -29,7 +29,7 @@ fn aic(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     command.output().expect("run aic")
 }
 
-/// Runs `source` with `aic run`, passing `args` to the program.
+/// Runs `source` with `liyana run`, passing `args` to the program.
 fn run(source: &str, args: &[&str], envs: &[(&str, &str)]) -> (bool, String, String) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
@@ -38,7 +38,7 @@ fn run(source: &str, args: &[&str], envs: &[(&str, &str)]) -> (bool, String, Str
     let check = aic(dir.path(), &["check", &file], envs);
     assert!(
         check.status.success(),
-        "aic check failed:\n{}{}",
+        "liyana check failed:\n{}{}",
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr)
     );

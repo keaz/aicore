@@ -1,7 +1,7 @@
 //! The only place that runs `git`, together with [`checkout`](super::checkout).
 //!
-//! `git` never makes a checkout for `aic`. It fetches into an empty repository in a scratch
-//! folder, and `aic` writes the files from its objects. So no hook, no filter and no setting
+//! `git` never makes a checkout for `liyana`. It fetches into an empty repository in a scratch
+//! folder, and `liyana` writes the files from its objects. So no hook, no filter and no setting
 //! of the user changes a file, and a package has the same files on each computer.
 
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ type Problem = String;
 
 const WANTED: &str = "refs/aic/wanted";
 
-/// Settings of `git` that belong to another repository. They are set while `aic` runs in a
+/// Settings of `git` that belong to another repository. They are set while `liyana` runs in a
 /// hook, and would lead `git` there.
 const OF_ANOTHER_REPOSITORY: [&str; 9] = [
     "GIT_DIR",
@@ -162,7 +162,7 @@ impl Repository {
         for Entry { kind, object, path } in self.entries(commit)? {
             if kind == EntryKind::Submodule {
                 return Err(format!(
-                    "it has the submodule `{path}`, and `aic` gets no submodules"
+                    "it has the submodule `{path}`, and `liyana` gets no submodules"
                 ));
             }
             if !path.split('/').all(is_name_in_package) {
@@ -172,7 +172,7 @@ impl Repository {
                 // It can lead out of the package.
                 if path.ends_with(".aic") || path.ends_with("aic.toml") {
                     return Err(format!(
-                        "`{path}` is a symbolic link, and `aic` reads only files"
+                        "`{path}` is a symbolic link, and `liyana` reads only files"
                     ));
                 }
                 continue;
@@ -234,10 +234,10 @@ fn set_unless_there(git: &mut Command, name: &str, value: &str) {
 }
 
 pub(super) fn cannot(what: &str, path: &Path, error: &io::Error) -> Problem {
-    format!("`aic` cannot {what} `{}`: {error}", path.display())
+    format!("`liyana` cannot {what} `{}`: {error}", path.display())
 }
 
-/// Starts `git`. It ends when `aic` ends.
+/// Starts `git`. It ends when `liyana` ends.
 fn start(git: &mut Command) -> Result<Program, Problem> {
     Program::start(git).map_err(|error| match error.kind() {
         ErrorKind::NotFound => "`git` is not installed, or its folder is not in `PATH`".to_string(),

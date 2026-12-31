@@ -6,7 +6,7 @@
 
 In scope:
 
-- Compiler CLI execution (`aic`)
+- Compiler CLI execution (`liyana`)
 - Frontend parsing/type/effect/contract analysis
 - LLVM codegen and local native artifact creation
 - Release metadata generation (manifest, SBOM, checksums, attestations)
@@ -30,7 +30,7 @@ Primary assets:
 
 1. Developer workstation to repository boundary
 2. CI runner to GitHub release boundary
-3. Local untrusted program execution boundary (`aic run` sandbox profiles)
+3. Local untrusted program execution boundary (`liyana run` sandbox profiles)
 4. Identity of the release workflow at GitHub, which signs the attestations
 
 ## Threat Scenarios
@@ -58,7 +58,7 @@ Primary assets:
 - The check of an attestation trusts GitHub and Sigstore.
 - The macOS program has no signature of Apple, so users take the quarantine mark away by hand.
 - Linux-only enforcement for hard runtime limits (`prlimit`) leaves non-Linux profiles non-enforcing.
-- The permissions of a sandbox policy (`fs`, `net`, `proc`, `time`) are checks of the runtime. `aic run` refuses C code when the policy denies something (`E5041`). Other programs, such as a shell, go around the checks, see [sandbox operations](security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop).
+- The permissions of a sandbox policy (`fs`, `net`, `proc`, `time`) are checks of the runtime. `liyana run` refuses C code when the policy denies something (`E5041`). Other programs, such as a shell, go around the checks, see [sandbox operations](security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop).
 - Manual release operations can still bypass policy checks if workflows are not used.
 
 Residual risks are accepted for the current stage. Look at them again before version 1.0. [SECURITY.md](../SECURITY.md) says how to report a security problem in private.

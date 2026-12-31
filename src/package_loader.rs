@@ -112,7 +112,7 @@ pub fn check_input(input: &Path) -> Result<(), DiagnosticError> {
     let shown = input.to_string_lossy();
     let message = format!("there is no file or folder `{shown}`");
     let error = Diagnostic::error("E2131", message, &shown, Span::new(0, 0));
-    let help = "the path is relative to the folder in which `aic` runs";
+    let help = "the path is relative to the folder in which `liyana` runs";
     Err(match input.is_relative() {
         true => error.with_help(help).into(),
         false => error.into(),
@@ -139,7 +139,7 @@ fn missing_program(input: &Path, entry: &Path) -> DiagnosticError {
                 "there is no program in `{}`: it has no `aic.toml` and no `{main}`",
                 input.display()
             ),
-            "name a file with the ending `.aic`, or start a project with `aic init`",
+            "name a file with the ending `.aic`, or start a project with `liyana init`",
         )
     };
     Diagnostic::error("E2131", message, &file.to_string_lossy(), Span::new(0, 0))
@@ -1835,7 +1835,7 @@ main = "src/math.aic"
     fn entry_module_shadows_other_declarations_of_its_name() {
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
-        // `aic test` checks a copy of a test file that declares the same module
+        // `liyana test` checks a copy of a test file that declares the same module
         // as the original; the entry must not be reported as a duplicate.
         fs::create_dir_all(root.join(".aic-cache/harness")).expect("mkdir cache");
         fs::write(

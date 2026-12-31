@@ -27,7 +27,7 @@ spec.loader.exec_module(gate)
 gate_report = sys.modules["gate_report"]
 exemptions = sys.modules["exemptions"]
 
-# `aic build SOURCE --release --count-memory -o PROGRAM`: the program prints the first line
+# `liyana build SOURCE --release --count-memory -o PROGRAM`: the program prints the first line
 # of the source and writes the second one as its report. The file `change.sed` stands for a
 # change of the compiler: it replaces a text in each report.
 COMPILER = r"""#!/bin/sh

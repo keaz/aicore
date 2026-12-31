@@ -420,7 +420,7 @@ fn check_is_folder(place: &str, written_in: &str, file: &Path) -> Result<(), Dia
     }
     Err(diag_with_help(
         "E2116",
-        format!("{written_in} has an address, and `aic` supports only a folder as a registry"),
+        format!("{written_in} has an address, and `liyana` supports only a folder as a registry"),
         file,
         "give the path of a folder, for example of a shared drive or of a copy of the registry",
     ))
@@ -1649,7 +1649,7 @@ pub fn install_with_options(
                 manifest_path.display()
             ),
             &manifest_path,
-            "run `aic init <dir>` or create aic.toml before installing packages",
+            "run `liyana init <dir>` or create aic.toml before installing packages",
         ));
     }
     check_manifest(&project_root)?;
@@ -1936,7 +1936,7 @@ pub fn install_with_options(
                 "E2116",
                 format!("failed to update lockfile after install: {err}"),
                 &project_root,
-                "fix manifest/dependency issues then re-run `aic pkg install`",
+                "fix manifest/dependency issues then re-run `liyana pkg install`",
             )
         })
     })?;

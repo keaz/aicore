@@ -2,7 +2,7 @@
 
 See also: [Expressions](./expressions.md), [Memory](./memory.md), [Contracts](./contracts.md)
 
-This page documents statement grammar and block-level typing rules. The `aic` CLI implements them in `src/parser.rs` (grammar), `src/typecheck.rs` (typing) and `src/contracts.rs` (runtime assertion lowering).
+This page documents statement grammar and block-level typing rules. The `liyana` CLI implements them in `src/parser.rs` (grammar), `src/typecheck.rs` (typing) and `src/contracts.rs` (runtime assertion lowering).
 
 ## Grammar
 
@@ -64,7 +64,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - order: index expressions left to right, then the right-hand side, then the place is read, combined and stored; an index is evaluated once
   - arithmetic follows the binary operators: division by zero panics, and fixed-width integer types keep their width (`b += 5u8`)
   - the root must be mutable and hold a value (`E1266`, `E1277`), as for plain assignment
-  - `aic fmt` keeps the compound spelling
+  - `liyana fmt` keeps the compound spelling
 - Methods with a `&mut self` receiver update the caller's value:
   - `value.method(...)` and `Type::method(value, ...)` pass the receiver's storage, so assignments to `self` or its fields inside the method are visible to the caller
   - the receiver must be a `let mut` binding, a `RefMut`, `self` in another `&mut self` method, or a part of one of these, also an element of a `Vec` as in `team[0].bump()` (`E1266`), and no reference to it may be used later (`E1263`); a temporary receiver (`make().bump()`) is allowed and its update is discarded
@@ -86,7 +86,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   | `let _ = fs.write_text(path, text);` | ignores the error on purpose |
 
   A value that must be ended has its own error (`E2025`, see [Memory](./memory.md#values-that-must-be-ended)). An ignored `Option` of a call with effects is valid.
-- A statement that only throws away a new value is an error too (`E6008`). `v.push(x);` changes nothing, because a `Vec` is a value and `push` returns the new one. `aic diag apply-fixes` writes `v = v.push(x);`, when `v` is a variable that can change, or a field of one. For `out: RefMut[Vec[Int]]` it writes `*out = out.push(x);`, and for a field behind `&mut self` it writes `self.items = self.items.push(x);`.
+- A statement that only throws away a new value is an error too (`E6008`). `v.push(x);` changes nothing, because a `Vec` is a value and `push` returns the new one. `liyana diag apply-fixes` writes `v = v.push(x);`, when `v` is a variable that can change, or a field of one. For `out: RefMut[Vec[Int]]` it writes `*out = out.push(x);`, and for a field behind `&mut self` it writes `self.items = self.items.push(x);`.
 - Both rules hold for the last value of a loop body too, and for the branches of an `if` or `match` whose value nothing uses. Write `let _ = f(x);` to throw a value away on purpose. There is no `E6008` when the call can do something else:
   - the function declares an effect, or is `async`, `unsafe` or `extern`;
   - a parameter is a `RefMut`, a function value, a `dyn` value, or has a type parameter with a bound that is no core trait;

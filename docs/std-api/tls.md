@@ -367,9 +367,9 @@ fn main() -> Int effects { net, fs } capabilities { net, fs } {
 
 ## OpenSSL
 
-The TLS runtime is built against the OpenSSL that `pkg-config openssl` reports when `aic` compiles a program. Without it, `aic build`, `aic run` and `aic test` stop with the error `E5040`.
+The TLS runtime is built against the OpenSSL that `pkg-config openssl` reports when `liyana` compiles a program. Without it, `liyana build`, `liyana run` and `liyana test` stop with the error `E5040`.
 
-Only a program that can open a TLS connection needs OpenSSL. `aic` follows the calls from `main`, or from the functions of a library that C code can call. When none of them reaches `tls_connect`, `tls_connect_addr`, `tls_connect_timeout`, `tls_connect_with_config`, `tls_upgrade`, `tls_accept`, `tls_accept_timeout`, `tls_accept_stream` or `tls_server`, the program has no OpenSSL in it and loads none, also when it imports `std.tls`.
+Only a program that can open a TLS connection needs OpenSSL. `liyana` follows the calls from `main`, or from the functions of a library that C code can call. When none of them reaches `tls_connect`, `tls_connect_addr`, `tls_connect_timeout`, `tls_connect_with_config`, `tls_upgrade`, `tls_accept`, `tls_accept_timeout`, `tls_accept_stream` or `tls_server`, the program has no OpenSSL in it and loads none, also when it imports `std.tls`.
 
 ### Where the Program Runs
 

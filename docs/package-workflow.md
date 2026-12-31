@@ -31,22 +31,22 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 |---|---|---|
 | `[package]` | `name` | The name of the package. Without it, the name of the folder. |
 | | `main` | The first file of the program. Without it, `src/main.aic`. |
-| | `version` | The version of the package, `MAJOR.MINOR.PATCH`. `aic pkg publish` needs it. |
-| | `aic` | The versions of `aic` that the package works with, such as `">=0.1.0"`. |
+| | `version` | The version of the package, `MAJOR.MINOR.PATCH`. `liyana pkg publish` needs it. |
+| | `liyana` | The versions of `liyana` that the package works with, such as `">=0.1.0"`. |
 | | `language` | The version of the language that the package is written in. Today there is only `1`. See [The version of the language](#the-version-of-the-language). |
 | | `unstable` | The [unstable parts of `std`](compatibility-migration-policy.md#unstable-parts-of-std) that the package uses, such as `["std.concurrent.select_any"]`. |
 | `[dependencies]` | the name of a package | `{ path = "deps/util" }`, or only `"deps/util"`. For a git repository, see [Packages from git](#packages-from-git). |
 | `[checks]` | `panic` | `"deny"`: each place in this package that can stop the program needs a proof. `"warn"`: a warning for each one. See [A package that cannot stop by mistake](reference/contracts.md#a-package-that-cannot-stop-by-mistake). |
 | `[native]` | `libs`, `search_paths`, `objects` | See [Manifest linkage](#manifest-linkage). |
-| `[metrics]` | `max_cyclomatic`, `max_cognitive`, `max_lines`, `max_params`, `max_nesting_depth` | The limits of `aic metrics --check`. |
+| `[metrics]` | `max_cyclomatic`, `max_cognitive`, `max_lines`, `max_params`, `max_nesting_depth` | The limits of `liyana metrics --check`. |
 
-`aic pkg install` adds `resolved_version` and `source_provenance` to a dependency.
+`liyana pkg install` adds `resolved_version` and `source_provenance` to a dependency.
 
 - A key or a section that is not in this table does nothing. It gets the warning `E2129`, with the name that you probably mean.
-- A dependency whose folder does not exist is an error (`E2107`), also when no `import` needs it. For a package from a registry the help has the `aic pkg install` command that gets it again.
-- A line that `aic` cannot use is an error (`E2128`).
-- A program can have one version of each package. Two versions are an error (`E2132`) of `aic lock` and of `aic check`. It names both and the way to each, such as `app -> http -> json`. Change the versions of the dependencies until all of them need the same one. Two different packages with one `name` in `[package]` are this error too, so give one of them another name. An older `aic` accepted them when no module had the same name.
-- When `aic` does not have a version that `aic = "..."` names, the package gets the error `E2130`. This also holds for each package that it uses. The value has the forms of a [version requirement](#registry-cli-pkg-t1), with all three numbers: `">=0.1.0"`, `"^0.1.0"` or `">=0.1.0,<0.3.0"`.
+- A dependency whose folder does not exist is an error (`E2107`), also when no `import` needs it. For a package from a registry the help has the `liyana pkg install` command that gets it again.
+- A line that `liyana` cannot use is an error (`E2128`).
+- A program can have one version of each package. Two versions are an error (`E2132`) of `liyana lock` and of `liyana check`. It names both and the way to each, such as `app -> http -> json`. Change the versions of the dependencies until all of them need the same one. Two different packages with one `name` in `[package]` are this error too, so give one of them another name. An older `liyana` accepted them when no module had the same name.
+- When `liyana` does not have a version that `aic = "..."` names, the package gets the error `E2130`. This also holds for each package that it uses. The value has the forms of a [version requirement](#registry-cli-pkg-t1), with all three numbers: `">=0.1.0"`, `"^0.1.0"` or `">=0.1.0,<0.3.0"`.
 
 Examples: `examples/pkg/policy_enforced_project/aic.toml`, `examples/pkg/git_dependency/` for a package from git, and `examples/pkg/invalid_manifest/aic.toml` and `examples/pkg/newer_language/aic.toml` for the errors.
 
@@ -59,11 +59,11 @@ language = 1
 aic = ">=0.1.0"
 ```
 
-`language` says which rules the source follows, and `aic` says which compilers can build it. A new number comes only with a change that breaks programs ([decision record](adr/0005-language-versions.md)). Packages with different numbers work in one program.
+`language` says which rules the source follows, and `liyana` says which compilers can build it. A new number comes only with a change that breaks programs ([decision record](adr/0005-language-versions.md)). Packages with different numbers work in one program.
 
-- A number that this `aic` does not know is the error `E2135`, also for each package that the program uses. It names the package and its number. Use a newer `aic`.
-- Before version 1.0 of `aic`, you do not need the key. A package with it gets one rule of 1.0 already: it names each unstable part of `std` that it uses (`E6010`).
-- From version 1.0, a package without the key gets the warning `E2136`, and its language is 1. `aic diag apply-fixes` adds the line. `aic init` writes it.
+- A number that this `liyana` does not know is the error `E2135`, also for each package that the program uses. It names the package and its number. Use a newer `liyana`.
+- Before version 1.0 of `liyana`, you do not need the key. A package with it gets one rule of 1.0 already: it names each unstable part of `std` that it uses (`E6010`).
+- From version 1.0, a package without the key gets the warning `E2136`, and its language is 1. `liyana diag apply-fixes` adds the line. `liyana init` writes it.
 
 ## Packages from git
 
@@ -74,7 +74,7 @@ json = { git = "git@github.com:example/json.git", rev = "8f4e0f4a1c6f0d3b5f0f7f6
 local = { git = "../local", tag = "v0.2.0" }
 ```
 
-The package is at the root of its repository, with its `aic.toml`. After a change of `[dependencies]`, run `aic lock` and commit `aic.lock`. Then `aic build` works on another computer without another command: it gets the packages that its cache does not have.
+The package is at the root of its repository, with its `aic.toml`. After a change of `[dependencies]`, run `liyana lock` and commit `aic.lock`. Then `liyana build` works on another computer without another command: it gets the packages that its cache does not have.
 
 **The version.** Write a `tag`, or the full commit as `rev`. A branch is an error, because it moves.
 
@@ -87,42 +87,42 @@ The package is at the root of its repository, with its `aic.toml`. After a chang
 | A folder, from the folder of `aic.toml` | `../http`, `/srv/git/http` |
 
 - `http://`, `git://` and every other transport are an error (`E2128`), and so is an address that begins with `-`. No address can start a program or give an option to `git`.
-- A password or a token in the address is an error too, because it would be in `aic.toml` and `aic.lock`. `aic` runs the installed `git`, which uses its credentials: the credential helper, the `ssh` agent, and `insteadOf` in the settings of `git`.
-- When the input of `aic` is no terminal, for example in CI or in an editor, `git` and `ssh` ask no questions. A fetch that needs an answer ends with an error.
+- A password or a token in the address is an error too, because it would be in `aic.toml` and `aic.lock`. `liyana` runs the installed `git`, which uses its credentials: the credential helper, the `ssh` agent, and `insteadOf` in the settings of `git`.
+- When the input of `liyana` is no terminal, for example in CI or in an editor, `git` and `ssh` ask no questions. A fetch that needs an answer ends with an error.
 
-**`aic.lock` counts.** It has the commit and a checksum of all files, and `aic` never uses another commit. If the tag points to another commit later, `aic lock` ends with the error `E2133`, which names both commits. So does every command that has to fetch the package. A tag of a version must not move, so ask the author what has changed. To take the new commit, delete `aic.lock` and run `aic lock`.
+**`aic.lock` counts.** It has the commit and a checksum of all files, and `liyana` never uses another commit. If the tag points to another commit later, `liyana lock` ends with the error `E2133`, which names both commits. So does every command that has to fetch the package. A tag of a version must not move, so ask the author what has changed. To take the new commit, delete `aic.lock` and run `liyana lock`.
 
-**When `aic` uses the network:**
+**When `liyana` uses the network:**
 
 | Command | Network |
 |---|---|
-| `aic lock` | Asks each repository for its tags, and gets the packages that are not in the cache. |
-| `aic lock --offline` | Never. It takes the commits from the old `aic.lock`. |
-| `aic check`, `aic build`, `aic run`, `aic test` and the other commands | Only for a commit of `aic.lock` that is not in the cache. |
+| `liyana lock` | Asks each repository for its tags, and gets the packages that are not in the cache. |
+| `liyana lock --offline` | Never. It takes the commits from the old `aic.lock`. |
+| `liyana check`, `liyana build`, `liyana run`, `liyana test` and the other commands | Only for a commit of `aic.lock` that is not in the cache. |
 | The same commands with `--offline` | Never. A package that is not in the cache is the error `E2108` with its name. |
 
-**The cache** is `packages/git` in `AIC_HOME`, or in `~/.aic` without this variable. It has one folder for each commit, for all projects of the user. An entry appears when it is complete, so commands can run at the same time, and you can stop one. The files are read-only. `aic` compares the checksum of an entry before each use and gets a damaged one again. You can delete the cache at any time.
+**The cache** is `packages/git` in `AIC_HOME`, or in `~/.aic` without this variable. It has one folder for each commit, for all projects of the user. An entry appears when it is complete, so commands can run at the same time, and you can stop one. The files are read-only. `liyana` compares the checksum of an entry before each use and gets a damaged one again. You can delete the cache at any time.
 
 **What a package can have:**
 
-- The files come from the objects of the repository. `aic` makes no checkout, so no hook, no filter and no `.gitattributes` changes them.
-- `aic` gets no submodules: a repository with one is an error (`E2134`).
+- The files come from the objects of the repository. `liyana` makes no checkout, so no hook, no filter and no `.gitattributes` changes them.
+- `liyana` gets no submodules: a repository with one is an error (`E2134`).
 - A symbolic link is left out, because it can lead out of the package. If it is `aic.toml` or an `.aic` file, it is an error.
 - A package can use other packages with `git`, and folders of its own repository with `path`. It cannot use a folder outside of its repository.
 
 Version ranges are only for packages of a [registry](#registry-cli-pkg-t1).
 
-A package without a program, a library, needs no `main` and no `src/main.aic`. `aic check <project-dir>` checks each file under `src`, also the ones that no other file imports. Example: `examples/pkg/library_package/`.
+A package without a program, a library, needs no `main` and no `src/main.aic`. `liyana check <project-dir>` checks each file under `src`, also the ones that no other file imports. Example: `examples/pkg/library_package/`.
 
 ## Lockfile
 
 Generated with:
 
 ```bash
-aic lock <project-dir>
+liyana lock <project-dir>
 ```
 
-`<project-dir>` defaults to the working directory. In a subdirectory of a project (`src/`), `aic lock` and `aic pkg` use the project's `aic.toml`; see the project root rules in [Modules](reference/modules.md#semantics-and-rules).
+`<project-dir>` defaults to the working directory. In a subdirectory of a project (`src/`), `liyana lock` and `liyana pkg` use the project's `aic.toml`; see the project root rules in [Modules](reference/modules.md#semantics-and-rules).
 
 `aic.lock` stores deterministic dependency entries:
 
@@ -138,12 +138,12 @@ aic lock <project-dir>
 Package lifecycle commands:
 
 ```bash
-aic pkg publish <project-dir> [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
-aic pkg search <query> [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
-aic pkg install <name@requirement>... [--path <project-dir>] [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
+liyana pkg publish <project-dir> [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
+liyana pkg search <query> [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
+liyana pkg install <name@requirement>... [--path <project-dir>] [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
 ```
 
-A registry is a folder. `aic` does not read one from the network: an address such as `https://...` is an error (`E2116`) in `--registry`, in `AIC_PKG_REGISTRY` and in `aic.registry.json`. Use the path of a shared drive, or of a copy that another tool brings to the computer.
+A registry is a folder. `liyana` does not read one from the network: an address such as `https://...` is an error (`E2116`) in `--registry`, in `AIC_PKG_REGISTRY` and in `aic.registry.json`. Use the path of a shared drive, or of a copy that another tool brings to the computer.
 
 Version requirement forms:
 
@@ -155,7 +155,7 @@ Version requirement forms:
 
 Install writes dependencies to `aic.toml` (`[dependencies]`) and regenerates `aic.lock`.
 Resolver behavior is deterministic: matching versions are sorted by semantic version and the highest compatible version is selected.
-Install writes `resolved_version` and `source_provenance` into the line of each package, and `aic lock` copies them into `aic.lock`:
+Install writes `resolved_version` and `source_provenance` into the line of each package, and `liyana lock` copies them into `aic.lock`:
 
 ```toml
 util = { path = "deps/util", resolved_version = "1.2.0", source_provenance = "registry=default" }
@@ -168,7 +168,7 @@ Install changes only the lines of the packages that it installs. The other lines
 Lockfile migration behavior:
 
 - schema version `1` lockfiles are read and migrated in-memory.
-- regenerated lockfiles are emitted as schema version `2`, or `3` with a package from git. An older `aic` says that it cannot read version `3`.
+- regenerated lockfiles are emitted as schema version `2`, or `3` with a package from git. An older `liyana` says that it cannot read version `3`.
 
 Example consumer source: `examples/pkg/consume_http_client.aic`
 
@@ -176,7 +176,7 @@ The example package has the types of a request and a response and checks a path.
 
 ## Private Registries, Scopes, and Mirrors (PKG-T2)
 
-`aic pkg` can load registry settings from `aic.registry.json` in the project root (or `--registry-config` / `AIC_PKG_REGISTRY_CONFIG`).
+`liyana pkg` can load registry settings from `aic.registry.json` in the project root (or `--registry-config` / `AIC_PKG_REGISTRY_CONFIG`).
 
 Example config:
 
@@ -249,7 +249,7 @@ Link semantics:
 - `search_paths`: emitted as `-L<path>`; relative paths are resolved from the project root.
 - `objects`: extra object files passed directly to the linker; relative paths are resolved from the project root.
 
-C code of the program can call the `pub` functions of the package, without a type parameter, by [the names that a library exports](llvm-backend.md#names-that-a-library-exports): `aic_twice` for `pub fn twice`. `aic build` finds these calls: it looks for the names in the `objects` and in the libraries `lib<name>.a`, `.so` and `.dylib` in the `search_paths`. The linker reports a call of a function that is not `pub` as an undefined symbol. What C code can call is not left out:
+C code of the program can call the `pub` functions of the package, without a type parameter, by [the names that a library exports](llvm-backend.md#names-that-a-library-exports): `aic_twice` for `pub fn twice`. `liyana build` finds these calls: it looks for the names in the `objects` and in the libraries `lib<name>.a`, `.so` and `.dylib` in the `search_paths`. The linker reports a call of a function that is not `pub` as an undefined symbol. What C code can call is not left out:
 
 ```c
 long aic_twice(long x);   /* pub fn twice(x: Int) -> Int { x * 2 } */
@@ -263,7 +263,7 @@ Package index entries now carry checksum plus optional signature metadata.
 
 Publish signing behavior:
 
-- if `AIC_PKG_SIGNING_KEY` is set during `aic pkg publish`, release metadata includes:
+- if `AIC_PKG_SIGNING_KEY` is set during `liyana pkg publish`, release metadata includes:
   - `signature` (HMAC-SHA256 over package/version/checksum payload)
   - `signature_alg` (`hmac-sha256`)
   - `signature_key_id` (from `AIC_PKG_SIGNING_KEY_ID`, default `default`)
@@ -305,7 +305,7 @@ Trust diagnostics:
 
 Install auditability:
 
-- `aic pkg install ... --json` includes an `audit` array with per-package policy decisions and signature/checksum verification status.
+- `liyana pkg install ... --json` includes an `audit` array with per-package policy decisions and signature/checksum verification status.
 
 Example project:
 
@@ -330,9 +330,9 @@ Workspace behavior:
 Workspace commands:
 
 ```bash
-aic check examples/pkg/workspace_demo
-aic lock examples/pkg/workspace_demo
-aic build examples/pkg/workspace_demo
+liyana check examples/pkg/workspace_demo
+liyana lock examples/pkg/workspace_demo
+liyana build examples/pkg/workspace_demo
 ```
 
 Build output:
@@ -358,7 +358,7 @@ Checksum diagnostic:
 
 ## Offline Mode
 
-Use `--offline` with `aic check`, `aic build`, `aic run`, `aic ir`, or `aic diag`.
+Use `--offline` with `liyana check`, `liyana build`, `liyana run`, `liyana ir`, or `liyana diag`.
 
 Offline behavior:
 
@@ -373,7 +373,7 @@ Offline diagnostics:
 
 ## Packages And New Versions Of The Compiler
 
-A change of the language can break a package that lives in another repository. `scripts/ci/packages.py` builds the newest version of each package in `scripts/ci/packages.txt` with the compiler of the checkout: `aic check`, `aic test`, and `aic build` for its examples. The last line names the broken packages.
+A change of the language can break a package that lives in another repository. `scripts/ci/packages.py` builds the newest version of each package in `scripts/ci/packages.txt` with the compiler of the checkout: `liyana check`, `liyana test`, and `liyana build` for its examples. The last line names the broken packages.
 
 ```bash
 make packages-check
@@ -383,17 +383,17 @@ make packages-check
 
 The workflow `Packages` runs it each night, and the release workflow runs it before it builds a release. To add a package, add a line with its name and its address.
 
-`aic test` refuses real files, sockets and processes. A package whose tests use them sets `AIC_TEST_NO_REAL_IO=0` in its own checks, and its line in the list has to say the same:
+`liyana test` refuses real files, sockets and processes. A package whose tests use them sets `AIC_TEST_NO_REAL_IO=0` in its own checks, and its line in the list has to say the same:
 
 ```text
 http https://github.com/example/http AIC_TEST_NO_REAL_IO=0
 ```
 
-The script does not run the script for the checks of a package itself, because that one also checks the format. After a change of `aic fmt`, no package can pass with the old and the new compiler.
+The script does not run the script for the checks of a package itself, because that one also checks the format. After a change of `liyana fmt`, no package can pass with the old and the new compiler.
 
 ## Recommended Flow
 
 1. Update dependencies in `aic.toml`.
-2. Run `aic lock` with a connection to the repositories.
+2. Run `liyana lock` with a connection to the repositories.
 3. Commit both `aic.toml` and `aic.lock`.
 4. Use `--offline` for reproducible no-network builds.

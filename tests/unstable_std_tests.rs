@@ -87,7 +87,7 @@ impl Project {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(support::aic());
+        let mut command = Command::new(support::liyana());
         command
             .args(args)
             .current_dir(self.folder.path())
@@ -232,7 +232,7 @@ fn the_documents_say_that_a_part_is_unstable() {
     assert!(read("docs/index.html").contains(&format!("<strong>Unstable.</strong> {line}")));
 }
 
-/// The answer of `aic lsp` for the text under the position in `main.aic`.
+/// The answer of `liyana lsp` for the text under the position in `main.aic`.
 fn hover(project: &Project, line: usize, character: usize) -> String {
     let uri = |path: &Path| format!("file://{}", path.display());
     let file = project.path("main.aic");
@@ -252,14 +252,14 @@ fn hover(project: &Project, line: usize, character: usize) -> String {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("start aic lsp");
+        .expect("start liyana lsp");
     let mut input = server.stdin.take().expect("stdin");
     for message in messages {
         let body = message.to_string();
         write!(input, "Content-Length: {}\r\n\r\n{body}", body.len()).expect("send");
     }
     drop(input);
-    let output = server.wait_with_output().expect("aic lsp");
+    let output = server.wait_with_output().expect("liyana lsp");
     String::from_utf8(output.stdout).expect("UTF-8")
 }
 
@@ -316,7 +316,7 @@ fn rank(n: Int) -> Int {
 const ALL: &str = r#""std.trial.guess", "std.trial.Plan", "std.trial.Way.turns", "std.trial.Mood",
     "std.trial.Named.alias", "std.trial.MOST", "std.trial.Steps""#;
 
-/// The code, the file, the line and the message of each error and warning of `aic check`,
+/// The code, the file, the line and the message of each error and warning of `liyana check`,
 /// without the warning that this `std` is not the one of the compiler.
 fn check(project: &Project, input: &str) -> Vec<String> {
     let output = project.run(&["check", input, "--json"]);
@@ -367,7 +367,7 @@ fn a_package_names_the_unstable_parts_that_it_uses() {
         project.write("aic.toml", &text);
     };
 
-    // Before version 1.0 of `aic`, the rule holds for a package with the key `language`.
+    // Before version 1.0 of `liyana`, the rule holds for a package with the key `language`.
     manifest("");
     assert_eq!(check(&project, "."), [""; 0]);
     manifest("language = 1\n");
@@ -403,7 +403,7 @@ fn a_package_names_the_unstable_parts_that_it_uses() {
     let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
     let line = "`unstable = [\"std.trial.Mood\", \"std.trial.guess\"]` in `[package]`";
     assert!(text.contains(line), "{text}");
-    // `aic build` and `aic run` refuse the program too.
+    // `liyana build` and `liyana run` refuse the program too.
     assert_eq!(project.run(&["run", "."]).status.code(), Some(1));
 
     manifest(&format!("language = 1\nunstable = [\n    {ALL},\n]\n"));
@@ -480,12 +480,12 @@ fn each_package_has_a_list_of_its_own() {
     let found = check(&project, "app");
     assert_eq!((found.len(), &found[0][..17]), (1, "E6010 twice.aic:3"));
 
-    // A package in the language of a newer `aic` is one clear error.
+    // A package in the language of a newer `liyana` is one clear error.
     manifest("tools", "language = 2\n");
     let found = check(&project, "app");
     let version = env!("CARGO_PKG_VERSION");
     let expected = format!(
-        "E2135 aic.toml:3 the package `tools` is written in language 2, and this `aic` {version} \
+        "E2135 aic.toml:3 the package `tools` is written in language 2, and this `liyana` {version} \
          knows only the languages up to 1"
     );
     assert_eq!(found, [expected]);

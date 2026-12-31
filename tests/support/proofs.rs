@@ -16,7 +16,7 @@ pub fn program(text: &str) -> TempDir {
 }
 
 pub fn aic(folder: &TempDir, args: &[&str], mode: Option<&str>) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command
         .args(args)
         .current_dir(folder.path())
@@ -25,7 +25,7 @@ pub fn aic(folder: &TempDir, args: &[&str], mode: Option<&str>) -> Output {
     if let Some(mode) = mode {
         command.env("AIC_CHECK_PROOFS", mode);
     }
-    command.output().expect("run aic")
+    command.output().expect("run liyana")
 }
 
 pub fn stdout(out: &Output) -> String {

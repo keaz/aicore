@@ -1,4 +1,4 @@
-//! `aic scaffold` and `aic synthesize` write programs that compile.
+//! `liyana scaffold` and `liyana synthesize` write programs that compile.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use tempfile::{tempdir, TempDir};
 mod support;
 
 fn run_aic(args: &[&str], dir: &Path) -> (bool, String, String) {
-    let output = Command::new(support::aic())
+    let output = Command::new(support::liyana())
         .args(args)
         .current_dir(dir)
         .output()
@@ -454,7 +454,7 @@ spec fn alone(n: Int, m: Int) -> Int {
 ";
     let project = project(source, specs);
     for (name, expected) in [
-        // The search of `aic testgen` finds a text without "-".
+        // The search of `liyana testgen` finds a text without "-".
         ("cut", &["step >= 0"][..]),
         ("run", &["n * n >= 0"]),
         ("alone", &["twice(n) <= m", "twice(result) >= 0"]),

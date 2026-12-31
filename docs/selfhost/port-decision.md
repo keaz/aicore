@@ -8,7 +8,7 @@ Issue: `#563` (SELF-T0). Roadmap: `#420`. Related: `#419` (Rust reference compil
 
 [The Plan Of The Port](port-plan.md) (2026-12-29) completes this record: when each phase starts, the place of the new compiler, and the numbers of the gates. Its phases A and B start before version 1.0.
 
-**Done on 2026-12-30:** the frozen compiler in `compiler/aic/`, its gates and its modes of `aic build --compiler-mode` are removed (`#672`), because the port goes on after S1 ([the decision](s1-result.md#the-decision)). What this record says about them, and the rules for each roadmap issue, are history.
+**Done on 2026-12-30:** the frozen compiler in `compiler/aic/`, its gates and its modes of `liyana build --compiler-mode` are removed (`#672`), because the port goes on after S1 ([the decision](s1-result.md#the-decision)). What this record says about them, and the rules for each roadmap issue, are history.
 
 This record replaces the decision of 2026-10-11, which froze the self-host compiler and said nothing about the way to a complete one. Its rules for the frozen compiler are still valid. They are in this file now.
 
@@ -22,7 +22,7 @@ This record replaces the decision of 2026-10-11, which froze the self-host compi
 
 ## Why The Frozen Compiler Is Not The Start
 
-What it can and cannot do is in [README.md](https://github.com/keaz/aicore/blob/e9cb9db4/docs/selfhost/README.md#what-it-can-and-cannot-do), with a command for each statement. On 2026-12-26 it accepted 16 of the 135 files in `examples/core/` that pass `aic check`, and it built one of these 16 (`python3 scripts/selfhost/check_statements.py --core-examples`). Three facts matter more than the numbers:
+What it can and cannot do is in [README.md](https://github.com/keaz/aicore/blob/e9cb9db4/docs/selfhost/README.md#what-it-can-and-cannot-do), with a command for each statement. On 2026-12-26 it accepted 16 of the 135 files in `examples/core/` that pass `liyana check`, and it built one of these 16 (`python3 scripts/selfhost/check_statements.py --core-examples`). Three facts matter more than the numbers:
 
 - It cannot build a program that prints.
 - Its backend compares the names of called functions with a list of names, and most of them are functions of its own source. So "it builds itself" does not show that it can build other programs.
@@ -39,8 +39,8 @@ What it can and cannot do is in [README.md](https://github.com/keaz/aicore/blob/
 | Milestone | Content | Gate |
 |---|---|---|
 | S0 | This record, and true documents (`#563`) | Each statement of the documents has a command that proves it |
-| S1 | Lexer, parser, syntax tree | `aic tokens`, `aic syntax` and all parse errors are equal, at most 3 times slower than Rust |
-| S2 | Names, types, ownership, contracts, intermediate form | `aic ast --json`, `aic ir --emit json` and all diagnostics are equal |
+| S1 | Lexer, parser, syntax tree | `liyana tokens`, `liyana syntax` and all parse errors are equal, at most 3 times slower than Rust |
+| S2 | Names, types, ownership, contracts, intermediate form | `liyana ast --json`, `liyana ir --emit json` and all diagnostics are equal |
 | S3 | Code generation | The LLVM text is equal |
 | S4 | Packages, driver, `check`, `build`, `test`, `run` | Stage 2 and stage 3 are equal bytes, and all tests of `make ci` pass with the new compiler |
 | S5 | The new compiler is the default | One release with both compilers and no reported difference. Then `#419` is decided |
@@ -82,7 +82,7 @@ Later features of the language are outside of the subset. The frozen compiler ma
 These rules are valid until S1 passes its gate.
 
 1. Implement the issue in the Rust compiler, std and runtime. Do not add the feature to `compiler/aic/`. When [the plan](port-plan.md#a-change-that-touches-both-compilers) asks for it, change the new compiler in `compiler/aicc/` too.
-2. Keep the frozen self-host sources valid for the Rust compiler. `make selfhost-frozen-check` runs `aic check` on every package under `compiler/aic/libs/` and `compiler/aic/tools/`, and `make ci` runs it. When a new checker rule rejects self-host source, fix that source in the same issue with the smallest change that keeps its behaviour. Then run `make selfhost-bootstrap` before the merge: the frozen compiler must still build itself, and it takes fewer forms of code than `aic check`. `make ci` does not run the bootstrap, because it needs more than half an hour.
+2. Keep the frozen self-host sources valid for the Rust compiler. `make selfhost-frozen-check` runs `liyana check` on every package under `compiler/aic/libs/` and `compiler/aic/tools/`, and `make ci` runs it. When a new checker rule rejects self-host source, fix that source in the same issue with the smallest change that keeps its behaviour. Then run `make selfhost-bootstrap` before the merge: the frozen compiler must still build itself, and it takes fewer forms of code than `liyana check`. `make ci` does not run the bootstrap, because it needs more than half an hour.
 3. Keep `make test-selfhost` and `make selfhost-retirement-audit` green. Classify every new tracked Rust file in `docs/selfhost/rust-reference-retirement.v1.json`.
 4. The self-host manifests point at sources such as `examples/core/*.aic`. Do not put roadmap-only syntax into those files; add a new example instead. When a change intentionally alters the result for a manifest case (for example a new checker rule rejects it), update the case's `expected` field in the same issue and say why in the commit message. Do not delete a manifest case to make a gate pass.
 5. State the line "Self-host" of [the plan](port-plan.md#evidence-in-an-issue) in the issue evidence.
@@ -92,7 +92,7 @@ These rules are valid until S1 passes its gate.
 
 Some gates, reports and files have the word "supported" in their name: the mode `supported`, the status `supported-ready` and the file `supported-operation-runbook.md`. The word means only that the evidence of the bootstrap is complete. It is not a promise to users. The names stay, because reports, checksums and gates use them, and all of them go away with the frozen compiler.
 
-The mode `default` has one use: `aic build compiler/aic/tools/aic_selfhost -o <artifact>` in this repository. `aic build` refuses the modes `selfhost`, `supported` and `default` for every program outside of `compiler/aic/`.
+The mode `default` has one use: `liyana build compiler/aic/tools/aic_selfhost -o <artifact>` in this repository. `liyana build` refuses the modes `selfhost`, `supported` and `default` for every program outside of `compiler/aic/`.
 
 ## Consequences
 

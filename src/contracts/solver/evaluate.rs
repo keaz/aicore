@@ -1,12 +1,12 @@
 //! Runs a function with given arguments, to confirm an example of the solver and to
-//! find arguments for tests (`aic testgen`).
+//! find arguments for tests (`liyana testgen`).
 //!
 //! The solver answers a question that the walk wrote. A mistake on the way would
 //! make a correct program an error, so an example counts only when a run of the
 //! function with these arguments gets to the clause and the clause is false there.
 //! The run stops at everything that it does not know.
 //!
-//! `aic check` also runs functions without effects ([`try_call`]) and reports what
+//! `liyana check` also runs functions without effects ([`try_call`]) and reports what
 //! always fails. So each value here must be the one of the built program. A test
 //! compares the two.
 

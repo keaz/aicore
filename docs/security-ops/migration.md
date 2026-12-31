@@ -1,21 +1,21 @@
-# Migration Tooling (`aic migrate`)
+# Migration Tooling (`liyana migrate`)
 
 *For users of AICore.*
 
-`aic migrate` provides deterministic upgrade assistance across source and IR artifacts.
+`liyana migrate` provides deterministic upgrade assistance across source and IR artifacts.
 
 ## Command modes
 
 Dry-run JSON report:
 
 ```bash
-aic migrate <path> --dry-run --json
+liyana migrate <path> --dry-run --json
 ```
 
 Apply changes and write an artifact report:
 
 ```bash
-aic migrate <path> --report target/ops/migration-report.json
+liyana migrate <path> --report target/ops/migration-report.json
 ```
 
 ## Current automated rules
@@ -46,7 +46,7 @@ Closures that change what they captured are not a part of this rule. `E2016` nam
 
 ## Attributes of a web framework
 
-The compiler knew the attributes `get`, `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`, `path`, `query` and `validate` of a web framework, and wrote a function `build_annotated_app` from them. It does not know them now: each is `E1376`, an unknown attribute, and the command `aic web-gen`, which showed that function, is gone. No rule of `aic migrate` changes such a program, because the calls depend on the framework.
+The compiler knew the attributes `get`, `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`, `path`, `query` and `validate` of a web framework, and wrote a function `build_annotated_app` from them. It does not know them now: each is `E1376`, an unknown attribute, and the command `aic web-gen`, which showed that function, is gone. No rule of `liyana migrate` changes such a program, because the calls depend on the framework.
 
 Write what the function did, in the program:
 
@@ -85,7 +85,7 @@ and for the constructors that return a zero handle on failure (`channel`, `spawn
 use deterministic deprecation diagnostics as the migration driver:
 
 ```bash
-aic check <path> --json
+liyana check <path> --json
 ```
 
 Every deprecated call emits `E6001` with a machine-readable replacement hint, which can be scripted by agents to stage incremental rewrites to `Mutex[T]` and to the `try_` constructors.
@@ -122,7 +122,7 @@ Reports contain:
 ## Example workflow
 
 ```bash
-aic migrate examples/ops/migration_v1_to_v2 --dry-run --json
-aic migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
-aic check examples/ops/migration_v1_to_v2/src/main.aic
+liyana migrate examples/ops/migration_v1_to_v2 --dry-run --json
+liyana migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
+liyana check examples/ops/migration_v1_to_v2/src/main.aic
 ```

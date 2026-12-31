@@ -110,7 +110,7 @@ fn packages() -> TempDir {
 }
 
 fn aic(args: &[&str], folder: &Path) -> Output {
-    let mut command = Command::new(support::aic());
+    let mut command = Command::new(support::liyana());
     command.args(args).current_dir(folder);
     command.output().expect("run aic")
 }

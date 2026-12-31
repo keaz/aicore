@@ -1,4 +1,4 @@
-//! `aic test` for functions with `#[property]`.
+//! `liyana test` for functions with `#[property]`.
 //!
 //! The program makes the values of its parameters: `Arbitrary` of `std.testing` turns
 //! choices, which are numbers, into a value of any type. This file only chooses a seed for
@@ -497,7 +497,7 @@ fn format_failure(failure: &PropertyRunFailure) -> String {
 }
 
 /// `stderr` without the lines that `aic_rt_print_backtrace` writes after the message of a
-/// panic: they hold addresses of the program that `aic test` made, and no place in the file.
+/// panic: they hold addresses of the program that `liyana test` made, and no place in the file.
 fn without_backtrace(stderr: &str) -> String {
     let mut is_frame = false;
     let kept = stderr.split_inclusive('\n').filter(|line| {
