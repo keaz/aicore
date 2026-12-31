@@ -651,9 +651,16 @@ static const char* aic_rt_setting(const char* name) {
     if (value != NULL || strncmp(name, present, sizeof(present) - 1) != 0) {
         return value;
     }
-    char earlier[64];
-    int len = snprintf(earlier, sizeof(earlier), "AIC_%s", name + sizeof(present) - 1);
-    return len > 0 && (size_t)len < sizeof(earlier) ? getenv(earlier) : NULL;
+    /* Not `snprintf`: it can allocate, and a panic reads settings too. */
+    char earlier[64] = "AIC_";
+    const char* rest = name + sizeof(present) - 1;
+    size_t start = strlen(earlier);
+    size_t len = strlen(rest);
+    if (len >= sizeof(earlier) - start) {
+        return NULL;
+    }
+    memcpy(earlier + start, rest, len + 1);
+    return getenv(earlier);
 }
 
 #ifdef AIC_RT_CHECK_LEAKS
