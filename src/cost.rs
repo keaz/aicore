@@ -203,6 +203,8 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join("main.aic");
         std::fs::write(&path, PROMISES).expect("write the program");
+        // Sources uses canonical paths, even when the temporary folder is a symlink.
+        let path = path.canonicalize().expect("the path of the program");
         let work = || {
             let options = FrontendOptions::default();
             let load = || run_frontend_for_costs(&path, options, &ON_DISK).expect("the front end");
